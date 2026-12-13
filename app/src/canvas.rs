@@ -16,6 +16,11 @@ pub fn rgb(c: Rgb) -> Color {
 
 /// One run of text drawn with its baseline at `baseline` (page points).
 fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
+    frag_marked(s, st, x, baseline, k, &[], out);
+}
+
+/// `frag` with misspelled byte ranges (relative to `s`) underlined in red waves.
+fn frag_marked(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], out: &mut Vec<El>) {
     if s.is_empty() || st.hidden {
         return;
     }
@@ -28,7 +33,13 @@ fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El
         ts = ts.tracking(st.letter_spacing * k);
     }
     let base = baseline - st.shift;
-    out.push(text(s.to_owned()).font(ts).color(rgb(st.color)).absolute(x * k, (base - st.css_ascent) * k));
+    let mut e = text(s.to_owned()).font(ts).color(rgb(st.color)).absolute(x * k, (base - st.css_ascent) * k);
+    if !misspelled.is_empty() {
+        e = e.text_decorations(misspelled.iter().map(|&(a, b)| {
+            rune::text::TextDecoration::underline(a..b).wavy().color(Color::srgb(0xD93025)).thickness((0.9 * k).max(1.0))
+        }));
+    }
+    out.push(e);
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
@@ -39,6 +50,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
 fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
     let pl = &pp.layout;
     let sh = &pl.shaped;
+    let misspelled = if app.spellcheck { rune::spell::misspelled(&sh.text, None) } else { std::rc::Rc::from([]) };
     for li in pp.lines.clone() {
         let li = li as usize;
         let line = &pl.lines[li];
@@ -55,8 +67,16 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             if let Some(h) = st.highlight {
                 out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, rgb(h), k));
             }
-            let s = &sh.text[f.bytes.start as usize..f.bytes.end as usize];
-            frag(s, st, x, baseline, k, out);
+            let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
+            let s = &sh.text[fa..fb];
+            // The caret's own word isn't marked while it's being typed.
+            let typing_at = (app.ed.sel.is_collapsed() && app.ed.sel.focus.story == pp.story && app.ed.sel.focus.path == pp.path).then(|| app.ed.sel.focus.off());
+            let marks: Vec<(usize, usize)> = misspelled
+                .iter()
+                .filter(|&&(a, b)| a < fb && b > fa && typing_at.is_none_or(|c| c < a || c > b))
+                .map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa))
+                .collect();
+            frag_marked(s, st, x, baseline, k, &marks, out);
             let thick = st.underline_thickness.max(0.6);
             if st.underline != Underline::None {
                 let y = baseline - st.shift - st.underline_pos;
@@ -167,6 +187,8 @@ fn page_el(app: &App, i: usize) -> El {
         kids.push(if visible && app.dialog.is_none() { caret.fill(theme::caret()) } else { caret });
     }
     el().key(format!("page-{i}"))
+        .instant_changes()
+        .instant_entrances()
         .size(page.w * k, page.h * k)
         .fill(Color::WHITE)
         .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38))
@@ -175,6 +197,20 @@ fn page_el(app: &App, i: usize) -> El {
         .cursor(Cursor::Text)
         .children(kids)
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
+        .on_secondary_press_local(move |s: &mut App, p: rune::PointerEvent, _tx: &mut Tx| {
+            // Right-click outside the selection moves the caret there first.
+            let in_hf = !matches!(s.ed.sel.focus.story, Story::Body);
+            if let Some((pg, pos)) = hit(s, i, p.x, p.y, in_hf) {
+                let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
+                if s.ed.sel.is_collapsed() || pos < a || pos > b {
+                    s.caret_page = Some(pg);
+                    s.ed.move_to(pos, false);
+                }
+            }
+            s.menu = None;
+            s.dropdown = None;
+            s.ctx_menu = Some(p.window());
+        })
 }
 
 /// Maps a point on page `i` (pixels, possibly outside it while dragging) to a position.

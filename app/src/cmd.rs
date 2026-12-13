@@ -75,6 +75,9 @@ pub enum Cmd {
     DeleteCol,
     DeleteTable,
     Shortcuts,
+    ToggleSpelling,
+    /// Replace the misspelled word at the caret.
+    Correct(String),
     About,
     Quit,
     Escape,
@@ -84,6 +87,7 @@ pub enum Cmd {
 pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
     s.menu = None;
     s.dropdown = None;
+    s.ctx_menu = None;
     s.ed.now = s.now;
     let before = s.ed.version;
     match cmd {
@@ -213,6 +217,15 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
+        Cmd::ToggleSpelling => s.spellcheck = !s.spellcheck,
+        Cmd::Correct(word) => {
+            if let Some((a, b)) = misspelled_at_caret(s) {
+                let pos = s.ed.sel.focus.clone();
+                s.ed.sel = Selection { anchor: pos.at(a), focus: pos.at(b) };
+                s.ed.type_text(&word);
+                s.ed.break_group();
+            }
+        }
         Cmd::About => s.dialog = Some(Dialog::About),
         Cmd::Quit => {
             if s.ed.is_dirty() {
@@ -679,4 +692,12 @@ fn today() -> String {
     let y = if m <= 2 { y + 1 } else { y };
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y)
+}
+
+/// The misspelled word around the caret, as a byte range in its paragraph.
+pub fn misspelled_at_caret(s: &App) -> Option<(usize, usize)> {
+    let pos = &s.ed.sel.focus;
+    let p = s.ed.doc.para_at(pos)?;
+    let at = if s.ed.sel.is_collapsed() { pos.off() } else { s.ed.sel.start().off() };
+    rune::spell::misspelled(&p.text, None).iter().copied().find(|&(a, b)| a <= at && at <= b)
 }

@@ -31,7 +31,22 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .min_w(0.0)
         .h_full()
         .children(s.show_ruler.then(|| chrome::ruler(s)))
-        .child(canvas::document(s, cx));
+        .child(canvas::document(s, cx))
+        .on_secondary_press(|s: &mut App, p: rune::PointerPress, _tx: &mut Tx| {
+            s.menu = None;
+            s.dropdown = None;
+            if s.ctx_menu.is_none() {
+                s.ctx_menu = Some(p);
+            }
+        })
+        .on_wheel(|s: &mut App, ev: rune::WheelEvent, tx: &mut Tx| {
+            if !ev.mods.cmd || ev.dy == 0.0 {
+                return false;
+            }
+            cmd::run(s, if ev.dy > 0.0 { cmd::Cmd::ZoomIn } else { cmd::Cmd::ZoomOut }, tx);
+            true
+        });
+    let doc_column = chrome::context_menu(s, &k, &mut layer, doc_column);
     let body = row()
         .grow(1.0)
         .min_h(0.0)
@@ -46,7 +61,18 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(toolbar)
         .child(row().w_full().h(1.0).fill(theme::border()))
         .child(body)
-        .on_paste_content(|s: &mut App, c: &rune::ClipboardContent, tx: &mut Tx| cmd::paste(s, c, tx));
+        .on_paste_content(|s: &mut App, c: &rune::ClipboardContent, tx: &mut Tx| cmd::paste(s, c, tx))
+        .on_drop_files(|s: &mut App, paths: &[PathBuf], tx: &mut Tx| {
+            for p in paths {
+                let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp") {
+                    cmd::insert_image_file(s, p, tx);
+                } else {
+                    cmd::open_file(s, p, tx);
+                    break;
+                }
+            }
+        });
     if let Some(d) = chrome::dialog(s) {
         layer.push(d);
     }
@@ -69,6 +95,11 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let prev = s.now;
     s.now = t;
     let mut changed = false;
+    let title = format!("{}{} – Quire", if s.ed.is_dirty() { "• " } else { "" }, s.display_name());
+    if title != s.shown_title {
+        tx.set_title(title.clone());
+        s.shown_title = title;
+    }
     // Decoded images arrive asynchronously.
     let ready = s.decoded.values().filter(|i| i.size().is_some()).count();
     if ready != s.images_ready {
@@ -145,7 +176,7 @@ fn main() {
         min_size: Some((640.0, 480.0)),
         scenes: &[
             ("find", |s| s.dialog = Some(Dialog::FindReplace)),
-            ("menu", |s| s.menu = Some("Format".into())),
+            ("menu", |s| s.menu = Some("m-format".into())),
             ("style", |s| s.dropdown = Some("dd-style")),
             ("outline-off", |s| s.show_outline = false),
         ],

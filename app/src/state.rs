@@ -93,6 +93,11 @@ pub struct App {
     /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
     pub clip: Option<(String, Vec<Block>)>,
     pub paste_plain_next: bool,
+    /// Where the right-click menu opened.
+    pub ctx_menu: Option<rune::PointerPress>,
+    pub spellcheck: bool,
+    /// The window title last set.
+    pub shown_title: String,
 }
 
 impl Default for App {
@@ -143,6 +148,9 @@ impl App {
             quit_after_save: false,
             clip: None,
             paste_plain_next: false,
+            ctx_menu: None,
+            spellcheck: true,
+            shown_title: String::new(),
         };
         app.relayout();
         app

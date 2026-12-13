@@ -143,7 +143,9 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .separator()
         .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"));
-    let tools = Menu::new("m-tools").item(item("Word count", Cmd::WordCount).shortcut("Ctrl+Shift+C"));
+    let tools = Menu::new("m-tools")
+        .item(item("Word count", Cmd::WordCount).shortcut("Ctrl+Shift+C"))
+        .item(item("Spell check", Cmd::ToggleSpelling).checked(s.spellcheck));
     let help = Menu::new("m-help").item(item("Keyboard shortcuts", Cmd::Shortcuts).shortcut("Ctrl+/")).item(item("About Quire", Cmd::About));
     Menubar::new("menubar")
         .label("Main menu")
@@ -377,7 +379,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(tool("t-redo", &ic::REDO, "Redo (Ctrl+Y)", false, Cmd::Redo))
         .child(tool("t-find", &ic::SEARCH, "Find and replace (Ctrl+H)", false, Cmd::FindReplace))
         .child(sep())
-        .child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 64.0), zoom_entries, 100.0))
+        .child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 72.0), zoom_entries, 100.0))
         .child(sep())
         .child(dropdown(s, k, layer, "dd-style", label_button(style_name, 116.0), style_entries, 200.0))
         .child(sep())
@@ -829,4 +831,48 @@ pub fn toast(s: &App) -> Option<El> {
             .child(row().px(16.0).h(44.0).center_y().radius(4.0).fill(Color::srgb(0x323232)).child(text(msg.clone()).font(theme::UI).color(Color::WHITE)))
             .inert(),
     )
+}
+
+/// The right-click menu over the document.
+pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
+    let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
+    let mut m = rune_kit::context_menu("ctx", trigger, s.ctx_menu);
+    // Spelling suggestions for the word under the caret come first, as in Google Docs.
+    if s.spellcheck
+        && s.ctx_menu.is_some()
+        && let Some((a, b)) = cmd::misspelled_at_caret(s)
+        && let Some(p) = s.ed.doc.para_at(&s.ed.sel.focus)
+    {
+        let word = &p.text[a..b];
+        let suggestions = rune::spell::suggest(word);
+        for w in suggestions.into_iter().take(5) {
+            m = m.item(item(&w, Cmd::Correct(w.clone())));
+        }
+        let learn = word.to_owned();
+        m = m
+            .item(MenuItem::new("Add to dictionary").on_select(move |_: &mut App| rune::spell::learn(&learn)))
+            .separator();
+    }
+    let mut m = m
+        .item(item("Cut", Cmd::Cut).shortcut("Ctrl+X"))
+        .item(item("Copy", Cmd::Copy).shortcut("Ctrl+C"))
+        .item(item("Paste", Cmd::Paste).shortcut("Ctrl+V"))
+        .item(item("Paste without formatting", Cmd::PastePlain).shortcut("Ctrl+Shift+V"))
+        .separator()
+        .item(item("Insert link", Cmd::Link).shortcut("Ctrl+K"));
+    if in_table {
+        m = m
+            .separator()
+            .item(item("Insert row above", Cmd::RowAbove))
+            .item(item("Insert row below", Cmd::RowBelow))
+            .item(item("Insert column left", Cmd::ColLeft))
+            .item(item("Insert column right", Cmd::ColRight))
+            .item(item("Delete row", Cmd::DeleteRow))
+            .item(item("Delete column", Cmd::DeleteCol))
+            .item(item("Delete table", Cmd::DeleteTable));
+    }
+    m.separator()
+        .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"))
+        .on_close(|s: &mut App| s.ctx_menu = None)
+        .build(k, layer)
 }
