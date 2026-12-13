@@ -1,7 +1,949 @@
-//! Legacy Word 97-2003 binary documents.
-use quire_model::Document;
+//! Legacy Word 97–2003 binary documents (`.doc`, MS-DOC): read-only import.
+//!
+//! Covers text (piece table, 8-bit and UTF-16), character and paragraph formatting (CHPX/PAPX
+//! FKPs), the style sheet, fonts, sections and page setup, lists, tables, fields (results, links),
+//! footnotes and headers/footers. Pictures and drawing objects are not imported.
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+
+use quire_model::numbering::*;
+use quire_model::style::*;
+use quire_model::*;
+
 use crate::Error;
 
-pub fn read(_bytes: &[u8]) -> Result<Document, Error> {
-    Err(Error::Unsupported("DOC".into()))
+fn u8_at(b: &[u8], o: usize) -> u8 {
+    b.get(o).copied().unwrap_or(0)
+}
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    if o + 2 <= b.len() { u16::from_le_bytes([b[o], b[o + 1]]) } else { 0 }
+}
+fn i16_at(b: &[u8], o: usize) -> i16 {
+    u16_at(b, o) as i16
+}
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    if o + 4 <= b.len() { u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) } else { 0 }
+}
+fn i32_at(b: &[u8], o: usize) -> i32 {
+    u32_at(b, o) as i32
+}
+
+/// One sprm: opcode and operand bytes.
+struct Sprm<'a> {
+    op: u16,
+    arg: &'a [u8],
+}
+
+fn sprms(g: &[u8]) -> Vec<Sprm<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 <= g.len() {
+        let op = u16_at(g, i);
+        i += 2;
+        let len = match op >> 13 {
+            0 | 1 => 1,
+            2 | 4 | 5 => 2,
+            3 => 4,
+            7 => 3,
+            _ => {
+                // Variable: sprmTDefTable and sprmPChgTabs carry a 2-byte length.
+                if op == 0xD608 || op == 0xD606 {
+                    let n = u16_at(g, i) as usize;
+                    i += 2;
+                    n.saturating_sub(1)
+                } else if op == 0xC615 {
+                    let n = u8_at(g, i) as usize;
+                    i += 1;
+                    if n == 255 { 0 } else { n }
+                } else {
+                    let n = u8_at(g, i) as usize;
+                    i += 1;
+                    n
+                }
+            }
+        };
+        let end = (i + len).min(g.len());
+        out.push(Sprm { op, arg: &g[i..end] });
+        i = end;
+    }
+    out
+}
+
+const ICO: [u32; 17] = [
+    0x000000, 0x000000, 0x0000FF, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0xFFFF00, 0xFFFFFF, 0x000080, 0x008080, 0x008000, 0x800080, 0x800000,
+    0x808000, 0x808080, 0xC0C0C0,
+];
+
+fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
+    let toggle = |v: u8| v == 1 || v == 0x81;
+    for s in sprms(g) {
+        let b = s.arg.first().copied().unwrap_or(0);
+        match s.op {
+            0x0835 => c.bold = Some(toggle(b)),
+            0x0836 => c.italic = Some(toggle(b)),
+            0x0837 => c.strike = Some(toggle(b)),
+            0x2A53 => c.dstrike = Some(toggle(b)),
+            0x083A => c.small_caps = Some(toggle(b)),
+            0x083B => c.caps = Some(toggle(b)),
+            0x083C => c.hidden = Some(toggle(b)),
+            0x2A3E => {
+                c.underline = Some(match b {
+                    0 => Underline::None,
+                    3 => Underline::Double,
+                    4 | 20 => Underline::Dotted,
+                    6 => Underline::Thick,
+                    7 | 9 | 10 | 39 | 23 | 25 | 26 => Underline::Dashed,
+                    11 | 43 | 55 => Underline::Wave,
+                    2 => Underline::Words,
+                    _ => Underline::Single,
+                })
+            }
+            0x2A42 => c.color = Some(if b == 0 { Color::Auto } else { Color::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
+            0x6870 => {
+                if s.arg.len() >= 4 {
+                    c.color = Some(if s.arg[3] & 0xFF == 0xFF { Color::Auto } else { Color::Rgb(Rgb((s.arg[0] as u32) << 16 | (s.arg[1] as u32) << 8 | s.arg[2] as u32)) });
+                }
+            }
+            0x4A43 => c.size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
+            0x2A48 => {
+                c.vert_align = Some(match b {
+                    1 => VertAlign::Super,
+                    2 => VertAlign::Sub,
+                    _ => VertAlign::Baseline,
+                })
+            }
+            0x4A4F | 0x4A51 => {
+                if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
+                    let mut fs = Fonts::all(f);
+                    if s.op == 0x4A51 {
+                        fs = Fonts { cs: fs.cs, ..c.fonts.clone() };
+                    }
+                    c.fonts = fs;
+                }
+            }
+            0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
+            0x8840 => c.spacing = Some(i16_at(s.arg, 0) as i32),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+struct Pap {
+    props: ParaProps,
+    istd: u16,
+    in_table: bool,
+    ttp: bool,
+    /// Cell boundaries (twips) from sprmTDefTable.
+    cells: Vec<i16>,
+    ilfo: u16,
+    ilvl: u8,
+}
+
+fn apply_pap(p: &mut Pap, g: &[u8]) {
+    for s in sprms(g) {
+        let b = s.arg.first().copied().unwrap_or(0);
+        let w = i16_at(s.arg, 0) as i32;
+        match s.op {
+            0x2403 | 0x2461 => {
+                p.props.align = Some(match b {
+                    1 => Align::Center,
+                    2 => Align::Right,
+                    3 | 4 => Align::Justify,
+                    _ => Align::Left,
+                })
+            }
+            0x840F | 0x845E => p.props.indent_left = Some(w),
+            0x840E | 0x845D => p.props.indent_right = Some(w),
+            0x8411 | 0x8460 => p.props.indent_first = Some(w),
+            0xA413 => p.props.space_before = Some(u16_at(s.arg, 0) as i32),
+            0xA414 => p.props.space_after = Some(u16_at(s.arg, 0) as i32),
+            0x6412 => {
+                let dya = i16_at(s.arg, 0) as i32;
+                let mult = i16_at(s.arg, 2) != 0;
+                p.props.line = Some(if mult {
+                    LineSpacing::Multiple(dya as f32 / 240.0)
+                } else if dya < 0 {
+                    LineSpacing::Exact(-dya)
+                } else {
+                    LineSpacing::AtLeast(dya)
+                });
+            }
+            0x2405 => p.props.keep_lines = Some(b != 0),
+            0x2406 => p.props.keep_next = Some(b != 0),
+            0x2407 => p.props.page_break_before = Some(b != 0),
+            0x2431 => p.props.widow_control = Some(b != 0),
+            0x260A => p.ilvl = b.min(8),
+            0x460B => p.ilfo = u16_at(s.arg, 0),
+            0x2416 => p.in_table = b != 0,
+            0x2417 => p.ttp = b != 0,
+            0x6649 => p.in_table = u32_at(s.arg, 0) > 0,
+            0x2640 => {
+                if b < 9 {
+                    p.props.outline_level = Some(b)
+                }
+            }
+            0xD608 => {
+                let n = u8_at(s.arg, 0) as usize;
+                p.cells = (0..=n).map(|i| i16_at(s.arg, 1 + i * 2)).collect();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// FC-keyed formatting runs from an FKP table (`PlcBteChpx` / `PlcBtePapx`).
+struct Runs {
+    /// (fc start, fc end, grpprl, istd)
+    runs: Vec<(u32, u32, Vec<u8>, u16)>,
+}
+
+impl Runs {
+    fn at(&self, fc: u32) -> Option<&(u32, u32, Vec<u8>, u16)> {
+        let i = self.runs.partition_point(|r| r.1 <= fc);
+        self.runs.get(i).filter(|r| r.0 <= fc && fc < r.1)
+    }
+}
+
+fn read_fkps(word: &[u8], table: &[u8], fc: u32, lcb: u32, papx: bool) -> Runs {
+    let mut runs = Vec::new();
+    let plc = &table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
+    if plc.len() < 8 {
+        return Runs { runs };
+    }
+    let n = (plc.len() - 4) / 8;
+    for k in 0..n {
+        let pn = u32_at(plc, (n + 1) * 4 + k * 4) & 0x3FFFFF;
+        let page = match word.get(pn as usize * 512..pn as usize * 512 + 512) {
+            Some(p) => p,
+            None => continue,
+        };
+        let crun = page[511] as usize;
+        for i in 0..crun {
+            let fa = u32_at(page, i * 4);
+            let fb = u32_at(page, (i + 1) * 4);
+            if papx {
+                let bx = (crun + 1) * 4 + i * 13;
+                let off = page[bx] as usize * 2;
+                if off == 0 {
+                    runs.push((fa, fb, Vec::new(), 0));
+                    continue;
+                }
+                let cb = page[off] as usize;
+                let (start, size) = if cb != 0 { (off + 1, 2 * cb - 1) } else { (off + 2, 2 * page.get(off + 1).copied().unwrap_or(0) as usize) };
+                let data = page.get(start..(start + size).min(512)).unwrap_or(&[]);
+                let istd = u16_at(data, 0);
+                runs.push((fa, fb, data.get(2..).unwrap_or(&[]).to_vec(), istd));
+            } else {
+                let off = page[(crun + 1) * 4 + i] as usize * 2;
+                if off == 0 {
+                    runs.push((fa, fb, Vec::new(), 0));
+                    continue;
+                }
+                let cb = page[off] as usize;
+                runs.push((fa, fb, page.get(off + 1..(off + 1 + cb).min(512)).unwrap_or(&[]).to_vec(), 0));
+            }
+        }
+    }
+    runs.sort_by_key(|r| r.0);
+    Runs { runs }
+}
+
+struct StyleDef {
+    name: String,
+    sti: u16,
+    kind: u16,
+    base: u16,
+    next: u16,
+    papx: Vec<u8>,
+    chpx: Vec<u8>,
+}
+
+fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
+    let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
+    let cb_stshi = u16_at(b, 0) as usize;
+    let cstd = u16_at(b, 2) as usize;
+    let cb_base = u16_at(b, 4) as usize;
+    let default_ftc = u16_at(b, 14);
+    let mut out = Vec::with_capacity(cstd);
+    let mut o = 2 + cb_stshi;
+    for _ in 0..cstd {
+        let cb = u16_at(b, o) as usize;
+        o += 2;
+        if cb == 0 {
+            out.push(None);
+            continue;
+        }
+        let std = b.get(o..o + cb).unwrap_or(&[]);
+        o += cb;
+        let sti = u16_at(std, 0) & 0x0FFF;
+        let w2 = u16_at(std, 2);
+        let w3 = u16_at(std, 4);
+        let (kind, base) = (w2 & 0xF, w2 >> 4);
+        let (cupx, next) = (w3 & 0xF, w3 >> 4);
+        let mut p = cb_base;
+        let cch = u16_at(std, p) as usize;
+        p += 2;
+        let name: String = (0..cch).map(|i| u16_at(std, p + i * 2)).collect::<Vec<u16>>().iter().map(|&u| char::from_u32(u as u32).unwrap_or('?')).collect();
+        p += (cch + 1) * 2;
+        let mut upx = Vec::new();
+        for _ in 0..cupx {
+            let n = u16_at(std, p) as usize;
+            p += 2;
+            upx.push(std.get(p..p + n).unwrap_or(&[]).to_vec());
+            p += n + (n & 1);
+        }
+        let (papx, chpx) = match kind {
+            1 => (upx.first().map(|u| u.get(2..).unwrap_or(&[]).to_vec()).unwrap_or_default(), upx.get(1).cloned().unwrap_or_default()),
+            2 => (Vec::new(), upx.first().cloned().unwrap_or_default()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        out.push(Some(StyleDef { name, sti, kind, base, next, papx, chpx }));
+    }
+    (out, default_ftc)
+}
+
+fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<String> {
+    let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
+    let n = u16_at(b, 0) as usize;
+    let mut o = 4;
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let len = u8_at(b, o) as usize;
+        let ffn = b.get(o + 1..o + 1 + len).unwrap_or(&[]);
+        let mut name = String::new();
+        let mut i = 39;
+        while i + 1 < ffn.len() {
+            let u = u16_at(ffn, i);
+            if u == 0 {
+                break;
+            }
+            name.push(char::from_u32(u as u32).unwrap_or('?'));
+            i += 2;
+        }
+        out.push(name);
+        o += 1 + len;
+    }
+    out
+}
+
+fn style_id(def: &StyleDef) -> String {
+    match def.sti {
+        0 => "Normal".into(),
+        1..=9 => format!("Heading{}", def.sti),
+        _ => {
+            let id: String = def.name.chars().filter(|c| c.is_alphanumeric()).collect();
+            if id.is_empty() { format!("Style{}", def.sti) } else { id }
+        }
+    }
+}
+
+/// Lists: (abstract definitions by lsid, ilfo → lsid).
+fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32, fonts: &[String]) -> Numbering {
+    let mut num = Numbering::default();
+    let b = table.get(fc_lst as usize..(fc_lst + lcb_lst) as usize).unwrap_or(&[]);
+    let clst = i16_at(b, 0).max(0) as usize;
+    let mut lsids = Vec::new();
+    let mut simple = Vec::new();
+    for i in 0..clst {
+        let o = 2 + i * 28;
+        lsids.push(i32_at(b, o));
+        simple.push(u8_at(b, o + 26) & 1 != 0);
+    }
+    let mut o = 2 + clst * 28;
+    for (i, &lsid) in lsids.iter().enumerate() {
+        let nlvl = if simple[i] { 1 } else { 9 };
+        let mut levels = Vec::new();
+        for ilvl in 0..nlvl {
+            let lvl = b.get(o..).unwrap_or(&[]);
+            let start = i32_at(lvl, 0).max(0) as u32;
+            let nfc = u8_at(lvl, 4);
+            let jc = u8_at(lvl, 5) & 3;
+            let follow = u8_at(lvl, 15);
+            let cb_chpx = u8_at(lvl, 24) as usize;
+            let cb_papx = u8_at(lvl, 25) as usize;
+            let papx = lvl.get(28..28 + cb_papx).unwrap_or(&[]);
+            let chpx = lvl.get(28 + cb_papx..28 + cb_papx + cb_chpx).unwrap_or(&[]);
+            let xo = 28 + cb_papx + cb_chpx;
+            let cch = u16_at(lvl, xo) as usize;
+            let raw: Vec<u16> = (0..cch).map(|k| u16_at(lvl, xo + 2 + k * 2)).collect();
+            o += xo + 2 + cch * 2;
+            let format = match nfc {
+                0 => NumFormat::Decimal,
+                1 => NumFormat::UpperRoman,
+                2 => NumFormat::LowerRoman,
+                3 => NumFormat::UpperLetter,
+                4 => NumFormat::LowerLetter,
+                22 => NumFormat::DecimalZero,
+                23 => NumFormat::Bullet,
+                255 => NumFormat::None,
+                _ => NumFormat::Decimal,
+            };
+            let mut text = String::new();
+            for &u in &raw {
+                if u < 9 {
+                    text.push_str(&format!("%{}", u + 1));
+                } else {
+                    let c = match u {
+                        0xF0B7 | 0xF0A5 | 0xF0F0..=0xF0FF => '•',
+                        0xF0A7 => '▪',
+                        0xF0D8 => '➢',
+                        0xF076 => '❖',
+                        0xF0FC => '✓',
+                        0xF06F => '◦',
+                        0xF000..=0xF0FF => '•',
+                        u => char::from_u32(u as u32).unwrap_or('•'),
+                    };
+                    text.push(c);
+                }
+            }
+            let mut lv = Level::new(ilvl as u8, format.clone(), &text, 0, 0);
+            lv.para = ParaProps::default();
+            lv.start = start;
+            lv.align = match jc {
+                1 => Align::Center,
+                2 => Align::Right,
+                _ => Align::Left,
+            };
+            lv.suffix = match follow {
+                1 => Suffix::Space,
+                2 => Suffix::Nothing,
+                _ => Suffix::Tab,
+            };
+            let mut pap = Pap::default();
+            apply_pap(&mut pap, papx);
+            lv.para = pap.props;
+            apply_chp(&mut lv.chars, chpx, fonts);
+            if format == NumFormat::Bullet {
+                lv.chars.fonts = Fonts::all("Arial");
+            }
+            levels.push(lv);
+        }
+        num.abstracts.push(AbstractNum { id: i as i32, levels, multi_level_type: None, source_xml: None });
+        let _ = lsid;
+    }
+    let lf = table.get(fc_lfo as usize..(fc_lfo + lcb_lfo) as usize).unwrap_or(&[]);
+    let n = i32_at(lf, 0).max(0) as usize;
+    for k in 0..n {
+        let lsid = i32_at(lf, 4 + k * 16);
+        if let Some(ai) = lsids.iter().position(|&l| l == lsid) {
+            num.nums.push(Num { id: k as i32 + 1, abstract_id: ai as i32, overrides: Vec::new() });
+        }
+    }
+    num
+}
+
+struct Text {
+    /// (char, fc) for every CP.
+    chars: Vec<(u16, u32)>,
+}
+
+fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len: usize, fc_min: u32) -> Text {
+    let clx = table.get(fc_clx as usize..(fc_clx + lcb_clx) as usize).unwrap_or(&[]);
+    let mut i = 0;
+    while i < clx.len() && clx[i] == 0x01 {
+        let cb = i16_at(clx, i + 1).max(0) as usize;
+        i += 3 + cb;
+    }
+    let mut chars = Vec::new();
+    if i < clx.len() && clx[i] == 0x02 {
+        let lcb = u32_at(clx, i + 1) as usize;
+        let plc = clx.get(i + 5..i + 5 + lcb).unwrap_or(&[]);
+        let n = (plc.len().saturating_sub(4)) / 12;
+        for k in 0..n {
+            let cp0 = u32_at(plc, k * 4);
+            let cp1 = u32_at(plc, (k + 1) * 4);
+            let pcd = (n + 1) * 4 + k * 8;
+            let fcc = u32_at(plc, pcd + 2);
+            let compressed = fcc & 0x4000_0000 != 0;
+            let fc = fcc & 0x3FFF_FFFF;
+            for j in 0..cp1.saturating_sub(cp0) {
+                if compressed {
+                    let off = fc / 2 + j;
+                    let byte = u8_at(word, off as usize);
+                    let ch = encoding_rs::WINDOWS_1252.decode_without_bom_handling(&[byte]).0.chars().next().unwrap_or('?') as u32;
+                    chars.push((ch as u16, off));
+                } else {
+                    let off = fc + j * 2;
+                    chars.push((u16_at(word, off as usize), off));
+                }
+            }
+        }
+    } else {
+        // Non-complex file: one 8-bit piece at fcMin.
+        for j in 0..fallback_len {
+            let off = fc_min + j as u32;
+            chars.push((u8_at(word, off as usize) as u16, off));
+        }
+    }
+    Text { chars }
+}
+
+struct Ctx<'a> {
+    text: &'a Text,
+    chpx: Runs,
+    papx: Runs,
+    fonts: Vec<String>,
+    styles: Vec<Option<StyleDef>>,
+    style_ids: Vec<Option<String>>,
+    footnote_refs: HashMap<u32, u32>,
+}
+
+impl Ctx<'_> {
+    fn pap_at(&self, fc: u32) -> Pap {
+        let mut p = Pap::default();
+        if let Some(r) = self.papx.at(fc) {
+            p.istd = r.3;
+            apply_pap(&mut p, &r.2);
+        }
+        if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
+            && id != "Normal"
+        {
+            p.props.style = Some(id.as_str().into());
+        }
+        if p.ilfo > 0 && p.ilfo < 0xF000 {
+            p.props.numbering = Some(Some(NumRef { num_id: p.ilfo as i32, level: p.ilvl }));
+        } else if p.ilfo == 0 && self.papx.at(fc).is_some_and(|r| sprms(&r.2).iter().any(|s| s.op == 0x460B)) {
+            p.props.numbering = Some(None);
+        }
+        p
+    }
+
+    fn chp_at(&self, fc: u32) -> CharProps {
+        let mut c = CharProps::default();
+        if let Some(r) = self.chpx.at(fc) {
+            apply_chp(&mut c, &r.2, &self.fonts);
+            if let Some(s) = sprms(&r.2).iter().find(|s| s.op == 0x4A30)
+                && let Some(Some(id)) = self.style_ids.get(u16_at(s.arg, 0) as usize)
+                && id != "DefaultParagraphFont"
+            {
+                c.style = Some(id.as_str().into());
+            }
+        }
+        c
+    }
+
+    /// A paragraph from CPs `a..b` (the mark excluded).
+    fn para(&self, a: usize, b: usize, pap: &Pap) -> Paragraph {
+        let mut p = Paragraph { props: pap.props.clone(), ..Default::default() };
+        if let Some(&(_, fc)) = self.text.chars.get(b) {
+            p.mark = Arc::new(self.chp_at(fc));
+        }
+        // Fields: skip instructions (0x13 … 0x14), keep results; HYPERLINK becomes a link.
+        let mut field_depth = 0usize;
+        let mut in_instr: Vec<bool> = Vec::new();
+        let mut instr = String::new();
+        let mut link: Option<Arc<str>> = None;
+        // A PAGE/NUMPAGES field: its result is skipped and a live field inserted at the end.
+        let mut page_field: Option<(FieldKind, Arc<CharProps>)> = None;
+        let mut buf = String::new();
+        let mut cur: Option<CharProps> = None;
+        let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
+            if !buf.is_empty() {
+                let at = p.len();
+                p.insert_str(at, buf, &Arc::new(cur.clone().unwrap_or_default()));
+                buf.clear();
+            }
+        };
+        for cp in a..b {
+            let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
+            match ch {
+                0x13 => {
+                    field_depth += 1;
+                    in_instr.push(true);
+                    if field_depth == 1 {
+                        instr.clear();
+                    }
+                    continue;
+                }
+                0x14 => {
+                    if let Some(last) = in_instr.last_mut() {
+                        *last = false;
+                    }
+                    if field_depth == 1 {
+                        let mut it = instr.split_whitespace();
+                        match it.next().map(|w| w.to_ascii_uppercase()) {
+                            Some(w) if w == "HYPERLINK" => {
+                                let target: Vec<&str> = it.filter(|w| !w.starts_with('\\')).collect();
+                                link = target.first().map(|t| t.trim_matches('"').into());
+                            }
+                            Some(w) if w == "PAGE" || w == "NUMPAGES" || w == "SECTIONPAGES" => {
+                                let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
+                                page_field = Some((kind, Arc::new(self.chp_at(fc))));
+                            }
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
+                0x15 => {
+                    field_depth = field_depth.saturating_sub(1);
+                    in_instr.pop();
+                    if field_depth == 0 {
+                        link = None;
+                        if let Some((kind, props)) = page_field.take() {
+                            flush(&mut p, &mut buf, &cur);
+                            let instr: Arc<str> = if kind == FieldKind::Page { "PAGE".into() } else { "NUMPAGES".into() };
+                            let at = p.len();
+                            p.insert_object(at, Inline::Field(Field { kind, instr, result: "1".into() }), &props);
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if in_instr.iter().any(|&x| x) {
+                if field_depth == 1 {
+                    instr.push(char::from_u32(ch as u32).unwrap_or(' '));
+                }
+                continue;
+            }
+            if page_field.is_some() {
+                continue;
+            }
+            let mut props = self.chp_at(fc);
+            if let Some(l) = &link {
+                props.link = Some(l.clone());
+                props.style = Some("Hyperlink".into());
+            }
+            if cur.as_ref() != Some(&props) {
+                flush(&mut p, &mut buf, &cur);
+                cur = Some(props.clone());
+            }
+            match ch {
+                0x09 => buf.push('\t'),
+                0x0B => buf.push(LINE_BREAK),
+                0x0C => buf.push(PAGE_BREAK),
+                0x0E => buf.push(COLUMN_BREAK),
+                0x1E => buf.push('\u{2011}'),
+                0x1F => buf.push('\u{00AD}'),
+                0x02 => {
+                    flush(&mut p, &mut buf, &cur);
+                    if let Some(&id) = self.footnote_refs.get(&(cp as u32)) {
+                        let at = p.len();
+                        let mut sup = props.clone();
+                        sup.vert_align = Some(VertAlign::Super);
+                        p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(sup));
+                    }
+                }
+                0x01 | 0x03 | 0x04 | 0x05 | 0x07 | 0x08 | 0x0D => {}
+                c if c < 0x20 => {}
+                c => {
+                    // UTF-16 surrogate pairs.
+                    if (0xD800..0xDC00).contains(&c) {
+                        if let Some(&(lo, _)) = self.text.chars.get(cp + 1)
+                            && let Some(ch) = char::decode_utf16([c, lo]).next().and_then(Result::ok)
+                        {
+                            buf.push(ch);
+                        }
+                    } else if !(0xDC00..0xE000).contains(&c) {
+                        buf.push(char::from_u32(c as u32).unwrap_or('\u{FFFD}'));
+                    }
+                }
+            }
+        }
+        flush(&mut p, &mut buf, &cur);
+        p.normalize_runs();
+        p
+    }
+
+    /// Blocks of a story `a..b`, building tables from in-table paragraphs.
+    fn blocks(&self, a: usize, b: usize, section_ends: &[(usize, Section)]) -> Vec<Block> {
+        let mut out = Vec::new();
+        let mut start = a;
+        let mut cell: Vec<Block> = Vec::new();
+        let mut row: Vec<Cell> = Vec::new();
+        let mut rows: Vec<(Vec<Cell>, Vec<i16>)> = Vec::new();
+        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>)>, out: &mut Vec<Block>| {
+            if rows.is_empty() {
+                return;
+            }
+            let bounds = rows.iter().map(|r| &r.1).max_by_key(|c| c.len()).cloned().unwrap_or_default();
+            let grid: Vec<i32> = bounds.windows(2).map(|w| (w[1] as i32 - w[0] as i32).max(100)).collect();
+            let border = Border::single(4, Rgb::BLACK);
+            let mut t = Table {
+                props: TableProps {
+                    borders: Some(Borders { top: Some(border), left: Some(border), bottom: Some(border), right: Some(border), between: Some(border), inside_v: Some(border) }),
+                    indent: bounds.first().map(|&x| x as i32),
+                    ..Default::default()
+                },
+                grid: grid.clone(),
+                rows: Vec::new(),
+                rev: next_rev(),
+            };
+            for (cells, cb) in rows.drain(..) {
+                let mut cells = cells;
+                for (k, c) in cells.iter_mut().enumerate() {
+                    let w = cb.get(k + 1).zip(cb.get(k)).map_or(0, |(b, a)| (*b as i32 - *a as i32).max(0));
+                    c.props.width = TblWidth { w, kind: WidthType::Dxa };
+                    c.props.grid_span = 1;
+                }
+                t.rows.push(Row { props: RowProps::default(), cells });
+            }
+            if t.grid.is_empty() {
+                let n = t.rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
+                t.grid = vec![9000 / n as i32; n];
+            }
+            out.push(Block::Table(Arc::new(t)));
+        };
+        for cp in a..b {
+            let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
+            let section_end = section_ends.iter().find(|(end, _)| *end == cp + 1);
+            if ch != 0x0D && ch != 0x07 && !(ch == 0x0C && section_end.is_some()) {
+                continue;
+            }
+            let pap = self.pap_at(fc);
+            if pap.in_table {
+                if ch == 0x07 && pap.ttp {
+                    rows.push((std::mem::take(&mut row), pap.cells.clone()));
+                    start = cp + 1;
+                    continue;
+                }
+                let para = self.para(start, cp, &pap);
+                cell.push(Block::para(para));
+                if ch == 0x07 {
+                    row.push(Cell { props: CellProps { grid_span: 1, ..Default::default() }, blocks: std::mem::take(&mut cell) });
+                }
+            } else {
+                if !row.is_empty() {
+                    rows.push((std::mem::take(&mut row), Vec::new()));
+                }
+                flush_table(&mut rows, &mut out);
+                let mut para = self.para(start, cp, &pap);
+                if let Some((_, s)) = section_end {
+                    para.section = Some(Arc::new(s.clone()));
+                }
+                out.push(Block::para(para));
+            }
+            start = cp + 1;
+        }
+        if !row.is_empty() {
+            rows.push((row, Vec::new()));
+        }
+        flush_table(&mut rows, &mut out);
+        out
+    }
+}
+
+fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Section)> {
+    let plc = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
+    if plc.len() < 16 {
+        return Vec::new();
+    }
+    let n = (plc.len() - 4) / 16;
+    let mut out = Vec::new();
+    for k in 0..n {
+        let cp_end = u32_at(plc, (k + 1) * 4) as usize;
+        let sed = (n + 1) * 4 + k * 12;
+        let fc_sepx = u32_at(plc, sed + 2);
+        let mut s = Section::default();
+        if fc_sepx != 0xFFFF_FFFF {
+            let cb = i16_at(word, fc_sepx as usize).max(0) as usize;
+            let g = word.get(fc_sepx as usize + 2..fc_sepx as usize + 2 + cb).unwrap_or(&[]);
+            for sp in sprms(g) {
+                let w = u16_at(sp.arg, 0) as i32;
+                let b = sp.arg.first().copied().unwrap_or(0);
+                match sp.op {
+                    0xB01F => s.page_w = w,
+                    0xB020 => s.page_h = w,
+                    0xB021 => s.margin_left = w,
+                    0xB022 => s.margin_right = w,
+                    0x9023 => s.margin_top = (w as i16 as i32).abs(),
+                    0x9024 => s.margin_bottom = (w as i16 as i32).abs(),
+                    0xB017 => s.header_dist = w,
+                    0xB018 => s.footer_dist = w,
+                    0xB025 => s.gutter = w,
+                    0x301D => s.landscape = b == 2,
+                    0x500B => s.columns = (w as u16 + 1).clamp(1, 16),
+                    0x900C => s.column_space = w,
+                    0x300A => s.title_page = b != 0,
+                    0x3009 => {
+                        s.start = match b {
+                            0 => SectionStart::Continuous,
+                            1 => SectionStart::NextColumn,
+                            3 => SectionStart::EvenPage,
+                            4 => SectionStart::OddPage,
+                            _ => SectionStart::NextPage,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.push((cp_end, s));
+    }
+    out
+}
+
+pub fn read(bytes: &[u8]) -> Result<Document, Error> {
+    let mut cfb = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a Word document: {e}")))?;
+    let mut word = Vec::new();
+    cfb.open_stream("/WordDocument").map_err(|_| Error::Format("no WordDocument stream".into()))?.read_to_end(&mut word)?;
+    if u16_at(&word, 0) != 0xA5EC {
+        return Err(Error::Format("not a Word 97+ document".into()));
+    }
+    let nfib = u16_at(&word, 2);
+    if nfib < 101 {
+        return Err(Error::Unsupported("Word 6/95 documents".into()));
+    }
+    let flags = u16_at(&word, 0x0A);
+    if flags & 0x0100 != 0 {
+        return Err(Error::Unsupported("password-protected documents".into()));
+    }
+    let table_name = if flags & 0x0200 != 0 { "/1Table" } else { "/0Table" };
+    let mut table = Vec::new();
+    if let Ok(mut s) = cfb.open_stream(table_name) {
+        s.read_to_end(&mut table)?;
+    }
+    let lw = |i: usize| u32_at(&word, 0x40 + i * 4);
+    let ccp_text = lw(3) as usize;
+    let ccp_ftn = lw(4) as usize;
+    let ccp_hdd = lw(5) as usize;
+    let fc_min = u32_at(&word, 0x18);
+    let csw = u16_at(&word, 0x20) as usize;
+    let cslw_at = 0x22 + csw * 2;
+    let cslw = u16_at(&word, cslw_at) as usize;
+    let fclcb_at = cslw_at + 2 + cslw * 4 + 2;
+    let fc = |i: usize| (u32_at(&word, fclcb_at + i * 8), u32_at(&word, fclcb_at + i * 8 + 4));
+    let (fc_stsh, lcb_stsh) = fc(1);
+    let (fc_fnd_ref, lcb_fnd_ref) = fc(2);
+    let (fc_fnd_txt, lcb_fnd_txt) = fc(3);
+    let (fc_sed, lcb_sed) = fc(6);
+    let (fc_hdd, lcb_hdd) = fc(11);
+    let (fc_chpx, lcb_chpx) = fc(12);
+    let (fc_papx, lcb_papx) = fc(13);
+    let (fc_ffn, lcb_ffn) = fc(15);
+    let (fc_clx, lcb_clx) = fc(33);
+    let (fc_lst, lcb_lst) = fc(73);
+    let (fc_lfo, lcb_lfo) = fc(74);
+
+    let text = read_text(&word, &table, fc_clx, lcb_clx, ccp_text + ccp_ftn + ccp_hdd + 1, fc_min);
+    let fonts = read_fonts(&table, fc_ffn, lcb_ffn);
+    let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
+    let style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
+
+    let mut doc = Document::default();
+    // Styles.
+    let mut default_chars = CharProps { size: Some(20), ..Default::default() };
+    if let Some(f) = fonts.get(default_ftc as usize) {
+        default_chars.fonts = Fonts::all(f);
+    }
+    let mut styles = Vec::new();
+    for (i, d) in std_defs.iter().enumerate() {
+        let Some(d) = d else { continue };
+        let kind = match d.kind {
+            1 => StyleKind::Paragraph,
+            2 => StyleKind::Character,
+            3 => StyleKind::Table,
+            _ => continue,
+        };
+        let id = style_ids[i].clone().unwrap_or_default();
+        let mut st = Style::para(&id, if d.name.is_empty() { &id } else { &d.name });
+        st.kind = kind;
+        st.based_on = style_ids.get(d.base as usize).cloned().flatten().filter(|_| d.base != 0x0FFF).map(Into::into);
+        st.next = style_ids.get(d.next as usize).cloned().flatten().map(Into::into);
+        let mut pap = Pap::default();
+        apply_pap(&mut pap, &d.papx);
+        st.para = pap.props;
+        if (1..=9).contains(&d.sti) {
+            st.para.outline_level = Some(d.sti as u8 - 1);
+        }
+        if pap.ilfo > 0 && pap.ilfo < 0xF000 {
+            st.para.numbering = Some(Some(NumRef { num_id: pap.ilfo as i32, level: pap.ilvl }));
+        }
+        apply_chp(&mut st.chars, &d.chpx, &fonts);
+        st.is_default = d.sti == 0 && kind == StyleKind::Paragraph;
+        st.q_format = true;
+        styles.push(st);
+    }
+    if !styles.iter().any(|s| s.is_default) {
+        let mut n = Style::para("Normal", "Normal");
+        n.is_default = true;
+        styles.push(n);
+    }
+    if !styles.iter().any(|s| &*s.id == "Hyperlink")
+        && let Some(h) = StyleSheet::google_docs_defaults().get("Hyperlink")
+    {
+        styles.push(h.clone());
+    }
+    doc.styles = Arc::new(StyleSheet::new(default_chars, ParaProps { widow_control: Some(true), ..Default::default() }, styles));
+    doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts));
+    doc.settings = Arc::new(Settings { default_tab: 720, compat_mode: 11, ..Default::default() });
+
+    // Footnotes: references in the main text and their text ranges in the footnote story.
+    let mut footnote_refs = HashMap::new();
+    let refs = table.get(fc_fnd_ref as usize..(fc_fnd_ref + lcb_fnd_ref) as usize).unwrap_or(&[]);
+    let nrefs = if refs.len() >= 4 { (refs.len() - 4) / 6 } else { 0 };
+    for k in 0..nrefs {
+        footnote_refs.insert(u32_at(refs, k * 4), k as u32 + 1);
+    }
+    let sections = read_sections(&word, &table, fc_sed, lcb_sed);
+    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs };
+    let _ = &ctx.styles;
+    // Section breaks other than the last end paragraphs; the last is the document's.
+    let (body_breaks, last) = match sections.split_last() {
+        Some((last, rest)) => (rest.to_vec(), Some(last.1.clone())),
+        None => (Vec::new(), None),
+    };
+    let mut body = ctx.blocks(0, ccp_text, &body_breaks);
+    if body.is_empty() {
+        body.push(Block::para(Paragraph::default()));
+    }
+    doc.body = body;
+    let mut final_section = last.unwrap_or_default();
+    // Footnote texts.
+    let txt = table.get(fc_fnd_txt as usize..(fc_fnd_txt + lcb_fnd_txt) as usize).unwrap_or(&[]);
+    let ntxt = if txt.len() >= 4 { txt.len() / 4 - 1 } else { 0 };
+    let mut notes = Vec::new();
+    for k in 0..ntxt.min(nrefs) {
+        let a = ccp_text + u32_at(txt, k * 4) as usize;
+        let b = ccp_text + u32_at(txt, (k + 1) * 4) as usize;
+        let mut blocks = ctx.blocks(a, b, &[]);
+        if let Some(Block::Para(first)) = blocks.first_mut() {
+            let f = Arc::make_mut(first);
+            let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+            f.insert_object(0, Inline::FootnoteRef(k as u32 + 1), &num);
+        }
+        notes.push(Note { id: k as u32 + 1, blocks });
+    }
+    doc.footnotes = Arc::new(notes);
+    // Headers and footers of the first section: stories 6.. are (even hdr, odd hdr, even ftr,
+    // odd ftr, first hdr, first ftr) per section.
+    let hdd = table.get(fc_hdd as usize..(fc_hdd + lcb_hdd) as usize).unwrap_or(&[]);
+    let nhdd = if hdd.len() >= 8 { hdd.len() / 4 - 1 } else { 0 };
+    let base = ccp_text + ccp_ftn;
+    let mut hfs = Vec::new();
+    let story = |i: usize| -> Option<(usize, usize)> {
+        if i + 1 > nhdd {
+            return None;
+        }
+        let a = base + u32_at(hdd, i * 4) as usize;
+        let b = base + u32_at(hdd, (i + 1) * 4) as usize;
+        (b > a + 1).then_some((a, b))
+    };
+    for (slot, kind, is_header, which) in [(7, HfKind::Header, true, 0), (9, HfKind::Footer, false, 0), (10, HfKind::Header, true, 1), (11, HfKind::Footer, false, 1)] {
+        if let Some((a, b)) = story(slot) {
+            let blocks = ctx.blocks(a, b, &[]);
+            let has_text = blocks.iter().any(|bl| bl.as_para().is_none_or(|p| !p.text.trim().is_empty()));
+            if !has_text {
+                continue;
+            }
+            hfs.push(HeaderFooter { kind, blocks });
+            let idx = Some((hfs.len() - 1) as u32);
+            let refs = if is_header { &mut final_section.headers } else { &mut final_section.footers };
+            if which == 0 {
+                refs.default = idx;
+            } else {
+                refs.first = idx;
+            }
+        }
+    }
+    doc.header_footers = Arc::new(hfs);
+    // Page numbers in headers/footers are PAGE fields whose result we kept as text; good enough.
+    doc.final_section = Arc::new(final_section);
+    doc.preserved = Arc::new(Preserved { format: SourceFormat::Doc, ..Default::default() });
+    doc.styles_changed();
+    Ok(doc)
 }

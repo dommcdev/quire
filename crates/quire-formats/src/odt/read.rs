@@ -1,0 +1,968 @@
+//! ODT → model.
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+
+use quire_model::numbering::*;
+use quire_model::style::*;
+use quire_model::units::parse_length_twips;
+use quire_model::*;
+
+use super::{from_odf_style_id, parse_color};
+use crate::Error;
+use crate::xml::{self, El, Node};
+
+pub fn read(bytes: &[u8]) -> Result<Document, Error> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a zip: {e}")))?;
+    let mut parts: HashMap<String, Arc<[u8]>> = HashMap::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).map_err(|e| Error::Format(e.to_string()))?;
+        if f.is_dir() {
+            continue;
+        }
+        let mut buf = Vec::with_capacity(f.size() as usize);
+        f.read_to_end(&mut buf).map_err(Error::Io)?;
+        parts.insert(f.name().to_owned(), buf.into());
+    }
+    let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
+    let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
+    let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0 };
+    r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
+    r.doc.numbering = Arc::new(Numbering::default());
+    if let Some(st) = &styles {
+        if let Some(fs) = st.child("office:styles") {
+            r.read_named_styles(fs);
+        }
+        if let Some(a) = st.child("office:automatic-styles") {
+            r.read_auto_styles(a);
+        }
+    }
+    if let Some(a) = content.child("office:automatic-styles") {
+        r.read_auto_styles(a);
+    }
+    r.build_stylesheet();
+    if let Some(st) = &styles
+        && let Some(ms) = st.child("office:master-styles")
+    {
+        r.read_masters(ms);
+    }
+    // Page setup and headers/footers from the "Standard" master (or the first).
+    let master = r.masters.get("Standard").or_else(|| r.masters.values().next()).cloned();
+    if let Some((layout, header, footer)) = master {
+        let mut sect = r.page_layouts.get(&layout).cloned().unwrap_or_default();
+        let hfs = Arc::make_mut(&mut r.doc.header_footers);
+        if let Some(h) = header {
+            hfs.push(HeaderFooter { kind: HfKind::Header, blocks: h });
+            sect.headers.default = Some((hfs.len() - 1) as u32);
+        }
+        if let Some(f) = footer {
+            hfs.push(HeaderFooter { kind: HfKind::Footer, blocks: f });
+            sect.footers.default = Some((hfs.len() - 1) as u32);
+        }
+        r.doc.final_section = Arc::new(sect);
+    }
+    let text = content.child("office:body").and_then(|b| b.child("office:text")).ok_or_else(|| Error::Format("no office:text".into()))?;
+    let mut blocks = Vec::new();
+    r.read_blocks(text, &mut blocks, None);
+    if blocks.is_empty() {
+        blocks.push(Block::para(Paragraph::default()));
+    }
+    r.doc.body = blocks;
+    if let Some(meta) = parts.get("meta.xml").and_then(|b| xml::parse(b).ok()) {
+        r.doc.title = meta.find("dc:title").map(|t| t.text()).filter(|t| !t.trim().is_empty()).map(Into::into);
+    }
+    let mut doc = r.doc;
+    doc.preserved = Arc::new(Preserved { format: SourceFormat::Odt, ..Default::default() });
+    doc.styles_changed();
+    Ok(doc)
+}
+
+/// A style as ODF defines it, before resolving into our model.
+#[derive(Clone, Default)]
+struct OdfStyle {
+    family: String,
+    parent: Option<String>,
+    display: Option<String>,
+    next: Option<String>,
+    para: ParaProps,
+    chars: CharProps,
+    /// A page break before (`fo:break-before="page"`) or a master page change.
+    master_page: Option<String>,
+    list_style: Option<String>,
+    table: TableProps,
+    cell: CellProps,
+    column_width: Option<i32>,
+    row_height: Option<(i32, bool)>,
+    outline: Option<u8>,
+}
+
+struct Reader<'a> {
+    parts: &'a HashMap<String, Arc<[u8]>>,
+    auto: HashMap<String, OdfStyle>,
+    named: HashMap<String, OdfStyle>,
+    lists: HashMap<String, El>,
+    doc: Document,
+    /// List style name → numId.
+    list_ids: HashMap<String, i32>,
+    page_layouts: HashMap<String, Section>,
+    /// Master page name → (page layout, header blocks, footer blocks).
+    masters: HashMap<String, (String, Option<Vec<Block>>, Option<Vec<Block>>)>,
+    note_id: u32,
+    comment_id: u32,
+}
+
+fn len(e: &El, a: &str) -> Option<i32> {
+    e.attr(a).and_then(parse_length_twips)
+}
+
+fn border_of(v: &str) -> Option<Border> {
+    // "0.5pt solid #000000"
+    let v = v.trim();
+    if v == "none" || v.is_empty() {
+        return None;
+    }
+    let mut width = 0.5f32;
+    let mut style = BorderStyle::Single;
+    let mut color = Color::Auto;
+    for part in v.split_whitespace() {
+        if let Some(t) = parse_length_twips(part) {
+            width = t as f32 / 20.0;
+        } else if part.starts_with('#') {
+            color = parse_color(part).map_or(Color::Auto, Color::Rgb);
+        } else {
+            style = match part {
+                "double" => BorderStyle::Double,
+                "dotted" => BorderStyle::Dotted,
+                "dashed" => BorderStyle::Dashed,
+                "none" | "hidden" => BorderStyle::None,
+                _ => BorderStyle::Single,
+            };
+        }
+    }
+    Some(Border { style, size: (width * 8.0).round().clamp(2.0, 96.0) as u16, space: 0, color })
+}
+
+impl Reader<'_> {
+    fn read_style(&self, s: &El) -> OdfStyle {
+        let mut o = OdfStyle {
+            family: s.attr("style:family").unwrap_or("paragraph").to_owned(),
+            parent: s.attr("style:parent-style-name").map(str::to_owned),
+            display: s.attr("style:display-name").map(str::to_owned),
+            next: s.attr("style:next-style-name").map(str::to_owned),
+            master_page: s.attr("style:master-page-name").filter(|m| !m.is_empty()).map(str::to_owned),
+            list_style: s.attr("style:list-style-name").filter(|m| !m.is_empty()).map(str::to_owned),
+            outline: s.attr("style:default-outline-level").and_then(|v| v.parse::<u8>().ok()).filter(|v| *v > 0).map(|v| v - 1),
+            ..Default::default()
+        };
+        if let Some(p) = s.child("style:paragraph-properties") {
+            read_para_props(p, &mut o.para);
+            if p.attr("fo:break-before") == Some("page") {
+                o.para.page_break_before = Some(true);
+            }
+        }
+        if let Some(t) = s.child("style:text-properties") {
+            read_text_props(t, &mut o.chars);
+        }
+        if let Some(t) = s.child("style:table-properties") {
+            if let Some(w) = len(t, "style:width") {
+                o.table.width = TblWidth { w, kind: WidthType::Dxa };
+            }
+            o.table.align = match t.attr("table:align") {
+                Some("center") => Some(Align::Center),
+                Some("right") => Some(Align::Right),
+                _ => None,
+            };
+            if let Some(m) = len(t, "fo:margin-left") {
+                o.table.indent = Some(m);
+            }
+            o.table.shading = t.attr("fo:background-color").and_then(parse_color);
+        }
+        if let Some(c) = s.child("style:table-column-properties") {
+            o.column_width = len(c, "style:column-width");
+        }
+        if let Some(c) = s.child("style:table-row-properties") {
+            if let Some(h) = len(c, "style:min-row-height") {
+                o.row_height = Some((h, false));
+            } else if let Some(h) = len(c, "style:row-height") {
+                o.row_height = Some((h, true));
+            }
+        }
+        if let Some(c) = s.child("style:table-cell-properties") {
+            o.cell.shading = c.attr("fo:background-color").and_then(parse_color);
+            let all = c.attr("fo:border").and_then(border_of);
+            o.cell.borders = Borders {
+                top: c.attr("fo:border-top").and_then(border_of).or(all),
+                bottom: c.attr("fo:border-bottom").and_then(border_of).or(all),
+                left: c.attr("fo:border-left").and_then(border_of).or(all),
+                right: c.attr("fo:border-right").and_then(border_of).or(all),
+                ..Default::default()
+            };
+            let pad = len(c, "fo:padding");
+            o.cell.margins = Margins {
+                top: len(c, "fo:padding-top").or(pad),
+                bottom: len(c, "fo:padding-bottom").or(pad),
+                left: len(c, "fo:padding-left").or(pad),
+                right: len(c, "fo:padding-right").or(pad),
+            };
+            o.cell.v_align = match c.attr("style:vertical-align") {
+                Some("middle") => VAlign::Center,
+                Some("bottom") => VAlign::Bottom,
+                _ => VAlign::Top,
+            };
+        }
+        o
+    }
+
+    fn read_named_styles(&mut self, s: &El) {
+        for e in s.elements() {
+            match e.name.as_str() {
+                "style:style" => {
+                    if let Some(n) = e.attr("style:name") {
+                        let st = self.read_style(e);
+                        self.named.insert(n.to_owned(), st);
+                    }
+                }
+                "style:default-style" if e.attr("style:family") == Some("paragraph") => {
+                    let st = self.read_style(e);
+                    let sheet = Arc::make_mut(&mut self.doc.styles);
+                    sheet.default_para = st.para;
+                    sheet.default_chars = st.chars;
+                }
+                "text:list-style" => {
+                    if let Some(n) = e.attr("style:name") {
+                        self.lists.insert(n.to_owned(), e.clone());
+                    }
+                }
+                "text:outline-style" => {
+                    self.lists.insert("__outline".into(), e.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn read_auto_styles(&mut self, s: &El) {
+        for e in s.elements() {
+            match e.name.as_str() {
+                "style:style" => {
+                    if let Some(n) = e.attr("style:name") {
+                        let st = self.read_style(e);
+                        self.auto.insert(n.to_owned(), st);
+                    }
+                }
+                "text:list-style" => {
+                    if let Some(n) = e.attr("style:name") {
+                        self.lists.insert(n.to_owned(), e.clone());
+                    }
+                }
+                "style:page-layout" => {
+                    if let (Some(n), Some(p)) = (e.attr("style:name"), e.child("style:page-layout-properties")) {
+                        let mut s = Section::default();
+                        if let Some(w) = len(p, "fo:page-width") {
+                            s.page_w = w;
+                        }
+                        if let Some(h) = len(p, "fo:page-height") {
+                            s.page_h = h;
+                        }
+                        s.landscape = p.attr("style:print-orientation") == Some("landscape");
+                        s.margin_top = len(p, "fo:margin-top").unwrap_or(1440);
+                        s.margin_bottom = len(p, "fo:margin-bottom").unwrap_or(1440);
+                        s.margin_left = len(p, "fo:margin-left").unwrap_or(1440);
+                        s.margin_right = len(p, "fo:margin-right").unwrap_or(1440);
+                        if let Some(c) = p.child("style:columns") {
+                            s.columns = c.attr("fo:column-count").and_then(|v| v.parse().ok()).unwrap_or(1u16).max(1);
+                            s.column_space = len(c, "fo:column-gap").unwrap_or(720);
+                        }
+                        // ODF margins don't include the header; Word's header distance is from
+                        // the page edge: put the header at the top margin and push the body down.
+                        let hdr = e.child("style:header-style").and_then(|h| h.child("style:header-footer-properties"));
+                        if let Some(h) = hdr {
+                            let min_h = len(h, "fo:min-height").unwrap_or(0);
+                            let gap = len(h, "fo:margin-bottom").unwrap_or(0);
+                            s.header_dist = s.margin_top;
+                            s.margin_top += min_h + gap;
+                        }
+                        let ftr = e.child("style:footer-style").and_then(|h| h.child("style:header-footer-properties"));
+                        if let Some(f) = ftr {
+                            let min_h = len(f, "fo:min-height").unwrap_or(0);
+                            let gap = len(f, "fo:margin-top").unwrap_or(0);
+                            s.footer_dist = s.margin_bottom;
+                            s.margin_bottom += min_h + gap;
+                        }
+                        self.page_layouts.insert(n.to_owned(), s);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Turns ODF named paragraph/text styles into our style sheet.
+    fn build_stylesheet(&mut self) {
+        let mut styles = Vec::new();
+        let names: Vec<String> = self.named.keys().cloned().collect();
+        for n in names {
+            let o = self.named[&n].clone();
+            let kind = match o.family.as_str() {
+                "paragraph" => StyleKind::Paragraph,
+                "text" => StyleKind::Character,
+                "table" => StyleKind::Table,
+                _ => continue,
+            };
+            let id = from_odf_style_id(&n);
+            let display = o.display.clone().unwrap_or_else(|| n.replace("_20_", " "));
+            let mut st = Style::para(&id, &display);
+            st.kind = kind;
+            st.based_on = o.parent.as_deref().map(from_odf_style_id).map(Into::into);
+            st.next = o.next.as_deref().map(from_odf_style_id).map(Into::into);
+            st.para = o.para.clone();
+            st.para.outline_level = st.para.outline_level.or(o.outline);
+            st.chars = o.chars.clone();
+            st.is_default = id == "Normal";
+            st.q_format = true;
+            if let Some(l) = &o.list_style
+                && let Some(num) = self.list_num(l)
+            {
+                st.para.numbering = Some(Some(NumRef { num_id: num, level: 0 }));
+            }
+            styles.push(st);
+        }
+        // Every document needs a default paragraph style.
+        if !styles.iter().any(|s| s.is_default) {
+            let mut n = Style::para("Normal", "Normal");
+            n.is_default = true;
+            styles.push(n);
+        }
+        let defaults = (self.doc.styles.default_chars.clone(), self.doc.styles.default_para.clone());
+        self.doc.styles = Arc::new(StyleSheet::new(defaults.0, defaults.1, styles));
+    }
+
+    /// The numbering instance for an ODF list style (created on first use).
+    fn list_num(&mut self, name: &str) -> Option<i32> {
+        if let Some(&id) = self.list_ids.get(name) {
+            return Some(id);
+        }
+        let ls = self.lists.get(name)?.clone();
+        let numbering = Arc::make_mut(&mut self.doc.numbering);
+        let aid = numbering.abstracts.iter().map(|a| a.id).max().map_or(0, |m| m + 1);
+        let mut levels = Vec::new();
+        for (i, lvl) in ls.elements().enumerate() {
+            let ilvl = lvl.attr("text:level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(i as u8 + 1).saturating_sub(1).min(8);
+            let (left, first) = lvl
+                .child("style:list-level-properties")
+                .map(|p| {
+                    if let Some(a) = p.child("style:list-level-label-alignment") {
+                        (len(a, "fo:margin-left").unwrap_or(720 * (ilvl as i32 + 1)), len(a, "fo:text-indent").unwrap_or(-360))
+                    } else {
+                        let space = len(p, "text:space-before").unwrap_or(0);
+                        let width = len(p, "text:min-label-width").unwrap_or(360);
+                        (space + width, -width)
+                    }
+                })
+                .unwrap_or((720 * (ilvl as i32 + 1), -360));
+            let mut level = match lvl.name.as_str() {
+                "text:list-level-style-bullet" => {
+                    let c = lvl.attr("text:bullet-char").unwrap_or("•");
+                    Level::new(ilvl, NumFormat::Bullet, c, left, -first)
+                }
+                "text:list-level-style-number" | "text:outline-level-style" => {
+                    let fmt = match lvl.attr("style:num-format").unwrap_or("1") {
+                        "a" => NumFormat::LowerLetter,
+                        "A" => NumFormat::UpperLetter,
+                        "i" => NumFormat::LowerRoman,
+                        "I" => NumFormat::UpperRoman,
+                        "" => NumFormat::None,
+                        _ => NumFormat::Decimal,
+                    };
+                    let display = lvl.attr("text:display-levels").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, ilvl + 1);
+                    let mut t = lvl.attr("style:num-prefix").unwrap_or("").to_owned();
+                    for l in (ilvl + 1 - display)..=ilvl {
+                        if l > ilvl + 1 - display {
+                            t.push('.');
+                        }
+                        t.push_str(&format!("%{}", l + 1));
+                    }
+                    t.push_str(lvl.attr("style:num-suffix").unwrap_or(""));
+                    let mut lv = Level::new(ilvl, fmt, &t, left, -first);
+                    lv.start = lvl.attr("text:start-value").and_then(|v| v.parse().ok()).unwrap_or(1);
+                    lv
+                }
+                _ => continue,
+            };
+            if let Some(tp) = lvl.child("style:text-properties") {
+                read_text_props(tp, &mut level.chars);
+            }
+            levels.push(level);
+        }
+        if levels.is_empty() {
+            return None;
+        }
+        numbering.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: None, source_xml: None });
+        let nid = numbering.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+        numbering.nums.push(Num { id: nid, abstract_id: aid, overrides: Vec::new() });
+        self.list_ids.insert(name.to_owned(), nid);
+        Some(nid)
+    }
+
+    fn read_masters(&mut self, ms: &El) {
+        for m in ms.children_named("style:master-page") {
+            let Some(name) = m.attr("style:name") else { continue };
+            let layout = m.attr("style:page-layout-name").unwrap_or("").to_owned();
+            let mut blocks_of = |e: Option<&El>| {
+                e.filter(|h| h.attr("style:display") != Some("false")).map(|h| {
+                    let mut b = Vec::new();
+                    self.read_blocks(h, &mut b, None);
+                    if b.is_empty() {
+                        b.push(Block::para(Paragraph::default()));
+                    }
+                    b
+                })
+            };
+            let header = blocks_of(m.child("style:header"));
+            let footer = blocks_of(m.child("style:footer"));
+            self.masters.insert(name.to_owned(), (layout, header, footer));
+        }
+    }
+
+    // ---- content ------------------------------------------------------------------------------
+
+    /// Paragraph properties of style `name`: an automatic style is direct formatting over its
+    /// parent named style.
+    fn para_style(&mut self, name: Option<&str>) -> (ParaProps, CharProps) {
+        let Some(name) = name else { return Default::default() };
+        if let Some(a) = self.auto.get(name).cloned() {
+            let mut p = a.para.clone();
+            p.style = a.parent.as_deref().map(from_odf_style_id).map(Into::into);
+            if let Some(l) = &a.list_style
+                && let Some(num) = self.list_num(l)
+            {
+                p.numbering = Some(Some(NumRef { num_id: num, level: 0 }));
+            }
+            if a.master_page.is_some() && !self.doc.body.is_empty() {
+                p.page_break_before = Some(true);
+            }
+            return (p, a.chars);
+        }
+        let p = ParaProps { style: Some(from_odf_style_id(name).into()), ..Default::default() };
+        (p, CharProps::default())
+    }
+
+    fn text_style(&self, name: Option<&str>) -> CharProps {
+        let Some(name) = name else { return CharProps::default() };
+        if let Some(a) = self.auto.get(name) {
+            let mut c = a.chars.clone();
+            if let Some(p) = &a.parent {
+                c.style = Some(from_odf_style_id(p).into());
+            }
+            return c;
+        }
+        CharProps { style: Some(from_odf_style_id(name).into()), ..Default::default() }
+    }
+
+    fn read_blocks(&mut self, parent: &El, out: &mut Vec<Block>, list: Option<(i32, u8)>) {
+        for e in parent.elements() {
+            match e.name.as_str() {
+                "text:p" | "text:h" => {
+                    let p = self.read_para(e, list);
+                    out.push(Block::para(p));
+                }
+                "text:list" => {
+                    let style = e.attr("text:style-name");
+                    let (num, level) = match (style.and_then(|s| self.list_num(s)), list) {
+                        (Some(n), Some((pn, l))) if n == pn => (n, l + 1),
+                        (Some(n), Some((_, l))) => (n, l + 1),
+                        (Some(n), None) => (n, 0),
+                        (None, Some((pn, l))) => (pn, l + 1),
+                        (None, None) => {
+                            let id = self.default_list();
+                            (id, 0)
+                        }
+                    };
+                    for item in e.elements().filter(|i| matches!(i.name.as_str(), "text:list-item" | "text:list-header")) {
+                        let header = item.name == "text:list-header";
+                        let before = out.len();
+                        self.read_blocks(item, out, Some((num, level.min(8))));
+                        if header {
+                            for b in &mut out[before..] {
+                                if let Block::Para(p) = b {
+                                    Arc::make_mut(p).props.numbering = Some(None);
+                                }
+                            }
+                        }
+                    }
+                }
+                "table:table" => {
+                    if let Some(t) = self.read_table(e) {
+                        out.push(Block::Table(Arc::new(t)));
+                    }
+                }
+                "text:section" | "text:index-body" | "text:table-of-content" | "text:alphabetical-index" | "text:illustration-index" | "text:bibliography" => {
+                    let inner = e.child("text:index-body").unwrap_or(e);
+                    self.read_blocks(inner, out, list);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn default_list(&mut self) -> i32 {
+        if let Some(&id) = self.list_ids.get("__default") {
+            return id;
+        }
+        let id = Arc::make_mut(&mut self.doc.numbering).add_list(ListKind::Bullet);
+        self.list_ids.insert("__default".into(), id);
+        id
+    }
+
+    fn read_para(&mut self, e: &El, list: Option<(i32, u8)>) -> Paragraph {
+        let (mut props, mark) = self.para_style(e.attr("text:style-name"));
+        if e.name == "text:h" {
+            let level = e.attr("text:outline-level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, 9);
+            if props.style.is_none() || props.style.as_deref() == Some("Normal") {
+                props.style = Some(format!("Heading{level}").into());
+            }
+            props.outline_level = Some(level - 1);
+        }
+        if let Some((num, level)) = list
+            && !matches!(props.numbering, Some(None))
+        {
+            props.numbering = Some(Some(NumRef { num_id: num, level }));
+            // ODF list indents live on the list style; drop paragraph overrides that zero them.
+            if props.indent_left == Some(0) {
+                props.indent_left = None;
+            }
+        }
+        let mut p = Paragraph { props, mark: Arc::new(mark.clone()), ..Default::default() };
+        self.read_inline(e, &mut p, &mark);
+        p.normalize_runs();
+        p
+    }
+
+    fn push_text(p: &mut Paragraph, s: &str, c: &CharProps) {
+        if !s.is_empty() {
+            let at = p.len();
+            p.insert_str(at, s, &Arc::new(c.clone()));
+        }
+    }
+
+    fn read_inline(&mut self, e: &El, p: &mut Paragraph, base: &CharProps) {
+        for n in &e.children {
+            match n {
+                Node::Text(t) => {
+                    // ODF collapses runs of whitespace in text content.
+                    let mut s = String::with_capacity(t.len());
+                    let mut prev_space = p.text.ends_with(' ');
+                    for ch in t.chars() {
+                        if ch.is_whitespace() {
+                            if !prev_space {
+                                s.push(' ');
+                            }
+                            prev_space = true;
+                        } else {
+                            s.push(ch);
+                            prev_space = false;
+                        }
+                    }
+                    Self::push_text(p, &s, base);
+                }
+                Node::El(c) => match c.name.as_str() {
+                    "text:span" => {
+                        let mut cp = base.clone();
+                        cp.merge_from(&self.text_style(c.attr("text:style-name")));
+                        self.read_inline(c, p, &cp);
+                    }
+                    "text:a" => {
+                        let mut cp = base.clone();
+                        if let Some(h) = c.attr("xlink:href") {
+                            cp.link = Some(h.into());
+                            cp.style = Some("Hyperlink".into());
+                            ensure_hyperlink_style(&mut self.doc);
+                        }
+                        self.read_inline(c, p, &cp);
+                    }
+                    "text:s" => {
+                        let n = c.attr("text:c").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(1000);
+                        Self::push_text(p, &" ".repeat(n), base);
+                    }
+                    "text:tab" => Self::push_text(p, "\t", base),
+                    "text:line-break" => Self::push_text(p, "\n", base),
+                    "text:page-number" => {
+                        let at = p.len();
+                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: c.text().into() }), &Arc::new(base.clone()));
+                    }
+                    "text:page-count" => {
+                        let at = p.len();
+                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: c.text().into() }), &Arc::new(base.clone()));
+                    }
+                    "text:bookmark" | "text:bookmark-start" => {
+                        if let Some(n) = c.attr("text:name") {
+                            let id = p.markers.len() as u32 + 1000;
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::BookmarkStart { id, name: n.into() } });
+                        }
+                    }
+                    "text:note" => {
+                        let id = {
+                            self.note_id += 1;
+                            self.note_id
+                        };
+                        let mut blocks = Vec::new();
+                        if let Some(body) = c.child("text:note-body") {
+                            self.read_blocks(body, &mut blocks, None);
+                        }
+                        let endnote = c.attr("text:note-class") == Some("endnote");
+                        let mut cp = base.clone();
+                        cp.vert_align = Some(VertAlign::Super);
+                        // The note's own text starts with its number.
+                        if let Some(Block::Para(first)) = blocks.first_mut() {
+                            let f = Arc::make_mut(first);
+                            let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+                            f.insert_object(0, if endnote { Inline::EndnoteRef(id) } else { Inline::FootnoteRef(id) }, &num);
+                            f.insert_str(3, " ", &Arc::new(CharProps::default()));
+                        }
+                        let at = p.len();
+                        if endnote {
+                            Arc::make_mut(&mut self.doc.endnotes).push(Note { id, blocks });
+                            p.insert_object(at, Inline::EndnoteRef(id), &Arc::new(cp));
+                        } else {
+                            Arc::make_mut(&mut self.doc.footnotes).push(Note { id, blocks });
+                            p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(cp));
+                        }
+                    }
+                    "office:annotation" => {
+                        let id = self.comment_id;
+                        self.comment_id += 1;
+                        let author = c.child("dc:creator").map(|a| a.text()).unwrap_or_default();
+                        let date = c.child("dc:date").map(|a| a.text());
+                        let mut blocks = Vec::new();
+                        self.read_blocks(c, &mut blocks, None);
+                        let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect();
+                        Arc::make_mut(&mut self.doc.comments).push(Comment { id, author: author.into(), initials: initials.into(), date: date.map(Into::into), blocks, done: false, parent: None });
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentStart(id) });
+                        if c.attr("office:name").is_none() {
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentEnd(id) });
+                        }
+                    }
+                    "draw:frame" | "draw:a" => {
+                        if let Some(img) = self.read_frame(c) {
+                            let at = p.len();
+                            p.insert_object(at, Inline::Image(img), &Arc::new(base.clone()));
+                        } else if let Some(tb) = c.find("draw:text-box") {
+                            // Text boxes: inline their text.
+                            for tp in tb.elements() {
+                                if tp.name == "text:p" {
+                                    self.read_inline(tp, p, base);
+                                }
+                            }
+                        }
+                    }
+                    "text:soft-page-break" | "text:bookmark-end" | "office:annotation-end" | "text:sequence-decls" => {}
+                    // Fields and other inline wrappers: keep their visible text.
+                    _ => self.read_inline(c, p, base),
+                },
+            }
+        }
+    }
+
+    fn read_frame(&mut self, f: &El) -> Option<Image> {
+        let f = if f.name == "draw:a" { f.child("draw:frame")? } else { f };
+        let img = f.child("draw:image")?;
+        let href = img.attr("xlink:href")?;
+        let data = self.parts.get(href.trim_start_matches("./"))?.clone();
+        let name = href.rsplit('/').next().unwrap_or(href);
+        let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "svg" => "image/svg+xml",
+            "bmp" => "image/bmp",
+            _ => "image/png",
+        };
+        let media: Arc<str> = match self.doc.media.iter().find(|m| *m.name == *name) {
+            Some(m) => m.name.clone(),
+            None => {
+                Arc::make_mut(&mut self.doc.media).push(Media { name: name.into(), mime: mime.into(), data });
+                name.into()
+            }
+        };
+        let w = len(f, "svg:width").unwrap_or(2880);
+        let h = len(f, "svg:height").unwrap_or(2160);
+        let anchor = match f.attr("text:anchor-type") {
+            Some("as-char") | None => None,
+            Some(kind) => {
+                let x = len(f, "svg:x").unwrap_or(0);
+                let y = len(f, "svg:y").unwrap_or(0);
+                let rel = if kind == "page" { AnchorRel::Page } else { AnchorRel::Paragraph };
+                Some(Anchor { wrap: Wrap::TopBottom, behind: false, x: x as i64 * 635, y: y as i64 * 635, rel_x: rel, rel_y: rel })
+            }
+        };
+        Some(Image {
+            media,
+            cx: w as i64 * 635,
+            cy: h as i64 * 635,
+            alt: f.child("svg:desc").or_else(|| f.child("svg:title")).map(|d| d.text().into()),
+            anchor,
+            source_xml: None,
+        })
+    }
+
+    fn read_table(&mut self, t: &El) -> Option<Table> {
+        let tstyle = t.attr("table:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).cloned().unwrap_or_default();
+        let mut grid = Vec::new();
+        let mut rows_el = Vec::new();
+        let mut collect = |e: &El, grid: &mut Vec<i32>, rows: &mut Vec<El>, this: &Self| {
+            for c in e.elements() {
+                match c.name.as_str() {
+                    "table:table-column" => {
+                        let w = c.attr("table:style-name").and_then(|n| this.auto.get(n)).and_then(|s| s.column_width).unwrap_or(0);
+                        let rep = c.attr("table:number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(64);
+                        grid.extend(std::iter::repeat_n(w, rep));
+                    }
+                    "table:table-row" => rows.push(c.clone()),
+                    _ => {}
+                }
+            }
+        };
+        collect(t, &mut grid, &mut rows_el, self);
+        for g in ["table:table-header-rows", "table:table-rows", "table:table-columns"] {
+            if let Some(c) = t.child(g) {
+                let before = rows_el.len();
+                collect(c, &mut grid, &mut rows_el, self);
+                if g == "table:table-header-rows" {
+                    for r in &mut rows_el[before..] {
+                        r.attrs.push(("quire:header".into(), "1".into()));
+                    }
+                }
+            }
+        }
+        // Rows: covered cells continue a span above (vertical merge) or to the left.
+        let ncols = grid.len().max(1);
+        let mut rows = Vec::new();
+        let mut pending_v: Vec<u32> = vec![0; ncols];
+        for r in &rows_el {
+            let mut props = RowProps { header: r.attr("quire:header").is_some(), ..Default::default() };
+            if let Some(h) = r.attr("table:style-name").and_then(|n| self.auto.get(n)).and_then(|s| s.row_height) {
+                props.height = Some((h.0, if h.1 { HeightRule::Exact } else { HeightRule::AtLeast }));
+            }
+            let mut cells = Vec::new();
+            let mut col = 0usize;
+            for c in r.elements() {
+                let covered = c.name == "table:covered-table-cell";
+                if !covered && c.name != "table:table-cell" {
+                    continue;
+                }
+                let rep = c.attr("table:number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(64);
+                for _ in 0..rep {
+                    if covered {
+                        if col < ncols && pending_v[col] > 0 {
+                            pending_v[col] -= 1;
+                            let w = grid.get(col).copied().unwrap_or(0);
+                            cells.push(Cell { props: CellProps { width: TblWidth { w, kind: WidthType::Dxa }, grid_span: 1, v_merge: VMerge::Continue, ..Default::default() }, blocks: vec![Block::para(Paragraph::default())] });
+                            col += 1;
+                        }
+                        // Horizontally covered cells are absorbed by the span before them.
+                        continue;
+                    }
+                    let span = c.attr("table:number-columns-spanned").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+                    let vspan = c.attr("table:number-rows-spanned").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).max(1);
+                    let mut cp = c.attr("table:style-name").and_then(|n| self.auto.get(n)).map(|s| s.cell.clone()).unwrap_or_default();
+                    cp.grid_span = span as u16;
+                    let w: i32 = grid.iter().skip(col).take(span).sum();
+                    cp.width = TblWidth { w, kind: WidthType::Dxa };
+                    if vspan > 1 {
+                        cp.v_merge = VMerge::Restart;
+                        if col < ncols {
+                            pending_v[col] = vspan - 1;
+                        }
+                    }
+                    let mut blocks = Vec::new();
+                    self.read_blocks(c, &mut blocks, None);
+                    if !matches!(blocks.last(), Some(Block::Para(_))) {
+                        blocks.push(Block::para(Paragraph::default()));
+                    }
+                    cells.push(Cell { props: cp, blocks });
+                    col += span;
+                }
+            }
+            if !cells.is_empty() {
+                rows.push(Row { props, cells });
+            }
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        // Tables default to a thin grid in LibreOffice; borders live on cells.
+        let mut props = tstyle.table.clone();
+        props.cell_margins = Margins { left: Some(100), right: Some(100), top: Some(0), bottom: Some(0) };
+        Some(Table { props, grid, rows, rev: next_rev() })
+    }
+}
+
+fn ensure_hyperlink_style(doc: &mut Document) {
+    if doc.styles.get("Hyperlink").is_none() {
+        let st = StyleSheet::google_docs_defaults().get("Hyperlink").cloned();
+        if let Some(st) = st {
+            Arc::make_mut(&mut doc.styles).upsert(st);
+        }
+    }
+}
+
+pub(super) fn read_para_props(p: &El, o: &mut ParaProps) {
+    if let Some(a) = p.attr("fo:text-align") {
+        o.align = Some(match a {
+            "center" => Align::Center,
+            "end" | "right" => Align::Right,
+            "justify" => Align::Justify,
+            _ => Align::Left,
+        });
+    }
+    if let Some(v) = len(p, "fo:margin-left") {
+        o.indent_left = Some(v);
+    }
+    if let Some(v) = len(p, "fo:margin-right") {
+        o.indent_right = Some(v);
+    }
+    if let Some(v) = len(p, "fo:text-indent") {
+        o.indent_first = Some(v);
+    }
+    if let Some(v) = len(p, "fo:margin-top") {
+        o.space_before = Some(v);
+    }
+    if let Some(v) = len(p, "fo:margin-bottom") {
+        o.space_after = Some(v);
+    }
+    if let Some(lh) = p.attr("fo:line-height") {
+        o.line = match lh.trim() {
+            "normal" => Some(LineSpacing::Multiple(1.0)),
+            v if v.ends_with('%') => v.trim_end_matches('%').parse::<f32>().ok().map(|f| LineSpacing::Multiple(f / 100.0)),
+            v => parse_length_twips(v).map(LineSpacing::Exact),
+        };
+    }
+    if let Some(v) = len(p, "style:line-height-at-least") {
+        o.line = Some(LineSpacing::AtLeast(v));
+    }
+    if p.attr("fo:keep-with-next") == Some("always") {
+        o.keep_next = Some(true);
+    }
+    if p.attr("fo:keep-together") == Some("always") {
+        o.keep_lines = Some(true);
+    }
+    if let Some(w) = p.attr("fo:widows") {
+        o.widow_control = Some(w != "0");
+    }
+    if let Some(bg) = p.attr("fo:background-color").and_then(parse_color) {
+        o.shading = Some(bg);
+    }
+    if p.attr("style:contextual-spacing") == Some("true") || p.attr("fo:contextual-spacing") == Some("true") {
+        o.contextual_spacing = Some(true);
+    }
+    let all = p.attr("fo:border").and_then(border_of);
+    let b = Borders {
+        top: p.attr("fo:border-top").and_then(border_of).or(all),
+        bottom: p.attr("fo:border-bottom").and_then(border_of).or(all),
+        left: p.attr("fo:border-left").and_then(border_of).or(all),
+        right: p.attr("fo:border-right").and_then(border_of).or(all),
+        ..Default::default()
+    };
+    if !b.is_empty() {
+        o.borders = Some(b);
+    }
+    if let Some(ts) = p.child("style:tab-stops") {
+        let tabs: Vec<TabStop> = ts
+            .children_named("style:tab-stop")
+            .filter_map(|t| {
+                Some(TabStop {
+                    pos: len(t, "style:position")? + o.indent_left.unwrap_or(0),
+                    align: match t.attr("style:type") {
+                        Some("center") => TabAlign::Center,
+                        Some("right") => TabAlign::Right,
+                        Some("char") => TabAlign::Decimal,
+                        _ => TabAlign::Left,
+                    },
+                    leader: match t.attr("style:leader-text") {
+                        Some(".") => TabLeader::Dot,
+                        Some("-") => TabLeader::Hyphen,
+                        Some("_") => TabLeader::Underscore,
+                        _ => TabLeader::None,
+                    },
+                })
+            })
+            .collect();
+        if !tabs.is_empty() {
+            o.tabs = Some(tabs.into());
+        }
+    }
+}
+
+pub(super) fn read_text_props(t: &El, c: &mut CharProps) {
+    if let Some(f) = t.attr("style:font-name").or_else(|| t.attr("fo:font-family")) {
+        let f = f.trim_matches(['\'', '"']);
+        c.fonts = Fonts::all(f);
+    }
+    if let Some(sz) = t.attr("fo:font-size")
+        && let Some(tw) = parse_length_twips(sz)
+    {
+        c.size = Some(((tw as f32) / 10.0).round().clamp(1.0, 3276.0) as u16);
+    }
+    if let Some(w) = t.attr("fo:font-weight") {
+        c.bold = Some(w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600));
+    }
+    if let Some(s) = t.attr("fo:font-style") {
+        c.italic = Some(s == "italic" || s == "oblique");
+    }
+    if let Some(u) = t.attr("style:text-underline-style") {
+        c.underline = Some(match u {
+            "none" => Underline::None,
+            "dotted" => Underline::Dotted,
+            "dash" | "long-dash" | "dot-dash" => Underline::Dashed,
+            "wave" => Underline::Wave,
+            _ if t.attr("style:text-underline-type") == Some("double") => Underline::Double,
+            _ => Underline::Single,
+        });
+    }
+    if let Some(s) = t.attr("style:text-line-through-style") {
+        let on = s != "none";
+        if t.attr("style:text-line-through-type") == Some("double") {
+            c.dstrike = Some(on);
+        } else {
+            c.strike = Some(on);
+        }
+    }
+    if let Some(col) = t.attr("fo:color") {
+        c.color = parse_color(col).map(Color::Rgb);
+    }
+    if t.attr("style:use-window-font-color") == Some("true") {
+        c.color = Some(Color::Auto);
+    }
+    if let Some(bg) = t.attr("fo:background-color") {
+        c.highlight = Some(parse_color(bg).map_or(Highlight::None, Highlight::Rgb));
+    }
+    if let Some(pos) = t.attr("style:text-position") {
+        let first = pos.split_whitespace().next().unwrap_or("0");
+        c.vert_align = Some(match first {
+            "super" => VertAlign::Super,
+            "sub" => VertAlign::Sub,
+            v if v.trim_end_matches('%').parse::<f32>().is_ok_and(|n| n > 0.0) => VertAlign::Super,
+            v if v.trim_end_matches('%').parse::<f32>().is_ok_and(|n| n < 0.0) => VertAlign::Sub,
+            _ => VertAlign::Baseline,
+        });
+    }
+    if let Some(v) = t.attr("fo:font-variant") {
+        c.small_caps = Some(v == "small-caps");
+    }
+    if let Some(v) = t.attr("fo:text-transform") {
+        c.caps = Some(v == "uppercase");
+    }
+    if let Some(v) = t.attr("fo:letter-spacing")
+        && let Some(tw) = parse_length_twips(v)
+    {
+        c.spacing = Some(tw);
+    }
+    if t.attr("text:display") == Some("none") {
+        c.hidden = Some(true);
+    }
+    if let (Some(l), Some(cc)) = (t.attr("fo:language"), t.attr("fo:country")) {
+        c.lang = Some(format!("{l}-{cc}").into());
+    }
+}

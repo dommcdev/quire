@@ -301,8 +301,10 @@ impl CharProps {
     /// Properties that only make sense on a run in a paragraph (links), dropped when a
     /// paragraph's mark or a new paragraph inherits typing formatting.
     pub fn without_link(&self) -> CharProps {
+        let style = self.style.clone().filter(|s| &**s != "Hyperlink");
         CharProps {
             link: None,
+            style,
             ..self.clone()
         }
     }

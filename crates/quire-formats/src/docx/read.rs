@@ -339,8 +339,24 @@ impl Reader<'_> {
     fn read_level(&self, l: &El) -> Level {
         let ilvl = l.int("w:ilvl").unwrap_or(0) as u8;
         let format = l.child("w:numFmt").and_then(|e| e.val()).map_or(NumFormat::Decimal, NumFormat::parse);
-        let text = l.child("w:lvlText").and_then(|e| e.val()).unwrap_or("");
-        let mut lv = Level::new(ilvl, format, text, 0, 0);
+        let raw = l.child("w:lvlText").and_then(|e| e.val()).unwrap_or("");
+        let symbol_bullet = format == NumFormat::Bullet && raw.chars().any(|c| ('\u{F000}'..='\u{F0FF}').contains(&c));
+        // Bullets in Symbol/Wingdings fonts use private-use code points: show their Unicode look.
+        let text: String = raw
+            .chars()
+            .map(|c| match c as u32 {
+                0xF0B7 | 0xF0A5 => '•',
+                0xF0A7 => '▪',
+                0xF0A8 => '◆',
+                0xF0D8 => '➢',
+                0xF076 => '❖',
+                0xF0FC => '✓',
+                0xF06F => '◦',
+                0xF0F0..=0xF0FF | 0xF000..=0xF0EF => '•',
+                _ => c,
+            })
+            .collect();
+        let mut lv = Level::new(ilvl, format.clone(), &text, 0, 0);
         lv.para = ParaProps::default();
         lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(1).max(0) as u32;
         lv.align = l.child("w:lvlJc").and_then(|e| e.val()).map_or(Align::Left, Align::parse_ooxml);
@@ -356,6 +372,9 @@ impl Reader<'_> {
         }
         if let Some(rp) = l.child("w:rPr") {
             lv.chars = self.read_rpr(rp);
+        }
+        if symbol_bullet {
+            lv.chars.fonts = Fonts::all("Arial");
         }
         lv.source_xml = Some(l.to_xml().into());
         lv
