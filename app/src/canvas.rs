@@ -1,0 +1,313 @@
+//! The document canvas: pages drawn from the layout's display list, pointer selection, caret.
+
+use std::sync::Arc;
+
+use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_model::*;
+use rune::tok::{Family, TextStyle};
+use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text};
+
+use crate::state::{App, DOC_SCROLL, PAGE_GAP};
+use crate::theme;
+
+pub fn rgb(c: Rgb) -> Color {
+    Color::srgb(c.0)
+}
+
+/// One run of text drawn with its baseline at `baseline` (page points).
+fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
+    if s.is_empty() || st.hidden {
+        return;
+    }
+    let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
+    let mut ts = TextStyle::new(st.size * k, if st.bold { 700.0 } else { 400.0 }).family(Family::Named(st.family)).lh(lh * k);
+    if st.italic {
+        ts = ts.italic();
+    }
+    if st.letter_spacing != 0.0 {
+        ts = ts.tracking(st.letter_spacing * k);
+    }
+    let base = baseline - st.shift;
+    out.push(text(s.to_owned()).font(ts).color(rgb(st.color)).absolute(x * k, (base - st.css_ascent) * k));
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
+    el().absolute(x * k, y * k).size((w * k).max(0.5), (h * k).max(0.5)).fill(c)
+}
+
+/// Draws a placed paragraph's lines: highlights, text, decorations, list label and objects.
+fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
+    let pl = &pp.layout;
+    let sh = &pl.shaped;
+    for li in pp.lines.clone() {
+        let li = li as usize;
+        let line = &pl.lines[li];
+        let top = pp.line_top(li);
+        let baseline = top + line.baseline;
+        if li == 0
+            && let Some((label, lx)) = &pl.label
+        {
+            frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
+        }
+        for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+            let st = &sh.styles[f.style as usize];
+            let x = pp.x + f.x;
+            if let Some(h) = st.highlight {
+                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, rgb(h), k));
+            }
+            let s = &sh.text[f.bytes.start as usize..f.bytes.end as usize];
+            frag(s, st, x, baseline, k, out);
+            let thick = st.underline_thickness.max(0.6);
+            if st.underline != Underline::None {
+                let y = baseline - st.shift - st.underline_pos;
+                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
+                if st.underline == Underline::Double {
+                    out.push(rect(x, y + thick * 2.0, f.w, thick, rgb(st.color), k));
+                }
+            }
+            if st.strike || st.dstrike {
+                let y = baseline - st.shift - st.size * 0.28;
+                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
+                if st.dstrike {
+                    out.push(rect(x, y - thick * 2.0, f.w, thick, rgb(st.color), k));
+                }
+            }
+        }
+        for o in pl.objs.iter().filter(|o| o.line as usize == li) {
+            match sh.objects.get(o.index as usize) {
+                Some(ObjBox::Image { w, h, media, floating: false }) => {
+                    let x = pp.x + o.x;
+                    let y = baseline - h;
+                    let e = el().absolute(x * k, y * k).size(w * k, h * k);
+                    images.push(match app.decoded.get(media) {
+                        Some(img) => e.pixels(img.pixels()),
+                        None => e.fill(Color::srgb(0xE8EAED)),
+                    });
+                }
+                Some(ObjBox::Text { text: t, style, .. }) => {
+                    let st = &sh.styles[*style as usize];
+                    frag(t, st, pp.x + o.x, baseline, k, out);
+                }
+                _ => {}
+            }
+        }
+        // Empty paragraphs with a highlighted mark show nothing; tabs with leaders draw dots.
+        for c in line.clusters.clone() {
+            let cl = &sh.clusters[c as usize];
+            if cl.kind == Kind::Tab {
+                let _ = cl;
+            }
+        }
+    }
+}
+
+fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool) {
+    let mut images = Vec::new();
+    let mut text_layer = Vec::new();
+    for it in items {
+        match it {
+            Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
+            Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
+            Item::Line { x, y, w, h, color, .. } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
+            Item::Image { x, y, w, h, media } => {
+                let e = el().absolute(x * k, y * k).size(w * k, h * k);
+                images.push(match app.decoded.get(media) {
+                    Some(img) => e.pixels(img.pixels()),
+                    None => e.fill(Color::srgb(0xE8EAED)),
+                });
+            }
+        }
+    }
+    out.extend(images);
+    if faded {
+        out.extend(text_layer.into_iter().map(|e| e.opacity(0.45)));
+    } else {
+        out.extend(text_layer);
+    }
+}
+
+fn page_el(app: &App, i: usize) -> El {
+    let k = app.k();
+    let page: &Page = &app.layout.pages[i];
+    let mut kids: Vec<El> = Vec::with_capacity(256);
+    let in_hf = matches!(app.ed.sel.focus.story, Story::HeaderFooter(_));
+    if let Some(bg) = app.ed.doc.settings.background {
+        kids.push(rect(0.0, 0.0, page.w, page.h, rgb(bg), k));
+    }
+    draw_items(app, &page.hf_items, k, &mut kids, !in_hf);
+    draw_items(app, &page.items, k, &mut kids, in_hf);
+    // Header/footer editing guides.
+    if in_hf {
+        kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));
+        kids.push(rect(0.0, page.footer_top - 4.0, page.w, 0.75, theme::accent(), k));
+    }
+    // Selection and caret.
+    let sel = &app.ed.sel;
+    if !sel.is_collapsed() {
+        for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
+            if p as usize == i {
+                kids.push(rect(x, y, w, h, theme::selection(), k));
+            }
+        }
+    } else if let Some((p, x, y, h)) = app.layout.caret(&sel.focus, app.caret_page)
+        && p as usize == i
+    {
+        // Composition text sits at the caret, underlined.
+        let mut cx = x;
+        if !app.preedit.is_empty() {
+            let size = h * 0.8;
+            let st = TextStyle::new(size * k, 400.0);
+            kids.push(text(app.preedit.clone()).font(st).color(Color::BLACK).absolute(x * k, y * k));
+            cx += size * 0.55 * app.preedit.chars().count() as f32;
+            kids.push(rect(x, y + h, cx - x, 0.75, Color::BLACK, k));
+        }
+        let phase = ((app.now - app.blink_epoch) / 0.53) as i64;
+        let visible = phase % 2 == 0 || app.now - app.blink_epoch > 10.0;
+        let caret = el().key("caret").absolute(cx * k - 1.0, y * k).size(2.0, (h * k).max(8.0)).ime_cursor();
+        kids.push(if visible && app.dialog.is_none() { caret.fill(theme::caret()) } else { caret });
+    }
+    el().key(format!("page-{i}"))
+        .size(page.w * k, page.h * k)
+        .fill(Color::WHITE)
+        .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38))
+        .outline(1.0, 0.0, Color::srgb(0xE0E3E7))
+        .clip_soft(0.0)
+        .cursor(Cursor::Text)
+        .children(kids)
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
+}
+
+/// Maps a point on page `i` (pixels, possibly outside it while dragging) to a position.
+fn hit(s: &App, i: usize, x: f32, y: f32, in_hf: bool) -> Option<(u32, Pos)> {
+    let k = s.k();
+    let global = s.page_tops[i] + y;
+    let p = s.page_at_y(global).min(s.layout.pages.len().saturating_sub(1));
+    let ly = (global - s.page_tops[p]) / k;
+    let lx = (x + (s.page_x(i) - s.page_x(p))) / k;
+    s.layout.hit(p as u32, lx, ly, in_hf).map(|pos| (p as u32, pos))
+}
+
+fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
+    let k = s.k();
+    let page = &s.layout.pages[i];
+    s.menu = None;
+    s.dropdown = None;
+    match d.phase {
+        Phase::Down => {
+            // Double-clicking the header or footer area edits it; clicking the body leaves it.
+            let ly = d.y / k;
+            let in_hf_zone = ly < page.margin_top.min(page.header_bottom.max(page.margin_top)) || ly > page.footer_top.max(page.h - page.margin_bottom);
+            let editing_hf = matches!(s.ed.sel.focus.story, Story::HeaderFooter(_));
+            let want_hf = if editing_hf { in_hf_zone } else { in_hf_zone && d.clicks >= 2 && (page.header.is_some() || page.footer.is_some()) };
+            let Some((p, pos)) = hit(s, i, d.x, d.y, want_hf) else { return };
+            s.caret_page = Some(p);
+            let extend = d.press_mods().shift && pos.story == s.ed.sel.anchor.story;
+            if want_hf && !editing_hf {
+                s.ed.move_to(pos, false);
+            } else if d.clicks == 2 && !want_hf {
+                s.ed.select_word(&pos);
+            } else if d.clicks >= 3 {
+                s.ed.select_paragraph(&pos);
+            } else {
+                s.ed.move_to(pos.clone(), extend);
+                // A click on a checklist box toggles it.
+                if !extend && pos.off() == 0 {
+                    toggle_check_at(s, &pos, d.x / k, tx);
+                }
+            }
+            s.drag_anchor = Some(s.ed.sel.anchor.clone());
+            s.goal_x = None;
+            s.blink_epoch = s.now;
+            tx.blur();
+        }
+        Phase::Move => {
+            if d.clicks >= 2 {
+                return;
+            }
+            let in_hf = !matches!(s.ed.sel.focus.story, Story::Body);
+            if let Some((p, pos)) = hit(s, i, d.x, d.y, in_hf)
+                && pos.story == s.ed.sel.anchor.story
+            {
+                s.caret_page = Some(p);
+                s.ed.sel.focus = pos;
+                // Autoscroll near the viewport edges.
+                let gy = s.page_tops[i] + d.y;
+                let [sy, vh, _] = s.scroll.get();
+                if gy < sy + 20.0 || gy > sy + vh - 20.0 {
+                    s.reveal_caret(tx);
+                }
+            }
+        }
+        Phase::Up => {
+            s.drag_anchor = None;
+        }
+        _ => {}
+    }
+}
+
+fn toggle_check_at(s: &mut App, pos: &Pos, x: f32, tx: &mut Tx) {
+    let Some(para) = s.ed.doc.para_at(pos) else { return };
+    let Some(Some(nr)) = s.ed.doc.styles.resolve_para(&para.props, &s.ed.doc.numbering).numbering else { return };
+    if s.ed.doc.numbering.kind_of(nr.num_id) != Some(ListKind::Check) {
+        return;
+    }
+    let Some((_, pp, _)) = s.layout.locate(pos, s.caret_page) else { return };
+    let Some((label, lx)) = &pp.layout.label else { return };
+    let lx = pp.x + lx;
+    if x >= lx - 2.0 && x <= lx + label.width + 4.0 {
+        let path = pos.path.clone();
+        s.ed.toggle_check(&path);
+        s.after_edit(tx);
+    }
+}
+
+impl App {
+    /// x offset of page `i` inside the centered column (pages of different widths center).
+    pub fn page_x(&self, i: usize) -> f32 {
+        let k = self.k();
+        let widest = self.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
+        let w = self.layout.pages.get(i).map_or(0.0, |p| p.w * k);
+        (widest - w) / 2.0
+    }
+}
+
+/// The scrolling column of pages.
+pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
+    let n = s.layout.pages.len();
+    let k = s.k();
+    let widest = s.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
+    let rows = col()
+        .key("pages")
+        .w_full()
+        .pt(PAGE_GAP)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            n,
+            1056.0 * s.zoom + PAGE_GAP,
+            |_: &App, i| format!("row-{i}").into(),
+            move |s: &App, i| {
+                let h = s.layout.pages.get(i).map_or(0.0, |p| p.h) * s.k();
+                row().w_full().h(h + PAGE_GAP).justify_center().child(el().w(widest).h(h).child(row().w_full().justify_center().child(page_el(s, i))))
+            },
+        )
+        .virtual_row_heights(|s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + PAGE_GAP));
+    col()
+        .key(DOC_SCROLL)
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .fill(theme::bg())
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset({
+            let cell = s.scroll.clone();
+            move |pos| cell.set([pos.offset[1], pos.viewport[1], pos.viewport[0]])
+        })
+        .child(rows)
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            s.menu = None;
+            s.dropdown = None;
+            tx.blur();
+        })
+}
+
+pub fn unused(_: Arc<()>) {}

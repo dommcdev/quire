@@ -1,0 +1,274 @@
+//! Named styles and the property cascade:
+//! document defaults → paragraph style chain (`basedOn`) → numbering level → character style
+//! chain → direct formatting.
+
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
+
+use crate::numbering::Numbering;
+use crate::props::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StyleKind {
+    Paragraph,
+    Character,
+    Table,
+    Numbering,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Style {
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+    pub kind: StyleKind,
+    pub based_on: Option<Arc<str>>,
+    /// Style of the paragraph Enter creates after this one.
+    pub next: Option<Arc<str>>,
+    pub link: Option<Arc<str>>,
+    pub para: ParaProps,
+    pub chars: CharProps,
+    /// Table-level properties of a table style (borders, cell margins).
+    pub table: Option<crate::doc::TableProps>,
+    pub is_default: bool,
+    pub hidden: bool,
+    pub ui_priority: Option<i32>,
+    pub q_format: bool,
+    /// The style's original XML. Written back verbatim while `dirty` is false, so table-style
+    /// conditional formats and everything else we don't model survive a round trip.
+    pub source_xml: Option<Arc<str>>,
+    pub dirty: bool,
+}
+
+impl Style {
+    pub fn para(id: &str, name: &str) -> Style {
+        Style {
+            id: id.into(),
+            name: name.into(),
+            kind: StyleKind::Paragraph,
+            based_on: None,
+            next: None,
+            link: None,
+            para: ParaProps::default(),
+            chars: CharProps::default(),
+            table: None,
+            is_default: false,
+            hidden: false,
+            ui_priority: None,
+            q_format: true,
+            source_xml: None,
+            dirty: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StyleSheet {
+    pub default_chars: CharProps,
+    pub default_para: ParaProps,
+    pub styles: Vec<Style>,
+    index: FxHashMap<Arc<str>, usize>,
+    /// Raw `w:docDefaults` for verbatim round trip while defaults are untouched.
+    pub defaults_xml: Option<Arc<str>>,
+    pub defaults_dirty: bool,
+}
+
+/// Fully resolved character formatting for layout. Fonts are still [`FontRef`]s (theme slots
+/// resolve against the document theme in layout).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedChar {
+    pub props: CharProps,
+}
+
+impl StyleSheet {
+    pub fn new(default_chars: CharProps, default_para: ParaProps, styles: Vec<Style>) -> StyleSheet {
+        let mut s = StyleSheet { default_chars, default_para, styles, ..Default::default() };
+        s.reindex();
+        s
+    }
+
+    pub fn reindex(&mut self) {
+        self.index = self.styles.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Style> {
+        self.index.get(id).map(|&i| &self.styles[i])
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Style> {
+        let i = *self.index.get(id)?;
+        Some(&mut self.styles[i])
+    }
+
+    /// Adds or replaces a style by id.
+    pub fn upsert(&mut self, style: Style) {
+        match self.index.get(&style.id) {
+            Some(&i) => self.styles[i] = style,
+            None => {
+                self.index.insert(style.id.clone(), self.styles.len());
+                self.styles.push(style);
+            }
+        }
+    }
+
+    /// The default style of a kind (`w:default="1"`).
+    pub fn default_of(&self, kind: StyleKind) -> Option<&Style> {
+        self.styles.iter().find(|s| s.kind == kind && s.is_default)
+    }
+
+    /// Looks a style up by display name ("heading 1", "Title"), case-insensitively.
+    pub fn by_name(&self, name: &str) -> Option<&Style> {
+        self.styles.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The paragraph style id a paragraph uses: its own, or the default paragraph style.
+    pub fn para_style_id<'a>(&'a self, props: &'a ParaProps) -> Option<&'a str> {
+        match &props.style {
+            Some(s) if self.get(s).is_some() => Some(s),
+            _ => self.default_of(StyleKind::Paragraph).map(|s| &*s.id),
+        }
+    }
+
+    /// The `basedOn` chain from root to `id` (cycle-safe, at most 16 deep).
+    pub fn chain(&self, id: &str) -> Vec<&Style> {
+        let mut out = Vec::new();
+        let mut cur = self.get(id);
+        while let Some(s) = cur {
+            if out.len() >= 16 || out.iter().any(|o: &&Style| o.id == s.id) {
+                break;
+            }
+            out.push(s);
+            cur = s.based_on.as_deref().and_then(|b| self.get(b));
+        }
+        out.reverse();
+        out
+    }
+
+    /// Resolved paragraph properties: defaults → style chain → numbering level → direct.
+    pub fn resolve_para(&self, direct: &ParaProps, numbering: &Numbering) -> ParaProps {
+        let mut out = self.default_para.clone();
+        if let Some(id) = self.para_style_id(direct) {
+            for s in self.chain(id) {
+                out.merge_from(&s.para);
+            }
+        }
+        // The list a paragraph is in (direct beats style) contributes its level's indents.
+        let num = direct.numbering.or(out.numbering);
+        if let Some(Some(nr)) = num
+            && let Some(lvl) = numbering.level(nr.num_id, nr.level)
+        {
+            out.merge_from(&lvl.para);
+        }
+        let mut d = direct.clone();
+        d.style = None;
+        out.merge_from(&d);
+        out.style = self.para_style_id(direct).map(Into::into);
+        out
+    }
+
+    /// Resolved character properties of a run in a paragraph with `para_style`.
+    pub fn resolve_char(&self, para_style: Option<&str>, direct: &CharProps) -> CharProps {
+        let mut out = self.default_chars.clone();
+        if let Some(id) = para_style {
+            for s in self.chain(id) {
+                out.merge_from(&s.chars);
+            }
+        }
+        if let Some(cs) = &direct.style {
+            for s in self.chain(cs) {
+                out.merge_from(&s.chars);
+            }
+        }
+        let mut d = direct.clone();
+        d.style = None;
+        out.merge_from(&d);
+        out.style = direct.style.clone();
+        out
+    }
+
+    /// Paragraph styles to offer in the style menu, in Google Docs order first.
+    pub fn menu_styles(&self) -> Vec<&Style> {
+        const ORDER: &[&str] =
+            &["Normal", "Title", "Subtitle", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6"];
+        let mut out: Vec<&Style> = ORDER.iter().filter_map(|id| self.get(id)).collect();
+        for s in &self.styles {
+            if s.kind == StyleKind::Paragraph && !s.hidden && s.q_format && !out.iter().any(|o| o.id == s.id) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// Google Docs' default styles: Arial 11pt, 1.15 line spacing, its Title/Subtitle/Heading 1–6.
+    pub fn google_docs_defaults() -> StyleSheet {
+        let default_chars = CharProps {
+            fonts: Fonts::all("Arial"),
+            size: Some(22),
+            color: Some(Color::Rgb(Rgb::BLACK)),
+            lang: Some("en".into()),
+            ..Default::default()
+        };
+        let default_para = ParaProps {
+            space_before: Some(0),
+            space_after: Some(0),
+            line: Some(LineSpacing::Multiple(1.15)),
+            widow_control: Some(true),
+            ..Default::default()
+        };
+        let mut normal = Style::para("Normal", "Normal");
+        normal.is_default = true;
+        let mut styles = vec![normal];
+        let mut heading = |id: &str, name: &str, size: u16, before: i32, after: i32, color: Option<u32>, outline: Option<u8>, italic: bool| {
+            let mut s = Style::para(id, name);
+            s.based_on = Some("Normal".into());
+            s.next = Some("Normal".into());
+            s.para = ParaProps {
+                space_before: Some(before),
+                space_after: Some(after),
+                keep_next: Some(true),
+                keep_lines: Some(true),
+                outline_level: outline,
+                ..Default::default()
+            };
+            s.chars = CharProps {
+                size: Some(size),
+                color: color.map(|c| Color::Rgb(Rgb(c))),
+                italic: italic.then_some(true),
+                ..Default::default()
+            };
+            styles.push(s);
+        };
+        heading("Title", "Title", 52, 0, 60, None, None, false);
+        heading("Subtitle", "Subtitle", 30, 0, 320, Some(0x666666), None, false);
+        heading("Heading1", "heading 1", 40, 400, 120, None, Some(0), false);
+        heading("Heading2", "heading 2", 32, 360, 120, None, Some(1), false);
+        heading("Heading3", "heading 3", 28, 320, 80, Some(0x434343), Some(2), false);
+        heading("Heading4", "heading 4", 24, 280, 80, Some(0x666666), Some(3), false);
+        heading("Heading5", "heading 5", 22, 240, 80, Some(0x666666), Some(4), false);
+        heading("Heading6", "heading 6", 22, 240, 80, Some(0x666666), Some(5), true);
+        let mut link = Style::para("Hyperlink", "Hyperlink");
+        link.kind = StyleKind::Character;
+        link.chars = CharProps {
+            color: Some(Color::Rgb(Rgb(0x1155CC))),
+            underline: Some(Underline::Single),
+            ..Default::default()
+        };
+        styles.push(link);
+        let mut list = Style::para("ListParagraph", "List Paragraph");
+        list.based_on = Some("Normal".into());
+        list.para.indent_left = Some(720);
+        list.para.contextual_spacing = Some(true);
+        styles.push(list);
+        StyleSheet::new(default_chars, default_para, styles)
+    }
+
+    /// Display name for a style id ("heading 1" → "Heading 1").
+    pub fn display_name(&self, id: &str) -> String {
+        let name = self.get(id).map_or(id, |s| &s.name);
+        let mut c = name.chars();
+        match c.next() {
+            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+            None => String::new(),
+        }
+    }
+}

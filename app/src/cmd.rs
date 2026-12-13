@@ -1,0 +1,682 @@
+//! Commands: everything menus, the toolbar and shortcuts do goes through `run`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use quire_model::numbering::ListKind;
+use quire_model::*;
+use rune::{ClipboardContent, FileDialogOptions, TextEdit, Tx};
+
+use crate::state::{AfterSave, App, Dialog, DOC_SCROLL};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Download(&'static str),
+    PageSetup,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    PastePlain,
+    SelectAll,
+    Delete,
+    Find,
+    FindReplace,
+    Zoom(f32),
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    ToggleOutline,
+    ToggleRuler,
+    InsertImage,
+    InsertTable(usize, usize),
+    InsertHr,
+    PageBreak,
+    SectionBreak(bool),
+    Footnote,
+    Header,
+    Footer,
+    PageNumbers(bool),
+    Link,
+    InsertDate,
+    InsertToc,
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Superscript,
+    Subscript,
+    SizeUp,
+    SizeDown,
+    Size(f32),
+    Font(String),
+    Color(Option<Rgb>),
+    Highlight(Option<Rgb>),
+    Style(&'static str),
+    Align(Align),
+    LineSpacing(f32),
+    ToggleSpaceBefore,
+    ToggleSpaceAfter,
+    List(ListKind),
+    Indent(bool),
+    ClearFormatting,
+    Case(u8),
+    WordCount,
+    RowAbove,
+    RowBelow,
+    ColLeft,
+    ColRight,
+    DeleteRow,
+    DeleteCol,
+    DeleteTable,
+    Shortcuts,
+    About,
+    Quit,
+    Escape,
+}
+
+/// Runs a command; returns whether it changed visible state.
+pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
+    s.menu = None;
+    s.dropdown = None;
+    s.ed.now = s.now;
+    let before = s.ed.version;
+    match cmd {
+        Cmd::New => {
+            if s.ed.is_dirty() {
+                s.dialog = Some(Dialog::Unsaved(AfterSave::New));
+                return;
+            }
+            new_document(s, tx);
+        }
+        Cmd::Open => {
+            if s.ed.is_dirty() {
+                s.dialog = Some(Dialog::Unsaved(AfterSave::Open));
+                return;
+            }
+            open_dialog(tx);
+        }
+        Cmd::Save => save(s, tx),
+        Cmd::SaveAs => save_as(s, tx, None),
+        Cmd::Download(ext) => save_as(s, tx, Some(ext)),
+        Cmd::PageSetup => {
+            let sect = s.ed.doc.final_section.clone();
+            let inch = |t: i32| TextEdit::new(format!("{:.2}", t as f32 / 1440.0));
+            s.setup_fields = [inch(sect.margin_top), inch(sect.margin_bottom), inch(sect.margin_left), inch(sect.margin_right)];
+            s.setup_landscape = sect.landscape || sect.page_w > sect.page_h;
+            s.setup_letter = (sect.page_w.min(sect.page_h) - 12240).abs() < 200;
+            s.dialog = Some(Dialog::PageSetup);
+        }
+        Cmd::Undo => {
+            s.ed.undo();
+        }
+        Cmd::Redo => {
+            s.ed.redo();
+        }
+        Cmd::Copy => copy(s, tx),
+        Cmd::Cut => {
+            copy(s, tx);
+            if !s.ed.sel.is_collapsed() {
+                s.ed.backspace(false);
+            }
+        }
+        Cmd::Paste => tx.read_clipboard(|s: &mut App, c: &ClipboardContent, tx: &mut Tx| paste(s, c, tx)),
+        Cmd::PastePlain => {
+            s.paste_plain_next = true;
+            tx.read_clipboard(|s: &mut App, c: &ClipboardContent, tx: &mut Tx| paste(s, c, tx));
+        }
+        Cmd::SelectAll => s.ed.select_all(),
+        Cmd::Delete => s.ed.delete_forward(false),
+        Cmd::Find | Cmd::FindReplace => {
+            if !s.ed.sel.is_collapsed() {
+                let t = s.ed.selected_text();
+                if !t.contains('\n') {
+                    s.find.query = TextEdit::new(t);
+                }
+            }
+            s.dialog = Some(Dialog::FindReplace);
+            s.run_find();
+            tx.focus("find-query", true);
+        }
+        Cmd::Zoom(z) => s.set_zoom(z),
+        Cmd::ZoomIn => s.set_zoom((s.zoom * 1.1).min(4.0)),
+        Cmd::ZoomOut => s.set_zoom((s.zoom / 1.1).max(0.25)),
+        Cmd::ZoomFit => {
+            let z = s.fit_width_zoom();
+            s.set_zoom(z);
+        }
+        Cmd::ToggleOutline => s.show_outline = !s.show_outline,
+        Cmd::ToggleRuler => s.show_ruler = !s.show_ruler,
+        Cmd::InsertImage => {
+            let opts = FileDialogOptions::new().filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]);
+            tx.open_file(opts, |s: &mut App, r, tx| {
+                if let Ok(Some(path)) = r {
+                    insert_image_file(s, &path, tx);
+                }
+            });
+        }
+        Cmd::InsertTable(r, c) => s.ed.insert_table(r, c),
+        Cmd::InsertHr => s.ed.insert_horizontal_rule(),
+        Cmd::PageBreak => s.ed.page_break(),
+        Cmd::SectionBreak(next_page) => section_break(s, next_page),
+        Cmd::Footnote => footnote(s),
+        Cmd::Header => edit_header_footer(s, HfKind::Header),
+        Cmd::Footer => edit_header_footer(s, HfKind::Footer),
+        Cmd::PageNumbers(footer) => page_numbers(s, footer),
+        Cmd::Link => {
+            s.link_edit = TextEdit::new(current_link(s).unwrap_or_default());
+            s.dialog = Some(Dialog::Link);
+            tx.focus("link-url", true);
+        }
+        Cmd::InsertDate => {
+            let d = today();
+            s.ed.type_text(&d);
+        }
+        Cmd::InsertToc => insert_toc(s),
+        Cmd::Bold => s.ed.toggle_bold(),
+        Cmd::Italic => s.ed.toggle_italic(),
+        Cmd::Underline => s.ed.toggle_underline(),
+        Cmd::Strike => s.ed.toggle_strike(),
+        Cmd::Superscript => s.ed.toggle_vert(VertAlign::Super),
+        Cmd::Subscript => s.ed.toggle_vert(VertAlign::Sub),
+        Cmd::SizeUp => s.ed.step_size(true),
+        Cmd::SizeDown => s.ed.step_size(false),
+        Cmd::Size(pt) => s.ed.set_size(pt),
+        Cmd::Font(f) => s.ed.set_font(&f),
+        Cmd::Color(c) => s.ed.set_color(c),
+        Cmd::Highlight(c) => s.ed.set_highlight(c),
+        Cmd::Style(id) => {
+            if s.ed.doc.styles.get(id).is_none() {
+                add_missing_style(s, id);
+            }
+            s.ed.set_style(id);
+        }
+        Cmd::Align(a) => s.ed.set_align(a),
+        Cmd::LineSpacing(m) => s.ed.set_line_spacing(LineSpacing::Multiple(m)),
+        Cmd::ToggleSpaceBefore => {
+            let has = current_para_props(s).space_before.unwrap_or(0) > 0;
+            s.ed.format_para(move |p| p.space_before = Some(if has { 0 } else { 200 }));
+        }
+        Cmd::ToggleSpaceAfter => {
+            let has = current_para_props(s).space_after.unwrap_or(0) > 0;
+            s.ed.format_para(move |p| p.space_after = Some(if has { 0 } else { 200 }));
+        }
+        Cmd::List(k) => s.ed.toggle_list(k),
+        Cmd::Indent(more) => s.ed.indent(more),
+        Cmd::ClearFormatting => s.ed.clear_formatting(),
+        Cmd::Case(c) => change_case(s, c),
+        Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
+        Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable => table_cmd(s, &cmd),
+        Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
+        Cmd::About => s.dialog = Some(Dialog::About),
+        Cmd::Quit => {
+            if s.ed.is_dirty() {
+                s.dialog = Some(Dialog::Unsaved(AfterSave::Quit));
+            } else {
+                tx.quit();
+            }
+        }
+        Cmd::Escape => {
+            if s.dialog.is_some() {
+                s.dialog = None;
+            } else if !matches!(s.ed.sel.focus.story, Story::Body) {
+                // Leave header/footer/footnote editing.
+                let p = s.ed.doc.story_start(Story::Body);
+                s.ed.move_to(p, false);
+            }
+        }
+    }
+    if s.ed.version != before {
+        s.after_edit(tx);
+    } else {
+        s.reveal_caret(tx);
+    }
+}
+
+pub fn new_document(s: &mut App, tx: &mut Tx) {
+    let images = s.images.take();
+    let fonts = std::mem::take(&mut s.fonts);
+    let zoom = s.zoom;
+    let scroll = s.scroll.clone();
+    *s = App::with_document(Document::default(), None);
+    s.images = images;
+    s.fonts = fonts;
+    s.scroll = scroll;
+    s.set_zoom(zoom);
+    tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
+}
+
+pub fn open_dialog(tx: &mut Tx) {
+    let opts = FileDialogOptions::new()
+        .filter("Documents", &["docx", "odt", "doc", "txt", "md", "html", "htm"])
+        .filter("Word", &["docx", "doc"])
+        .filter("OpenDocument", &["odt"]);
+    tx.open_file(opts, |s: &mut App, r, tx| {
+        if let Ok(Some(path)) = r {
+            open_file(s, &path, tx);
+        }
+    });
+}
+
+pub fn open_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
+    match s.open_path(path) {
+        Ok(()) => {
+            s.preload_images();
+            tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
+            if s.ed.doc.preserved.format == SourceFormat::Doc {
+                s.toast("Opened a Word 97–2003 file. Saving will create a .docx copy.");
+            }
+        }
+        Err(e) => s.dialog = Some(Dialog::Error(e)),
+    }
+}
+
+pub fn save(s: &mut App, tx: &mut Tx) {
+    match s.save_target() {
+        Some(p) => match s.save_to(&p) {
+            Ok(p) => {
+                s.toast(format!("Saved {}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+                after_saved(s, tx);
+            }
+            Err(e) => s.dialog = Some(Dialog::Error(e)),
+        },
+        None => save_as(s, tx, None),
+    }
+}
+
+fn after_saved(s: &mut App, tx: &mut Tx) {
+    if s.quit_after_save {
+        s.quit_after_save = false;
+        tx.quit();
+    }
+}
+
+pub fn save_as(s: &mut App, tx: &mut Tx, ext: Option<&'static str>) {
+    let stem = {
+        let t = s.title.text.trim();
+        if t.is_empty() { "Untitled document".to_owned() } else { t.replace(['/', '\\'], "-") }
+    };
+    let ext = ext.unwrap_or_else(|| match s.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()) {
+        Some(e) if e == "odt" => "odt",
+        _ => "docx",
+    });
+    let mut opts = FileDialogOptions::new();
+    opts.file_name = Some(format!("{stem}.{ext}"));
+    opts.directory = s.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
+    let opts = match ext {
+        "odt" => opts.filter("OpenDocument Text", &["odt"]),
+        "txt" => opts.filter("Plain text", &["txt"]),
+        "md" => opts.filter("Markdown", &["md"]),
+        "html" => opts.filter("Web page", &["html"]),
+        _ => opts.filter("Word document", &["docx"]),
+    };
+    tx.save_file(opts, |s: &mut App, r, tx| {
+        if let Ok(Some(path)) = r {
+            match s.save_to(&path) {
+                Ok(p) => {
+                    s.toast(format!("Saved {}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+                    after_saved(s, tx);
+                }
+                Err(e) => s.dialog = Some(Dialog::Error(e)),
+            }
+        } else {
+            s.quit_after_save = false;
+        }
+    });
+}
+
+pub fn copy(s: &mut App, tx: &mut Tx) {
+    if s.ed.sel.is_collapsed() {
+        return;
+    }
+    let text = s.ed.selected_text();
+    let blocks = s.ed.selected_blocks();
+    let html = quire_formats::html::write(&s.ed.doc, &blocks);
+    s.clip = Some((text.clone(), blocks));
+    tx.copy_rich(ClipboardContent::new(text).with_html(html));
+}
+
+pub fn paste(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
+    s.ed.now = s.now;
+    let plain = std::mem::take(&mut s.paste_plain_next);
+    let text = content.text().to_owned();
+    if !plain
+        && let Some((t, blocks)) = &s.clip
+        && *t == text
+    {
+        let blocks = blocks.clone();
+        s.ed.paste_blocks(blocks);
+    } else if !plain && let Some(html) = content.html() {
+        let mut doc = std::mem::take(&mut s.ed.doc);
+        let blocks = quire_formats::html::read_blocks(html, &mut doc);
+        s.ed.doc = doc;
+        if blocks.is_empty() {
+            s.ed.paste_plain(&text);
+        } else {
+            s.ed.paste_blocks(blocks);
+        }
+        s.preload_images();
+    } else if let Some(img) = content.image().filter(|_| text.is_empty()) {
+        let _ = img;
+        s.toast("Pasting images isn't supported yet; use Insert → Image.");
+        return;
+    } else {
+        s.ed.paste_plain(&text);
+    }
+    s.after_edit(tx);
+}
+
+pub fn insert_image_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
+    let Ok(bytes) = std::fs::read(path) else {
+        s.dialog = Some(Dialog::Error(format!("Couldn't read {}", path.display())));
+        return;
+    };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_else(|| "png".into());
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "image/png",
+    };
+    let (w, h) = image_size(&bytes).unwrap_or((400, 300));
+    // Fit within the text width at 96 dpi.
+    let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
+    let mut wpt = w as f32 * 0.75;
+    let mut hpt = h as f32 * 0.75;
+    if wpt > max_w {
+        hpt *= max_w / wpt;
+        wpt = max_w;
+    }
+    s.ed.now = s.now;
+    let name = s.ed.doc.add_media(&ext, mime, bytes.into());
+    s.ed.insert_image(name, wpt, hpt);
+    s.preload_images();
+    s.after_edit(tx);
+}
+
+/// Pixel size of PNG/JPEG/GIF/BMP bytes.
+pub fn image_size(b: &[u8]) -> Option<(u32, u32)> {
+    if b.starts_with(b"\x89PNG") && b.len() > 24 {
+        return Some((u32::from_be_bytes(b[16..20].try_into().ok()?), u32::from_be_bytes(b[20..24].try_into().ok()?)));
+    }
+    if b.starts_with(b"GIF") && b.len() > 10 {
+        return Some((u16::from_le_bytes([b[6], b[7]]) as u32, u16::from_le_bytes([b[8], b[9]]) as u32));
+    }
+    if b.starts_with(b"BM") && b.len() > 26 {
+        return Some((u32::from_le_bytes(b[18..22].try_into().ok()?), i32::from_le_bytes(b[22..26].try_into().ok()?).unsigned_abs()));
+    }
+    if b.starts_with(&[0xFF, 0xD8]) {
+        let mut i = 2;
+        while i + 9 < b.len() {
+            if b[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let marker = b[i + 1];
+            let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+            if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+                let h = u16::from_be_bytes([b[i + 5], b[i + 6]]) as u32;
+                let w = u16::from_be_bytes([b[i + 7], b[i + 8]]) as u32;
+                return Some((w, h));
+            }
+            i += 2 + len;
+        }
+    }
+    None
+}
+
+fn current_para_props(s: &App) -> ParaProps {
+    s.ed.doc.para_at(&s.ed.sel.focus).map(|p| s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering)).unwrap_or_default()
+}
+
+fn current_link(s: &App) -> Option<String> {
+    let p = s.ed.doc.para_at(&s.ed.sel.focus)?;
+    let at = if s.ed.sel.is_collapsed() { s.ed.sel.focus.off() } else { s.ed.sel.start().off() + 1 };
+    p.props_at(at.min(p.len())).link.as_deref().map(str::to_owned)
+}
+
+/// Selects the whole link around a collapsed caret (so editing a link edits all of it).
+pub fn apply_link(s: &mut App, url: &str, tx: &mut Tx) {
+    s.ed.now = s.now;
+    let url = url.trim();
+    let url = if url.is_empty() || url.contains("://") || url.starts_with('#') || url.starts_with("mailto:") {
+        url.to_owned()
+    } else if url.contains('@') && !url.contains('/') {
+        format!("mailto:{url}")
+    } else {
+        format!("https://{url}")
+    };
+    if s.ed.sel.is_collapsed() {
+        let pos = s.ed.sel.focus.clone();
+        if let Some(p) = s.ed.doc.para_at(&pos) {
+            let at = pos.off();
+            let link = p.props_at(at).link.clone();
+            if let Some(l) = link {
+                // Extend over the runs sharing this link.
+                let mut a = at;
+                let mut b = at;
+                for i in 0..p.runs.len() {
+                    let r = p.run_range(i);
+                    if p.runs[i].props.link.as_ref() == Some(&l) && r.start <= at && at <= r.end {
+                        a = r.start;
+                        b = r.end;
+                    }
+                }
+                s.ed.sel = Selection { anchor: pos.at(a), focus: pos.at(b) };
+            } else if !url.is_empty() {
+                // No selection: insert the URL as linked text.
+                let props = s.ed.caret_props();
+                let mut c = (*props).clone();
+                c.link = Some(url.as_str().into());
+                c.style = Some("Hyperlink".into());
+                s.ed.checkpoint(EditKind::Other);
+                let end = s.ed.doc.insert_text(&pos, &url, &Arc::new(c));
+                s.ed.sel = Selection::caret(end);
+                s.after_edit(tx);
+                return;
+            }
+        }
+    }
+    s.ed.set_link(if url.is_empty() { None } else { Some(&url) });
+    s.after_edit(tx);
+}
+
+fn add_missing_style(s: &mut App, id: &str) {
+    let defaults = StyleSheet::google_docs_defaults();
+    if let Some(st) = defaults.get(id) {
+        let st = st.clone();
+        Arc::make_mut(&mut s.ed.doc.styles).upsert(st);
+        s.ed.doc.styles_changed();
+    }
+}
+
+fn change_case(s: &mut App, c: u8) {
+    if s.ed.sel.is_collapsed() {
+        return;
+    }
+    let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
+    s.ed.checkpoint(EditKind::Other);
+    for path in s.ed.doc.paras_in(&a, &b) {
+        let Some(p) = s.ed.doc.para_mut(a.story, &path) else { continue };
+        let lo = if path == a.path { a.off() } else { 0 };
+        let hi = if path == b.path { b.off().min(p.len()) } else { p.len() };
+        let seg = p.text[lo..hi].to_owned();
+        let mut out = String::with_capacity(seg.len());
+        let mut start_word = true;
+        for ch in seg.chars() {
+            let conv: String = match c {
+                0 => ch.to_lowercase().collect(),
+                1 => ch.to_uppercase().collect(),
+                _ => {
+                    if start_word { ch.to_uppercase().collect() } else { ch.to_lowercase().collect() }
+                }
+            };
+            // Keep byte offsets stable: only take same-length conversions.
+            if conv.len() == ch.len_utf8() { out.push_str(&conv) } else { out.push(ch) }
+            start_word = !ch.is_alphanumeric();
+        }
+        p.text.replace_range(lo..hi, &out);
+        p.touch();
+    }
+}
+
+fn section_break(s: &mut App, next_page: bool) {
+    let pos = s.ed.sel.focus.clone();
+    if pos.story != Story::Body || pos.path.len() != 1 {
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    let mut sect = (*s.ed.doc.section_at(pos.path[0] as usize).clone()).clone();
+    sect.start = if next_page { SectionStart::NextPage } else { SectionStart::Continuous };
+    let after = s.ed.doc.split_paragraph(&pos, false);
+    let mut before = pos.path.clone();
+    before[0] = after.path[0] - 1;
+    if let Some(p) = s.ed.doc.para_mut(Story::Body, &before) {
+        p.section = Some(Arc::new(sect));
+    }
+    s.ed.sel = Selection::caret(after);
+}
+
+fn footnote(s: &mut App) {
+    let pos = s.ed.sel.focus.clone();
+    if pos.story != Story::Body {
+        return;
+    }
+    let id = s.ed.doc.footnotes.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+    s.ed.checkpoint(EditKind::Other);
+    let mark = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let mut note = Paragraph::default();
+    let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), size: Some(20), ..Default::default() });
+    note.insert_object(0, Inline::FootnoteRef(id), &num);
+    note.insert_str(note.len(), " ", &Arc::new(CharProps { size: Some(20), ..Default::default() }));
+    note.mark = Arc::new(CharProps { size: Some(20), ..Default::default() });
+    Arc::make_mut(&mut s.ed.doc.footnotes).push(Note { id, blocks: vec![Block::para(note)] });
+    let after = s.ed.doc.insert_inline(&pos, Inline::FootnoteRef(id), &mark);
+    let _ = after;
+    // Continue typing in the note.
+    let p = Pos { story: Story::Footnote(id), path: [0u32].into_iter().collect(), offset: 4 };
+    s.ed.sel = Selection::caret(p);
+}
+
+/// Edits (creating if needed) the default header or footer of the caret's section.
+fn edit_header_footer(s: &mut App, kind: HfKind) {
+    let existing = {
+        let sect = &s.ed.doc.final_section;
+        match kind {
+            HfKind::Header => sect.headers.default,
+            HfKind::Footer => sect.footers.default,
+        }
+    };
+    let idx = match existing {
+        Some(i) => i,
+        None => {
+            s.ed.checkpoint(EditKind::Other);
+            let hfs = Arc::make_mut(&mut s.ed.doc.header_footers);
+            hfs.push(HeaderFooter { kind, blocks: vec![Block::para(Paragraph::default())] });
+            let i = (hfs.len() - 1) as u32;
+            let sect = Arc::make_mut(&mut s.ed.doc.final_section);
+            match kind {
+                HfKind::Header => sect.headers.default = Some(i),
+                HfKind::Footer => sect.footers.default = Some(i),
+            }
+            i
+        }
+    };
+    let p = s.ed.doc.story_start(Story::HeaderFooter(idx));
+    s.ed.sel = Selection::caret(p);
+}
+
+fn page_numbers(s: &mut App, footer: bool) {
+    edit_header_footer(s, if footer { HfKind::Footer } else { HfKind::Header });
+    let pos = s.ed.doc.story_end(s.ed.sel.focus.story);
+    s.ed.checkpoint(EditKind::Other);
+    s.ed.doc.format_paras(&pos, &pos, &|p| p.align = Some(Align::Right));
+    let props = s.ed.doc.para_at(&pos).map(|p| p.props_at(pos.off())).unwrap_or_default();
+    let end = s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props);
+    s.ed.sel = Selection::caret(end);
+}
+
+/// Inserts a table of contents: one linked paragraph per heading.
+fn insert_toc(s: &mut App) {
+    let headings: Vec<(String, u8)> = s
+        .ed
+        .doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .filter_map(|p| {
+            let r = s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering);
+            r.outline_level.filter(|l| *l < 3).map(|l| (p.plain_text(), l))
+        })
+        .filter(|(t, _)| !t.trim().is_empty())
+        .collect();
+    if headings.is_empty() {
+        s.toast("Add headings (Format → Paragraph styles) to build a table of contents.");
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    let mut blocks = Vec::new();
+    for (t, l) in headings {
+        let mut p = Paragraph::default();
+        p.props.indent_left = Some(360 * l as i32);
+        p.props.space_after = Some(80);
+        let c = Arc::new(CharProps { link: Some(format!("#{}", t).into()), style: Some("Hyperlink".into()), ..Default::default() });
+        p.insert_str(0, &t, &c);
+        blocks.push(Block::para(p));
+    }
+    s.ed.paste_blocks(blocks);
+}
+
+fn table_cmd(s: &mut App, cmd: &Cmd) {
+    let pos = s.ed.sel.focus.clone();
+    let Some((tpath, r, c)) = Document::enclosing_table(&pos.path) else {
+        s.toast("Put the cursor in a table first.");
+        return;
+    };
+    s.ed.checkpoint(EditKind::Other);
+    let col = s.ed.doc.table(pos.story, &tpath).map_or(c, |t| t.cell_cols(r).get(c).copied().unwrap_or(c));
+    let story = pos.story;
+    match cmd {
+        Cmd::RowAbove => s.ed.doc.insert_row(story, &tpath, r, false),
+        Cmd::RowBelow => s.ed.doc.insert_row(story, &tpath, r, true),
+        Cmd::ColLeft => s.ed.doc.insert_column(story, &tpath, col, false),
+        Cmd::ColRight => s.ed.doc.insert_column(story, &tpath, col, true),
+        Cmd::DeleteRow => {
+            s.ed.doc.delete_row(story, &tpath, r);
+        }
+        Cmd::DeleteCol => {
+            s.ed.doc.delete_column(story, &tpath, col);
+        }
+        Cmd::DeleteTable => {
+            s.ed.doc.delete_table(story, &tpath);
+        }
+        _ => {}
+    }
+    let p = s.ed.doc.clamp(&pos);
+    s.ed.sel = Selection::caret(p);
+}
+
+fn today() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y)
+}

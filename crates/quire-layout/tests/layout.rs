@@ -1,0 +1,137 @@
+use std::sync::Arc;
+
+use quire_layout::*;
+use quire_model::*;
+
+fn doc(paras: &[(&str, Option<&str>)]) -> Document {
+    let mut d = Document::default();
+    d.body = paras
+        .iter()
+        .map(|(t, s)| {
+            let mut p = Paragraph::new(t, Arc::default());
+            p.props.style = s.map(Into::into);
+            Block::para(p)
+        })
+        .collect();
+    d
+}
+
+fn single(d: &mut Document, font: &str, size_hp: u16) {
+    let st = Arc::make_mut(&mut d.styles);
+    st.default_chars.fonts = Fonts::all(font);
+    st.default_chars.size = Some(size_hp);
+    st.default_para.line = Some(LineSpacing::Multiple(1.0));
+    d.styles_changed();
+}
+
+fn first_line(l: &DocLayout) -> LineBox {
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    pp.layout.lines[0].clone()
+}
+
+#[test]
+fn word_single_line_heights() {
+    // Word's single line heights: Calibri 11 = 13.43pt, Times New Roman 12 = 13.8pt, Arial 11 = 12.65pt.
+    for (font, hp, want) in [
+        ("Calibri", 22, 13.43),
+        ("Times New Roman", 24, 13.8),
+        ("Arial", 22, 12.65),
+    ] {
+        let mut d = doc(&[("Hello", None)]);
+        single(&mut d, font, hp);
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        let h = first_line(&l).height;
+        assert!((h - want).abs() < 0.06, "{font}: {h} vs {want}");
+    }
+}
+
+#[test]
+fn wraps_and_paginates() {
+    let long = "The quick brown fox jumps over the lazy dog. ".repeat(40);
+    let paras: Vec<(&str, Option<&str>)> = (0..30).map(|_| (long.as_str(), None)).collect();
+    let d = doc(&paras);
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    assert!(l.pages.len() >= 5, "pages: {}", l.pages.len());
+    // Every line fits inside the margins.
+    for p in &l.pages {
+        for it in &p.items {
+            if let Item::Para(pp) = it {
+                for li in pp.lines.clone() {
+                    let line = &pp.layout.lines[li as usize];
+                    assert!(
+                        line.right <= pp.layout.width + 0.5,
+                        "line overflows: {} > {}",
+                        line.right,
+                        pp.layout.width
+                    );
+                    let bottom = pp.line_top(li as usize) + line.height;
+                    assert!(
+                        bottom <= p.h - p.margin_bottom + 0.5,
+                        "line below margin: {bottom}"
+                    );
+                }
+            }
+        }
+    }
+    // Relayout after an edit reshapes one paragraph.
+    let mut d2 = d.clone();
+    let _ = d2.insert_text(&Pos::body(&[3], 0), "Edit ", &Arc::default());
+    let _ = e.layout(&d2);
+    assert_eq!(e.last_shaped, 1);
+}
+
+#[test]
+fn caret_and_hit_roundtrip() {
+    let d = doc(&[("Hello world, this is a test.", None)]);
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pos = Pos::body(&[0], 6);
+    let (page, x, y, h) = l.caret(&pos, None).unwrap();
+    assert_eq!(page, 0);
+    assert!(h > 5.0);
+    let back = l.hit(0, x + 0.5, y + h / 2.0, false).unwrap();
+    assert_eq!(back, pos);
+}
+
+#[test]
+fn tables_and_lists_lay_out() {
+    let mut e = Editor::new(doc(&[("intro", None)]));
+    e.move_to(Pos::body(&[0], 5), false);
+    e.insert_table(3, 3);
+    e.type_text("cell text that is long enough to wrap inside a narrow cell of the table");
+    e.move_to(e.doc.story_end(Story::Body), false);
+    e.type_text("item");
+    e.toggle_list(ListKind::Numbered);
+    let mut eng = Engine::new();
+    let l = eng.layout(&e.doc);
+    let page = &l.pages[0];
+    let paras = page
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Para(_)))
+        .count();
+    assert_eq!(paras, 1 + 9 + 1);
+    let lines = page
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Line { .. }))
+        .count();
+    assert!(lines >= 12, "table borders: {lines}");
+    let last = page
+        .items
+        .iter()
+        .rev()
+        .find_map(|i| if let Item::Para(p) = i { Some(p) } else { None })
+        .unwrap();
+    let (label, _) = last.layout.label.as_ref().expect("numbered label");
+    assert_eq!(&*label.text, "1.");
+}

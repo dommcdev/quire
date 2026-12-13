@@ -1,0 +1,865 @@
+//! The document tree: stories (body, headers, footers, footnotes, comments) of blocks
+//! (paragraphs, tables). Paragraphs and tables sit behind `Arc` so cloning a document for undo
+//! is a shallow copy, and an edit copies only the paragraph it touches (`Arc::make_mut`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::numbering::Numbering;
+use crate::props::*;
+use crate::style::StyleSheet;
+use crate::units::{Emu, Twips};
+
+/// Object replacement character: marks an [`Inline`] object's place in paragraph text.
+pub const OBJ: char = '\u{FFFC}';
+/// A manual page break inside paragraph text (`w:br w:type="page"`).
+pub const PAGE_BREAK: char = '\u{000C}';
+/// A manual column break (`w:br w:type="column"`).
+pub const COLUMN_BREAK: char = '\u{000B}';
+/// A soft line break (`w:br`, Shift+Enter).
+pub const LINE_BREAK: char = '\n';
+
+static NEXT_REV: AtomicU64 = AtomicU64::new(1);
+
+/// A fresh revision number. Layout caches key paragraphs on it.
+pub fn next_rev() -> u64 {
+    NEXT_REV.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A styled stretch of a paragraph's text: covers `prev.end..end` bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub end: u32,
+    pub props: Arc<CharProps>,
+}
+
+/// Something embedded in a paragraph at a `U+FFFC` in its text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inline {
+    Image(Image),
+    /// Footnote reference mark; the note's content lives in `Document::footnotes`.
+    FootnoteRef(u32),
+    EndnoteRef(u32),
+    /// The comment's reference mark (`w:commentReference`).
+    CommentRef(u32),
+    Field(Field),
+    /// Unmodelled inline XML (math, charts, content controls), kept verbatim for round-trip.
+    Opaque(Arc<str>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub media: Arc<str>,
+    /// Display size in EMUs.
+    pub cx: Emu,
+    pub cy: Emu,
+    pub alt: Option<Arc<str>>,
+    /// Floating placement (`wp:anchor`); `None` is inline.
+    pub anchor: Option<Anchor>,
+    /// The original `w:drawing` XML when imported from DOCX, re-emitted unless size changed.
+    pub source_xml: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Anchor {
+    pub wrap: Wrap,
+    pub behind: bool,
+    /// Offset from the paragraph/column/page reference, in EMUs.
+    pub x: Emu,
+    pub y: Emu,
+    pub rel_x: AnchorRel,
+    pub rel_y: AnchorRel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorRel {
+    Page,
+    Margin,
+    Column,
+    Paragraph,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap {
+    /// Text flows above and below ("Break text").
+    TopBottom,
+    /// Text wraps around the image's box ("Wrap text").
+    Square,
+    /// No wrapping: in front of or behind text.
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldKind {
+    Page,
+    NumPages,
+    /// Anything else: shown as its last computed result.
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub kind: FieldKind,
+    pub instr: Arc<str>,
+    /// Cached result text (what Word showed when it saved).
+    pub result: Arc<str>,
+}
+
+/// A zero-width marker at a byte offset in a paragraph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub at: u32,
+    pub kind: MarkerKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MarkerKind {
+    BookmarkStart { id: u32, name: Arc<str> },
+    BookmarkEnd { id: u32 },
+    CommentStart(u32),
+    CommentEnd(u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paragraph {
+    pub text: String,
+    /// Contiguous styled runs covering `text`; empty when `text` is empty.
+    pub runs: Vec<Run>,
+    pub props: ParaProps,
+    /// Formatting of the paragraph mark (`w:pPr/w:rPr`): an empty paragraph's line height and
+    /// the formatting typed text takes there.
+    pub mark: Arc<CharProps>,
+    /// One per `OBJ` in `text`, in order.
+    pub objects: Vec<Inline>,
+    pub markers: Vec<Marker>,
+    /// A section ends after this paragraph (`w:pPr/w:sectPr`); only on top-level body paragraphs.
+    pub section: Option<Arc<Section>>,
+    /// Bumped on every change; layout caches key on it.
+    pub rev: u64,
+}
+
+impl Default for Paragraph {
+    fn default() -> Self {
+        Paragraph {
+            text: String::new(),
+            runs: Vec::new(),
+            props: ParaProps::default(),
+            mark: Arc::default(),
+            objects: Vec::new(),
+            markers: Vec::new(),
+            section: None,
+            rev: next_rev(),
+        }
+    }
+}
+
+impl Paragraph {
+    pub fn new(text: &str, props: Arc<CharProps>) -> Paragraph {
+        let mut p = Paragraph { mark: props.clone(), ..Default::default() };
+        if !text.is_empty() {
+            p.text = text.to_string();
+            p.runs.push(Run { end: text.len() as u32, props });
+        }
+        p
+    }
+
+    pub fn with_style(mut self, style: &str) -> Paragraph {
+        self.props.style = Some(style.into());
+        self
+    }
+
+    pub fn touch(&mut self) {
+        self.rev = next_rev();
+    }
+
+    pub fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// Byte range of run `i`.
+    pub fn run_range(&self, i: usize) -> std::ops::Range<usize> {
+        let start = if i == 0 { 0 } else { self.runs[i - 1].end as usize };
+        start..self.runs[i].end as usize
+    }
+
+    /// Index of the run containing byte `at` (the run ending at `at` when `at` is a boundary and
+    /// `prefer_before`, else the one starting there).
+    pub fn run_at(&self, at: usize, prefer_before: bool) -> Option<usize> {
+        if self.runs.is_empty() {
+            return None;
+        }
+        let at = at as u32;
+        let i = if prefer_before {
+            self.runs.partition_point(|r| r.end < at)
+        } else {
+            self.runs.partition_point(|r| r.end <= at)
+        };
+        Some(i.min(self.runs.len() - 1))
+    }
+
+    /// The character formatting text typed at `at` takes: the run before the caret, else the
+    /// paragraph mark's.
+    pub fn props_at(&self, at: usize) -> Arc<CharProps> {
+        if at == 0 {
+            return match self.runs.first() {
+                Some(r) => r.props.clone(),
+                None => self.mark.clone(),
+            };
+        }
+        match self.run_at(at, true) {
+            Some(i) => self.runs[i].props.clone(),
+            None => self.mark.clone(),
+        }
+    }
+
+    /// Index into `objects` of the `OBJ` at byte `at`.
+    pub fn object_index(&self, at: usize) -> Option<usize> {
+        if !self.text[at..].starts_with(OBJ) {
+            return None;
+        }
+        Some(self.text[..at].matches(OBJ).count())
+    }
+
+    /// Splits runs so a run boundary falls at `at`.
+    pub fn split_run_at(&mut self, at: usize) {
+        if at == 0 || at >= self.text.len() {
+            return;
+        }
+        let Some(i) = self.run_at(at, false) else { return };
+        let r = self.run_range(i);
+        if r.start == at {
+            return;
+        }
+        let props = self.runs[i].props.clone();
+        self.runs.insert(i, Run { end: at as u32, props });
+    }
+
+    /// Merges adjacent runs with identical formatting and drops empty ones.
+    pub fn normalize_runs(&mut self) {
+        let mut out: Vec<Run> = Vec::with_capacity(self.runs.len());
+        let mut start = 0u32;
+        for r in self.runs.drain(..) {
+            if r.end <= start {
+                continue;
+            }
+            start = r.end;
+            if let Some(last) = out.last_mut()
+                && (Arc::ptr_eq(&last.props, &r.props) || *last.props == *r.props)
+            {
+                last.end = r.end;
+                continue;
+            }
+            out.push(r);
+        }
+        self.runs = out;
+    }
+
+    /// Plain text with objects removed (for word count, search, clipboard).
+    pub fn plain_text(&self) -> String {
+        self.text.chars().filter(|&c| c != OBJ).collect()
+    }
+
+    pub fn check(&self) {
+        debug_assert_eq!(self.runs.last().map_or(0, |r| r.end as usize), self.text.len(), "runs cover text");
+        debug_assert_eq!(self.text.matches(OBJ).count(), self.objects.len(), "one object per OBJ");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VMerge {
+    #[default]
+    None,
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WidthType {
+    #[default]
+    Auto,
+    Dxa,
+    /// Fiftieths of a percent.
+    Pct,
+    Nil,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TblWidth {
+    pub w: i32,
+    pub kind: WidthType,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Margins {
+    pub top: Option<Twips>,
+    pub left: Option<Twips>,
+    pub bottom: Option<Twips>,
+    pub right: Option<Twips>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CellProps {
+    pub width: TblWidth,
+    pub grid_span: u16,
+    pub v_merge: VMerge,
+    pub borders: Borders,
+    pub shading: Option<Rgb>,
+    pub v_align: VAlign,
+    pub margins: Margins,
+    pub extra: Extra,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub props: CellProps,
+    pub blocks: Vec<Block>,
+}
+
+impl Cell {
+    pub fn empty(width: Twips, mark: Arc<CharProps>) -> Cell {
+        Cell {
+            props: CellProps { width: TblWidth { w: width, kind: WidthType::Dxa }, grid_span: 1, ..Default::default() },
+            blocks: vec![Block::para(Paragraph::new("", mark))],
+        }
+    }
+
+    pub fn span(&self) -> usize {
+        self.props.grid_span.max(1) as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum HeightRule {
+    #[default]
+    Auto,
+    AtLeast,
+    Exact,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowProps {
+    pub height: Option<(Twips, HeightRule)>,
+    pub header: bool,
+    pub cant_split: bool,
+    pub extra: Extra,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub props: RowProps,
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TableProps {
+    pub style: Option<Arc<str>>,
+    pub width: TblWidth,
+    pub align: Option<Align>,
+    pub indent: Option<Twips>,
+    pub borders: Option<Borders>,
+    pub cell_margins: Margins,
+    pub fixed_layout: bool,
+    pub shading: Option<Rgb>,
+    /// `w:tblLook` flags kept for round-trip and conditional formatting.
+    pub look: Option<Arc<str>>,
+    pub extra: Extra,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub props: TableProps,
+    /// Column widths (`w:tblGrid`).
+    pub grid: Vec<Twips>,
+    pub rows: Vec<Row>,
+    pub rev: u64,
+}
+
+impl Table {
+    pub fn new(rows: usize, cols: usize, width: Twips, mark: Arc<CharProps>) -> Table {
+        let cw = width / cols.max(1) as Twips;
+        let border = Border::single(4, Rgb(0x000000));
+        Table {
+            props: TableProps {
+                width: TblWidth { w: 0, kind: WidthType::Auto },
+                borders: Some(Borders {
+                    top: Some(border),
+                    left: Some(border),
+                    bottom: Some(border),
+                    right: Some(border),
+                    between: Some(border),
+                    inside_v: Some(border),
+                }),
+                cell_margins: Margins { top: None, left: Some(100), bottom: None, right: Some(100) },
+                ..Default::default()
+            },
+            grid: vec![cw; cols],
+            rows: (0..rows)
+                .map(|_| Row { props: RowProps::default(), cells: (0..cols).map(|_| Cell::empty(cw, mark.clone())).collect() })
+                .collect(),
+            rev: next_rev(),
+        }
+    }
+
+    pub fn touch(&mut self) {
+        self.rev = next_rev();
+    }
+
+    /// The grid column each cell of row `r` starts at.
+    pub fn cell_cols(&self, r: usize) -> Vec<usize> {
+        let mut col = 0;
+        self.rows[r]
+            .cells
+            .iter()
+            .map(|c| {
+                let at = col;
+                col += c.span();
+                at
+            })
+            .collect()
+    }
+}
+
+/// Unmodelled block XML (`w:sdt`, `w:customXml`, …) kept verbatim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpaqueBlock {
+    pub xml: Arc<str>,
+    /// Text shown in its place (the visible content, best effort).
+    pub preview: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    Para(Arc<Paragraph>),
+    Table(Arc<Table>),
+}
+
+impl Block {
+    pub fn para(p: Paragraph) -> Block {
+        Block::Para(Arc::new(p))
+    }
+
+    pub fn as_para(&self) -> Option<&Paragraph> {
+        match self {
+            Block::Para(p) => Some(p),
+            Block::Table(_) => None,
+        }
+    }
+
+    pub fn rev(&self) -> u64 {
+        match self {
+            Block::Para(p) => p.rev,
+            Block::Table(t) => t.rev,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SectionStart {
+    #[default]
+    NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
+    NextColumn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NumberFormatKind {
+    #[default]
+    Decimal,
+    LowerRoman,
+    UpperRoman,
+    LowerLetter,
+    UpperLetter,
+}
+
+/// Header/footer references by kind: indexes into `Document::header_footers`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HfRefs {
+    pub default: Option<u32>,
+    pub first: Option<u32>,
+    pub even: Option<u32>,
+}
+
+/// Page setup for a section (`w:sectPr`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    pub page_w: Twips,
+    pub page_h: Twips,
+    pub landscape: bool,
+    pub margin_top: Twips,
+    pub margin_right: Twips,
+    pub margin_bottom: Twips,
+    pub margin_left: Twips,
+    pub header_dist: Twips,
+    pub footer_dist: Twips,
+    pub gutter: Twips,
+    pub columns: u16,
+    pub column_space: Twips,
+    /// Unequal columns: (width, space after) each; empty means `columns` equal columns.
+    pub column_widths: Vec<(Twips, Twips)>,
+    pub start: SectionStart,
+    pub headers: HfRefs,
+    pub footers: HfRefs,
+    /// Different first page (`w:titlePg`).
+    pub title_page: bool,
+    pub page_num_start: Option<u32>,
+    pub page_num_format: NumberFormatKind,
+    /// Page background/colour is document-wide; this is the section's page border etc.
+    pub extra: Extra,
+}
+
+impl Default for Section {
+    /// US Letter with 1" margins (Google Docs' default).
+    fn default() -> Self {
+        Section {
+            page_w: 12240,
+            page_h: 15840,
+            landscape: false,
+            margin_top: 1440,
+            margin_right: 1440,
+            margin_bottom: 1440,
+            margin_left: 1440,
+            header_dist: 720,
+            footer_dist: 720,
+            gutter: 0,
+            columns: 1,
+            column_space: 720,
+            column_widths: Vec::new(),
+            start: SectionStart::NextPage,
+            headers: HfRefs::default(),
+            footers: HfRefs::default(),
+            title_page: false,
+            page_num_start: None,
+            page_num_format: NumberFormatKind::Decimal,
+            extra: None,
+        }
+    }
+}
+
+impl Section {
+    pub fn a4() -> Section {
+        Section { page_w: 11906, page_h: 16838, ..Section::default() }
+    }
+
+    pub fn text_width(&self) -> Twips {
+        self.page_w - self.margin_left - self.margin_right - self.gutter
+    }
+
+    /// Column (x offset from the left margin, width) in twips.
+    pub fn column_boxes(&self) -> Vec<(Twips, Twips)> {
+        let total = self.text_width();
+        if !self.column_widths.is_empty() && self.column_widths.iter().map(|c| c.0 + c.1).sum::<i32>() <= total + 20 {
+            let mut x = 0;
+            return self
+                .column_widths
+                .iter()
+                .map(|&(w, sp)| {
+                    let b = (x, w);
+                    x += w + sp;
+                    b
+                })
+                .collect();
+        }
+        let n = self.columns.max(1) as i32;
+        let w = (total - self.column_space * (n - 1)) / n;
+        (0..n).map(|i| (i * (w + self.column_space), w)).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HfKind {
+    Header,
+    Footer,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeaderFooter {
+    pub kind: HfKind,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub id: u32,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub id: u32,
+    pub author: Arc<str>,
+    pub initials: Arc<str>,
+    pub date: Option<Arc<str>>,
+    pub blocks: Vec<Block>,
+    pub done: bool,
+    /// Replies thread under a parent comment.
+    pub parent: Option<u32>,
+}
+
+/// Theme fonts and colours (`theme1.xml`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub major_latin: Arc<str>,
+    pub minor_latin: Arc<str>,
+    pub major_ea: Arc<str>,
+    pub minor_ea: Arc<str>,
+    pub major_cs: Arc<str>,
+    pub minor_cs: Arc<str>,
+    /// dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink.
+    pub colors: [Rgb; 12],
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme {
+            major_latin: "Calibri Light".into(),
+            minor_latin: "Calibri".into(),
+            major_ea: "".into(),
+            minor_ea: "".into(),
+            major_cs: "".into(),
+            minor_cs: "".into(),
+            colors: [
+                Rgb(0x000000),
+                Rgb(0xFFFFFF),
+                Rgb(0x44546A),
+                Rgb(0xE7E6E6),
+                Rgb(0x4472C4),
+                Rgb(0xED7D31),
+                Rgb(0xA5A5A5),
+                Rgb(0xFFC000),
+                Rgb(0x5B9BD5),
+                Rgb(0x70AD47),
+                Rgb(0x0563C1),
+                Rgb(0x954F72),
+            ],
+        }
+    }
+}
+
+impl Theme {
+    pub fn font(&self, f: ThemeFont) -> &str {
+        match f {
+            ThemeFont::MajorAscii | ThemeFont::MajorHAnsi => &self.major_latin,
+            ThemeFont::MinorAscii | ThemeFont::MinorHAnsi => &self.minor_latin,
+            ThemeFont::MajorEastAsia => &self.major_ea,
+            ThemeFont::MinorEastAsia => &self.minor_ea,
+            ThemeFont::MajorBidi => &self.major_cs,
+            ThemeFont::MinorBidi => &self.minor_cs,
+        }
+    }
+
+    pub fn color(&self, name: &str) -> Option<Rgb> {
+        let i = match name {
+            "dark1" | "text1" | "tx1" => 0,
+            "light1" | "background1" | "bg1" => 1,
+            "dark2" | "text2" | "tx2" => 2,
+            "light2" | "background2" | "bg2" => 3,
+            "accent1" => 4,
+            "accent2" => 5,
+            "accent3" => 6,
+            "accent4" => 7,
+            "accent5" => 8,
+            "accent6" => 9,
+            "hyperlink" => 10,
+            "followedHyperlink" => 11,
+            _ => return None,
+        };
+        Some(self.colors[i])
+    }
+}
+
+/// Embedded binary parts (images).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub name: Arc<str>,
+    pub mime: Arc<str>,
+    pub data: Arc<[u8]>,
+}
+
+/// A part of the source package we don't model, re-emitted verbatim on save to the same format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreservedPart {
+    pub path: Arc<str>,
+    pub content_type: Option<Arc<str>>,
+    pub data: Arc<[u8]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SourceFormat {
+    #[default]
+    New,
+    Docx,
+    Odt,
+    Doc,
+    Rtf,
+    Txt,
+    Html,
+    Md,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    /// `w:defaultTabStop` (twips).
+    pub default_tab: Twips,
+    pub even_and_odd_headers: bool,
+    /// Page colour (`w:background`).
+    pub background: Option<Rgb>,
+    /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
+    pub compat_mode: u8,
+}
+
+/// Everything a source package carried that we pass through untouched.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preserved {
+    pub format: SourceFormat,
+    pub parts: Vec<PreservedPart>,
+    /// Raw `word/settings.xml` (DOCX): written back with our few changes applied.
+    pub settings_xml: Option<Arc<str>>,
+    /// Raw theme part.
+    pub theme_xml: Option<Arc<str>>,
+    /// Raw `word/fontTable.xml`.
+    pub font_table_xml: Option<Arc<str>>,
+    /// Core properties (`docProps/core.xml`).
+    pub core_xml: Option<Arc<str>>,
+    /// The `<w:document>` start tag with its namespace declarations.
+    pub document_root: Option<Arc<str>>,
+    /// Latent style definitions (`w:latentStyles`).
+    pub latent_styles: Option<Arc<str>>,
+    /// Source part path of each header/footer (DOCX), by index.
+    pub hf_paths: Vec<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Document {
+    pub body: Vec<Block>,
+    /// The section that ends the document (`w:body/w:sectPr`). Earlier sections end at
+    /// paragraphs carrying [`Paragraph::section`].
+    pub final_section: Arc<Section>,
+    pub styles: Arc<StyleSheet>,
+    pub numbering: Arc<Numbering>,
+    pub theme: Arc<Theme>,
+    pub settings: Arc<Settings>,
+    pub header_footers: Arc<Vec<HeaderFooter>>,
+    pub footnotes: Arc<Vec<Note>>,
+    pub endnotes: Arc<Vec<Note>>,
+    pub comments: Arc<Vec<Comment>>,
+    pub media: Arc<Vec<Media>>,
+    pub preserved: Arc<Preserved>,
+    pub title: Option<Arc<str>>,
+    /// Bumped whenever styles, numbering, theme or settings change: layout caches key on it.
+    pub styles_rev: u64,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        let styles = StyleSheet::google_docs_defaults();
+        Document {
+            body: vec![Block::para(Paragraph::new("", Arc::default()))],
+            final_section: Arc::new(Section::default()),
+            styles: Arc::new(styles),
+            numbering: Arc::new(Numbering::default()),
+            theme: Arc::new(Theme::default()),
+            settings: Arc::new(Settings { default_tab: 720, ..Default::default() }),
+            header_footers: Arc::default(),
+            footnotes: Arc::default(),
+            endnotes: Arc::default(),
+            comments: Arc::default(),
+            media: Arc::default(),
+            preserved: Arc::default(),
+            title: None,
+            styles_rev: next_rev(),
+        }
+    }
+}
+
+impl Document {
+    /// Call after changing styles, numbering, theme or settings.
+    pub fn styles_changed(&mut self) {
+        self.styles_rev = next_rev();
+    }
+
+    /// The section in force for top-level block `i`.
+    pub fn section_at(&self, i: usize) -> &Arc<Section> {
+        for b in &self.body[i.min(self.body.len())..] {
+            if let Block::Para(p) = b
+                && let Some(s) = &p.section
+            {
+                return s;
+            }
+        }
+        &self.final_section
+    }
+
+    /// Sections in order with the body block range each covers.
+    pub fn sections(&self) -> Vec<(std::ops::Range<usize>, Arc<Section>)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for (i, b) in self.body.iter().enumerate() {
+            if let Block::Para(p) = b
+                && let Some(s) = &p.section
+                && i + 1 < self.body.len()
+            {
+                out.push((start..i + 1, s.clone()));
+                start = i + 1;
+            }
+        }
+        out.push((start..self.body.len(), self.final_section.clone()));
+        out
+    }
+
+    pub fn media(&self, name: &str) -> Option<&Media> {
+        self.media.iter().find(|m| &*m.name == name)
+    }
+
+    /// Adds an image's bytes, returning its media name.
+    pub fn add_media(&mut self, ext: &str, mime: &str, data: Arc<[u8]>) -> Arc<str> {
+        let media = Arc::make_mut(&mut self.media);
+        let mut n = media.len() + 1;
+        let name: Arc<str> = loop {
+            let candidate = format!("image{n}.{ext}");
+            if !media.iter().any(|m| *m.name == candidate) {
+                break candidate.into();
+            }
+            n += 1;
+        };
+        media.push(Media { name: name.clone(), mime: mime.into(), data });
+        name
+    }
+
+    /// Plain text of the body, paragraphs separated by newlines.
+    pub fn plain_text(&self) -> String {
+        let mut s = String::new();
+        fn walk(blocks: &[Block], s: &mut String) {
+            for b in blocks {
+                match b {
+                    Block::Para(p) => {
+                        s.push_str(&p.plain_text());
+                        s.push('\n');
+                    }
+                    Block::Table(t) => {
+                        for r in &t.rows {
+                            for c in &r.cells {
+                                walk(&c.blocks, s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        walk(&self.body, &mut s);
+        s
+    }
+}

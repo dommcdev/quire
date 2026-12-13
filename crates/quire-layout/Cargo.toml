@@ -1,0 +1,16 @@
+[package]
+name = "quire-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Paragraph layout and pagination"
+
+[dependencies]
+quire-model.workspace = true
+parley.workspace = true
+fontique.workspace = true
+skrifa.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+unicode-segmentation.workspace = true
+unicode-linebreak = "0.1"

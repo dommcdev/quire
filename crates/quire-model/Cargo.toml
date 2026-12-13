@@ -1,0 +1,11 @@
+[package]
+name = "quire-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Document model, styles and editing operations"
+
+[dependencies]
+smallvec.workspace = true
+rustc-hash.workspace = true
+unicode-segmentation.workspace = true

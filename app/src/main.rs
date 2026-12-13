@@ -1,0 +1,170 @@
+//! Quire: a fast, minimal word processor in the spirit of Google Docs, for DOCX and ODT files.
+//!
+//! `quire [FILE]` opens a document. Headless: `quire --snap out.png [--scene NAME] [-- FILE]`.
+
+mod canvas;
+mod chrome;
+mod cmd;
+mod icons;
+mod keys;
+mod state;
+mod theme;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rune::{App as RuneApp, AppSpec, CloseResponse, Cx, El, ImageCache, Tx, WakeKey, Waker, col, row};
+use rune_kit::Kit;
+
+use state::{AfterSave, App, Dialog};
+
+const BLINK: WakeKey = WakeKey::new(1);
+
+fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let k = Kit::neutral(false);
+    let mut layer = Vec::new();
+    let header = chrome::header(s, &k, &mut layer);
+    let toolbar = chrome::toolbar(s, &k, &mut layer);
+    let doc_column = col()
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .h_full()
+        .children(s.show_ruler.then(|| chrome::ruler(s)))
+        .child(canvas::document(s, cx));
+    let body = row()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .children(s.show_outline.then(|| chrome::outline(s)))
+        .child(doc_column);
+    let root = col()
+        .w_full()
+        .h_full()
+        .fill(theme::bg())
+        .child(header)
+        .child(toolbar)
+        .child(row().w_full().h(1.0).fill(theme::border()))
+        .child(body)
+        .on_paste_content(|s: &mut App, c: &rune::ClipboardContent, tx: &mut Tx| cmd::paste(s, c, tx));
+    if let Some(d) = chrome::dialog(s) {
+        layer.push(d);
+    }
+    if let Some(t) = chrome::toast(s) {
+        layer.push(t);
+    }
+    rune_kit::root(root, layer)
+}
+
+fn setup(s: &mut App, waker: Waker) {
+    for f in quire_layout::BUNDLED {
+        rune::text::add_static_font(f);
+    }
+    s.images = Some(ImageCache::new(waker));
+    s.preload_images();
+    s.fonts = s.engine.shaper.fonts.families();
+}
+
+fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    let prev = s.now;
+    s.now = t;
+    let mut changed = false;
+    // Decoded images arrive asynchronously.
+    let ready = s.decoded.values().filter(|i| i.size().is_some()).count();
+    if ready != s.images_ready {
+        s.images_ready = ready;
+        changed = true;
+    }
+    if s.dialog == Some(Dialog::FindReplace) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case) {
+        s.run_find();
+        changed = true;
+    }
+    // Caret blink: redraw at each phase change, stop after ten idle seconds.
+    let since = t - s.blink_epoch;
+    if since < 10.0 && s.ed.sel.is_collapsed() {
+        let phase = (since / 0.53).floor();
+        let prev_phase = ((prev - s.blink_epoch) / 0.53).floor();
+        if phase != prev_phase {
+            changed = true;
+        }
+        tx.wake_at_key(BLINK, s.blink_epoch + (phase + 1.0) * 0.53);
+    } else if since >= 10.0 && prev - s.blink_epoch < 10.0 {
+        changed = true;
+    }
+    if let Some((_, until)) = &s.toast {
+        if t > *until {
+            s.toast = None;
+            changed = true;
+        } else {
+            tx.wake_after(Duration::from_secs_f64((until - t).max(0.05)));
+        }
+    }
+    changed
+}
+
+/// The document to open: the argument after `--`, else the first positional argument that
+/// isn't a flag's value, with a document extension.
+fn document_arg(args: Vec<String>) -> Option<PathBuf> {
+    const DOC_EXT: &[&str] = &["docx", "docm", "dotx", "odt", "ott", "doc", "txt", "md", "markdown", "html", "htm"];
+    let is_doc = |a: &str| {
+        let p = std::path::Path::new(a);
+        p.extension().is_some_and(|e| DOC_EXT.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
+    };
+    if let Some(i) = args.iter().position(|a| a == "--") {
+        return args.get(i + 1).map(PathBuf::from);
+    }
+    let mut prev_flag = false;
+    for a in &args {
+        if a.starts_with('-') {
+            prev_flag = !a.contains('=');
+            continue;
+        }
+        if !prev_flag && is_doc(a) {
+            return Some(PathBuf::from(a));
+        }
+        prev_flag = false;
+    }
+    args.iter().find(|a| is_doc(a) && std::path::Path::new(a).is_file()).map(PathBuf::from)
+}
+
+fn main() {
+    let file = document_arg(std::env::args().skip(1).collect());
+    let init_state = move || {
+        let mut s = App::default();
+        if let Some(path) = &file
+            && let Err(e) = s.open_path(path)
+        {
+            s.dialog = Some(Dialog::Error(e));
+        }
+        s
+    };
+    let spec = AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(keys::on_key),
+        min_size: Some((640.0, 480.0)),
+        scenes: &[
+            ("find", |s| s.dialog = Some(Dialog::FindReplace)),
+            ("menu", |s| s.menu = Some("Format".into())),
+            ("style", |s| s.dropdown = Some("dd-style")),
+            ("outline-off", |s| s.show_outline = false),
+        ],
+        ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
+    };
+    RuneApp::new_with(spec, init_state)
+        .on_ime(keys::on_ime)
+        .on_close_request(|s: &mut App, _tx: &mut Tx| {
+            if s.ed.is_dirty() {
+                s.dialog = Some(Dialog::Unsaved(AfterSave::Quit));
+                CloseResponse::Defer
+            } else {
+                CloseResponse::Close
+            }
+        })
+        .on_open_files(|s: &mut App, paths: &[PathBuf], tx: &mut Tx| {
+            if let Some(p) = paths.first() {
+                cmd::open_file(s, p, tx);
+            }
+        })
+        .run();
+}

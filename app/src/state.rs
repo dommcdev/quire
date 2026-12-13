@@ -1,0 +1,465 @@
+//! Application state and the actions menus, toolbar and keys run.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use quire_layout::{DocLayout, Engine};
+use quire_model::*;
+use rune::{Image, ImageCache, TextEdit, Tx};
+
+/// Points (1/72") to logical pixels at 100% zoom: documents use print sizes, screens 96 dpi.
+pub const PT_TO_PX: f32 = 96.0 / 72.0;
+/// Gap between pages, in logical pixels.
+pub const PAGE_GAP: f32 = 12.0;
+pub const DOC_SCROLL: &str = "doc-scroll";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dialog {
+    FindReplace,
+    WordCount,
+    PageSetup,
+    Link,
+    About,
+    Shortcuts,
+    /// Ask before discarding unsaved changes; then do this.
+    Unsaved(AfterSave),
+    Error(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AfterSave {
+    New,
+    Open,
+    Quit,
+}
+
+#[derive(Default)]
+pub struct Find {
+    pub query: TextEdit,
+    pub replace: TextEdit,
+    pub match_case: bool,
+    /// Matches as (path, byte range) in the body.
+    pub matches: Vec<(Path_, std::ops::Range<usize>)>,
+    pub current: usize,
+    /// The query `matches` were found for (poll re-runs find when the field changes).
+    pub searched: String,
+    pub searched_case: bool,
+}
+
+pub type Path_ = quire_model::Path;
+
+pub struct App {
+    pub ed: Editor,
+    pub engine: Engine,
+    pub layout: Arc<DocLayout>,
+    /// Cumulative top of each page in the scroll content (logical px), and the total height.
+    pub page_tops: Vec<f32>,
+    pub content_h: f32,
+    pub path: Option<PathBuf>,
+    pub title: TextEdit,
+    pub zoom: f32,
+    pub show_outline: bool,
+    pub show_ruler: bool,
+    /// Which menubar menu is open.
+    pub menu: Option<String>,
+    /// Which toolbar dropdown is open.
+    pub dropdown: Option<&'static str>,
+    pub dialog: Option<Dialog>,
+    pub find: Find,
+    pub link_edit: TextEdit,
+    /// Page setup fields (inches).
+    pub setup_fields: [TextEdit; 4],
+    pub setup_landscape: bool,
+    pub setup_letter: bool,
+    /// Remembered x for Up/Down runs (page points).
+    pub goal_x: Option<f32>,
+    /// The page the caret was last placed on (for repeated headers/footers).
+    pub caret_page: Option<u32>,
+    /// The document viewport's scroll offset, height and width (written by the scroll observer).
+    pub scroll: std::rc::Rc<std::cell::Cell<[f32; 3]>>,
+    pub images: Option<ImageCache>,
+    pub decoded: HashMap<Arc<str>, Image>,
+    pub images_ready: usize,
+    pub fonts: Vec<String>,
+    /// Input-method composition shown at the caret.
+    pub preedit: String,
+    pub toast: Option<(String, f64)>,
+    pub now: f64,
+    /// Caret blink phase reset time.
+    pub blink_epoch: f64,
+    pub drag_anchor: Option<Pos>,
+    pub quit_after_save: bool,
+    /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
+    pub clip: Option<(String, Vec<Block>)>,
+    pub paste_plain_next: bool,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::with_document(Document::default(), None)
+    }
+}
+
+impl App {
+    pub fn with_document(doc: Document, path: Option<PathBuf>) -> App {
+        let title = doc
+            .title
+            .as_deref()
+            .map(str::to_owned)
+            .or_else(|| path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "Untitled document".into());
+        let mut app = App {
+            ed: Editor::new(doc),
+            engine: Engine::new(),
+            layout: Arc::default(),
+            page_tops: Vec::new(),
+            content_h: 0.0,
+            path,
+            title: TextEdit::new(title),
+            zoom: 1.0,
+            show_outline: true,
+            show_ruler: true,
+            menu: None,
+            dropdown: None,
+            dialog: None,
+            find: Find::default(),
+            link_edit: TextEdit::new(""),
+            setup_fields: Default::default(),
+            setup_landscape: false,
+            setup_letter: true,
+            goal_x: None,
+            caret_page: None,
+            scroll: std::rc::Rc::new(std::cell::Cell::new([0.0, 800.0, 1200.0])),
+            images: None,
+            decoded: HashMap::new(),
+            images_ready: 0,
+            fonts: Vec::new(),
+            preedit: String::new(),
+            toast: None,
+            now: 0.0,
+            blink_epoch: 0.0,
+            drag_anchor: None,
+            quit_after_save: false,
+            clip: None,
+            paste_plain_next: false,
+        };
+        app.relayout();
+        app
+    }
+
+    /// Scale from document points to logical pixels.
+    pub fn k(&self) -> f32 {
+        self.zoom * PT_TO_PX
+    }
+
+    pub fn relayout(&mut self) {
+        self.layout = Arc::new(self.engine.layout(&self.ed.doc));
+        let k = self.k();
+        let mut y = PAGE_GAP;
+        self.page_tops = self
+            .layout
+            .pages
+            .iter()
+            .map(|p| {
+                let top = y;
+                y += p.h * k + PAGE_GAP;
+                top
+            })
+            .collect();
+        self.content_h = y;
+    }
+
+    pub fn set_zoom(&mut self, z: f32) {
+        self.zoom = z.clamp(0.25, 4.0);
+        self.relayout();
+    }
+
+    pub fn fit_width_zoom(&self) -> f32 {
+        let pw = self.layout.pages.first().map_or(612.0, |p| p.w);
+        ((self.scroll.get()[2] - 48.0) / (pw * PT_TO_PX)).clamp(0.25, 4.0)
+    }
+
+    /// The page containing content y (logical px).
+    pub fn page_at_y(&self, y: f32) -> usize {
+        self.page_tops.partition_point(|&t| t <= y).saturating_sub(1)
+    }
+
+    /// Call after any edit: lays out again and keeps the caret in view.
+    pub fn after_edit(&mut self, tx: &mut Tx) {
+        self.relayout();
+        self.goal_x = None;
+        self.reveal_caret(tx);
+        self.blink_epoch = self.now;
+    }
+
+    /// After caret movement (keeps `goal_x`).
+    pub fn after_move(&mut self, tx: &mut Tx) {
+        self.reveal_caret(tx);
+        self.blink_epoch = self.now;
+    }
+
+    /// Scrolls so the caret is on screen.
+    pub fn reveal_caret(&mut self, tx: &mut Tx) {
+        let Some((page, _x, y, h)) = self.layout.caret(&self.ed.sel.focus, self.caret_page) else { return };
+        let k = self.k();
+        let top = self.page_tops.get(page as usize).copied().unwrap_or(0.0) + y * k;
+        let bottom = top + h * k;
+        let margin = 48.0;
+        let [scroll_y, view_h, view_w] = self.scroll.get();
+        let view_h = view_h.max(100.0);
+        let target = if top < scroll_y + margin {
+            Some((top - margin).max(0.0))
+        } else if bottom > scroll_y + view_h - margin {
+            Some(bottom - view_h + margin)
+        } else {
+            None
+        };
+        if let Some(t) = target {
+            self.scroll.set([t, view_h, view_w]);
+            tx.scroll_to_instant(DOC_SCROLL, 0.0, t);
+        }
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), self.now + 2.5));
+    }
+
+    pub fn display_name(&self) -> String {
+        self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| self.title.text.clone(), |n| n.to_string_lossy().into_owned())
+    }
+
+    // ---- files ------------------------------------------------------------------------------
+
+    pub fn open_path(&mut self, path: &Path) -> Result<(), String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+        let name = path.to_string_lossy();
+        let doc = quire_formats::open(&bytes, &name).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
+        let images = self.images.take();
+        let zoom = self.zoom;
+        let fonts = std::mem::take(&mut self.fonts);
+        let scroll = self.scroll.clone();
+        *self = App::with_document(doc, Some(path.to_path_buf()));
+        self.images = images;
+        self.fonts = fonts;
+        scroll.set([0.0, scroll.get()[1], scroll.get()[2]]);
+        self.scroll = scroll;
+        self.zoom = zoom;
+        self.relayout();
+        Ok(())
+    }
+
+    /// Saves to `path` in the format its extension names; `.doc` saves as DOCX beside it.
+    pub fn save_to(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let mut path = path.to_path_buf();
+        let fmt = match quire_formats::SaveFormat::from_name(&path.to_string_lossy()) {
+            Some(f) => f,
+            None => {
+                path.set_extension("docx");
+                quire_formats::SaveFormat::Docx
+            }
+        };
+        let mut doc = self.ed.doc.clone();
+        let t = self.title.text.trim();
+        if !t.is_empty() && t != "Untitled document" {
+            doc.title = Some(t.into());
+        }
+        let bytes = quire_formats::save(&doc, fmt).map_err(|e| format!("Couldn't save: {e}"))?;
+        // Write to a temporary file and rename, so a failed save never truncates the original.
+        let tmp = path.with_extension(format!("{}.quire-tmp", fmt.extension()));
+        std::fs::write(&tmp, &bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+        self.ed.mark_saved();
+        self.path = Some(path.clone());
+        Ok(path)
+    }
+
+    /// The path Save writes to without asking (only formats we write losslessly enough).
+    pub fn save_target(&self) -> Option<PathBuf> {
+        let p = self.path.as_ref()?;
+        let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
+        matches!(ext.as_str(), "docx" | "odt" | "md" | "txt").then(|| p.clone())
+    }
+
+    // ---- images -------------------------------------------------------------------------------
+
+    pub fn image(&mut self, media: &Arc<str>) -> Option<Image> {
+        if let Some(i) = self.decoded.get(media) {
+            return Some(i.clone());
+        }
+        let cache = self.images.as_ref()?;
+        let m = self.ed.doc.media(media)?;
+        let img = cache.load(m.data.clone());
+        self.decoded.insert(media.clone(), img.clone());
+        Some(img)
+    }
+
+    /// Decodes every image the document uses (off-thread; the cache wakes the window).
+    pub fn preload_images(&mut self) {
+        let names: Vec<Arc<str>> = self.ed.doc.media.iter().map(|m| m.name.clone()).collect();
+        for n in names {
+            let _ = self.image(&n);
+        }
+    }
+
+    // ---- vertical caret movement --------------------------------------------------------------
+
+    /// The position one line up/down from the caret (or a screen up/down for pages).
+    pub fn vertical_target(&mut self, down: bool, page: bool) -> Option<Pos> {
+        let focus = self.ed.sel.focus.clone();
+        let (pg, x, y, h) = self.layout.caret(&focus, self.caret_page)?;
+        let goal = *self.goal_x.get_or_insert(x);
+        let k = self.k();
+        let in_hf = !matches!(focus.story, Story::Body);
+        if page {
+            let dy = (self.scroll.get()[1] / k).max(100.0);
+            let global = self.page_tops[pg as usize] / k + y + if down { dy } else { -dy };
+            let mut p = self.page_at_y(global * k);
+            p = p.min(self.layout.pages.len() - 1);
+            let local = global - self.page_tops[p] / k;
+            return self.layout.hit(p as u32, goal, local, in_hf);
+        }
+        // Probe just past this line, crossing to the next/previous page when needed.
+        let probe = if down { y + h + 2.0 } else { y - 2.0 };
+        let page_h = self.layout.pages.get(pg as usize)?.h;
+        let (p, py) = if !down && probe < 0.0 {
+            if pg == 0 {
+                return Some(focus.at(0));
+            }
+            (pg - 1, self.layout.pages[pg as usize - 1].h)
+        } else if down && probe > page_h {
+            if pg as usize + 1 >= self.layout.pages.len() {
+                return Some(self.ed.doc.story_end(focus.story));
+            }
+            (pg + 1, 0.0)
+        } else {
+            (pg, probe)
+        };
+        // Search for the nearest line in the right direction.
+        let cand = self.layout.hit(p, goal, py, in_hf)?;
+        if cand.story != focus.story {
+            return Some(focus);
+        }
+        if let Some((_, _, cy, _)) = self.layout.caret(&cand, Some(p))
+            && cand.same_para(&focus)
+            && (cy - y).abs() < 0.5
+            && cand == focus
+        {
+            // The hit landed on the same line (the next line is further than the probe): step past it.
+            let next = if down { self.ed.doc.next_para(focus.story, &focus.path) } else { self.ed.doc.prev_para(focus.story, &focus.path) };
+            return next.map(|path| Pos { story: focus.story, path, offset: 0 });
+        }
+        Some(cand)
+    }
+
+    /// Line start/end positions for Home/End.
+    pub fn line_edge(&self, end: bool) -> Option<Pos> {
+        let focus = &self.ed.sel.focus;
+        let (_, pp, li) = self.layout.locate(focus, self.caret_page)?;
+        let l = &pp.layout.lines[li];
+        let mut off = if end { l.bytes.end as usize } else { l.bytes.start as usize };
+        if end {
+            let para = self.ed.doc.para_at(focus)?;
+            // Before a trailing space or break, unless it's the paragraph end.
+            let text = &para.text[..off.min(para.len())];
+            if off < para.len() || text.ends_with(['\n', PAGE_BREAK, COLUMN_BREAK]) {
+                let trimmed = text.trim_end_matches([' ', '\n', PAGE_BREAK, COLUMN_BREAK]);
+                if li + 1 < pp.layout.lines.len() || text.ends_with(['\n', PAGE_BREAK, COLUMN_BREAK]) {
+                    off = trimmed.len().max(l.bytes.start as usize);
+                }
+            }
+        }
+        Some(focus.at(off))
+    }
+
+    // ---- find -------------------------------------------------------------------------------
+
+    pub fn run_find(&mut self) {
+        let q = self.find.query.text.clone();
+        self.find.searched = q.clone();
+        self.find.searched_case = self.find.match_case;
+        self.find.matches.clear();
+        if q.is_empty() {
+            return;
+        }
+        let case = self.find.match_case;
+        let needle = if case { q.clone() } else { q.to_lowercase() };
+        for path in self.ed.doc.para_paths(Story::Body) {
+            let Some(p) = self.ed.doc.para(Story::Body, &path) else { continue };
+            let hay = if case { p.text.clone() } else { p.text.to_lowercase() };
+            // Lowercasing can change byte lengths; only search when it didn't.
+            if hay.len() != p.text.len() {
+                continue;
+            }
+            let mut start = 0;
+            while let Some(i) = hay[start..].find(&needle) {
+                let a = start + i;
+                self.find.matches.push((path.clone(), a..a + needle.len()));
+                start = a + needle.len().max(1);
+            }
+        }
+        // Start at the first match after the caret.
+        let caret = self.ed.sel.start().clone();
+        self.find.current = self
+            .find
+            .matches
+            .iter()
+            .position(|(p, r)| Pos { story: Story::Body, path: p.clone(), offset: r.start as u32 } >= caret)
+            .unwrap_or(0);
+    }
+
+    pub fn select_match(&mut self, tx: &mut Tx) {
+        if let Some((path, r)) = self.find.matches.get(self.find.current).cloned() {
+            self.ed.sel = Selection { anchor: Pos::new(Story::Body, path.clone(), r.start), focus: Pos::new(Story::Body, path, r.end) };
+            self.after_move(tx);
+        }
+    }
+
+    pub fn find_step(&mut self, forward: bool, tx: &mut Tx) {
+        if self.find.matches.is_empty() {
+            self.run_find();
+            if self.find.matches.is_empty() {
+                return;
+            }
+        } else {
+            let n = self.find.matches.len();
+            self.find.current = if forward { (self.find.current + 1) % n } else { (self.find.current + n - 1) % n };
+        }
+        self.select_match(tx);
+    }
+
+    pub fn replace_one(&mut self, tx: &mut Tx) {
+        let Some((path, r)) = self.find.matches.get(self.find.current).cloned() else {
+            self.find_step(true, tx);
+            return;
+        };
+        let rep = self.find.replace.text.clone();
+        self.ed.sel = Selection { anchor: Pos::new(Story::Body, path.clone(), r.start), focus: Pos::new(Story::Body, path, r.end) };
+        self.ed.type_text(&rep);
+        self.ed.break_group();
+        self.after_edit(tx);
+        self.run_find();
+        self.select_match(tx);
+    }
+
+    pub fn replace_all(&mut self, tx: &mut Tx) -> usize {
+        self.run_find();
+        let rep = self.find.replace.text.clone();
+        let matches = std::mem::take(&mut self.find.matches);
+        if matches.is_empty() {
+            return 0;
+        }
+        self.ed.checkpoint(EditKind::Other);
+        // Replace from the end so earlier ranges stay valid.
+        for (path, r) in matches.iter().rev() {
+            let a = Pos::new(Story::Body, path.clone(), r.start);
+            let b = Pos::new(Story::Body, path.clone(), r.end);
+            let props = self.ed.doc.para_at(&a).map(|p| p.props_at(r.start + 1)).unwrap_or_default();
+            let at = self.ed.doc.delete_range(&a, &b);
+            self.ed.doc.insert_text(&at, &rep, &props);
+        }
+        self.ed.break_group();
+        self.after_edit(tx);
+        matches.len()
+    }
+}

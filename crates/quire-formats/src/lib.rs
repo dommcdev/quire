@@ -1,0 +1,139 @@
+//! Reading and writing documents: DOCX (read/write, lossless for what we don't model), ODT
+//! (read/write), legacy Word .doc (read), plain text and Markdown/HTML (for clipboard and export).
+
+pub mod docx;
+pub mod html;
+pub mod odt;
+pub mod doc;
+pub mod text;
+pub mod xml;
+
+use quire_model::{Document, SourceFormat};
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    Format(String),
+    Unsupported(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Format(s) => write!(f, "{s}"),
+            Error::Unsupported(s) => write!(f, "unsupported: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+/// Guesses a format from content (falling back to the file extension).
+pub fn detect(bytes: &[u8], name: &str) -> SourceFormat {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if bytes.starts_with(b"PK") {
+        // A zip: ODF packages start with an uncompressed `mimetype` entry.
+        if bytes.len() > 80 && bytes[30..38] == *b"mimetype" && bytes[38..].starts_with(b"application/vnd.oasis.opendocument") {
+            return SourceFormat::Odt;
+        }
+        return match ext.as_str() {
+            "odt" | "ott" => SourceFormat::Odt,
+            _ => SourceFormat::Docx,
+        };
+    }
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        return SourceFormat::Doc;
+    }
+    if bytes.starts_with(b"{\\rtf") {
+        return SourceFormat::Rtf;
+    }
+    match ext.as_str() {
+        "docx" | "docm" | "dotx" => SourceFormat::Docx,
+        "odt" | "ott" | "fodt" => SourceFormat::Odt,
+        "doc" | "dot" => SourceFormat::Doc,
+        "md" | "markdown" => SourceFormat::Md,
+        "html" | "htm" => SourceFormat::Html,
+        "rtf" => SourceFormat::Rtf,
+        _ => SourceFormat::Txt,
+    }
+}
+
+/// Opens a document from bytes.
+pub fn open(bytes: &[u8], name: &str) -> Result<Document, Error> {
+    match detect(bytes, name) {
+        SourceFormat::Docx => docx::read(bytes),
+        SourceFormat::Odt => odt::read(bytes),
+        SourceFormat::Doc => doc::read(bytes),
+        SourceFormat::Html => Ok(html::read(&String::from_utf8_lossy(bytes))),
+        SourceFormat::Md => Ok(text::read_markdown(&String::from_utf8_lossy(bytes))),
+        SourceFormat::Rtf => Err(Error::Unsupported("RTF".into())),
+        SourceFormat::Txt | SourceFormat::New => Ok(text::read_plain(&decode_text(bytes))),
+    }
+}
+
+/// Formats a document can be saved as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveFormat {
+    Docx,
+    Odt,
+    Txt,
+    Html,
+    Md,
+}
+
+impl SaveFormat {
+    pub fn from_name(name: &str) -> Option<SaveFormat> {
+        match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
+            "docx" => Some(SaveFormat::Docx),
+            "odt" => Some(SaveFormat::Odt),
+            "txt" => Some(SaveFormat::Txt),
+            "html" | "htm" => Some(SaveFormat::Html),
+            "md" | "markdown" => Some(SaveFormat::Md),
+            _ => None,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            SaveFormat::Docx => "docx",
+            SaveFormat::Odt => "odt",
+            SaveFormat::Txt => "txt",
+            SaveFormat::Html => "html",
+            SaveFormat::Md => "md",
+        }
+    }
+}
+
+pub fn save(doc: &Document, format: SaveFormat) -> Result<Vec<u8>, Error> {
+    match format {
+        SaveFormat::Docx => docx::write(doc),
+        SaveFormat::Odt => odt::write(doc),
+        SaveFormat::Txt => Ok(doc.plain_text().into_bytes()),
+        SaveFormat::Html => Ok(html::write(doc, &doc.body).into_bytes()),
+        SaveFormat::Md => Ok(text::write_markdown(doc).into_bytes()),
+    }
+}
+
+/// UTF-8 (with or without BOM), UTF-16 with BOM, else Windows-1252.
+pub fn decode_text(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return encoding_rs::UTF_16LE.decode(bytes).0.into_owned();
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return encoding_rs::UTF_16BE.decode(bytes).0.into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+    }
+}

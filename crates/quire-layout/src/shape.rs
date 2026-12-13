@@ -1,0 +1,522 @@
+//! Shaping a paragraph once into a flat list of clusters (advance, font metrics, kind) that line
+//! breaking, painting and hit testing all work from. Cached per paragraph revision.
+
+use std::sync::Arc;
+
+use parley::style::{FontFamily, FontStyle, FontWeight, StyleProperty};
+use parley::{Layout, LayoutContext};
+use quire_model::*;
+
+use crate::fonts::{FontSystem, LineMetrics};
+
+/// Everything needed to draw a stretch of text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawStyle {
+    pub family: &'static str,
+    /// Size as drawn (super/subscript already reduced), points.
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Rgb,
+    pub underline: Underline,
+    pub strike: bool,
+    pub dstrike: bool,
+    pub highlight: Option<Rgb>,
+    /// Baseline shift in points, positive raises.
+    pub shift: f32,
+    pub letter_spacing: f32,
+    pub link: Option<Arc<str>>,
+    pub hidden: bool,
+    /// Ascent/descent (points) Rune lays this font out with, for placing its text box.
+    pub css_ascent: f32,
+    pub css_descent: f32,
+    pub underline_pos: f32,
+    pub underline_thickness: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Space,
+    Tab,
+    LineBreak,
+    PageBreak,
+    ColumnBreak,
+    /// Index into the paragraph's `objects`.
+    Object(u16),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cluster {
+    pub start: u32,
+    pub end: u32,
+    pub adv: f32,
+    pub style: u16,
+    pub kind: Kind,
+    /// A line may break before this cluster.
+    pub break_before: bool,
+    /// Word-compatible ascent/descent in points (shift applied).
+    pub ascent: f32,
+    pub descent: f32,
+}
+
+/// How an inline object occupies a line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ObjBox {
+    Image { w: f32, h: f32, media: Arc<str>, floating: bool },
+    /// Text drawn in place of the object (fields, note references).
+    Text { text: Arc<str>, style: u16, w: f32 },
+    Empty,
+}
+
+#[derive(Debug)]
+pub struct Shaped {
+    /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
+    pub text: String,
+    pub clusters: Vec<Cluster>,
+    pub styles: Vec<DrawStyle>,
+    pub objects: Vec<ObjBox>,
+    /// Metrics of the paragraph mark (an empty line's height).
+    pub mark_ascent: f32,
+    pub mark_descent: f32,
+    pub mark_style: u16,
+}
+
+/// What shaping needs from the document for one paragraph.
+pub struct ShapeInput<'a> {
+    pub para: &'a Paragraph,
+    pub para_style: Option<&'a str>,
+    pub doc: &'a Document,
+    /// Text for `FieldKind::Page`/`NumPages` (headers and footers lay out per page).
+    pub page_text: Option<(&'a str, &'a str)>,
+}
+
+pub struct Shaper {
+    pub fonts: FontSystem,
+    lcx: LayoutContext<u16>,
+    layout: Layout<u16>,
+    metric_cache: rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32)>,
+}
+
+impl Default for Shaper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ResolvedRun {
+    style: u16,
+    size: f32,
+}
+
+impl Shaper {
+    pub fn new() -> Shaper {
+        Shaper { fonts: FontSystem::new(), lcx: LayoutContext::new(), layout: Layout::new(), metric_cache: Default::default() }
+    }
+
+    /// Resolves a run's character properties into a draw style.
+    pub fn draw_style(&mut self, doc: &Document, para_style: Option<&str>, props: &CharProps) -> (DrawStyle, f32) {
+        let c = doc.styles.resolve_char(para_style, props);
+        let name = match c.fonts.ascii.as_ref().or(c.fonts.h_ansi.as_ref()) {
+            Some(FontRef::Name(n)) => n.to_string(),
+            Some(FontRef::Theme(t)) => doc.theme.font(*t).to_string(),
+            None => String::new(),
+        };
+        let family = self.fonts.resolve(&name);
+        let full = c.size.map_or(11.0, units::half_pt_to_pt);
+        let vert = c.vert_align.unwrap_or_default();
+        let (size, shift) = match vert {
+            VertAlign::Baseline => (full, 0.0),
+            VertAlign::Super => (full * 0.65, full * 0.33),
+            VertAlign::Sub => (full * 0.65, -full * 0.14),
+        };
+        let shift = shift + c.position.map_or(0.0, |p| p as f32 / 2.0);
+        let color = match c.color {
+            Some(Color::Rgb(rgb)) => rgb,
+            _ => Rgb::BLACK,
+        };
+        let highlight = match c.highlight {
+            Some(Highlight::Rgb(h)) => Some(h),
+            _ => c.shading,
+        };
+        let style = DrawStyle {
+            family,
+            size,
+            bold: c.bold.unwrap_or(false),
+            italic: c.italic.unwrap_or(false),
+            color,
+            underline: c.underline.unwrap_or_default(),
+            strike: c.strike.unwrap_or(false),
+            dstrike: c.dstrike.unwrap_or(false),
+            highlight,
+            shift,
+            letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
+            link: c.link.clone(),
+            hidden: c.hidden.unwrap_or(false),
+            css_ascent: size * 0.9,
+            css_descent: size * 0.22,
+            underline_pos: -size * 0.1,
+            underline_thickness: size * 0.06,
+        };
+        (style, full)
+    }
+
+    pub fn shape(&mut self, input: &ShapeInput) -> Shaped {
+        let para = input.para;
+        let doc = input.doc;
+        let mut styles: Vec<DrawStyle> = Vec::new();
+        let mut intern = |s: DrawStyle| -> u16 {
+            match styles.iter().position(|x| *x == s) {
+                Some(i) => i as u16,
+                None => {
+                    styles.push(s);
+                    (styles.len() - 1) as u16
+                }
+            }
+        };
+        // Resolve each run (small caps split lowercase into a smaller uppercase style).
+        let mut text = para.text.clone();
+        let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
+        for (i, run) in para.runs.iter().enumerate() {
+            let r = para.run_range(i);
+            let (st, _full) = self.draw_style(doc, input.para_style, &run.props);
+            let c = doc.styles.resolve_char(input.para_style, &run.props);
+            let caps = c.caps.unwrap_or(false);
+            let small = c.small_caps.unwrap_or(false) && !caps;
+            if caps || small {
+                uppercase_in_place(&mut text, r.clone());
+            }
+            if small {
+                let mut small_st = st.clone();
+                small_st.size *= 0.8;
+                let (big, little) = (intern(st.clone()), intern(small_st.clone()));
+                let mut seg_start = r.start;
+                let mut cur_lower: Option<bool> = None;
+                for (ci, ch) in para.text[r.clone()].char_indices() {
+                    let lower = ch.is_lowercase();
+                    if cur_lower.is_some_and(|l| l != lower) {
+                        let s = if cur_lower == Some(true) { little } else { big };
+                        let size = if cur_lower == Some(true) { small_st.size } else { st.size };
+                        segs.push((seg_start..r.start + ci, ResolvedRun { style: s, size }));
+                        seg_start = r.start + ci;
+                    }
+                    cur_lower = Some(lower);
+                }
+                let s = if cur_lower == Some(true) { little } else { big };
+                let size = if cur_lower == Some(true) { small_st.size } else { st.size };
+                segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
+            } else {
+                let size = st.size;
+                segs.push((r, ResolvedRun { style: intern(st), size }));
+            }
+        }
+        let (mark_st, _) = self.draw_style(doc, input.para_style, &para.mark);
+        let mark_style = intern(mark_st);
+
+        // Inline objects: measure field text etc.
+        let mut objects = Vec::with_capacity(para.objects.len());
+        for (k, obj) in para.objects.iter().enumerate() {
+            let style_at = segs
+                .iter()
+                .find(|(r, _)| para.text[r.clone()].contains(OBJ))
+                .map_or(mark_style, |(_, rr)| rr.style);
+            let _ = k;
+            objects.push(match obj {
+                Inline::Image(img) => ObjBox::Image {
+                    w: units::emu_to_pt(img.cx),
+                    h: units::emu_to_pt(img.cy),
+                    media: img.media.clone(),
+                    floating: img.anchor.as_ref().is_some_and(|a| a.wrap == Wrap::None),
+                },
+                Inline::Field(f) => {
+                    let t: Arc<str> = match (&f.kind, input.page_text) {
+                        (FieldKind::Page, Some((p, _))) => p.into(),
+                        (FieldKind::NumPages, Some((_, n))) => n.into(),
+                        _ => f.result.clone(),
+                    };
+                    ObjBox::Text { text: t, style: style_at, w: 0.0 }
+                }
+                Inline::FootnoteRef(id) | Inline::EndnoteRef(id) => {
+                    let n = doc.footnotes.iter().position(|n| n.id == *id).map_or(*id as usize, |i| i + 1);
+                    ObjBox::Text { text: n.to_string().into(), style: style_at, w: 0.0 }
+                }
+                Inline::Opaque(xml) if xml.starts_with("<m:") => {
+                    // Equations: show their text in italic math type until we render math.
+                    let mut st = styles[style_at as usize].clone();
+                    st.italic = true;
+                    st.family = self.fonts.resolve("Cambria Math");
+                    let idx = match styles.iter().position(|x| *x == st) {
+                        Some(i) => i as u16,
+                        None => {
+                            styles.push(st);
+                            (styles.len() - 1) as u16
+                        }
+                    };
+                    ObjBox::Text { text: math_text(xml).into(), style: idx, w: 0.0 }
+                }
+                _ => ObjBox::Empty,
+            });
+        }
+        // Object text gets measured with its own small layout below.
+        for k in 0..objects.len() {
+            if let ObjBox::Text { text: t, style, .. } = &objects[k] {
+                let (t, style) = (t.clone(), *style);
+                let w = self.measure(&t, &styles[style as usize].clone());
+                if let ObjBox::Text { w: ow, .. } = &mut objects[k] {
+                    *ow = w;
+                }
+            }
+        }
+
+        // Shape with Parley. Breaks and objects are replaced by characters that shape inertly.
+        let mut shape_text = text.clone();
+        replace_inert(&mut shape_text);
+        let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
+        if !shape_text.is_empty() {
+            let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
+            b.push_default(StyleProperty::FontSize(11.0));
+            for (r, rr) in &segs {
+                let st = &styles[rr.style as usize];
+                b.push(StyleProperty::FontFamily(FontFamily::named(st.family)), r.clone());
+                b.push(StyleProperty::FontSize(rr.size), r.clone());
+                if st.bold {
+                    b.push(StyleProperty::FontWeight(FontWeight::BOLD), r.clone());
+                }
+                if st.italic {
+                    b.push(StyleProperty::FontStyle(FontStyle::Italic), r.clone());
+                }
+                if st.letter_spacing != 0.0 {
+                    b.push(StyleProperty::LetterSpacing(st.letter_spacing), r.clone());
+                }
+                b.push(StyleProperty::Brush(rr.style), r.clone());
+            }
+            b.build_into(&mut self.layout, &shape_text);
+            self.layout.break_all_lines(None);
+            for line in self.layout.lines() {
+                for run in line.runs() {
+                    let wm: LineMetrics = self.fonts.metrics(run.font());
+                    let size = run.font_size();
+                    for cl in run.clusters() {
+                        let r = cl.text_range();
+                        let style = cl.style().brush;
+                        let st = &styles[style as usize];
+                        let ch = text[r.start..].chars().next().unwrap_or(' ');
+                        let kind = match ch {
+                            LINE_BREAK => Kind::LineBreak,
+                            PAGE_BREAK => Kind::PageBreak,
+                            COLUMN_BREAK => Kind::ColumnBreak,
+                            '\t' => Kind::Tab,
+                            OBJ => Kind::Object(text[..r.start].matches(OBJ).count() as u16),
+                            c if c == ' ' || c == '\u{3000}' => Kind::Space,
+                            _ => Kind::Text,
+                        };
+                        let hidden = st.hidden;
+                        let shift = st.shift;
+                        let adv = if hidden { 0.0 } else { cl.advance() };
+                        clusters.push(Cluster {
+                            start: r.start as u32,
+                            end: r.end as u32,
+                            adv,
+                            style,
+                            kind,
+                            break_before: false,
+                            ascent: wm.ascent * size + shift.max(0.0),
+                            descent: wm.descent * size - shift.min(0.0),
+                        });
+                    }
+                }
+            }
+            clusters.sort_by_key(|c| c.start);
+        }
+        // Objects: their advance and height come from the object.
+        for c in &mut clusters {
+            if let Kind::Object(k) = c.kind {
+                match objects.get(k as usize) {
+                    Some(ObjBox::Image { w, h, floating, .. }) => {
+                        if *floating {
+                            c.adv = 0.0;
+                        } else {
+                            c.adv = *w;
+                            c.ascent = c.ascent.max(*h);
+                        }
+                    }
+                    Some(ObjBox::Text { w, .. }) => c.adv = *w,
+                    _ => c.adv = 0.0,
+                }
+            }
+            if matches!(c.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                c.adv = 0.0;
+            }
+        }
+        mark_breaks(&text, &mut clusters);
+        // The paragraph mark's metrics, and each style's own font metrics for drawing.
+        let (mark_ascent, mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
+        for st in &mut styles {
+            let m = self.style_metrics(st);
+            st.css_ascent = m.0;
+            st.css_descent = m.1;
+            st.underline_pos = m.2;
+            st.underline_thickness = m.3;
+        }
+        Shaped { text, clusters, styles, objects, mark_ascent, mark_descent, mark_style }
+    }
+
+    /// Width of `text` in `st`.
+    pub fn measure(&mut self, text: &str, st: &DrawStyle) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, text);
+        self.layout.break_all_lines(None);
+        self.layout.lines().map(|l| l.runs().map(|r| r.advance()).sum::<f32>()).sum()
+    }
+
+    /// Word metrics (ascent, descent in points) of `st`'s font.
+    pub fn mark_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, " ");
+        self.layout.break_all_lines(None);
+        let mut out = (st.size * 0.9, st.size * 0.22);
+        if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
+            let size = run.font_size();
+            let font = run.font().clone();
+            let m = self.fonts.metrics(&font);
+            out = (m.ascent * size + st.shift.max(0.0), m.descent * size - st.shift.min(0.0));
+        }
+        out
+    }
+
+    /// (css ascent, css descent, underline position, underline thickness) of `st`'s font, cached.
+    fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32) {
+        let key = (st.family, st.size.to_bits(), st.bold, st.italic);
+        if let Some(m) = self.metric_cache.get(&key) {
+            return *m;
+        }
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, "x");
+        self.layout.break_all_lines(None);
+        let mut m = (st.size * 0.9, st.size * 0.22, -st.size * 0.1, st.size * 0.06);
+        if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
+            let fm = *run.font_metrics();
+            let size = run.font_size();
+            let font = run.font().clone();
+            let wm = self.fonts.metrics(&font);
+            m = (fm.ascent, fm.descent, wm.underline_pos * size, wm.underline_thickness * size);
+        }
+        self.metric_cache.insert(key, m);
+        m
+    }
+
+    /// The ascent/descent Rune lays `st` out with.
+    pub fn css_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, "x");
+        self.layout.break_all_lines(None);
+        self.layout
+            .lines()
+            .next()
+            .and_then(|l| l.runs().next())
+            .map_or((st.size * 0.9, st.size * 0.22), |r| (r.font_metrics().ascent, r.font_metrics().descent))
+    }
+}
+
+fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
+    b.push_default(StyleProperty::FontFamily(FontFamily::named(st.family)));
+    b.push_default(StyleProperty::FontSize(st.size));
+    if st.bold {
+        b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
+    }
+    if st.italic {
+        b.push_default(StyleProperty::FontStyle(FontStyle::Italic));
+    }
+    if st.letter_spacing != 0.0 {
+        b.push_default(StyleProperty::LetterSpacing(st.letter_spacing));
+    }
+}
+
+/// Replaces characters that should shape as nothing visible with same-length stand-ins: object
+/// marks, breaks and tabs become spaces so fallback fonts don't split runs around them.
+fn replace_inert(s: &mut String) {
+    if !s.contains([OBJ, PAGE_BREAK, COLUMN_BREAK, '\t']) {
+        return;
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            // U+FFFC is 3 bytes: keep byte offsets with a 3-byte inert char (ZERO WIDTH SPACE).
+            OBJ => out.push('\u{200B}'),
+            PAGE_BREAK | COLUMN_BREAK => out.push(' '),
+            '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    *s = out;
+}
+
+/// The text runs (`m:t`) of an OMML equation.
+fn math_text(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("<m:t") {
+        rest = &rest[i + 4..];
+        if !rest.starts_with(['>', ' ']) {
+            continue;
+        }
+        let Some(gt) = rest.find('>') else { break };
+        if rest[..gt].ends_with('/') {
+            rest = &rest[gt + 1..];
+            continue;
+        }
+        rest = &rest[gt + 1..];
+        let Some(end) = rest.find("</m:t>") else { break };
+        out.push_str(&rest[..end].replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"));
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// Uppercases `range` of `s` in place where the uppercase form has the same UTF-8 length.
+fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
+    let seg = &s[range.clone()];
+    let mut out = String::with_capacity(seg.len());
+    for ch in seg.chars() {
+        let mut up = ch.to_uppercase();
+        match (up.next(), up.next()) {
+            (Some(u), None) if u.len_utf8() == ch.len_utf8() => out.push(u),
+            _ => out.push(ch),
+        }
+    }
+    s.replace_range(range, &out);
+}
+
+/// Line-break opportunities (UAX #14) at cluster starts.
+fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
+    if clusters.is_empty() {
+        return;
+    }
+    let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
+        .filter(|(_, o)| *o == unicode_linebreak::BreakOpportunity::Allowed)
+        .map(|(i, _)| i)
+        .collect();
+    // Images may break on either side.
+    for (i, ch) in text.char_indices() {
+        if ch == OBJ {
+            opps.push(i);
+            opps.push(i + ch.len_utf8());
+        }
+    }
+    opps.sort_unstable();
+    let mut k = 0;
+    for c in clusters.iter_mut() {
+        while k < opps.len() && opps[k] < c.start as usize {
+            k += 1;
+        }
+        c.break_before = k < opps.len() && opps[k] == c.start as usize;
+    }
+}

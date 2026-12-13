@@ -1,0 +1,186 @@
+use std::sync::Arc;
+
+use crate::*;
+
+fn doc_with(paras: &[&str]) -> Document {
+    let mut d = Document::default();
+    d.body = paras
+        .iter()
+        .map(|t| Block::para(Paragraph::new(t, Arc::default())))
+        .collect();
+    d
+}
+
+fn texts(d: &Document) -> Vec<String> {
+    d.body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| p.text.clone())
+        .collect()
+}
+
+#[test]
+fn typing_and_undo() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Hello");
+    e.now = 5.0;
+    e.type_text(" world");
+    assert_eq!(texts(&e.doc), ["Hello world"]);
+    e.undo();
+    assert_eq!(texts(&e.doc), ["Hello"]);
+    e.redo();
+    assert_eq!(texts(&e.doc), ["Hello world"]);
+}
+
+#[test]
+fn enter_backspace_join() {
+    let mut e = Editor::new(doc_with(&["abcdef"]));
+    e.move_to(Pos::body(&[0], 3), false);
+    e.enter();
+    assert_eq!(texts(&e.doc), ["abc", "def"]);
+    assert_eq!(e.sel.focus, Pos::body(&[1], 0));
+    e.backspace(false);
+    assert_eq!(texts(&e.doc), ["abcdef"]);
+    assert_eq!(e.sel.focus, Pos::body(&[0], 3));
+}
+
+#[test]
+fn bold_range_splits_runs() {
+    let mut e = Editor::new(doc_with(&["one two three"]));
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 4),
+        focus: Pos::body(&[0], 7),
+    };
+    e.toggle_bold();
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.runs.len(), 3);
+    assert_eq!(p.run_range(1), 4..7);
+    assert_eq!(p.runs[1].props.bold, Some(true));
+    // Typing inside the bold run stays bold.
+    e.move_to(Pos::body(&[0], 5), false);
+    e.type_text("X");
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.text, "one tXwo three");
+    assert_eq!(p.run_range(1), 4..8);
+}
+
+#[test]
+fn pending_format_on_caret() {
+    let mut e = Editor::new(doc_with(&["ab"]));
+    e.move_to(Pos::body(&[0], 1), false);
+    e.toggle_bold();
+    e.type_text("X");
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.text, "aXb");
+    assert_eq!(p.runs.len(), 3);
+    assert_eq!(p.runs[1].props.bold, Some(true));
+}
+
+#[test]
+fn delete_across_paragraphs() {
+    let mut e = Editor::new(doc_with(&["first", "middle", "last"]));
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 2),
+        focus: Pos::body(&[2], 2),
+    };
+    e.type_text("X");
+    assert_eq!(texts(&e.doc), ["fiXst"]);
+}
+
+#[test]
+fn tables_insert_and_navigate() {
+    let mut e = Editor::new(doc_with(&["before"]));
+    e.move_to(Pos::body(&[0], 6), false);
+    e.insert_table(2, 3);
+    assert!(matches!(e.doc.body[1], Block::Table(_)));
+    assert_eq!(e.sel.focus.path.as_slice(), &[1, 0, 0, 0]);
+    e.type_text("a1");
+    // Every cell is reachable in order.
+    let paths = e.doc.para_paths(Story::Body);
+    assert_eq!(paths.len(), 1 + 6 + 1);
+    let next = e.doc.next_para(Story::Body, &[1, 0, 0, 0]).unwrap();
+    assert_eq!(next.as_slice(), &[1, 0, 1, 0]);
+    let after = e.doc.next_para(Story::Body, &[1, 1, 2, 0]).unwrap();
+    assert_eq!(after.as_slice(), &[2]);
+    let before = e.doc.prev_para(Story::Body, &[2]).unwrap();
+    assert_eq!(before.as_slice(), &[1, 1, 2, 0]);
+    e.doc.insert_row(Story::Body, &[1], 0, true);
+    e.doc.insert_column(Story::Body, &[1], 2, true);
+    let t = e.doc.table(Story::Body, &[1]).unwrap();
+    assert_eq!(t.rows.len(), 3);
+    assert_eq!(t.grid.len(), 4);
+    assert!(t.rows.iter().all(|r| r.cells.len() == 4));
+}
+
+#[test]
+fn lists_toggle_and_continue() {
+    let mut e = Editor::new(doc_with(&["a", "b", "c"]));
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[1], 0),
+    };
+    e.toggle_list(ListKind::Numbered);
+    let nr = |e: &Editor, i: u32| e.doc.para(Story::Body, &[i]).unwrap().props.numbering;
+    let first = nr(&e, 0).unwrap().unwrap();
+    assert_eq!(nr(&e, 1), Some(Some(first)));
+    e.move_to(Pos::body(&[2], 0), false);
+    e.toggle_list(ListKind::Numbered);
+    assert_eq!(nr(&e, 2), Some(Some(first)), "continues the list above");
+    // Enter on an empty item leaves the list.
+    e.move_to(Pos::body(&[2], 1), false);
+    e.enter();
+    e.enter();
+    assert!(matches!(nr(&e, 3), None | Some(None)));
+}
+
+#[test]
+fn style_resolution() {
+    let d = Document::default();
+    let p = Paragraph::new("x", Arc::default()).with_style("Heading1");
+    let pp = d.styles.resolve_para(&p.props, &d.numbering);
+    assert_eq!(pp.space_before, Some(400));
+    assert_eq!(pp.keep_next, Some(true));
+    let c = d
+        .styles
+        .resolve_char(Some("Heading1"), &CharProps::default());
+    assert_eq!(c.size, Some(40));
+    assert_eq!(c.fonts.ascii, Some(FontRef::Name("Arial".into())));
+}
+
+#[test]
+fn heading_enter_makes_normal() {
+    let mut d = doc_with(&["Title"]);
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).props.style = Some("Heading1".into());
+    }
+    let mut e = Editor::new(d);
+    e.move_to(Pos::body(&[0], 5), false);
+    e.enter();
+    let p = e.doc.para(Story::Body, &[1]).unwrap();
+    assert_eq!(p.props.style, None);
+}
+
+#[test]
+fn objects_follow_text() {
+    let mut e = Editor::new(doc_with(&["ab"]));
+    e.move_to(Pos::body(&[0], 1), false);
+    e.insert_image("image1.png".into(), 10.0, 10.0);
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.objects.len(), 1);
+    p.check();
+    e.move_to(Pos::body(&[0], 1), false);
+    e.enter();
+    let p1 = e.doc.para(Story::Body, &[1]).unwrap();
+    assert_eq!(p1.objects.len(), 1);
+    e.backspace(false);
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.objects.len(), 1);
+    p.check();
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], p.len()),
+    };
+    e.backspace(false);
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert!(p.objects.is_empty() && p.text.is_empty());
+}

@@ -1,0 +1,304 @@
+//! Quire's layout engine: shapes paragraphs with Parley, breaks lines with Word's rules,
+//! paginates sections into pages, and produces a display list per page plus the index the editor
+//! uses for carets and hit testing. Paragraph layouts are cached by revision, so an edit
+//! reshapes only the paragraph it touched.
+
+pub mod fonts;
+mod flow;
+pub mod para;
+pub mod shape;
+mod table;
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use quire_model::*;
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::{Hash, Hasher};
+
+pub use fonts::{BUNDLED, FontSystem, intern};
+pub use para::{Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout};
+pub use shape::{Cluster, DrawStyle, Kind, ObjBox, Shaped, Shaper};
+
+/// A paragraph placed on a page: lines `lines` of `layout`, line `i` drawn with its top at
+/// `y + layout.lines[i].top - layout.lines[lines.start].top`... expressed simply as `oy`:
+/// line `i`'s top is `oy + layout.lines[i].top`.
+#[derive(Clone, Debug)]
+pub struct ParaPlace {
+    pub story: Story,
+    pub path: Path,
+    pub layout: Arc<ParaLayout>,
+    pub lines: Range<u32>,
+    /// Column left edge on the page.
+    pub x: f32,
+    /// Page y of the paragraph's line origin (line `i` top = `oy + lines[i].top`).
+    pub oy: f32,
+}
+
+impl ParaPlace {
+    pub fn line_top(&self, i: usize) -> f32 {
+        self.oy + self.layout.lines[i].top
+    }
+
+    pub fn top(&self) -> f32 {
+        self.line_top(self.lines.start as usize)
+    }
+
+    pub fn bottom(&self) -> f32 {
+        let l = &self.layout.lines[self.lines.end as usize - 1];
+        self.oy + l.top + l.height
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Item {
+    Para(ParaPlace),
+    /// A filled rectangle (shading, highlight backgrounds, table cell fills).
+    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb },
+    /// A border segment.
+    Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
+    /// A floating image positioned on the page.
+    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str> },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    pub w: f32,
+    pub h: f32,
+    /// The number printed on the page.
+    pub number: u32,
+    pub section: u32,
+    pub margin_left: f32,
+    pub margin_right: f32,
+    pub margin_top: f32,
+    pub margin_bottom: f32,
+    /// Body items (paragraphs, tables, footnotes) in paint order.
+    pub items: Vec<Item>,
+    /// Header and footer items in paint order.
+    pub hf_items: Vec<Item>,
+    /// Header/footer stories shown on this page.
+    pub header: Option<u32>,
+    pub footer: Option<u32>,
+    pub header_bottom: f32,
+    pub footer_top: f32,
+}
+
+#[derive(Default)]
+pub struct DocLayout {
+    pub pages: Vec<Page>,
+    /// Where each paragraph landed: `(page, index into items or hf_items, is_hf)`.
+    pub index: FxHashMap<(Story, Path), Vec<(u32, u32, bool)>>,
+    /// Page of each heading paragraph (for the outline and table of contents).
+    pub heading_pages: FxHashMap<Path, u32>,
+}
+
+impl DocLayout {
+    pub fn place(&self, page: u32, idx: u32, hf: bool) -> Option<&ParaPlace> {
+        let p = self.pages.get(page as usize)?;
+        let items = if hf { &p.hf_items } else { &p.items };
+        match items.get(idx as usize)? {
+            Item::Para(pp) => Some(pp),
+            _ => None,
+        }
+    }
+
+    /// The placement showing byte `off` of a paragraph, and the line in it. `prefer_page` picks
+    /// among repeated header/footer placements.
+    pub fn locate(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<(u32, &ParaPlace, usize)> {
+        let list = self.index.get(&(pos.story, pos.path.clone()))?;
+        let mut fallback = None;
+        for &(page, idx, hf) in list {
+            let pp = self.place(page, idx, hf)?;
+            let li = pp.layout.line_of(pos.off());
+            if (pp.lines.start as usize..pp.lines.end as usize).contains(&li) {
+                if hf && let Some(want) = prefer_page
+                    && want != page
+                {
+                    fallback.get_or_insert((page, pp, li));
+                    continue;
+                }
+                return Some((page, pp, li));
+            }
+        }
+        fallback
+    }
+
+    /// Caret rectangle `(page, x, y, h)` for `pos`.
+    pub fn caret(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<(u32, f32, f32, f32)> {
+        let (page, pp, li) = self.locate(pos, prefer_page)?;
+        let l = &pp.layout.lines[li];
+        let x = pp.x + pp.layout.caret_x(li, pos.off());
+        let top = pp.line_top(li);
+        // The caret spans the text's ascent and descent, not the extra line spacing.
+        let y = top + (l.baseline - l.ascent).max(0.0);
+        Some((page, x, y, (l.ascent + l.descent).min(l.height.max(l.ascent + l.descent))))
+    }
+
+    /// The position at page point `(x, y)`, searching body items (or header/footer items).
+    pub fn hit(&self, page: u32, x: f32, y: f32, in_hf: bool) -> Option<Pos> {
+        let p = self.pages.get(page as usize)?;
+        let items = if in_hf { &p.hf_items } else { &p.items };
+        // The paragraph whose line band contains y, preferring one whose x range contains x
+        // (table cells sit side by side).
+        let mut best: Option<(&ParaPlace, usize, f32)> = None;
+        for it in items {
+            let Item::Para(pp) = it else { continue };
+            for li in pp.lines.clone() {
+                let li = li as usize;
+                let top = pp.line_top(li);
+                let h = pp.layout.lines[li].height;
+                let dy = if y < top { top - y } else if y > top + h { y - top - h } else { 0.0 };
+                let w = pp.layout.width;
+                let dx = if x < pp.x { pp.x - x } else if x > pp.x + w { x - pp.x - w } else { 0.0 };
+                let d = dy * 4.0 + dx;
+                if best.is_none_or(|(_, _, bd)| d < bd) {
+                    best = Some((pp, li, d));
+                }
+            }
+        }
+        let (pp, li, _) = best?;
+        let off = pp.layout.hit(li, x - pp.x);
+        Some(Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 })
+    }
+
+    /// Selection highlight rectangles `(page, x, y, w, h)` between two positions in one story.
+    pub fn selection_rects(&self, doc: &Document, a: &Pos, b: &Pos) -> Vec<(u32, f32, f32, f32, f32)> {
+        let mut out = Vec::new();
+        if a.story != b.story {
+            return out;
+        }
+        for path in doc.paras_in(a, b) {
+            let Some(list) = self.index.get(&(a.story, path.clone())) else { continue };
+            let Some(para) = doc.para(a.story, &path) else { continue };
+            let s = if path == a.path { a.off() } else { 0 };
+            let e = if path == b.path { b.off() } else { para.len() + 1 };
+            for &(page, idx, hf) in list {
+                let Some(pp) = self.place(page, idx, hf) else { continue };
+                for li in pp.lines.clone() {
+                    let li = li as usize;
+                    let l = &pp.layout.lines[li];
+                    let (ls, le) = (l.bytes.start as usize, l.bytes.end as usize);
+                    let last_line = li + 1 == pp.layout.lines.len();
+                    if e <= ls && !(e == ls && ls == le) && !(s == e) {
+                        continue;
+                    }
+                    if s > le || (s == le && !last_line && le > ls) {
+                        continue;
+                    }
+                    let x0 = pp.x + if s <= ls { l.left.min(pp.layout.caret_x(li, ls)) } else { pp.layout.caret_x(li, s) };
+                    let mut x1 = pp.x + if e > le { l.right.max(pp.layout.caret_x(li, le)) } else { pp.layout.caret_x(li, e) };
+                    // Selected line ends (paragraph marks) show a small extra block.
+                    if e > le && (last_line || l.bytes.end as usize >= para.len()) {
+                        x1 += 4.0;
+                    }
+                    if x1 > x0 {
+                        out.push((page, x0, pp.line_top(li), x1 - x0, l.height));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ShapeKey {
+    rev: u64,
+    styles: u64,
+    page_text: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct BreakKey {
+    shape: ShapeKey,
+    width: u32,
+    label: u64,
+}
+
+/// The layout engine. Keep one per document window; it caches across edits.
+pub struct Engine {
+    pub shaper: Shaper,
+    shaped: FxHashMap<ShapeKey, (Arc<Shaped>, u32)>,
+    broken: FxHashMap<BreakKey, (Arc<ParaLayout>, u32)>,
+    generation: u32,
+    /// Paragraphs (re)shaped during the last layout, for profiling.
+    pub last_shaped: usize,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine { shaper: Shaper::new(), shaped: FxHashMap::default(), broken: FxHashMap::default(), generation: 0, last_shaped: 0 }
+    }
+
+    /// Lays out a paragraph at `width`, using caches.
+    pub(crate) fn para_layout(
+        &mut self,
+        doc: &Document,
+        para: &Paragraph,
+        width: f32,
+        label: Option<Label>,
+        page_text: Option<(&str, &str)>,
+    ) -> Arc<ParaLayout> {
+        let page_hash = page_text.map_or(0, |(a, b)| {
+            let mut h = FxHasher::default();
+            (a, b).hash(&mut h);
+            h.finish() | 1
+        });
+        // Only paragraphs with fields depend on the page.
+        let has_fields = page_text.is_some() && para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
+        let skey = ShapeKey { rev: para.rev, styles: doc.styles_rev, page_text: if has_fields { page_hash } else { 0 } };
+        let generation = self.generation;
+        let shaped = match self.shaped.get_mut(&skey) {
+            Some((s, g)) => {
+                *g = generation;
+                s.clone()
+            }
+            None => {
+                self.last_shaped += 1;
+                let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
+                let s = Arc::new(self.shaper.shape(&shape::ShapeInput {
+                    para,
+                    para_style: para_style.as_deref(),
+                    doc,
+                    page_text: if has_fields { page_text } else { None },
+                }));
+                self.shaped.insert(skey, (s.clone(), generation));
+                s
+            }
+        };
+        let label_hash = label.as_ref().map_or(0, |l| {
+            let mut h = FxHasher::default();
+            l.text.hash(&mut h);
+            l.width.to_bits().hash(&mut h);
+            h.finish() | 1
+        });
+        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash };
+        if let Some((l, g)) = self.broken.get_mut(&bkey) {
+            *g = generation;
+            return l.clone();
+        }
+        let props = doc.styles.resolve_para(&para.props, &doc.numbering);
+        let geom = ParaGeom::from_props(&props, doc.settings.default_tab);
+        let l = Arc::new(para::break_lines(shaped, geom, width, label));
+        self.broken.insert(bkey, (l.clone(), generation));
+        l
+    }
+
+    /// Lays out the whole document.
+    pub fn layout(&mut self, doc: &Document) -> DocLayout {
+        self.generation += 1;
+        self.last_shaped = 0;
+        let out = flow::layout_document(self, doc);
+        // Keep what this pass and the two before it used (undo usually returns to those).
+        let keep = self.generation.saturating_sub(2);
+        self.shaped.retain(|_, (_, g)| *g >= keep);
+        self.broken.retain(|_, (_, g)| *g >= keep);
+        out
+    }
+}

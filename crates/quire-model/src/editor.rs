@@ -1,0 +1,793 @@
+//! The editing session: a document, a selection, undo history, and the commands a word
+//! processor's keys and toolbar run. Movement that depends on layout (up/down, line ends) is the
+//! UI's job: it computes the target [`Pos`] and calls [`Editor::move_to`].
+
+use std::sync::Arc;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::doc::*;
+use crate::numbering::ListKind;
+use crate::pos::*;
+use crate::props::*;
+
+/// How an edit groups with its neighbours in undo history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    Typing,
+    Delete,
+    Other,
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    doc: Document,
+    sel: Selection,
+}
+
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    last_kind: Option<EditKind>,
+    last_time: f64,
+}
+
+const MAX_UNDO: usize = 500;
+
+pub struct Editor {
+    pub doc: Document,
+    pub sel: Selection,
+    /// Formatting armed by a toolbar toggle with a collapsed selection; the next typed text takes it.
+    pub pending: Option<CharProps>,
+    pub history: History,
+    /// Bumped on every document change.
+    pub version: u64,
+    /// Version at last save.
+    pub saved_version: u64,
+    /// Clock for undo grouping (seconds), set by the UI.
+    pub now: f64,
+}
+
+impl Editor {
+    pub fn new(doc: Document) -> Editor {
+        let sel = Selection::caret(doc.story_start(Story::Body));
+        Editor { doc, sel, pending: None, history: History::default(), version: 0, saved_version: 0, now: 0.0 }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.version != self.saved_version
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_version = self.version;
+    }
+
+    /// Records an undo step before a change of `kind`. Consecutive typing (or deleting) within
+    /// a second and without moving the caret elsewhere joins one step.
+    pub fn checkpoint(&mut self, kind: EditKind) {
+        let joins = matches!(kind, EditKind::Typing | EditKind::Delete)
+            && self.history.last_kind == Some(kind)
+            && self.now - self.history.last_time < 1.5;
+        if !joins {
+            self.history.undo.push(Snapshot { doc: self.doc.clone(), sel: self.sel.clone() });
+            if self.history.undo.len() > MAX_UNDO {
+                self.history.undo.remove(0);
+            }
+        }
+        self.history.redo.clear();
+        self.history.last_kind = Some(kind);
+        self.history.last_time = self.now;
+        self.version += 1;
+    }
+
+    /// Ends the current typing group (caret moved, formatting changed).
+    pub fn break_group(&mut self) {
+        self.history.last_kind = None;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.history.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(s) = self.history.undo.pop() else { return false };
+        self.history.redo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone() });
+        self.sel = s.sel;
+        self.history.last_kind = None;
+        self.pending = None;
+        self.version += 1;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(s) = self.history.redo.pop() else { return false };
+        self.history.undo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone() });
+        self.sel = s.sel;
+        self.history.last_kind = None;
+        self.pending = None;
+        self.version += 1;
+        true
+    }
+
+    // ---- selection --------------------------------------------------------------------------
+
+    pub fn move_to(&mut self, pos: Pos, extend: bool) {
+        let pos = self.doc.clamp(&pos);
+        if extend {
+            if pos.story == self.sel.anchor.story {
+                self.sel.focus = pos;
+            }
+        } else {
+            self.sel = Selection::caret(pos);
+        }
+        self.pending = None;
+        self.break_group();
+    }
+
+    pub fn select_all(&mut self) {
+        let story = self.sel.focus.story;
+        self.sel = Selection { anchor: self.doc.story_start(story), focus: self.doc.story_end(story) };
+    }
+
+    /// The position one grapheme left/right of `p`, crossing paragraph boundaries.
+    pub fn step(&self, p: &Pos, forward: bool, word: bool) -> Pos {
+        let Some(para) = self.doc.para_at(p) else { return p.clone() };
+        let text = &para.text;
+        let off = p.off().min(text.len());
+        if forward {
+            if off >= text.len() {
+                return match self.doc.next_para(p.story, &p.path) {
+                    Some(path) => Pos { story: p.story, path, offset: 0 },
+                    None => p.clone(),
+                };
+            }
+            let next = if word { next_word_end(text, off) } else { next_grapheme(text, off) };
+            p.at(next)
+        } else {
+            if off == 0 {
+                return match self.doc.prev_para(p.story, &p.path) {
+                    Some(path) => {
+                        let len = self.doc.para(p.story, &path).map_or(0, |q| q.len());
+                        Pos { story: p.story, path, offset: len as u32 }
+                    }
+                    None => p.clone(),
+                };
+            }
+            let prev = if word { prev_word_start(text, off) } else { prev_grapheme(text, off) };
+            p.at(prev)
+        }
+    }
+
+    pub fn move_horizontal(&mut self, forward: bool, word: bool, extend: bool) {
+        if !extend && !self.sel.is_collapsed() && !word {
+            let p = if forward { self.sel.end().clone() } else { self.sel.start().clone() };
+            self.move_to(p, false);
+            return;
+        }
+        let p = self.step(&self.sel.focus, forward, word);
+        self.move_to(p, extend);
+    }
+
+    /// Selects the word around `p` (double-click).
+    pub fn select_word(&mut self, p: &Pos) {
+        let Some(para) = self.doc.para_at(p) else { return };
+        let off = p.off().min(para.len());
+        let mut a = 0;
+        let mut b = para.len();
+        for (i, w) in para.text.split_word_bound_indices() {
+            if i <= off && off <= i + w.len() {
+                if w.trim().is_empty() && off == i + w.len() {
+                    continue;
+                }
+                a = i;
+                b = i + w.len();
+                if off < i + w.len() {
+                    break;
+                }
+            }
+        }
+        self.sel = Selection { anchor: p.at(a), focus: p.at(b) };
+    }
+
+    /// Selects the paragraph around `p` (triple-click).
+    pub fn select_paragraph(&mut self, p: &Pos) {
+        let len = self.doc.para_at(p).map_or(0, |q| q.len());
+        self.sel = Selection { anchor: p.at(0), focus: p.at(len) };
+    }
+
+    // ---- typing -----------------------------------------------------------------------------
+
+    /// Formatting at the caret (what the toolbar shows and typing uses).
+    pub fn caret_props(&self) -> Arc<CharProps> {
+        let p = &self.sel.focus;
+        let base = self.doc.para_at(p).map(|para| {
+            let at = if self.sel.is_collapsed() { p.off() } else { self.sel.start().off() + 1 };
+            let at = at.min(para.len());
+            let props = para.props_at(at);
+            // Links don't extend past their end when typing.
+            if self.sel.is_collapsed() && props.link.is_some() {
+                let ends_here = para.run_at(at, true).is_some_and(|i| para.run_range(i).end == at);
+                if ends_here {
+                    return Arc::new(props.without_link());
+                }
+            }
+            props
+        });
+        let base = base.unwrap_or_default();
+        match &self.pending {
+            Some(pend) => {
+                let mut c = (*base).clone();
+                c.merge_from(pend);
+                Arc::new(c)
+            }
+            None => base,
+        }
+    }
+
+    /// Deletes the selection if any; returns the caret.
+    fn delete_selection(&mut self) -> Pos {
+        if self.sel.is_collapsed() {
+            return self.sel.focus.clone();
+        }
+        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+        let p = self.doc.delete_range(&a, &b);
+        self.sel = Selection::caret(p.clone());
+        p
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        let props = self.caret_props();
+        self.checkpoint(EditKind::Typing);
+        let p = self.delete_selection();
+        let p = self.doc.insert_text(&p, text, &props);
+        self.sel = Selection::caret(p);
+        self.pending = None;
+    }
+
+    pub fn paste_plain(&mut self, text: &str) {
+        let props = self.caret_props();
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let p = self.doc.insert_plain(&p, text, &props);
+        self.sel = Selection::caret(p);
+    }
+
+    /// Pastes blocks (from rich clipboard content): the first and last merge into the
+    /// paragraphs around the caret.
+    pub fn paste_blocks(&mut self, blocks: Vec<Block>) {
+        if blocks.is_empty() {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let mut p = self.delete_selection();
+        let n = blocks.len();
+        for (i, b) in blocks.into_iter().enumerate() {
+            match b {
+                Block::Para(src) => {
+                    if i > 0 {
+                        p = self.doc.split_paragraph(&p, false);
+                        // A pasted whole paragraph brings its paragraph formatting.
+                        if let Some(dst) = self.doc.para_mut(p.story, &p.path)
+                            && dst.is_empty()
+                        {
+                            dst.props = src.props.clone();
+                        }
+                    } else if let Some(dst) = self.doc.para_at(&p)
+                        && dst.is_empty()
+                        && n > 1
+                        && let Some(dst) = self.doc.para_mut(p.story, &p.path)
+                    {
+                        dst.props = src.props.clone();
+                    }
+                    // Insert runs and objects one by one so formatting comes along.
+                    let mut obj = 0;
+                    for (ri, run) in src.runs.iter().enumerate() {
+                        let r = src.run_range(ri);
+                        let mut seg_start = r.start;
+                        for (ci, ch) in src.text[r.clone()].char_indices() {
+                            if ch == OBJ {
+                                let at = r.start + ci;
+                                p = self.doc.insert_text(&p, &src.text[seg_start..at], &run.props);
+                                if let Some(o) = src.objects.get(obj) {
+                                    p = self.doc.insert_inline(&p, o.clone(), &run.props);
+                                }
+                                obj += 1;
+                                seg_start = at + OBJ.len_utf8();
+                            }
+                        }
+                        p = self.doc.insert_text(&p, &src.text[seg_start..r.end], &run.props);
+                    }
+                }
+                Block::Table(t) => {
+                    p = self.doc.insert_block(&p, Block::Table(t));
+                    // Leave the caret after the table.
+                    if let Some((tp, _, _)) = Document::enclosing_table(&p.path) {
+                        let mut after = tp.clone();
+                        *after.last_mut().unwrap() += 1;
+                        p = Pos { story: p.story, path: after, offset: 0 };
+                    }
+                }
+            }
+        }
+        self.sel = Selection::caret(self.doc.clamp(&p));
+    }
+
+    pub fn enter(&mut self) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        // Enter on an empty list item leaves the list instead.
+        if let Some(para) = self.doc.para_at(&p)
+            && para.is_empty()
+            && matches!(para.props.numbering, Some(Some(_)))
+        {
+            self.doc.format_paras(&p, &p, &|pp| {
+                pp.numbering = None;
+                pp.indent_left = None;
+                pp.indent_first = None;
+            });
+            return;
+        }
+        let p = self.doc.split_paragraph(&p, true);
+        self.sel = Selection::caret(p);
+    }
+
+    pub fn line_break(&mut self) {
+        self.type_text("\n");
+    }
+
+    pub fn page_break(&mut self) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let props = self.caret_props();
+        let p = self.doc.insert_text(&p, &PAGE_BREAK.to_string(), &props);
+        let p = self.doc.split_paragraph(&p, false);
+        self.sel = Selection::caret(p);
+    }
+
+    pub fn backspace(&mut self, word: bool) {
+        if !self.sel.is_collapsed() {
+            self.checkpoint(EditKind::Delete);
+            self.delete_selection();
+            return;
+        }
+        let p = self.sel.focus.clone();
+        if p.off() == 0 {
+            let Some(para) = self.doc.para_at(&p) else { return };
+            // At the start of a list item or indented paragraph, Backspace first outdents.
+            if let Some(Some(_)) = para.props.numbering {
+                self.checkpoint(EditKind::Other);
+                self.doc.format_paras(&p, &p, &|pp| {
+                    pp.numbering = Some(None);
+                    pp.indent_first = Some(0);
+                });
+                return;
+            }
+            if para.props.indent_left.is_some_and(|l| l > 0) || para.props.indent_first.is_some_and(|f| f > 0) {
+                self.checkpoint(EditKind::Other);
+                self.doc.format_paras(&p, &p, &|pp| {
+                    pp.indent_left = None;
+                    pp.indent_first = None;
+                });
+                return;
+            }
+            // Join with the previous paragraph if it's a sibling paragraph.
+            let mut prev = p.path.clone();
+            let last = *prev.last().unwrap();
+            if last == 0 {
+                return;
+            }
+            *prev.last_mut().unwrap() = last - 1;
+            match self.doc.para(p.story, &prev) {
+                Some(_) => {
+                    self.checkpoint(EditKind::Delete);
+                    if let Some(j) = self.doc.join_with_next(p.story, &prev) {
+                        self.sel = Selection::caret(j);
+                    }
+                }
+                None => {
+                    // A table before: move into its last cell.
+                    if let Some(path) = self.doc.prev_para(p.story, &p.path) {
+                        let len = self.doc.para(p.story, &path).map_or(0, |q| q.len());
+                        self.move_to(Pos { story: p.story, path, offset: len as u32 }, false);
+                    }
+                }
+            }
+            return;
+        }
+        let from = self.step(&p, false, word);
+        self.checkpoint(EditKind::Delete);
+        let q = self.doc.delete_range(&from, &p);
+        self.sel = Selection::caret(q);
+    }
+
+    pub fn delete_forward(&mut self, word: bool) {
+        if !self.sel.is_collapsed() {
+            self.checkpoint(EditKind::Delete);
+            self.delete_selection();
+            return;
+        }
+        let p = self.sel.focus.clone();
+        let Some(para) = self.doc.para_at(&p) else { return };
+        if p.off() >= para.len() {
+            self.checkpoint(EditKind::Delete);
+            if let Some(j) = self.doc.join_with_next(p.story, &p.path) {
+                self.sel = Selection::caret(j);
+            }
+            return;
+        }
+        let to = self.step(&p, true, word);
+        self.checkpoint(EditKind::Delete);
+        let q = self.doc.delete_range(&p, &to);
+        self.sel = Selection::caret(q);
+    }
+
+    // ---- formatting -------------------------------------------------------------------------
+
+    /// Applies a character format to the selection, or arms it for typing when collapsed.
+    pub fn format(&mut self, f: impl Fn(&mut CharProps)) {
+        if self.sel.is_collapsed() {
+            let mut pend = self.pending.take().unwrap_or_default();
+            // Compute against the caret's current formatting so toggles flip correctly.
+            f(&mut pend);
+            self.pending = Some(pend);
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+        self.doc.format_chars(&a, &b, &f);
+    }
+
+    /// Resolved formatting at the caret (style chain applied).
+    pub fn resolved_caret(&self) -> CharProps {
+        let para_style = self.doc.para_at(&self.sel.focus).and_then(|p| self.doc.styles.para_style_id(&p.props).map(str::to_owned));
+        self.doc.styles.resolve_char(para_style.as_deref(), &self.caret_props())
+    }
+
+    pub fn toggle_bold(&mut self) {
+        let on = !self.resolved_caret().bold.unwrap_or(false);
+        self.format(move |c| c.bold = Some(on));
+    }
+
+    pub fn toggle_italic(&mut self) {
+        let on = !self.resolved_caret().italic.unwrap_or(false);
+        self.format(move |c| c.italic = Some(on));
+    }
+
+    pub fn toggle_underline(&mut self) {
+        let on = self.resolved_caret().underline.is_none_or(|u| u == Underline::None);
+        self.format(move |c| c.underline = Some(if on { Underline::Single } else { Underline::None }));
+    }
+
+    pub fn toggle_strike(&mut self) {
+        let on = !self.resolved_caret().strike.unwrap_or(false);
+        self.format(move |c| c.strike = Some(on));
+    }
+
+    pub fn toggle_vert(&mut self, v: VertAlign) {
+        let cur = self.resolved_caret().vert_align.unwrap_or_default();
+        let to = if cur == v { VertAlign::Baseline } else { v };
+        self.format(move |c| c.vert_align = Some(to));
+    }
+
+    pub fn set_font(&mut self, name: &str) {
+        let f = Fonts::all(name);
+        self.format(move |c| c.fonts = f.clone());
+    }
+
+    pub fn set_size(&mut self, pt: f32) {
+        let hp = crate::units::pt_to_half_pt(pt.clamp(1.0, 400.0));
+        self.format(move |c| c.size = Some(hp));
+    }
+
+    /// Grows/shrinks font size to the next step (Ctrl+Shift+. / ,).
+    pub fn step_size(&mut self, up: bool) {
+        const STEPS: &[f32] = &[8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 18.0, 24.0, 30.0, 36.0, 48.0, 60.0, 72.0, 96.0];
+        let cur = self.resolved_caret().size.map_or(11.0, crate::units::half_pt_to_pt);
+        let next = if up {
+            STEPS.iter().copied().find(|&s| s > cur + 0.01).unwrap_or(cur + 12.0)
+        } else {
+            STEPS.iter().rev().copied().find(|&s| s < cur - 0.01).unwrap_or((cur - 1.0).max(1.0))
+        };
+        self.set_size(next);
+    }
+
+    pub fn set_color(&mut self, c: Option<Rgb>) {
+        self.format(move |p| p.color = Some(c.map_or(Color::Auto, Color::Rgb)));
+    }
+
+    pub fn set_highlight(&mut self, c: Option<Rgb>) {
+        self.format(move |p| {
+            p.highlight = Some(c.map_or(Highlight::None, Highlight::Rgb));
+            if c.is_none() {
+                p.shading = None;
+            }
+        });
+    }
+
+    pub fn set_link(&mut self, url: Option<&str>) {
+        let url: Option<Arc<str>> = url.map(Into::into);
+        let styles = self.doc.styles.clone();
+        let has_style = styles.get("Hyperlink").is_some();
+        self.format(move |p| {
+            p.link = url.clone();
+            if has_style {
+                p.style = url.as_ref().map(|_| "Hyperlink".into());
+            }
+            if url.is_none() {
+                p.underline = None;
+                p.color = None;
+            }
+        });
+    }
+
+    /// Clears direct character formatting (Ctrl+\), keeping links.
+    pub fn clear_formatting(&mut self) {
+        if self.sel.is_collapsed() {
+            self.pending = Some(CharProps::default());
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+        self.doc.format_chars(&a, &b, &|c| {
+            let link = c.link.take();
+            *c = CharProps { link: link.clone(), style: link.map(|_| "Hyperlink".into()), ..Default::default() };
+        });
+        self.doc.format_paras(&a, &b, &|p| {
+            let keep = (p.style.clone(), p.numbering);
+            *p = ParaProps { style: keep.0, numbering: keep.1, ..Default::default() };
+        });
+    }
+
+    fn para_range(&self) -> (Pos, Pos) {
+        (self.sel.start().clone(), self.sel.end().clone())
+    }
+
+    pub fn format_para(&mut self, f: impl Fn(&mut ParaProps)) {
+        self.checkpoint(EditKind::Other);
+        let (a, b) = self.para_range();
+        self.doc.format_paras(&a, &b, &f);
+    }
+
+    pub fn set_align(&mut self, a: Align) {
+        self.format_para(move |p| p.align = Some(a));
+    }
+
+    pub fn set_line_spacing(&mut self, l: LineSpacing) {
+        self.format_para(move |p| p.line = Some(l));
+    }
+
+    /// Paragraph style by id; clears direct paragraph-level size/colour the style should own.
+    pub fn set_style(&mut self, id: &str) {
+        let id: Arc<str> = id.into();
+        let is_default = self.doc.styles.get(&id).is_some_and(|s| s.is_default);
+        let outline = self.doc.styles.get(&id).and_then(|s| s.para.outline_level);
+        self.checkpoint(EditKind::Other);
+        let (a, b) = self.para_range();
+        self.doc.format_paras(&a, &b, &|p| {
+            p.style = if is_default { None } else { Some(id.clone()) };
+            p.outline_level = outline;
+        });
+        // Text in a restyled paragraph loses direct size, colour and weight, as Google Docs does.
+        let paths = self.doc.paras_in(&a, &b);
+        for path in paths {
+            if let Some(p) = self.doc.para_mut(a.story, &path) {
+                let len = p.len();
+                p.format_range(0, len, &|c| {
+                    c.size = None;
+                    c.bold = None;
+                    c.italic = None;
+                    c.color = None;
+                    c.fonts = Fonts::default();
+                });
+                p.mark = Arc::new(CharProps::default());
+            }
+        }
+        self.pending = None;
+    }
+
+    /// Indents (or outdents) the selected paragraphs: list items change level; other
+    /// paragraphs move their left indent by half an inch.
+    pub fn indent(&mut self, more: bool) {
+        let numbering = self.doc.numbering.clone();
+        self.format_para(move |p| match p.numbering {
+            Some(Some(nr)) => {
+                let lvl = if more { (nr.level + 1).min(8) } else { nr.level.saturating_sub(1) };
+                p.numbering = Some(Some(NumRef { num_id: nr.num_id, level: lvl }));
+                // Let the level's indents apply.
+                p.indent_left = None;
+                p.indent_first = None;
+                let _ = &numbering;
+            }
+            _ => {
+                let cur = p.indent_left.unwrap_or(0);
+                let next = if more { (cur / 720 + 1) * 720 } else { ((cur - 1).max(0) / 720) * 720 };
+                p.indent_left = Some(next.max(0));
+            }
+        });
+    }
+
+    /// Toggles a list of `kind` on the selected paragraphs, continuing the list just before
+    /// them when it's the same kind.
+    pub fn toggle_list(&mut self, kind: ListKind) {
+        let (a, b) = self.para_range();
+        let current = self.doc.para_at(&a).and_then(|p| match p.props.numbering {
+            Some(Some(nr)) => Some(nr),
+            _ => None,
+        });
+        if let Some(nr) = current
+            && self.doc.numbering.kind_of(nr.num_id) == Some(kind)
+        {
+            self.format_para(|p| {
+                p.numbering = Some(None);
+                p.indent_left = None;
+                p.indent_first = None;
+            });
+            return;
+        }
+        // Continue the previous paragraph's list of the same kind.
+        let prev_list = self.doc.prev_para(a.story, &a.path).and_then(|pp| self.doc.para(a.story, &pp)).and_then(|p| match p.props.numbering {
+            Some(Some(nr)) if self.doc.numbering.kind_of(nr.num_id) == Some(kind) => Some(nr.num_id),
+            _ => None,
+        });
+        self.checkpoint(EditKind::Other);
+        let num_id = match prev_list {
+            Some(id) => id,
+            None => {
+                let id = Arc::make_mut(&mut self.doc.numbering).add_list(kind);
+                self.doc.styles_changed();
+                id
+            }
+        };
+        self.doc.format_paras(&a, &b, &|p| {
+            let level = match p.numbering {
+                Some(Some(nr)) => nr.level,
+                _ => 0,
+            };
+            p.numbering = Some(Some(NumRef { num_id, level }));
+            p.indent_left = None;
+            p.indent_first = None;
+        });
+    }
+
+    /// Toggles a checklist item's checked state (strikes through its text as Google Docs does).
+    pub fn toggle_check(&mut self, path: &Path) {
+        let story = self.sel.focus.story;
+        let Some(p) = self.doc.para(story, path) else { return };
+        let checked = !p.runs.is_empty() && p.runs.iter().all(|r| r.props.strike == Some(true));
+        self.checkpoint(EditKind::Other);
+        if let Some(p) = self.doc.para_mut(story, path) {
+            let len = p.len();
+            p.format_range(0, len, &|c| c.strike = Some(!checked));
+        }
+    }
+
+    // ---- inserting --------------------------------------------------------------------------
+
+    pub fn insert_table(&mut self, rows: usize, cols: usize) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let p = self.doc.insert_table(&p, rows, cols);
+        self.sel = Selection::caret(p);
+    }
+
+    pub fn insert_image(&mut self, media: Arc<str>, w_pt: f32, h_pt: f32) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let img = Image {
+            media,
+            cx: crate::units::pt_to_emu(w_pt),
+            cy: crate::units::pt_to_emu(h_pt),
+            alt: None,
+            anchor: None,
+            source_xml: None,
+        };
+        let props = self.caret_props();
+        let p = self.doc.insert_inline(&p, Inline::Image(img), &props);
+        self.sel = Selection::caret(p);
+    }
+
+    pub fn insert_inline(&mut self, obj: Inline) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let props = self.caret_props();
+        let p = self.doc.insert_inline(&p, obj, &props);
+        self.sel = Selection::caret(p);
+    }
+
+    /// Inserts a horizontal line: an empty paragraph with a bottom border.
+    pub fn insert_horizontal_rule(&mut self) {
+        self.checkpoint(EditKind::Other);
+        let p = self.delete_selection();
+        let p = if self.doc.para_at(&p).is_some_and(|q| q.is_empty()) { p } else { self.doc.split_paragraph(&p, false) };
+        if let Some(para) = self.doc.para_mut(p.story, &p.path) {
+            para.props.borders = Some(Borders {
+                bottom: Some(Border { style: BorderStyle::Single, size: 6, space: 1, color: Color::Rgb(Rgb(0x888888)) }),
+                ..Default::default()
+            });
+        }
+        let p = self.doc.split_paragraph(&p.at(0), false);
+        if let Some(para) = self.doc.para_mut(p.story, &p.path) {
+            para.props.borders = None;
+        }
+        self.sel = Selection::caret(p);
+    }
+
+    /// The selected text as plain text.
+    pub fn selected_text(&self) -> String {
+        if self.sel.is_collapsed() {
+            return String::new();
+        }
+        let (a, b) = (self.sel.start(), self.sel.end());
+        let mut out = String::new();
+        for (i, path) in self.doc.paras_in(a, b).iter().enumerate() {
+            let Some(p) = self.doc.para(a.story, path) else { continue };
+            if i > 0 {
+                out.push('\n');
+            }
+            let s = if *path == a.path { a.off().min(p.len()) } else { 0 };
+            let e = if *path == b.path { b.off().min(p.len()) } else { p.len() };
+            out.extend(p.text[s..e].chars().filter(|&c| c != OBJ));
+        }
+        out
+    }
+
+    /// The selection as blocks (for rich copy): partial first/last paragraphs trimmed.
+    pub fn selected_blocks(&self) -> Vec<Block> {
+        if self.sel.is_collapsed() {
+            return Vec::new();
+        }
+        let (a, b) = (self.sel.start(), self.sel.end());
+        let mut out = Vec::new();
+        for path in self.doc.paras_in(a, b) {
+            let Some(p) = self.doc.para(a.story, &path) else { continue };
+            let mut q = p.clone();
+            let e = if path == b.path { b.off().min(q.len()) } else { q.len() };
+            let _ = q.split_off(e);
+            let s = if path == a.path { a.off().min(q.len()) } else { 0 };
+            let q = if s > 0 { q.split_off(s) } else { q };
+            out.push(Block::para(Paragraph { section: None, ..q }));
+        }
+        out
+    }
+
+    /// Word, character and paragraph counts of the selection (or document).
+    pub fn counts(&self, whole: bool) -> (usize, usize, usize) {
+        let text = if whole || self.sel.is_collapsed() { self.doc.plain_text() } else { self.selected_text() };
+        let words = text.unicode_words().count();
+        let chars = text.chars().filter(|&c| c != '\n').count();
+        let paras = text.lines().filter(|l| !l.trim().is_empty()).count();
+        (words, chars, paras)
+    }
+}
+
+pub fn next_grapheme(text: &str, off: usize) -> usize {
+    text[off..].grapheme_indices(true).nth(1).map_or(text.len(), |(i, _)| off + i)
+}
+
+pub fn prev_grapheme(text: &str, off: usize) -> usize {
+    text[..off].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
+}
+
+/// End of the next word (Ctrl+Right lands after the word, skipping leading spaces).
+pub fn next_word_end(text: &str, off: usize) -> usize {
+    for (i, w) in text[off..].split_word_bound_indices() {
+        if w.chars().any(|c| c.is_alphanumeric()) {
+            return off + i + w.len();
+        }
+    }
+    text.len()
+}
+
+pub fn prev_word_start(text: &str, off: usize) -> usize {
+    for (i, w) in text[..off].split_word_bound_indices().rev() {
+        if w.chars().any(|c| c.is_alphanumeric()) {
+            return i;
+        }
+    }
+    0
+}

@@ -1,0 +1,139 @@
+//! DOCX (Office Open XML WordprocessingML).
+//!
+//! Round trip: the source package is kept (as [`Preserved::parts`]); the writer regenerates the
+//! parts we model (document, styles, numbering, headers/footers, notes, comments, media,
+//! relationships, content types) and copies every other part verbatim. Styles, numbering
+//! definitions and images we didn't touch are re-emitted from their original XML.
+
+mod read;
+mod write;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use quire_model::{Document, PreservedPart};
+
+pub use read::read;
+pub use write::write;
+
+pub(crate) const REL_DOCUMENT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+pub(crate) const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+pub(crate) const REL_NUMBERING: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+pub(crate) const REL_SETTINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+pub(crate) const REL_THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
+pub(crate) const REL_HEADER: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+pub(crate) const REL_FOOTER: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+pub(crate) const REL_FOOTNOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+pub(crate) const REL_ENDNOTES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
+pub(crate) const REL_COMMENTS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+pub(crate) const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+pub(crate) const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+pub(crate) const REL_CORE: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+pub(crate) const REL_APP: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
+pub(crate) const REL_FONT_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rel {
+    pub id: String,
+    pub ty: String,
+    pub target: String,
+    pub external: bool,
+}
+
+/// The parts of a zip package.
+#[derive(Clone, Debug, Default)]
+pub struct Package {
+    pub parts: Vec<(String, Arc<[u8]>)>,
+    index: HashMap<String, usize>,
+    pub main: String,
+    /// Original part path of each header/footer, by index into `Document::header_footers`.
+    pub hf_parts: Vec<String>,
+}
+
+impl Package {
+    pub fn new(parts: Vec<(String, Arc<[u8]>)>) -> Package {
+        let index = parts.iter().enumerate().map(|(i, (n, _))| (n.trim_start_matches('/').to_owned(), i)).collect();
+        Package { parts, index, main: String::new(), hf_parts: Vec::new() }
+    }
+
+    /// Rebuilds the source package a document was read from.
+    pub fn from_document(doc: &Document) -> Option<Package> {
+        if doc.preserved.format != quire_model::SourceFormat::Docx || doc.preserved.parts.is_empty() {
+            return None;
+        }
+        let parts = doc.preserved.parts.iter().map(|p| (p.path.to_string(), p.data.clone())).collect();
+        let mut pkg = Package::new(parts);
+        pkg.main = pkg.main_document().unwrap_or_else(|| "word/document.xml".into());
+        Some(pkg)
+    }
+
+    pub fn into_preserved(self) -> Vec<PreservedPart> {
+        self.parts.into_iter().map(|(path, data)| PreservedPart { path: path.into(), content_type: None, data }).collect()
+    }
+
+    pub fn raw(&self, path: &str) -> Option<&Arc<[u8]>> {
+        self.index.get(path.trim_start_matches('/')).map(|&i| &self.parts[i].1)
+    }
+
+    pub fn main_document(&self) -> Option<String> {
+        let rels = self.rels_of("");
+        rels.iter()
+            .find(|r| r.ty == REL_DOCUMENT)
+            .map(|r| self.resolve("", &r.target))
+            .or_else(|| self.raw("word/document.xml").map(|_| "word/document.xml".into()))
+    }
+
+    /// The `.rels` path for `part` ("" = the package root).
+    pub fn rels_path(part: &str) -> String {
+        if part.is_empty() {
+            return "_rels/.rels".into();
+        }
+        match part.rsplit_once('/') {
+            Some((dir, name)) => format!("{dir}/_rels/{name}.rels"),
+            None => format!("_rels/{part}.rels"),
+        }
+    }
+
+    pub fn rels_of(&self, part: &str) -> Vec<Rel> {
+        let Some(bytes) = self.raw(&Self::rels_path(part)) else { return Vec::new() };
+        let Ok(root) = crate::xml::parse(bytes) else { return Vec::new() };
+        root.elements()
+            .filter(|e| e.local() == "Relationship")
+            .filter_map(|e| {
+                Some(Rel {
+                    id: e.attr("Id")?.to_owned(),
+                    ty: normalize_rel_type(e.attr("Type")?),
+                    target: e.attr("Target")?.to_owned(),
+                    external: e.attr("TargetMode") == Some("External"),
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves a relationship target relative to the part that owns it.
+    pub fn resolve(&self, base_part: &str, target: &str) -> String {
+        if let Some(abs) = target.strip_prefix('/') {
+            return abs.to_owned();
+        }
+        let dir = base_part.rsplit_once('/').map_or("", |(d, _)| d);
+        let mut segs: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
+        for s in target.split('/') {
+            match s {
+                ".." => {
+                    segs.pop();
+                }
+                "." | "" => {}
+                s => segs.push(s),
+            }
+        }
+        segs.join("/")
+    }
+}
+
+/// Strict OOXML relationship types → transitional.
+fn normalize_rel_type(t: &str) -> String {
+    if let Some(rest) = t.strip_prefix("http://purl.oclc.org/ooxml/officeDocument/relationships/") {
+        return format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{rest}");
+    }
+    t.to_owned()
+}

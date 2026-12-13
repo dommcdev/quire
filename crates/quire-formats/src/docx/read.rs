@@ -1,0 +1,1162 @@
+//! DOCX → model.
+
+use std::collections::HashMap;
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+
+use quire_model::numbering::*;
+use quire_model::style::*;
+use quire_model::*;
+
+use super::{Package, Rel, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
+use crate::Error;
+use crate::xml::{self, El, Node};
+
+pub fn read(bytes: &[u8]) -> Result<Document, Error> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a zip: {e}")))?;
+    let mut parts: Vec<(String, Arc<[u8]>)> = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).map_err(|e| Error::Format(e.to_string()))?;
+        if f.is_dir() {
+            continue;
+        }
+        let mut buf = Vec::with_capacity(f.size() as usize);
+        f.read_to_end(&mut buf).map_err(|e| Error::Format(e.to_string()))?;
+        parts.push((f.name().to_owned(), buf.into()));
+    }
+    let pkg = Package::new(parts);
+    let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
+    let rels = pkg.rels_of(&main);
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default() };
+
+    let mut doc = Document::default();
+    // Theme first: fonts and colours resolve through it.
+    if let Some(t) = r.target_of_type(REL_THEME)
+        && let Some(x) = pkg.xml(&t)
+    {
+        r.theme = read_theme(&x);
+        doc.theme = Arc::new(r.theme.clone());
+    }
+    if let Some(t) = r.target_of_type(REL_STYLES)
+        && let Some(x) = pkg.xml(&t)
+    {
+        doc.styles = Arc::new(r.read_styles(&x));
+    } else {
+        doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
+    }
+    if let Some(t) = r.target_of_type(REL_NUMBERING)
+        && let Some(x) = pkg.xml(&t)
+    {
+        doc.numbering = Arc::new(r.read_numbering(&x));
+    }
+    let mut settings = Settings { default_tab: 720, compat_mode: 15, ..Default::default() };
+    if let Some(t) = r.target_of_type(REL_SETTINGS)
+        && let Some(x) = pkg.xml(&t)
+    {
+        if let Some(e) = x.child("w:defaultTabStop") {
+            settings.default_tab = e.int("w:val").unwrap_or(720) as i32;
+        }
+        settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
+        if let Some(c) = x.child("w:compat") {
+            for s in c.children_named("w:compatSetting") {
+                if s.attr("w:name") == Some("compatibilityMode") {
+                    settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
+                }
+            }
+        }
+    }
+    let root = pkg.xml(&main).ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
+    if let Some(bg) = root.child("w:background").and_then(|b| b.attr("w:color")).and_then(Rgb::from_hex) {
+        settings.background = Some(bg);
+    }
+    doc.settings = Arc::new(settings);
+    let body = root.child("w:body").ok_or_else(|| Error::Format("no body".into()))?;
+    let mut blocks = Vec::new();
+    let mut fields = FieldState::default();
+    r.read_blocks(body, &mut blocks, &mut fields, true);
+    if let Some(sp) = body.child("w:sectPr") {
+        doc.final_section = Arc::new(r.read_section(sp));
+    }
+    if blocks.is_empty() {
+        blocks.push(Block::para(Paragraph::default()));
+    }
+    doc.body = blocks;
+    for (kind, id_type) in [(REL_FOOTNOTES, true), (REL_ENDNOTES, false)] {
+        if let Some(t) = r.target_of_type(kind)
+            && let Some(x) = pkg.xml(&t)
+        {
+            let notes = r.with_part(&t, |r| r.read_notes(&x));
+            if id_type {
+                doc.footnotes = Arc::new(notes);
+            } else {
+                doc.endnotes = Arc::new(notes);
+            }
+        }
+    }
+    if let Some(t) = r.target_of_type(REL_COMMENTS)
+        && let Some(x) = pkg.xml(&t)
+    {
+        doc.comments = Arc::new(r.with_part(&t, |r| r.read_comments(&x)));
+    }
+    doc.header_footers = Arc::new(std::mem::take(&mut r.hf));
+    doc.media = Arc::new(std::mem::take(&mut r.media));
+    doc.title = pkg.xml("docProps/core.xml").and_then(|c| c.child("dc:title").map(|t| t.text())).filter(|t| !t.trim().is_empty()).map(Into::into);
+    let mut hf_paths: Vec<Arc<str>> = vec!["".into(); r.hf_parts.len()];
+    for (path, &idx) in &r.hf_parts {
+        hf_paths[idx as usize] = path.as_str().into();
+    }
+    let mut preserved = Preserved {
+        format: SourceFormat::Docx,
+        document_root: Some(root_start_tag(pkg.raw(&main).map(|b| &b[..]).unwrap_or(&[])).into()),
+        hf_paths,
+        ..Default::default()
+    };
+    if let Some(t) = r.target_of_type(REL_STYLES)
+        && let Some(x) = pkg.xml(&t)
+        && let Some(ls) = x.child("w:latentStyles")
+    {
+        preserved.latent_styles = Some(ls.to_xml().into());
+    }
+    drop(r);
+    preserved.parts = pkg.into_preserved();
+    doc.preserved = Arc::new(preserved);
+    doc.styles_changed();
+    Ok(doc)
+}
+
+
+/// The start tag of the root element (with its namespace declarations), for writing back.
+fn root_start_tag(bytes: &[u8]) -> String {
+    let s = String::from_utf8_lossy(bytes);
+    let Some(start) = s.find("<w:document").or_else(|| s.find(":document ")).or_else(|| s.find("<document")) else {
+        return String::new();
+    };
+    let start = s[..start + 1].rfind('<').unwrap_or(start);
+    match s[start..].find('>') {
+        Some(end) => s[start..start + end + 1].to_string(),
+        None => String::new(),
+    }
+}
+
+fn read_theme(x: &El) -> Theme {
+    let mut t = Theme::default();
+    if let Some(fs) = x.find("a:fontScheme") {
+        let pick = |name: &str, script: &str| -> Option<Arc<str>> {
+            let f = fs.child(name)?.child(script)?;
+            f.attr("typeface").map(Into::into)
+        };
+        if let Some(v) = pick("a:majorFont", "a:latin") {
+            t.major_latin = v;
+        }
+        if let Some(v) = pick("a:minorFont", "a:latin") {
+            t.minor_latin = v;
+        }
+        if let Some(v) = pick("a:majorFont", "a:ea") {
+            t.major_ea = v;
+        }
+        if let Some(v) = pick("a:minorFont", "a:ea") {
+            t.minor_ea = v;
+        }
+        if let Some(v) = pick("a:majorFont", "a:cs") {
+            t.major_cs = v;
+        }
+        if let Some(v) = pick("a:minorFont", "a:cs") {
+            t.minor_cs = v;
+        }
+    }
+    if let Some(cs) = x.find("a:clrScheme") {
+        let names = ["a:dk1", "a:lt1", "a:dk2", "a:lt2", "a:accent1", "a:accent2", "a:accent3", "a:accent4", "a:accent5", "a:accent6", "a:hlink", "a:folHlink"];
+        for (i, n) in names.iter().enumerate() {
+            if let Some(c) = cs.child(n) {
+                let v = c.child("a:srgbClr").and_then(|e| e.attr("val")).or_else(|| c.child("a:sysClr").and_then(|e| e.attr("lastClr")));
+                if let Some(rgb) = v.and_then(Rgb::from_hex) {
+                    t.colors[i] = rgb;
+                }
+            }
+        }
+    }
+    t
+}
+
+#[derive(Default)]
+struct FieldState {
+    /// Inside a complex field: collecting instruction text.
+    in_instr: bool,
+    instr: String,
+    /// Collecting the result.
+    in_result: bool,
+    result: String,
+    result_props: Option<Arc<CharProps>>,
+    depth: u32,
+    /// The field began in an earlier paragraph: its result flows as plain text.
+    spans_paragraphs: bool,
+    link: Option<Arc<str>>,
+}
+
+struct Reader<'a> {
+    pkg: &'a Package,
+    rels: Vec<Rel>,
+    /// The part whose relationships `rels` are.
+    part: String,
+    media: Vec<Media>,
+    hf: Vec<HeaderFooter>,
+    /// Header/footer part path → index into `hf`.
+    hf_parts: HashMap<String, u32>,
+    theme: Theme,
+}
+
+impl Reader<'_> {
+    fn target_of_type(&self, ty: &str) -> Option<String> {
+        self.rels.iter().find(|r| r.ty == ty).map(|r| self.pkg.resolve(&self.part, &r.target))
+    }
+
+    fn rel(&self, id: &str) -> Option<&Rel> {
+        self.rels.iter().find(|r| r.id == id)
+    }
+
+    fn with_part<T>(&mut self, part: &str, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = (std::mem::replace(&mut self.rels, self.pkg.rels_of(part)), std::mem::replace(&mut self.part, part.to_owned()));
+        let out = f(self);
+        self.rels = saved.0;
+        self.part = saved.1;
+        out
+    }
+
+    /// Registers the image behind relationship `rid` and returns its media name.
+    fn media_for(&mut self, rid: &str) -> Option<Arc<str>> {
+        let rel = self.rel(rid)?;
+        if rel.ty != REL_IMAGE || rel.external {
+            return None;
+        }
+        let path = self.pkg.resolve(&self.part, &rel.target);
+        let name: Arc<str> = path.rsplit('/').next().unwrap_or(&path).into();
+        if !self.media.iter().any(|m| m.name == name) {
+            let data = self.pkg.raw(&path)?.clone();
+            let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                "svg" => "image/svg+xml",
+                "webp" => "image/webp",
+                "emf" => "image/x-emf",
+                "wmf" => "image/x-wmf",
+                "tif" | "tiff" => "image/tiff",
+                _ => "application/octet-stream",
+            };
+            self.media.push(Media { name: name.clone(), mime: mime.into(), data });
+        }
+        Some(name)
+    }
+
+    // ---- styles -------------------------------------------------------------------------------
+
+    fn read_styles(&self, x: &El) -> StyleSheet {
+        let mut default_chars = CharProps::default();
+        let mut default_para = ParaProps::default();
+        if let Some(dd) = x.child("w:docDefaults") {
+            if let Some(rpr) = dd.child("w:rPrDefault").and_then(|e| e.child("w:rPr")) {
+                default_chars = self.read_rpr(rpr);
+            }
+            if let Some(ppr) = dd.child("w:pPrDefault").and_then(|e| e.child("w:pPr")) {
+                default_para = self.read_ppr(ppr).0;
+            }
+        }
+        let mut styles = Vec::new();
+        for s in x.children_named("w:style") {
+            let kind = match s.attr("w:type") {
+                Some("character") => StyleKind::Character,
+                Some("table") => StyleKind::Table,
+                Some("numbering") => StyleKind::Numbering,
+                _ => StyleKind::Paragraph,
+            };
+            let Some(id) = s.attr("w:styleId") else { continue };
+            let name = s.child("w:name").and_then(|n| n.val()).unwrap_or(id);
+            let mut st = Style::para(id, name);
+            st.kind = kind;
+            st.based_on = s.child("w:basedOn").and_then(|e| e.val()).map(Into::into);
+            st.next = s.child("w:next").and_then(|e| e.val()).map(Into::into);
+            st.link = s.child("w:link").and_then(|e| e.val()).map(Into::into);
+            st.is_default = s.attr("w:default").is_some_and(|v| v == "1" || v == "true");
+            st.hidden = s.child("w:semiHidden").is_some_and(|e| e.on()) || s.child("w:hidden").is_some_and(|e| e.on());
+            st.ui_priority = s.child("w:uiPriority").and_then(|e| e.int("w:val")).map(|v| v as i32);
+            st.q_format = s.child("w:qFormat").is_some_and(|e| e.on());
+            if let Some(p) = s.child("w:pPr") {
+                st.para = self.read_ppr(p).0;
+            }
+            if let Some(rp) = s.child("w:rPr") {
+                st.chars = self.read_rpr(rp);
+            }
+            if let Some(tp) = s.child("w:tblPr") {
+                st.table = Some(self.read_tblpr(tp));
+            }
+            st.source_xml = Some(s.to_xml().into());
+            st.dirty = false;
+            styles.push(st);
+        }
+        let mut sheet = StyleSheet::new(default_chars, default_para, styles);
+        sheet.defaults_xml = x.child("w:docDefaults").map(|d| d.to_xml().into());
+        sheet.defaults_dirty = false;
+        sheet
+    }
+
+    fn read_numbering(&self, x: &El) -> Numbering {
+        let mut n = Numbering::default();
+        let mut extra = String::new();
+        for e in x.elements() {
+            match e.name.as_str() {
+                "w:abstractNum" => {
+                    let id = e.int("w:abstractNumId").unwrap_or(0) as i32;
+                    let levels = e.children_named("w:lvl").map(|l| self.read_level(l)).collect();
+                    n.abstracts.push(AbstractNum {
+                        id,
+                        levels,
+                        multi_level_type: e.child("w:multiLevelType").and_then(|m| m.val()).map(Into::into),
+                        source_xml: Some(e.to_xml().into()),
+                    });
+                }
+                "w:num" => {
+                    let id = e.int("w:numId").unwrap_or(0) as i32;
+                    let abstract_id = e.child("w:abstractNumId").and_then(|a| a.int("w:val")).unwrap_or(0) as i32;
+                    let overrides = e
+                        .children_named("w:lvlOverride")
+                        .map(|o| LevelOverride {
+                            ilvl: o.int("w:ilvl").unwrap_or(0) as u8,
+                            start: o.child("w:startOverride").and_then(|s| s.int("w:val")).map(|v| v as u32),
+                            level: o.child("w:lvl").map(|l| self.read_level(l)),
+                        })
+                        .collect();
+                    n.nums.push(Num { id, abstract_id, overrides });
+                }
+                _ => e.write_to(&mut extra),
+            }
+        }
+        n.extra_xml = (!extra.is_empty()).then(|| extra.into());
+        n
+    }
+
+    fn read_level(&self, l: &El) -> Level {
+        let ilvl = l.int("w:ilvl").unwrap_or(0) as u8;
+        let format = l.child("w:numFmt").and_then(|e| e.val()).map_or(NumFormat::Decimal, NumFormat::parse);
+        let text = l.child("w:lvlText").and_then(|e| e.val()).unwrap_or("");
+        let mut lv = Level::new(ilvl, format, text, 0, 0);
+        lv.para = ParaProps::default();
+        lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(1).max(0) as u32;
+        lv.align = l.child("w:lvlJc").and_then(|e| e.val()).map_or(Align::Left, Align::parse_ooxml);
+        lv.suffix = match l.child("w:suff").and_then(|e| e.val()) {
+            Some("space") => Suffix::Space,
+            Some("nothing") => Suffix::Nothing,
+            _ => Suffix::Tab,
+        };
+        lv.restart = l.child("w:lvlRestart").and_then(|e| e.int("w:val")).map(|v| v as u8);
+        lv.is_legal = l.child("w:isLgl").is_some_and(|e| e.on());
+        if let Some(p) = l.child("w:pPr") {
+            lv.para = self.read_ppr(p).0;
+        }
+        if let Some(rp) = l.child("w:rPr") {
+            lv.chars = self.read_rpr(rp);
+        }
+        lv.source_xml = Some(l.to_xml().into());
+        lv
+    }
+
+    // ---- properties ---------------------------------------------------------------------------
+
+    /// Word writes the computed colour in `w:val` alongside any theme reference (whose
+    /// tint/shade we'd otherwise have to apply), so `w:val` wins.
+    fn color(&self, e: &El) -> Option<Color> {
+        match e.val() {
+            Some("auto") => return Some(Color::Auto),
+            Some(v) if Rgb::from_hex(v).is_some() => return Rgb::from_hex(v).map(Color::Rgb),
+            _ => {}
+        }
+        let tc = e.attr("w:themeColor")?;
+        let rgb = self.theme.color(tc)?;
+        Some(Color::Rgb(rgb))
+    }
+
+    fn read_rpr(&self, rpr: &El) -> CharProps {
+        let mut c = CharProps::default();
+        const KNOWN: &[&str] = &[
+            "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
+            "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs",
+        ];
+        for e in rpr.elements() {
+            match e.name.as_str() {
+                "w:rStyle" => c.style = e.val().map(Into::into),
+                "w:rFonts" => {
+                    let f = |name: &str, theme: &str| -> Option<FontRef> {
+                        if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
+                            return Some(FontRef::Theme(t));
+                        }
+                        e.attr(name).map(|n| FontRef::Name(n.into()))
+                    };
+                    c.fonts = Fonts {
+                        ascii: f("w:ascii", "w:asciiTheme"),
+                        h_ansi: f("w:hAnsi", "w:hAnsiTheme"),
+                        east_asia: f("w:eastAsia", "w:eastAsiaTheme"),
+                        cs: f("w:cs", "w:cstheme"),
+                    };
+                }
+                "w:b" => c.bold = Some(e.on()),
+                "w:i" => c.italic = Some(e.on()),
+                "w:u" => c.underline = Some(e.val().map_or(Underline::Single, Underline::parse)),
+                "w:strike" => c.strike = Some(e.on()),
+                "w:dstrike" => c.dstrike = Some(e.on()),
+                "w:caps" => c.caps = Some(e.on()),
+                "w:smallCaps" => c.small_caps = Some(e.on()),
+                "w:vanish" => c.hidden = Some(e.on()),
+                "w:vertAlign" => {
+                    c.vert_align = Some(match e.val() {
+                        Some("superscript") => VertAlign::Super,
+                        Some("subscript") => VertAlign::Sub,
+                        _ => VertAlign::Baseline,
+                    })
+                }
+                "w:color" => c.color = self.color(e),
+                "w:highlight" => c.highlight = e.val().map(Highlight::from_name),
+                "w:shd" => {
+                    c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
+                }
+                "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
+                "w:position" => c.position = e.int("w:val").map(|v| v as i16),
+                "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
+                "w:lang" => c.lang = e.val().map(Into::into),
+                _ => {}
+            }
+        }
+        c.extra = rpr.extra_children(KNOWN);
+        c
+    }
+
+    fn border(&self, e: &El) -> Option<Border> {
+        let style = BorderStyle::parse(e.val().unwrap_or("nil"));
+        Some(Border {
+            style,
+            size: e.int("w:sz").unwrap_or(4).clamp(0, 96) as u16,
+            space: e.int("w:space").unwrap_or(0).clamp(0, 31) as u16,
+            color: self.color(&El { attrs: vec![("w:val".into(), e.attr("w:color").unwrap_or("auto").into())], ..El::new("x") }).unwrap_or(Color::Auto),
+        })
+    }
+
+    fn borders(&self, e: &El) -> Borders {
+        let get = |n: &[&str]| n.iter().find_map(|n| e.child(n)).and_then(|b| self.border(b));
+        Borders {
+            top: get(&["w:top"]),
+            left: get(&["w:left", "w:start"]),
+            bottom: get(&["w:bottom"]),
+            right: get(&["w:right", "w:end"]),
+            between: get(&["w:between", "w:insideH"]),
+            inside_v: get(&["w:insideV"]),
+        }
+    }
+
+    /// Paragraph properties, plus the paragraph mark's run properties and a section break.
+    fn read_ppr(&self, ppr: &El) -> (ParaProps, Option<CharProps>, Option<Section>) {
+        let mut p = ParaProps::default();
+        let mut mark = None;
+        let mut sect = None;
+        const KNOWN: &[&str] = &[
+            "w:pStyle", "w:jc", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
+            "w:widowControl", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
+        ];
+        for e in ppr.elements() {
+            match e.name.as_str() {
+                "w:pStyle" => p.style = e.val().map(Into::into),
+                "w:jc" => p.align = e.val().map(Align::parse_ooxml),
+                "w:ind" => {
+                    let g = |a: &str, b: &str| e.int(a).or_else(|| e.int(b)).map(|v| v as i32);
+                    p.indent_left = g("w:left", "w:start");
+                    p.indent_right = g("w:right", "w:end");
+                    if let Some(h) = e.int("w:hanging") {
+                        p.indent_first = Some(-(h as i32));
+                    } else if let Some(f) = e.int("w:firstLine") {
+                        p.indent_first = Some(f as i32);
+                    }
+                }
+                "w:spacing" => {
+                    p.space_before = e.int("w:before").map(|v| v as i32);
+                    p.space_after = e.int("w:after").map(|v| v as i32);
+                    if e.attr("w:beforeAutospacing").is_some() {
+                        p.before_auto = Some(e.attr("w:beforeAutospacing").is_some_and(|v| v == "1" || v == "true"));
+                    }
+                    if e.attr("w:afterAutospacing").is_some() {
+                        p.after_auto = Some(e.attr("w:afterAutospacing").is_some_and(|v| v == "1" || v == "true"));
+                    }
+                    if let Some(line) = e.int("w:line") {
+                        p.line = Some(match e.attr("w:lineRule") {
+                            Some("exact") => LineSpacing::Exact(line.unsigned_abs() as i32),
+                            Some("atLeast") => LineSpacing::AtLeast(line as i32),
+                            _ => LineSpacing::Multiple(line as f32 / 240.0),
+                        });
+                    }
+                }
+                "w:contextualSpacing" => p.contextual_spacing = Some(e.on()),
+                "w:keepNext" => p.keep_next = Some(e.on()),
+                "w:keepLines" => p.keep_lines = Some(e.on()),
+                "w:pageBreakBefore" => p.page_break_before = Some(e.on()),
+                "w:widowControl" => p.widow_control = Some(e.on()),
+                "w:numPr" => {
+                    let id = e.child("w:numId").and_then(|n| n.int("w:val"));
+                    let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);
+                    p.numbering = match id {
+                        Some(0) => Some(None),
+                        Some(id) => Some(Some(NumRef { num_id: id as i32, level: lvl.clamp(0, 8) as u8 })),
+                        None => None,
+                    };
+                }
+                "w:tabs" => {
+                    let tabs: Vec<TabStop> = e
+                        .children_named("w:tab")
+                        .map(|t| TabStop {
+                            pos: t.int("w:pos").unwrap_or(0) as i32,
+                            align: match t.val() {
+                                Some("center") => TabAlign::Center,
+                                Some("right" | "end") => TabAlign::Right,
+                                Some("decimal") => TabAlign::Decimal,
+                                Some("bar") => TabAlign::Bar,
+                                Some("clear") => TabAlign::Clear,
+                                _ => TabAlign::Left,
+                            },
+                            leader: match t.attr("w:leader") {
+                                Some("dot") => TabLeader::Dot,
+                                Some("hyphen") => TabLeader::Hyphen,
+                                Some("underscore" | "heavy") => TabLeader::Underscore,
+                                Some("middleDot") => TabLeader::MiddleDot,
+                                _ => TabLeader::None,
+                            },
+                        })
+                        .collect();
+                    p.tabs = Some(tabs.into());
+                }
+                "w:pBdr" => p.borders = Some(self.borders(e)),
+                "w:shd" => p.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
+                "w:bidi" => p.bidi = Some(e.on()),
+                "w:rPr" => mark = Some(self.read_rpr(e)),
+                "w:sectPr" => sect = Some(self.read_section_ref(e)),
+                _ => {}
+            }
+        }
+        p.extra = ppr.extra_children(KNOWN);
+        (p, mark, sect)
+    }
+
+    fn read_section_ref(&self, e: &El) -> Section {
+        // Headers referenced here are read by `read_section` on the mutable reader; this
+        // immutable path is only used for style pPr (which never carries sectPr).
+        let mut s = Section::default();
+        apply_section_geometry(&mut s, e);
+        s
+    }
+
+    fn read_section(&mut self, e: &El) -> Section {
+        let mut s = Section::default();
+        apply_section_geometry(&mut s, e);
+        for (tag, is_header) in [("w:headerReference", true), ("w:footerReference", false)] {
+            for h in e.children_named(tag) {
+                let Some(rid) = h.attr("r:id") else { continue };
+                let Some(idx) = self.header_footer(rid, is_header) else { continue };
+                let refs = if is_header { &mut s.headers } else { &mut s.footers };
+                match h.attr("w:type") {
+                    Some("first") => refs.first = Some(idx),
+                    Some("even") => refs.even = Some(idx),
+                    _ => refs.default = Some(idx),
+                }
+            }
+        }
+        // `w:cols` stays in `extra` verbatim (per-column widths); the writer only writes its own
+        // when there is none.
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType"];
+        s.extra = e.extra_children(KNOWN);
+        s
+    }
+
+    fn header_footer(&mut self, rid: &str, is_header: bool) -> Option<u32> {
+        let rel = self.rel(rid)?;
+        if rel.ty != (if is_header { REL_HEADER } else { REL_FOOTER }) {
+            return None;
+        }
+        let path = self.pkg.resolve(&self.part, &rel.target);
+        if let Some(&i) = self.hf_parts.get(&path) {
+            return Some(i);
+        }
+        let x = self.pkg.xml(&path)?;
+        let blocks = self.with_part(&path, |r| {
+            let mut blocks = Vec::new();
+            r.read_blocks(&x, &mut blocks, &mut FieldState::default(), false);
+            blocks
+        });
+        let idx = self.hf.len() as u32;
+        self.hf.push(HeaderFooter { kind: if is_header { HfKind::Header } else { HfKind::Footer }, blocks });
+        self.hf_parts.insert(path, idx);
+        Some(idx)
+    }
+
+    fn read_notes(&mut self, x: &El) -> Vec<Note> {
+        let mut out = Vec::new();
+        for n in x.elements() {
+            if !matches!(n.name.as_str(), "w:footnote" | "w:endnote") {
+                continue;
+            }
+            // Separators (type="separator"/"continuationSeparator") are regenerated.
+            if n.attr("w:type").is_some_and(|t| t != "normal") {
+                continue;
+            }
+            let id = n.int("w:id").unwrap_or(0) as u32;
+            let mut blocks = Vec::new();
+            self.read_blocks(n, &mut blocks, &mut FieldState::default(), false);
+            out.push(Note { id, blocks });
+        }
+        out
+    }
+
+    fn read_comments(&mut self, x: &El) -> Vec<Comment> {
+        let mut out = Vec::new();
+        for c in x.children_named("w:comment") {
+            let mut blocks = Vec::new();
+            self.read_blocks(c, &mut blocks, &mut FieldState::default(), false);
+            out.push(Comment {
+                id: c.int("w:id").unwrap_or(0) as u32,
+                author: c.attr("w:author").unwrap_or("").into(),
+                initials: c.attr("w:initials").unwrap_or("").into(),
+                date: c.attr("w:date").map(Into::into),
+                blocks,
+                done: false,
+                parent: None,
+            });
+        }
+        out
+    }
+
+    fn read_tblpr(&self, e: &El) -> TableProps {
+        let mut t = TableProps::default();
+        const KNOWN: &[&str] = &["w:tblStyle", "w:tblW", "w:jc", "w:tblInd", "w:tblBorders", "w:tblCellMar", "w:tblLayout", "w:shd", "w:tblLook"];
+        for c in e.elements() {
+            match c.name.as_str() {
+                "w:tblStyle" => t.style = c.val().map(Into::into),
+                "w:tblW" => t.width = read_width(c),
+                "w:jc" => t.align = c.val().map(Align::parse_ooxml),
+                "w:tblInd" => t.indent = c.int("w:w").map(|v| v as i32),
+                "w:tblBorders" => t.borders = Some(self.borders(c)),
+                "w:tblCellMar" => t.cell_margins = read_margins(c),
+                "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
+                "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                "w:tblLook" => t.look = Some(c.to_xml().into()),
+                _ => {}
+            }
+        }
+        t.extra = e.extra_children(KNOWN);
+        t
+    }
+
+    // ---- content ------------------------------------------------------------------------------
+
+    fn read_blocks(&mut self, parent: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
+        for e in parent.elements() {
+            match e.name.as_str() {
+                "w:p" => {
+                    let p = self.read_para(e, fields, top);
+                    out.push(Block::para(p));
+                }
+                "w:tbl" => {
+                    if let Some(t) = self.read_table(e, fields) {
+                        out.push(Block::Table(Arc::new(t)));
+                    }
+                }
+                // Content controls and custom XML: keep their content.
+                "w:sdt" => {
+                    if let Some(c) = e.child("w:sdtContent") {
+                        self.read_blocks(c, out, fields, top);
+                    }
+                }
+                "w:customXml" | "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
+                _ => {}
+            }
+        }
+    }
+
+    fn read_table(&mut self, e: &El, fields: &mut FieldState) -> Option<Table> {
+        let props = e.child("w:tblPr").map(|p| self.read_tblpr(p)).unwrap_or_default();
+        let grid = e.child("w:tblGrid").map(|g| g.children_named("w:gridCol").map(|c| c.int("w:w").unwrap_or(0) as i32).collect()).unwrap_or_default();
+        let mut rows = Vec::new();
+        let mut row_els = Vec::new();
+        for c in e.elements() {
+            match c.name.as_str() {
+                "w:tr" => row_els.push(c),
+                "w:sdt" | "w:customXml" => {
+                    if let Some(cont) = c.child("w:sdtContent").or(Some(c)) {
+                        row_els.extend(cont.children_named("w:tr"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for tr in row_els {
+            let mut rp = RowProps::default();
+            if let Some(trpr) = tr.child("w:trPr") {
+                for c in trpr.elements() {
+                    match c.name.as_str() {
+                        "w:trHeight" => {
+                            let rule = match c.attr("w:hRule") {
+                                Some("exact") => HeightRule::Exact,
+                                Some("auto") => HeightRule::Auto,
+                                _ => HeightRule::AtLeast,
+                            };
+                            rp.height = c.int("w:val").map(|v| (v as i32, rule));
+                        }
+                        "w:tblHeader" => rp.header = c.on(),
+                        "w:cantSplit" => rp.cant_split = c.on(),
+                        _ => {}
+                    }
+                }
+                rp.extra = trpr.extra_children(&["w:trHeight", "w:tblHeader", "w:cantSplit"]);
+            }
+            let mut cells = Vec::new();
+            let mut tc_els = Vec::new();
+            for c in tr.elements() {
+                match c.name.as_str() {
+                    "w:tc" => tc_els.push(c),
+                    "w:sdt" | "w:customXml" => {
+                        if let Some(cont) = c.child("w:sdtContent").or(Some(c)) {
+                            tc_els.extend(cont.children_named("w:tc"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for tc in tc_els {
+                let mut cp = CellProps { grid_span: 1, ..Default::default() };
+                if let Some(tcpr) = tc.child("w:tcPr") {
+                    for c in tcpr.elements() {
+                        match c.name.as_str() {
+                            "w:tcW" => cp.width = read_width(c),
+                            "w:gridSpan" => cp.grid_span = c.int("w:val").unwrap_or(1).clamp(1, 63) as u16,
+                            "w:vMerge" => cp.v_merge = if c.val() == Some("restart") { VMerge::Restart } else { VMerge::Continue },
+                            "w:tcBorders" => cp.borders = self.borders(c),
+                            "w:shd" => cp.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                            "w:vAlign" => {
+                                cp.v_align = match c.val() {
+                                    Some("center") => VAlign::Center,
+                                    Some("bottom") => VAlign::Bottom,
+                                    _ => VAlign::Top,
+                                }
+                            }
+                            "w:tcMar" => cp.margins = read_margins(c),
+                            _ => {}
+                        }
+                    }
+                    cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:tcMar"]);
+                }
+                let mut blocks = Vec::new();
+                self.read_blocks(tc, &mut blocks, fields, false);
+                if !matches!(blocks.last(), Some(Block::Para(_))) {
+                    blocks.push(Block::para(Paragraph::default()));
+                }
+                cells.push(Cell { props: cp, blocks });
+            }
+            if cells.is_empty() {
+                continue;
+            }
+            rows.push(Row { props: rp, cells });
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        Some(Table { props, grid, rows, rev: next_rev() })
+    }
+
+    fn read_para(&mut self, e: &El, fields: &mut FieldState, top: bool) -> Paragraph {
+        let mut p = Paragraph::default();
+        if let Some(ppr) = e.child("w:pPr") {
+            let (props, mark, _) = self.read_ppr(ppr);
+            p.props = props;
+            if let Some(m) = mark {
+                p.mark = Arc::new(m);
+            }
+            if top && let Some(sp) = ppr.child("w:sectPr") {
+                p.section = Some(Arc::new(self.read_section(sp)));
+            }
+        }
+        if fields.depth > 0 {
+            fields.spans_paragraphs = true;
+        }
+        self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
+        // Flush a field still open at the paragraph end: its result so far stays as text.
+        p.normalize_runs();
+        p.check();
+        p
+    }
+
+    /// Reads paragraph content (runs, hyperlinks, fields, markers) into `p`.
+    fn read_inline(&mut self, parent: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>, _base: &Arc<CharProps>) {
+        for e in parent.elements() {
+            match e.name.as_str() {
+                "w:r" => self.read_run(e, p, fields, link),
+                "w:hyperlink" => {
+                    let target: Option<Arc<str>> = match e.attr("r:id").and_then(|id| self.rel(id)) {
+                        Some(r) if r.ty == REL_HYPERLINK => {
+                            let mut t = r.target.clone();
+                            if let Some(a) = e.attr("w:anchor") {
+                                t.push('#');
+                                t.push_str(a);
+                            }
+                            Some(t.into())
+                        }
+                        _ => e.attr("w:anchor").map(|a| format!("#{a}").into()),
+                    };
+                    self.read_inline(e, p, fields, target.as_ref().or(link), _base);
+                }
+                "w:fldSimple" => {
+                    let instr = e.attr("w:instr").unwrap_or("").trim().to_owned();
+                    let kind = field_kind(&instr);
+                    if let Some(url) = hyperlink_instr(&instr) {
+                        let url: Arc<str> = url.into();
+                        self.read_inline(e, p, fields, Some(&url), _base);
+                    } else if kind != FieldKind::Other || !instr.is_empty() {
+                        let result = e.text();
+                        let props = e.find("w:rPr").map(|r| Arc::new(self.read_rpr(r))).unwrap_or_default();
+                        let at = p.len();
+                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into() }), &props);
+                    }
+                }
+                "w:bookmarkStart" => {
+                    if let (Some(id), Some(name)) = (e.int("w:id"), e.attr("w:name")) {
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::BookmarkStart { id: id as u32, name: name.into() } });
+                    }
+                }
+                "w:bookmarkEnd" => {
+                    if let Some(id) = e.int("w:id") {
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::BookmarkEnd { id: id as u32 } });
+                    }
+                }
+                "w:commentRangeStart" => {
+                    if let Some(id) = e.int("w:id") {
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentStart(id as u32) });
+                    }
+                }
+                "w:commentRangeEnd" => {
+                    if let Some(id) = e.int("w:id") {
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentEnd(id as u32) });
+                    }
+                }
+                // Tracked changes: show insertions, hide deletions (accept-all view).
+                "w:ins" | "w:moveTo" | "w:smartTag" | "w:customXml" | "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
+                "w:sdt" => {
+                    if let Some(c) = e.child("w:sdtContent") {
+                        self.read_inline(c, p, fields, link, _base);
+                    }
+                }
+                "m:oMath" | "m:oMathPara" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::Opaque(e.to_xml().into()), &Arc::default());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>) {
+        let mut props = r.child("w:rPr").map(|rp| self.read_rpr(rp)).unwrap_or_default();
+        if let Some(l) = link.or(fields.link.as_ref()) {
+            props.link = Some(l.clone());
+        }
+        let props = Arc::new(props);
+        for c in r.elements() {
+            // Complex fields: begin … instr … separate … result … end.
+            match c.name.as_str() {
+                "w:fldChar" => {
+                    match c.attr("w:fldCharType") {
+                        Some("begin") => {
+                            fields.depth += 1;
+                            if fields.depth == 1 {
+                                *fields = FieldState { depth: 1, in_instr: true, ..Default::default() };
+                            }
+                        }
+                        Some("separate") if fields.depth == 1 => {
+                            fields.in_instr = false;
+                            fields.in_result = true;
+                            if let Some(url) = hyperlink_instr(&fields.instr) {
+                                fields.link = Some(url.into());
+                            }
+                        }
+                        Some("end") => {
+                            if fields.depth == 1 {
+                                let kind = field_kind(fields.instr.trim());
+                                let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                                if !keep_text && !fields.instr.trim().is_empty() {
+                                    let props = fields.result_props.clone().unwrap_or_else(|| props.clone());
+                                    let at = p.len();
+                                    p.insert_object(
+                                        at,
+                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into() }),
+                                        &props,
+                                    );
+                                }
+                                *fields = FieldState::default();
+                            } else {
+                                fields.depth = fields.depth.saturating_sub(1);
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                "w:instrText" => {
+                    if fields.depth == 1 && fields.in_instr {
+                        fields.instr.push_str(&c.text());
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if fields.depth > 0 && fields.in_instr {
+                continue;
+            }
+            // Result text of a simple, single-paragraph field is collected into the field object;
+            // hyperlinks and multi-paragraph fields (TOC) keep their result as ordinary text.
+            let collect = fields.depth > 0 && fields.in_result && fields.link.is_none() && !fields.spans_paragraphs && !is_container_field(&fields.instr);
+            let push_text = |p: &mut Paragraph, s: &str, fields: &mut FieldState| {
+                if collect {
+                    fields.result.push_str(s);
+                    fields.result_props.get_or_insert_with(|| props.clone());
+                } else {
+                    let at = p.len();
+                    p.insert_str(at, s, &props);
+                }
+            };
+            match c.name.as_str() {
+                "w:t" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
+                "w:tab" | "w:ptab" => push_text(p, "\t", fields),
+                "w:br" => {
+                    let ch = match c.attr("w:type") {
+                        Some("page") => PAGE_BREAK,
+                        Some("column") => COLUMN_BREAK,
+                        _ => LINE_BREAK,
+                    };
+                    push_text(p, &ch.to_string(), fields);
+                }
+                "w:cr" => push_text(p, "\n", fields),
+                "w:noBreakHyphen" => push_text(p, "\u{2011}", fields),
+                "w:softHyphen" => push_text(p, "\u{00AD}", fields),
+                "w:sym" => {
+                    let ch = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| {
+                        // Symbol fonts map into the private use area F0xx.
+                        let v = if (0xF000..=0xF0FF).contains(&v) { v - 0xF000 } else { v };
+                        char::from_u32(v).unwrap_or('\u{25A1}')
+                    });
+                    if let Some(ch) = ch {
+                        push_text(p, &ch.to_string(), fields);
+                    }
+                }
+                "w:drawing" => {
+                    if let Some(img) = self.read_drawing(c) {
+                        let at = p.len();
+                        p.insert_object(at, Inline::Image(img), &props);
+                    } else {
+                        let at = p.len();
+                        p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                    }
+                }
+                "w:pict" | "w:object" | "mc:AlternateContent" => {
+                    // Prefer a DrawingML picture inside AlternateContent.
+                    let img = c.find("w:drawing").and_then(|d| self.read_drawing(d));
+                    let at = p.len();
+                    match img {
+                        Some(mut img) if c.name == "mc:AlternateContent" => {
+                            img.source_xml = Some(c.to_xml().into());
+                            p.insert_object(at, Inline::Image(img), &props);
+                        }
+                        _ => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
+                    }
+                }
+                "w:footnoteReference" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::FootnoteRef(c.int("w:id").unwrap_or(0) as u32), &props);
+                }
+                "w:endnoteReference" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::EndnoteRef(c.int("w:id").unwrap_or(0) as u32), &props);
+                }
+                "w:commentReference" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::CommentRef(c.int("w:id").unwrap_or(0) as u32), &props);
+                }
+                "w:footnoteRef" | "w:endnoteRef" => {
+                    // The note's own number mark inside the note text.
+                    push_text(p, "", fields);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn read_drawing(&mut self, d: &El) -> Option<Image> {
+        let (container, anchored) = match d.child("wp:inline") {
+            Some(i) => (i, false),
+            None => (d.child("wp:anchor")?, true),
+        };
+        let ext = container.child("wp:extent")?;
+        let cx = ext.int("cx").unwrap_or(0);
+        let cy = ext.int("cy").unwrap_or(0);
+        let blip = container.find("a:blip")?;
+        let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
+        let media = self.media_for(rid)?;
+        let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
+        let anchor = anchored.then(|| {
+            let pos = |name: &str| -> (AnchorRel, i64) {
+                let Some(p) = container.child(name) else { return (AnchorRel::Column, 0) };
+                let rel = match p.attr("relativeFrom") {
+                    Some("page") => AnchorRel::Page,
+                    Some("margin") => AnchorRel::Margin,
+                    Some("paragraph" | "line") => AnchorRel::Paragraph,
+                    _ => AnchorRel::Column,
+                };
+                let off = p.child("wp:posOffset").and_then(|o| o.text().trim().parse().ok()).unwrap_or(0);
+                (rel, off)
+            };
+            let (rel_x, x) = pos("wp:positionH");
+            let (rel_y, y) = pos("wp:positionV");
+            let wrap = if container.child("wp:wrapNone").is_some() {
+                Wrap::None
+            } else if container.child("wp:wrapTopAndBottom").is_some() {
+                Wrap::TopBottom
+            } else {
+                Wrap::Square
+            };
+            Anchor { wrap, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y }
+        });
+        Some(Image { media, cx, cy, alt, anchor, source_xml: Some(d.to_xml().into()) })
+    }
+
+}
+
+fn apply_section_geometry(s: &mut Section, e: &El) {
+    if let Some(sz) = e.child("w:pgSz") {
+        s.page_w = sz.int("w:w").unwrap_or(12240) as i32;
+        s.page_h = sz.int("w:h").unwrap_or(15840) as i32;
+        s.landscape = sz.attr("w:orient") == Some("landscape");
+    }
+    if let Some(m) = e.child("w:pgMar") {
+        let g = |n: &str, d: i32| m.int(n).map_or(d, |v| v as i32);
+        s.margin_top = g("w:top", 1440).abs();
+        s.margin_right = g("w:right", 1440);
+        s.margin_bottom = g("w:bottom", 1440).abs();
+        s.margin_left = g("w:left", 1440);
+        s.header_dist = g("w:header", 720);
+        s.footer_dist = g("w:footer", 720);
+        s.gutter = g("w:gutter", 0);
+    }
+    if let Some(c) = e.child("w:cols") {
+        s.columns = c.int("w:num").unwrap_or(1).clamp(1, 16) as u16;
+        s.column_space = c.int("w:space").unwrap_or(720) as i32;
+        if c.attr("w:equalWidth").is_some_and(|v| v == "0" || v == "false") {
+            s.column_widths = c.children_named("w:col").map(|col| (col.int("w:w").unwrap_or(0) as i32, col.int("w:space").unwrap_or(0) as i32)).collect();
+        }
+    }
+    if let Some(t) = e.child("w:type") {
+        s.start = match t.val() {
+            Some("continuous") => SectionStart::Continuous,
+            Some("evenPage") => SectionStart::EvenPage,
+            Some("oddPage") => SectionStart::OddPage,
+            Some("nextColumn") => SectionStart::NextColumn,
+            _ => SectionStart::NextPage,
+        };
+    }
+    s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+    if let Some(pn) = e.child("w:pgNumType") {
+        s.page_num_start = pn.int("w:start").map(|v| v.max(0) as u32);
+        s.page_num_format = match pn.attr("w:fmt") {
+            Some("lowerRoman") => NumberFormatKind::LowerRoman,
+            Some("upperRoman") => NumberFormatKind::UpperRoman,
+            Some("lowerLetter") => NumberFormatKind::LowerLetter,
+            Some("upperLetter") => NumberFormatKind::UpperLetter,
+            _ => NumberFormatKind::Decimal,
+        };
+    }
+}
+
+fn read_width(e: &El) -> TblWidth {
+    let kind = match e.attr("w:type") {
+        Some("dxa") => WidthType::Dxa,
+        Some("pct") => WidthType::Pct,
+        Some("nil") => WidthType::Nil,
+        _ => WidthType::Auto,
+    };
+    let mut w = e.attr("w:w").map_or(0, |v| {
+        let v = v.trim();
+        // Strict OOXML writes percentages as "50%".
+        if let Some(p) = v.strip_suffix('%') { (p.parse::<f32>().unwrap_or(0.0) * 50.0) as i32 } else { v.parse::<f32>().unwrap_or(0.0) as i32 }
+    });
+    if kind == WidthType::Pct && e.attr("w:w").is_some_and(|v| v.ends_with('%')) {
+        w = w.max(0);
+    }
+    TblWidth { w, kind }
+}
+
+fn read_margins(e: &El) -> Margins {
+    let g = |names: &[&str]| names.iter().find_map(|n| e.child(n)).and_then(|c| c.int("w:w")).map(|v| v as i32);
+    Margins { top: g(&["w:top"]), left: g(&["w:left", "w:start"]), bottom: g(&["w:bottom"]), right: g(&["w:right", "w:end"]) }
+}
+
+fn field_kind(instr: &str) -> FieldKind {
+    let first = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    match first.as_str() {
+        "PAGE" => FieldKind::Page,
+        "NUMPAGES" | "SECTIONPAGES" => FieldKind::NumPages,
+        _ => FieldKind::Other,
+    }
+}
+
+/// Fields whose result spans structure we keep as ordinary content.
+fn is_container_field(instr: &str) -> bool {
+    let first = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+    matches!(first.as_str(), "TOC" | "INDEX" | "BIBLIOGRAPHY" | "HYPERLINK" | "MACROBUTTON")
+}
+
+fn hyperlink_instr(instr: &str) -> Option<String> {
+    let mut it = instr.split_whitespace();
+    if !it.next()?.eq_ignore_ascii_case("HYPERLINK") {
+        return None;
+    }
+    let rest: Vec<&str> = it.collect();
+    let mut anchor = None;
+    let mut url = None;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i] {
+            "\\l" => {
+                anchor = rest.get(i + 1).map(|s| s.trim_matches('"').to_owned());
+                i += 2;
+            }
+            s if s.starts_with('\\') => i += 2,
+            s => {
+                if url.is_none() {
+                    url = Some(s.trim_matches('"').to_owned());
+                }
+                i += 1;
+            }
+        }
+    }
+    match (url, anchor) {
+        (Some(u), Some(a)) => Some(format!("{u}#{a}")),
+        (Some(u), None) => Some(u),
+        (None, Some(a)) => Some(format!("#{a}")),
+        _ => None,
+    }
+}
+
+impl Package {
+    pub(crate) fn xml(&self, path: &str) -> Option<El> {
+        xml::parse(self.raw(path)?).ok()
+    }
+}
+
+#[allow(dead_code)]
+fn text_of(n: &Node) -> String {
+    match n {
+        Node::Text(t) => t.clone(),
+        Node::El(e) => e.text(),
+    }
+}

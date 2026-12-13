@@ -1,0 +1,545 @@
+//! Character and paragraph properties. Every field is optional: `None` inherits from the style
+//! chain (document defaults → paragraph style → character style → direct formatting).
+
+use std::sync::Arc;
+
+use crate::units::{HalfPt, Twips};
+
+/// An sRGB colour, `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Rgb(pub u32);
+
+impl Rgb {
+    pub const BLACK: Rgb = Rgb(0x000000);
+    pub const WHITE: Rgb = Rgb(0xffffff);
+
+    pub fn r(self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+    pub fn g(self) -> u8 {
+        (self.0 >> 8) as u8
+    }
+    pub fn b(self) -> u8 {
+        self.0 as u8
+    }
+
+    pub fn from_hex(s: &str) -> Option<Rgb> {
+        let s = s.trim().trim_start_matches('#');
+        if s.len() != 6 {
+            return None;
+        }
+        u32::from_str_radix(s, 16).ok().map(Rgb)
+    }
+
+    pub fn hex(self) -> String {
+        format!("{:06X}", self.0 & 0xffffff)
+    }
+}
+
+/// Text colour: explicit, or `auto` (black on light backgrounds).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Color {
+    Auto,
+    Rgb(Rgb),
+}
+
+/// A font reference: a concrete family, or a theme slot that resolves through the theme.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FontRef {
+    Name(Arc<str>),
+    /// `minorHAnsi`, `majorHAnsi`, `minorEastAsia`, …: resolved through [`crate::Theme`].
+    Theme(ThemeFont),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThemeFont {
+    MajorAscii,
+    MajorHAnsi,
+    MajorEastAsia,
+    MajorBidi,
+    MinorAscii,
+    MinorHAnsi,
+    MinorEastAsia,
+    MinorBidi,
+}
+
+impl ThemeFont {
+    pub fn parse(s: &str) -> Option<ThemeFont> {
+        Some(match s {
+            "majorAscii" => ThemeFont::MajorAscii,
+            "majorHAnsi" => ThemeFont::MajorHAnsi,
+            "majorEastAsia" => ThemeFont::MajorEastAsia,
+            "majorBidi" => ThemeFont::MajorBidi,
+            "minorAscii" => ThemeFont::MinorAscii,
+            "minorHAnsi" => ThemeFont::MinorHAnsi,
+            "minorEastAsia" => ThemeFont::MinorEastAsia,
+            "minorBidi" => ThemeFont::MinorBidi,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemeFont::MajorAscii => "majorAscii",
+            ThemeFont::MajorHAnsi => "majorHAnsi",
+            ThemeFont::MajorEastAsia => "majorEastAsia",
+            ThemeFont::MajorBidi => "majorBidi",
+            ThemeFont::MinorAscii => "minorAscii",
+            ThemeFont::MinorHAnsi => "minorHAnsi",
+            ThemeFont::MinorEastAsia => "minorEastAsia",
+            ThemeFont::MinorBidi => "minorBidi",
+        }
+    }
+
+    pub fn is_major(self) -> bool {
+        matches!(
+            self,
+            ThemeFont::MajorAscii
+                | ThemeFont::MajorHAnsi
+                | ThemeFont::MajorEastAsia
+                | ThemeFont::MajorBidi
+        )
+    }
+}
+
+/// `w:rFonts`: one family per script class. Latin text uses `ascii` (or `h_ansi` above
+/// U+007F), CJK uses `east_asia`, complex scripts use `cs`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Fonts {
+    pub ascii: Option<FontRef>,
+    pub h_ansi: Option<FontRef>,
+    pub east_asia: Option<FontRef>,
+    pub cs: Option<FontRef>,
+}
+
+impl Fonts {
+    pub fn is_empty(&self) -> bool {
+        self.ascii.is_none()
+            && self.h_ansi.is_none()
+            && self.east_asia.is_none()
+            && self.cs.is_none()
+    }
+
+    /// Sets every script slot to one family, as choosing a font in a toolbar does.
+    pub fn all(name: &str) -> Fonts {
+        let f = Some(FontRef::Name(name.into()));
+        Fonts {
+            ascii: f.clone(),
+            h_ansi: f.clone(),
+            east_asia: f.clone(),
+            cs: f,
+        }
+    }
+
+    fn merge_from(&mut self, o: &Fonts) {
+        if o.ascii.is_some() {
+            self.ascii = o.ascii.clone();
+        }
+        if o.h_ansi.is_some() {
+            self.h_ansi = o.h_ansi.clone();
+        }
+        if o.east_asia.is_some() {
+            self.east_asia = o.east_asia.clone();
+        }
+        if o.cs.is_some() {
+            self.cs = o.cs.clone();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Underline {
+    #[default]
+    None,
+    Single,
+    Double,
+    Thick,
+    Dotted,
+    Dashed,
+    Wave,
+    Words,
+}
+
+impl Underline {
+    pub fn parse(s: &str) -> Underline {
+        match s {
+            "none" => Underline::None,
+            "double" => Underline::Double,
+            "thick" => Underline::Thick,
+            "dotted" | "dottedHeavy" => Underline::Dotted,
+            "dash" | "dashedHeavy" | "dashLong" | "dashLongHeavy" | "dotDash" | "dotDotDash" => {
+                Underline::Dashed
+            }
+            "wave" | "wavyHeavy" | "wavyDouble" => Underline::Wave,
+            "words" => Underline::Words,
+            _ => Underline::Single,
+        }
+    }
+
+    pub fn as_ooxml(self) -> &'static str {
+        match self {
+            Underline::None => "none",
+            Underline::Single => "single",
+            Underline::Double => "double",
+            Underline::Thick => "thick",
+            Underline::Dotted => "dotted",
+            Underline::Dashed => "dash",
+            Underline::Wave => "wave",
+            Underline::Words => "words",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum VertAlign {
+    #[default]
+    Baseline,
+    Super,
+    Sub,
+}
+
+/// `w:highlight` names (Word's 16 highlight colours) or an arbitrary shading fill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Highlight {
+    None,
+    Rgb(Rgb),
+}
+
+pub const HIGHLIGHT_NAMES: &[(&str, u32)] = &[
+    ("yellow", 0xFFFF00),
+    ("green", 0x00FF00),
+    ("cyan", 0x00FFFF),
+    ("magenta", 0xFF00FF),
+    ("blue", 0x0000FF),
+    ("red", 0xFF0000),
+    ("darkBlue", 0x000080),
+    ("darkCyan", 0x008080),
+    ("darkGreen", 0x008000),
+    ("darkMagenta", 0x800080),
+    ("darkRed", 0x800000),
+    ("darkYellow", 0x808000),
+    ("darkGray", 0x808080),
+    ("lightGray", 0xC0C0C0),
+    ("black", 0x000000),
+    ("white", 0xFFFFFF),
+];
+
+impl Highlight {
+    pub fn from_name(s: &str) -> Highlight {
+        if s == "none" {
+            return Highlight::None;
+        }
+        HIGHLIGHT_NAMES
+            .iter()
+            .find(|(n, _)| *n == s)
+            .map_or(Highlight::None, |(_, v)| Highlight::Rgb(Rgb(*v)))
+    }
+
+    /// The Word highlight name for an exact palette match.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Highlight::None => Some("none"),
+            Highlight::Rgb(c) => HIGHLIGHT_NAMES
+                .iter()
+                .find(|(_, v)| *v == c.0)
+                .map(|(n, _)| *n),
+        }
+    }
+}
+
+/// Opaque, unparsed XML preserved for round-trip (children of `w:rPr`/`w:pPr` we don't model).
+pub type Extra = Option<Arc<str>>;
+
+/// Run (character) properties. `None` = inherit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharProps {
+    /// Character style id (`w:rStyle`).
+    pub style: Option<Arc<str>>,
+    pub fonts: Fonts,
+    pub size: Option<HalfPt>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<Underline>,
+    pub strike: Option<bool>,
+    pub dstrike: Option<bool>,
+    pub caps: Option<bool>,
+    pub small_caps: Option<bool>,
+    pub hidden: Option<bool>,
+    pub vert_align: Option<VertAlign>,
+    pub color: Option<Color>,
+    pub highlight: Option<Highlight>,
+    /// Run shading fill (`w:shd/@fill`), drawn like a highlight.
+    pub shading: Option<Rgb>,
+    /// Letter spacing in twips (`w:spacing`).
+    pub spacing: Option<Twips>,
+    /// Raised/lowered position in half-points (`w:position`).
+    pub position: Option<i16>,
+    /// Hyperlink target (external URL, or `#bookmark`).
+    pub link: Option<Arc<str>>,
+    pub lang: Option<Arc<str>>,
+    /// Unmodelled `w:rPr` children, preserved verbatim.
+    pub extra: Extra,
+}
+
+impl CharProps {
+    /// Overlays `o` on `self`: any field `o` sets wins.
+    pub fn merge_from(&mut self, o: &CharProps) {
+        macro_rules! take {
+            ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f.clone(); } )* };
+        }
+        take!(
+            style, size, bold, italic, underline, strike, dstrike, caps, small_caps, hidden,
+            vert_align, color, highlight, shading, spacing, position, link, lang, extra
+        );
+        self.fonts.merge_from(&o.fonts);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == CharProps::default()
+    }
+
+    /// Properties that only make sense on a run in a paragraph (links), dropped when a
+    /// paragraph's mark or a new paragraph inherits typing formatting.
+    pub fn without_link(&self) -> CharProps {
+        CharProps {
+            link: None,
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+impl Align {
+    pub fn parse_ooxml(s: &str) -> Align {
+        match s {
+            "center" => Align::Center,
+            "right" | "end" => Align::Right,
+            "both" | "distribute" | "justify" => Align::Justify,
+            _ => Align::Left,
+        }
+    }
+
+    pub fn as_ooxml(self) -> &'static str {
+        match self {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+            Align::Justify => "both",
+        }
+    }
+}
+
+/// Paragraph line spacing (`w:spacing/@line` + `@lineRule`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LineSpacing {
+    /// Multiple of single line height (`lineRule="auto"`, line/240).
+    Multiple(f32),
+    /// Exactly this many twips.
+    Exact(Twips),
+    /// At least this many twips.
+    AtLeast(Twips),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TabAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+    Bar,
+    /// `w:tab w:val="clear"`: removes an inherited stop.
+    Clear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TabLeader {
+    #[default]
+    None,
+    Dot,
+    Hyphen,
+    Underscore,
+    MiddleDot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TabStop {
+    pub pos: Twips,
+    pub align: TabAlign,
+    pub leader: TabLeader,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BorderStyle {
+    #[default]
+    None,
+    Single,
+    Double,
+    Dotted,
+    Dashed,
+    Thick,
+}
+
+impl BorderStyle {
+    pub fn parse(s: &str) -> BorderStyle {
+        match s {
+            "nil" | "none" => BorderStyle::None,
+            "double" | "triple" => BorderStyle::Double,
+            "dotted" => BorderStyle::Dotted,
+            "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => BorderStyle::Dashed,
+            "thick" => BorderStyle::Thick,
+            _ => BorderStyle::Single,
+        }
+    }
+
+    pub fn as_ooxml(self) -> &'static str {
+        match self {
+            BorderStyle::None => "nil",
+            BorderStyle::Single => "single",
+            BorderStyle::Double => "double",
+            BorderStyle::Dotted => "dotted",
+            BorderStyle::Dashed => "dashed",
+            BorderStyle::Thick => "thick",
+        }
+    }
+}
+
+/// One border edge. `size` is in eighths of a point (`w:sz`), `space` in points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Border {
+    pub style: BorderStyle,
+    pub size: u16,
+    pub space: u16,
+    pub color: Color,
+}
+
+impl Border {
+    pub fn width_pt(&self) -> f32 {
+        if self.style == BorderStyle::None {
+            0.0
+        } else {
+            (self.size as f32 / 8.0).max(0.25)
+        }
+    }
+
+    pub fn single(eighths: u16, color: Rgb) -> Border {
+        Border {
+            style: BorderStyle::Single,
+            size: eighths,
+            space: 0,
+            color: Color::Rgb(color),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Borders {
+    pub top: Option<Border>,
+    pub left: Option<Border>,
+    pub bottom: Option<Border>,
+    pub right: Option<Border>,
+    /// Between paragraphs with identical borders (`w:between`), or inside-horizontal for tables.
+    pub between: Option<Border>,
+    /// Inside-vertical for tables.
+    pub inside_v: Option<Border>,
+}
+
+impl Borders {
+    pub fn is_empty(&self) -> bool {
+        *self == Borders::default()
+    }
+}
+
+/// A list membership: `w:numPr`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NumRef {
+    pub num_id: i32,
+    pub level: u8,
+}
+
+/// Paragraph properties. `None` = inherit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParaProps {
+    /// Paragraph style id (`w:pStyle`).
+    pub style: Option<Arc<str>>,
+    pub align: Option<Align>,
+    pub indent_left: Option<Twips>,
+    pub indent_right: Option<Twips>,
+    /// First-line indent; negative = hanging.
+    pub indent_first: Option<Twips>,
+    pub space_before: Option<Twips>,
+    pub space_after: Option<Twips>,
+    pub before_auto: Option<bool>,
+    pub after_auto: Option<bool>,
+    pub line: Option<LineSpacing>,
+    pub contextual_spacing: Option<bool>,
+    pub keep_next: Option<bool>,
+    pub keep_lines: Option<bool>,
+    pub page_break_before: Option<bool>,
+    pub widow_control: Option<bool>,
+    /// `Some(None)` explicitly removes an inherited list (`w:numId w:val="0"`).
+    pub numbering: Option<Option<NumRef>>,
+    /// Tab stops set at this level; `Clear` entries remove inherited ones.
+    pub tabs: Option<Arc<[TabStop]>>,
+    pub borders: Option<Borders>,
+    pub shading: Option<Rgb>,
+    pub outline_level: Option<u8>,
+    pub bidi: Option<bool>,
+    /// Unmodelled `w:pPr` children, preserved verbatim.
+    pub extra: Extra,
+}
+
+impl ParaProps {
+    pub fn merge_from(&mut self, o: &ParaProps) {
+        macro_rules! take {
+            ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f.clone(); } )* };
+        }
+        take!(
+            style,
+            align,
+            indent_left,
+            indent_right,
+            indent_first,
+            space_before,
+            space_after,
+            before_auto,
+            after_auto,
+            line,
+            contextual_spacing,
+            keep_next,
+            keep_lines,
+            page_break_before,
+            widow_control,
+            numbering,
+            borders,
+            shading,
+            outline_level,
+            bidi,
+            extra
+        );
+        if let Some(t) = &o.tabs {
+            self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
+        }
+    }
+}
+
+/// Merges tab stops: later stops override earlier ones at the same position; `Clear` removes.
+pub fn merge_tabs(base: &[TabStop], over: &[TabStop]) -> Arc<[TabStop]> {
+    let mut out: Vec<TabStop> = base.to_vec();
+    for t in over {
+        out.retain(|b| b.pos != t.pos);
+        if t.align != TabAlign::Clear {
+            out.push(*t);
+        }
+    }
+    out.sort_by_key(|t| t.pos);
+    out.into()
+}

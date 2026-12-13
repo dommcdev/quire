@@ -1,0 +1,21 @@
+//! Quire's document model: a DOCX-shaped tree of paragraphs and tables with styles, lists and
+//! sections, editing primitives over it, and an editing session with undo.
+
+mod doc;
+mod edit;
+pub mod editor;
+pub mod numbering;
+mod pos;
+pub mod props;
+pub mod style;
+pub mod units;
+
+pub use doc::*;
+pub use editor::{EditKind, Editor};
+pub use numbering::{Counter, ListKind, NumFormat, Numbering};
+pub use pos::*;
+pub use props::*;
+pub use style::{Style, StyleKind, StyleSheet};
+
+#[cfg(test)]
+mod tests;

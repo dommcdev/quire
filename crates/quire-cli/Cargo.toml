@@ -1,0 +1,16 @@
+[package]
+name = "quire-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless tools: inspect, convert and lay out documents"
+publish = false
+
+[[bin]]
+name = "quire-cli"
+path = "src/main.rs"
+
+[dependencies]
+quire-model.workspace = true
+quire-formats.workspace = true
+quire-layout.workspace = true
