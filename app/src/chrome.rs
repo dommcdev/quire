@@ -125,6 +125,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             ],
         ))
         .item(sub("Line & paragraph spacing", spacing_entries()))
+        .item(sub("Columns", vec![entry("One column", Cmd::Columns(1)), entry("Two columns", Cmd::Columns(2)), entry("Three columns", Cmd::Columns(3))]))
         .item(sub(
             "Bullets & numbering",
             vec![entry("Bulleted list", Cmd::List(ListKind::Bullet)), entry("Numbered list", Cmd::List(ListKind::Numbered)), entry("Checklist", Cmd::List(ListKind::Check))],

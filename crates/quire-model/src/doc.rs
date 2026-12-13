@@ -740,6 +740,8 @@ pub struct Preserved {
     pub latent_styles: Option<Arc<str>>,
     /// Source part path of each header/footer (DOCX), by index.
     pub hf_paths: Vec<Arc<str>>,
+    /// The source had tracked changes (accepted on import).
+    pub had_tracked_changes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

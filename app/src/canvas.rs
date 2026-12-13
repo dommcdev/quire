@@ -244,6 +244,18 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 s.ed.select_word(&pos);
             } else if d.clicks >= 3 {
                 s.ed.select_paragraph(&pos);
+            } else if d.press_mods().cmd
+                && let Some(url) = s.ed.doc.para_at(&pos).and_then(|p| p.props_at((pos.off() + 1).min(p.len())).link.clone())
+            {
+                // Ctrl+click follows a link.
+                if let Some(anchor) = url.strip_prefix('#') {
+                    if let Some(target) = find_bookmark_or_heading(s, anchor) {
+                        s.ed.move_to(target, false);
+                        s.reveal_caret(tx);
+                    }
+                } else {
+                    let _ = tx.open_url(&url);
+                }
             } else {
                 s.ed.move_to(pos.clone(), extend);
                 // A click on a checklist box toggles it.
@@ -279,6 +291,24 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         }
         _ => {}
     }
+}
+
+/// A bookmark by name, or a heading whose text matches (the table of contents' links).
+fn find_bookmark_or_heading(s: &App, name: &str) -> Option<Pos> {
+    for path in s.ed.doc.para_paths(Story::Body) {
+        let p = s.ed.doc.para(Story::Body, &path)?;
+        for m in &p.markers {
+            if let MarkerKind::BookmarkStart { name: n, .. } = &m.kind
+                && &**n == name
+            {
+                return Some(Pos { story: Story::Body, path: path.clone(), offset: m.at });
+            }
+        }
+        if p.plain_text().trim() == name.trim() {
+            return Some(Pos { story: Story::Body, path, offset: 0 });
+        }
+    }
+    None
 }
 
 fn toggle_check_at(s: &mut App, pos: &Pos, x: f32, tx: &mut Tx) {

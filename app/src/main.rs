@@ -46,7 +46,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             cmd::run(s, if ev.dy > 0.0 { cmd::Cmd::ZoomIn } else { cmd::Cmd::ZoomOut }, tx);
             true
         });
-    let doc_column = chrome::context_menu(s, &k, &mut layer, doc_column);
+    // The menu wraps its trigger: the wrapper takes the column's place in the row.
+    let doc_column = chrome::context_menu(s, &k, &mut layer, doc_column).grow(1.0).min_w(0.0).min_h(0.0).h_full();
     let body = row()
         .grow(1.0)
         .min_h(0.0)

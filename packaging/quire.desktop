@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quire
+GenericName=Word Processor
+Comment=Write and edit DOCX, ODT and DOC documents
+Exec=quire %f
+Icon=x-office-document
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;application/msword;text/markdown;text/plain;
+StartupWMClass=Quire

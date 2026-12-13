@@ -105,8 +105,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for (path, &idx) in &r.hf_parts {
         hf_paths[idx as usize] = path.as_str().into();
     }
+    let raw_doc = pkg.raw(&main).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+    let had_tracked_changes = raw_doc.contains("<w:ins ") || raw_doc.contains("<w:del ") || raw_doc.contains("<w:moveFrom ");
     let mut preserved = Preserved {
         format: SourceFormat::Docx,
+        had_tracked_changes,
         document_root: Some(root_start_tag(pkg.raw(&main).map(|b| &b[..]).unwrap_or(&[])).into()),
         hf_paths,
         ..Default::default()

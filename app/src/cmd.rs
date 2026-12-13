@@ -76,6 +76,7 @@ pub enum Cmd {
     DeleteTable,
     Shortcuts,
     ToggleSpelling,
+    Columns(u16),
     /// Replace the misspelled word at the caret.
     Correct(String),
     About,
@@ -218,6 +219,34 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
         Cmd::ToggleSpelling => s.spellcheck = !s.spellcheck,
+        Cmd::Columns(n) => {
+            // The caret's section: the one ending at or after its top-level block.
+            s.ed.checkpoint(EditKind::Other);
+            let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+            let set = |sect: &mut Section| {
+                sect.columns = n;
+                sect.column_widths.clear();
+                sect.column_space = 720;
+                // Drop a preserved w:cols so the new count is what gets saved.
+                if let Some(x) = &sect.extra
+                    && x.contains("<w:cols")
+                {
+                    let cleaned = strip_element(x, "w:cols");
+                    sect.extra = (!cleaned.is_empty()).then(|| cleaned.into());
+                }
+            };
+            let owner = s.ed.doc.body[i..].iter().position(|b| b.as_para().is_some_and(|p| p.section.is_some())).map(|k| i + k);
+            match owner {
+                Some(k) => {
+                    if let Some(p) = s.ed.doc.para_mut(Story::Body, &[k as u32])
+                        && let Some(sect) = p.section.as_mut()
+                    {
+                        set(Arc::make_mut(sect));
+                    }
+                }
+                None => set(Arc::make_mut(&mut s.ed.doc.final_section)),
+            }
+        }
         Cmd::Correct(word) => {
             if let Some((a, b)) = misspelled_at_caret(s) {
                 let pos = s.ed.sel.focus.clone();
@@ -283,6 +312,8 @@ pub fn open_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
             tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
             if s.ed.doc.preserved.format == SourceFormat::Doc {
                 s.toast("Opened a Word 97–2003 file. Saving will create a .docx copy.");
+            } else if s.ed.doc.preserved.had_tracked_changes {
+                s.toast("This document had tracked changes; they're shown accepted and will be saved that way.");
             }
         }
         Err(e) => s.dialog = Some(Dialog::Error(e)),
@@ -700,4 +731,24 @@ pub fn misspelled_at_caret(s: &App) -> Option<(usize, usize)> {
     let p = s.ed.doc.para_at(pos)?;
     let at = if s.ed.sel.is_collapsed() { pos.off() } else { s.ed.sel.start().off() };
     rune::spell::misspelled(&p.text, None).iter().copied().find(|&(a, b)| a <= at && at <= b)
+}
+
+/// Removes `<name …>…</name>` or `<name …/>` elements from an XML fragment.
+fn strip_element(xml: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    let open = format!("<{name}");
+    while let Some(i) = rest.find(&open) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let gt = after.find('>').unwrap_or(after.len() - 1);
+        if after[..=gt].ends_with("/>") {
+            rest = &after[gt + 1..];
+        } else {
+            let close = format!("</{name}>");
+            rest = after.find(&close).map_or("", |c| &after[c + close.len()..]);
+        }
+    }
+    out.push_str(rest);
+    out
 }
