@@ -85,6 +85,7 @@ pub enum Cmd {
     ImageResetSize,
     TableProperties,
     BordersShading,
+    Watermark,
     /// Start or finish cropping the selected image.
     ImageCrop,
     ImageResetCrop,
@@ -495,6 +496,17 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::Watermark => {
+            let existing = watermarks(&s.ed.doc);
+            let first = existing.first().and_then(|pos| s.ed.doc.para_at(pos).and_then(|p| p.object_index(pos.off()).and_then(|i| p.objects.get(i)).cloned()));
+            let (text, diagonal) = match first {
+                Some(Inline::Shape(d)) => (d.parts.first().and_then(|p| p.text.first()).and_then(|b| b.as_para()).map(|p| p.plain_text()).unwrap_or_default(), d.parts.first().is_some_and(|p| p.rot.rem_euclid(360.0) > 0.5)),
+                _ => ("CONFIDENTIAL".to_owned(), true),
+            };
+            s.watermark_dialog = crate::state::WatermarkDialog { text: TextEdit::new(text), diagonal, color: Some(Rgb(0xC0C0C0)), opacity: 0.5, existing: !existing.is_empty() };
+            s.dialog = Some(Dialog::Watermark);
+            tx.focus("wm-text", true);
+        }
         Cmd::BordersShading => {
             let p = s.ed.doc.para_at(&s.ed.sel.focus).map(|p| p.props.clone()).unwrap_or_default();
             let b = p.borders.unwrap_or_default();
@@ -1246,6 +1258,66 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
         }
     }
     t.touch();
+    s.after_edit(tx);
+}
+
+/// Where the document's watermarks are: their object positions in the headers.
+pub fn watermarks(doc: &Document) -> Vec<Pos> {
+    let mut out = Vec::new();
+    for i in 0..doc.header_footers.len() {
+        let story = Story::HeaderFooter(i as u32);
+        for path in doc.para_paths(story) {
+            let Some(p) = doc.para(story, &path) else { continue };
+            for ((off, _), o) in p.text.match_indices(OBJ).zip(p.objects.iter()) {
+                if let Inline::Shape(d) = o
+                    && quire_formats::docx::is_watermark(d)
+                {
+                    out.push(Pos::new(story, path.clone(), off));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Replaces the document's watermark with the dialog's (none when its text is empty): in every
+/// header of the document's last section, making a default header if it has none.
+pub fn apply_watermark(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    tx.blur();
+    let d = s.watermark_dialog.clone();
+    s.ed.now = s.now;
+    s.ed.checkpoint(EditKind::Other);
+    for pos in watermarks(&s.ed.doc).into_iter().rev() {
+        let end = pos.at(pos.off() + OBJ.len_utf8());
+        s.ed.doc.delete_range(&pos, &end);
+    }
+    let text = d.text.text.trim().to_owned();
+    if !text.is_empty() {
+        let width = units::twips_to_pt(s.ed.doc.final_section.text_width()) * if d.diagonal { 1.0 } else { 0.9 };
+        if let Some(mark) = quire_formats::docx::watermark(&text, "Calibri", d.color.unwrap_or(Rgb(0xC0C0C0)).0, d.opacity, d.diagonal, width) {
+            let mark = Arc::new(mark);
+            if s.ed.doc.final_section.headers.default.is_none() {
+                let hfs = Arc::make_mut(&mut s.ed.doc.header_footers);
+                hfs.push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(Paragraph::default())] });
+                let i = (hfs.len() - 1) as u32;
+                Arc::make_mut(&mut s.ed.doc.final_section).headers.default = Some(i);
+            }
+            let h = &s.ed.doc.final_section.headers;
+            let mut ids: Vec<u32> = [h.default, h.first, h.even].into_iter().flatten().collect();
+            ids.dedup();
+            for i in ids {
+                let pos = s.ed.doc.story_start(Story::HeaderFooter(i));
+                let props = s.ed.doc.para_at(&pos).map(|p| p.props_at(0)).unwrap_or_default();
+                s.ed.doc.insert_inline(&pos, Inline::Shape(mark.clone()), &props);
+            }
+        }
+    }
+    // The caret stays where it was, but may now be off by the removed objects.
+    let start = s.ed.doc.story_start(Story::Body);
+    if !matches!(s.ed.sel.focus.story, Story::Body) || s.ed.doc.para_at(&s.ed.sel.focus).is_none() {
+        s.ed.sel = Selection::caret(start);
+    }
     s.after_edit(tx);
 }
 

@@ -37,6 +37,8 @@ pub enum Dialog {
     TableProps,
     /// Borders and shading for the selected paragraphs.
     ParaBorders,
+    /// A text watermark on every page.
+    Watermark,
     Error(String),
 }
 
@@ -63,6 +65,17 @@ pub struct BorderDialog {
     pub color: Option<Rgb>,
     pub shading: Option<Rgb>,
     pub padding: TextEdit,
+}
+
+/// The watermark dialog: text, diagonal or horizontal, colour and how see-through.
+#[derive(Clone, Debug, Default)]
+pub struct WatermarkDialog {
+    pub text: TextEdit,
+    pub diagonal: bool,
+    pub color: Option<Rgb>,
+    pub opacity: f32,
+    /// Whether the document has one now.
+    pub existing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,6 +136,7 @@ pub struct App {
     pub spacing_fields: [TextEdit; 3],
     pub table_dialog: TableDialog,
     pub border_dialog: BorderDialog,
+    pub watermark_dialog: WatermarkDialog,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -221,6 +235,7 @@ impl App {
             spacing_fields: Default::default(),
             table_dialog: Default::default(),
             border_dialog: Default::default(),
+            watermark_dialog: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,

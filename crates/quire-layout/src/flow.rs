@@ -226,8 +226,12 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
         if part.fit_text {
-            // Laid out on one line, centred on the shape, and stretched to fill it.
-            let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut tmp);
+            // Laid out on one line at about the shape's height (so it's drawn sharp), centred
+            // on the shape, and stretched to fill it.
+            let base = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut Vec::new());
+            let k = if base > 0.0 { (avail / base).clamp(0.05, 50.0) } else { 1.0 };
+            let blocks = scaled_text(&part.text, k);
+            let th = layout_unpaged(eng, doc, &blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut tmp);
             let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right - l.left).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b)))) } else { None }).fold(0.0f32, f32::max);
             if tw > 0.0 && th > 0.0 {
                 // Lines laid out 20000pt wide sit wherever their alignment put them; pull each to the left.
@@ -255,6 +259,34 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
+}
+
+/// Text blocks with every font size scaled by `k` (paragraphs only; their layout cache key is
+/// changed to match).
+fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
+    if (k - 1.0).abs() < 0.01 {
+        return blocks.to_vec();
+    }
+    let scale = |c: &Arc<CharProps>| {
+        let mut c = (**c).clone();
+        c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+        Arc::new(c)
+    };
+    blocks
+        .iter()
+        .map(|b| match b {
+            Block::Para(p) => {
+                let mut q = (**p).clone();
+                for r in &mut q.runs {
+                    r.props = scale(&r.props);
+                }
+                q.mark = scale(&q.mark);
+                q.rev = p.rev ^ ((k.to_bits() as u64) << 24) ^ (1 << 62);
+                Block::Para(Arc::new(q))
+            }
+            other => other.clone(),
+        })
+        .collect()
 }
 
 /// Inline drawings on a placed paragraph's lines `lines`, as page items.

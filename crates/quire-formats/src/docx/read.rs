@@ -1790,3 +1790,41 @@ fn vml_color(v: &str) -> Option<u32> {
         _ => return None,
     })
 }
+
+/// A text watermark as Word makes one (VML WordArt in the header, named so Word's Watermark
+/// dialog finds it): `width` points wide, a quarter as tall, centred on the margins, turned 315°
+/// when `diagonal`, in `color` (RGB) at `opacity`.
+pub fn watermark(text: &str, font: &str, color: u32, opacity: f32, diagonal: bool, width: f32) -> Option<Drawing> {
+    let esc = crate::xml::escape;
+    let formulas: String = ["sum #0 0 10800", "prod #0 2 1", "sum 21600 0 @1", "sum 0 0 @2", "sum 21600 0 @3", "if @0 @3 0", "if @0 21600 @1", "if @0 0 @2", "if @0 @4 21600", "mid @5 @6", "mid @8 @5", "mid @7 @8", "mid @6 @7", "sum @6 0 @5"]
+        .iter()
+        .map(|f| format!("<v:f eqn=\"{f}\"/>"))
+        .collect();
+    let rot = if diagonal { "rotation:315;" } else { "" };
+    let pict = format!(
+        concat!(
+            "<w:pict><v:shapetype id=\"_x0000_t136\" coordsize=\"21600,21600\" o:spt=\"136\" adj=\"10800\" path=\"m@7,l@8,m@5,21600l@6,21600e\"><v:formulas>{formulas}</v:formulas>",
+            "<v:path textpathok=\"t\" o:connecttype=\"custom\" o:connectlocs=\"@9,0;@10,10800;@11,21600;@12,10800\" o:connectangles=\"270,180,90,0\"/><v:textpath on=\"t\" fitshape=\"t\"/>",
+            "<v:handles><v:h position=\"#0,bottomRight\" xrange=\"6629,14971\"/></v:handles><o:lock v:ext=\"edit\" text=\"t\" shapetype=\"t\"/></v:shapetype>",
+            "<v:shape id=\"PowerPlusWaterMarkObject{id}\" o:spid=\"_x0000_s2049\" type=\"#_x0000_t136\" style=\"position:absolute;margin-left:0;margin-top:0;width:{w:.1}pt;height:{h:.1}pt;{rot}z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin\" o:allowincell=\"f\" fillcolor=\"#{color:06X}\" stroked=\"f\">",
+            "<v:fill opacity=\"{opacity:.2}\"/><v:textpath style=\"font-family:&quot;{font}&quot;;font-size:1pt\" string=\"{text}\"/><w10:wrap anchorx=\"margin\" anchory=\"margin\"/></v:shape></w:pict>"
+        ),
+        formulas = formulas,
+        id = 357_476_642u32,
+        w = width,
+        h = width / 4.0,
+        rot = rot,
+        color = color & 0xFF_FFFF,
+        opacity = opacity.clamp(0.0, 1.0),
+        font = esc(font),
+        text = esc(text),
+    );
+    let root = crate::xml::parse(format!("<x{}>{pict}</x>", crate::xml::all_ooxml_decls()).as_bytes()).ok()?;
+    let el = root.child("w:pict")?;
+    Reader::read_vml_textpath(el)
+}
+
+/// Whether a drawing is a watermark Word's Watermark dialog made (or this one).
+pub fn is_watermark(d: &Drawing) -> bool {
+    d.source_xml.contains("PowerPlusWaterMarkObject")
+}

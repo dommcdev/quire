@@ -130,7 +130,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::PAGE_HEADER),
         )
-        .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]).icon(&ic::NUMBERS));
+        .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]).icon(&ic::NUMBERS))
+        .item(item("Watermark…", Cmd::Watermark).icon(&ic::BRANDING_WATERMARK));
     let styles: Vec<MenuEntry> = STYLES.iter().map(|(id, name)| entry(name, Cmd::Style(id))).collect();
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
     let format = Menu::new("m-format")
@@ -1335,6 +1336,7 @@ pub fn dialog(s: &App) -> Option<El> {
         }
         Dialog::TableProps => table_dialog(s),
         Dialog::ParaBorders => border_dialog(s),
+        Dialog::Watermark => watermark_dialog(s),
         Dialog::Author => card(
             "Your name",
             420.0,
@@ -1643,7 +1645,7 @@ fn chip(label: &str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
 /// A row of colour swatches; `none` adds a "no colour" swatch first.
 fn swatches(cur: Option<Rgb>, none: bool, f: fn(&mut App, Option<Rgb>)) -> El {
     let mut r = row().gap(6.0).center_y();
-    let colors: Vec<Option<u32>> = none.then_some(None).into_iter().chain([0x000000u32, 0x5F6368, 0x9AA0A6, 0xDADCE0, 0x1A73E8, 0x0B8043, 0xD93025, 0xF29900, 0xE8F0FE, 0xFEF7E0].map(Some)).collect();
+    let colors: Vec<Option<u32>> = none.then_some(None).into_iter().chain([0x000000u32, 0x5F6368, 0x9AA0A6, 0xC0C0C0, 0xDADCE0, 0x1A73E8, 0x0B8043, 0xD93025, 0xF29900, 0xE8F0FE, 0xFEF7E0].map(Some)).collect();
     for c in colors {
         let on = cur.map(|x| x.0) == c;
         r = r.child(
@@ -1710,6 +1712,40 @@ fn border_dialog(s: &App) -> El {
                     .child(button("Cancel", false, |s, _| s.dialog = None))
                     .child(button("Apply", true, apply_borders)),
             ),
+    )
+}
+
+/// Insert > Watermark: text, layout, colour and transparency.
+fn watermark_dialog(s: &App) -> El {
+    let d = &s.watermark_dialog;
+    let label = |t: &str| text(t.to_owned()).font(theme::UI).color(theme::text()).w(110.0);
+    let mut layout = row().gap(6.0).center_y().child(label("Layout"));
+    for (diag, name) in [(true, "Diagonal"), (false, "Horizontal")] {
+        layout = layout.child(chip(name, d.diagonal == diag, move |s| s.watermark_dialog.diagonal = diag));
+    }
+    let mut see = row().gap(6.0).center_y().child(label("Transparency"));
+    for (o, name) in [(1.0f32, "0%"), (0.75, "25%"), (0.5, "50%"), (0.25, "75%")] {
+        see = see.child(chip(name, (d.opacity - o).abs() < 0.01, move |s| s.watermark_dialog.opacity = o));
+    }
+    let mut buttons = row().gap(8.0);
+    if d.existing {
+        buttons = buttons.child(button("Remove watermark", false, |s, tx| {
+            s.watermark_dialog.text = TextEdit::new("");
+            cmd::apply_watermark(s, tx);
+        }));
+    }
+    card(
+        "Watermark",
+        520.0,
+        col()
+            .gap(12.0)
+            .w_full()
+            .child(text("Shown behind the text of every page, in the header.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+            .child(row().gap(6.0).center_y().child(label("Text")).child(el().w(300.0).child(field(&d.text, "wm-text", "CONFIDENTIAL", |s| &mut s.watermark_dialog.text).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_watermark(s, tx)))))
+            .child(layout)
+            .child(row().gap(6.0).center_y().child(label("Color")).child(swatches(d.color, false, |s, c| s.watermark_dialog.color = c)))
+            .child(see)
+            .child(buttons.child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, cmd::apply_watermark))),
     )
 }
 

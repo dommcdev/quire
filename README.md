@@ -54,7 +54,8 @@ Google Docs' editor, minus the cloud:
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
   geometry including callouts and clouds, theme colours, outlines, text turned with its shape)
   and saved as they were. Watermarks (Word's VML ones and plain WordArt) are drawn stretched
-  and turned as Word draws them.
+  and turned as Word draws them; Insert > Watermark adds, changes or removes a text watermark
+  (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
 - **Charts:** column, bar, line, area, pie, doughnut and scatter charts drawn from the data
   cached in the document (titles, legends, axes, gridlines, data labels, point colours), on
   screen and in PDF; the chart itself is saved as it was.

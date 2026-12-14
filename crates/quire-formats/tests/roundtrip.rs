@@ -412,3 +412,30 @@ fn tracked_changes_roundtrip() {
             .unwrap();
     assert_eq!(txt, "Hello big \nNew line\n");
 }
+
+/// A watermark made here is Word's kind (VML WordArt in the header) and comes back as one.
+#[test]
+fn watermark_roundtrip() {
+    let mut doc = Document::default();
+    let mark = quire_formats::docx::watermark("DRAFT & FINAL", "Calibri", 0xC0C0C0, 0.5, true, 468.0).expect("watermark");
+    assert_eq!(mark.parts[0].rot, 315.0);
+    let hfs = Arc::make_mut(&mut doc.header_footers);
+    let mut p = Paragraph::default();
+    p.insert_object(0, Inline::Shape(Arc::new(mark)), &Arc::default());
+    hfs.push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(p)] });
+    Arc::make_mut(&mut doc.final_section).headers.default = Some(0);
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    if let Ok(path) = std::env::var("QUIRE_DUMP") {
+        std::fs::write(path, &bytes).ok();
+    }
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let hf = &back.header_footers[back.final_section.headers.default.expect("header") as usize];
+    let Some(Block::Para(p)) = hf.blocks.first() else { panic!("no paragraph") };
+    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("no watermark: {:?}", p.objects) };
+    assert!(quire_formats::docx::is_watermark(d));
+    let part = &d.parts[0];
+    assert!(part.fit_text && part.rot == 315.0);
+    assert_eq!(part.text[0].as_para().map(|p| p.plain_text()), Some("DRAFT & FINAL".to_owned()));
+    let a = d.anchor.as_ref().expect("floating");
+    assert_eq!((a.align_x, a.align_y, a.rel_x, a.behind), (Some(PosAlign::Center), Some(PosAlign::Center), AnchorRel::Margin, true));
+}
