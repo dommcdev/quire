@@ -1,0 +1,71 @@
+# Builds a Linux x86_64 tarball and publishes it as a GitHub release:
+#   push to main → the rolling "nightly" pre-release
+#   push a v* tag → a versioned release
+# The binary links only glibc (Wayland, xkbcommon, fontconfig and Vulkan load at runtime), so the
+# tarball runs on any current distro. Install it with install.sh.
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  ASSET: quire-x86_64-linux.tar.gz
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev
+
+      - name: Test (model, layout, formats)
+        run: cargo test --locked -p quire-model -p quire-layout -p quire-formats
+
+      - name: Build
+        run: cargo build --locked --release -p quire -p quire-cli
+
+      - name: Package
+        run: |
+          mkdir -p dist/quire
+          cp target/release/quire target/release/quire-cli dist/quire/
+          cp packaging/quire.desktop README.md dist/quire/
+          cp assets/fonts/OFL-*.txt dist/quire/
+          echo "${GITHUB_SHA}" > dist/quire/VERSION
+          tar -C dist -czf "dist/${ASSET}" quire
+          ls -la dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            gh release create "$tag" "dist/${ASSET}" --title "Quire $tag" --generate-notes
+          else
+            tag=nightly
+            gh release delete "$tag" --yes --cleanup-tag || true
+            gh release create "$tag" "dist/${ASSET}" --prerelease --target "${GITHUB_SHA}" \
+              --title "Nightly (${GITHUB_SHA::7})" \
+              --notes "Latest build of main at ${GITHUB_SHA}."
+          fi
