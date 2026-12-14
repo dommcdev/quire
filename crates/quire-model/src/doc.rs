@@ -449,7 +449,24 @@ pub struct TableProps {
     pub shading: Option<Rgb>,
     /// `w:tblLook` flags kept for round-trip and conditional formatting.
     pub look: Option<Arc<str>>,
+    /// Floating placement (`w:tblpPr`; kept verbatim in `extra` for saving).
+    pub float: Option<TableFloat>,
     pub extra: Extra,
+}
+
+/// Where a floating table sits: offsets (twips) or alignment against its anchors, and the
+/// distance kept from text (left, right, top, bottom; twips).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableFloat {
+    pub x: Twips,
+    pub y: Twips,
+    pub x_align: Option<PosAlign>,
+    pub y_align: Option<PosAlign>,
+    /// Horizontal anchor: page, margin or the text column.
+    pub h_anchor: AnchorRel,
+    /// Vertical anchor: page, margin or the paragraph (text) it follows.
+    pub v_anchor: AnchorRel,
+    pub dist: [Twips; 4],
 }
 
 #[derive(Clone, Debug, PartialEq)]

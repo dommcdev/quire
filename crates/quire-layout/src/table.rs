@@ -6,14 +6,14 @@ use quire_model::*;
 use crate::flow::{layout_unpaged, offset};
 use crate::{Engine, Item};
 
-pub(crate) struct RowOut {
+pub struct RowOut {
     pub height: f32,
     pub header: bool,
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
 }
 
-pub(crate) struct TableOut {
+pub struct TableOut {
     /// Offset of the table's left edge from the column.
     pub x: f32,
     /// Grid column edges from the table's left edge (points), and the scale from the model's

@@ -831,8 +831,12 @@ impl<'a> Paginator<'a> {
         self.pending_after = 0.0;
         self.prev = None;
         let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None);
-        let header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
+        if let Some(f) = &t.props.float {
+            self.place_floating_table(eng, &tl, f, path, grid_scale);
+            return;
+        }
+        let header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
@@ -864,6 +868,50 @@ impl<'a> Paginator<'a> {
         let e = edges(self);
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+    }
+
+    /// A floating table: placed at its position (on this page) without taking part in the flow;
+    /// the text after it wraps around it.
+    fn place_floating_table(&mut self, eng: &mut Engine, tl: &crate::table::TableOut, f: &TableFloat, path: Path, grid_scale: f32) {
+        let pt = units::twips_to_pt;
+        let width = tl.edges.last().copied().unwrap_or(0.0);
+        let height: f32 = tl.rows.iter().map(|r| r.height).sum();
+        // Text-anchored tables go where the text is, on the next page if they don't fit here.
+        if f.v_anchor == AnchorRel::Paragraph && !self.at_top && self.y + pt(f.y) + height > self.bottom + EPS {
+            self.advance(eng, false);
+        }
+        let Some(page) = self.out.pages.last() else { return };
+        let (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
+        let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: f32| match al {
+            Some(PosAlign::Start) => lo,
+            Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
+            Some(PosAlign::End) => hi - size,
+            None => lo + off,
+        };
+        let (h0, h1) = match f.h_anchor {
+            AnchorRel::Page => (0.0, pw),
+            AnchorRel::Margin => (ml, pw - mr),
+            _ => (self.col_x, self.col_x + self.col_w),
+        };
+        let x = place(h0, h1, width, f.x_align, pt(f.x) + if f.x_align.is_none() && f.h_anchor == AnchorRel::Column { tl.x } else { 0.0 });
+        let (v0, v1) = match f.v_anchor {
+            AnchorRel::Page => (0.0, ph),
+            AnchorRel::Margin => (mt, ph - mb),
+            _ => (self.y, self.y),
+        };
+        let y0 = place(v0, v1, height, f.y_align, pt(f.y));
+        let mut y = y0;
+        for row in &tl.rows {
+            for it in &row.items {
+                let it = offset(it, x, y);
+                self.push(it);
+            }
+            y += row.height;
+        }
+        let d = f.dist.map(pt);
+        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false });
+        let pg = self.page_no();
+        self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
     }
 
     /// Lays out headers and footers on every page with real page numbers.

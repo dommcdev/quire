@@ -695,9 +695,34 @@ impl Reader<'_> {
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
                 "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
                 "w:tblLook" => t.look = Some(c.to_xml().into()),
+                "w:tblpPr" => {
+                    let anchor = |n: &str, text: AnchorRel| match c.attr(n) {
+                        Some("page") => AnchorRel::Page,
+                        Some("margin") => AnchorRel::Margin,
+                        _ => text,
+                    };
+                    let spec = |n: &str| {
+                        c.attr(n).map(|v| match v {
+                            "center" => PosAlign::Center,
+                            "right" | "bottom" | "outside" => PosAlign::End,
+                            _ => PosAlign::Start,
+                        })
+                    };
+                    let tw = |n: &str| c.int(n).unwrap_or(0) as i32;
+                    t.float = Some(TableFloat {
+                        x: tw("w:tblpX"),
+                        y: tw("w:tblpY"),
+                        x_align: spec("w:tblpXSpec"),
+                        y_align: spec("w:tblpYSpec").filter(|_| c.attr("w:tblpYSpec") != Some("inline")),
+                        h_anchor: anchor("w:horzAnchor", AnchorRel::Column),
+                        v_anchor: anchor("w:vertAnchor", AnchorRel::Paragraph),
+                        dist: [tw("w:leftFromText"), tw("w:rightFromText"), tw("w:topFromText"), tw("w:bottomFromText")],
+                    });
+                }
                 _ => {}
             }
         }
+        // tblpPr stays in extra too, so it's written back as it was.
         t.extra = e.extra_children(KNOWN);
         t
     }
