@@ -133,6 +133,33 @@ fn lists_toggle_and_continue() {
     assert!(matches!(nr(&e, 3), None | Some(None)));
 }
 
+/// Restarting a list starts a new count from the caret's item; continuing joins it back.
+#[test]
+fn lists_restart_and_continue_numbering() {
+    let mut e = Editor::new(doc_with(&["a", "b", "c"]));
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[2], 0) };
+    e.toggle_list(ListKind::Numbered);
+    let labels = |e: &Editor| -> Vec<String> {
+        let mut c = crate::numbering::Counter::default();
+        (0..3u32)
+            .map(|i| {
+                let p = e.doc.para(Story::Body, &[i]).unwrap();
+                let nr = e.doc.styles.resolve_para(&p.props, &e.doc.numbering).numbering.flatten().unwrap();
+                c.next(&e.doc.numbering, nr).unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(labels(&e), ["1.", "2.", "3."]);
+    e.move_to(Pos::body(&[1], 0), false);
+    assert!(e.restart_numbering(1));
+    assert_eq!(labels(&e), ["1.", "1.", "2."]);
+    assert!(e.continue_numbering());
+    assert_eq!(labels(&e), ["1.", "2.", "3."]);
+    e.move_to(Pos::body(&[2], 0), false);
+    assert!(e.restart_numbering(5));
+    assert_eq!(labels(&e), ["1.", "2.", "5."]);
+}
+
 #[test]
 fn style_resolution() {
     let d = Document::default();

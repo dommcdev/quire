@@ -7,7 +7,7 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::doc::*;
-use crate::numbering::ListKind;
+use crate::numbering::{LevelOverride, ListKind, Num};
 use crate::pos::*;
 use crate::props::*;
 
@@ -157,6 +157,65 @@ impl Editor {
     fn comment_body(text: &str) -> Vec<Block> {
         let lines: Vec<&str> = text.split('\n').collect();
         lines.iter().map(|l| Block::para(Paragraph::new(l, Arc::default()))).collect()
+    }
+
+    /// The list item the caret is in: its paragraph path and list reference.
+    fn caret_list_item(&self) -> Option<(Path, NumRef)> {
+        let pos = &self.sel.focus;
+        let p = self.doc.para_at(pos)?;
+        let nr = self.doc.styles.resolve_para(&p.props, &self.doc.numbering).numbering.flatten()?;
+        Some((pos.path.clone(), nr))
+    }
+
+    /// Moves the caret's list item and the rest of its list (in this story) onto `num_id`.
+    fn relist_from(&mut self, from: &Path, old: i32, num_id: i32) {
+        let story = self.sel.focus.story;
+        let paths = self.doc.para_paths(story);
+        let start = paths.iter().position(|p| p == from).unwrap_or(0);
+        for path in &paths[start..] {
+            let Some(p) = self.doc.para(story, path) else { continue };
+            let Some(nr) = self.doc.styles.resolve_para(&p.props, &self.doc.numbering).numbering.flatten() else { continue };
+            if nr.num_id != old {
+                continue;
+            }
+            if let Some(p) = self.doc.para_mut(story, path) {
+                p.props.numbering = Some(Some(NumRef { num_id, level: nr.level }));
+                p.touch();
+            }
+        }
+    }
+
+    /// Restarts the caret's list at `start` from its item on: a new instance of the same list
+    /// with a start override, as Word records it.
+    pub fn restart_numbering(&mut self, start: u32) -> bool {
+        let Some((path, nr)) = self.caret_list_item() else { return false };
+        let Some(num) = self.doc.numbering.num(nr.num_id).cloned() else { return false };
+        self.checkpoint(EditKind::Other);
+        let numbering = Arc::make_mut(&mut self.doc.numbering);
+        let id = numbering.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+        let mut overrides: Vec<LevelOverride> = num.overrides.iter().filter(|o| o.ilvl != nr.level).cloned().collect();
+        overrides.push(LevelOverride { ilvl: nr.level, start: Some(start), level: None });
+        numbering.nums.push(Num { id, abstract_id: num.abstract_id, overrides });
+        self.relist_from(&path, nr.num_id, id);
+        true
+    }
+
+    /// Joins the caret's list, from its item on, to the nearest list of the same kind before it.
+    pub fn continue_numbering(&mut self) -> bool {
+        let Some((path, nr)) = self.caret_list_item() else { return false };
+        let kind = self.doc.numbering.kind_of(nr.num_id);
+        let story = self.sel.focus.story;
+        let paths = self.doc.para_paths(story);
+        let Some(here) = paths.iter().position(|p| *p == path) else { return false };
+        let prev = paths[..here].iter().rev().find_map(|p| {
+            let para = self.doc.para(story, p)?;
+            let r = self.doc.styles.resolve_para(&para.props, &self.doc.numbering).numbering.flatten()?;
+            (r.num_id != nr.num_id && self.doc.numbering.kind_of(r.num_id) == kind).then_some(r.num_id)
+        });
+        let Some(prev) = prev else { return false };
+        self.checkpoint(EditKind::Other);
+        self.relist_from(&path, nr.num_id, prev);
+        true
     }
 
     /// Every bookmark in the body: its name and where it starts.

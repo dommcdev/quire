@@ -181,6 +181,9 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::Separator,
                     MenuEntry::item(sub("Bullet style", BULLET_PRESETS.iter().enumerate().map(|(i, p)| entry(&p.join("  "), Cmd::ListPreset(ListKind::Bullet, i as u8))).collect())),
                     MenuEntry::item(sub("Numbering style", NUMBER_PRESETS.iter().enumerate().map(|(i, p)| entry(&p.join("  "), Cmd::ListPreset(ListKind::Numbered, i as u8))).collect())),
+                    MenuEntry::Separator,
+                    entry("Restart numbering", Cmd::RestartNumbering),
+                    entry("Continue previous numbering", Cmd::ContinueNumbering),
                 ],
             )
             .icon(&ic::FORMAT_LIST_BULLETED),
@@ -2024,6 +2027,11 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         .separator()
         .item(icon_item("Insert link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"));
+    // A numbered list item can restart or continue its numbering.
+    let numbered = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering).numbering.flatten()).is_some_and(|nr| s.ed.doc.numbering.kind_of(nr.num_id) == Some(ListKind::Numbered));
+    if numbered {
+        m = m.separator().item(item("Restart numbering", Cmd::RestartNumbering)).item(item("Continue previous numbering", Cmd::ContinueNumbering));
+    }
     // A bookmark in the caret's paragraph can be removed from here.
     let here = s.ed.sel.focus.clone();
     if let Some((name, _)) = s.ed.bookmarks().into_iter().find(|(n, p)| p.path == here.path && !n.starts_with('_')) {

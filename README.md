@@ -39,7 +39,7 @@ Google Docs' editor, minus the cloud:
   clear formatting.
 - **Paragraphs:** Normal text, Title, Subtitle, Heading 1–6; alignment; line spacing; space
   before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
-  `1. `, `[] `, `# `); tabs and tab stops; borders and shading (sides, width, solid/dotted/dashed,
+  `1. `, `[] `, `# `), restart or continue numbering; tabs and tab stops; borders and shading (sides, width, solid/dotted/dashed,
   colour, background, padding), with consecutive bordered paragraphs joined into one box as
   Word draws them.
 - **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,

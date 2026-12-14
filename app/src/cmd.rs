@@ -91,6 +91,9 @@ pub enum Cmd {
     TableProperties,
     BordersShading,
     Watermark,
+    /// Restart the caret's numbered list at 1 from its item, or join it to the list before.
+    RestartNumbering,
+    ContinueNumbering,
     /// Insert > Bookmark at the selection.
     Bookmark,
     RemoveBookmark(String),
@@ -513,6 +516,16 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::RestartNumbering => {
+            if !s.ed.restart_numbering(1) {
+                s.toast("Put the cursor in a numbered list first.");
+            }
+        }
+        Cmd::ContinueNumbering => {
+            if !s.ed.continue_numbering() {
+                s.toast("There's no earlier list to continue.");
+            }
+        }
         Cmd::Bookmark => {
             let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
             if !matches!(a.story, Story::Body) {
