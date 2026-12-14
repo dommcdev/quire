@@ -153,7 +153,11 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
         match it {
             Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
             Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
-            Item::Line { x, y, w, h, color, .. } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
+            Item::Line { x, y, w, h, color, style } => {
+                for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
+                    out.push(rect(x, y, w, h, rgb(*color), k));
+                }
+            }
             Item::Image { x, y, w, h, media, crop, front: f, .. } => {
                 let e = cropped_image_el(app, media, *x, *y, *w, *h, *crop, k);
                 if *f { front.push(e) } else { images.push(e) }

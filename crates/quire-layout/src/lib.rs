@@ -110,6 +110,26 @@ pub struct TableBox {
     pub scale: f32,
 }
 
+/// The pieces a border segment is drawn as: one for solid lines, dots or dashes along its long
+/// side for dotted and dashed ones.
+pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f32, f32, f32)> {
+    let (len, t) = if w >= h { (w, h) } else { (h, w) };
+    let (on, off) = match style {
+        BorderStyle::Dotted => (t, t),
+        BorderStyle::Dashed => (t * 3.0, t * 2.0),
+        _ => return vec![(x, y, w, h)],
+    };
+    let (on, off) = (on.max(0.5), off.max(0.5));
+    let mut out = Vec::new();
+    let mut p = 0.0;
+    while p < len - 0.01 && out.len() < 4000 {
+        let l = on.min(len - p);
+        out.push(if w >= h { (x + p, y, l, h) } else { (x, y + p, w, l) });
+        p += on + off;
+    }
+    out
+}
+
 #[derive(Default)]
 pub struct DocLayout {
     /// Body tables' grids, per page they're on.

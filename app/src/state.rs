@@ -35,6 +35,8 @@ pub enum Dialog {
     Spacing,
     /// Table properties for the table at the caret.
     TableProps,
+    /// Borders and shading for the selected paragraphs.
+    ParaBorders,
     Error(String),
 }
 
@@ -49,6 +51,18 @@ pub struct TableDialog {
     pub border_set: bool,
     pub v_align: Option<VAlign>,
     pub align: Option<Align>,
+}
+
+/// The borders and shading dialog: which sides (top, bottom, left, right, between), border
+/// width (eighths of a point), dash and colour, background colour and padding (points).
+#[derive(Clone, Debug, Default)]
+pub struct BorderDialog {
+    pub sides: [bool; 5],
+    pub width: u16,
+    pub style: BorderStyle,
+    pub color: Option<Rgb>,
+    pub shading: Option<Rgb>,
+    pub padding: TextEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +122,7 @@ pub struct App {
     /// Custom spacing fields: line spacing, before, after (points).
     pub spacing_fields: [TextEdit; 3],
     pub table_dialog: TableDialog,
+    pub border_dialog: BorderDialog,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -205,6 +220,7 @@ impl App {
             paint_format: None,
             spacing_fields: Default::default(),
             table_dialog: Default::default(),
+            border_dialog: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,

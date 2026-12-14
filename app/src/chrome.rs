@@ -151,7 +151,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::TEXT_FORMAT),
         )
-        .item(sub("Paragraph styles", styles).icon(&ic::TITLE))
+        .item(sub("Paragraph styles", styles.into_iter().chain([MenuEntry::Separator, entry("Borders and shading…", Cmd::BordersShading)]).collect()).icon(&ic::TITLE))
         .item(
             sub(
                 "Align & indent",
@@ -1104,7 +1104,13 @@ fn button(label: &str, primary: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .on_press(f)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            f(s, tx);
+            // A closed dialog hands the keyboard back to the document.
+            if s.dialog.is_none() {
+                tx.blur();
+            }
+        })
 }
 
 fn field(edit: &TextEdit, key: &'static str, placeholder: &str, lens: fn(&mut App) -> &mut TextEdit) -> El {
@@ -1328,6 +1334,7 @@ pub fn dialog(s: &App) -> Option<El> {
             )
         }
         Dialog::TableProps => table_dialog(s),
+        Dialog::ParaBorders => border_dialog(s),
         Dialog::Author => card(
             "Your name",
             420.0,
@@ -1508,6 +1515,7 @@ fn fmt_time(t: std::time::SystemTime) -> String {
 
 fn apply_spacing(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
+    tx.blur();
     let line_t = s.spacing_fields[0].text.trim().to_owned();
     let pt = |t: &str| t.trim().trim_end_matches("pt").trim().parse::<f32>().ok().filter(|v| (0.0..=1584.0).contains(v));
     let line = if line_t.ends_with("pt") {
@@ -1618,6 +1626,109 @@ fn table_dialog(s: &App) -> El {
     )
 }
 
+/// A pill-shaped toggle used in the formatting dialogs.
+fn chip(label: &str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
+    row()
+        .h(28.0)
+        .px(10.0)
+        .center_y()
+        .radius(14.0)
+        .fill(if on { theme::active() } else { Color::TRANSPARENT })
+        .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
+        .cursor(rune::Cursor::Pointer)
+        .child(text(label.to_owned()).font(theme::UI_SMALL).color(if on { Color::srgb(0x0B57D0) } else { theme::text() }))
+        .on_press(move |s: &mut App| f(s))
+}
+
+/// A row of colour swatches; `none` adds a "no colour" swatch first.
+fn swatches(cur: Option<Rgb>, none: bool, f: fn(&mut App, Option<Rgb>)) -> El {
+    let mut r = row().gap(6.0).center_y();
+    let colors: Vec<Option<u32>> = none.then_some(None).into_iter().chain([0x000000u32, 0x5F6368, 0x9AA0A6, 0xDADCE0, 0x1A73E8, 0x0B8043, 0xD93025, 0xF29900, 0xE8F0FE, 0xFEF7E0].map(Some)).collect();
+    for c in colors {
+        let on = cur.map(|x| x.0) == c;
+        r = r.child(
+            row()
+                .size(24.0, 24.0)
+                .center()
+                .radius(12.0)
+                .fill(Color::srgb(c.unwrap_or(0xFFFFFF)))
+                .outline(if on { 2.0 } else { 1.0 }, 0.0, if on { theme::accent() } else { theme::border() })
+                .children(c.is_none().then(|| el().w(16.0).h(1.5).fill(Color::srgb(0xD93025))))
+                .cursor(rune::Cursor::Pointer)
+                .help(c.map_or_else(|| "None".to_owned(), |c| format!("#{c:06X}")))
+                .on_press(move |s: &mut App| f(s, c.map(Rgb))),
+        );
+    }
+    r
+}
+
+/// Format > Paragraph styles > Borders and shading, as Google Docs has it.
+fn border_dialog(s: &App) -> El {
+    let d = &s.border_dialog;
+    let label = |t: &str| text(t.to_owned()).font(theme::UI).color(theme::text()).w(120.0);
+    let mut sides = row().gap(6.0).center_y().child(label("Position"));
+    for (i, name) in ["Top", "Bottom", "Left", "Right", "Between"].into_iter().enumerate() {
+        sides = sides.child(chip(name, d.sides[i], move |s| s.border_dialog.sides[i] = !s.border_dialog.sides[i]));
+    }
+    let all = d.sides.iter().all(|x| *x);
+    sides = sides.child(chip(if all { "None" } else { "All" }, false, move |s| s.border_dialog.sides = [!all; 5]));
+    let mut widths = row().gap(6.0).center_y().child(label("Border width"));
+    for (w, name) in [(4u16, "½"), (8, "1"), (12, "1½"), (18, "2¼"), (24, "3"), (36, "4½"), (48, "6")] {
+        widths = widths.child(chip(&format!("{name} pt"), d.width == w, move |s| s.border_dialog.width = w));
+    }
+    let mut dash = row().gap(6.0).center_y().child(label("Border dash"));
+    for (st, name) in [(BorderStyle::Single, "Solid"), (BorderStyle::Dotted, "Dotted"), (BorderStyle::Dashed, "Dashed")] {
+        dash = dash.child(chip(name, d.style == st, move |s| s.border_dialog.style = st));
+    }
+    card(
+        "Borders and shading",
+        620.0,
+        col()
+            .gap(12.0)
+            .w_full()
+            .child(sides)
+            .child(widths)
+            .child(dash)
+            .child(row().gap(6.0).center_y().child(label("Border color")).child(swatches(Some(d.color.unwrap_or(Rgb(0))), false, |s, c| s.border_dialog.color = c)))
+            .child(row().gap(6.0).center_y().child(label("Background")).child(swatches(d.shading, true, |s, c| s.border_dialog.shading = c)))
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(label("Padding"))
+                    .child(el().w(90.0).child(field(&d.padding, "bd-pad", "1", |s| &mut s.border_dialog.padding).on_submit(|s: &mut App, tx: &mut Tx| apply_borders(s, tx))))
+                    .child(text("pt").font(theme::UI_SMALL).color(theme::text_dim())),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button("Reset", false, |s, _| {
+                        s.border_dialog.sides = [false; 5];
+                        s.border_dialog.shading = None;
+                    }))
+                    .child(spacer())
+                    .child(button("Cancel", false, |s, _| s.dialog = None))
+                    .child(button("Apply", true, apply_borders)),
+            ),
+    )
+}
+
+fn apply_borders(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    tx.blur();
+    let d = s.border_dialog.clone();
+    let space = d.padding.text.trim().trim_end_matches("pt").trim().parse::<f32>().ok().map_or(1, |v| v.clamp(0.0, 31.0).round() as u16);
+    let b = Border { style: d.style, size: d.width, space, color: quire_model::Color::Rgb(d.color.unwrap_or(Rgb(0))) };
+    let side = |on: bool| on.then_some(b);
+    let borders = d.sides.iter().any(|x| *x).then(|| Borders { top: side(d.sides[0]), bottom: side(d.sides[1]), left: side(d.sides[2]), right: side(d.sides[3]), between: side(d.sides[4]), inside_v: None });
+    s.ed.now = s.now;
+    s.ed.format_para(move |p| {
+        p.borders = borders;
+        p.shading = d.shading;
+    });
+    s.after_edit(tx);
+}
+
 fn apply_author(s: &mut App) {
     s.dialog = None;
     let name = s.link_edit.text.trim().to_owned();
@@ -1629,6 +1740,7 @@ fn apply_author(s: &mut App) {
 
 fn apply_alt(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
+    tx.blur();
     let alt = s.link_edit.text.trim().to_owned();
     if let Some((pos, _)) = s.ed.selected_image().map(|(p, i)| (p, i.clone())) {
         s.ed.update_image(&pos, |im| im.alt = (!alt.is_empty()).then(|| alt.as_str().into()));

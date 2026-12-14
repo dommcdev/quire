@@ -173,3 +173,42 @@ fn equations_lay_out_as_math() {
     assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Rule(..))), "fraction bar");
     assert!(pp.layout.lines[0].height > 14.0, "line height {}", pp.layout.lines[0].height);
 }
+
+/// Paragraph borders keep their width and padding clear of the text, and consecutive
+/// paragraphs with the same borders share one box: one top and bottom border, `between`
+/// lines inside, dashed borders drawn in pieces.
+#[test]
+fn paragraph_borders_pad_and_join() {
+    let tops = |d: &Document| -> (Vec<f32>, Vec<Item>) {
+        let mut e = Engine::new();
+        let l = e.layout(d);
+        let page = &l.pages[0];
+        let ys = page.items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.line_top(0)) } else { None }).collect();
+        (ys, page.items.clone())
+    };
+    let mut d = doc(&[("Before", None), ("Boxed one", None), ("Boxed two", None), ("After", None)]);
+    single(&mut d, "Carlito", 22);
+    let (plain, _) = tops(&d);
+    let b = Border { style: BorderStyle::Dashed, size: 8, space: 4, color: Color::Rgb(Rgb(0x1A73E8)) };
+    for i in [1, 2] {
+        if let Block::Para(p) = &mut d.body[i] {
+            let p = Arc::make_mut(p);
+            p.props.borders = Some(Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), between: Some(b), inside_v: None });
+            p.props.shading = Some(Rgb(0xE8F0FE));
+        }
+    }
+    let (ys, items) = tops(&d);
+    // Each border edge in the box adds its 4pt padding and 1pt width: the top above the first
+    // paragraph, the between line above the second, the bottom below it.
+    assert!((ys[1] - plain[1] - 5.0).abs() < 0.1, "{ys:?} {plain:?}");
+    assert!((ys[2] - plain[2] - 10.0).abs() < 0.1, "{ys:?} {plain:?}");
+    assert!((ys[3] - plain[3] - 15.0).abs() < 0.1, "{ys:?} {plain:?}");
+    // Two horizontal dashed edges per paragraph (top or between, and the bottom), in pieces.
+    let horizontal = items.iter().filter(|i| matches!(i, Item::Line { w, h, .. } if w > h)).count();
+    assert_eq!(horizontal, 3, "top, between and bottom");
+    assert!(dashes(0.0, 0.0, 100.0, 1.0, BorderStyle::Dashed).len() > 10);
+    // The shading runs from the top border down through the gap to the bottom one.
+    let shade: Vec<(f32, f32)> = items.iter().filter_map(|i| if let Item::Rect { y, h, .. } = i { Some((*y, *h)) } else { None }).collect();
+    assert_eq!(shade.len(), 2);
+    assert!((shade[0].0 + shade[0].1 - shade[1].0).abs() < 0.5, "{shade:?}");
+}

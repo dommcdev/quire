@@ -84,6 +84,7 @@ pub enum Cmd {
     ImageWrap(u8),
     ImageResetSize,
     TableProperties,
+    BordersShading,
     /// Start or finish cropping the selected image.
     ImageCrop,
     ImageResetCrop,
@@ -494,6 +495,21 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::BordersShading => {
+            let p = s.ed.doc.para_at(&s.ed.sel.focus).map(|p| p.props.clone()).unwrap_or_default();
+            let b = p.borders.unwrap_or_default();
+            let sides = [b.top, b.bottom, b.left, b.right, b.between].map(|x| x.filter(|x| x.style != BorderStyle::None));
+            let first = sides.iter().flatten().next().copied();
+            s.border_dialog = crate::state::BorderDialog {
+                sides: sides.map(|x| x.is_some()),
+                width: first.map_or(8, |b| b.size.max(2)),
+                style: first.map_or(BorderStyle::Single, |b| if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) { b.style } else { BorderStyle::Single }),
+                color: first.and_then(|b| if let Color::Rgb(c) = b.color { Some(c) } else { None }),
+                shading: p.shading,
+                padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
+            };
+            s.dialog = Some(Dialog::ParaBorders);
+        }
         Cmd::ImageCrop => {
             let pos = s.ed.selected_image().map(|(p, _)| p);
             s.crop_mode = if s.crop_mode.is_some() { None } else { pos };
@@ -1143,6 +1159,7 @@ fn open_table_dialog(s: &mut App, tx: &mut Tx) {
 /// Applies the table properties dialog to the selected cells and their table.
 pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
+    tx.blur();
     let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else { return };
     let d = s.table_dialog.clone();
     let changed = |i: usize| d.fields[i].text.trim() != d.initial[i].trim();

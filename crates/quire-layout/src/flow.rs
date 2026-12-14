@@ -16,6 +16,48 @@ pub(crate) struct Prev {
     style: Option<Arc<str>>,
     contextual: bool,
     after: f32,
+    borders: Borders,
+}
+
+/// How a bordered paragraph sits in its box: Word draws one box around consecutive paragraphs
+/// with the same borders, `between` lines inside it, and keeps each border's width and padding
+/// clear of the text. `gap_above` is the spacing to the previous paragraph of the box, which its
+/// side borders and shading run through.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BorderJoin {
+    top: Option<Border>,
+    bottom: Option<Border>,
+    top_pad: f32,
+    bottom_pad: f32,
+    gap_above: f32,
+}
+
+fn visible(b: Option<Border>) -> Option<Border> {
+    b.filter(|b| b.style != BorderStyle::None)
+}
+
+fn has_borders(b: &Borders) -> bool {
+    [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| visible(x).is_some())
+}
+
+fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, gap: f32) -> BorderJoin {
+    if !has_borders(own) {
+        return BorderJoin::default();
+    }
+    let joined_prev = prev == Some(own);
+    let joined_next = next == Some(own);
+    let top = if joined_prev { visible(own.between) } else { visible(own.top) };
+    let bottom = if joined_next { None } else { visible(own.bottom) };
+    let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + b.width_pt());
+    BorderJoin { top, bottom, top_pad: pad(top), bottom_pad: pad(bottom), gap_above: if joined_prev { gap } else { 0.0 } }
+}
+
+/// The borders a following block's paragraph resolves to, if it's a paragraph.
+fn next_borders(doc: &Document, next: Option<&Block>) -> Option<Borders> {
+    match next {
+        Some(Block::Para(np)) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
+        _ => None,
+    }
 }
 
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
@@ -50,34 +92,38 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 
-/// Shading and borders drawn around a placed chunk of a paragraph.
-fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, out: &mut Vec<Item>) {
+/// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
+/// to `bottom`; the box reaches past them by the borders' padding (and, joined to the paragraph
+/// above, through the gap between them).
+#[allow(clippy::too_many_arguments)]
+fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
     let left = x + g.left;
     let w = (pl.width - g.left - g.right).max(0.0);
-    if let Some(c) = g.shading {
-        out.push(Item::Rect { x: left, y: top, w, h: bottom - top, color: c });
-    }
     let b = &g.borders;
+    let y0 = if first { top - join.top_pad - join.gap_above } else { top };
+    let y1 = if last { bottom + join.bottom_pad } else { bottom };
+    let (l, r) = (visible(b.left), visible(b.right));
+    if let Some(c) = g.shading {
+        let (lx, rx) = (left - l.map_or(0.0, |l| l.space as f32), left + w + r.map_or(0.0, |r| r.space as f32));
+        out.push(Item::Rect { x: lx, y: y0, w: rx - lx, h: y1 - y0, color: c });
+    }
     let color = |c: Color| match c {
         Color::Rgb(r) => r,
         Color::Auto => Rgb::BLACK,
     };
-    if first && let Some(t) = b.top.filter(|t| t.style != BorderStyle::None) {
-        let tw = t.width_pt();
-        out.push(Item::Line { x: left, y: top - t.space as f32 - tw, w, h: tw, color: color(t.color), style: t.style });
+    if first && let Some(t) = join.top {
+        out.push(Item::Line { x: left, y: top - join.top_pad, w, h: t.width_pt(), color: color(t.color), style: t.style });
     }
-    if last && let Some(t) = b.bottom.filter(|t| t.style != BorderStyle::None) {
-        let tw = t.width_pt();
-        out.push(Item::Line { x: left, y: bottom + t.space as f32, w, h: tw, color: color(t.color), style: t.style });
+    if last && let Some(t) = join.bottom {
+        out.push(Item::Line { x: left, y: bottom + t.space as f32, w, h: t.width_pt(), color: color(t.color), style: t.style });
     }
-    if let Some(t) = b.left.filter(|t| t.style != BorderStyle::None) {
+    if let Some(t) = l {
         let tw = t.width_pt();
-        out.push(Item::Line { x: left - t.space as f32 - tw, y: top, w: tw, h: bottom - top, color: color(t.color), style: t.style });
+        out.push(Item::Line { x: left - t.space as f32 - tw, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
     }
-    if let Some(t) = b.right.filter(|t| t.style != BorderStyle::None) {
-        let tw = t.width_pt();
-        out.push(Item::Line { x: left + w + t.space as f32, y: top, w: tw, h: bottom - top, color: color(t.color), style: t.style });
+    if let Some(t) = r {
+        out.push(Item::Line { x: left + w + t.space as f32, y: y0, w: t.width_pt(), h: y1 - y0, color: color(t.color), style: t.style });
     }
 }
 
@@ -239,18 +285,20 @@ pub(crate) fn layout_unpaged(
                 let pl = eng.para_layout(doc, p, width, label, page_text);
                 let gap = if i == 0 { pl.geom.before } else { gap_before(prev.as_ref(), &pl) };
                 y += gap;
+                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
+                y += join.top_pad;
                 let top = y;
                 let n = pl.lines.len() as u32;
                 let mut decor = Vec::new();
-                para_decor(&pl, 0.0, top, top + pl.height, true, true, &mut decor);
+                para_decor(&pl, 0.0, top, top + pl.height, true, true, &join, &mut decor);
                 items.extend(decor);
                 let mut ex = Vec::new();
                 floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, fr, items, &mut ex);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
-                y += pl.height;
+                y += pl.height + join.bottom_pad;
                 pending_after = pl.geom.after;
-                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after });
+                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders });
             }
             Block::Table(t) => {
                 y += pending_after;
@@ -716,6 +764,8 @@ impl<'a> Paginator<'a> {
         }
         let before = gap(self);
         self.y += before;
+        let join = if has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
+        self.y += join.top_pad;
         let mut start = 0usize;
         // Where floating images were placed for: (page count, column, excl length before).
         let mut floats_at: Option<(usize, usize, usize)> = None;
@@ -772,7 +822,7 @@ impl<'a> Paginator<'a> {
                 let oy = self.y - pl.lines[start].top;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
-                para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &mut decor);
+                para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &join, &mut decor);
                 for d in decor {
                     self.push(d);
                 }
@@ -819,7 +869,8 @@ impl<'a> Paginator<'a> {
             // The rest of the paragraph may now be in a narrower or wider column.
             start = end;
         }
-        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after });
+        self.y += join.bottom_pad;
+        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders });
         self.pending_after = g.after;
     }
 

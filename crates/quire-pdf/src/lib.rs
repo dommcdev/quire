@@ -216,7 +216,12 @@ impl Ctx<'_> {
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
         for it in items {
             match it {
-                Item::Rect { x, y, w, h, color } | Item::Line { x, y, w, h, color, .. } => fill_rect(s, *x, *y, *w, *h, *color),
+                Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
+                Item::Line { x, y, w, h, color, style } => {
+                    for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
+                        fill_rect(s, x, y, w, h, *color);
+                    }
+                }
                 Item::Image { x, y, w, h, media, crop, front: false, .. } => {
                     let media = media.clone();
                     self.draw_image(s, &media, *x, *y, *w, *h, *crop);
