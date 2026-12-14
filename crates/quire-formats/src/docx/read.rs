@@ -1010,11 +1010,18 @@ impl Reader<'_> {
                                     _ => VAlign::Top,
                                 }
                             }
+                            "w:textDirection" => {
+                                cp.text_dir = match c.val() {
+                                    Some("tbRl" | "tbRlV") => TextDirection::TbRl,
+                                    Some("btLr") => TextDirection::BtLr,
+                                    _ => TextDirection::Horizontal,
+                                }
+                            }
                             "w:tcMar" => cp.margins = read_margins(c),
                             _ => {}
                         }
                     }
-                    cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:tcMar"]);
+                    cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]);
                 }
                 let mut blocks = Vec::new();
                 self.read_blocks(tc, &mut blocks, fields, false);

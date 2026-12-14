@@ -1244,12 +1244,20 @@ impl Editor {
     }
 
     /// Word, character and paragraph counts of the selection (or document).
+    /// Returns `(words, chars, paragraphs)`.
     pub fn counts(&self, whole: bool) -> (usize, usize, usize) {
+        let (w, c, _, p) = self.counts_detailed(whole);
+        (w, c, p)
+    }
+
+    /// Returns `(words, chars, chars_excluding_spaces, paragraphs)`.
+    pub fn counts_detailed(&self, whole: bool) -> (usize, usize, usize, usize) {
         let text = if whole || self.sel.is_collapsed() { self.doc.plain_text() } else { self.selected_text() };
         let words = text.unicode_words().count();
         let chars = text.chars().filter(|&c| c != '\n').count();
+        let chars_no_sp = text.chars().filter(|c| !c.is_whitespace()).count();
         let paras = text.lines().filter(|l| !l.trim().is_empty()).count();
-        (words, chars, paras)
+        (words, chars, chars_no_sp, paras)
     }
 }
 

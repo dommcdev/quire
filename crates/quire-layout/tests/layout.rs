@@ -979,3 +979,25 @@ fn table_diagonal_borders_emit_line_shapes() {
         .collect();
     assert_eq!(diag_shapes, vec![false, true]);
 }
+
+#[test]
+fn table_vertical_text_direction_emits_rotated_shape_text() {
+    let mut d = Document::default();
+    let mut tbl = Table::new(1, 2, 9360, Arc::default());
+    tbl.rows[0].cells[0].props.text_dir = TextDirection::TbRl;
+    tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Top to Bottom", Arc::default()))];
+    tbl.rows[0].cells[1].props.text_dir = TextDirection::BtLr;
+    tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Bottom to Top", Arc::default()))];
+    d.body = vec![Block::Table(Arc::new(tbl))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let rots: Vec<f32> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Shape { text, .. } if !text.is_empty() => Some(text[0].rot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rots, vec![90.0, 270.0]);
+}

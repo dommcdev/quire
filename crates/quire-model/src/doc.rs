@@ -558,6 +558,17 @@ pub struct Margins {
     pub right: Option<Twips>,
 }
 
+/// Text flow direction inside a table cell (`w:textDirection`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextDirection {
+    #[default]
+    Horizontal,
+    /// Top-to-bottom, right-to-left (rotated 90° clockwise: `tbRl`).
+    TbRl,
+    /// Bottom-to-top, left-to-right (rotated 270° clockwise / 90° CCW: `btLr`).
+    BtLr,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CellProps {
     pub width: TblWidth,
@@ -570,6 +581,7 @@ pub struct CellProps {
     pub diag_up: Option<Border>,
     pub shading: Option<Rgb>,
     pub v_align: VAlign,
+    pub text_dir: TextDirection,
     pub margins: Margins,
     pub extra: Extra,
 }

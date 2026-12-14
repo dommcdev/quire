@@ -247,12 +247,15 @@ pub(crate) fn layout_table(
         content_h: f32,
         v_merge: VMerge,
         v_align: VAlign,
+        text_dir: TextDirection,
         shading: Option<Rgb>,
         borders: Borders,
         diag_down: Option<Border>,
         diag_up: Option<Border>,
         mt: f32,
+        ml: f32,
         mb: f32,
+        mr: f32,
     }
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
@@ -279,23 +282,47 @@ pub(crate) fn layout_table(
                 let mut prefix = path.clone();
                 prefix.push(ri as u32);
                 prefix.push(ci as u32);
-                content_h = layout_unpaged(
-                    eng,
-                    doc,
-                    blocks,
-                    story,
-                    &prefix,
-                    (cw - ml - mr).max(4.0),
-                    counter,
-                    page_text,
-                    None,
-                    &mut items,
-                );
-                items = items
-                    .iter()
-                    .map(|it| offset(it, col_x[col] + ml, mt))
-                    .collect();
-                row_h = row_h.max(content_h + mt + mb);
+                let vertical = cell.props.text_dir != TextDirection::Horizontal;
+                if vertical {
+                    // Lay out vertical cell text along the row height (or natural text width if auto).
+                    let row_target = row.props.height.map(|(h, _)| (pt(h) - mt - mb).max(16.0));
+                    let avail_len = match row_target {
+                        Some(h) => h,
+                        None => {
+                            let mut probe = Vec::new();
+                            layout_unpaged(eng, doc, blocks, story, &prefix, 20_000.0, counter, page_text, None, &mut probe);
+                            probe
+                                .iter()
+                                .filter_map(|it| match it {
+                                    Item::Para(pp) => Some(pp.layout.lines.iter().map(|l| l.right - l.left).fold(0.0f32, f32::max)),
+                                    _ => None,
+                                })
+                                .fold(24.0f32, f32::max)
+                                .min(360.0)
+                                + 2.0
+                        }
+                    };
+                    content_h = layout_unpaged(eng, doc, blocks, story, &prefix, avail_len, counter, page_text, None, &mut items);
+                    row_h = row_h.max(avail_len + mt + mb);
+                } else {
+                    content_h = layout_unpaged(
+                        eng,
+                        doc,
+                        blocks,
+                        story,
+                        &prefix,
+                        (cw - ml - mr).max(4.0),
+                        counter,
+                        page_text,
+                        None,
+                        &mut items,
+                    );
+                    items = items
+                        .iter()
+                        .map(|it| offset(it, col_x[col] + ml, mt))
+                        .collect();
+                    row_h = row_h.max(content_h + mt + mb);
+                }
             }
             cells.push(CellOut {
                 col,
@@ -304,6 +331,7 @@ pub(crate) fn layout_table(
                 content_h,
                 v_merge: cell.props.v_merge,
                 v_align: cell.props.v_align,
+                text_dir: cell.props.text_dir,
                 shading: cell.props.shading.or(cond.shading),
                 borders: Borders {
                     top: cell.props.borders.top.or(cond.borders.top),
@@ -316,7 +344,9 @@ pub(crate) fn layout_table(
                 diag_down: cell.props.diag_down,
                 diag_up: cell.props.diag_up,
                 mt,
+                ml,
                 mb,
+                mr,
             });
             col += span;
         }
@@ -390,12 +420,48 @@ pub(crate) fn layout_table(
                         color: s,
                     });
                 }
-                let dy = match c.v_align {
-                    VAlign::Top => 0.0,
-                    VAlign::Center => ((span_h - c.content_h - c.mt - c.mb) / 2.0).max(0.0),
-                    VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
-                };
-                items.extend(c.items.iter().map(|it| offset(it, 0.0, dy)));
+                if c.text_dir != TextDirection::Horizontal {
+                    let cw = (x1 - x0).max(1.0);
+                    let ch = span_h.max(1.0);
+                    let cx = x0 + cw / 2.0;
+                    let cy = ch / 2.0;
+                    let iw = (ch - c.mt - c.mb).max(4.0);
+                    let avail = (cw - c.ml - c.mr).max(4.0);
+                    let dy = match c.v_align {
+                        VAlign::Top => 0.0,
+                        VAlign::Center => ((avail - c.content_h) / 2.0).max(0.0),
+                        VAlign::Bottom => (avail - c.content_h).max(0.0),
+                    };
+                    let ox = cx - iw / 2.0;
+                    let oy = cy - avail / 2.0 + dy;
+                    let rot = if c.text_dir == TextDirection::TbRl { 90.0 } else { 270.0 };
+                    let rotated: Vec<Item> = c.items.iter().map(|it| offset(it, ox, oy)).collect();
+                    let drawing = std::sync::Arc::new(Drawing {
+                        cx: units::pt_to_emu(cw),
+                        cy: units::pt_to_emu(ch),
+                        anchor: None,
+                        parts: Vec::new(),
+                        source_xml: "".into(),
+                        chart_data: None,
+                    });
+                    items.push(Item::Shape {
+                        x: x0,
+                        y: 0.0,
+                        w: cw,
+                        h: ch,
+                        drawing,
+                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0] }],
+                        src: None,
+                        front: false,
+                    });
+                } else {
+                    let dy = match c.v_align {
+                        VAlign::Top => 0.0,
+                        VAlign::Center => ((span_h - c.content_h - c.mt - c.mb) / 2.0).max(0.0),
+                        VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
+                    };
+                    items.extend(c.items.iter().map(|it| offset(it, 0.0, dy)));
+                }
                 // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
                 for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
                     if let Some(b) = diag

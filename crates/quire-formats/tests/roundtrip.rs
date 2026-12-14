@@ -1355,3 +1355,20 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
     assert_eq!(t.rows[0].cells[0].props.diag_down.unwrap().color, Color::Rgb(Rgb(0x1A73E8)));
     assert_eq!(t.rows[0].cells[1].props.diag_up.unwrap().style, BorderStyle::Dashed);
 }
+
+#[test]
+fn table_cell_text_direction_roundtrip() {
+    let mut doc = Document::default();
+    let mut tbl = Table::new(1, 2, 9360, Arc::default());
+    tbl.rows[0].cells[0].props.text_dir = TextDirection::TbRl;
+    tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Vertical CW", Arc::default()))];
+    tbl.rows[0].cells[1].props.text_dir = TextDirection::BtLr;
+    tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Vertical CCW", Arc::default()))];
+    doc.body = vec![Block::Table(Arc::new(tbl))];
+
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "vtext.docx").unwrap();
+    let Block::Table(t) = &back.body[0] else { panic!("expected table") };
+    assert_eq!(t.rows[0].cells[0].props.text_dir, TextDirection::TbRl);
+    assert_eq!(t.rows[0].cells[1].props.text_dir, TextDirection::BtLr);
+}

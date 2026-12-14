@@ -688,6 +688,11 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             if let Some(m) = margins_xml("w:tcMar", &c.margins) {
                 k.push(("w:tcMar", m));
             }
+            match c.text_dir {
+                TextDirection::TbRl => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRl\"/>".into())),
+                TextDirection::BtLr => k.push(("w:textDirection", "<w:textDirection w:val=\"btLr\"/>".into())),
+                TextDirection::Horizontal => {}
+            }
             match c.v_align {
                 VAlign::Center => k.push(("w:vAlign", "<w:vAlign w:val=\"center\"/>".into())),
                 VAlign::Bottom => k.push(("w:vAlign", "<w:vAlign w:val=\"bottom\"/>".into())),

@@ -56,7 +56,7 @@ pub fn list(doc: &Path) -> Vec<Version> {
             Some(Version { file, ms, size })
         })
         .collect();
-    out.sort_by(|a, b| b.ms.cmp(&a.ms));
+    out.sort_by_key(|a| std::cmp::Reverse(a.ms));
     out
 }
 

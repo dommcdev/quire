@@ -21,6 +21,7 @@ fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El
 }
 
 /// `frag` with misspelled byte ranges (relative to `s`) underlined in red waves.
+#[allow(clippy::too_many_arguments)]
 fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], out: &mut Vec<El>) {
     if s.is_empty() || st.hidden {
         return;
@@ -42,7 +43,7 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         0.0
     };
     let make = |dx: f32, dy: f32, col: Color| {
-        let mut el = text(s.to_owned()).font(ts.clone()).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
+        let mut el = text(s.to_owned()).font(ts).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
         if (st.scale_x - 1.0).abs() > 0.005 {
             el = el.scale_xy(st.scale_x, 1.0);
         }

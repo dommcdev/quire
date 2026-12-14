@@ -1368,19 +1368,59 @@ pub fn dialog(s: &App) -> Option<El> {
             )
         }
         Dialog::WordCount => {
-            let (w, c, p) = s.ed.counts(false);
+            let (w_all, c_all, c_nosp_all, p_all) = s.ed.counts_detailed(true);
+            let has_sel = !s.ed.sel.is_collapsed();
+            let (w_sel, c_sel, c_nosp_sel, p_sel) = if has_sel {
+                s.ed.counts_detailed(false)
+            } else {
+                (w_all, c_all, c_nosp_all, p_all)
+            };
+            let fmt = |sel_v: usize, all_v: usize| {
+                if has_sel {
+                    format!("{sel_v} of {all_v}")
+                } else {
+                    all_v.to_string()
+                }
+            };
             let pages = s.layout.pages.len();
-            let line = |k: &str, v: String| row().w_full().child(text(k.to_owned()).font(theme::UI).color(theme::text())).child(spacer()).child(text(v).font(theme::UI_MEDIUM).color(theme::text()));
+            let line = |k: &str, v: String| {
+                row()
+                    .w_full()
+                    .child(text(k.to_owned()).font(theme::UI).color(theme::text()))
+                    .child(spacer())
+                    .child(text(v).font(theme::UI_MEDIUM).color(theme::text()))
+            };
+            let show_chip = s.prefs.word_count_chip;
             card(
                 "Word count",
-                360.0,
+                380.0,
                 col()
                     .gap(10.0)
                     .w_full()
                     .child(line("Pages", pages.to_string()))
-                    .child(line("Words", w.to_string()))
-                    .child(line("Characters", c.to_string()))
-                    .child(line("Paragraphs", p.to_string()))
+                    .child(line("Words", fmt(w_sel, w_all)))
+                    .child(line("Characters", fmt(c_sel, c_all)))
+                    .child(line("Characters excluding spaces", fmt(c_nosp_sel, c_nosp_all)))
+                    .child(line("Paragraphs", fmt(p_sel, p_all)))
+                    .child(el().w_full().h(1.0).fill(theme::divider()).my(2.0))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .cursor(rune::Cursor::Pointer)
+                            .child(
+                                row()
+                                    .size(16.0, 16.0)
+                                    .center()
+                                    .radius(3.0)
+                                    .fill(if show_chip { theme::accent() } else { Color::TRANSPARENT })
+                                    .outline(1.5, 0.0, if show_chip { theme::accent() } else { theme::icon() })
+                                    .children(show_chip.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
+                            )
+                            .child(text("Display word count while typing").font(theme::UI).color(theme::text()))
+                            .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleWordCountChip, tx)),
+                    )
                     .child(row().w_full().child(spacer()).child(button("OK", true, |s, _| s.dialog = None))),
             )
         }
