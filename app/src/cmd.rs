@@ -93,6 +93,8 @@ pub enum Cmd {
     Watermark,
     HeaderFooterOptions,
     VersionHistory,
+    /// Insert an equation, or edit the one beside the caret or selected.
+    Equation,
     /// Bring back a saved version (replacing the document, unsaved) or open it as a copy.
     RestoreVersion(usize),
     OpenVersion(usize),
@@ -522,6 +524,17 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::Equation => {
+            let target = equation_at(s);
+            let src = target.as_ref().and_then(|p| s.ed.doc.para_at(p).and_then(|q| q.object_index(p.off()).and_then(|i| q.objects.get(i).cloned()))).and_then(|o| match o {
+                Inline::Opaque(x) => quire_formats::omml::to_latex(&x),
+                _ => None,
+            });
+            s.equation = TextEdit::new(src.unwrap_or_default());
+            s.equation_target = target;
+            s.dialog = Some(Dialog::Equation);
+            tx.focus("eq-src", true);
+        }
         Cmd::VersionHistory => match s.path.clone() {
             Some(p) => {
                 s.versions = crate::history::list(&p);
@@ -1404,6 +1417,51 @@ pub fn apply_hf_dialog(s: &mut App, tx: &mut Tx) {
         }
     });
     Arc::make_mut(&mut s.ed.doc.settings).even_and_odd_headers = d.odd_even;
+    s.after_edit(tx);
+}
+
+fn is_math(o: &Inline) -> bool {
+    matches!(o, Inline::Opaque(x) if x.starts_with("<m:oMath"))
+}
+
+/// The equation selected, or right beside the caret: its object's position.
+pub fn equation_at(s: &App) -> Option<Pos> {
+    let (a, b) = (s.ed.sel.start(), s.ed.sel.end());
+    let p = s.ed.doc.para_at(a)?;
+    let at = |off: usize| p.object_index(off).and_then(|i| p.objects.get(i)).is_some_and(is_math).then(|| a.at(off));
+    if a.path == b.path && b.off() == a.off() + OBJ.len_utf8() {
+        return at(a.off());
+    }
+    if !s.ed.sel.is_collapsed() {
+        return None;
+    }
+    let off = a.off();
+    at(off).or_else(|| p.text[..off].chars().next_back().filter(|c| *c == OBJ).and_then(|c| at(off - c.len_utf8())))
+}
+
+/// Inserts the typed equation, or puts it in place of the one being edited.
+pub fn apply_equation(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    tx.blur();
+    let src = s.equation.text.trim().to_owned();
+    if src.is_empty() {
+        return;
+    }
+    let xml: Arc<str> = quire_formats::omml::from_latex(&src).into();
+    s.ed.now = s.now;
+    match s.equation_target.take() {
+        Some(pos) => {
+            s.ed.checkpoint(EditKind::Other);
+            if let Some(p) = s.ed.doc.para_mut(pos.story, &pos.path)
+                && let Some(i) = p.object_index(pos.off())
+                && let Some(o) = p.objects.get_mut(i)
+            {
+                *o = Inline::Opaque(xml);
+                p.touch();
+            }
+        }
+        None => s.ed.insert_inline(Inline::Opaque(xml)),
+    }
     s.after_edit(tx);
 }
 

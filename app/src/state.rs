@@ -43,6 +43,8 @@ pub enum Dialog {
     HeaderFooterOptions,
     /// Saved versions of the document (listed in `App::versions`).
     VersionHistory,
+    /// An equation typed in the LaTeX-like syntax (`App::equation`), new or replacing one.
+    Equation,
     /// Colour adjustments of the selected picture (applied as they're chosen).
     ImageOptions,
     Error(String),
@@ -154,6 +156,9 @@ pub struct App {
     pub watermark_dialog: WatermarkDialog,
     pub hf_dialog: HfDialog,
     pub versions: Vec<crate::history::Version>,
+    /// The equation being typed, and the one it replaces (its object's position).
+    pub equation: TextEdit,
+    pub equation_target: Option<Pos>,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -257,6 +262,8 @@ impl App {
             watermark_dialog: Default::default(),
             hf_dialog: Default::default(),
             versions: Vec::new(),
+            equation: TextEdit::default(),
+            equation_target: None,
             menu: None,
             dropdown: None,
             dialog: None,

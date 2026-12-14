@@ -113,6 +113,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
         .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
+        .item(icon_item("Equation", &ic::FUNCTIONS, Cmd::Equation))
         .separator()
         .item(
             sub(
@@ -1354,6 +1355,21 @@ pub fn dialog(s: &App) -> Option<El> {
         Dialog::ParaBorders => border_dialog(s),
         Dialog::Watermark => watermark_dialog(s),
         Dialog::ImageOptions => image_options(s),
+        Dialog::Equation => card(
+            if s.equation_target.is_some() { "Edit equation" } else { "Insert equation" },
+            560.0,
+            col()
+                .gap(12.0)
+                .w_full()
+                .child(field(&s.equation, "eq-src", r"x^2 + \frac{a}{b}", |s| &mut s.equation).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_equation(s, tx)))
+                .child(
+                    text(r"Write it as in LaTeX: x^2, a_{ij}, \frac{a}{b}, \sqrt{x}, \sqrt[3]{x}, \sum_{i=1}^{n}, \int_0^1, \left( … \right), \alpha \beta \pi, \le \ne \infty \to, \sin \log.")
+                        .font(theme::UI_SMALL)
+                        .color(theme::text_dim())
+                        .wrap(),
+                )
+                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.equation_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_equation))),
+        ),
         Dialog::VersionHistory => {
             let now = crate::history::now_ms();
             let mut list = col().gap(2.0).w_full();
@@ -2175,6 +2191,9 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         .separator()
         .item(icon_item("Insert link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"));
+    if cmd::equation_at(s).is_some() {
+        m = m.separator().item(icon_item("Edit equation", &ic::FUNCTIONS, Cmd::Equation));
+    }
     // A numbered list item can restart or continue its numbering.
     let numbered = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering).numbering.flatten()).is_some_and(|nr| s.ed.doc.numbering.kind_of(nr.num_id) == Some(ListKind::Numbered));
     if numbered {
