@@ -863,8 +863,13 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             } else if s.paint_format.is_some() {
                 s.paint_format = None;
             } else if !matches!(s.ed.sel.focus.story, Story::Body) {
-                // Leave header/footer/footnote editing.
-                let p = s.ed.doc.story_start(Story::Body);
+                // Leave header/footer/footnote/endnote editing, returning to the note reference when applicable.
+                let p = match s.ed.sel.focus.story {
+                    Story::Footnote(id) => find_note_ref(&s.ed.doc, id, false),
+                    Story::Endnote(id) => find_note_ref(&s.ed.doc, id, true),
+                    _ => None,
+                }
+                .unwrap_or_else(|| s.ed.doc.story_start(Story::Body));
                 s.ed.move_to(p, false);
             }
         }
@@ -1420,6 +1425,55 @@ fn section_break(s: &mut App, next_page: bool) {
         p.section = Some(Arc::new(sect));
     }
     s.ed.sel = Selection::caret(after);
+}
+
+/// Locates the position right after the reference to footnote/endnote `id` in the document body.
+pub fn find_note_ref(doc: &Document, id: u32, endnote: bool) -> Option<Pos> {
+    fn search_blocks(blocks: &[Block], prefix: &mut Vec<u32>, id: u32, endnote: bool) -> Option<Pos> {
+        for (bi, b) in blocks.iter().enumerate() {
+            prefix.push(bi as u32);
+            match b {
+                Block::Para(p) => {
+                    for (oi, o) in p.objects.iter().enumerate() {
+                        let matched = match o {
+                            Inline::FootnoteRef(n) if !endnote && *n == id => true,
+                            Inline::EndnoteRef(n) if endnote && *n == id => true,
+                            _ => false,
+                        };
+                        if matched {
+                            let off = p
+                                .text
+                                .match_indices(OBJ)
+                                .nth(oi)
+                                .map_or(p.len(), |(at, _)| (at + OBJ.len_utf8()).min(p.len()));
+                            return Some(Pos {
+                                story: Story::Body,
+                                path: prefix.iter().copied().collect(),
+                                offset: off as u32,
+                            });
+                        }
+                    }
+                }
+                Block::Table(t) => {
+                    for (ri, r) in t.rows.iter().enumerate() {
+                        prefix.push(ri as u32);
+                        for (ci, c) in r.cells.iter().enumerate() {
+                            prefix.push(ci as u32);
+                            if let Some(pos) = search_blocks(&c.blocks, prefix, id, endnote) {
+                                return Some(pos);
+                            }
+                            prefix.pop();
+                        }
+                        prefix.pop();
+                    }
+                }
+            }
+            prefix.pop();
+        }
+        None
+    }
+    let mut path = Vec::new();
+    search_blocks(&doc.body, &mut path, id, endnote)
 }
 
 fn footnote(s: &mut App) {

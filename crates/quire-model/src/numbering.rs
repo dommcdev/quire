@@ -15,6 +15,8 @@ pub enum NumFormat {
     UpperLetter,
     LowerRoman,
     UpperRoman,
+    /// Chicago footnote symbols: `*`, `†`, `‡`, `§`, `**`, `††`, …
+    Chicago,
     Bullet,
     None,
     /// Anything else Word knows (`ordinal`, `chineseCounting`, …): counted as decimal, kept for
@@ -31,6 +33,7 @@ impl NumFormat {
             "upperLetter" => NumFormat::UpperLetter,
             "lowerRoman" => NumFormat::LowerRoman,
             "upperRoman" => NumFormat::UpperRoman,
+            "chicago" => NumFormat::Chicago,
             "bullet" => NumFormat::Bullet,
             "none" => NumFormat::None,
             o => NumFormat::Other(o.into()),
@@ -45,6 +48,7 @@ impl NumFormat {
             NumFormat::UpperLetter => "upperLetter",
             NumFormat::LowerRoman => "lowerRoman",
             NumFormat::UpperRoman => "upperRoman",
+            NumFormat::Chicago => "chicago",
             NumFormat::Bullet => "bullet",
             NumFormat::None => "none",
             NumFormat::Other(s) => s,
@@ -59,9 +63,20 @@ impl NumFormat {
             NumFormat::UpperLetter => letters(n).to_uppercase(),
             NumFormat::LowerRoman => roman(n).to_lowercase(),
             NumFormat::UpperRoman => roman(n),
+            NumFormat::Chicago => chicago(n),
             NumFormat::Bullet | NumFormat::None => String::new(),
         }
     }
+}
+
+/// Chicago manual footnote markers: `*`, `†`, `‡`, `§`, `**`, `††`, …
+fn chicago(n: u32) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    const SYMS: [char; 4] = ['*', '†', '‡', '§'];
+    let idx = (n - 1) as usize;
+    std::iter::repeat_n(SYMS[idx % 4], idx / 4 + 1).collect()
 }
 
 /// a, b, …, z, aa, bb, … (Word repeats the letter).
@@ -415,6 +430,12 @@ mod tests {
         assert_eq!(letters(1), "a");
         assert_eq!(letters(27), "aa");
         assert_eq!(NumFormat::LowerRoman.format(4), "iv");
+        assert_eq!(NumFormat::Chicago.format(1), "*");
+        assert_eq!(NumFormat::Chicago.format(2), "†");
+        assert_eq!(NumFormat::Chicago.format(3), "‡");
+        assert_eq!(NumFormat::Chicago.format(4), "§");
+        assert_eq!(NumFormat::Chicago.format(5), "**");
+        assert_eq!(NumFormat::Chicago.format(6), "††");
     }
 
     #[test]

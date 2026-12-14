@@ -2354,6 +2354,45 @@ fn patch_settings(x: &str, doc: &Document) -> String {
     toggle_setting(&mut x, "w:mirrorMargins", doc.settings.mirror_margins, &after_mirror);
     toggle_setting(&mut x, "w:gutterAtTop", doc.settings.gutter_at_top, &after_gutter_top);
     toggle_setting(&mut x, "w:evenAndOddHeaders", doc.settings.even_and_odd_headers, &after_even_odd);
+    // Footnote & endnote document properties (ECMA-376 CT_Settings: footnotePr, endnotePr, compat).
+    let after_ftn = [
+        "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema",
+        "<w:themeFontLang", "<w:clrSchemeMapping", "<w:shapeDefaults", "<w:decimalSymbol", "</w:settings>",
+    ];
+    let has_ftn_pr = doc.settings.footnote_fmt.is_some() || doc.settings.footnote_start > 1;
+    if has_ftn_pr && !x.contains("<w:footnotePr") {
+        let mut s = String::from("<w:footnotePr>");
+        if let Some(fmt) = &doc.settings.footnote_fmt {
+            write!(s, "<w:numFmt w:val=\"{}\"/>", escape(fmt.as_ooxml())).ok();
+        }
+        if doc.settings.footnote_start > 1 {
+            write!(s, "<w:numStart w:val=\"{}\"/>", doc.settings.footnote_start).ok();
+        }
+        s.push_str("</w:footnotePr>");
+        if let Some(at) = after_ftn.iter().filter_map(|t| x.find(t)).min() {
+            x.insert_str(at, &s);
+        }
+    }
+    let after_edn = &after_ftn[1..];
+    let has_edn_pr = doc.settings.endnotes_at_section_end
+        || doc.settings.endnote_fmt.is_some()
+        || doc.settings.endnote_start > 1;
+    if has_edn_pr && !x.contains("<w:endnotePr") {
+        let mut s = String::from("<w:endnotePr>");
+        if doc.settings.endnotes_at_section_end {
+            s.push_str("<w:pos w:val=\"sectEnd\"/>");
+        }
+        if let Some(fmt) = &doc.settings.endnote_fmt {
+            write!(s, "<w:numFmt w:val=\"{}\"/>", escape(fmt.as_ooxml())).ok();
+        }
+        if doc.settings.endnote_start > 1 {
+            write!(s, "<w:numStart w:val=\"{}\"/>", doc.settings.endnote_start).ok();
+        }
+        s.push_str("</w:endnotePr>");
+        if let Some(at) = after_edn.iter().filter_map(|t| x.find(t)).min() {
+            x.insert_str(at, &s);
+        }
+    }
     x
 }
 

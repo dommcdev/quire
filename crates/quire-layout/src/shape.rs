@@ -332,25 +332,34 @@ impl Shaper {
                     }
                 }
                 Inline::FootnoteRef(id) => {
-                    let n = doc
+                    let idx = doc
                         .footnotes
                         .iter()
                         .position(|n| n.id == *id)
                         .map_or(*id as usize, |i| i + 1);
+                    let start = doc.settings.footnote_start.max(1);
+                    let n = start.saturating_add(idx as u32).saturating_sub(1);
+                    let text = match &doc.settings.footnote_fmt {
+                        Some(fmt) => fmt.format(n),
+                        None => n.to_string(),
+                    };
                     ObjBox::Text {
-                        text: n.to_string().into(),
+                        text: text.into(),
                         style: style_at,
                         w: 0.0,
                     }
                 }
                 Inline::EndnoteRef(id) => {
-                    let n = doc
+                    let idx = doc
                         .endnotes
                         .iter()
                         .position(|n| n.id == *id)
                         .map_or(*id as usize, |i| i + 1);
+                    let start = doc.settings.endnote_start.max(1);
+                    let n = start.saturating_add(idx as u32).saturating_sub(1);
+                    let fmt = doc.settings.endnote_fmt.as_ref().unwrap_or(&numbering::NumFormat::LowerRoman);
                     ObjBox::Text {
-                        text: numbering::NumFormat::LowerRoman.format(n as u32).into(),
+                        text: fmt.format(n).into(),
                         style: style_at,
                         w: 0.0,
                     }

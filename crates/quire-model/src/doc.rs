@@ -1185,6 +1185,14 @@ pub struct Settings {
     pub compat_mode: u8,
     /// `w:endnotePr/w:pos w:val="sectEnd"`: place endnotes at each section end instead of doc end.
     pub endnotes_at_section_end: bool,
+    /// Custom footnote numbering format (`w:footnotePr/w:numFmt`), defaulting to decimal.
+    pub footnote_fmt: Option<crate::numbering::NumFormat>,
+    /// Custom endnote numbering format (`w:endnotePr/w:numFmt`), defaulting to lowerRoman.
+    pub endnote_fmt: Option<crate::numbering::NumFormat>,
+    /// Starting number for footnotes (`w:footnotePr/w:numStart`; 0 means default 1).
+    pub footnote_start: u32,
+    /// Starting number for endnotes (`w:endnotePr/w:numStart`; 0 means default 1).
+    pub endnote_start: u32,
     /// `w:compat/w:suppressTopSpacing`: drop space before at the top of every page (even explicit breaks).
     pub suppress_top_spacing: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.

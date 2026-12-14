@@ -1365,6 +1365,12 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             } else if d.clicks >= 3 {
                 s.ed.select_paragraph(&pos);
             } else if d.press_mods().cmd
+                && let Some(target) = note_jump_target(&s.ed.doc, &pos)
+            {
+                // Ctrl+click on a footnote/endnote reference jumps between body and note.
+                s.ed.move_to(target, false);
+                s.reveal_caret(tx);
+            } else if d.press_mods().cmd
                 && let Some(url) = s.ed.doc.para_at(&pos).and_then(|p| p.props_at((pos.off() + 1).min(p.len())).link.clone())
             {
                 // Ctrl+click follows a link.
@@ -1493,6 +1499,45 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
 }
 
 /// A bookmark by name, or a heading whose text matches (the table of contents' links).
+/// If `pos` sits on (or right after) a footnote or endnote reference, returns the jump target:
+/// from Body → into the note body (after its leading ref), or from a Note → back to the Body ref.
+fn note_jump_target(doc: &Document, pos: &Pos) -> Option<Pos> {
+    let para = doc.para_at(pos)?;
+    let at = pos.off().min(para.len());
+    let prev = para.text[..at].char_indices().next_back().map(|(i, _)| i);
+    let idx = para.object_index(at).or_else(|| prev.and_then(|p| para.object_index(p)))?;
+    let obj = para.objects.get(idx)?;
+    let (id, is_endnote) = match obj {
+        Inline::FootnoteRef(id) => (*id, false),
+        Inline::EndnoteRef(id) => (*id, true),
+        _ => return None,
+    };
+    if matches!(pos.story, Story::Footnote(_) | Story::Endnote(_)) {
+        return crate::cmd::find_note_ref(doc, id, is_endnote);
+    }
+    let story = if is_endnote { Story::Endnote(id) } else { Story::Footnote(id) };
+    let note = if is_endnote {
+        doc.endnotes.iter().find(|n| n.id == id)
+    } else {
+        doc.footnotes.iter().find(|n| n.id == id)
+    }?;
+    // Place caret right after the note's leading ref object (and optional space).
+    let off = note
+        .blocks
+        .first()
+        .and_then(|b| match b {
+            Block::Para(p) => Some(p.len().min(if p.text.starts_with(OBJ) {
+                let after_obj = OBJ.len_utf8();
+                if p.text[after_obj..].starts_with(' ') { after_obj + 1 } else { after_obj }
+            } else {
+                0
+            })),
+            _ => None,
+        })
+        .unwrap_or(0);
+    Some(Pos { story, path: [0u32].into_iter().collect(), offset: off as u32 })
+}
+
 fn find_bookmark_or_heading(s: &App, name: &str) -> Option<Pos> {
     for path in s.ed.doc.para_paths(Story::Body) {
         let p = s.ed.doc.para(Story::Body, &path)?;

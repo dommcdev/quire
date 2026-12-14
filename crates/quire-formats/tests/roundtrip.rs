@@ -1372,3 +1372,39 @@ fn table_cell_text_direction_roundtrip() {
     assert_eq!(t.rows[0].cells[0].props.text_dir, TextDirection::TbRl);
     assert_eq!(t.rows[0].cells[1].props.text_dir, TextDirection::BtLr);
 }
+
+#[test]
+fn footnote_and_endnote_custom_numbering_roundtrip() {
+    let mut doc = Document::default();
+    let st = Arc::make_mut(&mut doc.settings);
+    st.footnote_fmt = Some(quire_model::numbering::NumFormat::Chicago);
+    st.footnote_start = 2;
+    st.endnote_fmt = Some(quire_model::numbering::NumFormat::UpperLetter);
+    st.endnote_start = 3;
+    st.endnotes_at_section_end = true;
+
+    let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let mut p = Paragraph::new("Body text", Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
+    p.insert_str(p.len(), " and more", &Arc::default());
+    p.insert_object(p.len(), Inline::EndnoteRef(1), &sup);
+    doc.body = vec![Block::para(p)];
+
+    let mut fn_p = Paragraph::default();
+    fn_p.insert_object(0, Inline::FootnoteRef(1), &sup);
+    fn_p.insert_str(fn_p.len(), " First footnote.", &Arc::default());
+    Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fn_p)] });
+
+    let mut en_p = Paragraph::default();
+    en_p.insert_object(0, Inline::EndnoteRef(1), &sup);
+    en_p.insert_str(en_p.len(), " First endnote.", &Arc::default());
+    Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(en_p)] });
+
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "notes-fmt.docx").unwrap();
+    assert_eq!(back.settings.footnote_fmt, Some(quire_model::numbering::NumFormat::Chicago));
+    assert_eq!(back.settings.footnote_start, 2);
+    assert_eq!(back.settings.endnote_fmt, Some(quire_model::numbering::NumFormat::UpperLetter));
+    assert_eq!(back.settings.endnote_start, 3);
+    assert!(back.settings.endnotes_at_section_end);
+}

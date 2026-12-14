@@ -449,6 +449,54 @@ pub fn generate_fixtures(dir: &Path) {
         doc.body.push(Block::para(rtl));
         save_fixture(dir, "12-dropcaps-rtl-effects.docx", &doc);
     }
+
+    // 13. Diagonal table borders (tl2br/tr2bl), vertical cell text (tbRl/btLr), custom footnote/endnote formats.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let st = Arc::make_mut(&mut doc.settings);
+        st.footnote_fmt = Some(quire_model::numbering::NumFormat::Chicago);
+        st.endnote_fmt = Some(quire_model::numbering::NumFormat::UpperLetter);
+
+        let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+        let mut intro = Paragraph::new("Table with diagonal borders, rotated cell text, Chicago footnotes", Arc::default());
+        intro.insert_object(intro.len(), Inline::FootnoteRef(1), &sup);
+        intro.insert_str(intro.len(), ", a second footnote", &Arc::default());
+        intro.insert_object(intro.len(), Inline::FootnoteRef(2), &sup);
+        intro.insert_str(intro.len(), ", and lettered endnotes", &Arc::default());
+        intro.insert_object(intro.len(), Inline::EndnoteRef(1), &sup);
+        intro.insert_str(intro.len(), ".", &Arc::default());
+        doc.body.push(Block::para(intro));
+
+        let mut tbl = Table::new(2, 3, 9360, Arc::default());
+        tbl.rows[0].props.height = Some((1440, HeightRule::AtLeast));
+        tbl.rows[0].cells[0].props.diag_down = Some(Border::single(8, Rgb(0x1A73E8)));
+        tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Diag Down", Arc::default()))];
+        tbl.rows[0].cells[1].props.text_dir = TextDirection::TbRl;
+        tbl.rows[0].cells[1].props.shading = Some(Rgb(0xEEF3FD));
+        tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Vertical CW", Arc::default()))];
+        tbl.rows[0].cells[2].props.text_dir = TextDirection::BtLr;
+        tbl.rows[0].cells[2].props.shading = Some(Rgb(0xFCE8E6));
+        tbl.rows[0].cells[2].blocks = vec![Block::para(Paragraph::new("Vertical CCW", Arc::default()))];
+        tbl.rows[1].cells[0].props.diag_up = Some(Border { style: BorderStyle::Dashed, size: 6, space: 0, color: Color::Rgb(Rgb(0xD93025)) });
+        tbl.rows[1].cells[0].blocks = vec![Block::para(Paragraph::new("Diag Up", Arc::default()))];
+        tbl.rows[1].cells[1].blocks = vec![Block::para(Paragraph::new("Standard cell", Arc::default()))];
+        tbl.rows[1].cells[2].blocks = vec![Block::para(Paragraph::new("Right cell", Arc::default()))];
+        doc.body.push(Block::Table(Arc::new(tbl)));
+
+        for (id, txt) in [(1u32, " First Chicago symbol footnote (*)."), (2u32, " Second Chicago symbol footnote (†).")] {
+            let mut p = Paragraph::default();
+            p.insert_object(0, Inline::FootnoteRef(id), &sup);
+            p.insert_str(p.len(), txt, &Arc::default());
+            Arc::make_mut(&mut doc.footnotes).push(Note { id, blocks: vec![Block::para(p)] });
+        }
+        let mut ep = Paragraph::default();
+        ep.insert_object(0, Inline::EndnoteRef(1), &sup);
+        ep.insert_str(ep.len(), " Upper-letter endnote (A).", &Arc::default());
+        Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
+
+        save_fixture(dir, "13-advanced-tables-notes.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.
@@ -647,11 +695,15 @@ pub fn run_compat(args: &[String]) {
         i += 1;
     }
 
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")))
-        .collect();
+    let mut files: Vec<PathBuf> = if dir.is_file() {
+        vec![dir.clone()]
+    } else {
+        fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")))
+            .collect()
+    };
     files.sort();
     if files.is_empty() {
         eprintln!("No .docx files in {}. Run `quire-cli fixtures {}` to create standard fixtures.", dir.display(), dir.display());

@@ -48,11 +48,19 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
-        settings.endnotes_at_section_end = x
-            .child("w:endnotePr")
-            .and_then(|e| e.child("w:pos"))
-            .and_then(|p| p.val())
-            == Some("sectEnd");
+        if let Some(fp) = x.child("w:footnotePr") {
+            settings.footnote_fmt = fp.child("w:numFmt").and_then(|e| e.val()).map(NumFormat::parse);
+            if let Some(st) = fp.child("w:numStart").and_then(|e| e.int("w:val")) {
+                settings.footnote_start = st.max(1) as u32;
+            }
+        }
+        if let Some(ep) = x.child("w:endnotePr") {
+            settings.endnotes_at_section_end = ep.child("w:pos").and_then(|p| p.val()) == Some("sectEnd");
+            settings.endnote_fmt = ep.child("w:numFmt").and_then(|e| e.val()).map(NumFormat::parse);
+            if let Some(st) = ep.child("w:numStart").and_then(|e| e.int("w:val")) {
+                settings.endnote_start = st.max(1) as u32;
+            }
+        }
         if let Some(c) = x.child("w:compat") {
             settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on())
                 || c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
