@@ -273,9 +273,11 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
     loop {
         // Wrapping: this line's usable span, and space to skip to clear objects.
-        let (gap, span_l, right_edge) = if bands.is_empty() { (0.0, geom.left, full_right) } else { line_span(bands, top, last_h, geom.left.min(geom.left + geom.first), full_right) };
+        let lo = geom.left.min(geom.left + geom.first);
+        let (gap, span_l, right_edge) = if bands.is_empty() { (0.0, lo, full_right) } else { line_span(bands, top, last_h, lo, full_right) };
         let indent = if first { geom.left + geom.first } else { geom.left };
-        let mut x = indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 });
+        // Lines pushed right by an object start at its edge (plus a positive first-line indent).
+        let mut x = if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
         let mut lbl_asc = 0.0f32;
         let mut lbl_desc = 0.0f32;
         if first && let Some(lb) = &label {

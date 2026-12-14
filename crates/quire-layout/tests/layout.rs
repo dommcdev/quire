@@ -135,3 +135,21 @@ fn tables_and_lists_lay_out() {
     let (label, _) = last.layout.label.as_ref().expect("numbered label");
     assert_eq!(&*label.text, "1.");
 }
+
+#[test]
+fn hanging_indent_first_line() {
+    // Left 0.5", hanging 0.25": the first line starts at 0.25", the rest at 0.5".
+    let words = "word ".repeat(80);
+    let mut d = doc(&[(words.as_str(), None)]);
+    single(&mut d, "Arial", 22);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        p.props.indent_left = Some(720);
+        p.props.indent_first = Some(-360);
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+    assert!((pp.layout.lines[0].left - 18.0).abs() < 0.01, "first line at {}", pp.layout.lines[0].left);
+    assert!((pp.layout.lines[1].left - 36.0).abs() < 0.01, "second line at {}", pp.layout.lines[1].left);
+}
