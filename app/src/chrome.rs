@@ -197,6 +197,10 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
                     MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(Pick::Cell))], false)),
+                    entry("Distribute columns", Cmd::DistributeColumns),
+                    entry(&pin_label(s), Cmd::PinHeaderRows),
+                    entry("Sort table A → Z", Cmd::SortTable(true)),
+                    entry("Sort table Z → A", Cmd::SortTable(false)),
                     entry("Table properties…", Cmd::TableProperties),
                     MenuEntry::Separator,
                     entry("Delete row", Cmd::DeleteRow),
@@ -1628,6 +1632,18 @@ fn table_dialog(s: &App) -> El {
     )
 }
 
+/// "Pin header row" for the caret's row, or "Unpin" when it already repeats.
+fn pin_label(s: &App) -> String {
+    let pos = &s.ed.sel.focus;
+    let Some((tpath, r, _)) = Document::enclosing_table(&pos.path) else { return "Pin header row".into() };
+    let pinned = s.ed.doc.table(pos.story, &tpath).and_then(|t| t.rows.get(r)).is_some_and(|row| row.props.header);
+    match (pinned, r) {
+        (true, _) => "Unpin header rows".into(),
+        (false, 0) => "Pin header row".into(),
+        (false, r) => format!("Pin up to row {}", r + 1),
+    }
+}
+
 /// A pill-shaped toggle used in the formatting dialogs.
 fn chip(label: &str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
     row()
@@ -1973,6 +1989,11 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Delete row", Cmd::DeleteRow))
             .item(item("Delete column", Cmd::DeleteCol))
             .item(item("Delete table", Cmd::DeleteTable))
+            .separator()
+            .item(item("Distribute columns", Cmd::DistributeColumns))
+            .item(item(&pin_label(s), Cmd::PinHeaderRows))
+            .item(item("Sort table A → Z", Cmd::SortTable(true)))
+            .item(item("Sort table Z → A", Cmd::SortTable(false)))
             .separator()
             .item(item("Table properties", Cmd::TableProperties));
     }

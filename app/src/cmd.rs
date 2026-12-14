@@ -75,6 +75,11 @@ pub enum Cmd {
     DeleteRow,
     DeleteCol,
     DeleteTable,
+    /// Repeat the rows down to the caret's on every page (or stop, if it already is one).
+    PinHeaderRows,
+    DistributeColumns,
+    /// Sort the table's body rows by the caret's column, A→Z (true) or Z→A.
+    SortTable(bool),
     Shortcuts,
     ToggleSpelling,
     Columns(u16),
@@ -452,7 +457,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::ClearFormatting => s.ed.clear_formatting(),
         Cmd::Case(c) => change_case(s, c),
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
-        Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable => table_cmd(s, &cmd),
+        Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable | Cmd::PinHeaderRows | Cmd::DistributeColumns | Cmd::SortTable(_) => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
         Cmd::ToggleSpelling => {
             s.prefs.spellcheck = !s.prefs.spellcheck;
@@ -1204,14 +1209,7 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
         }
         t.grid = grid.clone();
         // Cell widths follow the grid; a fixed-width table its total.
-        for r in 0..t.rows.len() {
-            let cols = t.cell_cols(r);
-            for (ci, &c0) in cols.iter().enumerate() {
-                let span = t.rows[r].cells[ci].span();
-                let w: i32 = grid[c0.min(grid.len())..(c0 + span).min(grid.len())].iter().sum();
-                t.rows[r].cells[ci].props.width = TblWidth { w, kind: WidthType::Dxa };
-            }
-        }
+        sync_cell_widths(t);
         if matches!(t.props.width.kind, WidthType::Dxa | WidthType::Pct) {
             t.props.width = TblWidth { w: grid.iter().sum(), kind: WidthType::Dxa };
         }
@@ -1321,6 +1319,19 @@ pub fn apply_watermark(s: &mut App, tx: &mut Tx) {
     s.after_edit(tx);
 }
 
+/// Each cell's width from the grid columns it spans.
+fn sync_cell_widths(t: &mut Table) {
+    let grid = t.grid.clone();
+    for r in 0..t.rows.len() {
+        let cols = t.cell_cols(r);
+        for (ci, &c0) in cols.iter().enumerate() {
+            let span = t.rows[r].cells[ci].span();
+            let w: i32 = grid[c0.min(grid.len())..(c0 + span).min(grid.len())].iter().sum();
+            t.rows[r].cells[ci].props.width = TblWidth { w, kind: WidthType::Dxa };
+        }
+    }
+}
+
 /// Sets the background of the selected cells (or the caret's).
 fn cell_color(s: &mut App, color: Option<Rgb>) {
     let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else {
@@ -1372,7 +1383,54 @@ fn table_cmd(s: &mut App, cmd: &Cmd) {
     s.ed.checkpoint(EditKind::Other);
     let col = s.ed.doc.table(pos.story, &tpath).map_or(c, |t| t.cell_cols(r).get(c).copied().unwrap_or(c));
     let story = pos.story;
+    let grid = if *cmd == Cmd::DistributeColumns { table_grid(s, story, &tpath) } else { Vec::new() };
     match cmd {
+        Cmd::PinHeaderRows => {
+            if let Some(t) = s.ed.doc.table_mut(story, &tpath) {
+                let pinned = t.rows.get(r).is_some_and(|row| row.props.header);
+                for (i, row) in t.rows.iter_mut().enumerate() {
+                    row.props.header = !pinned && i <= r;
+                }
+                t.touch();
+            }
+        }
+        Cmd::DistributeColumns => {
+            if let Some(t) = s.ed.doc.table_mut(story, &tpath)
+                && !grid.is_empty()
+            {
+                let each = grid.iter().sum::<i32>() / grid.len() as i32;
+                t.grid = vec![each; grid.len()];
+                sync_cell_widths(t);
+                t.touch();
+            }
+        }
+        Cmd::SortTable(asc) => {
+            let asc = *asc;
+            let Some(t) = s.ed.doc.table_mut(story, &tpath) else { return };
+            let head = t.rows.iter().take_while(|r| r.props.header).count();
+            if t.rows.iter().skip(head).any(|row| row.cells.iter().any(|c| c.props.v_merge != VMerge::None)) {
+                s.toast("Tables with vertically merged cells can't be sorted.");
+                return;
+            }
+            // The text of each row's cell in the caret's column.
+            let key = |t: &Table, r: usize| -> String {
+                let cols = t.cell_cols(r);
+                let i = cols.iter().rposition(|&c0| c0 <= col).unwrap_or(0);
+                t.rows[r].cells.get(i).map(|c| c.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+            };
+            let mut body: Vec<(String, Row)> = (head..t.rows.len()).map(|r| (key(t, r), t.rows[r].clone())).collect();
+            body.sort_by(|a, b| {
+                let (x, y) = (a.0.trim(), b.0.trim());
+                let o = match (x.replace(',', "").parse::<f64>(), y.replace(',', "").parse::<f64>()) {
+                    (Ok(p), Ok(q)) => p.total_cmp(&q),
+                    _ => x.to_lowercase().cmp(&y.to_lowercase()),
+                };
+                if asc { o } else { o.reverse() }
+            });
+            t.rows.truncate(head);
+            t.rows.extend(body.into_iter().map(|(_, row)| row));
+            t.touch();
+        }
         Cmd::RowAbove => s.ed.doc.insert_row(story, &tpath, r, false),
         Cmd::RowBelow => s.ed.doc.insert_row(story, &tpath, r, true),
         Cmd::ColLeft => s.ed.doc.insert_column(story, &tpath, col, false),

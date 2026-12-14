@@ -41,7 +41,8 @@ Google Docs' editor, minus the cloud:
   colour, background, padding), with consecutive bordered paragraphs joined into one box as
   Word draws them.
 - **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,
-  drag column borders, delete; Table properties for column width, minimum row height, cell
+  drag column borders, delete; pin header rows (repeated on each page), distribute columns,
+  sort A→Z / Z→A by the caret's column; Table properties for column width, minimum row height, cell
   padding, border width and colour, cell vertical alignment, table alignment and indent; Word table styles with header rows, banding and first/last
   row/column formats; floating tables with text wrapped around them), page and section breaks,
   columns, headers and footers (different first page) with page numbers, footnotes, table of
