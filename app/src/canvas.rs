@@ -96,8 +96,8 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
         }
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             match sh.objects.get(o.index as usize) {
-                Some(ObjBox::Image { w, h, media, floating: false }) => {
-                    images.push(image_el(app, media, pp.x + o.x, baseline - h, *w, *h, k));
+                Some(ObjBox::Image { w, h, media, crop, floating: false }) => {
+                    images.push(cropped_image_el(app, media, pp.x + o.x, baseline - h, *w, *h, *crop, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
@@ -154,8 +154,8 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
             Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
             Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
             Item::Line { x, y, w, h, color, .. } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
-            Item::Image { x, y, w, h, media, front: f, .. } => {
-                let e = image_el(app, media, *x, *y, *w, *h, k);
+            Item::Image { x, y, w, h, media, crop, front: f, .. } => {
+                let e = cropped_image_el(app, media, *x, *y, *w, *h, *crop, k);
                 if *f { front.push(e) } else { images.push(e) }
             }
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
@@ -219,6 +219,15 @@ fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32)
             rune::icon(&crate::icons::IMAGE, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6)),
         ),
     }
+}
+
+/// An image cropped by `crop`: the whole picture, offset inside a box that clips it.
+fn cropped_image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], k: f32) -> El {
+    if crop.iter().all(|c| c.abs() <= 1e-4) {
+        return image_el(app, media, x, y, w, h, k);
+    }
+    let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
+    el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(app, media, fx - x, fy - y, fw, fh, k))
 }
 
 fn page_el(app: &App, i: usize) -> El {
@@ -307,9 +316,13 @@ fn page_el(app: &App, i: usize) -> El {
     // Selection and caret; a selected image gets a frame with handles instead.
     let sel = &app.ed.sel;
     let image = app.ed.selected_image().and_then(|(pos, img)| app.layout.image_box(&pos, app.caret_page).map(|b| (pos, img.clone(), b)));
-    if let Some((_, img, b)) = image {
+    if let Some((pos, img, b)) = image {
         if b.page as usize == i {
-            image_frame(app, &img, &b, k, &mut kids);
+            if app.crop_mode.as_ref() == Some(&pos) {
+                crop_frame(app, &img, &b, k, &mut kids);
+            } else {
+                image_frame(app, &img, &b, k, &mut kids);
+            }
         }
     } else if !sel.is_collapsed() {
         for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
@@ -405,7 +418,7 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
             Wrap::None => 4,
         },
     };
-    let bar_w = 360.0;
+    let bar_w = 396.0;
     let bar_h = 32.0;
     let mut bx = (b.x * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
     let mut by = (b.y + b.h) * k + 8.0;
@@ -432,7 +445,97 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
                 .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ImageWrap(m), tx)),
         );
     }
+    bar = bar.child(el().size(1.0, 18.0).fill(theme::border()).mx(2.0)).child(
+        row()
+            .h(24.0)
+            .w(26.0)
+            .center()
+            .radius(4.0)
+            .hover(theme::hover())
+            .cursor(Cursor::Pointer)
+            .child(rune::icon(&crate::icons::CROP, 16.0).color(theme::text()))
+            .help("Crop image")
+            .key("image-crop")
+            .on_press(|s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ImageCrop, tx)),
+    );
     kids.push(bar.key("image-bar"));
+}
+
+/// A cropped image's crop as the share of `full` (x, y, w, h) outside `kept`.
+fn crop_of(full: (f32, f32, f32, f32), kept: (f32, f32, f32, f32)) -> [f32; 4] {
+    let (fx, fy, fw, fh) = full;
+    let (x, y, w, h) = kept;
+    let (fw, fh) = (fw.max(0.01), fh.max(0.01));
+    [(x - fx) / fw, (y - fy) / fh, (fx + fw - x - w) / fw, (fy + fh - y - h) / fh]
+}
+
+/// Crop mode: the whole picture dimmed, the kept part at full strength, black crop handles on
+/// its edges, and a bar to finish or reset.
+fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let full = Image::uncropped(img.crop, b.x, b.y, b.w, b.h);
+    let (x, y, w, h) = app.img_drag.as_ref().filter(|d| d.crop).map_or((b.x, b.y, b.w, b.h), |d| d.cur);
+    kids.push(image_el(app, &img.media, full.0, full.1, full.2, full.3, k).opacity(0.35).inert());
+    kids.push(el().absolute(full.0 * k, full.1 * k).size((full.2 * k).max(1.0), (full.3 * k).max(1.0)).outline(1.0, 0.0, Color::srgba_u8(0, 0, 0, 90)).inert());
+    kids.push(cropped_image_el(app, &img.media, x, y, w, h, crop_of(full, (x, y, w, h)), k).inert());
+    kids.push(el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).outline(1.0, 0.0, Color::BLACK).inert());
+    let (t, len) = (5.0, 16.0);
+    let bar = |bx: f32, by: f32, bw: f32, bh: f32| el().absolute(bx, by).size(bw, bh).fill(Color::BLACK).outline(1.0, 0.0, Color::WHITE).inert();
+    for (n, (hx, hy)) in handles(x, y, w, h).into_iter().enumerate() {
+        let (cx, cy) = (hx * k, hy * k);
+        match n {
+            1 | 5 => kids.push(bar(cx - len / 2.0, cy - t / 2.0, len, t)),
+            3 | 7 => kids.push(bar(cx - t / 2.0, cy - len / 2.0, t, len)),
+            _ => {
+                // Corners: an L pointing into the kept part.
+                let sx = if matches!(n, 0 | 6) { 1.0 } else { -1.0 };
+                let sy = if matches!(n, 0 | 2) { 1.0 } else { -1.0 };
+                let hx0 = if sx > 0.0 { cx - t / 2.0 } else { cx - len + t / 2.0 };
+                let vy0 = if sy > 0.0 { cy - t / 2.0 } else { cy - len + t / 2.0 };
+                kids.push(bar(hx0, cy - t / 2.0, len, t));
+                kids.push(bar(cx - t / 2.0, vy0, t, len));
+            }
+        }
+        kids.push(el().absolute(cx - 8.0, cy - 8.0).size(16.0, 16.0).cursor(HANDLE_CURSORS[n]));
+    }
+    if app.img_drag.is_some() {
+        return;
+    }
+    let page = &app.layout.pages[b.page as usize];
+    let (bar_w, bar_h) = (236.0, 32.0);
+    let bx = (b.x * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
+    let mut by = (full.1 + full.3).max(b.y + b.h) * k + 8.0;
+    if by + bar_h > page.h * k - 4.0 {
+        by = (full.1.min(b.y) * k - bar_h - 8.0).max(4.0);
+    }
+    let button = |label: &'static str, primary: bool, cmd: crate::cmd::Cmd| {
+        row()
+            .h(24.0)
+            .px(9.0)
+            .center_y()
+            .radius(4.0)
+            .fill(if primary { theme::active() } else { Color::TRANSPARENT })
+            .hover(theme::hover())
+            .cursor(Cursor::Pointer)
+            .child(text(label).font(TextStyle::new(12.0, if primary { 600.0 } else { 400.0 })).color(if primary { Color::srgb(0x0B57D0) } else { theme::text() }))
+            .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, cmd.clone(), tx))
+    };
+    kids.push(
+        row()
+            .absolute(bx, by)
+            .h(bar_h)
+            .px(8.0)
+            .gap(4.0)
+            .center_y()
+            .radius(6.0)
+            .fill(Color::WHITE)
+            .shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60))
+            .outline(1.0, 0.0, theme::border())
+            .child(rune::icon(&crate::icons::CROP, 16.0).color(theme::text()))
+            .child(text("Crop").font(TextStyle::new(12.0, 500.0)).color(theme::text()).mr(6.0))
+            .child(button("Reset", false, crate::cmd::Cmd::ImageResetCrop))
+            .child(button("Done", true, crate::cmd::Cmd::ImageCrop))
+            .key("crop-bar"),
+    );
 }
 
 /// Starts an image drag if the press is on the selected image's handle or body, or selects the
@@ -440,6 +543,25 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
 fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
     let k = s.k();
     let (px, py) = (x / k, y / k);
+    // Crop mode: the handles crop; a press inside the picture is taken; anywhere else ends it.
+    if let Some(pos) = s.crop_mode.clone() {
+        let sel = s.ed.selected_image().map(|(p, im)| (p, im.crop));
+        if let Some((p, crop)) = sel.filter(|(p, _)| *p == pos)
+            && let Some(b) = s.layout.image_box(&p, s.caret_page)
+            && b.page as usize == i
+        {
+            let r = 11.0 / k;
+            if let Some(h) = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r) {
+                s.img_drag = Some(crate::state::ImgDrag { pos: p, handle: h as u8, crop: true, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+                return true;
+            }
+            let (fx, fy, fw, fh) = Image::uncropped(crop, b.x, b.y, b.w, b.h);
+            if px >= fx && px <= fx + fw && py >= fy && py <= fy + fh {
+                return true;
+            }
+        }
+        s.crop_mode = None;
+    }
     if let Some((pos, _)) = s.ed.selected_image().map(|(p, im)| (p, im.clone()))
         && let Some(b) = s.layout.image_box(&pos, s.caret_page)
         && b.page as usize == i
@@ -448,7 +570,7 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
         let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
         if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, crop: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
             return true;
         }
         if inside {
@@ -459,7 +581,7 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         s.caret_page = Some(i as u32);
         s.ed.select_object(&pos);
         if b.floating {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
         }
         return true;
     }
@@ -549,7 +671,11 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
     let page = s.layout.pages.get(b.page as usize).map(|p| (p.margin_left, p.margin_top)).unwrap_or_default();
     let para_top = s.layout.locate(&d.pos, s.caret_page).map(|(_, pp, _)| pp.top()).unwrap_or(b.y);
     let pos = d.pos.clone();
+    let crop = d.crop.then(|| s.ed.selected_image().map(|(_, im)| crop_of(Image::uncropped(im.crop, b.x, b.y, b.w, b.h), (x, y, w, h)))).flatten();
     s.ed.update_image(&pos, |img| {
+        if let Some(c) = crop {
+            img.crop = c.map(|v| if v.abs() < 1e-3 { 0.0 } else { v });
+        }
         img.cx = units::pt_to_emu(w);
         img.cy = units::pt_to_emu(h);
         if let Some(a) = &mut img.anchor {
@@ -616,6 +742,16 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                     return;
                 }
             }
+            if d.clicks == 2
+                && let Some((pos, _)) = s.layout.image_at(i as u32, d.x / k, d.y / k, want_hf)
+            {
+                // Double-clicking a picture crops it.
+                s.caret_page = Some(i as u32);
+                s.ed.select_object(&pos);
+                s.crop_mode = Some(pos);
+                tx.blur();
+                return;
+            }
             if d.clicks == 1 && !d.press_mods().shift && image_press(s, i, d.x, d.y, want_hf) {
                 s.goal_x = None;
                 s.blink_epoch = s.now;
@@ -668,6 +804,30 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 let k = s.k();
                 // Pointer in page points of the page the drag started on.
                 let (px, py) = (d.x / k, d.y / k);
+                if dr.crop {
+                    // Edges stay within the whole picture.
+                    let crop = s.ed.selected_image().map_or([0.0; 4], |(_, im)| im.crop);
+                    let b = dr.start;
+                    let (fx, fy, fw, fh) = Image::uncropped(crop, b.x, b.y, b.w, b.h);
+                    let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.x + b.w, b.y + b.h);
+                    let (dx, dy) = (px - dr.from.0, py - dr.from.1);
+                    let hd = dr.handle;
+                    if matches!(hd, 0 | 6 | 7) {
+                        x0 = (x0 + dx).clamp(fx, x1 - 8.0);
+                    }
+                    if matches!(hd, 2..=4) {
+                        x1 = (x1 + dx).clamp(x0 + 8.0, fx + fw);
+                    }
+                    if matches!(hd, 0..=2) {
+                        y0 = (y0 + dy).clamp(fy, y1 - 8.0);
+                    }
+                    if matches!(hd, 4..=6) {
+                        y1 = (y1 + dy).clamp(y0 + 8.0, fy + fh);
+                    }
+                    dr.cur = (x0, y0, x1 - x0, y1 - y0);
+                    s.img_drag = Some(dr);
+                    return;
+                }
                 dr.cur = drag_box(&dr, px, py, !d.press_mods().shift);
                 s.img_drag = Some(dr);
                 return;

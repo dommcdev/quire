@@ -83,6 +83,9 @@ pub enum Cmd {
     /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
     ImageWrap(u8),
     ImageResetSize,
+    /// Start or finish cropping the selected image.
+    ImageCrop,
+    ImageResetCrop,
     AltText,
     OpenRecent(usize),
     Details,
@@ -489,9 +492,36 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
+        Cmd::ImageCrop => {
+            let pos = s.ed.selected_image().map(|(p, _)| p);
+            s.crop_mode = if s.crop_mode.is_some() { None } else { pos };
+        }
+        Cmd::ImageResetCrop => {
+            if let Some((pos, img)) = s.ed.selected_image().map(|(p, i)| (p, i.clone()))
+                && img.cropped()
+            {
+                // The whole picture at the same scale, where it was.
+                let (cw, ch) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+                let (fx, fy, fw, fh) = Image::uncropped(img.crop, 0.0, 0.0, cw, ch);
+                s.ed.update_image(&pos, |im| {
+                    im.crop = [0.0; 4];
+                    im.cx = units::pt_to_emu(fw);
+                    im.cy = units::pt_to_emu(fh);
+                    if let Some(a) = &mut im.anchor {
+                        if a.align_x.is_none() {
+                            a.x += units::pt_to_emu(fx);
+                        }
+                        if a.align_y.is_none() {
+                            a.y += units::pt_to_emu(fy);
+                        }
+                    }
+                });
+                s.ed.select_object(&pos);
+            }
+        }
         Cmd::ImageResetSize => {
             if let Some((pos, img)) = s.ed.selected_image().map(|(p, i)| (p, i.clone()))
-                && let Some((w, h)) = s.decoded.get(&img.media).and_then(|i| i.size()).map(|[w, h]| (w as f32 * 0.75, h as f32 * 0.75))
+                && let Some((w, h)) = s.decoded.get(&img.media).and_then(|i| i.size()).map(|[w, h]| (w as f32 * 0.75 * (1.0 - img.crop[0] - img.crop[2]).max(0.01), h as f32 * 0.75 * (1.0 - img.crop[1] - img.crop[3]).max(0.01)))
             {
                 let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
                 let k = if w > max_w { max_w / w } else { 1.0 };
@@ -518,7 +548,9 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::Escape => {
-            if s.dialog.is_some() {
+            if s.crop_mode.is_some() {
+                s.crop_mode = None;
+            } else if s.dialog.is_some() {
                 s.dialog = None;
             } else if s.find_bar {
                 s.find_bar = false;

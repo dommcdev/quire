@@ -702,6 +702,7 @@ impl Reader<'_> {
             cx: w as i64 * 635,
             cy: h as i64 * 635,
             alt: f.child("svg:desc").or_else(|| f.child("svg:title")).map(|d| d.text().into()),
+            crop: [0.0; 4],
             anchor,
             source_xml: None,
         })

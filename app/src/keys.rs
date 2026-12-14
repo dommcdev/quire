@@ -34,6 +34,14 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.ed.now = s.now;
     cmd::refresh_suggest_date(s);
     let m = ev.mods;
+    // Cropping: Enter or Escape finishes; the rest of the keys leave crop mode as they act.
+    if s.crop_mode.is_some() {
+        if matches!(ev.key, Key::Enter | Key::Escape) {
+            s.crop_mode = None;
+            return true;
+        }
+        s.crop_mode = None;
+    }
     if let Key::Command(c) = ev.key {
         let cmd = match c {
             c if is(c, 'x') && m.alt && m.shift => Some(Cmd::Suggesting(true)),

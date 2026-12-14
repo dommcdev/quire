@@ -45,6 +45,7 @@ Google Docs' editor, minus the cloud:
   contents, special characters.
 - **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
   with text wrapping around them; select, drag the handles to resize, drag floating ones to move;
+  crop (double-click, or the crop button: drag the black handles; Enter when done; Reset crop);
   alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
   drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
@@ -119,4 +120,5 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 A native print dialog (Print opens the PDF in your viewer); version history; editing charts and
 equations (they're drawn and kept, not editable); SmartArt (preserved, not drawn); 3D, stock,
 radar and combo charts (the first chart type is drawn); text effects (WordArt warps); image
-cropping; tracked formatting changes and tracked changes in ODT.
+crops in ODT files (DOCX and DOC crops are shown and saved); tracked formatting changes and
+tracked changes in ODT.

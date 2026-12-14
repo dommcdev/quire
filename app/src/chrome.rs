@@ -211,7 +211,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .iter()
                     .enumerate()
                     .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
-                    .chain([MenuEntry::Separator, entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
+                    .chain([MenuEntry::Separator, entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
                     .collect(),
             )
             .icon(&ic::IMAGE),
@@ -1715,7 +1715,11 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         for (k, label) in IMAGE_MODES.iter().enumerate() {
             m = m.item(item(label, Cmd::ImageWrap(k as u8)).checked(mode == k as u8));
         }
-        m = m.separator().item(item("Alt text…", Cmd::AltText)).item(item("Reset size", Cmd::ImageResetSize)).separator();
+        m = m.separator().item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
+        if img.cropped() {
+            m = m.item(item("Reset crop", Cmd::ImageResetCrop));
+        }
+        m = m.item(item("Alt text…", Cmd::AltText)).item(item("Reset size", Cmd::ImageResetSize)).separator();
     }
     let mut m = m
         .item(item("Cut", Cmd::Cut).shortcut("Ctrl+X"))

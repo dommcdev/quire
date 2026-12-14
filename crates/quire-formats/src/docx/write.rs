@@ -664,7 +664,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
-            "<pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
+            "<pic:blipFill><a:blip r:embed=\"{rid}\"/>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
             "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
@@ -673,6 +673,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         id = id,
         alt = alt,
         rid = rid,
+        crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         wrap = match img.anchor.as_ref().map(|a| a.wrap) {
             None => "",
             Some(Wrap::None) => "<wp:wrapNone/>",
@@ -786,6 +787,21 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
 
 /// Re-emits an imported drawing, with its blip relationship pointed at `rid` and its extent at
 /// the current size.
+/// An image's crop as `a:srcRect` (thousandths of a percent), if it has one.
+fn src_rect(img: &Image) -> Option<El> {
+    if !img.cropped() {
+        return None;
+    }
+    let mut r = El::new("a:srcRect");
+    for (n, v) in ["l", "t", "r", "b"].into_iter().zip(img.crop) {
+        let v = (v * 100_000.0).round() as i64;
+        if v != 0 {
+            r.attrs.push((n.to_owned(), v.to_string()));
+        }
+    }
+    Some(r)
+}
+
 fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
     let Ok(mut root) = xml::parse(format!("<x{}>{src}</x>", xml::all_ooxml_decls()).as_bytes()) else { return src.to_owned() };
     fn walk(e: &mut El, img: &Image, rid: &str, old: &mut Option<(i64, i64)>) {
@@ -801,11 +817,25 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
                 }
             }
         }
-        // VML: the picture's relationship, and its size in the shape's style.
+        // The crop, after the blip.
+        if e.name == "pic:blipFill" {
+            e.children.retain(|n| !matches!(n, xml::Node::El(c) if c.name == "a:srcRect"));
+            if let Some(r) = src_rect(img) {
+                let at = e.children.iter().position(|n| matches!(n, xml::Node::El(c) if c.name == "a:blip")).map_or(0, |i| i + 1);
+                e.children.insert(at, xml::Node::El(r));
+            }
+        }
+        // VML: the picture's relationship and crop, and its size in the shape's style.
         if e.name == "v:imagedata" {
             for (k, v) in &mut e.attrs {
                 if k == "r:id" {
                     *v = rid.to_owned();
+                }
+            }
+            e.attrs.retain(|(k, _)| !matches!(k.as_str(), "cropleft" | "croptop" | "cropright" | "cropbottom"));
+            for (n, c) in ["cropleft", "croptop", "cropright", "cropbottom"].into_iter().zip(img.crop) {
+                if c.abs() > 1e-4 {
+                    e.attrs.push((n.to_owned(), format!("{}f", (c * 65536.0).round() as i64)));
                 }
             }
         }

@@ -74,7 +74,7 @@ pub fn rail_visible(s: &App) -> bool {
 }
 
 /// A suggestion's card: who, when, what, and accept / reject.
-fn change_card(s: &App, c: &Change, active: bool, today: &str) -> El {
+fn change_card(_s: &App, c: &Change, active: bool, today: &str) -> El {
     let id = c.id;
     let verb = if c.kind == RevKind::Insert { "Add" } else { "Delete" };
     let mut snippet: String = c.text.chars().take(140).collect();

@@ -1159,7 +1159,16 @@ impl Reader<'_> {
             }
         });
         let alt = shape.attr("alt").or_else(|| data.attr("o:title")).filter(|s| !s.is_empty()).map(Into::into);
-        Some(Image { media, cx, cy, alt, anchor, source_xml: Some(c.to_xml().into()) })
+        // Crops are fractions, or 1/65536ths with an "f" suffix.
+        let crop = ["cropleft", "croptop", "cropright", "cropbottom"].map(|n| {
+            let v = data.attr(n).unwrap_or("0").trim();
+            let f = match v.strip_suffix('f') {
+                Some(n) => n.parse::<f32>().map(|n| n / 65536.0),
+                None => v.parse::<f32>(),
+            };
+            f.unwrap_or(0.0).clamp(-1.0, 0.99)
+        });
+        Some(Image { media, cx, cy, alt, crop, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
     /// A `wp:anchor`'s placement.
@@ -1208,7 +1217,8 @@ impl Reader<'_> {
         let media = self.media_for(rid)?;
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        Some(Image { media, cx, cy, alt, anchor, source_xml: Some(d.to_xml().into()) })
+        let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
+        Some(Image { media, cx, cy, alt, crop, anchor, source_xml: Some(d.to_xml().into()) })
     }
 
 }

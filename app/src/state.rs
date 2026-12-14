@@ -61,11 +61,13 @@ pub struct Find {
 pub type Path_ = quire_model::Path;
 
 /// An image being resized (handles 0–7, clockwise from top-left) or moved (8), with its
-/// starting box, the pointer's start (page points), and the preview box.
+/// starting box, the pointer's start (page points), and the preview box. A crop drag moves
+/// an edge of the kept part instead.
 #[derive(Clone, Debug)]
 pub struct ImgDrag {
     pub pos: Pos,
     pub handle: u8,
+    pub crop: bool,
     pub start: quire_layout::ImageBox,
     pub from: (f32, f32),
     pub cur: (f32, f32, f32, f32),
@@ -128,6 +130,8 @@ pub struct App {
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
     pub img_drag: Option<ImgDrag>,
+    /// The image being cropped (its handles crop rather than resize).
+    pub crop_mode: Option<Pos>,
     /// A table column edge being dragged: the table's grid, which edge, and where it is now.
     pub col_drag: Option<(quire_layout::TableBox, usize, f32)>,
     /// The comment box being typed in.
@@ -211,6 +215,7 @@ impl App {
             blink_epoch: 0.0,
             drag_anchor: None,
             img_drag: None,
+            crop_mode: None,
             col_drag: None,
             pending_open: None,
             comment_draft: None,

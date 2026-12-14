@@ -933,6 +933,7 @@ impl Editor {
             cx: crate::units::pt_to_emu(w_pt),
             cy: crate::units::pt_to_emu(h_pt),
             alt: None,
+            crop: [0.0; 4],
             anchor: None,
             source_xml: None,
         };

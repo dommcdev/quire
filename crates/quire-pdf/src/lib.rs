@@ -10,7 +10,7 @@ use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::Image;
 use krilla::page::PageSettings;
 use krilla::num::NormalizedF32;
-use krilla::paint::{Fill, Stroke};
+use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use quire_layout::math::Piece;
@@ -151,9 +151,9 @@ impl Ctx<'_> {
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 match sh.objects.get(o.index as usize) {
-                    Some(ObjBox::Image { w, h, media, floating: false }) => {
+                    Some(ObjBox::Image { w, h, media, crop, floating: false }) => {
                         let media = media.clone();
-                        self.draw_image(s, &media, pp.x + o.x, baseline - h, *w, *h);
+                        self.draw_image(s, &media, pp.x + o.x, baseline - h, *w, *h, *crop);
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
@@ -196,20 +196,30 @@ impl Ctx<'_> {
         }
     }
 
-    fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32) {
-        let (Some(img), Some(size)) = (self.image(media), Size::from_wh(w.max(0.1), h.max(0.1))) else { return };
-        s.push_transform(&Transform::from_translate(x, y));
+    /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
+    fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4]) {
+        let cropped = crop.iter().any(|c| c.abs() > 1e-4);
+        let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
+        let (Some(img), Some(size)) = (self.image(media), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
+        let clip = cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+        if let Some(c) = &clip {
+            s.push_clip_path(c, &FillRule::NonZero);
+        }
+        s.push_transform(&Transform::from_translate(fx, fy));
         s.draw_image(img, size);
         s.pop();
+        if clip.is_some() {
+            s.pop();
+        }
     }
 
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
         for it in items {
             match it {
                 Item::Rect { x, y, w, h, color } | Item::Line { x, y, w, h, color, .. } => fill_rect(s, *x, *y, *w, *h, *color),
-                Item::Image { x, y, w, h, media, front: false, .. } => {
+                Item::Image { x, y, w, h, media, crop, front: false, .. } => {
                     let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h);
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop);
                 }
                 Item::Shape { front: false, .. } => self.shape(s, it),
                 _ => {}
@@ -223,9 +233,9 @@ impl Ctx<'_> {
         // Images and shapes in front of text.
         for it in items {
             match it {
-                Item::Image { x, y, w, h, media, front: true, .. } => {
+                Item::Image { x, y, w, h, media, crop, front: true, .. } => {
                     let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h);
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop);
                 }
                 Item::Shape { front: true, .. } => self.shape(s, it),
                 _ => {}
@@ -241,7 +251,7 @@ impl Ctx<'_> {
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
             if let Some(m) = &part.image {
                 let m = m.clone();
-                self.draw_image(s, &m, px, py, pw, ph);
+                self.draw_image(s, &m, px, py, pw, ph, [0.0; 4]);
                 continue;
             }
             for c in quire_layout::geom::part_contours(part, pw, ph) {

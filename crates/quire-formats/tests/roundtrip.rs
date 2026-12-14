@@ -240,9 +240,10 @@ fn first_image(doc: &Document) -> (Pos, Image) {
 fn anchored_image_roundtrip() {
     // A 1×1 PNG.
     let png: Vec<u8> = vec![
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4,
-        0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44,
-        0xAE, 0x42, 0x60, 0x82,
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
     let mut e = Editor::new(Document::default());
     e.type_text("Text before. ");
@@ -250,13 +251,29 @@ fn anchored_image_roundtrip() {
     e.insert_image(media, 100.0, 50.0);
     let (pos, _) = first_image(&e.doc);
     e.update_image(&pos, |im| {
-        im.anchor = Some(Anchor { wrap: Wrap::Square, x: 12_700 * 30, y: 12_700 * 10, rel_x: AnchorRel::Margin, rel_y: AnchorRel::Paragraph, ..Default::default() })
+        im.anchor = Some(Anchor {
+            wrap: Wrap::Square,
+            x: 12_700 * 30,
+            y: 12_700 * 10,
+            rel_x: AnchorRel::Margin,
+            rel_y: AnchorRel::Paragraph,
+            ..Default::default()
+        })
     });
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
     let (pos2, img) = first_image(&back);
     let a = img.anchor.clone().expect("still floating");
-    assert_eq!((a.wrap, a.x, a.y, a.rel_x, a.rel_y), (Wrap::Square, 12_700 * 30, 12_700 * 10, AnchorRel::Margin, AnchorRel::Paragraph));
+    assert_eq!(
+        (a.wrap, a.x, a.y, a.rel_x, a.rel_y),
+        (
+            Wrap::Square,
+            12_700 * 30,
+            12_700 * 10,
+            AnchorRel::Margin,
+            AnchorRel::Paragraph
+        )
+    );
     assert_eq!((img.cx, img.cy), (12_700 * 100, 12_700 * 50));
     assert!(img.source_xml.is_some());
     // Edit the imported drawing: break text, moved, aligned centre, larger.
@@ -272,8 +289,40 @@ fn anchored_image_roundtrip() {
     let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
     let (_, img) = first_image(&quire_formats::open(&bytes, "x.docx").unwrap());
     let a = img.anchor.expect("still floating");
-    assert_eq!((a.wrap, a.y, a.align_x), (Wrap::TopBottom, 12_700 * 20, Some(PosAlign::Center)));
+    assert_eq!(
+        (a.wrap, a.y, a.align_x),
+        (Wrap::TopBottom, 12_700 * 20, Some(PosAlign::Center))
+    );
     assert_eq!((img.cx, img.cy), (12_700 * 200, 12_700 * 100));
+
+    // Cropping: written as a:srcRect into new and imported drawings alike, and removed again.
+    let (pos3, _) = first_image(&e2.doc);
+    e2.update_image(&pos3, |im| im.crop = [0.25, 0.0, 0.1, 0.5]);
+    let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let (pos4, img) = first_image(&back);
+    assert_eq!(img.crop, [0.25, 0.0, 0.1, 0.5]);
+    let mut e3 = Editor::new(back);
+    e3.update_image(&pos4, |im| im.crop = [0.0; 4]);
+    let bytes = quire_formats::save(&e3.doc, quire_formats::SaveFormat::Docx).unwrap();
+    assert_eq!(
+        first_image(&quire_formats::open(&bytes, "x.docx").unwrap())
+            .1
+            .crop,
+        [0.0; 4]
+    );
+    let mut e4 = Editor::new(Document::default());
+    let media = e4.doc.add_media("png", "image/png", vec![0u8; 4].into());
+    e4.insert_image(media, 10.0, 10.0);
+    let (pos5, _) = first_image(&e4.doc);
+    e4.update_image(&pos5, |im| im.crop = [0.0, 0.2, 0.0, 0.0]);
+    let bytes = quire_formats::save(&e4.doc, quire_formats::SaveFormat::Docx).unwrap();
+    assert_eq!(
+        first_image(&quire_formats::open(&bytes, "x.docx").unwrap())
+            .1
+            .crop,
+        [0.0, 0.2, 0.0, 0.0]
+    );
 }
 
 /// Comments keep their ranges, replies and resolved state through DOCX.
@@ -281,23 +330,45 @@ fn anchored_image_roundtrip() {
 fn comments_roundtrip() {
     let mut e = Editor::new(Document::default());
     e.type_text("Hello world, this is commented.");
-    e.sel = Selection { anchor: Pos::body(&[0], 6), focus: Pos::body(&[0], 11) };
-    let id = e.add_comment("Ann Lee", "AL", "2026-01-01T00:00:00Z", "Is this right?").unwrap();
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 6),
+        focus: Pos::body(&[0], 11),
+    };
+    let id = e
+        .add_comment("Ann Lee", "AL", "2026-01-01T00:00:00Z", "Is this right?")
+        .unwrap();
     e.reply_comment(id, "Bob", "B", "2026-01-02T00:00:00Z", "Yes");
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
-    let id2 = e.add_comment("Ann Lee", "AL", "2026-01-03T00:00:00Z", "Resolved one").unwrap();
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 5),
+    };
+    let id2 = e
+        .add_comment("Ann Lee", "AL", "2026-01-03T00:00:00Z", "Resolved one")
+        .unwrap();
     e.resolve_comment(id2, true);
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
     assert_eq!(back.comments.len(), 3);
     let c = back.comments.iter().find(|c| c.id == id).unwrap();
     assert_eq!((&*c.author, c.done, c.parent), ("Ann Lee", false, None));
-    let r = back.comments.iter().find(|c| c.parent == Some(id)).expect("reply threads");
+    let r = back
+        .comments
+        .iter()
+        .find(|c| c.parent == Some(id))
+        .expect("reply threads");
     assert_eq!(r.blocks[0].as_para().unwrap().text, "Yes");
     assert!(back.comments.iter().find(|c| c.id == id2).unwrap().done);
     let p = back.para(Story::Body, &[0]).unwrap();
-    let start = p.markers.iter().find(|m| m.kind == MarkerKind::CommentStart(id)).unwrap();
-    let end = p.markers.iter().find(|m| m.kind == MarkerKind::CommentEnd(id)).unwrap();
+    let start = p
+        .markers
+        .iter()
+        .find(|m| m.kind == MarkerKind::CommentStart(id))
+        .unwrap();
+    let end = p
+        .markers
+        .iter()
+        .find(|m| m.kind == MarkerKind::CommentEnd(id))
+        .unwrap();
     assert_eq!(&p.text[start.at as usize..end.at as usize], "world");
 }
 
@@ -309,7 +380,10 @@ fn tracked_changes_roundtrip() {
     e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
     e.move_to(Pos::body(&[0], 5), false);
     e.type_text(" big");
-    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 10),
+        focus: Pos::body(&[0], 15),
+    };
     e.delete_forward(false);
     e.move_to(Pos::body(&[0], 15), false);
     e.enter();
@@ -318,14 +392,23 @@ fn tracked_changes_roundtrip() {
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
     let after = back.changes();
-    let summary = |c: &[Change]| c.iter().map(|c| (c.kind, c.text.clone(), c.author.to_string())).collect::<Vec<_>>();
+    let summary = |c: &[Change]| {
+        c.iter()
+            .map(|c| (c.kind, c.text.clone(), c.author.to_string()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(summary(&before), summary(&after));
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().text, "Hello big world");
+    assert_eq!(
+        back.para(Story::Body, &[0]).unwrap().text,
+        "Hello big world"
+    );
     // Accepting all after reading gives the edited text.
     let mut d = back.clone();
     d.resolve_changes(None, true);
     assert_eq!(d.plain_text(), "Hello big \nNew line\n");
     // Other formats save the accepted view.
-    let txt = String::from_utf8(quire_formats::save(&back, quire_formats::SaveFormat::Txt).unwrap()).unwrap();
+    let txt =
+        String::from_utf8(quire_formats::save(&back, quire_formats::SaveFormat::Txt).unwrap())
+            .unwrap();
     assert_eq!(txt, "Hello big \nNew line\n");
 }

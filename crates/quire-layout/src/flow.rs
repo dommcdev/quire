@@ -153,7 +153,7 @@ fn floating_images(eng: &mut Engine, doc: &Document, para: &Paragraph, story: St
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let front = a.wrap == Wrap::None && !a.behind;
         match obj {
-            Inline::Image(img) => out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), src: Some(src), front }),
+            Inline::Image(img) => out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, src: Some(src), front }),
             Inline::Shape(d) => out.push(drawing_item(eng, doc, d, x - fr.ox, y - fr.oy, Some(src), front)),
             _ => {}
         }
@@ -275,7 +275,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
         Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
-        Item::Image { x, y, w, h, media, src, front } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), src: src.clone(), front: *front },
+        Item::Image { x, y, w, h, media, crop, src, front } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, src: src.clone(), front: *front },
         Item::Shape { x, y, w, h, drawing, text, src, front } => Item::Shape {
             x: x + dx,
             y: y + dy,

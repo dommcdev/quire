@@ -100,10 +100,27 @@ pub struct Image {
     pub cx: Emu,
     pub cy: Emu,
     pub alt: Option<Arc<str>>,
+    /// Cropping: the share of the picture cut from its left, top, right and bottom (0–1; negative
+    /// pads). `cx`/`cy` are the size of what's left.
+    pub crop: [f32; 4],
     /// Floating placement (`wp:anchor`); `None` is inline.
     pub anchor: Option<Anchor>,
     /// The original `w:drawing` XML when imported from DOCX, re-emitted unless size changed.
     pub source_xml: Option<Arc<str>>,
+}
+
+impl Image {
+    /// Whether any side is cropped.
+    pub fn cropped(&self) -> bool {
+        self.crop.iter().any(|c| c.abs() > 1e-4)
+    }
+
+    /// The `(x, y, w, h)` of the whole, uncropped picture for one drawn at `(x, y, w, h)`.
+    pub fn uncropped(crop: [f32; 4], x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let fw = w / (1.0 - crop[0] - crop[2]).max(0.01);
+        let fh = h / (1.0 - crop[1] - crop[3]).max(0.01);
+        (x - crop[0] * fw, y - crop[1] * fh, fw, fh)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
