@@ -231,8 +231,8 @@ fn tab(s: &mut App, back: bool) {
     }
 }
 
-/// Typing with smart quotes, Google Docs' automatic lists ("* ", "1. ") and Markdown headings
-/// ("# ").
+/// Typing with smart quotes, auto-capitalization, automatic substitutions, Google Docs' automatic
+/// lists ("* ", "1. ") and Markdown headings ("# ").
 fn type_with_autoformat(s: &mut App, t: &str) {
     let mut t = t.to_owned();
     if s.prefs.smart_quotes && (t == "\"" || t == "'") {
@@ -247,9 +247,56 @@ fn type_with_autoformat(s: &mut App, t: &str) {
             _ => "’",
         }
         .to_owned();
+    } else if s.prefs.auto_capitalize && t.chars().count() == 1 {
+        let ch = t.chars().next().unwrap();
+        if ch.is_lowercase() {
+            let at = s.ed.sel.start().clone();
+            let sentence_start = s.ed.doc.para_at(&at).is_some_and(|p| {
+                let before = &p.text[..at.off().min(p.len())];
+                if before.is_empty() {
+                    true
+                } else if before.ends_with(' ') {
+                    let trimmed = before.trim_end_matches(' ');
+                    trimmed.is_empty() || trimmed.ends_with(['.', '!', '?'])
+                } else {
+                    false
+                }
+            });
+            if sentence_start {
+                t = ch.to_uppercase().collect();
+            }
+        }
     }
     s.ed.type_text(&t);
-    if t != " " || !s.ed.sel.is_collapsed() || !s.prefs.auto_lists {
+    if t != " " || !s.ed.sel.is_collapsed() {
+        return;
+    }
+    // Automatic substitutions on space: replace the token immediately preceding the space.
+    if s.prefs.auto_substitute && !s.prefs.substitutions.is_empty() {
+        let pos = s.ed.sel.focus.clone();
+        if let Some(p) = s.ed.doc.para_at(&pos)
+            && pos.off() >= 2
+            && p.text[..pos.off()].ends_with(' ')
+        {
+            let before_space = &p.text[..pos.off() - 1];
+            let token_start = before_space.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + 1);
+            let token = &before_space[token_start..];
+            if let Some((_, rep)) = s.prefs.substitutions.iter().find(|(from, _)| from == token) {
+                let rep = rep.clone();
+                let props = p.props_at(token_start);
+                s.ed.break_group();
+                let start = pos.at(token_start);
+                let end = pos.at(pos.off() - 1);
+                s.ed.checkpoint(EditKind::Other);
+                let p0 = s.ed.doc.delete_range(&start, &end);
+                let p1 = s.ed.doc.insert_text(&p0, &rep, &props);
+                // Keep the caret right after the space that triggered the substitution.
+                s.ed.sel = Selection::caret(p1.at(p1.off() + 1));
+                return;
+            }
+        }
+    }
+    if !s.prefs.auto_lists {
         return;
     }
     let pos = s.ed.sel.focus.clone();

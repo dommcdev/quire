@@ -399,6 +399,7 @@ fn floating_wrap_both_sides_mid_column() {
                 align_x: None,
                 align_y: None,
                 dist: [0, 0, units::pt_to_emu(6.0), units::pt_to_emu(6.0)],
+                wrap_polygon: None,
             }),
             source_xml: None,
         };
@@ -628,4 +629,153 @@ fn page_borders_and_column_separators_draw() {
     assert_eq!(lines.len(), 5, "expected 4 page borders + 1 column sep, got {lines:?}");
     let sep = lines.iter().find(|i| matches!(i, Item::Line { w, h, color, .. } if *w < 1.0 && *h > 10.0 && *color == Rgb::BLACK));
     assert!(sep.is_some(), "missing vertical column separator");
+}
+
+#[test]
+fn mirror_margins_and_gutter_swap_on_even_pages() {
+    let mut d = doc(&[("Page one.", None), (&format!("{PAGE_BREAK}Page two."), None)]);
+    let s = Arc::make_mut(&mut d.final_section);
+    s.margin_left = 1440; // 72pt
+    s.margin_right = 720; // 36pt
+    s.gutter = 360; // 18pt
+    let st = Arc::make_mut(&mut d.settings);
+    st.mirror_margins = true;
+
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    assert!((l.pages[0].margin_left - 90.0).abs() < 0.1, "p1 ml={}", l.pages[0].margin_left);
+    assert!((l.pages[0].margin_right - 36.0).abs() < 0.1, "p1 mr={}", l.pages[0].margin_right);
+    assert!((l.pages[1].margin_left - 36.0).abs() < 0.1, "p2 ml={}", l.pages[1].margin_left);
+    assert!((l.pages[1].margin_right - 90.0).abs() < 0.1, "p2 mr={}", l.pages[1].margin_right);
+
+    Arc::make_mut(&mut d.settings).gutter_at_top = true;
+    let l2 = e.layout(&d);
+    assert!((l2.pages[0].margin_top - 90.0).abs() < 0.1, "top gutter mt={}", l2.pages[0].margin_top);
+    assert!((l2.pages[0].margin_left - 72.0).abs() < 0.1, "top gutter ml={}", l2.pages[0].margin_left);
+}
+
+#[test]
+fn tight_and_through_polygon_wrapping() {
+    let text = "word ".repeat(140);
+    // Diamond contour anchored on the left: narrow at top/bottom, widest in the middle.
+    let diamond = vec![(10800, 0), (21600, 10800), (10800, 21600), (0, 10800), (10800, 0)];
+    let mut d = doc(&[(&text, None)]);
+    let img = Image {
+        media: "word/media/diamond.png".into(),
+        cx: units::pt_to_emu(180.0),
+        cy: units::pt_to_emu(90.0),
+        alt: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        anchor: Some(Anchor {
+            wrap: Wrap::Tight,
+            wrap_side: WrapSide::Right,
+            behind: false,
+            x: 0,
+            y: 0,
+            rel_x: AnchorRel::Column,
+            rel_y: AnchorRel::Paragraph,
+            align_x: None,
+            align_y: None,
+            dist: [0, 0, 0, units::pt_to_emu(6.0)],
+            wrap_polygon: Some(diamond),
+        }),
+        source_xml: None,
+    };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Image(img), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+    let first_x = pp.layout.lines[0].left;
+    let mid_x = pp.layout.lines[3].left;
+    assert!(mid_x > first_x + 20.0, "middle of diamond should push text further right than tip: first={first_x}, mid={mid_x}");
+
+    // Concave U-shape with Wrap::Through allows text fragments to enter the interior pocket.
+    let u_shape = vec![
+        (0, 0), (4000, 0), (4000, 16000), (17600, 16000), (17600, 0), (21600, 0),
+        (21600, 21600), (0, 21600), (0, 0),
+    ];
+    let mut d2 = doc(&[(&text, None)]);
+    let img2 = Image {
+        media: "word/media/ushape.png".into(),
+        cx: units::pt_to_emu(260.0),
+        cy: units::pt_to_emu(80.0),
+        alt: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        anchor: Some(Anchor {
+            wrap: Wrap::Through,
+            wrap_side: WrapSide::BothSides,
+            behind: false,
+            x: 0,
+            y: 0,
+            rel_x: AnchorRel::Column,
+            rel_y: AnchorRel::Paragraph,
+            align_x: None,
+            align_y: None,
+            dist: [0, 0, 0, 0],
+            wrap_polygon: Some(u_shape),
+        }),
+        source_xml: None,
+    };
+    if let Block::Para(p) = &mut d2.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Image(img2), &Arc::default());
+    }
+    let l2 = e.layout(&d2);
+    let Item::Para(pp2) = l2.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+    let in_pocket = pp2.layout.frags.iter().any(|f| f.line <= 2 && f.x > 45.0 && f.x + f.w < 215.0);
+    assert!(in_pocket, "expected text to flow inside the U-shape pocket under Wrap::Through");
+}
+
+#[test]
+fn line_numbers_emit_margin_labels_with_restart_modes() {
+    let mut d = doc(&[
+        ("Line one.", None),
+        ("Line two.", None),
+        ("Line three.", None),
+        ("Line four.", None),
+        (&format!("{PAGE_BREAK}Page two line one."), None),
+        ("Page two line two.", None),
+    ]);
+    Arc::make_mut(&mut d.final_section).line_numbers = Some(LineNumbers {
+        count_by: 2,
+        start: 1,
+        distance: Some(360),
+        restart: LineNumberRestart::NewPage,
+    });
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    let labels = |pi: usize| -> Vec<String> {
+        l.pages[pi]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Label { x, text, .. } => {
+                    assert!(*x < l.pages[pi].margin_left, "line number should sit in left margin");
+                    Some(text.to_string())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(labels(0), vec!["2", "4"]);
+    assert_eq!(labels(1), vec!["2"]);
+}
+
+#[test]
+fn pageless_layout_keeps_single_continuous_page() {
+    let mut d = doc(&[("First page.", None), (&format!("{PAGE_BREAK}Second page."), None), (&format!("{PAGE_BREAK}Third page."), None)]);
+    let mut e = Engine::new();
+    let paged = e.layout(&d);
+    assert_eq!(paged.pages.len(), 3);
+    let pageless = e.layout_pageless(&d, 720.0);
+    assert_eq!(pageless.pages.len(), 1);
+    assert!((pageless.pages[0].w - 720.0).abs() < 0.1);
+    let para_count = pageless.pages[0].items.iter().filter(|i| matches!(i, Item::Para(_))).count();
+    assert_eq!(para_count, 3);
+    let _ = &mut d;
 }

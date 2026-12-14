@@ -307,8 +307,10 @@ impl Ctx<'_> {
             }
         }
         for it in items {
-            if let Item::Para(pp) = it {
-                self.para(s, pp);
+            match it {
+                Item::Para(pp) => self.para(s, pp),
+                Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
+                _ => {}
             }
         }
         // Images and shapes in front of text.

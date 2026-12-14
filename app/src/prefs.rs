@@ -9,12 +9,41 @@ pub struct Prefs {
     pub spellcheck: bool,
     pub smart_quotes: bool,
     pub auto_lists: bool,
+    pub auto_capitalize: bool,
+    pub auto_substitute: bool,
     pub word_count_chip: bool,
     pub nonprinting: bool,
     pub show_comments: bool,
     /// The name comments are made under.
     pub author: String,
+    /// Automatic text substitutions `(replace, with)`.
+    pub substitutions: Vec<(String, String)>,
     pub recent: Vec<PathBuf>,
+}
+
+pub fn default_substitutions() -> Vec<(String, String)> {
+    [
+        ("(c)", "©"),
+        ("(r)", "®"),
+        ("(tm)", "™"),
+        ("-->", "→"),
+        ("<--", "←"),
+        ("<-->", "↔"),
+        ("==>", "⇒"),
+        ("<==", "⇐"),
+        ("...", "…"),
+        ("--", "—"),
+        ("1/2", "½"),
+        ("1/4", "¼"),
+        ("3/4", "¾"),
+        ("!=", "≠"),
+        ("<=", "≤"),
+        (">=", "≥"),
+        ("+-", "±"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    .collect()
 }
 
 /// The user's name: `QUIRE_AUTHOR`, else the account's full name, else the login.
@@ -45,10 +74,13 @@ impl Default for Prefs {
             spellcheck: true,
             smart_quotes: true,
             auto_lists: true,
+            auto_capitalize: true,
+            auto_substitute: true,
             word_count_chip: false,
             nonprinting: false,
             show_comments: true,
             author: default_author(),
+            substitutions: default_substitutions(),
             recent: Vec::new(),
         }
     }
@@ -67,6 +99,8 @@ impl Prefs {
         let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else {
             return p;
         };
+        let mut custom_subs = false;
+        let mut loaded_subs = Vec::new();
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
@@ -78,13 +112,27 @@ impl Prefs {
                 "spellcheck" => p.spellcheck = on,
                 "smart_quotes" => p.smart_quotes = on,
                 "auto_lists" => p.auto_lists = on,
+                "auto_capitalize" => p.auto_capitalize = on,
+                "auto_substitute" => p.auto_substitute = on,
                 "word_count" => p.word_count_chip = on,
                 "nonprinting" => p.nonprinting = on,
                 "comments" => p.show_comments = on,
                 "author" if !v.trim().is_empty() => p.author = v.trim().to_owned(),
+                "sub_custom" => custom_subs = on,
+                "sub" => {
+                    if let Some((a, b)) = v.split_once('\t')
+                        && !a.is_empty()
+                    {
+                        custom_subs = true;
+                        loaded_subs.push((a.to_owned(), b.to_owned()));
+                    }
+                }
                 "recent" => p.recent.push(PathBuf::from(v)),
                 _ => {}
             }
+        }
+        if custom_subs {
+            p.substitutions = loaded_subs;
         }
         p
     }
@@ -93,17 +141,24 @@ impl Prefs {
         let Some(f) = file() else { return };
         let b = |v: bool| if v { "1" } else { "0" };
         let mut s = format!(
-            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nword_count={}\nnonprinting={}\ncomments={}\nauthor={}\n",
+            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nauto_capitalize={}\nauto_substitute={}\nword_count={}\nnonprinting={}\ncomments={}\nauthor={}\nsub_custom=1\n",
             b(self.show_ruler),
             b(self.show_outline),
             b(self.spellcheck),
             b(self.smart_quotes),
             b(self.auto_lists),
+            b(self.auto_capitalize),
+            b(self.auto_substitute),
             b(self.word_count_chip),
             b(self.nonprinting),
             b(self.show_comments),
             self.author.replace('\n', " ")
         );
+        for (a, rep) in &self.substitutions {
+            if !a.is_empty() && !a.contains(['\n', '\t']) && !rep.contains('\n') {
+                s.push_str(&format!("sub={a}\t{rep}\n"));
+            }
+        }
         for r in &self.recent {
             s.push_str(&format!("recent={}\n", r.display()));
         }

@@ -20,8 +20,6 @@ pub enum Dialog {
     WordCount,
     PageSetup,
     Link,
-    /// The name comments are made under (edited in `link_edit`).
-    Author,
     /// Alt text for the selected image (edited in `link_edit`).
     AltText,
     About,
@@ -53,7 +51,24 @@ pub enum Dialog {
     Print,
     /// Format > Columns > More options…
     Columns,
+    /// Tools > Preferences… (General & Substitutions).
+    Preferences,
     Error(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PrefsDialog {
+    pub tab: usize,
+    pub author: TextEdit,
+    pub smart_quotes: bool,
+    pub auto_lists: bool,
+    pub auto_capitalize: bool,
+    pub auto_substitute: bool,
+    pub spellcheck: bool,
+    pub word_count_chip: bool,
+    pub subs: Vec<(String, String)>,
+    pub new_from: TextEdit,
+    pub new_to: TextEdit,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -204,6 +219,7 @@ pub struct App {
     pub hf_dialog: HfDialog,
     pub print_dialog: PrintDialog,
     pub columns_dialog: ColumnsDialog,
+    pub prefs_dialog: PrefsDialog,
     pub versions: Vec<crate::history::Version>,
     /// The equation being typed, and the one it replaces (its object's position).
     pub equation: TextEdit,
@@ -224,6 +240,8 @@ pub struct App {
     /// Index into `chrome::PAPERS`.
     pub setup_paper: usize,
     pub setup_color: Option<Rgb>,
+    pub pageless: bool,
+    pub setup_pageless: bool,
     /// Remembered x for Up/Down runs (page points).
     pub goal_x: Option<f32>,
     /// The page the caret was last placed on (for repeated headers/footers).
@@ -316,6 +334,7 @@ impl App {
             hf_dialog: Default::default(),
             print_dialog: Default::default(),
             columns_dialog: Default::default(),
+            prefs_dialog: Default::default(),
             versions: Vec::new(),
             equation: TextEdit::default(),
             equation_target: None,
@@ -330,6 +349,8 @@ impl App {
             setup_landscape: false,
             setup_paper: 0,
             setup_color: None,
+            pageless: false,
+            setup_pageless: false,
             goal_x: None,
             caret_page: None,
             scroll: std::rc::Rc::new(std::cell::Cell::new([0.0, 800.0, 1200.0])),
@@ -376,18 +397,29 @@ impl App {
     }
 
     pub fn relayout(&mut self) {
-        self.layout = Arc::new(self.engine.layout(&self.ed.doc));
+        self.layout = Arc::new(if self.pageless {
+            let vw = self.scroll.get()[2];
+            let w_pt = if vw > 100.0 {
+                (vw / self.k()).clamp(540.0, 840.0)
+            } else {
+                720.0
+            };
+            self.engine.layout_pageless(&self.ed.doc, w_pt)
+        } else {
+            self.engine.layout(&self.ed.doc)
+        });
         self.comment_ranges = crate::comments::ranges(&self.ed.doc);
         self.changes = self.ed.doc.changes();
         let k = self.k();
-        let mut y = PAGE_GAP;
+        let gap = if self.pageless { 0.0 } else { PAGE_GAP };
+        let mut y = gap;
         self.page_tops = self
             .layout
             .pages
             .iter()
             .map(|p| {
                 let top = y;
-                y += p.h * k + PAGE_GAP;
+                y += p.h * k + gap;
                 top
             })
             .collect();

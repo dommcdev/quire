@@ -206,8 +206,110 @@ fn floating_images(eng: &mut Engine, doc: &Document, para: &Paragraph, story: St
         }
         if a.wrap != Wrap::None {
             let d = a.dist.map(units::emu_to_pt);
-            excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side });
+            if matches!(a.wrap, Wrap::Tight | Wrap::Through)
+                && let Some(pts) = a.wrap_polygon.as_deref()
+                && pts.len() >= 3
+            {
+                polygon_excls(x, y, w, h, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+            } else {
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side });
+            }
         }
+    }
+}
+
+/// Converts a `wp:wrapPolygon` (in Word's 0..=21600 coordinate space) into horizontal exclusion
+/// bands. For `Tight` (`through == false`), each strip spans `[min_x, max_x]` of the contour; for
+/// `Through` (`through == true`), each filled even-odd segment becomes its own exclusion band so
+/// text can flow into concave pockets.
+#[allow(clippy::too_many_arguments)]
+fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)], through: bool, side: WrapSide, excl: &mut Vec<Excl>) {
+    let poly: Vec<(f32, f32)> = pts.iter().map(|&(px, py)| (x + (px as f32 / 21_600.0) * w, y + (py as f32 / 21_600.0) * h)).collect();
+    let py_min = poly.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let py_max = poly.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    if py_max <= py_min + 0.1 {
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side });
+        return;
+    }
+    let scanline = |sy: f32| -> Vec<(f32, f32)> {
+        let mut xs = Vec::new();
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            if (a.1 <= sy && b.1 > sy) || (b.1 <= sy && a.1 > sy) {
+                let t = (sy - a.1) / (b.1 - a.1);
+                xs.push(a.0 + t * (b.0 - a.0));
+            }
+        }
+        xs.sort_by(|a, b| a.total_cmp(b));
+        xs.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    };
+    let span = py_max - py_min;
+    let steps = ((span / 3.0).ceil() as usize).clamp(1, 256);
+    let step = span / steps as f32;
+    let start_len = excl.len();
+    for k in 0..steps {
+        let s0 = py_min + k as f32 * step;
+        let s1 = if k + 1 == steps { py_max } else { py_min + (k + 1) as f32 * step };
+        let y0 = if k == 0 { s0 - d[0] } else { s0 };
+        let y1 = if k + 1 == steps { s1 + d[1] } else { s1 };
+        let samples = [s0 + 0.15 * (s1 - s0), 0.5 * (s0 + s1), s1 - 0.15 * (s1 - s0)];
+        if !through {
+            let mut lo = f32::MAX;
+            let mut hi = f32::MIN;
+            for sy in samples {
+                for (a, b) in scanline(sy) {
+                    lo = lo.min(a);
+                    hi = hi.max(b);
+                }
+            }
+            for &(vx, vy) in &poly {
+                if vy >= s0 - 0.01 && vy <= s1 + 0.01 {
+                    lo = lo.min(vx);
+                    hi = hi.max(vx);
+                }
+            }
+            if lo < hi {
+                let (x0, x1) = (lo - d[2], hi + d[3]);
+                if excl.len() > start_len
+                    && let Some(prev) = excl.last_mut()
+                    && (prev.x0 - x0).abs() < 0.5
+                    && (prev.x1 - x1).abs() < 0.5
+                    && (prev.y1 - y0).abs() < 0.05
+                {
+                    prev.y1 = y1;
+                } else {
+                    excl.push(Excl { x0, y0, x1, y1, full: false, side });
+                }
+            }
+        } else {
+            let mut segs: Vec<(f32, f32)> = Vec::new();
+            for sy in samples {
+                for (a, b) in scanline(sy) {
+                    segs.push((a - d[2], b + d[3]));
+                }
+            }
+            if segs.is_empty() {
+                continue;
+            }
+            segs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::new();
+            for (a, b) in segs {
+                if let Some(last) = merged.last_mut()
+                    && a <= last.1 + 0.25
+                {
+                    last.1 = last.1.max(b);
+                } else {
+                    merged.push((a, b));
+                }
+            }
+            for (x0, x1) in merged {
+                excl.push(Excl { x0, y0, x1, y1, full: false, side });
+            }
+        }
+    }
+    if excl.len() == start_len {
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side });
     }
 }
 
@@ -634,6 +736,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             src: src.clone(),
             front: *front,
         },
+        Item::Label { x, baseline, text, style } => Item::Label { x: x + dx, baseline: baseline + dy, text: text.clone(), style: style.clone() },
     }
 }
 
@@ -680,6 +783,10 @@ struct Paginator<'a> {
     overflowed: bool,
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
+    /// Next line number to assign when `sect.line_numbers` is active.
+    line_num: u32,
+    /// When set, lay out onto a single continuous page of this width (pt) without page breaks.
+    pageless_w: Option<f32>,
 }
 
 struct Checkpoint {
@@ -701,15 +808,30 @@ struct Checkpoint {
     bottom: f32,
     counter: Counter,
     excl: Vec<Excl>,
+    line_num: u32,
 }
 
 impl<'a> Paginator<'a> {
     fn set_columns(&mut self) {
         let pt = units::twips_to_pt;
-        let left = pt(self.sect.margin_left + self.sect.gutter);
-        self.cols = self.sect.column_boxes().into_iter().map(|(x, w)| (left + pt(x), pt(w))).collect();
+        if let Some(pw) = self.pageless_w {
+            let ml = 54.0_f32.min(pw * 0.1);
+            let cw = (pw - ml * 2.0).max(144.0);
+            self.cols = vec![(ml, cw)];
+            self.col = 0;
+            self.col_x = ml;
+            self.col_w = cw;
+            return;
+        }
+        let (left, total_twips) = if let Some(p) = self.out.pages.last() {
+            (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+        } else {
+            let (ml, mr, _, _) = self.sect.effective_margins(false, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
+            (pt(ml), self.sect.page_w - ml - mr)
+        };
+        self.cols = self.sect.column_boxes_for(total_twips).into_iter().map(|(x, w)| (left + pt(x), pt(w))).collect();
         if self.cols.is_empty() {
-            self.cols.push((left, pt(self.sect.text_width())));
+            self.cols.push((left, pt(total_twips)));
         }
         self.col = 0;
         self.col_x = self.cols[0].0;
@@ -766,6 +888,7 @@ impl<'a> Paginator<'a> {
             bottom: self.bottom,
             counter: counter.clone(),
             excl: self.excl.clone(),
+            line_num: self.line_num,
         }
     }
 
@@ -793,6 +916,7 @@ impl<'a> Paginator<'a> {
         self.max_y = c.max_y;
         self.bottom = c.bottom;
         self.excl = c.excl.clone();
+        self.line_num = c.line_num;
         self.set_columns();
         *counter = c.counter.clone();
     }
@@ -841,6 +965,41 @@ impl<'a> Paginator<'a> {
     }
 
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
+        if let Some(pw) = self.pageless_w {
+            if !self.out.pages.is_empty() {
+                return;
+            }
+            let w = pw.max(360.0);
+            let ml = 54.0_f32.min(w * 0.1);
+            let page = Page {
+                w,
+                h: 100_000_000.0,
+                number: 1,
+                section: self.section_index,
+                margin_left: ml,
+                margin_right: ml,
+                margin_top: 36.0,
+                margin_bottom: 36.0,
+                ..Default::default()
+            };
+            self.out.pages.push(page);
+            self.set_columns();
+            self.top = 36.0;
+            self.bottom = 100_000_000.0;
+            self.y = 36.0;
+            self.region_top = 36.0;
+            self.max_y = 36.0;
+            self.at_top = true;
+            self.explicit_top = explicit;
+            self.pending_after = 0.0;
+            self.prev = None;
+            self.footnote_h = 0.0;
+            self.excl.clear();
+            if let Some(ln) = self.sect.line_numbers {
+                self.line_num = ln.start.max(1);
+            }
+            return;
+        }
         self.finish_column_seps();
         self.finish_footnotes(eng);
         let s = self.sect.clone();
@@ -854,17 +1013,18 @@ impl<'a> Paginator<'a> {
         let header = pick(&self.headers, first_of_section, s.title_page, even, even_odd);
         let footer = pick(&self.footers, first_of_section, s.title_page, even, even_odd);
         let (w, h) = (pt(s.page_w), pt(s.page_h));
-        let text_w = pt(s.text_width());
-        let (mut top, mut bottom) = (pt(s.margin_top), h - pt(s.margin_bottom));
+        let (ml, mr, mt, mb) = s.effective_margins(even, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
+        let text_w = pt(s.page_w - ml - mr);
+        let (mut top, mut bottom) = (pt(mt), h - pt(mb));
         let mut page = Page {
             w,
             h,
             number,
             section: self.section_index,
-            margin_left: pt(s.margin_left + s.gutter),
-            margin_right: pt(s.margin_right),
-            margin_top: pt(s.margin_top),
-            margin_bottom: pt(s.margin_bottom),
+            margin_left: pt(ml),
+            margin_right: pt(mr),
+            margin_top: pt(mt),
+            margin_bottom: pt(mb),
             header,
             footer,
             ..Default::default()
@@ -938,6 +1098,11 @@ impl<'a> Paginator<'a> {
         self.prev = None;
         self.footnote_h = 0.0;
         self.excl.clear();
+        if let Some(ln) = self.sect.line_numbers
+            && (ln.restart == LineNumberRestart::NewPage || self.line_num == 0)
+        {
+            self.line_num = ln.start.max(1);
+        }
     }
 
     /// The current page's frame.
@@ -984,7 +1149,7 @@ impl<'a> Paginator<'a> {
     }
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
-        let continuous = sect.start == SectionStart::Continuous && !self.out.pages.is_empty();
+        let continuous = (sect.start == SectionStart::Continuous || self.pageless_w.is_some()) && !self.out.pages.is_empty();
         if continuous {
             self.finish_column_seps();
         }
@@ -1006,6 +1171,11 @@ impl<'a> Paginator<'a> {
         inherit(&mut self.footers, &sect.footers);
         if let Some(n) = sect.page_num_start {
             self.next_number = n;
+        }
+        if let Some(ln) = sect.line_numbers
+            && (ln.restart != LineNumberRestart::Continuous || self.line_num == 0)
+        {
+            self.line_num = ln.start.max(1);
         }
         if continuous {
             // The new column set starts below everything placed so far on this page, after the
@@ -1103,9 +1273,17 @@ impl<'a> Paginator<'a> {
         if self.cols.len() > 1 {
             self.max_y = self.max_y.max(self.y);
             self.y = self.max_y;
-            let pt = units::twips_to_pt;
-            self.col_x = pt(self.sect.margin_left + self.sect.gutter);
-            self.col_w = pt(self.sect.text_width()).max(1.0);
+            let (left, text_w) = self
+                .out
+                .pages
+                .last()
+                .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
+                .unwrap_or_else(|| {
+                    let pt = units::twips_to_pt;
+                    (pt(self.sect.margin_left + self.sect.gutter), pt(self.sect.text_width()).max(1.0))
+                });
+            self.col_x = left;
+            self.col_w = text_w;
             self.cols = vec![(self.col_x, self.col_w)];
             self.col = 0;
         }
@@ -1164,7 +1342,7 @@ impl<'a> Paginator<'a> {
         let base = eng.para_layout(doc, para, self.col_w, label.clone(), None);
         let mut pl = base.clone();
         let g = pl.geom.clone();
-        if g.page_break_before && !self.at_top {
+        if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
             self.new_page(eng, true);
         }
         let n0 = pl.lines.len();
@@ -1240,7 +1418,7 @@ impl<'a> Paginator<'a> {
                 notes_h += extra;
                 notes.extend(ids);
                 end += 1;
-                if pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after {
+                if self.pageless_w.is_none() && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after) {
                     break;
                 }
             }
@@ -1267,6 +1445,35 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 self.push(Item::Para(ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy }));
+                if let Some(ln) = self.sect.line_numbers {
+                    let count_by = ln.count_by.max(1) as u32;
+                    let dist = ln.distance.map(units::twips_to_pt).unwrap_or_else(|| if self.cols.len() > 1 { 9.36 } else { 18.0 });
+                    let mut ln_style = None;
+                    for li in start..end {
+                        if self.line_num == 0 {
+                            self.line_num = ln.start.max(1);
+                        }
+                        let num = self.line_num;
+                        self.line_num += 1;
+                        if num % count_by == 0 {
+                            let style = ln_style
+                                .get_or_insert_with(|| {
+                                    let cp = if doc.styles.get("LineNumber").is_some() {
+                                        CharProps { style: Some("LineNumber".into()), ..Default::default() }
+                                    } else {
+                                        CharProps { size: Some(18), color: Some(Color::Rgb(Rgb(0x5F6368))), ..Default::default() }
+                                    };
+                                    eng.shaper.draw_style(doc, None, &cp).0
+                                })
+                                .clone();
+                            let text: Arc<str> = num.to_string().into();
+                            let w = eng.shaper.measure(&text, &style);
+                            let lx = (self.col_x - dist - w).max(4.0);
+                            let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
+                            self.push(Item::Label { x: lx, baseline, text, style });
+                        }
+                    }
+                }
                 let mut inl = Vec::new();
                 inline_drawings(eng, doc, &pl, para, Story::Body, &path, self.col_x, oy, start..end, &mut inl);
                 for it in inl {
@@ -1283,19 +1490,19 @@ impl<'a> Paginator<'a> {
             }
             if end >= n {
                 let n = pl.lines.len();
-                if pl.lines[n - 1].page_break_after {
+                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() {
                     self.new_page(eng, true);
                     self.prev = None;
                     return;
                 }
-                if pl.lines[n - 1].column_break_after {
+                if pl.lines[n - 1].column_break_after && self.pageless_w.is_none() {
                     self.advance(eng, true);
                     return;
                 }
                 break;
             }
-            let page_break = end > 0 && pl.lines[end - 1].page_break_after;
-            let col_break = end > 0 && pl.lines[end - 1].column_break_after;
+            let page_break = self.pageless_w.is_none() && end > 0 && pl.lines[end - 1].page_break_after;
+            let col_break = self.pageless_w.is_none() && end > 0 && pl.lines[end - 1].column_break_after;
             if page_break {
                 self.new_page(eng, true);
             } else {
@@ -1402,6 +1609,13 @@ impl<'a> Paginator<'a> {
 
     /// Lays out headers and footers on every page with real page numbers.
     fn finish(mut self, eng: &mut Engine) -> DocLayout {
+        if self.pageless_w.is_some()
+            && let Some(p) = self.out.pages.first_mut()
+        {
+            let content_bottom = self.max_y.max(self.y);
+            p.h = (content_bottom + self.footnote_h + 72.0).max(792.0);
+            self.bottom = p.h - 36.0;
+        }
         self.finish_column_seps();
         self.finish_footnotes(eng);
         for (pi, page) in self.out.pages.iter().enumerate() {
@@ -1418,8 +1632,8 @@ impl<'a> Paginator<'a> {
             let (number, header, footer) = (page.number.to_string(), page.header, page.footer);
             let sect = doc.sections().get(page.section as usize).map(|s| s.1.clone()).unwrap_or_else(|| doc.final_section.clone());
             let pt = units::twips_to_pt;
-            let x = pt(sect.margin_left + sect.gutter);
-            let w = pt(sect.text_width());
+            let x = page.margin_left;
+            let w = (page.w - page.margin_left - page.margin_right).max(1.0);
             let mut hf_items = Vec::new();
             if let Some(i) = header
                 && let Some(hf) = doc.header_footers.get(i as usize)
@@ -1455,7 +1669,7 @@ impl<'a> Paginator<'a> {
     }
 }
 
-pub(crate) fn layout_document(eng: &mut Engine, doc: &Document) -> DocLayout {
+pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Option<f32>) -> DocLayout {
     let mut p = Paginator {
         doc,
         out: DocLayout::default(),
@@ -1482,6 +1696,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document) -> DocLayout {
         max_y: 0.0,
         overflowed: false,
         excl: Vec::new(),
+        line_num: 0,
+        pageless_w,
     };
     let mut counter = Counter::default();
     let sections = doc.sections();

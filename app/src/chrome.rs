@@ -97,6 +97,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(item("Show non-printing characters", Cmd::ToggleNonPrinting).checked(s.prefs.nonprinting).shortcut("Ctrl+Shift+P"))
         .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
         .item(item("Show comments", Cmd::ToggleComments).checked(s.prefs.show_comments))
+        .item(item("Pageless", Cmd::TogglePageless).checked(s.pageless))
         .separator()
         .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
         .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
@@ -107,11 +108,23 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Horizontal line", &ic::HORIZONTAL_RULE, Cmd::InsertHr))
         .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
         .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
+        .item(item("Time", Cmd::InsertTime))
         .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
         .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"))
         .separator()
         .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
-        .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
+        .item(
+            sub(
+                "Table of contents",
+                vec![
+                    entry("With page numbers", Cmd::InsertToc(true)),
+                    entry("With blue links", Cmd::InsertToc(false)),
+                    MenuEntry::Separator,
+                    entry("Update table of contents", Cmd::UpdateToc),
+                ],
+            )
+            .icon(&ic::TOC),
+        )
         .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
         .item(icon_item("Equation", &ic::FUNCTIONS, Cmd::Equation))
         .item(icon_item("Text box", &ic::DESCRIPTION, Cmd::InsertTextBox))
@@ -140,7 +153,21 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::PAGE_HEADER),
         )
-        .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]).icon(&ic::NUMBERS))
+        .item(
+            sub(
+                "Page numbers",
+                vec![
+                    entry("In the header", Cmd::PageNumbers(false)),
+                    entry("In the footer", Cmd::PageNumbers(true)),
+                    MenuEntry::Separator,
+                    entry("Page X of Y (header)", Cmd::PageXofY(false)),
+                    entry("Page X of Y (footer)", Cmd::PageXofY(true)),
+                    MenuEntry::Separator,
+                    entry("Page count", Cmd::InsertPageCount),
+                ],
+            )
+            .icon(&ic::NUMBERS),
+        )
         .item(item("Watermark…", Cmd::Watermark).icon(&ic::BRANDING_WATERMARK));
     let styles: Vec<MenuEntry> = STYLES
         .iter()
@@ -283,20 +310,39 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .icon(&ic::RATE_REVIEW),
         )
         .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
-        .separator()
         .item(
             sub(
-                "Preferences",
-                vec![
-                    MenuEntry::item(item("Use smart quotes", Cmd::ToggleSmartQuotes).checked(s.prefs.smart_quotes)),
-                    MenuEntry::item(item("Automatically detect lists", Cmd::ToggleAutoLists).checked(s.prefs.auto_lists)),
-                    MenuEntry::item(item("Display word count while typing", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip)),
-                    MenuEntry::Separator,
-                    MenuEntry::item(item(&format!("Your name: {}…", s.prefs.author), Cmd::SetAuthor)),
-                ],
+                "Line numbers",
+                {
+                    let cur = cmd::caret_section(s).line_numbers;
+                    vec![
+                        MenuEntry::item(
+                            item(
+                                "Show line numbers",
+                                Cmd::LineNumbers(if cur.is_some() { None } else { Some(LineNumberRestart::Continuous) }),
+                            )
+                            .checked(cur.is_some()),
+                        ),
+                        MenuEntry::Separator,
+                        MenuEntry::item(
+                            item("Continuous", Cmd::LineNumbers(Some(LineNumberRestart::Continuous)))
+                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::Continuous)),
+                        ),
+                        MenuEntry::item(
+                            item("Restart on each page", Cmd::LineNumbers(Some(LineNumberRestart::NewPage)))
+                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::NewPage)),
+                        ),
+                        MenuEntry::item(
+                            item("Restart on each section", Cmd::LineNumbers(Some(LineNumberRestart::NewSection)))
+                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::NewSection)),
+                        ),
+                    ]
+                },
             )
-            .icon(&ic::SETTINGS),
-        );
+            .icon(&ic::NUMBERS),
+        )
+        .separator()
+        .item(icon_item("Preferences…", &ic::SETTINGS, Cmd::Preferences));
     let help = Menu::new("m-help").item(icon_item("Keyboard shortcuts", &ic::KEYBOARD, Cmd::Shortcuts).shortcut("Ctrl+/")).item(icon_item("About Quire", &ic::INFO, Cmd::About));
     Menubar::new("menubar")
         .label("Main menu")
@@ -374,7 +420,7 @@ pub fn image_mode(img: &Image) -> u8 {
     match &img.anchor {
         None => 0,
         Some(a) => match a.wrap {
-            Wrap::Square => 1,
+            Wrap::Square | Wrap::Tight | Wrap::Through => 1,
             Wrap::TopBottom => 2,
             Wrap::None if a.behind => 3,
             Wrap::None => 4,
@@ -1505,16 +1551,116 @@ pub fn dialog(s: &App) -> Option<El> {
                     .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, cmd::apply_hf_dialog))),
             )
         }
-        Dialog::Author => card(
-            "Your name",
-            420.0,
-            col()
-                .gap(12.0)
-                .w_full()
-                .child(text("Comments you make are signed with this name.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
-                .child(field(&s.link_edit, "author-name", "Name", |s| &mut s.link_edit).on_submit(|s: &mut App, _tx: &mut Tx| apply_author(s)))
-                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, |s, _| apply_author(s)))),
-        ),
+        Dialog::Preferences => {
+            let d = &s.prefs_dialog;
+            let check = |label: &'static str, on: bool, f: fn(&mut App)| {
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .cursor(rune::Cursor::Pointer)
+                    .child(
+                        el().size(16.0, 16.0)
+                            .radius(3.0)
+                            .outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() })
+                            .fill(if on { theme::accent() } else { Color::TRANSPARENT })
+                            .center()
+                            .children(on.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
+                    )
+                    .child(text(label).font(theme::UI).color(theme::text()))
+                    .on_press(move |s: &mut App| f(s))
+            };
+            let tab_btn = |idx: usize, label: &'static str, active: bool| {
+                row()
+                    .h(30.0)
+                    .px(14.0)
+                    .center()
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .fill(if active { theme::active() } else { Color::TRANSPARENT })
+                    .hover(theme::hover())
+                    .child(text(label).font(theme::UI_MEDIUM).color(if active { theme::accent() } else { theme::text() }))
+                    .on_press(move |s: &mut App| s.prefs_dialog.tab = idx)
+            };
+            let body = if d.tab == 0 {
+                col()
+                    .gap(10.0)
+                    .w_full()
+                    .child(check("Use smart quotes", d.smart_quotes, |s| s.prefs_dialog.smart_quotes = !s.prefs_dialog.smart_quotes))
+                    .child(check("Automatically capitalize words", d.auto_capitalize, |s| s.prefs_dialog.auto_capitalize = !s.prefs_dialog.auto_capitalize))
+                    .child(check("Automatically detect lists", d.auto_lists, |s| s.prefs_dialog.auto_lists = !s.prefs_dialog.auto_lists))
+                    .child(check("Automatic substitution", d.auto_substitute, |s| s.prefs_dialog.auto_substitute = !s.prefs_dialog.auto_substitute))
+                    .child(check("Show spelling suggestions", d.spellcheck, |s| s.prefs_dialog.spellcheck = !s.prefs_dialog.spellcheck))
+                    .child(check("Display word count while typing", d.word_count_chip, |s| s.prefs_dialog.word_count_chip = !s.prefs_dialog.word_count_chip))
+                    .child(text("Your name (for comments & suggestions)").font(theme::UI_SMALL).color(theme::text_dim()).pt(4.0))
+                    .child(field(&d.author, "pref-author", "Name", |s| &mut s.prefs_dialog.author).on_submit(|s: &mut App, _| cmd::apply_prefs(s)))
+            } else {
+                let mut list = col().gap(4.0).w_full();
+                for (i, (from, to)) in d.subs.iter().enumerate() {
+                    list = list.child(
+                        row()
+                            .w_full()
+                            .h(28.0)
+                            .px(8.0)
+                            .radius(4.0)
+                            .center_y()
+                            .gap(8.0)
+                            .hover(theme::hover())
+                            .child(el().w(140.0).child(text(from.clone()).font(theme::UI).color(theme::text())))
+                            .child(el().grow(1.0).child(text(to.clone()).font(theme::UI).color(theme::text())))
+                            .child(
+                                el().size(22.0, 22.0)
+                                    .radius(4.0)
+                                    .center()
+                                    .cursor(rune::Cursor::Pointer)
+                                    .hover(theme::hover())
+                                    .child(rune::icon(&ic::CLOSE, 14.0).color(theme::icon()))
+                                    .on_press(move |s: &mut App| {
+                                        if i < s.prefs_dialog.subs.len() {
+                                            s.prefs_dialog.subs.remove(i);
+                                        }
+                                    }),
+                            ),
+                    );
+                }
+                col()
+                    .gap(10.0)
+                    .w_full()
+                    .child(check("Automatic substitution", d.auto_substitute, |s| s.prefs_dialog.auto_substitute = !s.prefs_dialog.auto_substitute))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(el().w(140.0).child(field(&d.new_from, "sub-from", "Replace", |s| &mut s.prefs_dialog.new_from).on_submit(|s: &mut App, _| cmd::add_pref_sub(s))))
+                            .child(el().grow(1.0).child(field(&d.new_to, "sub-to", "With", |s| &mut s.prefs_dialog.new_to).on_submit(|s: &mut App, _| cmd::add_pref_sub(s))))
+                            .child(button("Add", false, |s, _| cmd::add_pref_sub(s))),
+                    )
+                    .child(
+                        el().key("prefs-subs-scroll")
+                            .h(210.0)
+                            .w_full()
+                            .scroll(rune::ScrollSpec::default())
+                            .child(list),
+                    )
+            };
+            card(
+                "Preferences",
+                460.0,
+                col()
+                    .gap(14.0)
+                    .w_full()
+                    .child(row().gap(6.0).child(tab_btn(0, "General", d.tab == 0)).child(tab_btn(1, "Substitutions", d.tab == 1)))
+                    .child(body)
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .child(spacer())
+                            .child(button("Cancel", false, |s, _| s.dialog = None))
+                            .child(button("OK", true, |s, _| cmd::apply_prefs(s))),
+                    ),
+            )
+        }
         Dialog::AltText => card(
             "Alt text",
             440.0,
@@ -1526,25 +1672,42 @@ pub fn dialog(s: &App) -> Option<El> {
                 .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, apply_alt))),
         ),
         Dialog::PageSetup => {
-            let labels = ["Top", "Bottom", "Left", "Right"];
-            let keys = ["ps-top", "ps-bottom", "ps-left", "ps-right"];
-            let lenses: [fn(&mut App) -> &mut TextEdit; 4] =
-                [|s| &mut s.setup_fields[0], |s| &mut s.setup_fields[1], |s| &mut s.setup_fields[2], |s| &mut s.setup_fields[3]];
-            let mut margins = col().gap(8.0).w_full().child(text("Margins (inches)").font(theme::UI_MEDIUM).color(theme::text()));
-            for i in 0..4 {
-                margins = margins.child(row().gap(12.0).center_y().child(text(labels[i]).font(theme::UI).color(theme::text()).w(60.0)).child(el().w(120.0).child(field(&s.setup_fields[i], keys[i], "1.0", lenses[i]))));
-            }
-            let choice = |label: &str, on: bool, f: fn(&mut App)| {
+            let tab_btn = |pageless: bool, label: &'static str, active: bool| {
                 row()
-                    .gap(6.0)
-                    .center_y()
-                    .child(el().size(16.0, 16.0).radius(8.0).outline(1.5, 0.0, theme::icon()).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
-                    .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
-                    .on_press(move |s: &mut App| f(s))
+                    .h(30.0)
+                    .px(16.0)
+                    .center()
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .fill(if active { theme::active() } else { Color::TRANSPARENT })
+                    .hover(theme::hover())
+                    .child(text(label).font(theme::UI_MEDIUM).color(if active { theme::accent() } else { theme::text() }))
+                    .on_press(move |s: &mut App| s.setup_pageless = pageless)
             };
-            card(
-                "Page setup",
-                460.0,
+            let body = if s.setup_pageless {
+                col()
+                    .gap(12.0)
+                    .w_full()
+                    .child(text("Scroll continuously without page breaks. Wide tables and images expand to fit your window.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                    .child(text("Background color").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(page_colors(s))
+            } else {
+                let labels = ["Top", "Bottom", "Left", "Right"];
+                let keys = ["ps-top", "ps-bottom", "ps-left", "ps-right"];
+                let lenses: [fn(&mut App) -> &mut TextEdit; 4] =
+                    [|s| &mut s.setup_fields[0], |s| &mut s.setup_fields[1], |s| &mut s.setup_fields[2], |s| &mut s.setup_fields[3]];
+                let mut margins = col().gap(8.0).w_full().child(text("Margins (inches)").font(theme::UI_MEDIUM).color(theme::text()));
+                for i in 0..4 {
+                    margins = margins.child(row().gap(12.0).center_y().child(text(labels[i]).font(theme::UI).color(theme::text()).w(60.0)).child(el().w(120.0).child(field(&s.setup_fields[i], keys[i], "1.0", lenses[i]))));
+                }
+                let choice = |label: &str, on: bool, f: fn(&mut App)| {
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .child(el().size(16.0, 16.0).radius(8.0).outline(1.5, 0.0, theme::icon()).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
+                        .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
+                        .on_press(move |s: &mut App| f(s))
+                };
                 col()
                     .gap(14.0)
                     .w_full()
@@ -1554,6 +1717,15 @@ pub fn dialog(s: &App) -> Option<El> {
                     .child(text("Page color").font(theme::UI_MEDIUM).color(theme::text()))
                     .child(page_colors(s))
                     .child(margins)
+            };
+            card(
+                "Page setup",
+                460.0,
+                col()
+                    .gap(14.0)
+                    .w_full()
+                    .child(row().gap(6.0).child(tab_btn(false, "Pages", !s.setup_pageless)).child(tab_btn(true, "Pageless", s.setup_pageless)))
+                    .child(body)
                     .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, apply_page_setup))),
             )
         }
@@ -2195,15 +2367,6 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     s.after_edit(tx);
 }
 
-fn apply_author(s: &mut App) {
-    s.dialog = None;
-    let name = s.link_edit.text.trim().to_owned();
-    if !name.is_empty() {
-        s.prefs.author = name;
-        s.prefs.save();
-    }
-}
-
 fn apply_alt(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
     tx.blur();
@@ -2293,6 +2456,7 @@ fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     let m: Vec<Option<i32>> = s.setup_fields.iter().map(parse).collect();
     let (landscape, paper) = (s.setup_landscape, PAPERS.get(s.setup_paper).map(|p| (p.1, p.2)));
     let color = s.setup_color;
+    s.pageless = s.setup_pageless;
     s.dialog = None;
     s.ed.checkpoint(EditKind::Other);
     if s.ed.doc.settings.background != color {

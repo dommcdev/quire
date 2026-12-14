@@ -22,7 +22,7 @@ Quire — Overarching TODO
     - [x] Support small caps (scaled uppercase); [ ] outline/shadow text effects
           (w14:textOutline, w14:shadow).
 [ ] Pagination & flow fidelity:
-    - [ ] Tight and Through wrapping around floating objects (wp:wrapTight,
+    - [x] Tight and Through wrapping around floating objects (wp:wrapTight,
           wp:wrapThrough with wrapPolygon contours).
     - [ ] Floating tables interacting accurately with surrounding floating objects
           and page breaks; allowSplit / cantSplit row fidelity.
@@ -30,8 +30,8 @@ Quire — Overarching TODO
           (w:sep); [ ] mid-page continuous breaks with footnotes.
     - [x] Endnotes rendered at document end with Roman numerals; [ ] section-end
           endnotes, footnote continuation separators, and multi-page footnotes.
-    - [x] Page borders (w:pgBorders); [ ] mirror margins and gutter positioning on
-          odd/even pages.
+    - [x] Page borders (w:pgBorders), mirror margins (w:mirrorMargins), and
+          odd/even or top gutter positioning (w:gutterAtTop).
     - [x] Tab leaders (dot, hyphen, underscore, middle-dot) drawn in layout and PDF.
 [ ] Drawings, shapes, charts, and equations:
     - Gradient fills, pattern fills, dashed outlines, arrow heads, drop shadows,
@@ -81,21 +81,22 @@ Quire — Overarching TODO
     - [x] Inline link preview card when caret is in a link (open, copy, edit, remove
           link inline on click, like Google Docs).
     - [ ] Drag-and-drop selected text to move it.
-    - [ ] Keyboard shortcuts & accessibility polish (Ctrl+Alt+0..6 headings,
-          Ctrl+Shift+7/8/9 lists, Alt+Shift+5 strikethrough, full IME preedit
-          rendering & positioning).
+    - [x] Keyboard shortcuts polish (Ctrl+Alt+0..6 headings, Ctrl+Shift+7/8/9
+          lists, Alt+Shift+5 strikethrough, IME preedit/commit); [ ] IME preedit
+          inline underline & cursor positioning.
     - [x] Quick style update ("Update '<Style>' to match" in style dropdown &
           Format > Paragraph styles, like Google Docs).
 [ ] Document structure & formatting:
     - [ ] Document tabs / outline drag-reorder or collapsible sections.
-    - [ ] Pageless mode (Google Docs File > Page setup > Pageless) toggle for wide
-          tables and continuous reading, while keeping Pages mode default.
+    - [x] Pageless mode (Google Docs File > Page setup > Pageless & View >
+          Pageless) toggle for wide tables and continuous reading, while keeping
+          Pages mode default.
     - [x] Columns UI (Format > Columns: 1, 2, 3 columns, spacing, line between).
-    - [ ] Line numbers (Tools > Line numbers).
+    - [x] Line numbers (Tools > Line numbers & DOCX w:lnNumType).
     - [x] Horizontal rule (Insert > Horizontal line); [ ] drop caps.
-    - Page count / Page X of Y / Date / Time / File name smart fields insert.
-    - Table of Contents auto-update button & clickable jump-to-heading links
-      with dot leaders and page numbers.
+    - [x] Page count / Page X of Y / Date / Time smart fields insert.
+    - [x] Table of Contents with clickable jump-to-heading links, dot leaders,
+          page numbers, and Update table of contents command.
     - Insert Drawing / simple shape canvas (rectangles, circles, arrows, lines,
       text boxes) and Insert Chart (bar, column, line, pie) from a mini sheet.
     - Equation toolbar / palette for quick insertion of Greek letters,
@@ -103,9 +104,9 @@ Quire — Overarching TODO
 [ ] Review & tools:
     - Compare documents (Tools > Compare documents: diff two DOCX/ODT files
       and open as tracked changes!).
-    - Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
-      automatic substitutions table like `(c) -> ©`, `--> -> →`, custom spell
-      check options).
+    - [x] Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
+          auto-lists, automatic substitutions table like `(c) -> ©`, `--> -> →`,
+          spell check & author name).
     - Export / import polish: Markdown tables/images/footnotes, clean HTML,
       RTF import/export, EPUB export.
 [ ] Native desktop polish:

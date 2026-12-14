@@ -230,6 +230,7 @@ pub fn generate_fixtures(dir: &Path) {
                     align_x: None,
                     align_y: None,
                     dist: [0, 0, units::pt_to_emu(8.0), units::pt_to_emu(8.0)],
+                    wrap_polygon: None,
                 }),
                 source_xml: None,
             }),
@@ -325,6 +326,63 @@ pub fn generate_fixtures(dir: &Path) {
         ep.insert_object(0, Inline::EndnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
         Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
         save_fixture(dir, "09-decorations-columns-endnotes.docx", &doc);
+    }
+
+    // 10: Mirror margins, gutter, line numbers, and Tight polygon wrap.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let st = Arc::make_mut(&mut doc.settings);
+        st.mirror_margins = true;
+        let sect = Arc::make_mut(&mut doc.final_section);
+        sect.margin_left = 1440;
+        sect.margin_right = 900;
+        sect.gutter = 360;
+        sect.line_numbers = Some(LineNumbers {
+            count_by: 1,
+            start: 1,
+            distance: Some(360),
+            restart: LineNumberRestart::NewPage,
+        });
+        let media = doc.add_media("png", "image/png", solid_png(70, 130, 180).into());
+        doc.body.push(Block::para(Paragraph::new("Mirror Margins, Line Numbers & Tight Polygon Wrap", Arc::new(CharProps { bold: Some(true), size: Some(32), ..Default::default() }))));
+        let diamond = vec![(10800, 0), (21600, 10800), (10800, 21600), (0, 10800), (10800, 0)];
+        let mut p = Paragraph::new(
+            "Tight polygon wrapping flows text closely along a diamond contour rather than a plain rectangular bounding box. Lines near the narrow top and bottom vertices extend closer to the left edge, while lines across the wider center indent smoothly around the diamond's widest span before returning to full measure below the floating graphic.",
+            Arc::default(),
+        );
+        p.insert_object(
+            0,
+            Inline::Image(Image {
+                media,
+                cx: units::pt_to_emu(120.0),
+                cy: units::pt_to_emu(96.0),
+                alt: Some("Diamond wrap".into()),
+                crop: [0.0; 4],
+                adjust: ImageAdjust::default(),
+                anchor: Some(Anchor {
+                    wrap: Wrap::Tight,
+                    wrap_side: WrapSide::Right,
+                    behind: false,
+                    x: 0,
+                    y: 0,
+                    rel_x: AnchorRel::Column,
+                    rel_y: AnchorRel::Paragraph,
+                    align_x: None,
+                    align_y: None,
+                    dist: [0, 0, 0, units::pt_to_emu(8.0)],
+                    wrap_polygon: Some(diamond),
+                }),
+                source_xml: None,
+            }),
+            &Arc::default(),
+        );
+        doc.body.push(Block::para(p));
+        let mut p2 = Paragraph::new("Page two swaps inside and outside margins (including the binding gutter) and restarts line numbering at 1.", Arc::default());
+        p2.props.page_break_before = Some(true);
+        doc.body.push(Block::para(p2));
+        doc.body.push(Block::para(Paragraph::new("Second line on the mirrored even page.", Arc::default())));
+        save_fixture(dir, "10-mirror-polygon-linenums.docx", &doc);
     }
 }
 

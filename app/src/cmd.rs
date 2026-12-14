@@ -43,9 +43,13 @@ pub enum Cmd {
     Header,
     Footer,
     PageNumbers(bool),
+    PageXofY(bool),
+    InsertPageCount,
     Link,
     InsertDate,
-    InsertToc,
+    InsertTime,
+    InsertToc(bool),
+    UpdateToc,
     Bold,
     Italic,
     Underline,
@@ -87,6 +91,7 @@ pub enum Cmd {
     Columns(u16),
     ToggleColumnSep,
     ColumnsOptions,
+    LineNumbers(Option<LineNumberRestart>),
     /// Replace the misspelled word at the caret.
     Correct(String),
     /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
@@ -123,8 +128,8 @@ pub enum Cmd {
     ToggleNonPrinting,
     ToggleWordCountChip,
     ToggleChrome,
-    ToggleSmartQuotes,
-    ToggleAutoLists,
+    TogglePageless,
+    Preferences,
     SpecialChars,
     CustomSpacing,
     FirstPageHeader,
@@ -141,7 +146,6 @@ pub enum Cmd {
     ResolveAll(bool),
     RemoveHeaderFooter,
     ToggleComments,
-    SetAuthor,
     About,
     Quit,
     Escape,
@@ -213,6 +217,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             let long = sect.page_w.max(sect.page_h);
             s.setup_paper = crate::chrome::PAPERS.iter().position(|(_, w, h)| (w - short).abs() < 60 && (h - long).abs() < 60).unwrap_or(usize::MAX);
             s.setup_color = s.ed.doc.settings.background;
+            s.setup_pageless = s.pageless;
             s.dialog = Some(Dialog::PageSetup);
         }
         Cmd::Undo => {
@@ -276,15 +281,27 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.prefs.word_count_chip = !s.prefs.word_count_chip;
             s.prefs.save();
         }
-        Cmd::ToggleSmartQuotes => {
-            s.prefs.smart_quotes = !s.prefs.smart_quotes;
-            s.prefs.save();
-        }
-        Cmd::ToggleAutoLists => {
-            s.prefs.auto_lists = !s.prefs.auto_lists;
-            s.prefs.save();
+        Cmd::Preferences => {
+            s.prefs_dialog = crate::state::PrefsDialog {
+                tab: 0,
+                author: TextEdit::new(s.prefs.author.clone()),
+                smart_quotes: s.prefs.smart_quotes,
+                auto_lists: s.prefs.auto_lists,
+                auto_capitalize: s.prefs.auto_capitalize,
+                auto_substitute: s.prefs.auto_substitute,
+                spellcheck: s.prefs.spellcheck,
+                word_count_chip: s.prefs.word_count_chip,
+                subs: s.prefs.substitutions.clone(),
+                new_from: TextEdit::new(""),
+                new_to: TextEdit::new(""),
+            };
+            s.dialog = Some(Dialog::Preferences);
         }
         Cmd::ToggleChrome => s.show_chrome = !s.show_chrome,
+        Cmd::TogglePageless => {
+            s.pageless = !s.pageless;
+            s.relayout();
+        }
         Cmd::OpenRecent(i) => {
             if let Some(p) = s.prefs.recent.get(i).cloned() {
                 if s.ed.is_dirty() {
@@ -364,11 +381,6 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.prefs.show_comments = !s.prefs.show_comments;
             s.prefs.save();
         }
-        Cmd::SetAuthor => {
-            s.link_edit = TextEdit::new(s.prefs.author.clone());
-            s.dialog = Some(Dialog::Author);
-            tx.focus("author-name", true);
-        }
         Cmd::SpecialChars => s.dialog = Some(Dialog::SpecialChars(0)),
         Cmd::CustomSpacing => {
             let p = current_para_props(s);
@@ -440,7 +452,16 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Footnote => footnote(s),
         Cmd::Header => edit_header_footer(s, HfKind::Header),
         Cmd::Footer => edit_header_footer(s, HfKind::Footer),
-        Cmd::PageNumbers(footer) => page_numbers(s, footer),
+        Cmd::PageNumbers(footer) => page_numbers(s, footer, false),
+        Cmd::PageXofY(footer) => page_numbers(s, footer, true),
+        Cmd::InsertPageCount => {
+            let pos = s.ed.sel.focus.clone();
+            s.ed.checkpoint(EditKind::Other);
+            let props = s.ed.doc.para_at(&pos).map(|p| p.props_at(pos.off())).unwrap_or_default();
+            let total = s.layout.pages.len().max(1).to_string();
+            let end = s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() }), &props);
+            s.ed.sel = Selection::caret(end);
+        }
         Cmd::Link => {
             s.link_edit = TextEdit::new(current_link(s).unwrap_or_default());
             s.dialog = Some(Dialog::Link);
@@ -450,7 +471,12 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             let d = today();
             s.ed.type_text(&d);
         }
-        Cmd::InsertToc => insert_toc(s),
+        Cmd::InsertTime => {
+            let t = now_time();
+            s.ed.type_text(&t);
+        }
+        Cmd::InsertToc(with_pages) => insert_toc(s, with_pages),
+        Cmd::UpdateToc => update_toc(s),
         Cmd::Bold => s.ed.toggle_bold(),
         Cmd::Italic => s.ed.toggle_italic(),
         Cmd::Underline => s.ed.toggle_underline(),
@@ -513,6 +539,15 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 sep: sect.column_sep,
             };
             s.dialog = Some(Dialog::Columns);
+        }
+        Cmd::LineNumbers(mode) => {
+            edit_caret_section(s, |sect| {
+                sect.line_numbers = mode.map(|restart| {
+                    let mut ln = sect.line_numbers.unwrap_or_default();
+                    ln.restart = restart;
+                    ln
+                });
+            });
         }
         Cmd::Correct(word) => {
             if let Some((a, b)) = misspelled_at_caret(s) {
@@ -1117,6 +1152,40 @@ pub fn apply_columns(s: &mut App) {
     s.dialog = None;
 }
 
+/// Adds a pending substitution pair in the Preferences dialog if non-empty.
+pub fn add_pref_sub(s: &mut App) {
+    let from = s.prefs_dialog.new_from.text.trim().to_owned();
+    let to = s.prefs_dialog.new_to.text.trim().to_owned();
+    if from.is_empty() || to.is_empty() {
+        return;
+    }
+    if let Some(existing) = s.prefs_dialog.subs.iter_mut().find(|(a, _)| a == &from) {
+        existing.1 = to;
+    } else {
+        s.prefs_dialog.subs.insert(0, (from, to));
+    }
+    s.prefs_dialog.new_from = TextEdit::new("");
+    s.prefs_dialog.new_to = TextEdit::new("");
+}
+
+/// Applies the Preferences dialog settings and persists them.
+pub fn apply_prefs(s: &mut App) {
+    add_pref_sub(s);
+    let author = s.prefs_dialog.author.text.trim().to_owned();
+    if !author.is_empty() {
+        s.prefs.author = author;
+    }
+    s.prefs.smart_quotes = s.prefs_dialog.smart_quotes;
+    s.prefs.auto_lists = s.prefs_dialog.auto_lists;
+    s.prefs.auto_capitalize = s.prefs_dialog.auto_capitalize;
+    s.prefs.auto_substitute = s.prefs_dialog.auto_substitute;
+    s.prefs.spellcheck = s.prefs_dialog.spellcheck;
+    s.prefs.word_count_chip = s.prefs_dialog.word_count_chip;
+    s.prefs.substitutions = s.prefs_dialog.subs.clone();
+    s.prefs.save();
+    s.dialog = None;
+}
+
 /// Updates paragraph style `id` to match the caret's resolved formatting (Google Docs "Update X to match").
 fn update_style_to_match(s: &mut App, id: &str) {
     if s.ed.doc.styles.get(id).is_none() {
@@ -1240,45 +1309,113 @@ pub fn edit_header_footer(s: &mut App, kind: HfKind) {
     s.ed.sel = Selection::caret(p);
 }
 
-fn page_numbers(s: &mut App, footer: bool) {
+fn page_numbers(s: &mut App, footer: bool, x_of_y: bool) {
     edit_header_footer(s, if footer { HfKind::Footer } else { HfKind::Header });
     let pos = s.ed.doc.story_end(s.ed.sel.focus.story);
     s.ed.checkpoint(EditKind::Other);
     s.ed.doc.format_paras(&pos, &pos, &|p| p.align = Some(Align::Right));
     let props = s.ed.doc.para_at(&pos).map(|p| p.props_at(pos.off())).unwrap_or_default();
-    let end = s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props);
+    let total = s.layout.pages.len().max(1).to_string();
+    let end = if x_of_y {
+        let p1 = s.ed.doc.insert_text(&pos, "Page ", &props);
+        let p2 = s.ed.doc.insert_inline(&p1, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props);
+        let p3 = s.ed.doc.insert_text(&p2, " of ", &props);
+        s.ed.doc.insert_inline(&p3, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() }), &props)
+    } else {
+        s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props)
+    };
     s.ed.sel = Selection::caret(end);
 }
 
-/// Inserts a table of contents: one linked paragraph per heading.
-fn insert_toc(s: &mut App) {
-    let headings: Vec<(String, u8)> = s
-        .ed
-        .doc
-        .body
-        .iter()
-        .filter_map(|b| b.as_para())
-        .filter_map(|p| {
-            let r = s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering);
-            r.outline_level.filter(|l| *l < 3).map(|l| (p.plain_text(), l))
-        })
-        .filter(|(t, _)| !t.trim().is_empty())
-        .collect();
-    if headings.is_empty() {
+fn toc_blocks(s: &App, with_page_numbers: bool) -> Vec<Block> {
+    let text_w = caret_section(s).text_width().max(1440);
+    let mut blocks = Vec::new();
+    for (i, b) in s.ed.doc.body.iter().enumerate() {
+        let Some(hp) = b.as_para() else { continue };
+        let r = s.ed.doc.styles.resolve_para(&hp.props, &s.ed.doc.numbering);
+        let Some(l) = r.outline_level.filter(|l| *l < 3) else { continue };
+        let t = hp.plain_text();
+        if t.trim().is_empty() {
+            continue;
+        }
+        let path: Path = [i as u32].into_iter().collect();
+        let pg_num = s
+            .layout
+            .heading_pages
+            .get(&path)
+            .and_then(|&pi| s.layout.pages.get(pi as usize).map(|pg| pg.number).or(Some(pi + 1)))
+            .unwrap_or(1);
+        let mut p = Paragraph::default();
+        p.props.indent_left = Some(360 * l as i32);
+        p.props.space_after = Some(60);
+        if with_page_numbers {
+            p.props.tabs = Some(vec![TabStop { pos: text_w, align: TabAlign::Right, leader: TabLeader::Dot }].into());
+        }
+        let link = Arc::new(CharProps { link: Some(format!("#{t}").into()), style: Some("Hyperlink".into()), ..Default::default() });
+        p.insert_str(0, &t, &link);
+        if with_page_numbers {
+            let plain = Arc::new(CharProps { link: Some(format!("#{t}").into()), ..Default::default() });
+            p.insert_str(p.len(), &format!("\t{pg_num}"), &plain);
+        }
+        blocks.push(Block::para(p));
+    }
+    blocks
+}
+
+fn is_toc_para(p: &Paragraph) -> bool {
+    let has_anchor = p.runs.first().is_some_and(|r| r.props.link.as_deref().is_some_and(|u| u.starts_with('#')));
+    if !has_anchor {
+        return false;
+    }
+    p.props.tabs.as_deref().is_some_and(|ts| ts.iter().any(|t| t.leader == TabLeader::Dot))
+        || p.runs.iter().all(|r| r.props.link.as_deref().is_some_and(|u| u.starts_with('#')))
+}
+
+/// Inserts a table of contents: one linked paragraph per heading, optionally with dot leaders and
+/// right-aligned page numbers.
+fn insert_toc(s: &mut App, with_page_numbers: bool) {
+    let blocks = toc_blocks(s, with_page_numbers);
+    if blocks.is_empty() {
         s.toast("Add headings (Format → Paragraph styles) to build a table of contents.");
         return;
     }
     s.ed.checkpoint(EditKind::Other);
-    let mut blocks = Vec::new();
-    for (t, l) in headings {
-        let mut p = Paragraph::default();
-        p.props.indent_left = Some(360 * l as i32);
-        p.props.space_after = Some(80);
-        let c = Arc::new(CharProps { link: Some(format!("#{}", t).into()), style: Some("Hyperlink".into()), ..Default::default() });
-        p.insert_str(0, &t, &c);
-        blocks.push(Block::para(p));
-    }
     s.ed.paste_blocks(blocks);
+}
+
+/// Refreshes the table of contents around the caret (or the first TOC block in the document).
+fn update_toc(s: &mut App) {
+    let body = &s.ed.doc.body;
+    let caret_i = if s.ed.sel.focus.story == Story::Body && s.ed.sel.focus.path.len() == 1 {
+        Some(s.ed.sel.focus.path[0] as usize)
+    } else {
+        None
+    };
+    let anchor = caret_i
+        .filter(|&i| body.get(i).and_then(Block::as_para).is_some_and(is_toc_para))
+        .or_else(|| body.iter().position(|b| b.as_para().is_some_and(is_toc_para)));
+    let Some(mid) = anchor else {
+        insert_toc(s, true);
+        return;
+    };
+    let mut start = mid;
+    while start > 0 && body[start - 1].as_para().is_some_and(is_toc_para) {
+        start -= 1;
+    }
+    let mut end = mid + 1;
+    while end < body.len() && body[end].as_para().is_some_and(is_toc_para) {
+        end += 1;
+    }
+    let with_pages = body[start].as_para().is_some_and(|p| p.props.tabs.as_deref().is_some_and(|ts| ts.iter().any(|t| t.leader == TabLeader::Dot)));
+    let blocks = toc_blocks(s, with_pages);
+    if blocks.is_empty() {
+        s.toast("No headings found to update table of contents.");
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    s.ed.doc.body.splice(start..end, blocks);
+    s.ed.sel = Selection::caret(Pos { story: Story::Body, path: [start as u32].into_iter().collect(), offset: 0 });
+    s.toast("Table of contents updated");
 }
 
 /// The selected table cells: table path, and the (row, grid column) corners, ordered.
@@ -1946,6 +2083,14 @@ fn today() -> String {
     let y = if m <= 2 { y + 1 } else { y };
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y)
+}
+
+fn now_time() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let tod = secs.rem_euclid(86_400);
+    let h = tod / 3600;
+    let m = (tod % 3600) / 60;
+    format!("{h:02}:{m:02} UTC")
 }
 
 /// The misspelled word around the caret, as a byte range in its paragraph.

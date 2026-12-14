@@ -973,3 +973,69 @@ fn embedded_odttf_font_deobfuscation() {
     assert_eq!(&*opened.embedded_fonts[0].family, "CustomTestFont");
     assert_eq!(&*opened.embedded_fonts[0].data, plain.as_slice());
 }
+
+#[test]
+fn mirror_margins_gutter_top_and_line_numbers_roundtrip() {
+    let mut doc = Document::default();
+    let st = Arc::make_mut(&mut doc.settings);
+    st.mirror_margins = true;
+    st.gutter_at_top = true;
+    let s = Arc::make_mut(&mut doc.final_section);
+    s.gutter = 360;
+    s.line_numbers = Some(LineNumbers {
+        count_by: 5,
+        start: 10,
+        distance: Some(240),
+        restart: LineNumberRestart::NewSection,
+    });
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "ln.docx").unwrap();
+    assert!(back.settings.mirror_margins);
+    assert!(back.settings.gutter_at_top);
+    assert_eq!(back.final_section.gutter, 360);
+    let ln = back.final_section.line_numbers.expect("line numbers preserved");
+    assert_eq!(ln.count_by, 5);
+    assert_eq!(ln.start, 10);
+    assert_eq!(ln.distance, Some(240));
+    assert_eq!(ln.restart, LineNumberRestart::NewSection);
+}
+
+#[test]
+fn tight_and_through_wrap_polygon_roundtrip() {
+    let mut doc = Document::default();
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let media = doc.add_media("png", "image/png", png.into());
+    let poly = vec![(10800, 0), (21600, 10800), (10800, 21600), (0, 10800), (10800, 0)];
+    let mut p = Paragraph::new("Wrapped text around polygon.", Arc::default());
+    p.insert_object(
+        0,
+        Inline::Image(Image {
+            media,
+            cx: units::pt_to_emu(100.0),
+            cy: units::pt_to_emu(100.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::Tight,
+                wrap_side: WrapSide::BothSides,
+                wrap_polygon: Some(poly.clone()),
+                ..Default::default()
+            }),
+            source_xml: None,
+        }),
+        &Arc::default(),
+    );
+    doc.body = vec![Block::para(p)];
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "poly.docx").unwrap();
+    let (_, img) = first_image(&back);
+    let a = img.anchor.expect("anchored");
+    assert_eq!(a.wrap, Wrap::Tight);
+    assert_eq!(a.wrap_polygon, Some(poly));
+}

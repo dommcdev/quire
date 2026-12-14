@@ -363,7 +363,7 @@ impl Ctx<'_> {
                 (Some(PosAlign::End), false) => "bottom",
             };
             let (wrap, through) = match a.wrap {
-                Wrap::Square => (
+                Wrap::Square | Wrap::Tight | Wrap::Through => (
                     match a.wrap_side {
                         WrapSide::Left => "left",
                         WrapSide::Right => "right",

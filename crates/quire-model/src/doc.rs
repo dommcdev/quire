@@ -206,6 +206,9 @@ pub struct Anchor {
     pub align_y: Option<PosAlign>,
     /// Distance kept from text: top, bottom, left, right (EMUs).
     pub dist: [Emu; 4],
+    /// Contour polygon in Word's 0..=21600 coordinate space for `Wrap::Tight` and `Wrap::Through`
+    /// (`wp:wrapPolygon`).
+    pub wrap_polygon: Option<Vec<(i32, i32)>>,
 }
 
 impl Default for Anchor {
@@ -221,6 +224,7 @@ impl Default for Anchor {
             align_x: None,
             align_y: None,
             dist: [0, 0, 114_300, 114_300],
+            wrap_polygon: None,
         }
     }
 }
@@ -257,6 +261,10 @@ pub enum Wrap {
     TopBottom,
     /// Text wraps around the image's box ("Wrap text").
     Square,
+    /// Text wraps tightly around the outer silhouette of `wrap_polygon` (`wp:wrapTight`).
+    Tight,
+    /// Text wraps tightly and may flow into concave pockets of `wrap_polygon` (`wp:wrapThrough`).
+    Through,
     /// No wrapping: in front of or behind text.
     None,
 }
@@ -699,6 +707,33 @@ pub struct PageBorders {
     pub not_first_page: bool,
 }
 
+/// When section line numbering restarts (`w:lnNumType/@w:restart`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineNumberRestart {
+    #[default]
+    NewPage,
+    NewSection,
+    Continuous,
+}
+
+/// Section line numbering (`w:lnNumType`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LineNumbers {
+    /// Display every Nth line (default 1).
+    pub count_by: u16,
+    /// 1-based starting line number (OOXML `w:start` is 0-based).
+    pub start: u32,
+    /// Distance between the number and the text column edge in twips (`None` = auto).
+    pub distance: Option<Twips>,
+    pub restart: LineNumberRestart,
+}
+
+impl Default for LineNumbers {
+    fn default() -> Self {
+        LineNumbers { count_by: 1, start: 1, distance: None, restart: LineNumberRestart::Continuous }
+    }
+}
+
 /// Page setup for a section (`w:sectPr`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -727,6 +762,8 @@ pub struct Section {
     pub page_num_format: NumberFormatKind,
     /// Page border (`w:pgBorders`).
     pub page_borders: Option<PageBorders>,
+    /// Margin line numbering (`w:lnNumType`).
+    pub line_numbers: Option<LineNumbers>,
     /// Unmodelled `w:sectPr` children preserved verbatim.
     pub extra: Extra,
 }
@@ -756,6 +793,7 @@ impl Default for Section {
             page_num_start: None,
             page_num_format: NumberFormatKind::Decimal,
             page_borders: None,
+            line_numbers: None,
             extra: None,
         }
     }
@@ -770,9 +808,30 @@ impl Section {
         self.page_w - self.margin_left - self.margin_right - self.gutter
     }
 
+    /// Effective `(left, right, top, bottom)` margins in twips for a page, incorporating
+    /// `gutter`, `mirror_margins` (swapping inside/outside on even pages), and `gutter_at_top`.
+    pub fn effective_margins(&self, even_page: bool, mirror_margins: bool, gutter_at_top: bool) -> (Twips, Twips, Twips, Twips) {
+        let (ml, mr) = if mirror_margins && even_page {
+            (self.margin_right, self.margin_left)
+        } else {
+            (self.margin_left, self.margin_right)
+        };
+        if gutter_at_top {
+            (ml, mr, self.margin_top + self.gutter, self.margin_bottom)
+        } else if mirror_margins && even_page {
+            (ml, mr + self.gutter, self.margin_top, self.margin_bottom)
+        } else {
+            (ml + self.gutter, mr, self.margin_top, self.margin_bottom)
+        }
+    }
+
     /// Column (x offset from the left margin, width) in twips.
     pub fn column_boxes(&self) -> Vec<(Twips, Twips)> {
-        let total = self.text_width();
+        self.column_boxes_for(self.text_width())
+    }
+
+    /// Column `(x offset, width)` in twips for an explicit total text width.
+    pub fn column_boxes_for(&self, total: Twips) -> Vec<(Twips, Twips)> {
         if !self.column_widths.is_empty() && self.column_widths.iter().map(|c| c.0 + c.1).sum::<i32>() <= total + 20 {
             let mut x = 0;
             return self
@@ -929,6 +988,10 @@ pub struct Settings {
     /// `w:defaultTabStop` (twips).
     pub default_tab: Twips,
     pub even_and_odd_headers: bool,
+    /// Mirror inside/outside margins and binding gutter on even pages (`w:mirrorMargins`).
+    pub mirror_margins: bool,
+    /// Place the binding gutter along the top edge (`w:gutterAtTop`).
+    pub gutter_at_top: bool,
     /// Page colour (`w:background`).
     pub background: Option<Rgb>,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).

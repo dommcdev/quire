@@ -63,6 +63,8 @@ pub enum Item {
     Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool },
     /// A drawing (shapes, text boxes): its box, and its text laid out on the page.
     Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool },
+    /// Standalone margin text (e.g. line numbers), positioned by left edge and baseline.
+    Label { x: f32, baseline: f32, text: Arc<str>, style: DrawStyle },
 }
 
 /// Where an image is drawn: page and box (page points), and whether it floats.
@@ -553,8 +555,17 @@ impl Engine {
         l
     }
 
-    /// Lays out the whole document.
+    /// Lays out the whole document into paginated pages.
     pub fn layout(&mut self, doc: &Document) -> DocLayout {
+        self.layout_with(doc, None)
+    }
+
+    /// Lays out the whole document onto a single continuous pageless surface of width `width_pt`.
+    pub fn layout_pageless(&mut self, doc: &Document, width_pt: f32) -> DocLayout {
+        self.layout_with(doc, Some(width_pt))
+    }
+
+    fn layout_with(&mut self, doc: &Document, pageless_w: Option<f32>) -> DocLayout {
         if !doc.embedded_fonts.is_empty() {
             let mut added = false;
             for f in doc.embedded_fonts.iter() {
@@ -567,7 +578,7 @@ impl Engine {
         }
         self.generation += 1;
         self.last_shaped = 0;
-        let out = flow::layout_document(self, doc);
+        let out = flow::layout_document(self, doc, pageless_w);
         // Keep what this pass and the two before it used (undo usually returns to those).
         let keep = self.generation.saturating_sub(2);
         self.shaped.retain(|_, (_, g)| *g >= keep);

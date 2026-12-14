@@ -229,6 +229,7 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
                     target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
                 }
             }
+            Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),
         }
     }
     out.extend(images);
@@ -528,16 +529,19 @@ fn page_el(app: &App, i: usize) -> El {
             );
         }
     }
-    el().key(format!("page-{i}"))
+    let mut e = el()
+        .key(format!("page-{i}"))
         .instant_changes()
         .instant_entrances()
         .size(page.w * k, page.h * k)
-        .fill(Color::WHITE)
-        .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38))
-        .outline(1.0, 0.0, Color::srgb(0xE0E3E7))
+        .fill(app.ed.doc.settings.background.map(rgb).unwrap_or(Color::WHITE))
         .clip_soft(0.0)
         .cursor(if app.paint_format.is_some() { Cursor::Copy } else { Cursor::Text })
-        .children(kids)
+        .children(kids);
+    if !app.pageless {
+        e = e.shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38)).outline(1.0, 0.0, Color::srgb(0xE0E3E7));
+    }
+    e
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
         .on_secondary_press_local(move |s: &mut App, p: rune::PointerEvent, _tx: &mut Tx| {
             // Right-click outside the selection moves the caret there first (or selects an image).
@@ -593,7 +597,7 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
     let mode = match &img.anchor {
         None => 0,
         Some(a) => match a.wrap {
-            Wrap::Square => 1,
+            Wrap::Square | Wrap::Tight | Wrap::Through => 1,
             Wrap::TopBottom => 2,
             Wrap::None if a.behind => 3,
             Wrap::None => 4,
@@ -1133,20 +1137,21 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
     let n = s.layout.pages.len();
     let k = s.k();
     let widest = s.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
+    let gap = if s.pageless { 0.0 } else { PAGE_GAP };
     let rows = col()
         .key("pages")
         .w_full()
-        .pt(PAGE_GAP)
+        .pt(gap)
         .growth(GrowthSpec::default())
         .virtual_rows(
             n,
-            1056.0 * s.zoom + PAGE_GAP,
+            1056.0 * s.zoom + gap,
             |_: &App, i| format!("row-{i}").into(),
             move |s: &App, i| {
                 let h = s.layout.pages.get(i).map_or(0.0, |p| p.h) * s.k();
                 let x0 = s.page_origin();
                 let page = el().w(widest).h(h).child(row().w_full().justify_center().child(page_el(s, i)));
-                let mut r = row().w_full().h(h + PAGE_GAP).pl(x0).child(page);
+                let mut r = row().w_full().h(h + gap).pl(x0).child(page);
                 if crate::comments::rail_visible(s) {
                     // The rail sits right of the page, overlapping its margin when space is short.
                     let col_w = s.scroll.get()[2];
@@ -1156,13 +1161,18 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
                 r
             },
         )
-        .virtual_row_heights(|s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + PAGE_GAP));
+        .virtual_row_heights(move |s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + gap));
+    let canvas_bg = if s.pageless {
+        s.ed.doc.settings.background.map(rgb).unwrap_or(Color::WHITE)
+    } else {
+        theme::bg()
+    };
     col()
         .key(DOC_SCROLL)
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .fill(theme::bg())
+        .fill(canvas_bg)
         .scroll(ScrollSpec::default())
         .on_scroll_offset({
             let cell = s.scroll.clone();

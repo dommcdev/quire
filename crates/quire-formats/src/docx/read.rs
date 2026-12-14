@@ -57,6 +57,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.default_tab = e.int("w:val").unwrap_or(720) as i32;
         }
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
+        settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
+        settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
         if let Some(c) = x.child("w:compat") {
             for s in c.children_named("w:compatSetting") {
                 if s.attr("w:name") == Some("compatibilityMode") {
@@ -722,7 +724,7 @@ impl Reader<'_> {
                 }
             }
         }
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType"];
         s.extra = e.extra_children(KNOWN);
         s
     }
@@ -1225,7 +1227,9 @@ impl Reader<'_> {
             };
             let wrap = match shape.find("w10:wrap").and_then(|w| w.attr("type")) {
                 Some("topAndBottom") => Wrap::TopBottom,
-                Some("square" | "tight" | "through") => Wrap::Square,
+                Some("tight") => Wrap::Tight,
+                Some("through") => Wrap::Through,
+                Some("square") => Wrap::Square,
                 _ => Wrap::None,
             };
             let wrap_side = match shape.find("w10:wrap").and_then(|w| w.attr("side")) {
@@ -1332,6 +1336,7 @@ impl Reader<'_> {
             align_x: align("mso-position-horizontal"),
             align_y: align("mso-position-vertical"),
             dist: [0; 4],
+            wrap_polygon: None,
         };
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
@@ -1508,15 +1513,19 @@ impl Reader<'_> {
             };
             let (rel_x, x, align_x) = pos("wp:positionH");
             let (rel_y, y, align_y) = pos("wp:positionV");
-            let (wrap, wrap_side) = if container.child("wp:wrapNone").is_some() {
-                (Wrap::None, WrapSide::BothSides)
+            let (wrap, wrap_side, wrap_polygon) = if container.child("wp:wrapNone").is_some() {
+                (Wrap::None, WrapSide::BothSides, None)
             } else if container.child("wp:wrapTopAndBottom").is_some() {
-                (Wrap::TopBottom, WrapSide::BothSides)
+                (Wrap::TopBottom, WrapSide::BothSides, None)
             } else {
-                let side = container
-                    .child("wp:wrapSquare")
-                    .or_else(|| container.child("wp:wrapTight"))
-                    .or_else(|| container.child("wp:wrapThrough"))
+                let (wrap, el) = if let Some(w) = container.child("wp:wrapTight") {
+                    (Wrap::Tight, Some(w))
+                } else if let Some(w) = container.child("wp:wrapThrough") {
+                    (Wrap::Through, Some(w))
+                } else {
+                    (Wrap::Square, container.child("wp:wrapSquare"))
+                };
+                let side = el
                     .and_then(|w| w.attr("wrapText"))
                     .map(|s| match s {
                         "left" => WrapSide::Left,
@@ -1525,10 +1534,21 @@ impl Reader<'_> {
                         _ => WrapSide::BothSides,
                     })
                     .unwrap_or(WrapSide::BothSides);
-                (Wrap::Square, side)
+                let poly = el.and_then(|w| w.child("wp:wrapPolygon")).and_then(|p| {
+                    let mut pts = Vec::new();
+                    for ch in p.elements() {
+                        if matches!(ch.name.as_str(), "wp:start" | "wp:lineTo")
+                            && let (Some(px), Some(py)) = (ch.int("x"), ch.int("y"))
+                        {
+                            pts.push((px as i32, py as i32));
+                        }
+                    }
+                    (pts.len() >= 3).then_some(pts)
+                });
+                (wrap, side, poly)
             };
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist }
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon }
         })
     }
 
@@ -1625,6 +1645,17 @@ impl Reader<'_> {
                 };
                 s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
             }
+        }
+        if let Some(ln) = e.child("w:lnNumType") {
+            let count_by = ln.int("w:countBy").unwrap_or(1).clamp(1, 100) as u16;
+            let start = ln.int("w:start").map_or(1, |v| (v.max(0) + 1) as u32);
+            let distance = ln.int("w:distance").map(|v| v.max(0) as i32);
+            let restart = match ln.attr("w:restart") {
+                Some("continuous") => LineNumberRestart::Continuous,
+                Some("newSection") => LineNumberRestart::NewSection,
+                _ => LineNumberRestart::NewPage,
+            };
+            s.line_numbers = Some(LineNumbers { count_by, start, distance, restart });
         }
         if let Some(t) = e.child("w:type") {
             s.start = match t.val() {

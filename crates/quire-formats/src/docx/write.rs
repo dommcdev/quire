@@ -463,6 +463,22 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         t.push_str("</w:pgBorders>");
         k.push(("w:pgBorders", t));
     }
+    if let Some(ln) = s.line_numbers {
+        let mut t = format!("<w:lnNumType w:countBy=\"{}\"", ln.count_by.max(1));
+        if ln.start != 1 {
+            write!(t, " w:start=\"{}\"", ln.start.saturating_sub(1)).ok();
+        }
+        if let Some(d) = ln.distance {
+            write!(t, " w:distance=\"{d}\"").ok();
+        }
+        let r = match ln.restart {
+            LineNumberRestart::NewPage => "newPage",
+            LineNumberRestart::NewSection => "newSection",
+            LineNumberRestart::Continuous => "continuous",
+        };
+        write!(t, " w:restart=\"{r}\"/>").ok();
+        k.push(("w:lnNumType", t));
+    }
     let sep = if s.column_sep { " w:sep=\"1\"" } else { "" };
     if !s.column_widths.is_empty() {
         let mut t = format!("<w:cols w:num=\"{}\" w:equalWidth=\"0\"{sep}>", s.column_widths.len());
@@ -490,6 +506,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         ("w:pgSz", String::new()),
         ("w:pgMar", String::new()),
         ("w:pgBorders", String::new()),
+        ("w:lnNumType", String::new()),
         ("w:pgNumType", String::new()),
         ("w:cols", String::new()),
         ("w:titlePg", String::new()),
@@ -733,14 +750,9 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         effects = blip_effects(&img.adjust).iter().map(|e| e.to_xml()).collect::<String>(),
-        wrap = match img.anchor.as_ref().map(|a| (a.wrap, a.wrap_side)) {
-            None => "",
-            Some((Wrap::None, _)) => "<wp:wrapNone/>",
-            Some((Wrap::TopBottom, _)) => "<wp:wrapTopAndBottom/>",
-            Some((Wrap::Square, WrapSide::Left)) => "<wp:wrapSquare wrapText=\"left\"/>",
-            Some((Wrap::Square, WrapSide::Right)) => "<wp:wrapSquare wrapText=\"right\"/>",
-            Some((Wrap::Square, WrapSide::Largest)) => "<wp:wrapSquare wrapText=\"largest\"/>",
-            Some((Wrap::Square, WrapSide::BothSides)) => "<wp:wrapSquare wrapText=\"bothSides\"/>",
+        wrap = match img.anchor.as_ref() {
+            None => String::new(),
+            Some(a) => wrap_xml(a),
         }
     );
     let Some(a) = &img.anchor else {
@@ -773,6 +785,50 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         pos("positionH", a.rel_x, a.x, a.align_x, true),
         pos("positionV", a.rel_y, a.y, a.align_y, false),
     )
+}
+
+fn wrap_side_str(side: WrapSide) -> &'static str {
+    match side {
+        WrapSide::Left => "left",
+        WrapSide::Right => "right",
+        WrapSide::Largest => "largest",
+        WrapSide::BothSides => "bothSides",
+    }
+}
+
+fn wrap_el(a: &Anchor) -> El {
+    match a.wrap {
+        Wrap::None => El::new("wp:wrapNone"),
+        Wrap::TopBottom => El::new("wp:wrapTopAndBottom"),
+        Wrap::Square => {
+            let mut w = El::new("wp:wrapSquare");
+            w.attrs.push(("wrapText".into(), wrap_side_str(a.wrap_side).into()));
+            w
+        }
+        Wrap::Tight | Wrap::Through => {
+            let mut w = El::new(if a.wrap == Wrap::Tight { "wp:wrapTight" } else { "wp:wrapThrough" });
+            w.attrs.push(("wrapText".into(), wrap_side_str(a.wrap_side).into()));
+            let pts: &[(i32, i32)] = a
+                .wrap_polygon
+                .as_deref()
+                .filter(|p| p.len() >= 3)
+                .unwrap_or(&[(0, 0), (0, 21600), (21600, 21600), (21600, 0), (0, 0)]);
+            let mut poly = El::new("wp:wrapPolygon");
+            poly.attrs.push(("edited".into(), "0".into()));
+            for (i, &(px, py)) in pts.iter().enumerate() {
+                let mut pt = El::new(if i == 0 { "wp:start" } else { "wp:lineTo" });
+                pt.attrs.push(("x".into(), px.to_string()));
+                pt.attrs.push(("y".into(), py.to_string()));
+                poly.children.push(xml::Node::El(pt));
+            }
+            w.children.push(xml::Node::El(poly));
+            w
+        }
+    }
+}
+
+fn wrap_xml(a: &Anchor) -> String {
+    wrap_el(a).to_xml()
 }
 
 /// Brings an imported `wp:anchor` in line with the model: position, wrapping, behind text.
@@ -828,24 +884,12 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                 let current = match n {
                     "wp:wrapNone" => Wrap::None,
                     "wp:wrapTopAndBottom" => Wrap::TopBottom,
+                    "wp:wrapTight" => Wrap::Tight,
+                    "wp:wrapThrough" => Wrap::Through,
                     _ => Wrap::Square,
                 };
                 if current != a.wrap {
-                    *c = match a.wrap {
-                        Wrap::None => El::new("wp:wrapNone"),
-                        Wrap::TopBottom => El::new("wp:wrapTopAndBottom"),
-                        Wrap::Square => {
-                            let mut w = El::new("wp:wrapSquare");
-                            let side = match a.wrap_side {
-                                WrapSide::Left => "left",
-                                WrapSide::Right => "right",
-                                WrapSide::Largest => "largest",
-                                WrapSide::BothSides => "bothSides",
-                            };
-                            w.attrs.push(("wrapText".into(), side.into()));
-                            w
-                        }
-                    };
+                    *c = wrap_el(a);
                 }
             }
             _ => {}
@@ -1640,26 +1684,40 @@ fn patch_settings(x: &str, doc: &Document) -> String {
             x.insert_str(at, "<w:displayBackgroundShape/>");
         }
     }
-    let has = x.contains("<w:evenAndOddHeaders");
-    if doc.settings.even_and_odd_headers && !has {
-        // Before the first element the schema puts after it.
-        let later = [
-            "<w:bookFold", "<w:drawingGrid", "<w:displayHorizontalDrawingGrid", "<w:displayVerticalDrawingGrid", "<w:doNotUseMarginsForDrawingGridOrigin", "<w:doNotShadeFormData", "<w:noPunctuationKerning",
-            "<w:characterSpacingControl", "<w:printTwoOnOne", "<w:strictFirstAndLastChars", "<w:noLineBreaks", "<w:savePreviewPicture", "<w:doNotValidateAgainstSchema", "<w:saveInvalidXml", "<w:ignoreMixedContent",
-            "<w:alwaysShowPlaceholderText", "<w:doNotDemarcateInvalidXml", "<w:saveXmlDataOnly", "<w:useXSLTWhenSaving", "<w:saveThroughXslt", "<w:showXMLTags", "<w:alwaysMergeEmptyNamespace", "<w:updateFields",
-            "<w:hdrShapeDefaults", "<w:footnotePr", "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema", "<w:themeFontLang", "<w:clrSchemeMapping", "<w:doNotIncludeSubdocsInStats",
-            "<w:doNotAutoCompressPictures", "<w:forceUpgrade", "<w:captions", "<w:readModeInkLockDown", "<w:smartTagType", "<sl:schemaLibrary", "<w:shapeDefaults", "<w:doNotEmbedSmartTags", "<w:decimalSymbol", "<w:listSeparator", "</w:settings>",
-        ];
-        if let Some(at) = later.iter().filter_map(|t| x.find(t)).min() {
-            x.insert_str(at, "<w:evenAndOddHeaders/>");
+    let toggle_setting = |x: &mut String, tag: &str, want: bool, later: &[&str]| {
+        let open = format!("<{tag}");
+        let has = x.contains(&open);
+        if want && !has {
+            if let Some(at) = later.iter().filter_map(|t| x.find(t)).min() {
+                x.insert_str(at, &format!("<{tag}/>"));
+            }
+        } else if !want && has {
+            if let Some(a) = x.find(&open)
+                && let Some(e) = x[a..].find("/>")
+            {
+                x.replace_range(a..a + e + 2, "");
+            }
         }
-    } else if !doc.settings.even_and_odd_headers && has {
-        if let Some(a) = x.find("<w:evenAndOddHeaders")
-            && let Some(e) = x[a..].find("/>")
-        {
-            x.replace_range(a..a + e + 2, "");
-        }
-    }
+    };
+    let after_even_odd = [
+        "<w:bookFold", "<w:drawingGrid", "<w:displayHorizontalDrawingGrid", "<w:displayVerticalDrawingGrid", "<w:doNotUseMarginsForDrawingGridOrigin", "<w:doNotShadeFormData", "<w:noPunctuationKerning",
+        "<w:characterSpacingControl", "<w:printTwoOnOne", "<w:strictFirstAndLastChars", "<w:noLineBreaks", "<w:savePreviewPicture", "<w:doNotValidateAgainstSchema", "<w:saveInvalidXml", "<w:ignoreMixedContent",
+        "<w:alwaysShowPlaceholderText", "<w:doNotDemarcateInvalidXml", "<w:saveXmlDataOnly", "<w:useXSLTWhenSaving", "<w:saveThroughXslt", "<w:showXMLTags", "<w:alwaysMergeEmptyNamespace", "<w:updateFields",
+        "<w:hdrShapeDefaults", "<w:footnotePr", "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema", "<w:themeFontLang", "<w:clrSchemeMapping", "<w:doNotIncludeSubdocsInStats",
+        "<w:doNotAutoCompressPictures", "<w:forceUpgrade", "<w:captions", "<w:readModeInkLockDown", "<w:smartTagType", "<sl:schemaLibrary", "<w:shapeDefaults", "<w:doNotEmbedSmartTags", "<w:decimalSymbol", "<w:listSeparator", "</w:settings>",
+    ];
+    let after_mirror = [
+        "<w:hideSpellingErrors", "<w:hideGrammaticalErrors", "<w:activeWritingStyle", "<w:proofState", "<w:formsDesign", "<w:attachedTemplate", "<w:linkStyles", "<w:stylePaneFormatFilter",
+        "<w:stylePaneSortMethod", "<w:documentType", "<w:mailMerge", "<w:revisionView", "<w:trackRevisions", "<w:doNotTrackMoves", "<w:doNotTrackFormatting", "<w:documentProtection",
+        "<w:autoFormatOverride", "<w:styleLockTheme", "<w:styleLockQFSet", "<w:defaultTabStop", "<w:autoHyphenation", "<w:consecutiveHyphenLimit", "<w:hyphenationZone", "<w:doNotHyphenateCaps",
+        "<w:showEnvelope", "<w:summaryLength", "<w:clickAndTypeStyle", "<w:defaultTableStyle", "<w:evenAndOddHeaders", "<w:characterSpacingControl", "<w:compat", "</w:settings>",
+    ];
+    let after_gutter_top = [
+        "<w:embedSystemFonts", "<w:embedTrueTypeFonts", "<w:saveSubsetFonts", "<w:doNotTrackMoves", "<w:defaultTabStop", "<w:evenAndOddHeaders", "<w:characterSpacingControl", "<w:compat", "</w:settings>",
+    ];
+    toggle_setting(&mut x, "w:mirrorMargins", doc.settings.mirror_margins, &after_mirror);
+    toggle_setting(&mut x, "w:gutterAtTop", doc.settings.gutter_at_top, &after_gutter_top);
+    toggle_setting(&mut x, "w:evenAndOddHeaders", doc.settings.even_and_odd_headers, &after_even_odd);
     x
 }
 
