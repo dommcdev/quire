@@ -119,6 +119,113 @@ pub fn age(ms: u64, now: u64) -> String {
     }
 }
 
+// ---- autosave / crash recovery ----------------------------------------------------------------
+
+/// An autosaved recovery snapshot found on disk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recovery {
+    pub file: PathBuf,
+    pub meta: PathBuf,
+    pub original: Option<PathBuf>,
+    pub ms: u64,
+}
+
+fn recovery_dir() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+    Some(data.join("quire").join("recovery"))
+}
+
+fn recovery_key(doc: Option<&Path>) -> String {
+    match doc {
+        Some(p) => {
+            let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in abs.to_string_lossy().bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            format!("{h:016x}")
+        }
+        None => "untitled".into(),
+    }
+}
+
+/// Atomically writes a crash-recovery DOCX snapshot for `doc` (`None` = untitled).
+pub fn save_recovery(doc: Option<&Path>, bytes: &[u8]) {
+    let Some(dir) = recovery_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let key = recovery_key(doc);
+    let tmp = dir.join(format!("{key}.docx.tmp"));
+    let dst = dir.join(format!("{key}.docx"));
+    let meta = dir.join(format!("{key}.meta"));
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
+        let orig = doc.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let _ = std::fs::write(&meta, format!("ms={}\npath={orig}\n", now_ms()));
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Deletes any recovery snapshot for `doc`.
+pub fn clear_recovery(doc: Option<&Path>) {
+    let Some(dir) = recovery_dir() else { return };
+    let key = recovery_key(doc);
+    let _ = std::fs::remove_file(dir.join(format!("{key}.docx")));
+    let _ = std::fs::remove_file(dir.join(format!("{key}.meta")));
+}
+
+/// Deletes a specific recovery snapshot.
+pub fn discard_recovery(r: &Recovery) {
+    let _ = std::fs::remove_file(&r.file);
+    let _ = std::fs::remove_file(&r.meta);
+}
+
+/// Looks for a recovery snapshot for `doc` that is newer than `doc` on disk (if any).
+pub fn find_recovery(doc: Option<&Path>) -> Option<Recovery> {
+    let dir = recovery_dir()?;
+    let key = recovery_key(doc);
+    let file = dir.join(format!("{key}.docx"));
+    let meta = dir.join(format!("{key}.meta"));
+    if !file.is_file() {
+        return None;
+    }
+    let mut ms = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let mut original = doc.map(Path::to_path_buf);
+    if let Ok(text) = std::fs::read_to_string(&meta) {
+        for line in text.lines() {
+            if let Some(v) = line.strip_prefix("ms=")
+                && let Ok(parsed) = v.trim().parse::<u64>()
+            {
+                ms = parsed;
+            } else if let Some(v) = line.strip_prefix("path=")
+                && !v.trim().is_empty()
+            {
+                original = Some(PathBuf::from(v.trim()));
+            }
+        }
+    }
+    // If the file on disk was saved more recently than the recovery snapshot, drop the stale snapshot.
+    if let Some(p) = doc
+        && let Ok(mtime) = std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).map_err(std::io::Error::other))
+        && mtime.as_millis() as u64 >= ms
+    {
+        clear_recovery(Some(p));
+        return None;
+    }
+    Some(Recovery { file, meta, original, ms })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

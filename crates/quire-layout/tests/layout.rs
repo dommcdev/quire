@@ -779,3 +779,22 @@ fn pageless_layout_keeps_single_continuous_page() {
     assert_eq!(para_count, 3);
     let _ = &mut d;
 }
+
+#[test]
+fn layout_upto_stops_early_and_warms_cache_for_full_layout() {
+    let paras: Vec<(String, Option<&str>)> = (0..220)
+        .map(|i| (format!("Paragraph {i}: The quick brown fox jumps over the lazy dog across many pages of text."), None))
+        .collect();
+    let refs: Vec<(&str, Option<&str>)> = paras.iter().map(|(s, st)| (s.as_str(), *st)).collect();
+    let d = doc(&refs);
+    let mut e = Engine::new();
+    let partial = e.layout_upto(&d, 2);
+    assert!(!partial.complete, "should stop early when more than 2 pages exist");
+    assert!(partial.pages.len() <= 3, "got {} pages", partial.pages.len());
+    let full = e.layout(&d);
+    assert!(full.complete);
+    assert!(full.pages.len() > 3, "full layout should have >3 pages, got {}", full.pages.len());
+    // Cache should be warm so relayout shapes 0 paragraphs.
+    let _ = e.layout(&d);
+    assert_eq!(e.last_shaped, 0);
+}

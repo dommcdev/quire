@@ -1039,3 +1039,17 @@ fn tight_and_through_wrap_polygon_roundtrip() {
     assert_eq!(a.wrap, Wrap::Tight);
     assert_eq!(a.wrap_polygon, Some(poly));
 }
+
+#[test]
+fn lazy_zip_media_not_inflated_on_open() {
+    let payload: Vec<u8> = (0..16_384).map(|i| (i * 37 % 251) as u8).collect();
+    let mut e = Editor::new(Document::default());
+    let media = e.doc.add_media("bin", "application/octet-stream", payload.clone().into());
+    e.insert_image(media, 40.0, 40.0);
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let opened = quire_formats::open(&bytes, "lazy.docx").unwrap();
+    assert_eq!(opened.media.len(), 1);
+    assert!(!opened.media[0].data.is_loaded(), "media should stay compressed until first read");
+    assert_eq!(opened.media[0].data.bytes(), payload.as_slice());
+    assert!(opened.media[0].data.is_loaded());
+}

@@ -129,6 +129,7 @@ pub enum Cmd {
     ToggleWordCountChip,
     ToggleChrome,
     TogglePageless,
+    ToggleDarkMode,
     Preferences,
     SpecialChars,
     CustomSpacing,
@@ -301,6 +302,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::TogglePageless => {
             s.pageless = !s.pageless;
             s.relayout();
+        }
+        Cmd::ToggleDarkMode => {
+            s.prefs.dark_mode = !s.prefs.dark_mode;
+            crate::theme::set_dark(s.prefs.dark_mode);
+            s.prefs.save();
         }
         Cmd::OpenRecent(i) => {
             if let Some(p) = s.prefs.recent.get(i).cloned() {
@@ -808,7 +814,12 @@ pub fn open_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
         Ok(()) => {
             s.preload_images();
             tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
-            if s.ed.doc.preserved.format == SourceFormat::Doc {
+            s.autosave_version = s.ed.version;
+            s.last_autosave = s.now;
+            if let Some(rec) = crate::history::find_recovery(Some(path)) {
+                s.recovery_prompt = Some(rec);
+                s.dialog = Some(Dialog::Recover);
+            } else if s.ed.doc.preserved.format == SourceFormat::Doc {
                 s.toast("Opened a Word 97–2003 file. Saving will create a .docx copy.");
             } else if !s.changes.is_empty() {
                 let n = s.changes.len();

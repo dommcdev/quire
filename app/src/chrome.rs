@@ -98,6 +98,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
         .item(item("Show comments", Cmd::ToggleComments).checked(s.prefs.show_comments))
         .item(item("Pageless", Cmd::TogglePageless).checked(s.pageless))
+        .item(item("Dark mode", Cmd::ToggleDarkMode).checked(s.prefs.dark_mode))
         .separator()
         .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
         .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
@@ -958,16 +959,17 @@ pub fn ruler(s: &App) -> El {
     let pi = s.layout.caret(&s.ed.sel.focus, s.caret_page).map_or(0, |c| c.0 as usize);
     let Some(page) = s.layout.pages.get(pi).or(s.layout.pages.first()) else { return el() };
     let w = page.w * k;
-    let blue = Color::srgb(0x1A73E8);
-    let mut r = el().key("ruler").w(w).h(24.0).fill(Color::WHITE).outline(1.0, 0.0, theme::border());
+    let blue = theme::accent();
+    let mut r = el().key("ruler").w(w).h(24.0).fill(theme::panel()).outline(1.0, 0.0, theme::border());
     // Margins shaded.
     let (ml, mr) = match s.ruler_drag {
         Some((RulerMark::MarginLeft, x)) => (x, page.margin_right),
         Some((RulerMark::MarginRight, x)) => (page.margin_left, page.w - x),
         _ => (page.margin_left, page.margin_right),
     };
-    r = r.child(el().absolute(0.0, 0.0).size(ml * k, 24.0).fill(Color::srgb(0xE8EAED)));
-    r = r.child(el().absolute(w - mr * k, 0.0).size(mr * k, 24.0).fill(Color::srgb(0xE8EAED)));
+    let margin_fill = if theme::is_dark() { Color::srgb(0x2D3138) } else { Color::srgb(0xE8EAED) };
+    r = r.child(el().absolute(0.0, 0.0).size(ml * k, 24.0).fill(margin_fill));
+    r = r.child(el().absolute(w - mr * k, 0.0).size(mr * k, 24.0).fill(margin_fill));
     // Ticks every eighth of an inch, half-inch marks taller, numbers every inch from the margin.
     let left = ml;
     let step = 9.0;
@@ -1178,9 +1180,9 @@ pub fn word_chip(s: &App) -> Option<El> {
             .px(14.0)
             .center_y()
             .radius(8.0)
-            .fill(Color::WHITE)
+            .fill(theme::panel())
             .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 60))
-            .hover(Color::srgb(0xF1F3F4))
+            .hover(theme::hover())
             .child(text(format!("{sel}{w} word{}", if w == 1 { "" } else { "s" })).font(theme::UI_MEDIUM).color(theme::text()))
             .help("Word count (Ctrl+Shift+C)")
             .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::WordCount, tx)),
@@ -1194,9 +1196,9 @@ pub fn outline_button() -> El {
         .size(40.0, 40.0)
         .center()
         .radius(20.0)
-        .fill(Color::WHITE)
+        .fill(theme::panel())
         .shadow(1.0, 4.0, Color::srgba_u8(60, 64, 67, 50))
-        .hover(Color::srgb(0xF1F3F4))
+        .hover(theme::hover())
         .child(icon(&ic::LIST, 22.0).color(theme::icon()))
         .help("Show the outline")
         .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleOutline, tx))
@@ -1211,7 +1213,7 @@ fn button(label: &str, primary: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -
         .fill(if primary { theme::accent() } else { Color::TRANSPARENT })
         .outline(if primary { 0.0 } else { 1.0 }, 0.0, theme::border())
         .hover(if primary { Color::srgba_u8(255, 255, 255, 30) } else { theme::hover() })
-        .child(text(label.to_owned()).font(theme::UI_MEDIUM).color(if primary { Color::WHITE } else { theme::accent() }))
+        .child(text(label.to_owned()).font(theme::UI_MEDIUM).color(if primary { theme::on_accent() } else { theme::accent() }))
         .role("button")
         .label(label.to_owned())
         .focusable(true)
@@ -1743,6 +1745,7 @@ pub fn dialog(s: &App) -> Option<El> {
                             .gap(8.0)
                             .child(button("Don't save", false, move |s, tx| {
                                 s.dialog = None;
+                                crate::history::clear_recovery(s.path.as_deref());
                                 s.ed.mark_saved();
                                 continue_after(s, after, tx);
                             }))
@@ -1756,6 +1759,60 @@ pub fn dialog(s: &App) -> Option<El> {
                                 cmd::save(s, tx);
                                 if !s.ed.is_dirty() && after != AfterSave::Quit {
                                     continue_after(s, after, tx);
+                                }
+                            })),
+                    ),
+            )
+        }
+        Dialog::Recover => {
+            let age = s
+                .recovery_prompt
+                .as_ref()
+                .map(|r| crate::history::age(r.ms, crate::history::now_ms()))
+                .unwrap_or_else(|| "recently".into());
+            card(
+                "Recover unsaved changes?",
+                460.0,
+                col()
+                    .gap(16.0)
+                    .w_full()
+                    .child(
+                        text(format!(
+                            "An autosaved copy of “{}” was found ({age}). Would you like to restore those unsaved changes?",
+                            s.display_name()
+                        ))
+                        .font(theme::UI)
+                        .color(theme::text())
+                        .wrap(),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(button("Discard", false, |s, _| {
+                                if let Some(r) = s.recovery_prompt.take() {
+                                    crate::history::discard_recovery(&r);
+                                }
+                                s.dialog = None;
+                            }))
+                            .child(spacer())
+                            .child(button("Recover", true, |s, tx| {
+                                s.dialog = None;
+                                if let Some(r) = s.recovery_prompt.take() {
+                                    let orig = r.original.clone().or_else(|| s.path.clone());
+                                    match std::fs::read(&r.file)
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|b| quire_formats::open(&b, "recovery.docx").map_err(|e| e.to_string()))
+                                    {
+                                        Ok(doc) => {
+                                            s.load_doc(doc, orig);
+                                            s.ed.version = s.ed.version.wrapping_add(1);
+                                            s.autosave_version = s.ed.version;
+                                            s.preload_images();
+                                            tx.scroll_to_instant(crate::state::DOC_SCROLL, 0.0, 0.0);
+                                            s.toast("Recovered unsaved changes — remember to save");
+                                        }
+                                        Err(e) => s.dialog = Some(Dialog::Error(format!("Couldn't recover document: {e}"))),
+                                    }
                                 }
                             })),
                     ),

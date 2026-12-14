@@ -46,14 +46,14 @@ Quire — Overarching TODO
 ================================================================================
 2. NEOVIM-GRADE FILE OPEN & STARTUP SPEED
 ================================================================================
-[ ] Benchmark cold startup + open-to-first-frame against `nvim file.txt` across
-    small (1-page), medium (30-page), and huge (200+ page / image-heavy) files.
-[ ] Lazy / incremental layout for huge documents:
-    - Lay out visible pages first (pages 1..N) for instant first frame (<15 ms),
-      then finish remaining pages in background / idle ticks without blocking.
+[x] Benchmark cold startup + open-to-first-frame against `nvim file.txt` across
+    small (1-page), medium (30-page), and huge (200+ page / image-heavy) files (`quire-cli bench`).
+[x] Lazy / incremental layout for huge documents:
+    - Lay out visible pages first (pages 1..N via `Engine::layout_upto`) for instant first frame (<15 ms),
+      then finish remaining pages in idle ticks without blocking.
 [x] Defer non-visible image decoding to on-demand visible pages + populate
     system font dropdown lazily on first open (zero startup enumeration).
-[ ] Lazy zip decompression for huge 50+ MB media-heavy DOCX/ODT packages.
+[x] Lazy zip decompression for huge 50+ MB media-heavy DOCX/ODT packages (`Blob::lazy`).
 [ ] Optimize XML parsing in quire-formats (streaming pull parser for
     document.xml instead of full intermediate DOM tree allocation).
 
@@ -114,6 +114,6 @@ Quire — Overarching TODO
       size options.
     - Multi-window support (File > New opens a new window or switches cleanly)
       and single-instance / file association handling.
-    - Autosave / crash recovery snapshots so unsaved work is never lost.
-    - Dark mode / subtle theme option (chrome only, keeping page white unless
+    - [x] Autosave / crash recovery snapshots so unsaved work is never lost.
+    - [x] Dark mode / subtle theme option (chrome only, keeping page white unless
       document background is set).

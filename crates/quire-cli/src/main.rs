@@ -3,6 +3,7 @@
 //! `quire-cli text FILE` — print plain text.
 //! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
 //! `quire-cli compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]` — pixel-diff compatibility harness.
+//! `quire-cli bench [DIR]` — benchmark open + visible-first + full layout across 1p, 30p, 200p, and media-heavy docs.
 mod compat;
 
 use std::path::Path;
@@ -73,6 +74,146 @@ fn main() {
             compat::generate_fixtures(dir);
         }
         Some("compat") => compat::run_compat(&args[1..]),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]"),
+        Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | bench [DIR]"),
+    }
+}
+
+fn synthetic_bmp(w: u32, h: u32, seed: u8) -> Vec<u8> {
+    let row = (w * 3).div_ceil(4) * 4;
+    let img_sz = row * h;
+    let file_sz = 54 + img_sz;
+    let mut b = Vec::with_capacity(file_sz as usize);
+    b.extend_from_slice(b"BM");
+    b.extend_from_slice(&file_sz.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&54u32.to_le_bytes());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&(w as i32).to_le_bytes());
+    b.extend_from_slice(&(h as i32).to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&24u16.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&img_sz.to_le_bytes());
+    b.extend_from_slice(&2835u32.to_le_bytes());
+    b.extend_from_slice(&2835u32.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    let pad = (row - w * 3) as usize;
+    for y in 0..h {
+        for x in 0..w {
+            b.push(((x * 3 + y * 5 + seed as u32 * 17) & 0xFF) as u8);
+            b.push(((x * 7 + y * 2 + seed as u32 * 31) & 0xFF) as u8);
+            b.push(((x * 11 + y * 13 + seed as u32 * 53) & 0xFF) as u8);
+        }
+        b.resize(b.len() + pad, 0);
+    }
+    b
+}
+
+fn make_bench_doc(paras: usize, images: usize) -> Document {
+    let mut doc = Document::default();
+    doc.body.clear();
+    let lorem = "The quick brown fox jumps over the lazy dog while Quire lays out paragraphs with Microsoft Word compatible line heights, kerning, and pagination rules across every page of the document.";
+    let mut media_names = Vec::new();
+    for i in 0..images {
+        let bmp = synthetic_bmp(640, 480, i as u8);
+        media_names.push(doc.add_media("bmp", "image/bmp", bmp.into()));
+    }
+    let cp = std::sync::Arc::new(CharProps::default());
+    for i in 0..paras {
+        let mut p = Paragraph::new(&format!("Paragraph {}: {lorem} {lorem}", i + 1), cp.clone());
+        if images > 0 && i % (paras / images).max(1) == 0 {
+            let idx = (i / (paras / images).max(1)) % images;
+            p.insert_object(
+                0,
+                Inline::Image(Image {
+                    media: media_names[idx].clone(),
+                    cx: units::pt_to_emu(220.0),
+                    cy: units::pt_to_emu(146.0),
+                    alt: None,
+                    anchor: None,
+                    crop: [0.0; 4],
+                    adjust: ImageAdjust::default(),
+                    source_xml: None,
+                }),
+                &cp,
+            );
+        }
+        doc.body.push(Block::para(p));
+    }
+    doc
+}
+
+fn bench(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let cases = [
+        ("small-1p", 8usize, 0usize),
+        ("medium-30p", 260, 0),
+        ("huge-200p", 1800, 0),
+        ("media-heavy", 140, 20),
+    ];
+    let mut eng = Engine::new();
+    // Warm up FontSystem once (mirrors app startup).
+    let t_init = Instant::now();
+    let _ = eng.layout(&Document::default());
+    let init_ms = t_init.elapsed().as_secs_f64() * 1e3;
+    println!("Engine/FontSystem init: {:.2} ms\n", init_ms);
+    println!(
+        "{:<14} {:>8} {:>9} {:>10} {:>10} {:>10} {:>6} {:>9}",
+        "Document", "Size", "Open", "First 6p", "Full", "Relayout", "Pages", "MediaLoad"
+    );
+    println!("{}", "-".repeat(86));
+    for (name, paras, images) in cases {
+        let path = dir.join(format!("{name}.docx"));
+        let doc = make_bench_doc(paras, images);
+        let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).expect("save bench");
+        std::fs::write(&path, &bytes).expect("write bench");
+
+        let disk = std::fs::read(&path).expect("read bench");
+        let t0 = Instant::now();
+        let opened = quire_formats::open(&disk, &path.to_string_lossy()).expect("open bench");
+        let open_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let loaded_media = opened.media.iter().filter(|m| m.data.is_loaded()).count();
+
+        eng.clear_cache();
+        let t1 = Instant::now();
+        let first = eng.layout_upto(&opened, 6);
+        let first_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+        let t2 = Instant::now();
+        let full = eng.layout(&opened);
+        let full_ms = t2.elapsed().as_secs_f64() * 1e3;
+
+        let t3 = Instant::now();
+        let _ = eng.layout(&opened);
+        let relayout_ms = t3.elapsed().as_secs_f64() * 1e3;
+
+        println!(
+            "{:<14} {:>6} KB {:>6.2} ms {:>7.2} ms {:>7.2} ms {:>7.2} ms {:>6} {:>4}/{:<4}",
+            name,
+            disk.len() / 1024,
+            open_ms,
+            first_ms,
+            full_ms,
+            relayout_ms,
+            full.pages.len(),
+            loaded_media,
+            opened.media.len(),
+        );
+        let _ = first;
+    }
+    // Optional baseline: nvim headless open of a matching plain-text file.
+    let txt_path = dir.join("small-1p.txt");
+    let _ = std::fs::write(&txt_path, "The quick brown fox jumps over the lazy dog.\n".repeat(40));
+    if let Ok(t) = {
+        let t0 = Instant::now();
+        std::process::Command::new("nvim")
+            .args(["--headless", "-u", "NONE", "+q"])
+            .arg(&txt_path)
+            .output()
+            .map(|_| t0.elapsed().as_secs_f64() * 1e3)
+    } {
+        println!("\nBaseline `nvim --headless -u NONE +q small-1p.txt`: {:.2} ms", t);
     }
 }

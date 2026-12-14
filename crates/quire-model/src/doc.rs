@@ -954,12 +954,114 @@ impl Theme {
     }
 }
 
+/// Byte buffer that may be loaded eagerly or inflated lazily on first read (e.g. media and
+/// untouched zip parts from large DOCX/ODT packages).
+#[derive(Clone)]
+pub struct Blob {
+    inner: Arc<BlobInner>,
+}
+
+enum BlobInner {
+    Ready(Arc<[u8]>),
+    Lazy {
+        cell: std::sync::OnceLock<Arc<[u8]>>,
+        load: Box<dyn Fn() -> Arc<[u8]> + Send + Sync>,
+    },
+}
+
+impl Blob {
+    /// Creates a lazy byte buffer whose loader runs at most once on first read.
+    pub fn lazy(load: impl Fn() -> Arc<[u8]> + Send + Sync + 'static) -> Blob {
+        Blob { inner: Arc::new(BlobInner::Lazy { cell: std::sync::OnceLock::new(), load: Box::new(load) }) }
+    }
+
+    /// Returns the underlying bytes as a shared `Arc<[u8]>`, inflating if lazy.
+    pub fn as_arc(&self) -> Arc<[u8]> {
+        match &*self.inner {
+            BlobInner::Ready(b) => b.clone(),
+            BlobInner::Lazy { cell, load } => cell.get_or_init(|| load()).clone(),
+        }
+    }
+
+    /// Returns the underlying byte slice, inflating if lazy.
+    pub fn bytes(&self) -> &[u8] {
+        match &*self.inner {
+            BlobInner::Ready(b) => b,
+            BlobInner::Lazy { cell, load } => cell.get_or_init(|| load()),
+        }
+    }
+
+    /// Whether the bytes are already resident in memory (does not trigger inflation).
+    pub fn is_loaded(&self) -> bool {
+        match &*self.inner {
+            BlobInner::Ready(_) => true,
+            BlobInner::Lazy { cell, .. } => cell.get().is_some(),
+        }
+    }
+}
+
+impl Default for Blob {
+    fn default() -> Self {
+        Blob::from(Arc::<[u8]>::from(&[][..]))
+    }
+}
+
+impl std::ops::Deref for Blob {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl AsRef<[u8]> for Blob {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
+impl PartialEq for Blob {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || self.bytes() == other.bytes()
+    }
+}
+
+impl std::fmt::Debug for Blob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &*self.inner {
+            BlobInner::Ready(b) => write!(f, "Blob({} bytes)", b.len()),
+            BlobInner::Lazy { cell, .. } => match cell.get() {
+                Some(b) => write!(f, "Blob::Lazy({} bytes, loaded)", b.len()),
+                None => write!(f, "Blob::Lazy(unloaded)"),
+            },
+        }
+    }
+}
+
+impl From<Arc<[u8]>> for Blob {
+    fn from(b: Arc<[u8]>) -> Self {
+        Blob { inner: Arc::new(BlobInner::Ready(b)) }
+    }
+}
+
+impl From<Vec<u8>> for Blob {
+    fn from(b: Vec<u8>) -> Self {
+        Blob::from(Arc::<[u8]>::from(b))
+    }
+}
+
+impl From<&[u8]> for Blob {
+    fn from(b: &[u8]) -> Self {
+        Blob::from(Arc::<[u8]>::from(b))
+    }
+}
+
 /// Embedded binary parts (images).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Media {
     pub name: Arc<str>,
     pub mime: Arc<str>,
-    pub data: Arc<[u8]>,
+    pub data: Blob,
 }
 
 /// A part of the source package we don't model, re-emitted verbatim on save to the same format.
@@ -967,7 +1069,7 @@ pub struct Media {
 pub struct PreservedPart {
     pub path: Arc<str>,
     pub content_type: Option<Arc<str>>,
-    pub data: Arc<[u8]>,
+    pub data: Blob,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1125,7 +1227,7 @@ impl Document {
             }
             n += 1;
         };
-        media.push(Media { name: name.clone(), mime: mime.into(), data });
+        media.push(Media { name: name.clone(), mime: mime.into(), data: data.into() });
         name
     }
 

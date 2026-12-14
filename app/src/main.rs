@@ -22,9 +22,12 @@ use rune_kit::Kit;
 use state::{AfterSave, App, Dialog};
 
 const BLINK: WakeKey = WakeKey::new(1);
+const AUTOSAVE: WakeKey = WakeKey::new(2);
+const AUTOSAVE_SECS: f64 = 30.0;
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let k = Kit::neutral(false);
+    theme::set_dark(s.prefs.dark_mode);
+    let k = Kit::neutral(s.prefs.dark_mode);
     let mut layer = Vec::new();
     let header = s.show_chrome.then(|| chrome::header(s, &k, &mut layer));
     let toolbar = chrome::toolbar(s, &k, &mut layer);
@@ -119,6 +122,16 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.set_title(title.clone());
         s.shown_title = title;
     }
+    // Finish deferred layout of large documents right after the first frame paints.
+    if !s.layout.complete {
+        if s.layout_deferred {
+            s.layout_deferred = false;
+            tx.wake_after(Duration::from_millis(1));
+        } else {
+            s.relayout();
+            changed = true;
+        }
+    }
     // Decoded images arrive asynchronously; off-screen pages load on demand when scrolled in.
     if !s.want_media.borrow().is_empty() && s.load_wanted_media() {
         changed = true;
@@ -149,6 +162,23 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.wake_at_key(BLINK, s.blink_epoch + (phase + 1.0) * 0.53);
     } else if since >= 10.0 && prev - s.blink_epoch < 10.0 {
         changed = true;
+    }
+    // Periodic background autosave for crash recovery when dirty.
+    if s.ed.is_dirty() && s.ed.version != s.autosave_version {
+        let elapsed = t - s.last_autosave;
+        if elapsed >= AUTOSAVE_SECS {
+            let doc = s.ed.doc.clone();
+            let path = s.path.clone();
+            s.last_autosave = t;
+            s.autosave_version = s.ed.version;
+            std::thread::spawn(move || {
+                if let Ok(bytes) = quire_formats::save(&doc, quire_formats::SaveFormat::Docx) {
+                    history::save_recovery(path.as_deref(), &bytes);
+                }
+            });
+        } else {
+            tx.wake_at_key(AUTOSAVE, s.last_autosave + AUTOSAVE_SECS);
+        }
     }
     if let Some((_, until)) = &s.toast {
         if t > *until {
@@ -210,8 +240,12 @@ fn main() {
             App::default()
         };
         s.prefs = prefs;
+        theme::set_dark(s.prefs.dark_mode);
         if let Some(e) = err {
             s.dialog = Some(Dialog::Error(e));
+        } else if let Some(rec) = history::find_recovery(s.path.as_deref()) {
+            s.recovery_prompt = Some(rec);
+            s.dialog = Some(Dialog::Recover);
         }
         s
     };
@@ -229,6 +263,10 @@ fn main() {
                 cmd::edit_header_footer(s, quire_model::HfKind::Header);
                 s.relayout();
             }),
+            ("dark", |s| {
+                s.prefs.dark_mode = true;
+                theme::set_dark(true);
+            }),
         ],
         ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
     };
@@ -239,6 +277,7 @@ fn main() {
                 s.dialog = Some(Dialog::Unsaved(AfterSave::Quit));
                 CloseResponse::Defer
             } else {
+                history::clear_recovery(s.path.as_deref());
                 CloseResponse::Close
             }
         })

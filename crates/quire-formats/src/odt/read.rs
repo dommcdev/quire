@@ -1,7 +1,6 @@
 //! ODT → model.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
 use std::sync::Arc;
 
 use quire_model::numbering::*;
@@ -14,17 +13,7 @@ use crate::Error;
 use crate::xml::{self, El, Node};
 
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a zip: {e}")))?;
-    let mut parts: HashMap<String, Arc<[u8]>> = HashMap::new();
-    for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| Error::Format(e.to_string()))?;
-        if f.is_dir() {
-            continue;
-        }
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf).map_err(Error::Io)?;
-        parts.insert(f.name().to_owned(), buf.into());
-    }
+    let parts: HashMap<String, Blob> = crate::lazy_zip_parts(bytes)?.into_iter().collect();
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
@@ -117,7 +106,7 @@ struct OdfStyle {
 }
 
 struct Reader<'a> {
-    parts: &'a HashMap<String, Arc<[u8]>>,
+    parts: &'a HashMap<String, Blob>,
     auto: HashMap<String, OdfStyle>,
     named: HashMap<String, OdfStyle>,
     lists: HashMap<String, El>,

@@ -10,9 +10,8 @@ mod read;
 mod write;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use quire_model::{Document, PreservedPart};
+use quire_model::{Blob, Document, PreservedPart};
 
 pub use read::{is_watermark, read, watermark};
 pub use write::{set_shape_text, text_box, write};
@@ -45,7 +44,7 @@ pub struct Rel {
 /// The parts of a zip package.
 #[derive(Clone, Debug, Default)]
 pub struct Package {
-    pub parts: Vec<(String, Arc<[u8]>)>,
+    pub parts: Vec<(String, Blob)>,
     index: HashMap<String, usize>,
     pub main: String,
     /// Original part path of each header/footer, by index into `Document::header_footers`.
@@ -53,7 +52,7 @@ pub struct Package {
 }
 
 impl Package {
-    pub fn new(parts: Vec<(String, Arc<[u8]>)>) -> Package {
+    pub fn new(parts: Vec<(String, Blob)>) -> Package {
         let index = parts.iter().enumerate().map(|(i, (n, _))| (n.trim_start_matches('/').to_owned(), i)).collect();
         Package { parts, index, main: String::new(), hf_parts: Vec::new() }
     }
@@ -73,7 +72,7 @@ impl Package {
         self.parts.into_iter().map(|(path, data)| PreservedPart { path: path.into(), content_type: None, data }).collect()
     }
 
-    pub fn raw(&self, path: &str) -> Option<&Arc<[u8]>> {
+    pub fn raw(&self, path: &str) -> Option<&Blob> {
         self.index.get(path.trim_start_matches('/')).map(|&i| &self.parts[i].1)
     }
 

@@ -483,7 +483,7 @@ fn page_el(app: &App, i: usize) -> El {
                     .gap(4.0)
                     .center_y()
                     .radius(8.0)
-                    .fill(Color::WHITE)
+                    .fill(theme::panel())
                     .shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 65))
                     .outline(1.0, 0.0, theme::border())
                     .child(
@@ -614,7 +614,7 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
         by = 4.0;
         bx = bx.max(4.0);
     }
-    let mut bar = row().absolute(bx, by).h(bar_h).px(4.0).gap(2.0).center_y().radius(6.0).fill(Color::WHITE).shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60)).outline(1.0, 0.0, theme::border());
+    let mut bar = row().absolute(bx, by).h(bar_h).px(4.0).gap(2.0).center_y().radius(6.0).fill(theme::panel()).shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60)).outline(1.0, 0.0, theme::border());
     for (m, label) in [(0u8, "In line"), (1, "Wrap text"), (2, "Break text"), (3, "Behind text"), (4, "In front")] {
         let on = m == mode;
         bar = bar.child(
@@ -626,7 +626,7 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
                 .fill(if on { theme::active() } else { Color::TRANSPARENT })
                 .hover(theme::hover())
                 .cursor(Cursor::Pointer)
-                .child(text(label).font(TextStyle::new(12.0, if on { 600.0 } else { 400.0 })).color(if on { Color::srgb(0x0B57D0) } else { theme::text() }))
+                .child(text(label).font(TextStyle::new(12.0, if on { 600.0 } else { 400.0 })).color(if on { theme::accent() } else { theme::text() }))
                 .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ImageWrap(m), tx)),
         );
     }
@@ -714,7 +714,7 @@ fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: 
             .fill(if primary { theme::active() } else { Color::TRANSPARENT })
             .hover(theme::hover())
             .cursor(Cursor::Pointer)
-            .child(text(label).font(TextStyle::new(12.0, if primary { 600.0 } else { 400.0 })).color(if primary { Color::srgb(0x0B57D0) } else { theme::text() }))
+            .child(text(label).font(TextStyle::new(12.0, if primary { 600.0 } else { 400.0 })).color(if primary { theme::accent() } else { theme::text() }))
             .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, cmd.clone(), tx))
     };
     kids.push(
@@ -725,7 +725,7 @@ fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: 
             .gap(4.0)
             .center_y()
             .radius(6.0)
-            .fill(Color::WHITE)
+            .fill(theme::panel())
             .shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60))
             .outline(1.0, 0.0, theme::border())
             .child(rune::icon(&crate::icons::CROP, 16.0).color(theme::text()))

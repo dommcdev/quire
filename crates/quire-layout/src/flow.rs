@@ -787,6 +787,9 @@ struct Paginator<'a> {
     line_num: u32,
     /// When set, lay out onto a single continuous page of this width (pt) without page breaks.
     pageless_w: Option<f32>,
+    /// Optional page budget for visible-first incremental layout.
+    max_pages: Option<usize>,
+    stopped_early: bool,
 }
 
 struct Checkpoint {
@@ -924,6 +927,12 @@ impl<'a> Paginator<'a> {
     fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let doc = self.doc;
         for i in range {
+            if let Some(lim) = self.max_pages
+                && self.out.pages.len() > lim
+            {
+                self.stopped_early = true;
+                break;
+            }
             let path: Path = [i as u32].into_iter().collect();
             match &doc.body[i] {
                 Block::Para(para) => self.place_para(eng, para, path, counter, doc.body.get(i + 1)),
@@ -1665,11 +1674,12 @@ impl<'a> Paginator<'a> {
             }
             self.out.pages[pi].hf_items = hf_items;
         }
+        self.out.complete = !self.stopped_early;
         self.out
     }
 }
 
-pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Option<f32>) -> DocLayout {
+pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
     let mut p = Paginator {
         doc,
         out: DocLayout::default(),
@@ -1698,10 +1708,15 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         excl: Vec::new(),
         line_num: 0,
         pageless_w,
+        max_pages,
+        stopped_early: false,
     };
     let mut counter = Counter::default();
     let sections = doc.sections();
     for (si, (range, sect)) in sections.iter().enumerate() {
+        if p.stopped_early {
+            break;
+        }
         p.begin_section(eng, si as u32, sect);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         if p.cols.len() > 1 && next_continuous {
@@ -1714,6 +1729,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         let s = doc.final_section.clone();
         p.begin_section(eng, 0, &s);
     }
-    p.place_endnotes(eng);
+    if !p.stopped_early {
+        p.place_endnotes(eng);
+    }
     p.finish(eng)
 }

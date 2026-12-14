@@ -211,6 +211,8 @@ pub struct DocLayout {
     pub index: FxHashMap<(Story, Path), Vec<(u32, u32, bool)>>,
     /// Page of each heading paragraph (for the outline and table of contents).
     pub heading_pages: FxHashMap<Path, u32>,
+    /// False when laid out incrementally with a page budget (`Engine::layout_upto`) and more pages remain.
+    pub complete: bool,
 }
 
 impl DocLayout {
@@ -557,15 +559,22 @@ impl Engine {
 
     /// Lays out the whole document into paginated pages.
     pub fn layout(&mut self, doc: &Document) -> DocLayout {
-        self.layout_with(doc, None)
+        self.layout_with(doc, None, None)
+    }
+
+    /// Lays out at most the first `max_pages` pages for fast first-frame rendering on huge docs.
+    /// When more pages remain, `DocLayout::complete` is `false` and the already-shaped paragraphs
+    /// remain warm in the cache for the subsequent full `layout()`.
+    pub fn layout_upto(&mut self, doc: &Document, max_pages: usize) -> DocLayout {
+        self.layout_with(doc, None, Some(max_pages.max(1)))
     }
 
     /// Lays out the whole document onto a single continuous pageless surface of width `width_pt`.
     pub fn layout_pageless(&mut self, doc: &Document, width_pt: f32) -> DocLayout {
-        self.layout_with(doc, Some(width_pt))
+        self.layout_with(doc, Some(width_pt), None)
     }
 
-    fn layout_with(&mut self, doc: &Document, pageless_w: Option<f32>) -> DocLayout {
+    fn layout_with(&mut self, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
         if !doc.embedded_fonts.is_empty() {
             let mut added = false;
             for f in doc.embedded_fonts.iter() {
@@ -578,11 +587,13 @@ impl Engine {
         }
         self.generation += 1;
         self.last_shaped = 0;
-        let out = flow::layout_document(self, doc, pageless_w);
-        // Keep what this pass and the two before it used (undo usually returns to those).
-        let keep = self.generation.saturating_sub(2);
-        self.shaped.retain(|_, (_, g)| *g >= keep);
-        self.broken.retain(|_, (_, g)| *g >= keep);
+        let out = flow::layout_document(self, doc, pageless_w, max_pages);
+        // Only prune caches on full layouts so incremental passes never evict later pages.
+        if max_pages.is_none() {
+            let keep = self.generation.saturating_sub(2);
+            self.shaped.retain(|_, (_, g)| *g >= keep);
+            self.broken.retain(|_, (_, g)| *g >= keep);
+        }
         out
     }
 }

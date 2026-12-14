@@ -1,7 +1,6 @@
 //! DOCX → model.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
 use std::sync::Arc;
 
 use quire_model::numbering::*;
@@ -13,17 +12,7 @@ use crate::Error;
 use crate::xml::{self, El, Node};
 
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a zip: {e}")))?;
-    let mut parts: Vec<(String, Arc<[u8]>)> = Vec::new();
-    for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| Error::Format(e.to_string()))?;
-        if f.is_dir() {
-            continue;
-        }
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf).map_err(|e| Error::Format(e.to_string()))?;
-        parts.push((f.name().to_owned(), buf.into()));
-    }
+    let parts = crate::lazy_zip_parts(bytes)?;
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);

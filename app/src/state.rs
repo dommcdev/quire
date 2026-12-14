@@ -53,6 +53,8 @@ pub enum Dialog {
     Columns,
     /// Tools > Preferences… (General & Substitutions).
     Preferences,
+    /// Offer to recover an autosaved crash-recovery snapshot.
+    Recover,
     Error(String),
 }
 
@@ -297,6 +299,13 @@ pub struct App {
     pub ctx_menu: Option<rune::PointerPress>,
     /// The window title last set.
     pub shown_title: String,
+    /// True right after an initial partial layout until one frame has had a chance to paint.
+    pub layout_deferred: bool,
+    /// Last autosave timestamp (app seconds) and editor version saved.
+    pub last_autosave: f64,
+    pub autosave_version: u64,
+    /// Pending crash-recovery snapshot awaiting user decision.
+    pub recovery_prompt: Option<crate::history::Recovery>,
 }
 
 impl Default for App {
@@ -386,14 +395,30 @@ impl App {
             paste_plain_next: false,
             ctx_menu: None,
             shown_title: String::new(),
+            layout_deferred: false,
+            last_autosave: 0.0,
+            autosave_version: 0,
+            recovery_prompt: None,
         };
-        app.relayout();
+        app.relayout_initial();
         app
     }
 
     /// Scale from document points to logical pixels.
     pub fn k(&self) -> f32 {
         self.zoom * PT_TO_PX
+    }
+
+    /// Fast initial layout on file open: for large documents (>80 blocks), lays out only the first
+    /// 6 pages for an instant first frame and finishes the rest on the next idle tick.
+    pub fn relayout_initial(&mut self) {
+        if !self.pageless && self.ed.doc.body.len() > 80 {
+            self.layout = Arc::new(self.engine.layout_upto(&self.ed.doc, 6));
+            self.layout_deferred = !self.layout.complete;
+            self.finish_relayout();
+        } else {
+            self.relayout();
+        }
     }
 
     pub fn relayout(&mut self) {
@@ -408,6 +433,11 @@ impl App {
         } else {
             self.engine.layout(&self.ed.doc)
         });
+        self.layout_deferred = false;
+        self.finish_relayout();
+    }
+
+    fn finish_relayout(&mut self) {
         self.comment_ranges = crate::comments::ranges(&self.ed.doc);
         self.changes = self.ed.doc.changes();
         let k = self.k();
@@ -568,7 +598,7 @@ impl App {
         }
         let s = self.scroll.get();
         self.scroll.set([0.0, s[1], s[2]]);
-        self.relayout();
+        self.relayout_initial();
     }
 
     /// Saves to `path` in the format its extension names; `.doc` saves as DOCX beside it.
@@ -594,7 +624,11 @@ impl App {
         std::fs::write(&tmp, &bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
         std::fs::rename(&tmp, &path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
         crate::history::record_at(&path, &bytes, crate::history::now_ms());
+        crate::history::clear_recovery(self.path.as_deref());
+        crate::history::clear_recovery(Some(&path));
         self.ed.mark_saved();
+        self.autosave_version = self.ed.version;
+        self.last_autosave = self.now;
         self.path = Some(path.clone());
         self.prefs.add_recent(&path);
         self.prefs.save();
@@ -642,7 +676,7 @@ impl App {
             }
             return None;
         }
-        let img = cache.load(m.data.clone());
+        let img = cache.load(m.data.as_arc());
         self.decoded.insert(media.clone(), img.clone());
         Some(img)
     }

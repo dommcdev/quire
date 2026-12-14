@@ -11,7 +11,43 @@ pub mod omml;
 pub mod text;
 pub mod xml;
 
-use quire_model::{Document, SourceFormat};
+use std::io::{Cursor, Read};
+use std::sync::{Arc, Mutex};
+
+use quire_model::{Blob, Document, SourceFormat};
+
+/// Indexes a ZIP archive without decompressing entries; each returned [`Blob`] inflates its own
+/// entry at most once on first read.
+pub(crate) fn lazy_zip_parts(bytes: &[u8]) -> Result<Vec<(String, Blob)>, Error> {
+    let raw: Arc<[u8]> = Arc::from(bytes);
+    let archive = zip::ZipArchive::new(Cursor::new(raw)).map_err(|e| Error::Format(format!("not a zip: {e}")))?;
+    let mut entries = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let Some(name) = archive.name_for_index(i) else { continue };
+        if name.ends_with('/') {
+            continue;
+        }
+        entries.push((name.to_owned(), i));
+    }
+    let shared = Arc::new(Mutex::new(archive));
+    let mut parts = Vec::with_capacity(entries.len());
+    for (name, idx) in entries {
+        let zip = shared.clone();
+        let blob = Blob::lazy(move || {
+            let mut guard = zip.lock().unwrap_or_else(|e| e.into_inner());
+            let Ok(mut f) = guard.by_index(idx) else {
+                return Arc::from(&[][..]);
+            };
+            let mut buf = Vec::with_capacity(f.size().min(64 * 1024 * 1024) as usize);
+            if f.read_to_end(&mut buf).is_err() {
+                return Arc::from(&[][..]);
+            }
+            Arc::from(buf)
+        });
+        parts.push((name, blob));
+    }
+    Ok(parts)
+}
 
 #[derive(Debug)]
 pub enum Error {
