@@ -159,6 +159,65 @@ impl Editor {
         lines.iter().map(|l| Block::para(Paragraph::new(l, Arc::default()))).collect()
     }
 
+    /// Every bookmark in the body: its name and where it starts.
+    pub fn bookmarks(&self) -> Vec<(Arc<str>, Pos)> {
+        let mut out = Vec::new();
+        for path in self.doc.para_paths(Story::Body) {
+            let Some(p) = self.doc.para(Story::Body, &path) else { continue };
+            for m in &p.markers {
+                if let MarkerKind::BookmarkStart { name, .. } = &m.kind {
+                    out.push((name.clone(), Pos { story: Story::Body, path: path.clone(), offset: m.at }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Adds a bookmark around `a..b` (one paragraph's positions, or a point), named `prefix` and
+    /// a number unused so far; returns its name.
+    pub fn add_bookmark(&mut self, a: &Pos, b: &Pos, prefix: &str) -> Option<Arc<str>> {
+        let existing = self.bookmarks();
+        let mut ids = Vec::new();
+        for story in self.doc.stories() {
+            for path in self.doc.para_paths(story) {
+                if let Some(p) = self.doc.para(story, &path) {
+                    ids.extend(p.markers.iter().filter_map(|m| if let MarkerKind::BookmarkStart { id, .. } = m.kind { Some(id) } else { None }));
+                }
+            }
+        }
+        let id = ids.into_iter().max().map_or(0, |m| m + 1);
+        let name: Arc<str> = (1..).map(|n| format!("{prefix}{n}")).find(|n| !existing.iter().any(|(e, _)| &**e == n))?.into();
+        self.checkpoint(EditKind::Other);
+        let b = if b.path == a.path && b.offset >= a.offset { b.clone() } else { a.clone() };
+        let p = self.doc.para_mut(a.story, &a.path)?;
+        p.markers.push(Marker { at: a.offset, kind: MarkerKind::BookmarkStart { id, name: name.clone() } });
+        p.markers.push(Marker { at: b.offset, kind: MarkerKind::BookmarkEnd { id } });
+        p.markers.sort_by_key(|m| m.at);
+        p.touch();
+        Some(name)
+    }
+
+    /// Removes the bookmark called `name` (both its ends).
+    pub fn remove_bookmark(&mut self, name: &str) {
+        let Some((_, pos)) = self.bookmarks().into_iter().find(|(n, _)| &**n == name) else { return };
+        let Some(id) = self.doc.para(pos.story, &pos.path).and_then(|p| p.markers.iter().find_map(|m| match &m.kind {
+            MarkerKind::BookmarkStart { id, name: n } if &**n == name => Some(*id),
+            _ => None,
+        })) else {
+            return;
+        };
+        self.checkpoint(EditKind::Other);
+        for story in self.doc.stories() {
+            for path in self.doc.para_paths(story) {
+                let hit = self.doc.para(story, &path).is_some_and(|p| p.markers.iter().any(|m| matches!(m.kind, MarkerKind::BookmarkStart { id: i, .. } | MarkerKind::BookmarkEnd { id: i } if i == id)));
+                if hit && let Some(p) = self.doc.para_mut(story, &path) {
+                    p.markers.retain(|m| !matches!(m.kind, MarkerKind::BookmarkStart { id: i, .. } | MarkerKind::BookmarkEnd { id: i } if i == id));
+                    p.touch();
+                }
+            }
+        }
+    }
+
     /// Comments on the selection; returns the new comment's id.
     pub fn add_comment(&mut self, author: &str, initials: &str, date: &str, text: &str) -> Option<u32> {
         if self.sel.is_collapsed() || self.sel.anchor.story != self.sel.focus.story {

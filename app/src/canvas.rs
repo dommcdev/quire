@@ -51,6 +51,22 @@ fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
 fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
     let pl = &pp.layout;
     let sh = &pl.shaped;
+    // Bookmarks people made show as a flag in the margin beside their line.
+    if pp.story == Story::Body
+        && let Some(p) = app.ed.doc.para(Story::Body, &pp.path)
+    {
+        for m in &p.markers {
+            if let MarkerKind::BookmarkStart { name, .. } = &m.kind
+                && !name.starts_with('_')
+            {
+                let li = pl.lines.iter().position(|l| (m.at as usize) < l.bytes.end as usize).unwrap_or(pl.lines.len().saturating_sub(1));
+                if pp.lines.contains(&(li as u32)) {
+                    let y = pp.line_top(li) + 1.0;
+                    out.push(rune::icon(&crate::icons::BOOKMARK, (12.0 * k).max(9.0)).color(theme::accent()).absolute((pp.x - 16.0) * k, y * k).help(name.to_string()));
+                }
+            }
+        }
+    }
     let misspelled = if app.prefs.spellcheck { rune::spell::misspelled(&sh.text, None) } else { std::rc::Rc::from([]) };
     for li in pp.lines.clone() {
         let li = li as usize;

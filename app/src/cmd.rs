@@ -91,6 +91,13 @@ pub enum Cmd {
     TableProperties,
     BordersShading,
     Watermark,
+    /// Insert > Bookmark at the selection.
+    Bookmark,
+    RemoveBookmark(String),
+    /// Link the selection to a bookmark, or to the heading at a top-level body index (giving it
+    /// a bookmark Word can follow).
+    LinkBookmark(String),
+    LinkHeading(u32),
     /// Start or finish cropping the selected image.
     ImageCrop,
     ImageResetCrop,
@@ -129,6 +136,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
     s.menu = None;
     s.dropdown = None;
     s.ctx_menu = None;
+    // The keyboard goes back to the document (a menu or button had it); commands that open a
+    // field focus it themselves below.
+    if tx.focused().is_some() {
+        tx.blur();
+    }
     s.ed.now = s.now;
     refresh_suggest_date(s);
     let before = s.ed.version;
@@ -501,6 +513,32 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::Bookmark => {
+            let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
+            if !matches!(a.story, Story::Body) {
+                s.toast("Bookmarks go in the document body.");
+            } else if s.ed.add_bookmark(&a, &b, "bookmark").is_some() {
+                s.toast("Bookmark added. Link to it from Insert > Link.");
+            }
+        }
+        Cmd::RemoveBookmark(name) => s.ed.remove_bookmark(&name),
+        Cmd::LinkBookmark(name) => {
+            s.dialog = None;
+            tx.blur();
+            apply_link(s, &format!("#{name}"), tx);
+        }
+        Cmd::LinkHeading(i) => {
+            s.dialog = None;
+            tx.blur();
+            let at = Pos::body(&[i], 0);
+            let name = match s.ed.bookmarks().into_iter().find(|(_, p)| p.path == at.path && p.offset == 0) {
+                Some((n, _)) => Some(n),
+                None => s.ed.add_bookmark(&at, &at, "_heading_"),
+            };
+            if let Some(n) = name {
+                apply_link(s, &format!("#{n}"), tx);
+            }
+        }
         Cmd::Watermark => {
             let existing = watermarks(&s.ed.doc);
             let first = existing.first().and_then(|pos| s.ed.doc.para_at(pos).and_then(|p| p.object_index(pos.off()).and_then(|i| p.objects.get(i)).cloned()));

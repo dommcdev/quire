@@ -439,3 +439,32 @@ fn watermark_roundtrip() {
     let a = d.anchor.as_ref().expect("floating");
     assert_eq!((a.align_x, a.align_y, a.rel_x, a.behind), (Some(PosAlign::Center), Some(PosAlign::Center), AnchorRel::Margin, true));
 }
+
+/// Bookmarks made here, and links to them, survive DOCX and ODT.
+#[test]
+fn bookmarks_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Heading here");
+    e.enter();
+    e.type_text("See above");
+    let top = Pos::body(&[0], 0);
+    let name = e.add_bookmark(&top, &top, "_heading_").expect("bookmark");
+    assert_eq!(&*name, "_heading_1");
+    let mine = e.add_bookmark(&Pos::body(&[1], 4), &Pos::body(&[1], 9), "bookmark").expect("bookmark");
+    assert_eq!(&*mine, "bookmark1");
+    e.sel = Selection { anchor: Pos::body(&[1], 0), focus: Pos::body(&[1], 3) };
+    let link: Arc<str> = format!("#{name}").into();
+    e.format(move |c| c.link = Some(link.clone()));
+    for (fmt, ext) in [(quire_formats::SaveFormat::Docx, "x.docx"), (quire_formats::SaveFormat::Odt, "x.odt")] {
+        let bytes = quire_formats::save(&e.doc, fmt).unwrap();
+        let back = Editor::new(quire_formats::open(&bytes, ext).unwrap());
+        let names: Vec<String> = back.bookmarks().into_iter().map(|(n, _)| n.to_string()).collect();
+        assert!(names.contains(&"_heading_1".to_owned()) && names.contains(&"bookmark1".to_owned()), "{ext}: {names:?}");
+        let p = back.doc.para(Story::Body, &[1]).unwrap();
+        assert_eq!(p.props_at(1).link.as_deref(), Some("#_heading_1"), "{ext}");
+    }
+    // Removing one takes both its ends.
+    e.remove_bookmark("bookmark1");
+    assert!(!e.bookmarks().iter().any(|(n, _)| &**n == "bookmark1"));
+    assert!(!e.doc.para(Story::Body, &[1]).unwrap().markers.iter().any(|m| matches!(m.kind, MarkerKind::BookmarkEnd { .. })));
+}

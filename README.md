@@ -34,7 +34,9 @@ Google Docs' editor, minus the cloud:
   closable document outline, an interactive ruler (drag indents and margins), find bar with
   highlighted matches, right-click menu, optional word count, non-printing characters.
 - **Text:** fonts, sizes, bold/italic/underline/strikethrough, super/subscript, colours,
-  highlight, capitalization, links (Ctrl+click follows), clear formatting.
+  highlight, capitalization, links (Ctrl+click follows; the Link dialog suggests the
+  document's headings and bookmarks), bookmarks (Insert > Bookmark, flagged in the margin),
+  clear formatting.
 - **Paragraphs:** Normal text, Title, Subtitle, Heading 1–6; alignment; line spacing; space
   before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
   `1. `, `[] `, `# `); tabs and tab stops; borders and shading (sides, width, solid/dotted/dashed,

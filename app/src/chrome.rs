@@ -111,6 +111,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .separator()
         .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
+        .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
         .separator()
         .item(
             sub(
@@ -1215,11 +1216,12 @@ pub fn dialog(s: &App) -> Option<El> {
             col()
                 .gap(12.0)
                 .w_full()
-                .child(field(&s.link_edit, "link-url", "Paste or type a link", |s| &mut s.link_edit).on_submit(|s: &mut App, tx: &mut Tx| {
+                .child(field(&s.link_edit, "link-url", "Paste a link, or search headings and bookmarks", |s| &mut s.link_edit).on_submit(|s: &mut App, tx: &mut Tx| {
                     let url = s.link_edit.text.clone();
                     s.dialog = None;
                     cmd::apply_link(s, &url, tx);
                 }))
+                .child(link_targets(s))
                 .child(
                     row()
                         .gap(8.0)
@@ -1632,6 +1634,49 @@ fn table_dialog(s: &App) -> El {
     )
 }
 
+/// The Link dialog's suggestions: headings and bookmarks matching what's typed (nothing for a
+/// URL).
+fn link_targets(s: &App) -> El {
+    let q = s.link_edit.text.trim().to_lowercase();
+    let mut list = col().gap(2.0).w_full();
+    if q.contains("://") || q.contains('/') || q.starts_with("www.") || q.starts_with('#') || q.contains('@') {
+        return list;
+    }
+    let entry = |icon: &'static rune::text::Icon, label: String, cmd: Cmd| {
+        row()
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(4.0)
+            .hover(theme::hover())
+            .cursor(rune::Cursor::Pointer)
+            .child(rune::icon(icon, 16.0).color(theme::text_dim()))
+            .child(text(label).font(theme::UI_SMALL).color(theme::text()).truncate())
+            .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, cmd.clone(), tx))
+    };
+    let mut headings = Vec::new();
+    for (i, b) in s.ed.doc.body.iter().enumerate() {
+        let Block::Para(p) = b else { continue };
+        if s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering).outline_level.is_none_or(|l| l >= 6) {
+            continue;
+        }
+        let t = p.plain_text().trim().to_owned();
+        if !t.is_empty() && (q.is_empty() || t.to_lowercase().contains(&q)) {
+            headings.push(entry(&crate::icons::TITLE, t, Cmd::LinkHeading(i as u32)));
+        }
+    }
+    let marks: Vec<El> = s.ed.bookmarks().into_iter().filter(|(n, _)| !n.starts_with('_') && (q.is_empty() || n.to_lowercase().contains(&q))).map(|(n, _)| entry(&crate::icons::BOOKMARK, n.to_string(), Cmd::LinkBookmark(n.to_string()))).collect();
+    if !headings.is_empty() {
+        list = list.child(text("Headings").font(theme::UI_SMALL).color(theme::text_dim()).mt(4.0)).children(headings.into_iter().take(6));
+    }
+    if !marks.is_empty() {
+        list = list.child(text("Bookmarks").font(theme::UI_SMALL).color(theme::text_dim()).mt(4.0)).children(marks.into_iter().take(4));
+    }
+    list
+}
+
 /// "Pin header row" for the caret's row, or "Unpin" when it already repeats.
 fn pin_label(s: &App) -> String {
     let pos = &s.ed.sel.focus;
@@ -1979,6 +2024,11 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         .separator()
         .item(icon_item("Insert link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"));
+    // A bookmark in the caret's paragraph can be removed from here.
+    let here = s.ed.sel.focus.clone();
+    if let Some((name, _)) = s.ed.bookmarks().into_iter().find(|(n, p)| p.path == here.path && !n.starts_with('_')) {
+        m = m.item(icon_item("Remove bookmark", &ic::BOOKMARK, Cmd::RemoveBookmark(name.to_string())));
+    }
     if in_table {
         m = m
             .separator()
