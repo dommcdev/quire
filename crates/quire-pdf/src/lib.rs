@@ -109,37 +109,62 @@ impl Ctx<'_> {
         }
         let base = baseline - st.shift;
         let runs = self.engine.shaper.glyph_runs(text, st);
-        s.set_fill(Some(Fill { paint: color(st.color).into(), ..Default::default() }));
-        for run in runs {
-            let Some(font) = self.font(&run.font) else { continue };
-            let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
-            let size = run.size.max(0.1);
-            let glyphs: Vec<KrillaGlyph> = run
-                .glyphs
-                .iter()
-                .map(|(id, _, y, adv, r)| KrillaGlyph {
-                    glyph_id: GlyphId::new(*id),
-                    text_range: r.clone(),
-                    x_advance: adv / size,
-                    x_offset: 0.0,
-                    y_offset: -y / size,
-                    y_advance: 0.0,
-                    location: None,
-                })
-                .collect();
-            let skew = run.skew;
-            if skew != 0.0 {
-                // Synthetic italic: shear around the baseline.
-                let t = Transform::from_row(1.0, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
-                s.push_transform(&Transform::from_translate(x + x0, base));
-                s.push_transform(&t);
-                s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, false);
-                s.pop();
-                s.pop();
-            } else {
-                s.draw_glyphs(Point::from_xy(x + x0, base), &glyphs, font, text, size, false);
+        let sx = st.scale_x;
+        let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: Fill| {
+            s.set_fill(Some(fill));
+            for run in &runs {
+                let Some(font) = self.font(&run.font) else { continue };
+                let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
+                let size = run.size.max(0.1);
+                let glyphs: Vec<KrillaGlyph> = run
+                    .glyphs
+                    .iter()
+                    .map(|(id, _, y, adv, r)| KrillaGlyph {
+                        glyph_id: GlyphId::new(*id),
+                        text_range: r.clone(),
+                        x_advance: adv / size,
+                        x_offset: 0.0,
+                        y_offset: -y / size,
+                        y_advance: 0.0,
+                        location: None,
+                    })
+                    .collect();
+                let skew = run.skew;
+                let need_xform = skew != 0.0 || (sx - 1.0).abs() > 0.005;
+                if need_xform {
+                    let t = Transform::from_row(sx, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
+                    s.push_transform(&Transform::from_translate(x + dx + x0 * sx, base + dy));
+                    s.push_transform(&t);
+                    s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, false);
+                    s.pop();
+                    s.pop();
+                } else {
+                    s.draw_glyphs(Point::from_xy(x + dx + x0, base + dy), &glyphs, font, text, size, false);
+                }
             }
+        };
+        if st.shadow {
+            let off = (st.size * 0.06).clamp(0.5, 2.0);
+            draw_pass(
+                s,
+                off,
+                off,
+                Fill {
+                    paint: rgb::Color::new(0, 0, 0).into(),
+                    opacity: NormalizedF32::new(0.28).unwrap_or(NormalizedF32::ONE),
+                    ..Default::default()
+                },
+            );
         }
+        if st.outline {
+            let o = (st.size * 0.035).clamp(0.35, 1.0);
+            for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
+                draw_pass(s, dx, dy, Fill { paint: color(st.color).into(), ..Default::default() });
+            }
+            draw_pass(s, 0.0, 0.0, Fill { paint: rgb::Color::new(255, 255, 255).into(), ..Default::default() });
+            return;
+        }
+        draw_pass(s, 0.0, 0.0, Fill { paint: color(st.color).into(), ..Default::default() });
     }
 
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
@@ -337,37 +362,79 @@ impl Ctx<'_> {
                 self.draw_image(s, &m, px, py, pw, ph, [0.0; 4], &Default::default());
                 continue;
             }
-            for c in quire_layout::geom::part_contours(part, pw, ph) {
+            let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
+                (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
+            };
+            let draw_poly = |s: &mut Surface, pts: &[[f32; 2]], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, f32)>| {
+                if pts.len() < 2 {
+                    return;
+                }
                 let mut pb = PathBuilder::new();
-                for (i, p) in c.points.iter().enumerate() {
+                for (i, p) in pts.iter().enumerate() {
                     if i == 0 {
                         pb.move_to(px + p[0], py + p[1]);
                     } else {
                         pb.line_to(px + p[0], py + p[1]);
                     }
                 }
-                if c.closed {
+                if closed {
                     pb.close();
                 }
-                let Some(path) = pb.finish() else { continue };
-                let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
-                    (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
-                };
-                let fill = (c.fill && c.closed).then_some(part.fill).flatten().map(|f| {
+                let Some(path) = pb.finish() else { return };
+                let fill = fill_col.map(|f| {
                     let (paint, opacity) = paint(f);
                     Fill { paint, opacity, ..Default::default() }
                 });
-                let stroke = c.stroke.then_some(part.line).flatten().map(|l| {
+                let stroke = stroke_col.map(|(l, lw)| {
                     let (paint, opacity) = paint(l);
-                    Stroke { paint, opacity, width: part.line_w.max(0.25), ..Default::default() }
+                    Stroke { paint, opacity, width: lw.max(0.25), ..Default::default() }
                 });
                 if fill.is_none() && stroke.is_none() {
-                    continue;
+                    return;
                 }
                 s.set_fill(fill);
                 s.set_stroke(stroke);
                 s.draw_path(&path);
                 s.set_stroke(None);
+            };
+            let contours = quire_layout::geom::part_contours(part, pw, ph);
+            let lw = part.line_w.max(0.25);
+            if let Some(shadow) = part.effects.shadow {
+                for c in &contours {
+                    let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + shadow.dx, p[1] + shadow.dy]).collect();
+                    if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
+                        draw_poly(s, &shifted, true, Some(shadow.color), None);
+                    } else if c.stroke && part.line.is_some() {
+                        draw_poly(s, &shifted, c.closed, None, Some((shadow.color, lw)));
+                    }
+                }
+            }
+            for c in contours {
+                if c.fill && c.closed {
+                    if let Some(grad) = &part.effects.gradient {
+                        for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
+                            draw_poly(s, &strip, true, Some(col), None);
+                        }
+                    } else if let Some(f) = part.fill {
+                        draw_poly(s, &c.points, true, Some(f), None);
+                    }
+                }
+                if c.stroke
+                    && let Some(l) = part.line
+                {
+                    if part.effects.line_dash == quire_model::LineDash::Solid {
+                        draw_poly(s, &c.points, c.closed, None, Some((l, lw)));
+                    } else {
+                        for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
+                            draw_poly(s, &seg, false, None, Some((l, lw)));
+                        }
+                    }
+                    if !c.closed && (part.effects.head_end != quire_model::ArrowEnd::None || part.effects.tail_end != quire_model::ArrowEnd::None) {
+                        for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
+                            draw_poly(s, &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
+                        }
+                    }
+                }
             }
         }
         for t in text {

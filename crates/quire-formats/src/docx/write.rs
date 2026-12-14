@@ -126,12 +126,20 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     onoff("w:smallCaps", c.small_caps, &mut k);
     onoff("w:strike", c.strike, &mut k);
     onoff("w:dstrike", c.dstrike, &mut k);
+    onoff("w:outline", c.outline, &mut k);
+    onoff("w:shadow", c.shadow, &mut k);
     onoff("w:vanish", c.hidden, &mut k);
     if let Some(col) = c.color {
         k.push(("w:color", format!("<w:color w:val=\"{}\"/>", color_val(col))));
     }
     if let Some(sp) = c.spacing {
         k.push(("w:spacing", format!("<w:spacing w:val=\"{sp}\"/>")));
+    }
+    if let Some(sc) = c.scale {
+        k.push(("w:w", format!("<w:w w:val=\"{sc}\"/>")));
+    }
+    if let Some(kn) = c.kern {
+        k.push(("w:kern", format!("<w:kern w:val=\"{kn}\"/>")));
     }
     if let Some(p) = c.position {
         k.push(("w:position", format!("<w:position w:val=\"{p}\"/>")));
@@ -1468,6 +1476,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
         no_wrap: false,
         text_rot: 0.0,
         warp: None,
+        effects: ShapeEffects::default(),
     };
     Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
 }

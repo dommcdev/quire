@@ -1053,3 +1053,22 @@ fn lazy_zip_media_not_inflated_on_open() {
     assert_eq!(opened.media[0].data.bytes(), payload.as_slice());
     assert!(opened.media[0].data.is_loaded());
 }
+
+#[test]
+fn typography_scale_kern_outline_shadow_roundtrip() {
+    let mut doc = Document::default();
+    let mut c = CharProps::default();
+    c.scale = Some(135);
+    c.kern = Some(24);
+    c.outline = Some(true);
+    c.shadow = Some(true);
+    doc.body = vec![Block::para(Paragraph::new("Styled text", Arc::new(c)))];
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "typo.docx").unwrap();
+    let p = back.para(Story::Body, &[0]).unwrap();
+    let r = &p.runs[0].props;
+    assert_eq!(r.scale, Some(135));
+    assert_eq!(r.kern, Some(24));
+    assert_eq!(r.outline, Some(true));
+    assert_eq!(r.shadow, Some(true));
+}

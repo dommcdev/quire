@@ -26,6 +26,12 @@ pub struct DrawStyle {
     /// Baseline shift in points, positive raises.
     pub shift: f32,
     pub letter_spacing: f32,
+    /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
+    pub scale_x: f32,
+    /// Whether kerning is enabled for this run at its font size (`w:kern`).
+    pub kern: bool,
+    pub outline: bool,
+    pub shadow: bool,
     pub link: Option<Arc<str>>,
     pub hidden: bool,
     /// Ascent/descent (points) Rune lays this font out with, for placing its text box.
@@ -210,6 +216,10 @@ impl Shaper {
             highlight,
             shift,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
+            scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
+            kern: c.kern.is_none_or(|k| k > 0 && c.size.unwrap_or(22) >= k),
+            outline: c.outline.unwrap_or(false),
+            shadow: c.shadow.unwrap_or(false),
             link: c.link.clone(),
             hidden: c.hidden.unwrap_or(false),
             css_ascent: size * 0.9,
@@ -428,7 +438,7 @@ impl Shaper {
                         };
                         let hidden = st.hidden;
                         let shift = st.shift;
-                        let adv = if hidden { 0.0 } else { cl.advance() };
+                        let adv = if hidden { 0.0 } else { cl.advance() * st.scale_x };
                         clusters.push(Cluster {
                             start: r.start as u32,
                             end: r.end as u32,

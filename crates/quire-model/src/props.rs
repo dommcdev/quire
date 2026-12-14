@@ -273,6 +273,13 @@ pub struct CharProps {
     pub shading: Option<Rgb>,
     /// Letter spacing in twips (`w:spacing`).
     pub spacing: Option<Twips>,
+    /// Horizontal character scaling percentage (`w:w`, 100 = normal).
+    pub scale: Option<u16>,
+    /// Minimum font size in half-points at which kerning applies (`w:kern`; 0 = off).
+    pub kern: Option<HalfPt>,
+    /// Text outline / shadow effects (`w:outline` / `w14:textOutline`, `w:shadow` / `w14:shadow`).
+    pub outline: Option<bool>,
+    pub shadow: Option<bool>,
     /// Raised/lowered position in half-points (`w:position`).
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
@@ -308,7 +315,7 @@ impl CharProps {
         }
         take!(
             style, size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden,
-            vert_align, color, highlight, shading, spacing, position, link, lang, rev, extra
+            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, position, link, lang, rev, extra
         );
         self.fonts.merge_from(&o.fonts);
     }

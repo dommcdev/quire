@@ -321,6 +321,7 @@ fn wordart_follows_its_curve() {
         no_wrap: false,
         text_rot: 0.0,
         warp: Some("textCircle".into()),
+        effects: ShapeEffects::default(),
     };
     let anchor = Anchor {
         wrap: Wrap::None,
@@ -482,6 +483,7 @@ fn wordart_wave_and_envelope_warps() {
             no_wrap: false,
             text_rot: 0.0,
             warp: Some(warp.into()),
+            effects: ShapeEffects::default(),
         };
         let anchor = Anchor {
             wrap: Wrap::None,
@@ -797,4 +799,83 @@ fn layout_upto_stops_early_and_warms_cache_for_full_layout() {
     // Cache should be warm so relayout shapes 0 paragraphs.
     let _ = e.layout(&d);
     assert_eq!(e.last_shaped, 0);
+}
+
+#[test]
+fn drawingml_gradients_dashes_arrows_and_presets() {
+    use quire_layout::geom::{arrow_heads, dash_polyline, gradient_strips, part_contours};
+    let rect = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 50.0], [0.0, 50.0]];
+    let grad = LinearGradient { angle: 0.0, stops: vec![(0.0, 0xFF0000FF), (1.0, 0x0000FFFF)] };
+    let strips = gradient_strips(&rect, &grad, 10);
+    assert_eq!(strips.len(), 10);
+    assert_ne!(strips[0].1, strips[9].1);
+    let segs = dash_polyline(&[[0.0, 0.0], [100.0, 0.0]], false, LineDash::Dash, 2.0);
+    assert!(segs.len() >= 5, "expected dashed segments, got {}", segs.len());
+    let heads = arrow_heads(&[[0.0, 0.0], [100.0, 0.0]], 2.0, ArrowEnd::Diamond, ArrowEnd::Triangle);
+    assert_eq!(heads.len(), 2);
+    for prst in ["leftRightArrow", "star12", "flowChartDocument", "leftBrace", "blockArc", "heart", "ribbon", "wave", "bentConnector3", "curvedConnector3"] {
+        let p = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset(prst.into(), Vec::new()),
+            fill: Some(0x4472C4FF),
+            line: Some(0x000000FF),
+            line_w: 1.0,
+            image: None,
+            text: Vec::new(),
+            insets: [0.0; 4],
+            v_align: VAlign::Center,
+            fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
+            warp: None,
+            effects: ShapeEffects::default(),
+        };
+        let cs = part_contours(&p, 100.0, 60.0);
+        assert!(!cs.is_empty() && cs[0].points.len() >= 3, "preset {prst} produced empty contour");
+    }
+}
+
+#[test]
+fn typography_scale_and_omml_fences_phant_eqarr() {
+    // Horizontal scaling w:w scales rendered advance proportionally.
+    let mut d = Document::default();
+    let mut wide = CharProps::default();
+    wide.scale = Some(200);
+    let mut normal = CharProps::default();
+    normal.scale = Some(100);
+    d.body = vec![
+        Block::para(Paragraph::new("Scaling test", Arc::new(normal))),
+        Block::para(Paragraph::new("Scaling test", Arc::new(wide))),
+    ];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let widths: Vec<f32> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Para(pp) => Some(pp.layout.lines[0].right - pp.layout.lines[0].left),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths.len(), 2);
+    assert!((widths[1] / widths[0] - 2.0).abs() < 0.05, "200% scale should double width: {widths:?}");
+
+    // OMML stretchy fence around tall matrix + zeroWid phantom + aligned eqArr.
+    let mut d2 = Document::default();
+    let mut p = Paragraph::default();
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+        <m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr>
+        <m:e><m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>2</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>3</m:t></m:r></m:e><m:e><m:r><m:t>4</m:t></m:r></m:e></m:mr></m:m></m:e></m:d>
+        <m:phant><m:phantPr><m:zeroWid m:val="1"/></m:phantPr><m:e><m:r><m:t>X</m:t></m:r></m:e></m:phant>
+        <m:eqArr><m:e><m:r><m:t>x&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>2x+y&amp;=5</m:t></m:r></m:e></m:eqArr>
+    </m:oMath>"#;
+    p.insert_object(0, Inline::Opaque(omml.into()), &Arc::default());
+    d2.body = vec![Block::para(p)];
+    let l2 = e.layout(&d2);
+    let Item::Para(pp) = &l2.pages[0].items[0] else { panic!("expected para") };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else { panic!("expected math") };
+    assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))), "tall matrix should use stretchy vector brackets");
 }

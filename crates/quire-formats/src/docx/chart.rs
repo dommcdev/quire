@@ -11,6 +11,23 @@ use crate::xml::El;
 /// Resolves the colour inside a fill element (`a:solidFill` etc.) to RGBA.
 pub(super) type ColorFn<'a> = &'a dyn Fn(&El) -> Option<u32>;
 
+#[derive(Clone, Debug)]
+struct ErrBars {
+    bar_type: String, // "both" | "plus" | "minus"
+    val_type: String, // "fixedVal" | "percentage" | "stdDev" | "stdErr" | "cust"
+    val: f64,
+    plus: Vec<f64>,
+    minus: Vec<f64>,
+    cap: bool,
+    color: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+struct Trendline {
+    kind: String, // "linear" | "exp" | "log" | "power"
+    color: Option<u32>,
+}
+
 #[derive(Default)]
 struct Series {
     name: String,
@@ -24,6 +41,8 @@ struct Series {
     markers: bool,
     /// Bubble charts: each point's size.
     sizes: Vec<f64>,
+    err_bars: Option<ErrBars>,
+    trendlines: Vec<Trendline>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,7 +111,7 @@ fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, b
 }
 
 fn part(rect: [f32; 4], geom: Geom, fill: Option<u32>, line: Option<u32>, line_w: f32) -> ShapePart {
-    ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center, fit_text: false, no_wrap: false, text_rot: 0.0, warp: None }
+    ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center, fit_text: false, no_wrap: false, text_rot: 0.0, warp: None, effects: ShapeEffects::default() }
 }
 
 /// Builds the chart's parts in a `w`×`h` point box.
@@ -120,6 +139,13 @@ impl Canvas {
 
     fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: u32, lw: f32) {
         self.path(format!("M{x0} {y0} L{x1} {y1}"), None, Some(c), lw);
+    }
+
+    fn dashed_path(&mut self, d: String, c: u32, lw: f32) {
+        let (w, h) = (self.w, self.h);
+        let mut sp = part([0.0, 0.0, 1.0, 1.0], Geom::Paths(vec![(w, h, d.into(), false, true)]), None, Some(c), lw);
+        sp.effects.line_dash = LineDash::Dash;
+        self.parts.push(sp);
     }
 
     fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: u32, bold: bool, align: Align) {
@@ -156,6 +182,126 @@ fn fmt_num(v: f64, step: f64) -> String {
     }
     let dec = (-step.log10().floor()).clamp(0.0, 6.0) as usize;
     format!("{v:.dec$}")
+}
+
+/// Formats an axis value using an Excel/OOXML `c:numFmt/@formatCode` (currency, percent,
+/// thousands separators, fixed decimals), falling back to `fmt_num` for `General`.
+fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
+    let Some(raw) = code.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("general")) else {
+        return fmt_num(v, step);
+    };
+    // Take the positive (first) section of multi-section format codes.
+    let sec = raw.split(';').next().unwrap_or(raw);
+    let is_pct = sec.contains('%');
+    let v_scaled = if is_pct { v * 100.0 } else { v };
+    let currency = ["$", "€", "£", "¥"].into_iter().find(|sym| sec.contains(sym));
+    let grouping = sec.contains(',');
+    let dec = sec
+        .split_once('.')
+        .map(|(_, frac)| frac.chars().take_while(|&c| c == '0' || c == '#').count())
+        .unwrap_or(0);
+    let neg = v_scaled < -1e-12;
+    let abs = v_scaled.abs();
+    let num = if dec > 0 { format!("{abs:.dec$}") } else { format!("{}", abs.round() as i64) };
+    let num = if grouping {
+        let (int_p, frac_p) = num.split_once('.').map_or((num.as_str(), ""), |(a, b)| (a, b));
+        let mut grouped = String::with_capacity(int_p.len() + int_p.len() / 3);
+        for (i, ch) in int_p.chars().rev().enumerate() {
+            if i > 0 && i % 3 == 0 {
+                grouped.push(',');
+            }
+            grouped.push(ch);
+        }
+        let int_s: String = grouped.chars().rev().collect();
+        if frac_p.is_empty() { int_s } else { format!("{int_s}.{frac_p}") }
+    } else {
+        num
+    };
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if let Some(sym) = currency {
+        out.push_str(sym);
+    }
+    out.push_str(&num);
+    if is_pct {
+        out.push('%');
+    }
+    out
+}
+
+/// Computes `(minus, plus)` half-widths for error bars at index `i` of `s`.
+fn error_deltas(s: &Series, eb: &ErrBars, i: usize, v: f64) -> (f64, f64) {
+    let (m, p) = match eb.val_type.as_str() {
+        "percentage" => {
+            let d = v.abs() * eb.val / 100.0;
+            (d, d)
+        }
+        "stdDev" | "stdErr" => {
+            let vals: Vec<f64> = s.vals.iter().flatten().copied().collect();
+            let n = vals.len().max(1) as f64;
+            let mean = vals.iter().sum::<f64>() / n;
+            let var = vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
+            let sd = var.sqrt();
+            let d = if eb.val_type == "stdErr" { sd / n.sqrt() } else { sd * eb.val.max(1.0) };
+            (d, d)
+        }
+        "cust" => (
+            eb.minus.get(i).copied().unwrap_or(0.0).abs(),
+            eb.plus.get(i).copied().unwrap_or(0.0).abs(),
+        ),
+        _ => (eb.val.abs(), eb.val.abs()),
+    };
+    match eb.bar_type.as_str() {
+        "plus" => (0.0, p),
+        "minus" => (m, 0.0),
+        _ => (m, p),
+    }
+}
+
+/// Ordinary least squares fit `(a, b)` for `y = a + b * x`.
+fn ols(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let sx: f64 = pts.iter().map(|p| p.0).sum();
+    let sy: f64 = pts.iter().map(|p| p.1).sum();
+    let sxx: f64 = pts.iter().map(|p| p.0 * p.0).sum();
+    let sxy: f64 = pts.iter().map(|p| p.0 * p.1).sum();
+    let denom = n * sxx - sx * sx;
+    if denom.abs() < 1e-12 {
+        return None;
+    }
+    let b = (n * sxy - sx * sy) / denom;
+    let a = (sy - b * sx) / n;
+    Some((a, b))
+}
+
+/// Evaluates a trendline model `(linear | exp | log | power)` over `samples` x-values.
+fn fit_trendline(kind: &str, data: &[(f64, f64)], xs: &[f64]) -> Vec<(f64, f64)> {
+    match kind {
+        "exp" => {
+            let tr: Vec<(f64, f64)> = data.iter().filter(|p| p.1 > 0.0).map(|p| (p.0, p.1.ln())).collect();
+            let Some((a, b)) = ols(&tr) else { return Vec::new() };
+            xs.iter().map(|&x| (x, (a + b * x).exp())).collect()
+        }
+        "log" => {
+            let tr: Vec<(f64, f64)> = data.iter().filter(|p| p.0 > 0.0).map(|p| (p.0.ln(), p.1)).collect();
+            let Some((a, b)) = ols(&tr) else { return Vec::new() };
+            xs.iter().filter(|&&x| x > 0.0).map(|&x| (x, a + b * x.ln())).collect()
+        }
+        "power" => {
+            let tr: Vec<(f64, f64)> = data.iter().filter(|p| p.0 > 0.0 && p.1 > 0.0).map(|p| (p.0.ln(), p.1.ln())).collect();
+            let Some((a, b)) = ols(&tr) else { return Vec::new() };
+            xs.iter().filter(|&&x| x > 0.0).map(|&x| (x, (a + b * x.ln()).exp())).collect()
+        }
+        _ => {
+            let Some((a, b)) = ols(data) else { return Vec::new() };
+            xs.iter().map(|&x| (x, a + b * x)).collect()
+        }
+    }
 }
 
 /// A "nice" axis: (min, max, step).
@@ -248,6 +394,21 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         }
         if s.child("c:marker").and_then(|m| val(m, "c:symbol")).as_deref() == Some("none") {
             ser.markers = false;
+        }
+        if let Some(eb) = s.child("c:errBars") {
+            let bar_type = val(eb, "c:errBarType").unwrap_or_else(|| "both".into());
+            let val_type = val(eb, "c:errValType").unwrap_or_else(|| "fixedVal".into());
+            let v = val(eb, "c:val").and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+            let plus = dense(cache(eb.child("c:plus")).into_iter().map(|(i, s)| (i, s.trim().parse::<f64>().unwrap_or(0.0))).collect());
+            let minus = dense(cache(eb.child("c:minus")).into_iter().map(|(i, s)| (i, s.trim().parse::<f64>().unwrap_or(0.0))).collect());
+            let cap = val(eb, "c:noEndCap").as_deref() != Some("1");
+            let col = eb.child("c:spPr").and_then(|p| p.child("a:ln")).and_then(|l| l.child("a:solidFill")).and_then(color);
+            ser.err_bars = Some(ErrBars { bar_type, val_type, val: v, plus, minus, cap, color: col });
+        }
+        for tl in s.children_named("c:trendline") {
+            let kind = val(tl, "c:trendlineType").unwrap_or_else(|| "linear".into());
+            let col = tl.child("c:spPr").and_then(|p| p.child("a:ln")).and_then(|l| l.child("a:solidFill")).and_then(color);
+            ser.trendlines.push(Trendline { kind, color: col });
         }
         series.push(ser);
     }
@@ -460,10 +621,51 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             if hi <= lo {
                 hi = lo + 1.0;
             }
-            let (vmin, vmax, step) = nice_axis(lo, hi);
-            // Axes: hidden ones, gridlines and reversed categories.
+            // Axes: hidden ones, gridlines, log scale, number format, and reversed categories.
             let val_ax = plot.child("c:valAx");
             let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
+            let log_base = val_ax
+                .and_then(|a| a.child("c:scaling"))
+                .and_then(|s| val(s, "c:logBase"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|&b| b > 1.0);
+            let num_fmt = val_ax.and_then(|a| a.child("c:numFmt")).and_then(|n| n.attr("formatCode")).map(str::to_owned);
+            let (vmin, vmax, step, ticks): (f64, f64, f64, Vec<f64>) = if let Some(base) = log_base {
+                let min_pos = series
+                    .iter()
+                    .flat_map(|s| s.vals.iter().flatten().copied())
+                    .filter(|&v| v > 0.0)
+                    .fold(f64::INFINITY, f64::min);
+                let max_pos = series
+                    .iter()
+                    .flat_map(|s| s.vals.iter().flatten().copied())
+                    .filter(|&v| v > 0.0)
+                    .fold(0.0f64, f64::max);
+                let k0 = if min_pos.is_finite() { min_pos.log(base).floor() as i32 } else { 0 };
+                let k1 = if max_pos > 0.0 { (max_pos.log(base).ceil() as i32).max(k0 + 1) } else { k0 + 2 };
+                let lo_l = base.powi(k0);
+                let hi_l = base.powi(k1);
+                let ts: Vec<f64> = (k0..=k1.min(k0 + 20)).map(|k| base.powi(k)).collect();
+                (lo_l, hi_l, 1.0, ts)
+            } else {
+                let (vmin, vmax, step) = nice_axis(lo, hi);
+                let mut ts = Vec::new();
+                let mut v = vmin;
+                let mut guard = 0;
+                while v <= vmax + step * 0.5 && guard < 50 {
+                    ts.push(v);
+                    v += step;
+                    guard += 1;
+                }
+                (vmin, vmax, step, ts)
+            };
+            let fmt_val = |v: f64| -> String {
+                if percent {
+                    format!("{}%", fmt_num(v, step))
+                } else {
+                    fmt_num_fmt(v, step, num_fmt.as_deref())
+                }
+            };
             let deleted = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
             let (show_vals, show_cats) = (!deleted(val_ax), !deleted(cat_ax));
             let grid = val_ax.is_none_or(|a| a.child("c:majorGridlines").is_some());
@@ -472,7 +674,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let flip = horizontal != reversed;
             // Axis label room.
             let asize = 9.0;
-            let label_w = [vmin, vmax].iter().map(|v| fmt_num(*v, step).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize;
+            let label_w = ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize;
             let cat_h = asize * 1.8;
             let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
             let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
@@ -487,15 +689,20 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 }
             }
             let vpos = |v: f64| -> f32 {
-                let t = ((v - vmin) / (vmax - vmin)) as f32;
+                let t = if let Some(base) = log_base {
+                    let lv = v.max(vmin).log(base);
+                    let l0 = vmin.log(base);
+                    let l1 = vmax.log(base);
+                    ((lv - l0) / (l1 - l0).max(1e-9)).clamp(0.0, 1.0) as f32
+                } else {
+                    ((v - vmin) / (vmax - vmin)) as f32
+                };
                 if horizontal { px + t * pw } else { py + ph - t * ph }
             };
             // Gridlines and value labels.
-            let mut v = vmin;
-            let mut guard = 0;
-            while v <= vmax + step * 0.5 && guard < 50 {
+            for &v in &ticks {
                 let p = vpos(v);
-                let label = if percent { format!("{}%", fmt_num(v, step)) } else { fmt_num(v, step) };
+                let label = fmt_val(v);
                 if horizontal {
                     if grid {
                         cv.line(p, py, p, py + ph, GRID, 0.75);
@@ -511,8 +718,6 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         cv.text(&label, px - label_w, p - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     }
                 }
-                v += step;
-                guard += 1;
             }
             // Category axis.
             let zero = vpos(0.0f64.clamp(vmin, vmax));
@@ -564,12 +769,57 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                             } else {
                                 cv.rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), Some(fill), s.line);
                             }
+                            if let Some(eb) = &s.err_bars {
+                                let (dm, dp) = error_deltas(s, eb, i, v);
+                                let ec = eb.color.unwrap_or(INK);
+                                let cap = (bw * 0.3).clamp(2.0, 5.0);
+                                let (e0, e1) = (vpos((b - dm).clamp(vmin, vmax)), vpos((b + dp).clamp(vmin, vmax)));
+                                if horizontal {
+                                    let cy = py + off + bw / 2.0;
+                                    cv.line(e0, cy, e1, cy, ec, 0.85);
+                                    if eb.cap {
+                                        cv.line(e0, cy - cap, e0, cy + cap, ec, 0.85);
+                                        cv.line(e1, cy - cap, e1, cy + cap, ec, 0.85);
+                                    }
+                                } else {
+                                    let cx = px + off + bw / 2.0;
+                                    cv.line(cx, e0, cx, e1, ec, 0.85);
+                                    if eb.cap {
+                                        cv.line(cx - cap, e0, cx + cap, e0, ec, 0.85);
+                                        cv.line(cx - cap, e1, cx + cap, e1, ec, 0.85);
+                                    }
+                                }
+                            }
                             if show_val {
                                 let t = fmt_num(v, 0.1);
                                 if horizontal {
                                     cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
                                 } else {
                                     cv.text(&t, px + off - dsize, p0.min(p1) - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                                }
+                            }
+                        }
+                    }
+                    // Series trendlines on column charts.
+                    if !horizontal {
+                        for (si, s) in series.iter().enumerate() {
+                            for tl in &s.trendlines {
+                                let data: Vec<(f64, f64)> = s.vals.iter().enumerate().filter_map(|(i, v)| Some(((i + 1) as f64, (*v)?))).collect();
+                                let xs: Vec<f64> = (0..=16).map(|k| 1.0 + (ncat.saturating_sub(1) as f64) * k as f64 / 16.0).collect();
+                                let fitted = fit_trendline(&tl.kind, &data, &xs);
+                                if fitted.len() >= 2 {
+                                    let c = tl.color.or(s.color).unwrap_or(accents[si % 6]);
+                                    let d: String = fitted
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(k, &(xv, yv))| {
+                                            let fx = if flip { ncat as f32 - xv as f32 } else { xv as f32 - 1.0 };
+                                            let x = px + slot * (fx + 0.5);
+                                            let y = vpos(yv.clamp(vmin, vmax));
+                                            format!("{}{x} {y} ", if k == 0 { "M" } else { "L" })
+                                        })
+                                        .collect();
+                                    cv.dashed_path(d, c, 1.25);
                                 }
                             }
                         }
@@ -611,8 +861,15 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         let c = s.line.or(s.color).unwrap_or(accents[si % 6]);
                         let pts: Vec<(f32, f32)> = (0..s.vals.len())
                             .filter_map(|i| {
-                                let v = s.vals[i]?;
-                                let v = if stacked { acc[i] + v } else { v };
+                                let raw = s.vals[i]?;
+                                let v = if percent && stacked {
+                                    let tot: f64 = series.iter().map(|sr| sr.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
+                                    acc[i] + raw / tot * 100.0
+                                } else if stacked {
+                                    acc[i] + raw
+                                } else {
+                                    raw
+                                };
                                 let x = if kind == Kind::Scatter { px + ((s.xs.get(i).copied().unwrap_or(i as f64) - xmin) / (xmax - xmin)) as f32 * pw } else { px + slot * (at(i) + 0.5) };
                                 Some((x, vpos(v.clamp(vmin, vmax))))
                             })
@@ -620,7 +877,12 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         if stacked {
                             for (i, v) in s.vals.iter().enumerate() {
                                 if let Some(v) = v {
-                                    acc[i] += v;
+                                    if percent {
+                                        let tot: f64 = series.iter().map(|sr| sr.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
+                                        acc[i] += v / tot * 100.0;
+                                    } else {
+                                        acc[i] += v;
+                                    }
                                 }
                             }
                         }
@@ -668,6 +930,58 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                             for ((x, y), v) in pts.iter().zip(s.vals.iter().flatten()) {
                                 let t = fmt_num(*v, 0.1);
                                 cv.text(&t, x - dsize * 2.0, y - dsize * 1.8, dsize * 4.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                            }
+                        }
+                        if let Some(eb) = &s.err_bars {
+                            let ec = eb.color.unwrap_or(INK);
+                            let mut pi = 0usize;
+                            for (i, v) in s.vals.iter().enumerate() {
+                                let Some(v) = v else { continue };
+                                let Some(&(x, _)) = pts.get(pi) else { break };
+                                pi += 1;
+                                let (dm, dp) = error_deltas(s, eb, i, *v);
+                                let (e0, e1) = (vpos((v - dm).clamp(vmin, vmax)), vpos((v + dp).clamp(vmin, vmax)));
+                                cv.line(x, e0, x, e1, ec, 0.85);
+                                if eb.cap {
+                                    cv.line(x - 3.0, e0, x + 3.0, e0, ec, 0.85);
+                                    cv.line(x - 3.0, e1, x + 3.0, e1, ec, 0.85);
+                                }
+                            }
+                        }
+                        for tl in &s.trendlines {
+                            let data: Vec<(f64, f64)> = s
+                                .vals
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, v)| {
+                                    let xv = if kind == Kind::Scatter { s.xs.get(i).copied().unwrap_or((i + 1) as f64) } else { (i + 1) as f64 };
+                                    Some((xv, (*v)?))
+                                })
+                                .collect();
+                            if data.len() < 2 {
+                                continue;
+                            }
+                            let x0 = data.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                            let x1 = data.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                            let xs: Vec<f64> = (0..=16).map(|k| x0 + (x1 - x0) * k as f64 / 16.0).collect();
+                            let fitted = fit_trendline(&tl.kind, &data, &xs);
+                            if fitted.len() >= 2 {
+                                let tc = tl.color.unwrap_or(c);
+                                let d: String = fitted
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(k, &(xv, yv))| {
+                                        let x = if kind == Kind::Scatter {
+                                            px + ((xv - xmin) / (xmax - xmin)) as f32 * pw
+                                        } else {
+                                            let fx = if flip { ncat as f32 - xv as f32 } else { xv as f32 - 1.0 };
+                                            px + slot * (fx + 0.5)
+                                        };
+                                        let y = vpos(yv.clamp(vmin, vmax));
+                                        format!("{}{x} {y} ", if k == 0 { "M" } else { "L" })
+                                    })
+                                    .collect();
+                                cv.dashed_path(d, tc, 1.25);
                             }
                         }
                     }
@@ -844,5 +1158,30 @@ mod tests {
         assert_eq!(slices, 3);
         let t = texts(&parts);
         assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn log_axis_numfmt_trendlines_and_error_bars() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea>
+            <c:lineChart><c:grouping val="standard"/>
+            <c:ser><c:idx val="0"/><c:tx><c:v>Growth</c:v></c:tx>
+            <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Y1</c:v></c:pt><c:pt idx="1"><c:v>Y2</c:v></c:pt><c:pt idx="2"><c:v>Y3</c:v></c:pt></c:strCache></c:strRef></c:cat>
+            <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>100</c:v></c:pt><c:pt idx="2"><c:v>1000</c:v></c:pt></c:numCache></c:numRef></c:val>
+            <c:errBars><c:errBarType val="both"/><c:errValType val="percentage"/><c:val val="10"/></c:errBars>
+            <c:trendline><c:trendlineType val="linear"/></c:trendline>
+            </c:ser></c:lineChart>
+            <c:catAx/><c:valAx><c:scaling><c:logBase val="10"/></c:scaling><c:numFmt formatCode="$#,##0"/></c:valAx>
+            </c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let cs = crate::xml::parse(x.as_bytes()).unwrap();
+        let parts = chart_parts(&cs, 360.0, 200.0, &none, accents);
+        let t = texts(&parts);
+        assert!(t.contains(&"$10".to_string()) && t.contains(&"$1,000".to_string()), "log + numFmt labels: {t:?}");
+        assert!(parts.iter().any(|p| p.effects.line_dash == LineDash::Dash), "should draw dashed trendline");
+        let err_lines = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(INK) && (p.line_w - 0.85).abs() < 0.01).count();
+        assert_eq!(err_lines, 9, "3 points * (vertical + 2 caps) = 9 error bar segments");
     }
 }

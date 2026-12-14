@@ -516,8 +516,8 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs",
-            "w:ins", "w:del",
+            "w:outline", "w:shadow", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
@@ -554,6 +554,10 @@ impl Reader<'_> {
                 "w:caps" => c.caps = Some(e.on()),
                 "w:smallCaps" => c.small_caps = Some(e.on()),
                 "w:vanish" => c.hidden = Some(e.on()),
+                "w:outline" => c.outline = Some(e.on()),
+                "w:shadow" => c.shadow = Some(e.on()),
+                "w14:textOutline" => c.outline = Some(e.child("w14:noFill").is_none()),
+                "w14:shadow" => c.shadow = Some(true),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
                         Some("superscript") => VertAlign::Super,
@@ -567,6 +571,8 @@ impl Reader<'_> {
                     c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
                 }
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
+                "w:w" => c.scale = e.int("w:val").map(|v| v.clamp(1, 600) as u16),
+                "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:lang" => c.lang = e.val().map(Into::into),
@@ -1344,6 +1350,7 @@ impl Reader<'_> {
             no_wrap: false,
             text_rot: 0.0,
             warp: None,
+            effects: ShapeEffects::default(),
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
     }
@@ -1390,6 +1397,7 @@ impl Reader<'_> {
                 no_wrap: false,
                 text_rot: 0.0,
                 warp: None,
+                effects: self.dml_effects(sp_pr),
             };
             let Some(body) = sp.child("dsp:txBody") else {
                 out.push(part);
@@ -1899,6 +1907,60 @@ impl Reader<'_> {
         (None, 0.0)
     }
 
+    /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
+    fn dml_effects(&self, sp_pr: Option<&El>) -> ShapeEffects {
+        let Some(p) = sp_pr else { return ShapeEffects::default() };
+        let mut eff = ShapeEffects::default();
+        if let Some(g) = p.child("a:gradFill") {
+            let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
+            let mut stops: Vec<(f32, u32)> = g
+                .find("a:gsLst")
+                .map(|l| {
+                    l.children_named("a:gs")
+                        .filter_map(|gs| {
+                            let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
+                            let col = self.dml_color(gs, None)?;
+                            Some((pos.clamp(0.0, 1.0), col))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if stops.len() >= 2 {
+                eff.gradient = Some(LinearGradient { angle, stops });
+            }
+        }
+        if let Some(ln) = p.child("a:ln") {
+            if let Some(d) = ln.child("a:prstDash").and_then(|e| e.attr("val")) {
+                eff.line_dash = match d {
+                    "dot" | "sysDot" => LineDash::Dot,
+                    "dash" | "sysDash" => LineDash::Dash,
+                    "dashDot" | "sysDashDot" => LineDash::DashDot,
+                    "lgDash" => LineDash::LongDash,
+                    "lgDashDot" | "lgDashDotDot" | "sysDashDotDot" => LineDash::LongDashDot,
+                    _ => LineDash::Solid,
+                };
+            }
+            let arrow = |tag: &str| match ln.child(tag).and_then(|e| e.attr("type")) {
+                Some("triangle") => ArrowEnd::Triangle,
+                Some("stealth") => ArrowEnd::Stealth,
+                Some("arrow") => ArrowEnd::Open,
+                Some("diamond") => ArrowEnd::Diamond,
+                Some("oval") => ArrowEnd::Oval,
+                _ => ArrowEnd::None,
+            };
+            eff.head_end = arrow("a:headEnd");
+            eff.tail_end = arrow("a:tailEnd");
+        }
+        if let Some(sh) = p.child("a:effectLst").and_then(|e| e.child("a:outerShdw")) {
+            let dist = sh.int("dist").unwrap_or(38_100) as f32 / 12_700.0;
+            let dir = (sh.int("dir").unwrap_or(2_700_000) as f32 / 60_000.0).to_radians();
+            let col = self.dml_color(sh, None).unwrap_or(0x00000055);
+            eff.shadow = Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col });
+        }
+        eff
+    }
+
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
         let Some(p) = sp_pr else { return Geom::Preset("rect".into(), Vec::new()) };
         if let Some(g) = p.child("a:prstGeom") {
@@ -1987,6 +2049,7 @@ impl Reader<'_> {
             no_wrap: false,
             text_rot: 0.0,
             warp: None,
+            effects: ShapeEffects::default(),
         };
         if sp.local() == "pic" {
             let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
@@ -1994,6 +2057,7 @@ impl Reader<'_> {
         } else {
             part.fill = self.dml_fill(sp_pr, style);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
+            part.effects = self.dml_effects(sp_pr);
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
                 self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);

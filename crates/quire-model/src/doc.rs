@@ -91,6 +91,59 @@ pub struct ShapePart {
     /// A curved WordArt warp (`textArchUp`, `textArchDown`, `textCircle`): the text follows the
     /// ellipse in the shape.
     pub warp: Option<Arc<str>>,
+    /// Extra DrawingML styling: gradients, dashed outlines, arrow heads, drop shadows.
+    pub effects: ShapeEffects,
+}
+
+/// Extra DrawingML shape effects beyond flat fill/stroke.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShapeEffects {
+    pub gradient: Option<LinearGradient>,
+    pub line_dash: LineDash,
+    pub head_end: ArrowEnd,
+    pub tail_end: ArrowEnd,
+    pub shadow: Option<ShapeShadow>,
+}
+
+/// Linear gradient fill (`a:gradFill/a:lin`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearGradient {
+    /// Angle in degrees clockwise from +X (`a:lin/@ang / 60000`).
+    pub angle: f32,
+    /// Sorted stops `(position 0.0..=1.0, rgba 0xRRGGBBAA)`.
+    pub stops: Vec<(f32, u32)>,
+}
+
+/// DrawingML preset line dash (`a:prstDash`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineDash {
+    #[default]
+    Solid,
+    Dot,
+    Dash,
+    DashDot,
+    LongDash,
+    LongDashDot,
+}
+
+/// DrawingML line/connector arrow head (`a:headEnd` / `a:tailEnd`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArrowEnd {
+    #[default]
+    None,
+    Triangle,
+    Stealth,
+    Open,
+    Diamond,
+    Oval,
+}
+
+/// DrawingML outer drop shadow (`a:outerShdw`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeShadow {
+    pub dx: f32,
+    pub dy: f32,
+    pub color: u32,
 }
 
 /// Shape geometry.

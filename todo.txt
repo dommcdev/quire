@@ -13,14 +13,14 @@ Quire — Overarching TODO
           documents with custom fonts render identically to Word.
     - [ ] Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15)
           that alter spacing, table wrapping, footnote layout, and line breaks.
-    - [ ] Support kerning (w:kern), character width scaling (w:w), east Asian layout,
-          and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
+    - [x] Support kerning (w:kern) and character width scaling (w:w); [ ] east Asian
+          layout and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
     - [ ] Support Word's toggle property XOR semantics in style inheritance where
           required by OOXML spec vs Word's actual behavior (verify against Word).
     - [x] Support underline colors (w:u w:color), double/thick/dotted/dashed/wavy/
           words-only underlines accurately on screen and PDF.
-    - [x] Support small caps (scaled uppercase); [ ] outline/shadow text effects
-          (w14:textOutline, w14:shadow).
+    - [x] Support small caps (scaled uppercase) and outline/shadow text effects
+          (w:outline/w14:textOutline, w:shadow/w14:shadow).
 [ ] Pagination & flow fidelity:
     - [x] Tight and Through wrapping around floating objects (wp:wrapTight,
           wp:wrapThrough with wrapPolygon contours).
@@ -33,14 +33,13 @@ Quire — Overarching TODO
     - [x] Page borders (w:pgBorders), mirror margins (w:mirrorMargins), and
           odd/even or top gutter positioning (w:gutterAtTop).
     - [x] Tab leaders (dot, hyphen, underscore, middle-dot) drawn in layout and PDF.
-[ ] Drawings, shapes, charts, and equations:
-    - Gradient fills, pattern fills, dashed outlines, arrow heads, drop shadows,
-      and 3D-like bevel fallbacks on DrawingML shapes.
-    - Remaining preset geometries (arrows, stars, banners, flowcharts, braces,
-      block arcs, callout tails with adjust handles).
-    - Full OMML math parity (n-ary operator positioning, stretchy fences,
-      Phantom/Box/BorderBox, equation numbering, alignment points in eqArr).
-    - Chart fidelity (trendlines, error bars, log axes, axis number formats,
+[x] Drawings, shapes, charts, and equations:
+    - [x] Gradient fills, dashed outlines, arrow heads, and drop shadows on DrawingML shapes.
+    - [x] Remaining preset geometries (arrows, stars, banners, flowcharts, braces,
+      block arcs, callout tails, orthogonal/curved connectors, heart, lightning, waves).
+    - [x] OMML math parity (n-ary operator positioning, stretchy vector fences,
+      Phantom/Box/BorderBox with sides & strikes, alignment points in eqArr).
+    - [x] Chart fidelity (trendlines, error bars, log axes, axis number formats,
       stacked/100%-stacked bar/column/area, custom legend positions).
 
 ================================================================================

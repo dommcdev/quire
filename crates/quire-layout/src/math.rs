@@ -395,14 +395,26 @@ impl MathCx<'_> {
                     inner.push_right(b, 0.0);
                 }
                 // Delimiters grow with what they enclose, centred on the content.
-                let h = inner.asc + inner.desc;
-                let fsize = if h > size * 1.25 { h * 0.92 } else { size };
-                let centre = (inner.asc - inner.desc) / 2.0;
+                let (in_asc, in_desc) = (inner.asc, inner.desc);
+                let h = in_asc + in_desc;
+                let centre = (in_asc - in_desc) / 2.0;
                 let mut b = MathBox::default();
                 let delim = |cx: &mut MathCx, c: &str, b: &mut MathBox| {
                     if c.is_empty() {
                         return;
                     }
+                    // For tall enclosures, draw crisp vector stretchy fences so brackets/parens stay proportional.
+                    if h > size * 1.35
+                        && let Some(d) = stretchy_fence(c, in_asc, in_desc, size)
+                    {
+                        let x = b.w;
+                        b.w += d.w;
+                        b.asc = b.asc.max(d.asc);
+                        b.desc = b.desc.max(d.desc);
+                        b.add(d, x, 0.0);
+                        return;
+                    }
+                    let fsize = if h > size * 1.25 { h * 0.92 } else { size };
                     let d = cx.text(c, fsize, false, false);
                     let dc = (d.asc - d.desc) / 2.0;
                     let dy = dc - centre;
@@ -518,22 +530,70 @@ impl MathCx<'_> {
                 self.grid(rows, size, true)
             }
             "m:eqArr" => {
-                let rows: Vec<Vec<MathBox>> = n.children.iter().filter(|c| c.name == "m:e").map(|e| vec![self.row(e, size)]).collect();
-                self.grid(rows, size, false)
+                // Split rows on `&` alignment tabs inside `m:t` so aligned equation systems line up.
+                let mut rows: Vec<Vec<MathBox>> = Vec::new();
+                let mut has_align = false;
+                for e in n.children.iter().filter(|c| c.name == "m:e") {
+                    let cols = self.eq_arr_row(e, size);
+                    if cols.len() > 1 {
+                        has_align = true;
+                    }
+                    rows.push(cols);
+                }
+                if has_align {
+                    self.grid_aligned(rows, size)
+                } else {
+                    self.grid(rows, size, false)
+                }
             }
+            "m:box" => self.sub(n, "m:e", size),
             "m:borderBox" => {
+                let pr = n.child("m:borderBoxPr");
+                let flag = |k: &str| pr.and_then(|p| p.val(k)).is_some_and(|v| v == "1" || v == "on" || v == "true");
                 let e = self.sub(n, "m:e", size);
                 let lw = (size * 0.05).max(0.5);
                 let pad = size * 0.1;
                 let mut b = MathBox { w: e.w + pad * 2.0, asc: e.asc + pad, desc: e.desc + pad, ..Default::default() };
                 let (w, asc, desc) = (b.w, b.asc, b.desc);
                 b.add(e, pad, 0.0);
-                b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [w, -asc], [w, desc], [0.0, desc], [0.0, -asc]], lw)));
+                if !flag("m:hideTop") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [w, -asc]], lw)));
+                }
+                if !flag("m:hideBot") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, desc], [w, desc]], lw)));
+                }
+                if !flag("m:hideLeft") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [0.0, desc]], lw)));
+                }
+                if !flag("m:hideRight") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[w, -asc], [w, desc]], lw)));
+                }
+                if flag("m:strikeH") {
+                    let mid = (desc - asc) * 0.5;
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, mid], [w, mid]], lw)));
+                }
+                if flag("m:strikeV") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[w * 0.5, -asc], [w * 0.5, desc]], lw)));
+                }
+                if flag("m:strikeBLTR") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, desc], [w, -asc]], lw)));
+                }
+                if flag("m:strikeTLBR") {
+                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [w, desc]], lw)));
+                }
                 b
             }
             "m:phant" => {
+                let pr = n.child("m:phantPr");
+                let flag = |k: &str, d: bool| pr.and_then(|p| p.val(k)).map_or(d, |v| v == "1" || v == "on" || v == "true");
+                let show = flag("m:show", false);
                 let e = self.sub(n, "m:e", size);
-                MathBox { w: e.w, asc: e.asc, desc: e.desc, parts: Vec::new() }
+                MathBox {
+                    w: if flag("m:zeroWid", false) { 0.0 } else { e.w },
+                    asc: if flag("m:zeroAsc", false) { 0.0 } else { e.asc },
+                    desc: if flag("m:zeroDesc", false) { 0.0 } else { e.desc },
+                    parts: if show { e.parts } else { Vec::new() },
+                }
             }
             "m:oMathPara" => {
                 // Several equations: one after another with a gap.
@@ -576,6 +636,136 @@ impl MathCx<'_> {
         }
         b
     }
+
+    /// Splits an `m:eqArr` row at `&` alignment markers in its runs into alignment columns.
+    fn eq_arr_row(&mut self, e: &Node, size: f32) -> Vec<MathBox> {
+        let mut cols = vec![MathBox::default()];
+        for c in &e.children {
+            if c.name == "m:r" {
+                let t = c.all_text();
+                if t.contains('&') {
+                    let normal = c.child("m:rPr").and_then(|p| p.val("m:nor")).is_some_and(|v| v == "1" || v == "on");
+                    let sty = c.child("m:rPr").and_then(|p| p.val("m:sty")).unwrap_or("i");
+                    let italic = !normal && sty != "p" && sty != "b";
+                    let bold = sty == "b" || sty == "bi";
+                    for (idx, seg) in t.split('&').enumerate() {
+                        if idx > 0 {
+                            cols.push(MathBox::default());
+                        }
+                        if !seg.is_empty() {
+                            let piece = if italic { self.text(&math_italic(seg), size, false, bold) } else { self.text(seg, size, false, bold) };
+                            cols.last_mut().unwrap().push_right(piece, 0.0);
+                        }
+                    }
+                    continue;
+                }
+            }
+            let piece = self.node(c, size, false);
+            cols.last_mut().unwrap().push_right(piece, 0.0);
+        }
+        cols
+    }
+
+    /// Equation array with `&` alignment points: even columns right-aligned, odd columns left-aligned.
+    fn grid_aligned(&mut self, rows: Vec<Vec<MathBox>>, size: f32) -> MathBox {
+        let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        let mut col_w = vec![0.0f32; ncols];
+        for r in &rows {
+            for (i, c) in r.iter().enumerate() {
+                col_w[i] = col_w[i].max(c.w);
+            }
+        }
+        let row_gap = size * 0.25;
+        let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
+        let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
+        let axis = size * 0.25;
+        let mut y = -axis - total / 2.0;
+        let w = col_w.iter().sum::<f32>();
+        let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
+        for (r, (asc, desc)) in rows.into_iter().zip(heights) {
+            let base = y + asc;
+            let mut x = 0.0;
+            for (i, c) in r.into_iter().enumerate() {
+                let dx = if i % 2 == 0 { col_w[i] - c.w } else { 0.0 };
+                b.add(c, x + dx, base);
+                x += col_w[i];
+            }
+            y += asc + desc + row_gap;
+        }
+        b
+    }
+}
+
+/// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
+fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
+    let top = -asc - size * 0.04;
+    let bot = desc + size * 0.04;
+    let h = bot - top;
+    let lw = (size * 0.055).max(0.6);
+    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new() };
+    match ch {
+        "[" => {
+            let w = size * 0.28;
+            b.w = w + lw * 2.0;
+            b.parts.push((lw, 0.0, Piece::Line(vec![[w, top], [0.0, top], [0.0, bot], [w, bot]], lw)));
+        }
+        "]" => {
+            let w = size * 0.28;
+            b.w = w + lw * 2.0;
+            b.parts.push((lw, 0.0, Piece::Line(vec![[0.0, top], [w, top], [w, bot], [0.0, bot]], lw)));
+        }
+        "|" => {
+            b.w = size * 0.22;
+            let x = b.w * 0.5;
+            b.parts.push((0.0, 0.0, Piece::Line(vec![[x, top], [x, bot]], lw)));
+        }
+        "‖" | "||" => {
+            b.w = size * 0.34;
+            let (x0, x1) = (b.w * 0.32, b.w * 0.68);
+            b.parts.push((0.0, 0.0, Piece::Line(vec![[x0, top], [x0, bot]], lw)));
+            b.parts.push((0.0, 0.0, Piece::Line(vec![[x1, top], [x1, bot]], lw)));
+        }
+        "(" | ")" => {
+            let w = (size * 0.36).min(h * 0.22);
+            b.w = w + lw * 2.0;
+            let left = ch == "(";
+            let pts: Vec<[f32; 2]> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    let curve = 4.0 * (t - 0.5) * (t - 0.5);
+                    let x = if left { lw + w * curve } else { lw + w * (1.0 - curve) };
+                    [x, top + h * t]
+                })
+                .collect();
+            b.parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+        }
+        "{" | "}" => {
+            let w = (size * 0.42).min(h * 0.25);
+            b.w = w + lw * 2.0;
+            let left = ch == "{";
+            let mid = (top + bot) * 0.5;
+            let r = (w * 0.45).min(h * 0.12);
+            let mx = w * 0.5;
+            let pts = vec![
+                [w, top],
+                [mx + r, top],
+                [mx, top + r],
+                [mx, mid - r],
+                [0.0, mid],
+                [mx, mid + r],
+                [mx, bot - r],
+                [mx + r, bot],
+                [w, bot],
+            ];
+            let pts: Vec<[f32; 2]> = pts
+                .into_iter()
+                .map(|p| [lw + if left { p[0] } else { w - p[0] }, p[1]])
+                .collect();
+            b.parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+        }
+        _ => return None,
+    }
+    Some(b)
 }
 
 /// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`.
