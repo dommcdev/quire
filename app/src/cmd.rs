@@ -83,6 +83,7 @@ pub enum Cmd {
     /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
     ImageWrap(u8),
     ImageResetSize,
+    TableProperties,
     /// Start or finish cropping the selected image.
     ImageCrop,
     ImageResetCrop,
@@ -492,6 +493,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
+        Cmd::TableProperties => open_table_dialog(s, tx),
         Cmd::ImageCrop => {
             let pos = s.ed.selected_image().map(|(p, _)| p);
             s.crop_mode = if s.crop_mode.is_some() { None } else { pos };
@@ -1082,6 +1084,152 @@ fn unmerge_cells(s: &mut App) {
     let Some((tpath, r, c)) = Document::enclosing_table(&pos.path) else { return };
     s.ed.checkpoint(EditKind::Other);
     s.ed.doc.unmerge_cell(pos.story, &tpath, r, c);
+}
+
+/// The grid column widths (twips) of a table, from the file or as laid out.
+pub fn table_grid(s: &App, story: Story, tpath: &Path) -> Vec<i32> {
+    let Some(t) = s.ed.doc.table(story, tpath) else { return Vec::new() };
+    let ncols = t.rows.iter().map(|r| r.cells.iter().map(|c| c.span()).sum::<usize>()).max().unwrap_or(0);
+    if t.grid.len() == ncols {
+        return t.grid.clone();
+    }
+    s.layout.tables.iter().find(|tb| &tb.path == tpath).map(|tb| tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect()).unwrap_or_default()
+}
+
+fn open_table_dialog(s: &mut App, tx: &mut Tx) {
+    let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else {
+        s.toast("Put the cursor in a table first.");
+        return;
+    };
+    let grid = table_grid(s, story, &tpath);
+    let Some(t) = s.ed.doc.table(story, &tpath) else { return };
+    // A value shared by all the selected items, or blank.
+    fn same<T: PartialEq + Copy>(mut it: impl Iterator<Item = T>) -> Option<T> {
+        let first = it.next()?;
+        it.all(|v| v == first).then_some(first)
+    }
+    let inches = |tw: i32| format!("{:.2}", tw as f32 / 1440.0);
+    let col_w = same(grid.iter().skip(g0).take(g1 + 1 - g0).copied()).map(inches).unwrap_or_default();
+    let row_h = same((r0..=r1).map(|r| t.rows[r].props.height.map(|h| h.0))).flatten().map(inches).unwrap_or_default();
+    let m = &t.props.cell_margins;
+    let pad = m.left.or(m.top).map(|v| format!("{}", units::twips_to_pt(v))).unwrap_or_else(|| "5.4".into());
+    let indent = inches(t.props.indent.unwrap_or(0));
+    let mut cells = Vec::new();
+    for r in r0..=r1 {
+        for (i, &g) in t.cell_cols(r).iter().enumerate() {
+            if g >= g0 && g <= g1 {
+                cells.push(t.rows[r].cells[i].props.v_align);
+            }
+        }
+    }
+    let b = t.props.borders.as_ref().and_then(|b| b.top.or(b.left));
+    let border = b.map(|b| (if b.style == BorderStyle::None { 0 } else { b.size }, match b.color {
+        Color::Rgb(c) => c,
+        _ => Rgb(0),
+    }));
+    let initial = [col_w, row_h, pad, indent];
+    s.table_dialog = crate::state::TableDialog {
+        fields: initial.clone().map(TextEdit::new),
+        initial,
+        border,
+        border_set: false,
+        v_align: same(cells.into_iter()),
+        align: Some(t.props.align.unwrap_or(Align::Left)),
+    };
+    s.dialog = Some(Dialog::TableProps);
+    tx.focus("tp-col", true);
+}
+
+/// Applies the table properties dialog to the selected cells and their table.
+pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else { return };
+    let d = s.table_dialog.clone();
+    let changed = |i: usize| d.fields[i].text.trim() != d.initial[i].trim();
+    let num = |i: usize, max: f32| d.fields[i].text.trim().trim_end_matches(['"', 'i', 'n', 'p', 't']).trim().parse::<f32>().ok().filter(|v| (0.0..=max).contains(v));
+    let tw = |inches: f32| (inches * 1440.0).round() as i32;
+    let mut grid = table_grid(s, story, &tpath);
+    let text_w = s.ed.doc.final_section.text_width();
+    s.ed.now = s.now;
+    s.ed.checkpoint(EditKind::Other);
+    let Some(t) = s.ed.doc.table_mut(story, &tpath) else { return };
+    if changed(0)
+        && let Some(w) = num(0, 22.0).filter(|w| *w >= 0.1)
+        && !grid.is_empty()
+    {
+        let old_total: i32 = grid.iter().sum();
+        for g in g0..=g1.min(grid.len() - 1) {
+            grid[g] = tw(w);
+        }
+        // A table growing past the text width takes the excess from the other columns.
+        let limit = old_total.max(text_w);
+        let excess = grid.iter().sum::<i32>() - limit;
+        let others: i32 = grid.iter().enumerate().filter(|(g, _)| *g < g0 || *g > g1).map(|(_, w)| *w).sum();
+        if excess > 0 && others > 0 {
+            let k = ((others - excess) as f32 / others as f32).max(0.0);
+            for (g, gw) in grid.iter_mut().enumerate() {
+                if g < g0 || g > g1 {
+                    *gw = ((*gw as f32 * k).round() as i32).max(432);
+                }
+            }
+        }
+        t.grid = grid.clone();
+        // Cell widths follow the grid; a fixed-width table its total.
+        for r in 0..t.rows.len() {
+            let cols = t.cell_cols(r);
+            for (ci, &c0) in cols.iter().enumerate() {
+                let span = t.rows[r].cells[ci].span();
+                let w: i32 = grid[c0.min(grid.len())..(c0 + span).min(grid.len())].iter().sum();
+                t.rows[r].cells[ci].props.width = TblWidth { w, kind: WidthType::Dxa };
+            }
+        }
+        if matches!(t.props.width.kind, WidthType::Dxa | WidthType::Pct) {
+            t.props.width = TblWidth { w: grid.iter().sum(), kind: WidthType::Dxa };
+        }
+    }
+    if changed(1) {
+        let h = num(1, 22.0).filter(|h| *h > 0.0).map(|h| (tw(h), HeightRule::AtLeast));
+        for r in r0..=r1.min(t.rows.len() - 1) {
+            t.rows[r].props.height = h;
+        }
+    }
+    if changed(2)
+        && let Some(p) = num(2, 72.0)
+    {
+        let v = Some(units::pt_to_twips(p));
+        t.props.cell_margins = Margins { top: v, left: v, bottom: v, right: v };
+    }
+    if changed(3)
+        && let Some(i) = num(3, 22.0)
+    {
+        t.props.indent = Some(tw(i));
+    }
+    if d.align != Some(t.props.align.unwrap_or(Align::Left)) {
+        t.props.align = d.align;
+    }
+    if d.border_set
+        && let Some((w, c)) = d.border
+    {
+        let b = if w == 0 { Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto } } else { Border::single(w, c) };
+        t.props.borders = Some(Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: Some(b), inside_v: Some(b) });
+        for row in &mut t.rows {
+            for cell in &mut row.cells {
+                cell.props.borders = Borders::default();
+            }
+        }
+    }
+    if let Some(v) = d.v_align {
+        for r in r0..=r1.min(t.rows.len() - 1) {
+            let cols = t.cell_cols(r);
+            for (i, &g) in cols.iter().enumerate() {
+                if g >= g0 && g <= g1 {
+                    t.rows[r].cells[i].props.v_align = v;
+                }
+            }
+        }
+    }
+    t.touch();
+    s.after_edit(tx);
 }
 
 /// Sets the background of the selected cells (or the caret's).

@@ -33,7 +33,22 @@ pub enum Dialog {
     SpecialChars(usize),
     /// Custom line and paragraph spacing.
     Spacing,
+    /// Table properties for the table at the caret.
+    TableProps,
     Error(String),
+}
+
+/// The table properties dialog: column width, minimum row height, cell padding and left indent
+/// (as typed, with what they started as, so untouched fields leave mixed values alone), border
+/// width (eighths of a point) and colour, cell vertical alignment and table alignment.
+#[derive(Clone, Debug, Default)]
+pub struct TableDialog {
+    pub fields: [TextEdit; 4],
+    pub initial: [String; 4],
+    pub border: Option<(u16, Rgb)>,
+    pub border_set: bool,
+    pub v_align: Option<VAlign>,
+    pub align: Option<Align>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,6 +107,7 @@ pub struct App {
     pub paint_format: Option<(Arc<CharProps>, Option<Arc<str>>)>,
     /// Custom spacing fields: line spacing, before, after (points).
     pub spacing_fields: [TextEdit; 3],
+    pub table_dialog: TableDialog,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -188,6 +204,7 @@ impl App {
             find_bar: false,
             paint_format: None,
             spacing_fields: Default::default(),
+            table_dialog: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,

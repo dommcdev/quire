@@ -196,6 +196,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
                     MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(Pick::Cell))], false)),
+                    entry("Table properties…", Cmd::TableProperties),
                     MenuEntry::Separator,
                     entry("Delete row", Cmd::DeleteRow),
                     entry("Delete column", Cmd::DeleteCol),
@@ -1326,6 +1327,7 @@ pub fn dialog(s: &App) -> Option<El> {
                 body.child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, apply_spacing))),
             )
         }
+        Dialog::TableProps => table_dialog(s),
         Dialog::Author => card(
             "Your name",
             420.0,
@@ -1530,6 +1532,90 @@ fn apply_spacing(s: &mut App, tx: &mut Tx) {
         }
     });
     s.after_edit(tx);
+}
+
+/// Format > Table > Table properties: dimensions, borders and alignment, as Google Docs lays
+/// them out.
+fn table_dialog(s: &App) -> El {
+    let d = &s.table_dialog;
+    let heading = |t: &str| text(t.to_owned()).font(theme::UI_MEDIUM).color(theme::text());
+    let lenses: [fn(&mut App) -> &mut TextEdit; 4] = [|s| &mut s.table_dialog.fields[0], |s| &mut s.table_dialog.fields[1], |s| &mut s.table_dialog.fields[2], |s| &mut s.table_dialog.fields[3]];
+    let keys = ["tp-col", "tp-row", "tp-pad", "tp-indent"];
+    let input = |i: usize, label: &str, unit: &str| {
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(text(label.to_owned()).font(theme::UI).color(theme::text()).w(150.0))
+            .child(el().w(110.0).child(field(&d.fields[i], keys[i], "", lenses[i]).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_table_dialog(s, tx))))
+            .child(text(unit.to_owned()).font(theme::UI_SMALL).color(theme::text_dim()))
+    };
+    let chip = |label: &str, on: bool, f: Box<dyn Fn(&mut App)>| {
+        row()
+            .h(28.0)
+            .px(10.0)
+            .center_y()
+            .radius(14.0)
+            .fill(if on { theme::active() } else { Color::TRANSPARENT })
+            .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
+            .cursor(rune::Cursor::Pointer)
+            .child(text(label.to_owned()).font(theme::UI_SMALL).color(if on { Color::srgb(0x0B57D0) } else { theme::text() }))
+            .on_press(move |s: &mut App| f(s))
+    };
+    let mut widths = row().gap(6.0).center_y().child(text("Width".to_owned()).font(theme::UI).color(theme::text()).w(70.0));
+    for (w, label) in [(0u16, "None"), (4, "½ pt"), (8, "1 pt"), (12, "1½ pt"), (16, "2 pt"), (24, "3 pt")] {
+        let on = d.border.map(|b| b.0) == Some(w);
+        widths = widths.child(chip(label, on, Box::new(move |s: &mut App| {
+            let c = s.table_dialog.border.map_or(Rgb(0), |b| b.1);
+            s.table_dialog.border = Some((w, c));
+            s.table_dialog.border_set = true;
+        })));
+    }
+    let mut colors = row().gap(6.0).center_y().child(text("Color".to_owned()).font(theme::UI).color(theme::text()).w(70.0));
+    for c in [0x000000u32, 0x5F6368, 0x9AA0A6, 0xDADCE0, 0x1A73E8, 0x0B8043, 0xD93025, 0xF29900] {
+        let on = d.border.is_some_and(|b| b.1 .0 == c && b.0 > 0);
+        colors = colors.child(
+            el().size(24.0, 24.0)
+                .radius(12.0)
+                .fill(Color::srgb(c))
+                .outline(if on { 2.0 } else { 1.0 }, 0.0, if on { theme::accent() } else { theme::border() })
+                .cursor(rune::Cursor::Pointer)
+                .help(format!("#{c:06X}"))
+                .on_press(move |s: &mut App| {
+                    let w = s.table_dialog.border.map(|b| b.0).filter(|w| *w > 0).unwrap_or(4);
+                    s.table_dialog.border = Some((w, Rgb(c)));
+                    s.table_dialog.border_set = true;
+                }),
+        );
+    }
+    let mut valign = row().gap(6.0).center_y().child(text("Cell vertical alignment".to_owned()).font(theme::UI).color(theme::text()).w(170.0));
+    for (v, label) in [(VAlign::Top, "Top"), (VAlign::Center, "Middle"), (VAlign::Bottom, "Bottom")] {
+        valign = valign.child(chip(label, d.v_align == Some(v), Box::new(move |s: &mut App| s.table_dialog.v_align = Some(v))));
+    }
+    let mut talign = row().gap(6.0).center_y().child(text("Table alignment".to_owned()).font(theme::UI).color(theme::text()).w(170.0));
+    for (a, label) in [(Align::Left, "Left"), (Align::Center, "Center"), (Align::Right, "Right")] {
+        talign = talign.child(chip(label, d.align == Some(a), Box::new(move |s: &mut App| s.table_dialog.align = Some(a))));
+    }
+    card(
+        "Table properties",
+        520.0,
+        col()
+            .gap(10.0)
+            .w_full()
+            .child(heading("Dimensions"))
+            .child(input(0, "Column width", "in"))
+            .child(input(1, "Minimum row height", "in"))
+            .child(input(2, "Cell padding", "pt"))
+            .child(el().h(4.0))
+            .child(heading("Table border"))
+            .child(widths)
+            .child(colors)
+            .child(el().h(4.0))
+            .child(heading("Alignment"))
+            .child(valign)
+            .child(talign)
+            .child(input(3, "Left indent", "in"))
+            .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, cmd::apply_table_dialog))),
+    )
 }
 
 fn apply_author(s: &mut App) {
@@ -1738,7 +1824,9 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Insert column right", Cmd::ColRight))
             .item(item("Delete row", Cmd::DeleteRow))
             .item(item("Delete column", Cmd::DeleteCol))
-            .item(item("Delete table", Cmd::DeleteTable));
+            .item(item("Delete table", Cmd::DeleteTable))
+            .separator()
+            .item(item("Table properties", Cmd::TableProperties));
     }
     m.separator()
         .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"))
