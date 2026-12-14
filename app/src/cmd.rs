@@ -12,6 +12,7 @@ use crate::state::{AfterSave, App, Dialog, DOC_SCROLL};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     New,
+    NewWindow,
     Open,
     Save,
     SaveAs,
@@ -176,6 +177,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 return;
             }
             new_document(s, tx);
+        }
+        Cmd::NewWindow => {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).spawn();
+            }
         }
         Cmd::Open => {
             if s.ed.is_dirty() {
@@ -640,6 +646,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             tx.focus("shape-label", true);
         }
         Cmd::InsertChart => {
+            s.chart_target = None;
             s.chart_dialog = crate::state::ChartDialog {
                 kind: 0,
                 title: TextEdit::new("Quarterly Revenue"),
@@ -1768,6 +1775,43 @@ pub fn apply_equation(s: &mut App, tx: &mut Tx) {
 
 /// Opens the shape/text box editor dialog for the shape at `(pos, part_idx)`.
 pub fn edit_shape_text(s: &mut App, pos: Pos, part_idx: usize, tx: &mut Tx) {
+    // Double-clicking a chart opens the chart data editor instead of plain text box editing.
+    let chart_data = s
+        .ed
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_index(pos.off()).and_then(|i| p.objects.get(i)))
+        .and_then(|o| match o {
+            Inline::Shape(d) => d.chart_data.clone(),
+            _ => None,
+        });
+    if let Some(cd) = chart_data {
+        let kind = match &*cd.kind {
+            "bar" => 1,
+            "line" => 2,
+            "pie" => 3,
+            _ => 0,
+        };
+        let fmt_ser = |idx: usize| -> (TextEdit, TextEdit) {
+            match cd.series.get(idx) {
+                Some((n, vals)) => {
+                    let vs: Vec<String> = vals.iter().map(|v| format!("{v}")).collect();
+                    (TextEdit::new(n.clone()), TextEdit::new(vs.join(", ")))
+                }
+                None => (TextEdit::new(""), TextEdit::new("")),
+            }
+        };
+        s.chart_target = Some(pos);
+        s.chart_dialog = crate::state::ChartDialog {
+            kind,
+            title: TextEdit::new(cd.title),
+            categories: TextEdit::new(cd.categories.join(", ")),
+            series: [fmt_ser(0), fmt_ser(1), fmt_ser(2)],
+        };
+        s.dialog = Some(Dialog::InsertChart);
+        tx.focus("chart-title", true);
+        return;
+    }
     let existing = s
         .ed
         .doc
@@ -1822,9 +1866,16 @@ pub fn apply_insert_chart(s: &mut App, tx: &mut Tx) {
     if series.is_empty() {
         series.push(("Series 1".into(), vec![10.0, 20.0, 15.0]));
     }
-    let chart = quire_formats::docx::chart_drawing(kind, d.title.text.trim(), &cats, &series, 380.0, 220.0);
+    let title = d.title.text.trim().to_owned();
     s.ed.now = s.now;
-    s.ed.insert_inline(Inline::Shape(Arc::new(chart)));
+    if let Some(pos) = s.chart_target.take() {
+        s.ed.update_shape(&pos, |dr| {
+            quire_formats::docx::update_chart_drawing(dr, kind, &title, &cats, &series);
+        });
+    } else {
+        let chart = quire_formats::docx::chart_drawing(kind, &title, &cats, &series, 380.0, 220.0);
+        s.ed.insert_inline(Inline::Shape(Arc::new(chart)));
+    }
     s.dialog = None;
     tx.blur();
     s.after_edit(tx);

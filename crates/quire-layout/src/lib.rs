@@ -551,7 +551,7 @@ impl Engine {
             return l.clone();
         }
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
-        let geom = ParaGeom::from_props(&props, doc.settings.default_tab);
+        let geom = ParaGeom::from_props_with(&props, doc.settings.default_tab, doc.settings.do_not_expand_shift_return);
         let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l

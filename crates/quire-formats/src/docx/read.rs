@@ -524,7 +524,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -564,6 +564,7 @@ impl Reader<'_> {
                 "w:vanish" => c.hidden = Some(e.on()),
                 "w:outline" => c.outline = Some(e.on()),
                 "w:shadow" => c.shadow = Some(e.on()),
+                "w:rtl" => c.rtl = Some(e.on()),
                 "w14:textOutline" => c.outline = Some(e.child("w14:noFill").is_none()),
                 "w14:shadow" => c.shadow = Some(true),
                 "w:vertAlign" => {
@@ -1381,7 +1382,7 @@ impl Reader<'_> {
             warp: None,
             effects: ShapeEffects::default(),
         };
-        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
+        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, source_xml: c.to_xml().into() })
     }
 
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
@@ -2155,6 +2156,7 @@ impl Reader<'_> {
         let (cx, cy) = (ext.int("cx").unwrap_or(0), ext.int("cy").unwrap_or(0));
         let data = container.find("a:graphicData")?;
         let mut parts = Vec::new();
+        let mut chart_data: Option<ChartData> = None;
         for c in data.elements() {
             match c.name.as_str() {
                 "wps:wsp" => {
@@ -2173,10 +2175,11 @@ impl Reader<'_> {
                 "c:chart" => {
                     // Drawn from the chart part's cached data.
                     let path = c.attr("r:id").and_then(|id| self.rel(id)).map(|r| self.pkg.resolve(&self.part, &r.target));
-                    if let Some(cs) = path.and_then(|p| self.pkg.xml(&p)) {
+                    if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
                         parts.extend(super::chart::chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents));
+                        chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
                 _ => {}
@@ -2186,7 +2189,7 @@ impl Reader<'_> {
             return None;
         }
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        Some(Drawing { cx, cy, anchor, parts, source_xml: source.to_xml().into() })
+        Some(Drawing { cx, cy, anchor, parts, chart_data, source_xml: source.to_xml().into() })
     }
 }
 

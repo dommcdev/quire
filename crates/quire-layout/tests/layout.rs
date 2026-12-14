@@ -336,6 +336,7 @@ fn wordart_follows_its_curve() {
         cy: 12_700 * 200,
         anchor: Some(anchor),
         parts: vec![part],
+        chart_data: None,
         source_xml: "".into(),
     };
     if let Block::Para(p) = &mut d.body[0] {
@@ -498,6 +499,7 @@ fn wordart_wave_and_envelope_warps() {
             cy: 12_700 * 100,
             anchor: Some(anchor),
             parts: vec![part],
+            chart_data: None,
             source_xml: "".into(),
         };
         if let Block::Para(p) = &mut d.body[0] {
@@ -937,4 +939,19 @@ fn section_end_endnotes_and_multipage_footnote_continuation() {
     // Endnote 1 should land on page 0 (end of section 1), NOT page 1.
     let on_p0 = l.pages[0].items.iter().any(|it| matches!(it, Item::Para(pp) if pp.story == Story::Endnote(1)));
     assert!(on_p0, "section-end endnote should render at end of section 1");
+}
+
+#[test]
+fn bidi_rtl_defaults_right_aligned_and_swaps_indents() {
+    let mut d = Document::default();
+    let mut p = Paragraph::new("שלום עולם", Arc::default());
+    p.props.bidi = Some(true);
+    p.props.indent_left = Some(720); // logical start = 36pt -> visual right margin indent
+    d.body = vec![Block::para(p)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    assert_eq!(pp.layout.geom.align, Align::Right);
+    assert!((pp.layout.geom.right - 36.0).abs() < 0.1);
+    assert!(pp.layout.lines[0].left > 200.0, "RTL paragraph should align near right margin: {}", pp.layout.lines[0].left);
 }

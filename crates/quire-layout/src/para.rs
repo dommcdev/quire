@@ -30,15 +30,27 @@ pub struct ParaGeom {
     pub shading: Option<Rgb>,
     pub style: Option<Arc<str>>,
     pub outline_level: Option<u8>,
+    pub bidi: bool,
+    pub expand_shift_return: bool,
 }
 
 impl ParaGeom {
     pub fn from_props(p: &ParaProps, default_tab: units::Twips) -> ParaGeom {
+        Self::from_props_with(p, default_tab, false)
+    }
+
+    pub fn from_props_with(p: &ParaProps, default_tab: units::Twips, do_not_expand_shift_return: bool) -> ParaGeom {
         use units::twips_to_pt as pt;
+        let bidi = p.bidi.unwrap_or(false);
+        let (left, right) = if bidi {
+            (pt(p.indent_right.unwrap_or(0)), pt(p.indent_left.unwrap_or(0)))
+        } else {
+            (pt(p.indent_left.unwrap_or(0)), pt(p.indent_right.unwrap_or(0)))
+        };
         ParaGeom {
-            align: p.align.unwrap_or_default(),
-            left: pt(p.indent_left.unwrap_or(0)),
-            right: pt(p.indent_right.unwrap_or(0)),
+            align: p.align.unwrap_or(if bidi { Align::Right } else { Align::Left }),
+            left,
+            right,
             first: pt(p.indent_first.unwrap_or(0)),
             before: if p.before_auto == Some(true) { 14.0 } else { pt(p.space_before.unwrap_or(0)) },
             after: if p.after_auto == Some(true) { 14.0 } else { pt(p.space_after.unwrap_or(0)) },
@@ -54,6 +66,8 @@ impl ParaGeom {
             shading: p.shading,
             style: p.style.clone(),
             outline_level: p.outline_level,
+            bidi,
+            expand_shift_return: !do_not_expand_shift_return,
         }
     }
 }
@@ -441,7 +455,11 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 _ => 0.0,
             };
             let seg_is_last = is_last && Some(idx) == last_nonempty;
-            if geom.align == Align::Justify && !seg_is_last && !mandatory && free > 0.0 {
+            let shift_return_justify = mandatory
+                && geom.expand_shift_return
+                && range.end > range.start
+                && cl[range.end - 1].kind == Kind::LineBreak;
+            if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free > 0.0 {
                 // Spaces after the last tab stretch; spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();

@@ -321,6 +321,57 @@ fn manual(e: Option<&El>) -> Option<[f32; 4]> {
     Some([g("c:x")?, g("c:y")?, g("c:w").unwrap_or(0.0), g("c:h").unwrap_or(0.0)])
 }
 
+/// Extracts editable [`ChartData`] from a `c:chartSpace` element.
+pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<ChartData> {
+    let chart = cs.child("c:chart")?;
+    let plot = chart.child("c:plotArea")?;
+    let group = plot.elements().find(|e| {
+        matches!(
+            e.name.as_str(),
+            "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:pieChart" | "c:pie3DChart" | "c:doughnutChart"
+        )
+    })?;
+    let kind = match group.name.as_str() {
+        "c:barChart" | "c:bar3DChart" => {
+            if val(group, "c:barDir").as_deref() == Some("bar") { "bar" } else { "col" }
+        }
+        "c:lineChart" | "c:line3DChart" => "line",
+        "c:pieChart" | "c:pie3DChart" | "c:doughnutChart" => "pie",
+        _ => "col",
+    };
+    let title = chart.child("c:title").and_then(|t| t.child("c:tx")).map(rich_text).unwrap_or_default();
+    let mut categories: Vec<String> = Vec::new();
+    let mut series: Vec<(String, Vec<f64>)> = Vec::new();
+    for (si, s) in group.children_named("c:ser").enumerate() {
+        let name = s
+            .child("c:tx")
+            .map(|t| cache(Some(t)).into_iter().next().map(|p| p.1).unwrap_or_else(|| rich_text(t)))
+            .unwrap_or_else(|| format!("Series {}", si + 1));
+        let cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
+        if cats.len() > categories.len() {
+            categories = cats;
+        }
+        let vals: Vec<f64> = dense(
+            cache(s.child("c:val").or_else(|| s.child("c:yVal")))
+                .into_iter()
+                .map(|(i, v)| (i, v.trim().parse::<f64>().unwrap_or(0.0)))
+                .collect(),
+        );
+        series.push((name, vals));
+    }
+    if series.is_empty() {
+        return None;
+    }
+    Some(ChartData {
+        kind: kind.into(),
+        title,
+        categories,
+        series,
+        part_path: part_path.map(Into::into),
+        dirty: false,
+    })
+}
+
 /// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
 pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
     let mut cv = Canvas { w, h, parts: Vec::new() };

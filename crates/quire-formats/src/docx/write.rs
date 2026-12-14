@@ -183,6 +183,7 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(l) = &c.lang {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }
+    onoff("w:rtl", c.rtl, &mut k);
     if let Some(fc) = &c.format_change {
         let mut prev = (*fc.prev).clone();
         prev.format_change = None;
@@ -1505,7 +1506,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
         warp: None,
         effects: ShapeEffects::default(),
     };
-    Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
+    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, source_xml: xml.into() }
 }
 
 /// Builds a clean inline DrawingML preset shape (`rect`, `roundRect`, `ellipse`, `diamond`,
@@ -1592,20 +1593,11 @@ pub fn preset_shape(
         warp: None,
         effects,
     };
-    Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
+    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, source_xml: xml.into() }
 }
 
-/// Builds a native DrawingML chart (`col`, `bar`, `line`, `pie`) from tabular data, rendered by
-/// `docx::chart::chart_parts` and serialized as a grouped WordprocessingML drawing (`wpg:wgp`)
-/// so it opens identically in Microsoft Word, LibreOffice, and Quire with 0% round-trip drift.
-pub fn chart_drawing(
-    kind: &str,
-    title: &str,
-    categories: &[String],
-    series: &[(String, Vec<f64>)],
-    width_pt: f32,
-    height_pt: f32,
-) -> Drawing {
+/// Builds OOXML `c:chartSpace` XML for a chart's data.
+pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &[(String, Vec<f64>)]) -> String {
     let mut sers_xml = String::new();
     for (si, (name, vals)) in series.iter().enumerate() {
         write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:v>{}</c:v></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
@@ -1629,11 +1621,26 @@ pub fn chart_drawing(
     } else {
         format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"1300\" b=\"1\"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", escape(title))
     };
-    let chart_xml = format!(
-        "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+        <c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr>\
         <c:chart>{title_xml}<c:plotArea>{plot_xml}</c:plotArea><c:legend><c:legendPos val=\"b\"/></c:legend></c:chart></c:chartSpace>"
-    );
+    )
+}
+
+/// Builds a native DrawingML chart (`col`, `bar`, `line`, `pie`) from tabular data, rendered by
+/// `docx::chart::chart_parts` and serialized as a grouped WordprocessingML drawing (`wpg:wgp`)
+/// so it opens identically in Microsoft Word, LibreOffice, and Quire with 0% round-trip drift.
+pub fn chart_drawing(
+    kind: &str,
+    title: &str,
+    categories: &[String],
+    series: &[(String, Vec<f64>)],
+    width_pt: f32,
+    height_pt: f32,
+) -> Drawing {
+    let chart_xml = chart_space_xml(kind, title, categories, series);
     let accents = [0x4285F4FF, 0xEA4335FF, 0xFBBC04FF, 0x34A853FF, 0xFF6D01FF, 0x46BDC6FF];
     let resolve_col = |e: &crate::xml::El| -> Option<u32> {
         let hex = e.child("a:srgbClr")?.attr("val")?;
@@ -1646,7 +1653,42 @@ pub fn chart_drawing(
     let cx = units::pt_to_emu(width_pt);
     let cy = units::pt_to_emu(height_pt);
     let xml = drawing_group_xml(&parts, cx, cy);
-    Drawing { cx, cy, anchor: None, parts, source_xml: xml.into() }
+    Drawing {
+        cx,
+        cy,
+        anchor: None,
+        parts,
+        chart_data: Some(ChartData {
+            kind: kind.into(),
+            title: title.to_owned(),
+            categories: categories.to_vec(),
+            series: series.to_vec(),
+            part_path: None,
+            dirty: false,
+        }),
+        source_xml: xml.into(),
+    }
+}
+
+/// Updates an existing chart [`Drawing`] in place with edited [`ChartData`], regenerating its
+/// rendered parts (and its inline drawing XML when not backed by an external chart part).
+pub fn update_chart_drawing(d: &mut Drawing, kind: &str, title: &str, categories: &[String], series: &[(String, Vec<f64>)]) {
+    let w_pt = units::emu_to_pt(d.cx).max(120.0);
+    let h_pt = units::emu_to_pt(d.cy).max(80.0);
+    let part_path = d.chart_data.as_ref().and_then(|c| c.part_path.clone());
+    let updated = chart_drawing(kind, title, categories, series, w_pt, h_pt);
+    d.parts = updated.parts;
+    if part_path.is_none() {
+        d.source_xml = updated.source_xml;
+    }
+    d.chart_data = Some(ChartData {
+        kind: kind.into(),
+        title: title.to_owned(),
+        categories: categories.to_vec(),
+        series: series.to_vec(),
+        part_path,
+        dirty: true,
+    });
 }
 
 /// Serializes a list of [`ShapePart`]s into a valid WordprocessingML grouped drawing (`wpg:wgp`).
@@ -2213,6 +2255,23 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             Rel { id: "rId3".into(), ty: REL_APP.into(), target: "docProps/app.xml".into(), external: false },
         ];
         files.insert("_rels/.rels".into(), rels_xml(&root_rels).into_bytes());
+    }
+    // Patch any DOCX chart parts whose cached data was edited in-app.
+    for story in doc.stories() {
+        for path in doc.para_paths(story) {
+            if let Some(p) = doc.para(story, &path) {
+                for obj in &p.objects {
+                    if let Inline::Shape(d) = obj
+                        && let Some(cd) = &d.chart_data
+                        && cd.dirty
+                        && let Some(part_path) = &cd.part_path
+                    {
+                        let xml = chart_space_xml(&cd.kind, &cd.title, &cd.categories, &cd.series);
+                        files.insert(part_path.trim_start_matches('/').to_owned(), xml.into_bytes());
+                    }
+                }
+            }
+        }
     }
     // Everything else from the source, verbatim.
     let mut defaults: BTreeMap<String, String> = BTreeMap::new();

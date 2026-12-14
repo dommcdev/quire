@@ -49,6 +49,20 @@ pub enum Inline {
     Opaque(Arc<str>),
 }
 
+/// Editable data of a chart drawing (`c:chartSpace` or Quire-inserted chart).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartData {
+    /// `"col"`, `"bar"`, `"line"`, or `"pie"`.
+    pub kind: Arc<str>,
+    pub title: String,
+    pub categories: Vec<String>,
+    pub series: Vec<(String, Vec<f64>)>,
+    /// Original `word/charts/chartN.xml` path when imported from DOCX.
+    pub part_path: Option<Arc<str>>,
+    /// True once edited in-app (so DOCX save patches `part_path`).
+    pub dirty: bool,
+}
+
 /// A DrawingML drawing that isn't a plain picture: one shape or a group of them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -57,6 +71,8 @@ pub struct Drawing {
     pub cy: Emu,
     pub anchor: Option<Anchor>,
     pub parts: Vec<ShapePart>,
+    /// Optional editable chart data when this drawing is a chart.
+    pub chart_data: Option<ChartData>,
     /// The original `w:drawing` (or `mc:AlternateContent`) XML, written back as it was.
     pub source_xml: Arc<str>,
 }

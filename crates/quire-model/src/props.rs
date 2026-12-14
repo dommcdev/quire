@@ -280,6 +280,8 @@ pub struct CharProps {
     /// Text outline / shadow effects (`w:outline` / `w14:textOutline`, `w:shadow` / `w14:shadow`).
     pub outline: Option<bool>,
     pub shadow: Option<bool>,
+    /// Right-to-left run (`w:rtl`).
+    pub rtl: Option<bool>,
     /// Raised/lowered position in half-points (`w:position`).
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
@@ -332,7 +334,7 @@ impl CharProps {
         }
         take!(
             style, size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden,
-            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, position, link, lang, rev, format_change, extra
+            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, rtl, position, link, lang, rev, format_change, extra
         );
         self.fonts.merge_from(&o.fonts);
     }

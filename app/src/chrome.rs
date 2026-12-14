@@ -47,6 +47,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let file = Menu::new("m-file")
         .item(icon_item("New", &ic::NOTE_ADD, Cmd::New).shortcut("Ctrl+N"))
+        .item(item("New window", Cmd::NewWindow).shortcut("Ctrl+Shift+N"))
         .item(icon_item("Open…", &ic::FOLDER_OPEN, Cmd::Open).shortcut("Ctrl+O"))
         .item(sub("Open recent", recent).icon(&ic::HISTORY))
         .separator()
@@ -887,7 +888,8 @@ fn fmt_size(p: f32) -> String {
 /// The document outline: headings, click to go there.
 pub fn outline(s: &App) -> El {
     let mut list = col().gap(2.0).w_full();
-    let mut any = false;
+    // Collect headings first so we know which ones have children (collapsible) and which section the caret is inside.
+    let mut headings: Vec<(usize, u8, String)> = Vec::new();
     for (i, b) in s.ed.doc.body.iter().enumerate() {
         let Block::Para(p) = b else { continue };
         let r = s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering);
@@ -896,19 +898,58 @@ pub fn outline(s: &App) -> El {
         if t.trim().is_empty() {
             continue;
         }
-        any = true;
-        let current = s.ed.sel.focus.path.first() == Some(&(i as u32));
+        headings.push((i, level, t.trim().to_owned()));
+    }
+    let caret_blk = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+    let active_heading = headings.iter().rfind(|(i, _, _)| *i <= caret_blk).map(|(i, _, _)| *i);
+    let mut hidden_below: Option<u8> = None;
+    for (hi, &(i, level, ref label)) in headings.iter().enumerate() {
+        if let Some(hl) = hidden_below {
+            if level > hl {
+                continue;
+            }
+            hidden_below = None;
+        }
+        let has_children = headings.get(hi + 1).is_some_and(|&(_, nl, _)| nl > level);
+        let collapsed = has_children && s.outline_collapsed.contains(&i);
+        if collapsed {
+            hidden_below = Some(level);
+        }
+        let current = active_heading == Some(i);
+        let chev = if has_children {
+            row()
+                .size(18.0, 18.0)
+                .center()
+                .radius(9.0)
+                .hover(theme::hover())
+                .cursor(rune::Cursor::Pointer)
+                .child(text(if collapsed { "▸" } else { "▾" }).font(theme::UI_SMALL).color(theme::text_dim()))
+                .on_press(move |s: &mut App| {
+                    if !s.outline_collapsed.remove(&i) {
+                        s.outline_collapsed.insert(i);
+                    }
+                })
+        } else {
+            el().size(18.0, 18.0)
+        };
         list = list.child(
             row()
                 .w_full()
                 .h(28.0)
-                .pl(8.0 + level as f32 * 12.0)
+                .pl(4.0 + level as f32 * 10.0)
                 .pr(8.0)
+                .gap(2.0)
                 .center_y()
                 .radius(14.0)
                 .fill(if current { theme::active() } else { Color::TRANSPARENT })
                 .hover(theme::hover())
-                .child(text(t.trim().to_owned()).font(if level == 0 { theme::UI_MEDIUM } else { theme::UI_SMALL }).color(theme::text()).truncate())
+                .child(chev)
+                .child(
+                    text(label.clone())
+                        .font(if level == 0 { theme::UI_MEDIUM } else { theme::UI_SMALL })
+                        .color(if current { theme::accent() } else { theme::text() })
+                        .truncate(),
+                )
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     let p = Pos::body(&[i as u32], 0);
                     s.ed.move_to(p, false);
@@ -923,7 +964,7 @@ pub fn outline(s: &App) -> El {
                 }),
         );
     }
-    if !any {
+    if headings.is_empty() {
         list = list.child(text("Headings you add to the document will appear here.").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
     }
     col()
@@ -1661,7 +1702,7 @@ pub fn dialog(s: &App) -> Option<El> {
                 );
             }
             card(
-                "Insert chart",
+                if s.chart_target.is_some() { "Edit chart" } else { "Insert chart" },
                 520.0,
                 col()
                     .gap(10.0)
@@ -1690,7 +1731,7 @@ pub fn dialog(s: &App) -> Option<El> {
                             .child(el().w(120.0).child(field(&d.series[2].0, "ch-s2n", "Series 3 (optional)", |s| &mut s.chart_dialog.series[2].0)))
                             .child(el().grow(1.0).child(field(&d.series[2].1, "ch-s2v", "Optional values…", |s| &mut s.chart_dialog.series[2].1))),
                     )
-                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Insert", true, cmd::apply_insert_chart))),
+                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| { s.chart_target = None; s.dialog = None; })).child(button(if s.chart_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_insert_chart))),
             )
         }
         Dialog::ShapeText => card(

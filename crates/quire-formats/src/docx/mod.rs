@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use quire_model::{Blob, Document, PreservedPart};
 
 pub use read::{is_watermark, read, watermark};
-pub use write::{chart_drawing, preset_shape, set_shape_text, text_box, write};
+pub use write::{chart_drawing, preset_shape, set_shape_text, text_box, update_chart_drawing, write};
 
 pub(crate) const REL_DOCUMENT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 pub(crate) const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";

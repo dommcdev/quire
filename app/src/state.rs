@@ -262,6 +262,10 @@ pub struct App {
     pub shape_target: Option<(Pos, usize)>,
     pub shape_dialog: ShapeDialog,
     pub chart_dialog: ChartDialog,
+    /// Position of an existing chart being edited (`None` = insert new).
+    pub chart_target: Option<Pos>,
+    /// Collapsed heading block indices in the outline sidebar.
+    pub outline_collapsed: std::collections::HashSet<usize>,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -388,6 +392,8 @@ impl App {
             shape_target: None,
             shape_dialog: ShapeDialog::default(),
             chart_dialog: ChartDialog::default(),
+            chart_target: None,
+            outline_collapsed: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,

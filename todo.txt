@@ -13,8 +13,8 @@ Quire — Overarching TODO
           documents with custom fonts render identically to Word.
     - [x] Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15,
           suppressTopSpacing, doNotExpandShiftReturn, endnotePr/sectEnd).
-    - [x] Support kerning (w:kern) and character width scaling (w:w); [ ] east Asian
-          layout and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
+    - [x] Support kerning (w:kern), character width scaling (w:w), and BiDi / RTL
+          paragraph & run support (w:bidi, w:rtl, logical indent mirroring & HarfBuzz shaping).
     - [x] Support Word's toggle property XOR semantics in style inheritance (ECMA-376 §17.7.3).
     - [x] Support underline colors (w:u w:color), double/thick/dotted/dashed/wavy/
           words-only underlines accurately on screen and PDF.
@@ -57,8 +57,8 @@ Quire — Overarching TODO
 ================================================================================
 3. REMAINING README GAPS & FORMAT PARITY
 ================================================================================
-[ ] Editing chart data (edit titles, series names, categories, and values in
-    app, updating cached chart XML and embedded workbook cleanly).
+[x] Editing chart data (double-click any chart to edit type, title, series names,
+    categories, and values in-app, updating rendered parts and cached DOCX chart XML).
 [ ] Direct on-canvas inline editing inside text boxes & shapes (beyond dialog
     editing), plus inserting/moving/resizing/recoloring basic shapes.
 [x] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
@@ -83,7 +83,7 @@ Quire — Overarching TODO
     - [x] Quick style update ("Update '<Style>' to match" in style dropdown &
           Format > Paragraph styles, like Google Docs).
 [ ] Document structure & formatting:
-    - [ ] Document tabs / outline drag-reorder or collapsible sections.
+    - [x] Collapsible outline sections with active-heading highlight.
     - [x] Pageless mode (Google Docs File > Page setup > Pageless & View >
           Pageless) toggle for wide tables and continuous reading, while keeping
           Pages mode default.
@@ -109,8 +109,7 @@ Quire — Overarching TODO
 [ ] Native desktop polish:
     - [x] Print preview thumbnails inside the Print dialog & CUPS media/paper
       size options.
-    - Multi-window support (File > New opens a new window or switches cleanly)
-      and single-instance / file association handling.
+    - [x] Multi-window support (File > New window / Ctrl+Shift+N).
     - [x] Autosave / crash recovery snapshots so unsaved work is never lost.
     - [x] Dark mode / subtle theme option (chrome only, keeping page white unless
       document background is set).

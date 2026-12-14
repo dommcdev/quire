@@ -1202,3 +1202,44 @@ fn drop_cap_roundtrip() {
     let back = quire_formats::open(&bytes, "dc.docx").unwrap();
     assert_eq!(back.para(Story::Body, &[0]).unwrap().props.drop_cap, Some(DropCap { kind: DropCapKind::Drop, lines: 3 }));
 }
+
+#[test]
+fn edit_chart_data_updates_cached_chart_xml() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let chart_xml = r#"<?xml version="1.0"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Old Title</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:tx><c:v>S1</c:v></c:tx><c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#;
+    let files = [
+        ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/_rels/document.xml.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rCh" Type="{r}/chart" Target="charts/chart1.xml"/></Relationships>"#)),
+        ("word/document.xml", format!(r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="3810000" cy="2286000"/><wp:docPr id="1" name="C"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rCh"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#)),
+        ("word/charts/chart1.xml", chart_xml.to_owned()),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let mut doc = quire_formats::open(&bytes, "chart.docx").unwrap();
+    let p = doc.para_mut(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d)) = p.objects.first_mut() else { panic!("no chart") };
+    assert_eq!(d.chart_data.as_ref().unwrap().title, "Old Title");
+    quire_formats::docx::update_chart_drawing(
+        Arc::make_mut(d),
+        "line",
+        "Updated Title",
+        &["Jan".into(), "Feb".into()],
+        &[("Actual".into(), vec![42.0, 99.0])],
+    );
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let reopened = quire_formats::open(&saved, "chart.docx").unwrap();
+    let Some(Inline::Shape(d2)) = reopened.para(Story::Body, &[0]).unwrap().objects.first() else { panic!("no chart after save") };
+    let cd2 = d2.chart_data.as_ref().unwrap();
+    assert_eq!(cd2.title, "Updated Title");
+    assert_eq!(&*cd2.kind, "line");
+    assert_eq!(cd2.series[0].1, vec![42.0, 99.0]);
+}
