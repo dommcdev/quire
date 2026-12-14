@@ -577,3 +577,38 @@ fn odt_tracked_changes_roundtrip() {
     d.resolve_changes(None, true);
     assert_eq!(d.plain_text(), "Hello big , again\n");
 }
+
+/// SmartArt is drawn from the drawing Word saves with it: its shapes and their text.
+#[test]
+fn smartart_drawn_from_saved_drawing() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let box_ = |x: i64, text: &str| format!(r#"<dsp:sp><dsp:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></dsp:spPr><dsp:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></dsp:style><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1800" b="1"/><a:t>{text}</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#);
+    let files = [
+        ("[Content_Types].xml".to_owned(), r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels".into(), format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/_rels/document.xml.rels".into(), format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rDm" Type="{r}/diagramData" Target="diagrams/data1.xml"/><Relationship Id="rDw" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="diagrams/drawing1.xml"/></Relationships>"#)),
+        ("word/document.xml".into(), format!(r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="2540000" cy="635000"/><wp:docPr id="1" name="D"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rDm" r:lo="x" r:qs="y" r:cs="z"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#)),
+        ("word/diagrams/data1.xml".into(), r#"<?xml version="1.0"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:extLst><a:ext uri="x"><dsp:dataModelExt xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" relId="rDw"/></a:ext></dgm:extLst></dgm:dataModel>"#.into()),
+        ("word/diagrams/drawing1.xml".into(), format!(r#"<?xml version="1.0"?><dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree>{}{}</dsp:spTree></dsp:drawing>"#, box_(0, "Plan"), box_(1270000, "Build"))),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "x.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("no diagram: {:?}", p.objects) };
+    assert_eq!(d.parts.len(), 2);
+    assert_eq!(d.parts[1].rect, [0.5, 0.0, 0.5, 1.0]);
+    assert_eq!(d.parts[0].fill, Some(0x4472C4FF));
+    let para = d.parts[1].text[0].as_para().unwrap();
+    assert_eq!(para.text, "Build");
+    let c = para.props_at(1);
+    assert_eq!((c.size, c.bold, c.color), (Some(36), Some(true), Some(Color::Rgb(Rgb(0xFFFFFF)))));
+}

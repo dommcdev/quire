@@ -1266,6 +1266,139 @@ impl Reader<'_> {
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
     }
 
+    /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
+    /// through the data part's `dsp:dataModelExt`), in a frame `cx`×`cy` EMUs.
+    fn smartart_parts(&mut self, rel_ids: &El, cx: f32, cy: f32) -> Vec<ShapePart> {
+        let data = rel_ids.attr("r:dm").and_then(|id| self.rel(id)).map(|r| self.pkg.resolve(&self.part, &r.target));
+        let ext = data.and_then(|p| self.pkg.xml(&p)).and_then(|x| x.find("dsp:dataModelExt").and_then(|e| e.attr("relId")).map(str::to_owned));
+        let drawing = ext.and_then(|id| self.rel(&id).map(|r| self.pkg.resolve(&self.part, &r.target))).or_else(|| {
+            // Without the extension, the drawing that pairs with the data part by number.
+            self.rels.iter().find(|r| r.ty.ends_with("/diagramDrawing")).map(|r| self.pkg.resolve(&self.part, &r.target))
+        });
+        let Some(tree) = drawing.and_then(|p| self.pkg.xml(&p)).and_then(|x| x.find("dsp:spTree").cloned()) else { return Vec::new() };
+        let (cx, cy) = (cx.max(1.0), cy.max(1.0));
+        let mut out = Vec::new();
+        let mut shapes = Vec::new();
+        tree.find_all("dsp:sp", &mut shapes);
+        for sp in shapes {
+            let sp_pr = sp.child("dsp:spPr");
+            let style = sp.child("dsp:style");
+            let rect_of = |xf: Option<&El>| -> Option<([f32; 4], f32)> {
+                let xf = xf?;
+                let (o, e) = (xf.child("a:off")?, xf.child("a:ext")?);
+                let r = [o.int("x").unwrap_or(0) as f32 / cx, o.int("y").unwrap_or(0) as f32 / cy, e.int("cx").unwrap_or(0) as f32 / cx, e.int("cy").unwrap_or(0) as f32 / cy];
+                Some((r, xf.int("rot").unwrap_or(0) as f32 / 60_000.0))
+            };
+            let Some((rect, rot)) = rect_of(sp_pr.and_then(|p| p.child("a:xfrm"))) else { continue };
+            let (line, line_w) = self.dml_line(sp_pr, style);
+            let mut part = ShapePart {
+                rect,
+                rot,
+                flip_h: false,
+                flip_v: false,
+                geom: Self::dml_geom(sp_pr),
+                fill: self.dml_fill(sp_pr, style),
+                line,
+                line_w,
+                image: None,
+                text: Vec::new(),
+                insets: [7.2, 3.6, 7.2, 3.6],
+                v_align: VAlign::Center,
+                fit_text: false,
+                no_wrap: false,
+                text_rot: 0.0,
+                warp: None,
+            };
+            let Some(body) = sp.child("dsp:txBody") else {
+                out.push(part);
+                continue;
+            };
+            // The text, in its own box when the diagram gives it one.
+            let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
+            let blocks = self.dml_text(body, ink);
+            let bp = body.child("a:bodyPr");
+            let ins = |n: &str, d: f32| bp.and_then(|b| b.int(n)).map_or(d, |v| v as f32 / 12_700.0);
+            let insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
+            let v_align = match bp.and_then(|b| b.attr("anchor")) {
+                Some("t") => VAlign::Top,
+                Some("b") => VAlign::Bottom,
+                _ => VAlign::Center,
+            };
+            match rect_of(sp.child("dsp:txXfrm")) {
+                Some((trect, trot)) if trect != rect => {
+                    out.push(part);
+                    let mut t = ShapePart { rect: trect, rot: trot, geom: Geom::Preset("rect".into(), Vec::new()), fill: None, line: None, line_w: 0.0, ..out.last().cloned().unwrap() };
+                    (t.text, t.insets, t.v_align) = (blocks, insets, v_align);
+                    out.push(t);
+                }
+                _ => {
+                    (part.text, part.insets, part.v_align) = (blocks, insets, v_align);
+                    out.push(part);
+                }
+            }
+        }
+        out
+    }
+
+    /// DrawingML text (`a:p` paragraphs of `a:r` runs) as document paragraphs, in `ink` unless
+    /// a run says otherwise.
+    fn dml_text(&self, body: &El, ink: Option<u32>) -> Vec<Block> {
+        let mut blocks = Vec::new();
+        let theme = self.theme.clone();
+        let font_of = |v: &str| -> Arc<str> {
+            match v {
+                "+mn-lt" | "+mn-ea" | "+mn-cs" => theme.minor_latin.clone(),
+                "+mj-lt" | "+mj-ea" | "+mj-cs" => theme.major_latin.clone(),
+                f => f.into(),
+            }
+        };
+        for ap in body.children_named("a:p") {
+            let ppr = ap.child("a:pPr");
+            let def = ppr.and_then(|p| p.child("a:defRPr"));
+            let props_of = |r: Option<&El>| -> CharProps {
+                let get = |n: &str| r.and_then(|r| r.attr(n)).or_else(|| def.and_then(|d| d.attr(n)));
+                let color = r.and_then(|r| r.child("a:solidFill")).or_else(|| def.and_then(|d| d.child("a:solidFill"))).and_then(|f| self.dml_color(f, None)).or(ink);
+                let face = r.and_then(|r| r.child("a:latin")).or_else(|| def.and_then(|d| d.child("a:latin"))).and_then(|l| l.attr("typeface")).map(font_of).unwrap_or_else(|| theme.minor_latin.clone());
+                CharProps {
+                    size: get("sz").and_then(|v| v.parse::<u32>().ok()).map(|v| (v / 50).clamp(2, 3200) as u16),
+                    bold: get("b").map(|v| v == "1"),
+                    italic: get("i").map(|v| v == "1"),
+                    color: color.map(|c| Color::Rgb(Rgb(c >> 8))),
+                    fonts: Fonts::all(&face),
+                    ..Default::default()
+                }
+            };
+            let mark = Arc::new(props_of(ap.child("a:endParaRPr")));
+            let mut p = Paragraph { mark: mark.clone(), ..Default::default() };
+            for r in ap.elements() {
+                match r.name.as_str() {
+                    "a:r" => {
+                        let t = r.child("a:t").map(|t| t.text()).unwrap_or_default();
+                        let at = p.len();
+                        p.insert_str(at, &t, &Arc::new(props_of(r.child("a:rPr"))));
+                    }
+                    "a:br" => {
+                        let at = p.len();
+                        p.insert_str(at, "\n", &mark);
+                    }
+                    _ => {}
+                }
+            }
+            p.props.align = match ppr.and_then(|p| p.attr("algn")) {
+                Some("ctr") => Some(Align::Center),
+                Some("r") => Some(Align::Right),
+                Some("just") => Some(Align::Justify),
+                _ => Some(Align::Left),
+            };
+            p.props.space_before = Some(0);
+            p.props.space_after = Some(0);
+            p.props.line = Some(LineSpacing::Multiple(0.9));
+            p.normalize_runs();
+            blocks.push(Block::para(p));
+        }
+        blocks
+    }
+
     /// A `wp:anchor`'s placement.
     fn read_anchor(&self, container: &El) -> Option<Anchor> {
         Some({
@@ -1800,6 +1933,10 @@ impl Reader<'_> {
                     }
                 }
                 "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], &mut parts),
+                "dgm:relIds" => {
+                    // SmartArt: drawn from the diagram's saved drawing.
+                    parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
+                }
                 "c:chart" => {
                     // Drawn from the chart part's cached data.
                     let path = c.attr("r:id").and_then(|id| self.rel(id)).map(|r| self.pkg.resolve(&self.part, &r.target));
