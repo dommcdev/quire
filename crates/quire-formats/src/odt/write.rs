@@ -298,9 +298,29 @@ struct Ctx<'a> {
     frame_n: usize,
     lists_started: BTreeSet<i32>,
     section_n: usize,
+    /// `text:changed-region`s for suggested insertions and deletions, and how many.
+    tracked: String,
+    change_n: usize,
 }
 
 impl Ctx<'_> {
+    /// A tracked-change region for a suggestion (with the text a deletion took out); its id.
+    fn change_region(&mut self, r: &Revision, deleted: Option<&str>) -> String {
+        self.change_n += 1;
+        let id = format!("ct{}", self.change_n);
+        let info = format!("<office:change-info><dc:creator>{}</dc:creator><dc:date>{}</dc:date></office:change-info>", escape(&r.author), escape(r.date.as_deref().unwrap_or("1970-01-01T00:00:00").trim_end_matches('Z')));
+        match deleted {
+            Some(t) => {
+                let t: String = t.chars().filter(|c| *c != OBJ).collect();
+                write!(self.tracked, "<text:changed-region xml:id=\"{id}\" text:id=\"{id}\"><text:deletion>{info}<text:p>{}</text:p></text:deletion></text:changed-region>", escape(&t)).ok();
+            }
+            None => {
+                write!(self.tracked, "<text:changed-region xml:id=\"{id}\" text:id=\"{id}\"><text:insertion>{info}</text:insertion></text:changed-region>").ok();
+            }
+        }
+        id
+    }
+
     /// A picture's graphic style (placement, wrapping, crop, colour adjustments) and its frame's
     /// anchoring attributes.
     fn image_style(&mut self, img: &Image) -> (String, String) {
@@ -491,6 +511,25 @@ impl Ctx<'_> {
             }
             let ri = p.run_at(a, false).unwrap_or(0);
             let props = p.runs.get(ri).map(|r| r.props.clone()).unwrap_or_default();
+            // Suggested deletions leave a marker (their text goes in the change region);
+            // insertions are bracketed by change marks.
+            if let Some(r) = props.rev.as_deref().filter(|r| r.kind == RevKind::Delete) {
+                let r = r.clone();
+                let id = self.change_region(&r, Some(&p.text[a..b]));
+                write!(out, "<text:change text:change-id=\"{id}\"/>").ok();
+                obj += p.text[a..b].matches(OBJ).count();
+                continue;
+            }
+            let inserted = match props.rev.as_deref().filter(|r| r.kind == RevKind::Insert) {
+                Some(r) => {
+                    let r = r.clone();
+                    Some(self.change_region(&r, None))
+                }
+                None => None,
+            };
+            if let Some(id) = &inserted {
+                write!(out, "<text:change-start text:change-id=\"{id}\"/>").ok();
+            }
             if let Some(l) = &props.link {
                 write!(
                     out,
@@ -558,6 +597,9 @@ impl Ctx<'_> {
             }
             if props.link.is_some() {
                 out.push_str("</text:a>");
+            }
+            if let Some(id) = &inserted {
+                write!(out, "<text:change-end text:change-id=\"{id}\"/>").ok();
             }
         }
     }
@@ -1020,6 +1062,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         frame_n: 0,
         lists_started: BTreeSet::new(),
         section_n: 0,
+        tracked: String::new(),
+        change_n: 0,
     };
     let mut body = String::with_capacity(64 * 1024);
     // Multi-column sections become text:sections with columns.
@@ -1200,8 +1244,9 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let styles_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-styles{NS}>{font_decls}<office:styles>{styles_body}</office:styles><office:automatic-styles>{layout}{auto}</office:automatic-styles><office:master-styles>{master}</office:master-styles></office:document-styles>"
     );
+    let tracked = if ctx.tracked.is_empty() { String::new() } else { format!("<text:tracked-changes text:track-changes=\"false\">{}</text:tracked-changes>", ctx.tracked) };
     let content_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-content{NS}>{font_decls}<office:automatic-styles>{auto}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-content{NS}>{font_decls}<office:automatic-styles>{auto}</office:automatic-styles><office:body><office:text>{tracked}{body}</office:text></office:body></office:document-content>"
     );
     let title = doc.title.as_deref().map(escape).unwrap_or_default();
     let meta_xml = format!(

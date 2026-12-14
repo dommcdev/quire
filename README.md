@@ -74,7 +74,8 @@ Google Docs' editor, minus the cloud:
 - **Suggesting mode:** tracked changes from Word are kept and shown in each author's colour
   (insertions underlined, deletions struck through); switch to suggesting (Ctrl+Alt+Shift+X or
   the mode menu) to make your own; accept or reject each from its card beside the page, or all
-  at once (Tools > Review suggested edits). Saved back to DOCX as Word revisions.
+  at once (Tools > Review suggested edits). Saved back to DOCX as Word revisions and to ODT as
+  tracked changes LibreOffice shows.
 - **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
   colour.
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
@@ -137,4 +138,5 @@ boxes, charts and equations (they're drawn and kept, not editable); SmartArt (pr
 drawn); 3D, stock, radar and combo charts (the first chart type is drawn); WordArt warps other
 than plain, arches and circles (waves, buttons… are drawn as ordinary text); text on both sides
 of a floating object in mid-column (it takes the wider side); duotone recolouring in ODT (saved
-as greyscale); tracked formatting changes and tracked changes in ODT.
+as greyscale); tracked formatting changes, and suggested paragraph breaks in ODT (accepted when
+saved there).

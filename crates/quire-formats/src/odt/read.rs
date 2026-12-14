@@ -28,7 +28,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
-    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0 };
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None };
     r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
     r.doc.numbering = Arc::new(Numbering::default());
     if let Some(st) = &styles {
@@ -64,6 +64,22 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         r.doc.final_section = Arc::new(sect);
     }
     let text = content.child("office:body").and_then(|b| b.child("office:text")).ok_or_else(|| Error::Format("no office:text".into()))?;
+    // Tracked changes: insertions are bracketed in the text, deletions' text kept here.
+    if let Some(tc) = text.child("text:tracked-changes") {
+        for (n, reg) in tc.children_named("text:changed-region").enumerate() {
+            let Some(id) = reg.attr("text:id").or_else(|| reg.attr("xml:id")) else { continue };
+            let (kind, el) = match (reg.child("text:insertion"), reg.child("text:deletion")) {
+                (Some(i), _) => (RevKind::Insert, i),
+                (None, Some(d)) => (RevKind::Delete, d),
+                _ => continue,
+            };
+            let info = el.child("office:change-info");
+            let author = info.and_then(|i| i.child("dc:creator")).map(|c| c.text()).unwrap_or_default();
+            let date = info.and_then(|i| i.child("dc:date")).map(|c| c.text());
+            let deleted = el.elements().filter(|e| matches!(e.name.as_str(), "text:p" | "text:h")).map(|p| p.text()).collect::<Vec<_>>().join(" ");
+            r.regions.insert(id.to_owned(), (Arc::new(Revision { kind, id: n as u32 + 1, author: author.into(), date: date.map(Into::into) }), deleted));
+        }
+    }
     let mut blocks = Vec::new();
     r.read_blocks(text, &mut blocks, None);
     if blocks.is_empty() {
@@ -113,6 +129,10 @@ struct Reader<'a> {
     masters: HashMap<String, (String, Option<Vec<Block>>, Option<Vec<Block>>)>,
     note_id: u32,
     comment_id: u32,
+    /// Tracked changes by id: the suggestion, and the text a deletion took out.
+    regions: HashMap<String, (Arc<Revision>, String)>,
+    /// The suggested insertion the text being read is part of.
+    insert_rev: Option<Arc<Revision>>,
 }
 
 fn len(e: &El, a: &str) -> Option<i32> {
@@ -552,6 +572,17 @@ impl Reader<'_> {
 
     fn read_inline(&mut self, e: &El, p: &mut Paragraph, base: &CharProps) {
         for n in &e.children {
+            // Text inside a suggested insertion carries it.
+            let owned;
+            let base = match &self.insert_rev {
+                Some(r) => {
+                    let mut c = base.clone();
+                    c.rev = Some(r.clone());
+                    owned = c;
+                    &owned
+                }
+                None => base,
+            };
             match n {
                 Node::Text(t) => {
                     // ODF collapses runs of whitespace in text content.
@@ -590,6 +621,19 @@ impl Reader<'_> {
                         Self::push_text(p, &" ".repeat(n), base);
                     }
                     "text:tab" => Self::push_text(p, "\t", base),
+                    "text:change-start" => {
+                        self.insert_rev = c.attr("text:change-id").and_then(|id| self.regions.get(id)).filter(|r| r.0.kind == RevKind::Insert).map(|r| r.0.clone());
+                    }
+                    "text:change-end" => self.insert_rev = None,
+                    "text:change" => {
+                        if let Some((rev, t)) = c.attr("text:change-id").and_then(|id| self.regions.get(id)).cloned()
+                            && rev.kind == RevKind::Delete
+                        {
+                            let mut cp = base.clone();
+                            cp.rev = Some(rev);
+                            Self::push_text(p, &t, &cp);
+                        }
+                    }
                     "text:line-break" => Self::push_text(p, "\n", base),
                     "text:page-number" => {
                         let at = p.len();

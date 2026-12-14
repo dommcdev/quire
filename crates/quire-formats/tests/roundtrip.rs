@@ -553,3 +553,27 @@ fn odt_picture_roundtrip() {
     let a = first_image(&quire_formats::open(&bytes, "x.odt").unwrap()).1.anchor.unwrap();
     assert_eq!((a.wrap, a.behind), (Wrap::None, true));
 }
+
+/// Suggested insertions and deletions within paragraphs survive ODT as tracked changes.
+#[test]
+fn odt_tracked_changes_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Hello world, again");
+    e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
+    e.move_to(Pos::body(&[0], 5), false);
+    e.type_text(" big");
+    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.delete_forward(false);
+    let summary = |c: &[Change]| c.iter().map(|c| (c.kind, c.text.clone(), c.author.to_string())).collect::<Vec<_>>();
+    let before = summary(&e.doc.changes());
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
+    if let Ok(path) = std::env::var("QUIRE_DUMP_ODT") {
+        std::fs::write(path, &bytes).ok();
+    }
+    let back = quire_formats::open(&bytes, "x.odt").unwrap();
+    assert_eq!(summary(&back.changes()), before);
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().text, "Hello big world, again");
+    let mut d = back.clone();
+    d.resolve_changes(None, true);
+    assert_eq!(d.plain_text(), "Hello big , again\n");
+}
