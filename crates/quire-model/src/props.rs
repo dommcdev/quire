@@ -260,6 +260,7 @@ pub struct CharProps {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub underline: Option<Underline>,
+    pub underline_color: Option<Color>,
     pub strike: Option<bool>,
     pub dstrike: Option<bool>,
     pub caps: Option<bool>,
@@ -306,7 +307,7 @@ impl CharProps {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f.clone(); } )* };
         }
         take!(
-            style, size, bold, italic, underline, strike, dstrike, caps, small_caps, hidden,
+            style, size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden,
             vert_align, color, highlight, shading, spacing, position, link, lang, rev, extra
         );
         self.fonts.merge_from(&o.fonts);

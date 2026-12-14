@@ -682,6 +682,23 @@ pub struct HfRefs {
     pub even: Option<u32>,
 }
 
+/// Whether a section's page border is measured from the text margins or from the page edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PageBorderOffset {
+    #[default]
+    Text,
+    Page,
+}
+
+/// Page border around each page of a section (`w:pgBorders`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PageBorders {
+    pub borders: Borders,
+    pub offset_from: PageBorderOffset,
+    pub first_page_only: bool,
+    pub not_first_page: bool,
+}
+
 /// Page setup for a section (`w:sectPr`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -697,6 +714,8 @@ pub struct Section {
     pub gutter: Twips,
     pub columns: u16,
     pub column_space: Twips,
+    /// Draw a vertical separator line between columns (`w:cols/@w:sep`).
+    pub column_sep: bool,
     /// Unequal columns: (width, space after) each; empty means `columns` equal columns.
     pub column_widths: Vec<(Twips, Twips)>,
     pub start: SectionStart,
@@ -706,7 +725,9 @@ pub struct Section {
     pub title_page: bool,
     pub page_num_start: Option<u32>,
     pub page_num_format: NumberFormatKind,
-    /// Page background/colour is document-wide; this is the section's page border etc.
+    /// Page border (`w:pgBorders`).
+    pub page_borders: Option<PageBorders>,
+    /// Unmodelled `w:sectPr` children preserved verbatim.
     pub extra: Extra,
 }
 
@@ -726,6 +747,7 @@ impl Default for Section {
             gutter: 0,
             columns: 1,
             column_space: 720,
+            column_sep: false,
             column_widths: Vec::new(),
             start: SectionStart::NextPage,
             headers: HfRefs::default(),
@@ -733,6 +755,7 @@ impl Default for Section {
             title_page: false,
             page_num_start: None,
             page_num_format: NumberFormatKind::Decimal,
+            page_borders: None,
             extra: None,
         }
     }
@@ -935,6 +958,14 @@ pub struct Preserved {
     pub had_tracked_changes: bool,
 }
 
+/// A font embedded inside a DOCX (`word/fonts/*.odttf` / `.ttf` / `.otf`), deobfuscated into
+/// OpenType/TrueType bytes ready to register with the font system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddedFont {
+    pub family: Arc<str>,
+    pub data: Arc<[u8]>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
     pub body: Vec<Block>,
@@ -950,6 +981,8 @@ pub struct Document {
     pub endnotes: Arc<Vec<Note>>,
     pub comments: Arc<Vec<Comment>>,
     pub media: Arc<Vec<Media>>,
+    /// Fonts embedded in the package (deobfuscated `.odttf`/`.ttf`/`.otf` blobs).
+    pub embedded_fonts: Arc<Vec<EmbeddedFont>>,
     pub preserved: Arc<Preserved>,
     pub title: Option<Arc<str>>,
     /// Bumped whenever styles, numbering, theme or settings change: layout caches key on it.
@@ -971,6 +1004,7 @@ impl Default for Document {
             endnotes: Arc::default(),
             comments: Arc::default(),
             media: Arc::default(),
+            embedded_fonts: Arc::default(),
             preserved: Arc::default(),
             title: None,
             styles_rev: next_rev(),

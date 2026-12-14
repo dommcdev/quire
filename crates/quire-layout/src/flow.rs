@@ -841,6 +841,7 @@ impl<'a> Paginator<'a> {
     }
 
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
+        self.finish_column_seps();
         self.finish_footnotes(eng);
         let s = self.sect.clone();
         let pt = units::twips_to_pt;
@@ -881,6 +882,48 @@ impl<'a> Paginator<'a> {
         page.footer_top = h - pt(s.footer_dist) - fh;
         top = top.max(page.header_bottom);
         bottom = bottom.min(page.footer_top);
+        if let Some(pb) = s.page_borders
+            && (!pb.first_page_only || first_of_section)
+            && (!pb.not_first_page || !first_of_section)
+        {
+            let b = pb.borders;
+            let vis = |x: Option<Border>| x.filter(|b| b.style != BorderStyle::None && b.size > 0);
+            let col = |c: Color| match c {
+                Color::Rgb(r) => r,
+                Color::Auto => Rgb::BLACK,
+            };
+            let (l, r, t, bt) = (vis(b.left), vis(b.right), vis(b.top), vis(b.bottom));
+            let (x0, x1, y0, y1) = match pb.offset_from {
+                PageBorderOffset::Page => (
+                    l.map_or(24.0, |e| e.space as f32),
+                    w - r.map_or(24.0, |e| e.space as f32),
+                    t.map_or(24.0, |e| e.space as f32),
+                    h - bt.map_or(24.0, |e| e.space as f32),
+                ),
+                PageBorderOffset::Text => (
+                    (page.margin_left - l.map_or(0.0, |e| e.space as f32)).max(0.0),
+                    (w - page.margin_right + r.map_or(0.0, |e| e.space as f32)).min(w),
+                    (page.margin_top - t.map_or(0.0, |e| e.space as f32)).max(0.0),
+                    (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32)).min(h),
+                ),
+            };
+            if let Some(e) = t {
+                let tw = e.width_pt();
+                page.items.push(Item::Line { x: x0, y: y0, w: (x1 - x0).max(0.0), h: tw, color: col(e.color), style: e.style });
+            }
+            if let Some(e) = bt {
+                let tw = e.width_pt();
+                page.items.push(Item::Line { x: x0, y: (y1 - tw).max(0.0), w: (x1 - x0).max(0.0), h: tw, color: col(e.color), style: e.style });
+            }
+            if let Some(e) = l {
+                let tw = e.width_pt();
+                page.items.push(Item::Line { x: x0, y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
+            }
+            if let Some(e) = r {
+                let tw = e.width_pt();
+                page.items.push(Item::Line { x: (x1 - tw).max(0.0), y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
+            }
+        }
         self.out.pages.push(page);
         let _ = text_w;
         self.set_columns();
@@ -942,6 +985,9 @@ impl<'a> Paginator<'a> {
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
         let continuous = sect.start == SectionStart::Continuous && !self.out.pages.is_empty();
+        if continuous {
+            self.finish_column_seps();
+        }
         self.sect = sect.clone();
         self.section_index = i;
         // Missing header/footer kinds inherit from the previous section ("link to previous").
@@ -1021,6 +1067,94 @@ impl<'a> Paginator<'a> {
                 self.push(offset(it, x, y));
             }
             y += h;
+        }
+    }
+
+    /// Draws vertical separator lines between columns when `w:cols/@w:sep` is enabled.
+    fn finish_column_seps(&mut self) {
+        if !self.sect.column_sep || self.cols.len() < 2 || self.out.pages.is_empty() {
+            return;
+        }
+        let end_y = self.max_y.max(self.y);
+        if end_y <= self.region_top + 1.0 {
+            return;
+        }
+        let y0 = self.region_top;
+        let h = end_y - y0;
+        let xs: Vec<f32> = self.cols.windows(2).map(|w| (w[0].0 + w[0].1 + w[1].0) / 2.0).collect();
+        for x in xs {
+            self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: BorderStyle::Single });
+        }
+    }
+
+    /// Lays out document endnotes after the body text, paginating across pages if needed.
+    fn place_endnotes(&mut self, eng: &mut Engine) {
+        if self.doc.endnotes.is_empty() {
+            return;
+        }
+        if self.cols.len() > 1 {
+            self.finish_column_seps();
+        }
+        if !self.at_top {
+            self.y += self.pending_after + 10.0;
+        }
+        self.pending_after = 0.0;
+        self.prev = None;
+        if self.cols.len() > 1 {
+            self.max_y = self.max_y.max(self.y);
+            self.y = self.max_y;
+            let pt = units::twips_to_pt;
+            self.col_x = pt(self.sect.margin_left + self.sect.gutter);
+            self.col_w = pt(self.sect.text_width()).max(1.0);
+            self.cols = vec![(self.col_x, self.col_w)];
+            self.col = 0;
+        }
+        if self.y + 18.0 > self.bottom - self.footnote_h && !self.at_top {
+            self.new_page(eng, false);
+        }
+        self.push(Item::Line {
+            x: self.col_x,
+            y: self.y + 4.0,
+            w: 144.0_f32.min(self.col_w),
+            h: 0.5,
+            color: Rgb::BLACK,
+            style: BorderStyle::Single,
+        });
+        self.y += 10.0;
+        self.at_top = false;
+        let doc = self.doc;
+        for note in doc.endnotes.iter() {
+            let mut tmp = Vec::new();
+            let h = layout_unpaged(
+                eng,
+                doc,
+                &note.blocks,
+                Story::Endnote(note.id),
+                &Path::new(),
+                self.col_w,
+                &mut Counter::default(),
+                None,
+                None,
+                &mut tmp,
+            );
+            if self.y + h > self.bottom - self.footnote_h + EPS && !self.at_top {
+                self.new_page(eng, false);
+                self.push(Item::Line {
+                    x: self.col_x,
+                    y: self.y + 4.0,
+                    w: self.col_w,
+                    h: 0.5,
+                    color: Rgb::BLACK,
+                    style: BorderStyle::Single,
+                });
+                self.y += 10.0;
+                self.at_top = false;
+            }
+            for it in &tmp {
+                self.push(offset(it, self.col_x, self.y));
+            }
+            self.y += h;
+            self.at_top = false;
         }
     }
 
@@ -1268,6 +1402,7 @@ impl<'a> Paginator<'a> {
 
     /// Lays out headers and footers on every page with real page numbers.
     fn finish(mut self, eng: &mut Engine) -> DocLayout {
+        self.finish_column_seps();
         self.finish_footnotes(eng);
         for (pi, page) in self.out.pages.iter().enumerate() {
             for (k, it) in page.items.iter().enumerate() {
@@ -1363,5 +1498,6 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document) -> DocLayout {
         let s = doc.final_section.clone();
         p.begin_section(eng, 0, &s);
     }
+    p.place_endnotes(eng);
     p.finish(eng)
 }

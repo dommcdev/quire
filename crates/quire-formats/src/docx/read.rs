@@ -8,7 +8,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
+use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
 use crate::Error;
 use crate::xml::{self, El, Node};
 
@@ -117,6 +117,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     }
     doc.header_footers = Arc::new(std::mem::take(&mut r.hf));
     doc.media = Arc::new(std::mem::take(&mut r.media));
+    if let Some(ft_path) = r.target_of_type(REL_FONT_TABLE)
+        && let Some(ft) = pkg.xml(&ft_path)
+    {
+        let fonts = read_embedded_fonts(&pkg, &ft_path, &ft);
+        if !fonts.is_empty() {
+            doc.embedded_fonts = Arc::new(fonts);
+        }
+    }
     doc.title = pkg.xml("docProps/core.xml").and_then(|c| c.child("dc:title").map(|t| t.text())).filter(|t| !t.trim().is_empty()).map(Into::into);
     let mut hf_paths: Vec<Arc<str>> = vec!["".into(); r.hf_parts.len()];
     for (path, &idx) in &r.hf_parts {
@@ -145,6 +153,59 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     Ok(doc)
 }
 
+
+/// Reads embedded fonts from `word/fontTable.xml`, deobfuscating OOXML `.odttf` blobs
+/// (ECMA-376 §17.8.1: XOR first 32 bytes with the reversed 16-byte GUID from `w:fontKey`).
+fn read_embedded_fonts(pkg: &Package, ft_path: &str, ft: &El) -> Vec<EmbeddedFont> {
+    let rels = pkg.rels_of(ft_path);
+    let mut out = Vec::new();
+    for font in ft.children_named("w:font") {
+        let Some(name) = font.attr("w:name") else { continue };
+        for tag in ["w:embedRegular", "w:embedBold", "w:embedItalic", "w:embedBoldItalic"] {
+            let Some(em) = font.child(tag) else { continue };
+            let Some(rid) = em.attr("r:id") else { continue };
+            let Some(rel) = rels.iter().find(|r| r.id == rid && !r.external) else { continue };
+            let path = pkg.resolve(ft_path, &rel.target);
+            let Some(raw) = pkg.raw(&path) else { continue };
+            if let Some(bytes) = deobfuscate_font(raw, em.attr("w:fontKey")) {
+                out.push(EmbeddedFont { family: name.into(), data: Arc::from(bytes) });
+            }
+        }
+    }
+    out
+}
+
+fn is_sfnt(b: &[u8]) -> bool {
+    b.len() >= 12 && matches!(&b[..4], [0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf")
+}
+
+fn parse_guid_key(s: &str) -> Option<[u8; 16]> {
+    let hex: Vec<u8> = s.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut key = [0u8; 16];
+    for i in 0..16 {
+        let pair = std::str::from_utf8(&hex[i * 2..i * 2 + 2]).ok()?;
+        key[i] = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(key)
+}
+
+fn deobfuscate_font(raw: &[u8], font_key: Option<&str>) -> Option<Vec<u8>> {
+    if is_sfnt(raw) {
+        return Some(raw.to_vec());
+    }
+    let key = font_key.and_then(parse_guid_key)?;
+    if raw.len() < 32 {
+        return None;
+    }
+    let mut out = raw.to_vec();
+    for i in 0..32 {
+        out[i] ^= key[15 - (i % 16)];
+    }
+    is_sfnt(&out).then_some(out)
+}
 
 /// The start tag of the root element (with its namespace declarations), for writing back.
 fn root_start_tag(bytes: &[u8]) -> String {
@@ -489,7 +550,14 @@ impl Reader<'_> {
                 }
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
-                "w:u" => c.underline = Some(e.val().map_or(Underline::Single, Underline::parse)),
+                "w:u" => {
+                    c.underline = Some(e.val().map_or(Underline::Single, Underline::parse));
+                    c.underline_color = match e.attr("w:color") {
+                        Some("auto") => Some(Color::Auto),
+                        Some(v) => Rgb::from_hex(v).map(Color::Rgb),
+                        None => e.attr("w:themeColor").and_then(|tc| self.theme.color(tc)).map(Color::Rgb),
+                    };
+                }
                 "w:strike" => c.strike = Some(e.on()),
                 "w:dstrike" => c.dstrike = Some(e.on()),
                 "w:caps" => c.caps = Some(e.on()),
@@ -635,13 +703,13 @@ impl Reader<'_> {
         // Headers referenced here are read by `read_section` on the mutable reader; this
         // immutable path is only used for style pPr (which never carries sectPr).
         let mut s = Section::default();
-        apply_section_geometry(&mut s, e);
+        self.apply_section_geometry(&mut s, e);
         s
     }
 
     fn read_section(&mut self, e: &El) -> Section {
         let mut s = Section::default();
-        apply_section_geometry(&mut s, e);
+        self.apply_section_geometry(&mut s, e);
         for (tag, is_header) in [("w:headerReference", true), ("w:footerReference", false)] {
             for h in e.children_named(tag) {
                 let Some(rid) = h.attr("r:id") else { continue };
@@ -654,9 +722,7 @@ impl Reader<'_> {
                 }
             }
         }
-        // `w:cols` stays in `extra` verbatim (per-column widths); the writer only writes its own
-        // when there is none.
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders"];
         s.extra = e.extra_children(KNOWN);
         s
     }
@@ -1515,50 +1581,71 @@ impl Reader<'_> {
         a
     }
 
-}
-
-fn apply_section_geometry(s: &mut Section, e: &El) {
-    if let Some(sz) = e.child("w:pgSz") {
-        s.page_w = sz.int("w:w").unwrap_or(12240) as i32;
-        s.page_h = sz.int("w:h").unwrap_or(15840) as i32;
-        s.landscape = sz.attr("w:orient") == Some("landscape");
-    }
-    if let Some(m) = e.child("w:pgMar") {
-        let g = |n: &str, d: i32| m.int(n).map_or(d, |v| v as i32);
-        s.margin_top = g("w:top", 1440).abs();
-        s.margin_right = g("w:right", 1440);
-        s.margin_bottom = g("w:bottom", 1440).abs();
-        s.margin_left = g("w:left", 1440);
-        s.header_dist = g("w:header", 720);
-        s.footer_dist = g("w:footer", 720);
-        s.gutter = g("w:gutter", 0);
-    }
-    if let Some(c) = e.child("w:cols") {
-        s.columns = c.int("w:num").unwrap_or(1).clamp(1, 16) as u16;
-        s.column_space = c.int("w:space").unwrap_or(720) as i32;
-        if c.attr("w:equalWidth").is_some_and(|v| v == "0" || v == "false") {
-            s.column_widths = c.children_named("w:col").map(|col| (col.int("w:w").unwrap_or(0) as i32, col.int("w:space").unwrap_or(0) as i32)).collect();
+    fn apply_section_geometry(&self, s: &mut Section, e: &El) {
+        if let Some(sz) = e.child("w:pgSz") {
+            s.page_w = sz.int("w:w").unwrap_or(12240) as i32;
+            s.page_h = sz.int("w:h").unwrap_or(15840) as i32;
+            s.landscape = sz.attr("w:orient") == Some("landscape");
         }
-    }
-    if let Some(t) = e.child("w:type") {
-        s.start = match t.val() {
-            Some("continuous") => SectionStart::Continuous,
-            Some("evenPage") => SectionStart::EvenPage,
-            Some("oddPage") => SectionStart::OddPage,
-            Some("nextColumn") => SectionStart::NextColumn,
-            _ => SectionStart::NextPage,
-        };
-    }
-    s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
-    if let Some(pn) = e.child("w:pgNumType") {
-        s.page_num_start = pn.int("w:start").map(|v| v.max(0) as u32);
-        s.page_num_format = match pn.attr("w:fmt") {
-            Some("lowerRoman") => NumberFormatKind::LowerRoman,
-            Some("upperRoman") => NumberFormatKind::UpperRoman,
-            Some("lowerLetter") => NumberFormatKind::LowerLetter,
-            Some("upperLetter") => NumberFormatKind::UpperLetter,
-            _ => NumberFormatKind::Decimal,
-        };
+        if let Some(m) = e.child("w:pgMar") {
+            let g = |n: &str, d: i32| m.int(n).map_or(d, |v| v as i32);
+            s.margin_top = g("w:top", 1440).abs();
+            s.margin_right = g("w:right", 1440);
+            s.margin_bottom = g("w:bottom", 1440).abs();
+            s.margin_left = g("w:left", 1440);
+            s.header_dist = g("w:header", 720);
+            s.footer_dist = g("w:footer", 720);
+            s.gutter = g("w:gutter", 0);
+        }
+        if let Some(c) = e.child("w:cols") {
+            s.columns = c.int("w:num").unwrap_or(1).clamp(1, 16) as u16;
+            s.column_space = c.int("w:space").unwrap_or(720) as i32;
+            s.column_sep = c.attr("w:sep").is_some_and(|v| v != "0" && v != "false");
+            if c.attr("w:equalWidth").is_some_and(|v| v == "0" || v == "false") {
+                s.column_widths = c.children_named("w:col").map(|col| (col.int("w:w").unwrap_or(0) as i32, col.int("w:space").unwrap_or(0) as i32)).collect();
+            }
+        }
+        if let Some(pb) = e.child("w:pgBorders") {
+            let borders = Borders {
+                top: pb.child("w:top").and_then(|x| self.border(x)),
+                bottom: pb.child("w:bottom").and_then(|x| self.border(x)),
+                left: pb.child("w:left").and_then(|x| self.border(x)),
+                right: pb.child("w:right").and_then(|x| self.border(x)),
+                ..Default::default()
+            };
+            if !borders.is_empty() {
+                let offset_from = match pb.attr("w:offsetFrom") {
+                    Some("page") => PageBorderOffset::Page,
+                    _ => PageBorderOffset::Text,
+                };
+                let (first_page_only, not_first_page) = match pb.attr("w:display") {
+                    Some("firstPage") => (true, false),
+                    Some("notFirstPage") => (false, true),
+                    _ => (false, false),
+                };
+                s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
+            }
+        }
+        if let Some(t) = e.child("w:type") {
+            s.start = match t.val() {
+                Some("continuous") => SectionStart::Continuous,
+                Some("evenPage") => SectionStart::EvenPage,
+                Some("oddPage") => SectionStart::OddPage,
+                Some("nextColumn") => SectionStart::NextColumn,
+                _ => SectionStart::NextPage,
+            };
+        }
+        s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+        if let Some(pn) = e.child("w:pgNumType") {
+            s.page_num_start = pn.int("w:start").map(|v| v.max(0) as u32);
+            s.page_num_format = match pn.attr("w:fmt") {
+                Some("lowerRoman") => NumberFormatKind::LowerRoman,
+                Some("upperRoman") => NumberFormatKind::UpperRoman,
+                Some("lowerLetter") => NumberFormatKind::LowerLetter,
+                Some("upperLetter") => NumberFormatKind::UpperLetter,
+                _ => NumberFormatKind::Decimal,
+            };
+        }
     }
 }
 

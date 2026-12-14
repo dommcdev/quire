@@ -8,31 +8,31 @@ Quire — Overarching TODO
       covering typography, spacing, pagination, tables, floats, borders, columns,
       headers/footers, footnotes, equations, shapes, WordArt, and charts.
     - Track per-fixture pixel-diff % and drive every fixture toward 0.0% diff.
-[ ] Typography & font metric fidelity:
-    - Support embedded DOCX fonts (word/fonts/*.odttf / obfuscated fonts) so
-      documents with custom fonts render identically to Word.
-    - Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15)
-      that alter spacing, table wrapping, footnote layout, and line breaks.
-    - Support kerning (w:kern), character width scaling (w:w), east Asian layout,
-      and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
-    - Support Word's toggle property XOR semantics in style inheritance where
-      required by OOXML spec vs Word's actual behavior (verify against Word).
-    - Support underline colors (w:u w:color), double/thick/wavy/words-only
-      underlines accurately on screen and PDF.
-    - Support small caps (true small caps / scaled uppercase) and outline/shadow
-      text effects (w14:textOutline, w14:shadow).
+[x] Typography & font metric fidelity (partial — see remaining sub-items):
+    - [x] Support embedded DOCX fonts (word/fonts/*.odttf / obfuscated fonts) so
+          documents with custom fonts render identically to Word.
+    - [ ] Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15)
+          that alter spacing, table wrapping, footnote layout, and line breaks.
+    - [ ] Support kerning (w:kern), character width scaling (w:w), east Asian layout,
+          and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
+    - [ ] Support Word's toggle property XOR semantics in style inheritance where
+          required by OOXML spec vs Word's actual behavior (verify against Word).
+    - [x] Support underline colors (w:u w:color), double/thick/dotted/dashed/wavy/
+          words-only underlines accurately on screen and PDF.
+    - [x] Support small caps (scaled uppercase); [ ] outline/shadow text effects
+          (w14:textOutline, w14:shadow).
 [ ] Pagination & flow fidelity:
-    - Tight and Through wrapping around floating objects (wp:wrapTight,
-      wp:wrapThrough with wrapPolygon contours).
-    - Floating tables interacting accurately with surrounding floating objects
-      and page breaks; allowSplit / cantSplit row fidelity.
-    - Multi-column sections with uneven column widths, column separator lines
-      (w:sep), and mid-page continuous breaks with footnotes.
-    - Endnotes (rendered at section end or document end), footnote continuation
-      separators, and multi-page footnotes.
-    - Mirror margins, gutter positioning on odd/even pages, and page borders
-      (w:pgBorders).
-    - Tab leaders (dot, hyphen, underscore) drawn in layout and PDF export.
+    - [ ] Tight and Through wrapping around floating objects (wp:wrapTight,
+          wp:wrapThrough with wrapPolygon contours).
+    - [ ] Floating tables interacting accurately with surrounding floating objects
+          and page breaks; allowSplit / cantSplit row fidelity.
+    - [x] Multi-column sections with uneven column widths and column separator lines
+          (w:sep); [ ] mid-page continuous breaks with footnotes.
+    - [x] Endnotes rendered at document end with Roman numerals; [ ] section-end
+          endnotes, footnote continuation separators, and multi-page footnotes.
+    - [x] Page borders (w:pgBorders); [ ] mirror margins and gutter positioning on
+          odd/even pages.
+    - [x] Tab leaders (dot, hyphen, underscore, middle-dot) drawn in layout and PDF.
 [ ] Drawings, shapes, charts, and equations:
     - Gradient fills, pattern fills, dashed outlines, arrow heads, drop shadows,
       and 3D-like bevel fallbacks on DrawingML shapes.
@@ -51,11 +51,9 @@ Quire — Overarching TODO
 [ ] Lazy / incremental layout for huge documents:
     - Lay out visible pages first (pages 1..N) for instant first frame (<15 ms),
       then finish remaining pages in background / idle ticks without blocking.
-[ ] Lazy zip decompression & media decoding:
-    - Defer reading/decompressing non-visible media parts from DOCX/ODT zip
-      until rendered or saved, so image-heavy 50 MB DOCX files open instantly.
-[ ] Cache fontconfig discovery / metric lookups across launches or avoid
-    blocking font enumeration during startup (populate font dropdown lazily).
+[x] Defer non-visible image decoding to on-demand visible pages + populate
+    system font dropdown lazily on first open (zero startup enumeration).
+[ ] Lazy zip decompression for huge 50+ MB media-heavy DOCX/ODT packages.
 [ ] Optimize XML parsing in quire-formats (streaming pull parser for
     document.xml instead of full intermediate DOM tree allocation).
 
@@ -78,23 +76,23 @@ Quire — Overarching TODO
 4. GOOGLE DOCS FEATURE PARITY (COMPLETE BUT UNCLUTTERED)
 ================================================================================
 [ ] Editing & writing ergonomics:
-    - Live red squiggly spell-check underlines in canvas + right-click spelling
-      suggestions & personal dictionary ("Add to dictionary").
-    - Smart chip / date / link hover preview card (edit, copy, remove link
-      inline on click, like Google Docs).
-    - Drag-and-drop selected text to move it.
-    - Keyboard shortcuts & accessibility polish (Ctrl+Alt+0..6 headings,
-      Ctrl+Shift+7/8/9 lists, Alt+Shift+5 strikethrough, full IME preedit
-      rendering & positioning).
-    - Multi-cursor / column select or quick style copy/update ("Update Heading
-      1 to match" in style dropdown, like Google Docs).
+    - [x] Live red squiggly spell-check underlines in canvas + right-click spelling
+          suggestions & personal dictionary ("Add to dictionary").
+    - [x] Inline link preview card when caret is in a link (open, copy, edit, remove
+          link inline on click, like Google Docs).
+    - [ ] Drag-and-drop selected text to move it.
+    - [ ] Keyboard shortcuts & accessibility polish (Ctrl+Alt+0..6 headings,
+          Ctrl+Shift+7/8/9 lists, Alt+Shift+5 strikethrough, full IME preedit
+          rendering & positioning).
+    - [x] Quick style update ("Update '<Style>' to match" in style dropdown &
+          Format > Paragraph styles, like Google Docs).
 [ ] Document structure & formatting:
-    - Document tabs / outline drag-reorder or collapsible sections.
-    - Pageless mode (Google Docs File > Page setup > Pageless) toggle for wide
-      tables and continuous reading, while keeping Pages mode default.
-    - Columns UI (Format > Columns: 1, 2, 3 columns, spacing, line between).
-    - Line numbers (Tools > Line numbers).
-    - Drop caps and horizontal rule (Insert > Horizontal line).
+    - [ ] Document tabs / outline drag-reorder or collapsible sections.
+    - [ ] Pageless mode (Google Docs File > Page setup > Pageless) toggle for wide
+          tables and continuous reading, while keeping Pages mode default.
+    - [x] Columns UI (Format > Columns: 1, 2, 3 columns, spacing, line between).
+    - [ ] Line numbers (Tools > Line numbers).
+    - [x] Horizontal rule (Insert > Horizontal line); [ ] drop caps.
     - Page count / Page X of Y / Date / Time / File name smart fields insert.
     - Table of Contents auto-update button & clickable jump-to-heading links
       with dot leaders and page numbers.

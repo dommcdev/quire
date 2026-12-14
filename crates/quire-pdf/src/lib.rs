@@ -154,6 +154,11 @@ impl Ctx<'_> {
             {
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
             }
+            for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
+                let st = sh.styles[ld.style as usize].clone();
+                let t = ld.text.to_string();
+                self.text(s, &t, &st, pp.x + ld.x, baseline);
+            }
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
@@ -165,13 +170,58 @@ impl Ctx<'_> {
                 let thick = st.underline_thickness.max(0.5);
                 if st.underline != Underline::None {
                     let y = baseline - st.shift - st.underline_pos;
-                    fill_rect(s, x, y, f.w, thick, st.color);
-                    if st.underline == Underline::Double {
-                        fill_rect(s, x, y + thick * 2.0, f.w, thick, st.color);
+                    let ucol = st.underline_color.unwrap_or(st.color);
+                    for (ux, uw) in quire_layout::underline_spans(&pl, f, st.underline) {
+                        let ux = pp.x + ux;
+                        match st.underline {
+                            Underline::None => {}
+                            Underline::Single | Underline::Words => {
+                                fill_rect(s, ux, y, uw, thick, ucol);
+                            }
+                            Underline::Double => {
+                                let t = (thick * 0.85).max(0.45);
+                                fill_rect(s, ux, y, uw, t, ucol);
+                                fill_rect(s, ux, y + t * 2.1, uw, t, ucol);
+                            }
+                            Underline::Thick => {
+                                fill_rect(s, ux, y, uw, thick * 1.9, ucol);
+                            }
+                            Underline::Dotted => {
+                                for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dotted) {
+                                    fill_rect(s, dx, dy, dw, dh, ucol);
+                                }
+                            }
+                            Underline::Dashed => {
+                                for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dashed) {
+                                    fill_rect(s, dx, dy, dw, dh, ucol);
+                                }
+                            }
+                            Underline::Wave => {
+                                let pts = quire_layout::wave_points(ux, y + thick * 0.5, uw, (thick * 1.1).max(0.85), (thick * 2.2).max(1.8));
+                                let mut pb = PathBuilder::new();
+                                for (i, p) in pts.iter().enumerate() {
+                                    if i == 0 {
+                                        pb.move_to(p[0], p[1]);
+                                    } else {
+                                        pb.line_to(p[0], p[1]);
+                                    }
+                                }
+                                if let Some(path) = pb.finish() {
+                                    s.set_fill(None);
+                                    s.set_stroke(Some(Stroke { paint: color(ucol).into(), width: (thick * 0.85).max(0.45), ..Default::default() }));
+                                    s.draw_path(&path);
+                                    s.set_stroke(None);
+                                }
+                            }
+                        }
                     }
                 }
                 if st.strike || st.dstrike {
-                    fill_rect(s, x, baseline - st.shift - st.size * 0.28, f.w, thick, st.color);
+                    let sy = baseline - st.shift - st.size * 0.28;
+                    fill_rect(s, x, sy, f.w, thick, st.color);
+                    if st.dstrike {
+                        fill_rect(s, x, sy - thick * 2.0, f.w, thick, st.color);
+                    }
                 }
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {

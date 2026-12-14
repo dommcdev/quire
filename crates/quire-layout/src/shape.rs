@@ -19,6 +19,7 @@ pub struct DrawStyle {
     pub italic: bool,
     pub color: Rgb,
     pub underline: Underline,
+    pub underline_color: Option<Rgb>,
     pub strike: bool,
     pub dstrike: bool,
     pub highlight: Option<Rgb>,
@@ -32,6 +33,8 @@ pub struct DrawStyle {
     pub css_descent: f32,
     pub underline_pos: f32,
     pub underline_thickness: f32,
+    /// Glyph advances in points for tab leaders `[Dot, Hyphen, Underscore, MiddleDot]`.
+    pub leader_adv: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +123,7 @@ pub struct Shaper {
     pub fonts: FontSystem,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
-    metric_cache: rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32)>,
+    metric_cache: rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32, [f32; 4])>,
 }
 
 impl Default for Shaper {
@@ -143,6 +146,11 @@ impl Shaper {
             layout: Layout::new(),
             metric_cache: Default::default(),
         }
+    }
+
+    /// Drops cached font metrics (e.g. after registering embedded document fonts).
+    pub fn clear_metric_cache(&mut self) {
+        self.metric_cache.clear();
     }
 
     /// Resolves a run's character properties into a draw style.
@@ -176,13 +184,18 @@ impl Shaper {
             _ => c.shading,
         };
         // Suggestions: the author's colour, insertions underlined, deletions struck through.
-        let (color, underline, strike) = match &c.rev {
+        let underline_color = match c.underline_color {
+            Some(Color::Rgb(rgb)) => Some(rgb),
+            _ => None,
+        };
+        let (color, underline, underline_color, strike) = match &c.rev {
             Some(r) => (
                 author_color(&r.author),
                 if r.kind == RevKind::Insert { Underline::Single } else { c.underline.unwrap_or_default() },
+                if r.kind == RevKind::Insert { None } else { underline_color },
                 r.kind == RevKind::Delete || c.strike.unwrap_or(false),
             ),
-            None => (color, c.underline.unwrap_or_default(), c.strike.unwrap_or(false)),
+            None => (color, c.underline.unwrap_or_default(), underline_color, c.strike.unwrap_or(false)),
         };
         let style = DrawStyle {
             family,
@@ -191,6 +204,7 @@ impl Shaper {
             italic: c.italic.unwrap_or(false),
             color,
             underline,
+            underline_color,
             strike,
             dstrike: c.dstrike.unwrap_or(false),
             highlight,
@@ -202,6 +216,7 @@ impl Shaper {
             css_descent: size * 0.22,
             underline_pos: -size * 0.1,
             underline_thickness: size * 0.06,
+            leader_adv: [size * 0.28, size * 0.33, size * 0.55, size * 0.28],
         };
         (style, full)
     }
@@ -306,7 +321,7 @@ impl Shaper {
                         w: 0.0,
                     }
                 }
-                Inline::FootnoteRef(id) | Inline::EndnoteRef(id) => {
+                Inline::FootnoteRef(id) => {
                     let n = doc
                         .footnotes
                         .iter()
@@ -314,6 +329,18 @@ impl Shaper {
                         .map_or(*id as usize, |i| i + 1);
                     ObjBox::Text {
                         text: n.to_string().into(),
+                        style: style_at,
+                        w: 0.0,
+                    }
+                }
+                Inline::EndnoteRef(id) => {
+                    let n = doc
+                        .endnotes
+                        .iter()
+                        .position(|n| n.id == *id)
+                        .map_or(*id as usize, |i| i + 1);
+                    ObjBox::Text {
+                        text: numbering::NumFormat::LowerRoman.format(n as u32).into(),
                         style: style_at,
                         w: 0.0,
                     }
@@ -454,6 +481,7 @@ impl Shaper {
             st.css_descent = m.1;
             st.underline_pos = m.2;
             st.underline_thickness = m.3;
+            st.leader_adv = m.4;
         }
         Shaped {
             text,
@@ -541,39 +569,59 @@ impl Shaper {
         out
     }
 
-    /// (css ascent, css descent, underline position, underline thickness) of `st`'s font, cached.
-    pub(crate) fn style_metrics_pub(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32) {
+    /// (css ascent, css descent, underline position, underline thickness, leader advances) of `st`'s font, cached.
+    pub(crate) fn style_metrics_pub(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
         self.style_metrics(st)
     }
 
-    fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32) {
+    fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
         let key = (st.family, st.size.to_bits(), st.bold, st.italic);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
+        const PROBE: &str = ".-_\u{00B7}";
         let mut b = self
             .lcx
-            .ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
+            .ranged_builder(&mut self.fonts.fcx, PROBE, 1.0, false);
         push_style(&mut b, st);
-        b.build_into(&mut self.layout, "x");
+        b.build_into(&mut self.layout, PROBE);
         self.layout.break_all_lines(None);
+        let mut leader_adv = [st.size * 0.28, st.size * 0.33, st.size * 0.55, st.size * 0.28];
         let mut m = (
             st.size * 0.9,
             st.size * 0.22,
             -st.size * 0.1,
             st.size * 0.06,
+            leader_adv,
         );
-        if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
-            let fm = *run.font_metrics();
-            let size = run.font_size();
-            let font = run.font().clone();
-            let wm = self.fonts.metrics(&font);
-            m = (
-                fm.ascent,
-                fm.descent,
-                wm.underline_pos * size,
-                wm.underline_thickness * size,
-            );
+        if let Some(line) = self.layout.lines().next() {
+            let mut got_fm = false;
+            for run in line.runs() {
+                if !got_fm {
+                    let fm = *run.font_metrics();
+                    let size = run.font_size();
+                    let font = run.font().clone();
+                    let wm = self.fonts.metrics(&font);
+                    m.0 = fm.ascent;
+                    m.1 = fm.descent;
+                    m.2 = wm.underline_pos * size;
+                    m.3 = wm.underline_thickness * size;
+                    got_fm = true;
+                }
+                for cl in run.clusters() {
+                    let adv = cl.advance();
+                    if adv > 0.1 {
+                        match cl.text_range().start {
+                            0 => leader_adv[0] = adv,
+                            1 => leader_adv[1] = adv,
+                            2 => leader_adv[2] = adv,
+                            3 => leader_adv[3] = adv,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            m.4 = leader_adv;
         }
         self.metric_cache.insert(key, m);
         m

@@ -536,3 +536,96 @@ fn wordart_wave_and_envelope_warps() {
         inflate[0].scale[1]
     );
 }
+
+#[test]
+fn tab_leaders_fill_tab_gaps() {
+    let mut d = doc(&[("Chapter 1\t12", None)]);
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop {
+            pos: 7200, // 360pt
+            align: TabAlign::Right,
+            leader: TabLeader::Dot,
+        }]));
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    assert_eq!(pp.layout.leaders.len(), 1);
+    let ld = &pp.layout.leaders[0];
+    assert_eq!(ld.leader, TabLeader::Dot);
+    assert!(ld.text.chars().all(|c| c == '.'));
+    assert!(ld.text.len() > 20, "expected many dots, got {}", ld.text.len());
+    assert!(ld.x > 30.0 && ld.x + ld.w < 360.0);
+}
+
+#[test]
+fn underline_words_splits_on_spaces() {
+    let mut d = doc(&[("one two three", None)]);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let mut c = (*p.runs[0].props).clone();
+        c.underline = Some(Underline::Words);
+        c.underline_color = Some(Color::Rgb(Rgb(0xD93025)));
+        p.runs[0].props = Arc::new(c);
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    let f = &pp.layout.frags[0];
+    let st = &pp.layout.shaped.styles[f.style as usize];
+    assert_eq!(st.underline, Underline::Words);
+    assert_eq!(st.underline_color, Some(Rgb(0xD93025)));
+    let spans = quire_layout::underline_spans(&pp.layout, f, Underline::Words);
+    assert_eq!(spans.len(), 3, "expected 3 word spans, got {spans:?}");
+    let pts = quire_layout::wave_points(0.0, 10.0, 40.0, 1.0, 2.0);
+    assert!(pts.len() >= 10);
+}
+
+#[test]
+fn endnotes_render_at_document_end_with_roman_marks() {
+    let mut d = doc(&[("Body with endnote.", None)]);
+    if let Block::Para(p) = &mut d.body[0] {
+        let len = p.text.len();
+        Arc::make_mut(p).insert_object(len, Inline::EndnoteRef(1), &Arc::default());
+    }
+    let mut note_p = Paragraph::new(" Endnote body.", Arc::default());
+    note_p.insert_object(0, Inline::EndnoteRef(1), &Arc::default());
+    Arc::make_mut(&mut d.endnotes).push(Note { id: 1, blocks: vec![Block::para(note_p)] });
+
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let body_p = l.pages[0].items.iter().find_map(|i| match i {
+        Item::Para(pp) if pp.story == Story::Body => Some(pp),
+        _ => None,
+    }).expect("body para");
+    assert!(matches!(body_p.layout.shaped.objects.first(), Some(ObjBox::Text { text, .. }) if &**text == "i"));
+    let endnote_p = l.pages[0].items.iter().find_map(|i| match i {
+        Item::Para(pp) if pp.story == Story::Endnote(1) => Some(pp),
+        _ => None,
+    }).expect("endnote para rendered");
+    assert!(endnote_p.top() > body_p.bottom());
+    assert!(l.index.contains_key(&(Story::Endnote(1), vec![0].into())));
+}
+
+#[test]
+fn page_borders_and_column_separators_draw() {
+    let mut d = doc(&[("Column one text.", None), ("Column two text.", None)]);
+    let s = Arc::make_mut(&mut d.final_section);
+    s.columns = 2;
+    s.column_space = 720;
+    s.column_sep = true;
+    let b = Border { style: BorderStyle::Single, size: 8, space: 24, color: Color::Rgb(Rgb(0x224466)) };
+    s.page_borders = Some(PageBorders {
+        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        offset_from: PageBorderOffset::Page,
+        first_page_only: false,
+        not_first_page: false,
+    });
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let lines: Vec<_> = l.pages[0].items.iter().filter(|i| matches!(i, Item::Line { .. })).collect();
+    // 4 page border edges + 1 vertical column separator line.
+    assert_eq!(lines.len(), 5, "expected 4 page borders + 1 column sep, got {lines:?}");
+    let sep = lines.iter().find(|i| matches!(i, Item::Line { w, h, color, .. } if *w < 1.0 && *h > 10.0 && *color == Rgb::BLACK));
+    assert!(sep.is_some(), "missing vertical column separator");
+}

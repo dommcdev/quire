@@ -110,6 +110,17 @@ pub struct ObjPlace {
     pub w: f32,
 }
 
+/// A tab leader (dots, hyphens, underscores) placed across a tab gap on a line.
+#[derive(Clone, Debug)]
+pub struct TabLeaderPlace {
+    pub line: u32,
+    pub x: f32,
+    pub w: f32,
+    pub style: u16,
+    pub leader: TabLeader,
+    pub text: Arc<str>,
+}
+
 #[derive(Debug)]
 pub struct ParaLayout {
     pub shaped: Arc<Shaped>,
@@ -123,6 +134,7 @@ pub struct ParaLayout {
     pub lines: Vec<LineBox>,
     pub frags: Vec<Frag>,
     pub objs: Vec<ObjPlace>,
+    pub leaders: Vec<TabLeaderPlace>,
     pub label: Option<(Label, f32)>,
     /// Total height of the lines (no paragraph spacing).
     pub height: f32,
@@ -271,6 +283,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
     let mut advs: Vec<f32> = cl.iter().map(|c| c.adv).collect();
+    let mut tab_leaders: Vec<(usize, TabLeader)> = Vec::new();
     let mut lines: Vec<LineBox> = Vec::new();
     let full_right = (width - geom.right).max(geom.left + 1.0);
     let mut label_place = None;
@@ -340,7 +353,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         break;
                     }
                     Kind::Tab => {
-                        let (stop, align) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
+                        let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
                         let seg = segment_width(&shaped, j + 1, align);
                         let target = match align {
                             TabAlign::Right => stop - seg,
@@ -351,6 +364,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         let adv = (target - x).max(0.0);
                         xs[j] = x;
                         advs[j] = adv;
+                        if leader != TabLeader::None {
+                            tab_leaders.push((j, leader));
+                        }
                         x += adv;
                         // A line may always break after a tab.
                         if j + 1 < n {
@@ -563,8 +579,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         });
         top = h;
     }
-    let (frags, objs) = build_frags(&shaped, &lines, &xs, &advs);
-    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, label: label_place, height: top }
+    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders);
+    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
 }
 
 /// Word's line height rules: (height, baseline from top).
@@ -599,24 +615,24 @@ fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
 }
 
 /// The next tab stop after `x`: custom stops first, an implicit stop at the hanging indent, then
-/// default stops. Returns (position, alignment).
-fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (f32, TabAlign) {
-    let mut best: Option<(f32, TabAlign)> = None;
+/// default stops. Returns (position, alignment, leader).
+fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (f32, TabAlign, TabLeader) {
+    let mut best: Option<(f32, TabAlign, TabLeader)> = None;
     for t in geom.tabs.iter() {
         if t.align == TabAlign::Clear || t.align == TabAlign::Bar {
             continue;
         }
         let p = units::twips_to_pt(t.pos);
         if p > x + EPS {
-            best = Some((p, t.align));
+            best = Some((p, t.align, t.leader));
             break;
         }
     }
     if let Some(h) = hanging
         && h > x + EPS
-        && best.is_none_or(|(p, _)| h < p)
+        && best.is_none_or(|(p, _, _)| h < p)
     {
-        return (h, TabAlign::Left);
+        return (h, TabAlign::Left, TabLeader::None);
     }
     if let Some(b) = best {
         return b;
@@ -630,7 +646,7 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     if p > right_edge {
         p = p.min(right_edge.max(x));
     }
-    (p, TabAlign::Left)
+    (p, TabAlign::Left, TabLeader::None)
 }
 
 /// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs).
@@ -652,10 +668,11 @@ fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
     w
 }
 
-fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32]) -> (Vec<Frag>, Vec<ObjPlace>) {
+fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)]) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
     let cl = &shaped.clusters;
     let mut frags = Vec::new();
     let mut objs = Vec::new();
+    let mut leaders = Vec::new();
     for (li, l) in lines.iter().enumerate() {
         let mut cur: Option<Frag> = None;
         for k in l.clusters.clone() {
@@ -668,6 +685,44 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32]) -> 
                 Kind::Space => advs[k] > c.adv + 0.01,
                 _ => true,
             };
+            if c.kind == Kind::Tab
+                && !style_hidden
+                && let Some(&(_, leader)) = tab_leaders.iter().rfind(|&&(idx, _)| idx == k)
+                && leader != TabLeader::None
+            {
+                let st = &shaped.styles[c.style as usize];
+                let (ch, idx, pad_scale) = match leader {
+                    TabLeader::Dot => ('.', 0, 0.35),
+                    TabLeader::Hyphen => ('-', 1, 0.25),
+                    TabLeader::Underscore => ('_', 2, 0.0),
+                    TabLeader::MiddleDot => ('\u{00B7}', 3, 0.35),
+                    TabLeader::None => unreachable!(),
+                };
+                let glyph_adv = st.leader_adv[idx].max(1.0);
+                let pad = if pad_scale == 0.0 { 0.0 } else { (glyph_adv * pad_scale).min(1.5) };
+                let tab_x = xs[k];
+                let tab_w = advs[k];
+                let start_x = if leader == TabLeader::Underscore {
+                    tab_x
+                } else {
+                    ((tab_x + pad) / glyph_adv).ceil() * glyph_adv
+                };
+                let end_x = tab_x + tab_w - pad;
+                if end_x >= start_x + glyph_adv * 0.9 {
+                    let count = (((end_x - start_x) / glyph_adv).floor() as usize).min(400);
+                    if count > 0 {
+                        let text: String = std::iter::repeat_n(ch, count).collect();
+                        leaders.push(TabLeaderPlace {
+                            line: li as u32,
+                            x: start_x,
+                            w: count as f32 * glyph_adv,
+                            style: c.style,
+                            leader,
+                            text: Arc::from(text),
+                        });
+                    }
+                }
+            }
             if let Kind::Object(o) = c.kind {
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
@@ -697,5 +752,5 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32]) -> 
             frags.push(f);
         }
     }
-    (frags, objs)
+    (frags, objs, leaders)
 }

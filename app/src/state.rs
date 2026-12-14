@@ -51,7 +51,16 @@ pub enum Dialog {
     ImageOptions,
     /// Native print dialog (CUPS printers, Save as PDF, page ranges, copies, duplex).
     Print,
+    /// Format > Columns > More options…
+    Columns,
     Error(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ColumnsDialog {
+    pub count: u16,
+    pub spacing: TextEdit,
+    pub sep: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,6 +203,7 @@ pub struct App {
     pub watermark_dialog: WatermarkDialog,
     pub hf_dialog: HfDialog,
     pub print_dialog: PrintDialog,
+    pub columns_dialog: ColumnsDialog,
     pub versions: Vec<crate::history::Version>,
     /// The equation being typed, and the one it replaces (its object's position).
     pub equation: TextEdit,
@@ -231,6 +241,7 @@ pub struct App {
     pub raster_failed: std::collections::HashSet<Arc<str>>,
     /// Recoloured pictures drawing asked for and didn't have yet (decoded by `poll`).
     pub want_adjusted: std::cell::RefCell<Vec<(Arc<str>, ImageAdjust)>>,
+    pub want_media: std::cell::RefCell<Vec<Arc<str>>>,
     pub images_ready: usize,
     pub fonts: Vec<String>,
     /// Input-method composition shown at the caret.
@@ -304,6 +315,7 @@ impl App {
             watermark_dialog: Default::default(),
             hf_dialog: Default::default(),
             print_dialog: Default::default(),
+            columns_dialog: Default::default(),
             versions: Vec::new(),
             equation: TextEdit::default(),
             equation_target: None,
@@ -329,6 +341,7 @@ impl App {
             rastering: Default::default(),
             raster_failed: Default::default(),
             want_adjusted: Default::default(),
+            want_media: Default::default(),
             images_ready: 0,
             fonts: Vec::new(),
             preedit: String::new(),
@@ -450,6 +463,26 @@ impl App {
         Ok(())
     }
 
+    /// Registers any embedded DOCX fonts in the active document with Rune's text renderer (once per unique font).
+    pub fn register_embedded_fonts(&self) {
+        use std::collections::HashSet;
+        use std::hash::{Hash, Hasher};
+        use std::sync::{Mutex, OnceLock};
+        if self.ed.doc.embedded_fonts.is_empty() {
+            return;
+        }
+        static REGISTERED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+        let mut set = REGISTERED.get_or_init(Default::default).lock().unwrap();
+        for f in self.ed.doc.embedded_fonts.iter() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            f.data.hash(&mut h);
+            if set.insert(h.finish()) {
+                let leaked: &'static [u8] = Box::leak(f.data.to_vec().into_boxed_slice());
+                rune::text::add_static_font(leaked);
+            }
+        }
+    }
+
     /// Replaces the open document (keeping the window's state and warm font engine), as `path`
     /// when it has one.
     pub fn load_doc(&mut self, doc: Document, path: Option<PathBuf>) {
@@ -461,6 +494,7 @@ impl App {
             .unwrap_or_else(|| "Untitled document".into());
         self.engine.clear_cache();
         self.ed = Editor::new(doc);
+        self.register_embedded_fonts();
         self.path = path.clone();
         self.title = TextEdit::new(title);
         self.find_bar = false;
@@ -481,6 +515,7 @@ impl App {
         self.rastering.clear();
         self.raster_failed.clear();
         self.want_adjusted.borrow_mut().clear();
+        self.want_media.borrow_mut().clear();
         self.images_ready = 0;
         self.preedit.clear();
         self.toast = None;
@@ -635,11 +670,43 @@ impl App {
     }
 
     /// Decodes every image the document uses (off-thread; the cache wakes the window).
+    /// Decodes only images appearing on the first two pages for instant startup; remaining
+    /// pages decode on demand when scrolled into view (`want_media`).
     pub fn preload_images(&mut self) {
-        let names: Vec<Arc<str>> = self.ed.doc.media.iter().map(|m| m.name.clone()).collect();
+        let mut names: Vec<Arc<str>> = Vec::new();
+        for page in self.layout.pages.iter().take(2) {
+            for it in page.items.iter().chain(page.hf_items.iter()) {
+                match it {
+                    quire_layout::Item::Image { media, .. } => names.push(media.clone()),
+                    quire_layout::Item::Para(pp) => {
+                        for o in &pp.layout.shaped.objects {
+                            if let quire_layout::ObjBox::Image { media, .. } = o {
+                                names.push(media.clone());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
         for n in names {
             let _ = self.image(&n);
         }
+    }
+
+    /// Loads any visible images requested during the last draw pass.
+    pub fn load_wanted_media(&mut self) -> bool {
+        let wanted = std::mem::take(&mut *self.want_media.borrow_mut());
+        let mut loaded = false;
+        for name in wanted {
+            if !self.decoded.contains_key(&name) && !self.rastering.contains(&name) && !self.raster_failed.contains(&name) {
+                let _ = self.image(&name);
+                loaded = true;
+            }
+        }
+        loaded
     }
 
     // ---- vertical caret movement --------------------------------------------------------------

@@ -59,6 +59,8 @@ pub enum Cmd {
     Color(Option<Rgb>),
     Highlight(Option<Rgb>),
     Style(&'static str),
+    /// Update a paragraph style definition to match the caret's current formatting.
+    UpdateStyle(&'static str),
     Align(Align),
     LineSpacing(f32),
     ToggleSpaceBefore,
@@ -83,6 +85,8 @@ pub enum Cmd {
     Shortcuts,
     ToggleSpelling,
     Columns(u16),
+    ToggleColumnSep,
+    ColumnsOptions,
     /// Replace the misspelled word at the caret.
     Correct(String),
     /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
@@ -465,6 +469,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
             s.ed.set_style(id);
         }
+        Cmd::UpdateStyle(id) => update_style_to_match(s, id),
         Cmd::Align(a) => s.ed.set_align(a),
         Cmd::LineSpacing(m) => s.ed.set_line_spacing(LineSpacing::Multiple(m)),
         Cmd::ToggleSpaceBefore => {
@@ -487,32 +492,27 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.prefs.save();
         }
         Cmd::Columns(n) => {
-            // The caret's section: the one ending at or after its top-level block.
-            s.ed.checkpoint(EditKind::Other);
-            let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
-            let set = |sect: &mut Section| {
+            edit_caret_section(s, |sect| {
                 sect.columns = n;
                 sect.column_widths.clear();
-                sect.column_space = 720;
-                // Drop a preserved w:cols so the new count is what gets saved.
-                if let Some(x) = &sect.extra
-                    && x.contains("<w:cols")
-                {
-                    let cleaned = strip_element(x, "w:cols");
-                    sect.extra = (!cleaned.is_empty()).then(|| cleaned.into());
+                if sect.column_space <= 0 {
+                    sect.column_space = 720;
                 }
+            });
+        }
+        Cmd::ToggleColumnSep => {
+            edit_caret_section(s, |sect| {
+                sect.column_sep = !sect.column_sep;
+            });
+        }
+        Cmd::ColumnsOptions => {
+            let sect = caret_section(s);
+            s.columns_dialog = crate::state::ColumnsDialog {
+                count: sect.columns.clamp(1, 3),
+                spacing: TextEdit::new(format!("{:.2}", units::twips_to_pt(sect.column_space) / 72.0)),
+                sep: sect.column_sep,
             };
-            let owner = s.ed.doc.body[i..].iter().position(|b| b.as_para().is_some_and(|p| p.section.is_some())).map(|k| i + k);
-            match owner {
-                Some(k) => {
-                    if let Some(p) = s.ed.doc.para_mut(Story::Body, &[k as u32])
-                        && let Some(sect) = p.section.as_mut()
-                    {
-                        set(Arc::make_mut(sect));
-                    }
-                }
-                None => set(Arc::make_mut(&mut s.ed.doc.final_section)),
-            }
+            s.dialog = Some(Dialog::Columns);
         }
         Cmd::Correct(word) => {
             if let Some((a, b)) = misspelled_at_caret(s) {
@@ -1068,6 +1068,80 @@ fn add_missing_style(s: &mut App, id: &str) {
         Arc::make_mut(&mut s.ed.doc.styles).upsert(st);
         s.ed.doc.styles_changed();
     }
+}
+
+/// The section covering the caret's current top-level block.
+pub fn caret_section(s: &App) -> Arc<Section> {
+    let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+    s.ed.doc.section_at(i).clone()
+}
+
+/// Mutates the caret's section as one undoable step.
+pub fn edit_caret_section(s: &mut App, f: impl FnOnce(&mut Section)) {
+    s.ed.checkpoint(EditKind::Other);
+    let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+    let owner = s.ed.doc.body[i..].iter().position(|b| b.as_para().is_some_and(|p| p.section.is_some())).map(|k| i + k);
+    let apply = |sect: &mut Section| {
+        f(sect);
+        if let Some(x) = &sect.extra
+            && x.contains("<w:cols")
+        {
+            let cleaned = strip_element(x, "w:cols");
+            sect.extra = (!cleaned.is_empty()).then(|| cleaned.into());
+        }
+    };
+    match owner {
+        Some(k) => {
+            if let Some(p) = s.ed.doc.para_mut(Story::Body, &[k as u32])
+                && let Some(sect) = p.section.as_mut()
+            {
+                apply(Arc::make_mut(sect));
+            }
+        }
+        None => apply(Arc::make_mut(&mut s.ed.doc.final_section)),
+    }
+}
+
+/// Applies the Columns dialog settings to the caret's section.
+pub fn apply_columns(s: &mut App) {
+    let count = s.columns_dialog.count.clamp(1, 3);
+    let inches = s.columns_dialog.spacing.text.trim().parse::<f32>().unwrap_or(0.5).clamp(0.0, 3.0);
+    let space = (inches * 1440.0).round() as i32;
+    let sep = s.columns_dialog.sep;
+    edit_caret_section(s, |sect| {
+        sect.columns = count;
+        sect.column_widths.clear();
+        sect.column_space = space;
+        sect.column_sep = sep;
+    });
+    s.dialog = None;
+}
+
+/// Updates paragraph style `id` to match the caret's resolved formatting (Google Docs "Update X to match").
+fn update_style_to_match(s: &mut App, id: &str) {
+    if s.ed.doc.styles.get(id).is_none() {
+        add_missing_style(s, id);
+    }
+    let Some(mut st) = s.ed.doc.styles.get(id).cloned() else { return };
+    let chars = s.ed.resolved_caret().without_link();
+    let para = current_para_props(s);
+    s.ed.checkpoint(EditKind::Other);
+    st.chars.fonts = chars.fonts;
+    st.chars.size = chars.size;
+    st.chars.bold = chars.bold;
+    st.chars.italic = chars.italic;
+    st.chars.underline = chars.underline;
+    st.chars.underline_color = chars.underline_color;
+    st.chars.color = chars.color;
+    st.para.align = para.align;
+    st.para.line = para.line;
+    st.para.space_before = para.space_before;
+    st.para.space_after = para.space_after;
+    let name = st.name.clone();
+    Arc::make_mut(&mut s.ed.doc.styles).upsert(st);
+    s.ed.doc.styles_changed();
+    s.ed.set_style(id);
+    s.toast(format!("Updated {name} to match"));
 }
 
 fn change_case(s: &mut App, c: u8) {

@@ -153,7 +153,13 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         }
     }
     if let Some(u) = c.underline {
-        k.push(("w:u", format!("<w:u w:val=\"{}\"/>", u.as_ooxml())));
+        if let Some(col) = c.underline_color
+            && col != Color::Auto
+        {
+            k.push(("w:u", format!("<w:u w:val=\"{}\" w:color=\"{}\"/>", u.as_ooxml(), color_val(col))));
+        } else {
+            k.push(("w:u", format!("<w:u w:val=\"{}\"/>", u.as_ooxml())));
+        }
     }
     if let Some(s) = shd {
         k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
@@ -429,15 +435,65 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         t.push_str("/>");
         k.push(("w:pgNumType", t));
     }
-    let source_cols = s.extra.as_deref().is_some_and(|e| e.contains("<w:cols"));
-    if !source_cols {
-        k.push(("w:cols", format!("<w:cols w:space=\"{}\"{}/>", s.column_space, if s.columns > 1 { format!(" w:num=\"{}\"", s.columns) } else { String::new() })));
+    if let Some(pb) = s.page_borders
+        && !pb.borders.is_empty()
+    {
+        let mut t = String::from("<w:pgBorders");
+        if pb.offset_from == PageBorderOffset::Page {
+            t.push_str(" w:offsetFrom=\"page\"");
+        } else {
+            t.push_str(" w:offsetFrom=\"text\"");
+        }
+        if pb.first_page_only {
+            t.push_str(" w:display=\"firstPage\"");
+        } else if pb.not_first_page {
+            t.push_str(" w:display=\"notFirstPage\"");
+        }
+        t.push('>');
+        for (name, b) in [
+            ("w:top", pb.borders.top),
+            ("w:left", pb.borders.left),
+            ("w:bottom", pb.borders.bottom),
+            ("w:right", pb.borders.right),
+        ] {
+            if let Some(b) = b {
+                t.push_str(&border_xml(name, &b));
+            }
+        }
+        t.push_str("</w:pgBorders>");
+        k.push(("w:pgBorders", t));
+    }
+    let sep = if s.column_sep { " w:sep=\"1\"" } else { "" };
+    if !s.column_widths.is_empty() {
+        let mut t = format!("<w:cols w:num=\"{}\" w:equalWidth=\"0\"{sep}>", s.column_widths.len());
+        for (i, &(w, sp)) in s.column_widths.iter().enumerate() {
+            if i + 1 < s.column_widths.len() {
+                write!(t, "<w:col w:w=\"{w}\" w:space=\"{sp}\"/>").ok();
+            } else {
+                write!(t, "<w:col w:w=\"{w}\"/>").ok();
+            }
+        }
+        t.push_str("</w:cols>");
+        k.push(("w:cols", t));
+    } else {
+        let num = if s.columns > 1 { format!(" w:num=\"{}\"", s.columns) } else { String::new() };
+        k.push(("w:cols", format!("<w:cols w:space=\"{}\"{num}{sep}/>", s.column_space)));
     }
     if s.title_page {
         k.push(("w:titlePg", "<w:titlePg/>".into()));
     }
     let mut out = String::new();
-    let extra = s.extra.as_deref().map(|e| strip_known(e, &[("w:headerReference", String::new()), ("w:footerReference", String::new()), ("w:type", String::new()), ("w:pgSz", String::new()), ("w:pgMar", String::new()), ("w:pgNumType", String::new()), ("w:titlePg", String::new())]));
+    let extra = s.extra.as_deref().map(|e| strip_known(e, &[
+        ("w:headerReference", String::new()),
+        ("w:footerReference", String::new()),
+        ("w:type", String::new()),
+        ("w:pgSz", String::new()),
+        ("w:pgMar", String::new()),
+        ("w:pgBorders", String::new()),
+        ("w:pgNumType", String::new()),
+        ("w:cols", String::new()),
+        ("w:titlePg", String::new()),
+    ]));
     ordered("w:sectPr", k, extra.as_deref(), SECT_ORDER, &mut out);
     out
 }

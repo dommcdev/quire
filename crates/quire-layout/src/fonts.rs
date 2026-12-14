@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use parley::fontique::{Blob, FamilyId};
 use parley::{FontContext, FontData};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use skrifa::raw::TableProvider;
+use std::hash::{Hash, Hasher};
 
 /// Fonts compiled into the app (SIL OFL): `(family, bytes)`.
 pub const BUNDLED: &[&[u8]] = &[
@@ -123,6 +124,7 @@ pub struct FontSystem {
     pub fcx: FontContext,
     resolved: FxHashMap<String, &'static str>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
+    embedded: FxHashSet<u64>,
     pub default_sans: &'static str,
     pub default_serif: &'static str,
     pub default_mono: &'static str,
@@ -145,6 +147,7 @@ impl FontSystem {
             fcx,
             resolved: FxHashMap::default(),
             metrics: FxHashMap::default(),
+            embedded: FxHashSet::default(),
             default_sans: "sans-serif",
             default_serif: "serif",
             default_mono: "monospace",
@@ -250,6 +253,20 @@ impl FontSystem {
         let m = compute_metrics(font.data.data(), font.index).unwrap_or(LineMetrics::FALLBACK);
         self.metrics.insert(key, m);
         m
+    }
+
+    /// Registers an embedded document font once per unique content hash. Returns `true` if newly
+    /// registered (callers should clear layout caches so substituted names re-resolve).
+    pub fn register_embedded(&mut self, data: &[u8]) -> bool {
+        let mut h = FxHasher::default();
+        data.hash(&mut h);
+        let id = h.finish();
+        if !self.embedded.insert(id) {
+            return false;
+        }
+        self.fcx.collection.register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        self.resolved.clear();
+        true
     }
 }
 

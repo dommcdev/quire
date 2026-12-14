@@ -104,10 +104,10 @@ fn setup(s: &mut App, waker: Waker) {
     for f in quire_layout::BUNDLED {
         rune::text::add_static_font(f);
     }
+    s.register_embedded_fonts();
     s.images = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);
     s.preload_images();
-    s.fonts = s.engine.shaper.fonts.families();
 }
 
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
@@ -119,7 +119,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.set_title(title.clone());
         s.shown_title = title;
     }
-    // Decoded images arrive asynchronously.
+    // Decoded images arrive asynchronously; off-screen pages load on demand when scrolled in.
+    if !s.want_media.borrow().is_empty() && s.load_wanted_media() {
+        changed = true;
+    }
     if !s.want_adjusted.borrow().is_empty() {
         s.make_adjusted();
     }

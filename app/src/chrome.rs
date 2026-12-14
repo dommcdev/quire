@@ -142,7 +142,20 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]).icon(&ic::NUMBERS))
         .item(item("Watermark…", Cmd::Watermark).icon(&ic::BRANDING_WATERMARK));
-    let styles: Vec<MenuEntry> = STYLES.iter().map(|(id, name)| entry(name, Cmd::Style(id))).collect();
+    let styles: Vec<MenuEntry> = STYLES
+        .iter()
+        .map(|(id, name)| {
+            MenuEntry::item(
+                MenuItem::new(*name).submenu(
+                    vec![
+                        entry(&format!("Apply '{name}'"), Cmd::Style(id)),
+                        entry(&format!("Update '{name}' to match"), Cmd::UpdateStyle(id)),
+                    ],
+                    false,
+                ),
+            )
+        })
+        .collect();
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
     let format = Menu::new("m-format")
         .item(
@@ -179,7 +192,23 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .icon(&ic::FORMAT_ALIGN_LEFT),
         )
         .item(sub("Line & paragraph spacing", spacing_entries()).icon(&ic::FORMAT_LINE_SPACING))
-        .item(sub("Columns", vec![entry("One column", Cmd::Columns(1)), entry("Two columns", Cmd::Columns(2)), entry("Three columns", Cmd::Columns(3))]).icon(&ic::VIEW_COLUMN))
+        .item(
+            sub(
+                "Columns",
+                {
+                    let sect = cmd::caret_section(s);
+                    vec![
+                        MenuEntry::item(item("One column", Cmd::Columns(1)).checked(sect.columns <= 1)),
+                        MenuEntry::item(item("Two columns", Cmd::Columns(2)).checked(sect.columns == 2)),
+                        MenuEntry::item(item("Three columns", Cmd::Columns(3)).checked(sect.columns == 3)),
+                        MenuEntry::Separator,
+                        MenuEntry::item(item("Line between columns", Cmd::ToggleColumnSep).checked(sect.column_sep)),
+                        entry("More options…", Cmd::ColumnsOptions),
+                    ]
+                },
+            )
+            .icon(&ic::VIEW_COLUMN),
+        )
         .item(
             sub(
                 "Bullets & numbering",
@@ -455,6 +484,9 @@ fn sep() -> El {
 fn dropdown(s: &App, k: &Kit, layer: &mut Vec<El>, key: &'static str, trigger: El, entries: Vec<MenuEntry>, min_w: f32) -> El {
     let trigger = trigger.key(format!("{key}-btn")).on_press(move |s: &mut App| {
         s.menu = None;
+        if key == "dd-font" && s.fonts.is_empty() {
+            s.fonts = s.engine.shaper.fonts.families();
+        }
         s.dropdown = if s.dropdown == Some(key) { None } else { Some(key) };
     });
     let mut m = Menu::new(key).trigger(trigger).open(s.dropdown == Some(key)).min_width(min_w).on_close(|s: &mut App| s.dropdown = None);
@@ -557,7 +589,22 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|&z| MenuEntry::item(item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0))))
         .chain([MenuEntry::item(item("Fit", Cmd::ZoomFit))])
         .collect();
-    let style_entries = STYLES.iter().map(|(id, n)| MenuEntry::item(item(n, Cmd::Style(id)).checked(*id == style_id))).collect();
+    let style_entries = STYLES
+        .iter()
+        .map(|(id, n)| {
+            MenuEntry::item(
+                item(n, Cmd::Style(id))
+                    .checked(*id == style_id)
+                    .submenu(
+                        vec![
+                            entry(&format!("Apply '{n}'"), Cmd::Style(id)),
+                            entry(&format!("Update '{n}' to match"), Cmd::UpdateStyle(id)),
+                        ],
+                        false,
+                    ),
+            )
+        })
+        .collect();
     let mut font_names: Vec<String> = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Courier New", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"].iter().map(|s| s.to_string()).collect();
     for f in &s.fonts {
         if font_names.len() > 60 {
@@ -1543,6 +1590,57 @@ pub fn dialog(s: &App) -> Option<El> {
             )
         }
         Dialog::Error(e) => card("Something went wrong", 440.0, col().gap(16.0).w_full().child(text(e.clone()).font(theme::UI).color(theme::text()).wrap()).child(row().w_full().child(spacer()).child(button("OK", true, |s, _| s.dialog = None)))),
+        Dialog::Columns => {
+            let d = &s.columns_dialog;
+            let opt = |n: u16, label: &'static str, on: bool| {
+                row()
+                    .h(32.0)
+                    .px(14.0)
+                    .center()
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                    .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
+                    .hover(theme::hover())
+                    .child(text(label).font(theme::UI_MEDIUM).color(if on { theme::accent() } else { theme::text() }))
+                    .on_press(move |s: &mut App| s.columns_dialog.count = n)
+            };
+            card(
+                "Column options",
+                360.0,
+                col()
+                    .gap(14.0)
+                    .w_full()
+                    .child(text("Number of columns").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(row().gap(8.0).child(opt(1, "1", d.count == 1)).child(opt(2, "2", d.count == 2)).child(opt(3, "3", d.count == 3)))
+                    .child(text("Spacing (inches)").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(field(&d.spacing, "col-spacing", "0.50", |s| &mut s.columns_dialog.spacing).on_submit(|s: &mut App, _| cmd::apply_columns(s)))
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .cursor(rune::Cursor::Pointer)
+                            .child(
+                                el().size(16.0, 16.0)
+                                    .radius(3.0)
+                                    .outline(1.5, 0.0, if d.sep { theme::accent() } else { theme::icon() })
+                                    .fill(if d.sep { theme::accent() } else { Color::TRANSPARENT })
+                                    .center()
+                                    .children(d.sep.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
+                            )
+                            .child(text("Line between columns").font(theme::UI).color(theme::text()))
+                            .on_press(|s: &mut App| s.columns_dialog.sep = !s.columns_dialog.sep),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .child(spacer())
+                            .child(button("Cancel", false, |s, _| s.dialog = None))
+                            .child(button("Apply", true, |s, _| cmd::apply_columns(s))),
+                    ),
+            )
+        }
         Dialog::About => card(
             "Quire",
             420.0,

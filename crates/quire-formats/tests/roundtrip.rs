@@ -860,3 +860,116 @@ fn shape_text_edit_roundtrip() {
         "Updated line 2"
     );
 }
+
+#[test]
+fn underline_styles_and_colors_roundtrip() {
+    let mut doc = Document::default();
+    doc.body.clear();
+    let cases = [
+        ("Double red", Underline::Double, Some(Color::Rgb(Rgb(0xCC0000)))),
+        ("Wave blue", Underline::Wave, Some(Color::Rgb(Rgb(0x1155CC)))),
+        ("Words only", Underline::Words, Some(Color::Rgb(Rgb(0x228833)))),
+        ("Thick auto", Underline::Thick, None),
+    ];
+    for (text, u, col) in cases {
+        let mut c = CharProps::default();
+        c.underline = Some(u);
+        c.underline_color = col;
+        doc.body.push(Block::para(Paragraph::new(text, Arc::new(c))));
+    }
+    for (fmt, name) in [(quire_formats::SaveFormat::Docx, "u.docx"), (quire_formats::SaveFormat::Odt, "u.odt")] {
+        let bytes = quire_formats::save(&doc, fmt).unwrap();
+        let back = quire_formats::open(&bytes, name).unwrap();
+        for (i, (_, u, col)) in cases.iter().enumerate() {
+            let p = back.para(Story::Body, &[i as u32]).unwrap();
+            let r = &p.runs[0].props;
+            assert_eq!(r.underline, Some(*u), "{name} para {i}");
+            if let Some(Color::Rgb(rgb)) = col {
+                assert_eq!(r.underline_color, Some(Color::Rgb(*rgb)), "{name} para {i} color");
+            }
+        }
+    }
+}
+
+#[test]
+fn page_borders_and_column_separator_roundtrip() {
+    let mut doc = Document::default();
+    let s = Arc::make_mut(&mut doc.final_section);
+    s.columns = 2;
+    s.column_space = 720;
+    s.column_sep = true;
+    let b = Border { style: BorderStyle::Double, size: 12, space: 24, color: Color::Rgb(Rgb(0x336699)) };
+    s.page_borders = Some(PageBorders {
+        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        offset_from: PageBorderOffset::Page,
+        first_page_only: true,
+        not_first_page: false,
+    });
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "pb.docx").unwrap();
+    assert_eq!(back.final_section.columns, 2);
+    assert!(back.final_section.column_sep);
+    let pb = back.final_section.page_borders.expect("page borders");
+    assert_eq!(pb.offset_from, PageBorderOffset::Page);
+    assert!(pb.first_page_only);
+    assert_eq!(pb.borders.top.unwrap().style, BorderStyle::Double);
+    assert_eq!(pb.borders.top.unwrap().color, Color::Rgb(Rgb(0x336699)));
+}
+
+/// Embedded `.odttf` fonts referenced from `word/fontTable.xml` are XOR-deobfuscated via
+/// `w:fontKey` (ECMA-376 §17.8.1) and preserved on round-trip.
+#[test]
+fn embedded_odttf_font_deobfuscation() {
+    let doc = Document::default();
+    let guid = "{11223344-5566-7788-99AA-BBCCDDEEFF00}";
+    let key: [u8; 16] = [
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00,
+    ];
+    // Synthetic SFNT header (\x00\x01\x00\x00 ...) obfuscated per OOXML §17.8.1.
+    let mut plain = vec![0u8, 1, 0, 0, 0, 12, 0, 128, 0, 3, 0, 64];
+    plain.extend_from_slice(&[0x5Au8; 52]);
+    let mut obf = plain.clone();
+    for i in 0..32 {
+        obf[i] ^= key[15 - (i % 16)];
+    }
+    let font_table = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:fonts xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:font w:name=\"CustomTestFont\"><w:embedRegular r:id=\"rId1\" w:fontKey=\"{guid}\"/></w:font></w:fonts>"
+    );
+    let ft_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/font\" Target=\"fonts/font1.odttf\"/></Relationships>";
+    let base = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zip_in = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
+    let mut out_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut out_buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zip_in.len() {
+            let mut f = zip_in.by_index(i).unwrap();
+            let name = f.name().to_owned();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+            if name == "word/_rels/document.xml.rels" {
+                let s = String::from_utf8(data).unwrap().replace(
+                    "</Relationships>",
+                    "<Relationship Id=\"rId99\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable\" Target=\"fontTable.xml\"/></Relationships>",
+                );
+                data = s.into_bytes();
+            }
+            zw.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zw, &data).unwrap();
+        }
+        for (p, d) in [
+            ("word/fontTable.xml", font_table.as_bytes()),
+            ("word/_rels/fontTable.xml.rels", ft_rels.as_bytes()),
+            ("word/fonts/font1.odttf", obf.as_slice()),
+        ] {
+            zw.start_file(p, opts).unwrap();
+            std::io::Write::write_all(&mut zw, d).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    let opened = quire_formats::open(out_buf.get_ref(), "font.docx").unwrap();
+    assert_eq!(opened.embedded_fonts.len(), 1);
+    assert_eq!(&*opened.embedded_fonts[0].family, "CustomTestFont");
+    assert_eq!(&*opened.embedded_fonts[0].data, plain.as_slice());
+}

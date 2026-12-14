@@ -207,13 +207,20 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
             Underline::Dashed => ("dash", ""),
             Underline::Wave => ("wave", ""),
             Underline::Thick => ("solid", " style:text-underline-width=\"bold\""),
+            Underline::Words => ("solid", " style:text-underline-mode=\"skip-white-space\""),
             _ => ("solid", ""),
         };
         write!(s, " style:text-underline-style=\"{st}\"{ty}").ok();
         if u != Underline::None {
-            s.push_str(
-                " style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"",
-            );
+            if u != Underline::Thick {
+                s.push_str(" style:text-underline-width=\"auto\"");
+            }
+            match c.underline_color {
+                Some(Color::Rgb(rgb)) => {
+                    write!(s, " style:text-underline-color=\"#{}\"", rgb.hex()).ok();
+                }
+                _ => s.push_str(" style:text-underline-color=\"font-color\""),
+            }
         }
     }
     if let Some(st) = c.strike {

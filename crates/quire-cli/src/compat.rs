@@ -274,6 +274,58 @@ pub fn generate_fixtures(dir: &Path) {
         doc.body.push(Block::para(p2));
         save_fixture(dir, "08-equations-shapes.docx", &doc);
     }
+
+    // 9. Underline styles & colours, tab leaders, page borders, two columns with separator, endnotes.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let sect = Arc::make_mut(&mut doc.final_section);
+        sect.columns = 2;
+        sect.column_space = 720;
+        sect.column_sep = true;
+        let pb_edge = Border { style: BorderStyle::Single, size: 8, space: 24, color: Color::Rgb(Rgb(0x3B5998)) };
+        sect.page_borders = Some(PageBorders {
+            borders: Borders { top: Some(pb_edge), bottom: Some(pb_edge), left: Some(pb_edge), right: Some(pb_edge), ..Default::default() },
+            offset_from: PageBorderOffset::Page,
+            first_page_only: false,
+            not_first_page: false,
+        });
+        for (label, u, col) in [
+            ("Double red underline", Underline::Double, Some(Color::Rgb(Rgb(0xCC0000)))),
+            ("Wavy blue underline", Underline::Wave, Some(Color::Rgb(Rgb(0x1A73E8)))),
+            ("Words only green underline", Underline::Words, Some(Color::Rgb(Rgb(0x188038)))),
+            ("Thick dashed underline", Underline::Dashed, Some(Color::Rgb(Rgb(0x8E24AA)))),
+        ] {
+            doc.body.push(para_with(
+                label,
+                ParaProps { space_after: Some(120), ..Default::default() },
+                CharProps { underline: Some(u), underline_color: col, ..Default::default() },
+            ));
+        }
+        for (leader, name) in [
+            (TabLeader::Dot, "Dot leader\t1"),
+            (TabLeader::Hyphen, "Hyphen leader\t2"),
+            (TabLeader::Underscore, "Underscore\t3"),
+        ] {
+            doc.body.push(para_with(
+                name,
+                ParaProps {
+                    tabs: Some(Arc::from([TabStop { pos: 4000, align: TabAlign::Right, leader }])),
+                    space_after: Some(80),
+                    ..Default::default()
+                },
+                CharProps::default(),
+            ));
+        }
+        let mut ep_ref = Paragraph::new("Paragraph referencing an endnote", Arc::default());
+        ep_ref.insert_object(ep_ref.len(), Inline::EndnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
+        ep_ref.insert_str(ep_ref.len(), ".", &Arc::default());
+        doc.body.push(Block::para(ep_ref));
+        let mut ep = Paragraph::new(" Endnote rendered at the end with Roman numeral.", Arc::default());
+        ep.insert_object(0, Inline::EndnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
+        Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
+        save_fixture(dir, "09-decorations-columns-endnotes.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.

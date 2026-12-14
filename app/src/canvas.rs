@@ -78,6 +78,10 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
         {
             frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
         }
+        for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
+            let st = &sh.styles[ld.style as usize];
+            frag(&ld.text, st, pp.x + ld.x, baseline, k, out);
+        }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
@@ -97,9 +101,41 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             let thick = st.underline_thickness.max(0.6);
             if st.underline != Underline::None {
                 let y = baseline - st.shift - st.underline_pos;
-                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
-                if st.underline == Underline::Double {
-                    out.push(rect(x, y + thick * 2.0, f.w, thick, rgb(st.color), k));
+                let ucol = rgb(st.underline_color.unwrap_or(st.color));
+                for (ux, uw) in quire_layout::underline_spans(pl, f, st.underline) {
+                    let ux = pp.x + ux;
+                    match st.underline {
+                        Underline::None => {}
+                        Underline::Single | Underline::Words => {
+                            out.push(rect(ux, y, uw, thick, ucol, k));
+                        }
+                        Underline::Double => {
+                            let t = (thick * 0.85).max(0.5);
+                            out.push(rect(ux, y, uw, t, ucol, k));
+                            out.push(rect(ux, y + t * 2.1, uw, t, ucol, k));
+                        }
+                        Underline::Thick => {
+                            out.push(rect(ux, y, uw, thick * 1.9, ucol, k));
+                        }
+                        Underline::Dotted => {
+                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dotted) {
+                                out.push(rect(dx, dy, dw, dh, ucol, k));
+                            }
+                        }
+                        Underline::Dashed => {
+                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dashed) {
+                                out.push(rect(dx, dy, dw, dh, ucol, k));
+                            }
+                        }
+                        Underline::Wave => {
+                            let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, uw, (thick * 1.1).max(0.9), (thick * 2.2).max(1.8))
+                                .into_iter()
+                                .map(|p| [p[0] * k, p[1] * k])
+                                .collect();
+                            let sh = rune::Shape::new().stroke_with(pts, false, (thick * 0.85 * k).max(0.75), rune::LineCap::Round, ucol);
+                            out.push(el().absolute(ux * k, (y + thick * 0.5) * k).size(1.0, 1.0).shape(sh).inert());
+                        }
+                    }
                 }
             }
             if st.strike || st.dstrike {
@@ -244,6 +280,10 @@ fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32)
     match app.decoded.get(media) {
         Some(img) if img.error().is_none() => e.pixels(img.pixels()),
         None if app.rastering.contains(media) && !app.raster_failed.contains(media) => e.fill(Color::srgb(0xF8F9FA)),
+        None if !app.raster_failed.contains(media) && app.ed.doc.media(media).is_some() => {
+            app.want_media.borrow_mut().push(media.clone());
+            e.fill(Color::srgb(0xF8F9FA))
+        }
         _ => e.fill(Color::srgb(0xF1F3F4)).outline(1.0, 0.0, Color::srgb(0xDADCE0)).center().clip_soft(0.0).child(
             rune::icon(&crate::icons::IMAGE, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6)),
         ),
@@ -391,6 +431,102 @@ fn page_el(app: &App, i: usize) -> El {
         let visible = phase % 2 == 0 || app.now - app.blink_epoch > 10.0;
         let caret = el().key("caret").absolute(cx * k - 1.0, y * k).size(2.0, (h * k).max(8.0)).ime_cursor();
         kids.push(if visible && app.dialog.is_none() { caret.fill(theme::caret()) } else { caret });
+        // Inline link preview card when the caret sits inside a hyperlink (like Google Docs).
+        if app.dialog.is_none()
+            && app.menu.is_none()
+            && app.dropdown.is_none()
+            && app.ctx_menu.is_none()
+            && let Some(url) = app
+                .ed
+                .doc
+                .para_at(&sel.focus)
+                .and_then(|p| {
+                    let off = sel.focus.off();
+                    p.props_at(off.min(p.len()))
+                        .link
+                        .clone()
+                        .or_else(|| (off < p.len()).then(|| p.props_at(off + 1).link.clone()).flatten())
+                })
+        {
+            let label = if url.chars().count() > 34 {
+                format!("{}…", url.chars().take(33).collect::<String>())
+            } else {
+                url.to_string()
+            };
+            let card_w = (label.len() as f32 * 6.8 + 124.0).clamp(180.0, 360.0);
+            let card_h = 34.0;
+            let bx = (cx * k - 12.0).clamp(6.0, (page.w * k - card_w - 6.0).max(6.0));
+            let mut by = (y + h) * k + 6.0;
+            if by + card_h > page.h * k - 6.0 {
+                by = (y * k - card_h - 6.0).max(6.0);
+            }
+            let open_url = url.clone();
+            let copy_url = url.clone();
+            let icon_btn = |icon: &'static rune::Icon, tip: &'static str, f: fn(&mut App, &mut Tx)| {
+                row()
+                    .size(26.0, 26.0)
+                    .center()
+                    .radius(4.0)
+                    .hover(theme::hover())
+                    .cursor(Cursor::Pointer)
+                    .help(tip)
+                    .child(rune::icon(icon, 16.0).color(theme::icon()))
+                    .on_press(move |s: &mut App, tx: &mut Tx| f(s, tx))
+            };
+            kids.push(
+                row()
+                    .key("link-card")
+                    .absolute(bx, by)
+                    .h(card_h)
+                    .px(8.0)
+                    .gap(4.0)
+                    .center_y()
+                    .radius(8.0)
+                    .fill(Color::WHITE)
+                    .shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 65))
+                    .outline(1.0, 0.0, theme::border())
+                    .child(
+                        row()
+                            .h(26.0)
+                            .px(4.0)
+                            .gap(6.0)
+                            .center_y()
+                            .radius(4.0)
+                            .hover(theme::hover())
+                            .cursor(Cursor::Pointer)
+                            .help(url.to_string())
+                            .child(rune::icon(&crate::icons::OPEN_IN_NEW, 15.0).color(theme::accent()))
+                            .child(text(label).font(theme::UI_SMALL).color(theme::accent()))
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                if let Some(anchor) = open_url.strip_prefix('#') {
+                                    if let Some(target) = find_bookmark_or_heading(s, anchor) {
+                                        s.ed.move_to(target, false);
+                                        s.reveal_caret(tx);
+                                    }
+                                } else {
+                                    let _ = tx.open_url(&open_url);
+                                }
+                            }),
+                    )
+                    .child(el().size(1.0, 18.0).fill(theme::border()))
+                    .child(
+                        row()
+                            .size(26.0, 26.0)
+                            .center()
+                            .radius(4.0)
+                            .hover(theme::hover())
+                            .cursor(Cursor::Pointer)
+                            .help("Copy link")
+                            .child(rune::icon(&crate::icons::CONTENT_COPY, 15.0).color(theme::icon()))
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                tx.copy_rich(rune::ClipboardContent::new(copy_url.to_string()));
+                                s.toast("Link copied");
+                            }),
+                    )
+                    .child(icon_btn(&crate::icons::EDIT, "Edit link", |s, tx| crate::cmd::run(s, crate::cmd::Cmd::Link, tx)))
+                    .child(icon_btn(&crate::icons::CLOSE, "Remove link", |s, tx| crate::cmd::apply_link(s, "", tx))),
+            );
+        }
     }
     el().key(format!("page-{i}"))
         .instant_changes()

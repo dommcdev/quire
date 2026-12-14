@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::{Hash, Hasher};
 
 pub use fonts::{BUNDLED, FontSystem, intern};
-pub use para::{Band, Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout};
+pub use para::{Band, Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout, TabLeaderPlace};
 pub use shape::{Cluster, DrawStyle, GlyphRunOut, Kind, ObjBox, Shaped, Shaper, author_color};
 
 /// A paragraph placed on a page: lines `lines` of `layout`, line `i` drawn with its top at
@@ -146,6 +146,58 @@ pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f
         p += on + off;
     }
     out
+}
+
+/// Column-relative `(x, w)` underline spans for `frag`: a single span normally, or one span per
+/// non-whitespace word for `Underline::Words`.
+pub fn underline_spans(pl: &ParaLayout, f: &Frag, style: Underline) -> Vec<(f32, f32)> {
+    if style != Underline::Words {
+        return vec![(f.x, f.w)];
+    }
+    let Some(line) = pl.lines.get(f.line as usize) else { return Vec::new() };
+    let cl = &pl.shaped.clusters;
+    let mut out = Vec::new();
+    let mut cur: Option<(f32, f32)> = None;
+    for k in line.clusters.clone() {
+        let c = &cl[k as usize];
+        if c.end <= f.bytes.start || c.start >= f.bytes.end {
+            continue;
+        }
+        if c.kind == Kind::Space {
+            if let Some((a, b)) = cur.take() {
+                out.push((a, b - a));
+            }
+            continue;
+        }
+        let x0 = pl.xs[k as usize];
+        let x1 = x0 + pl.advs[k as usize];
+        match &mut cur {
+            Some((_, b)) => *b = x1,
+            None => cur = Some((x0, x1)),
+        }
+    }
+    if let Some((a, b)) = cur {
+        out.push((a, b - a));
+    }
+    out
+}
+
+/// Points of a wavy underline along `[x, x + w]` centred vertically on `y`.
+pub fn wave_points(x: f32, y: f32, w: f32, amp: f32, half_period: f32) -> Vec<[f32; 2]> {
+    let step = half_period.max(1.2);
+    let mut pts = Vec::new();
+    let mut px = 0.0f32;
+    let mut sign = -1.0f32;
+    pts.push([x, y]);
+    while px + step < w && pts.len() < 4000 {
+        px += step;
+        pts.push([x + px, y + sign * amp]);
+        sign = -sign;
+    }
+    if px < w {
+        pts.push([x + w, y]);
+    }
+    pts
 }
 
 #[derive(Default)]
@@ -503,6 +555,16 @@ impl Engine {
 
     /// Lays out the whole document.
     pub fn layout(&mut self, doc: &Document) -> DocLayout {
+        if !doc.embedded_fonts.is_empty() {
+            let mut added = false;
+            for f in doc.embedded_fonts.iter() {
+                added |= self.shaper.fonts.register_embedded(&f.data);
+            }
+            if added {
+                self.shaper.clear_metric_cache();
+                self.clear_cache();
+            }
+        }
         self.generation += 1;
         self.last_shaped = 0;
         let out = flow::layout_document(self, doc);

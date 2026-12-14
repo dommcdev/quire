@@ -1066,8 +1066,17 @@ pub(super) fn read_text_props(t: &El, c: &mut CharProps) {
             "dash" | "long-dash" | "dot-dash" => Underline::Dashed,
             "wave" => Underline::Wave,
             _ if t.attr("style:text-underline-type") == Some("double") => Underline::Double,
+            _ if t.attr("style:text-underline-width") == Some("bold") => Underline::Thick,
+            _ if t.attr("style:text-underline-mode") == Some("skip-white-space") => Underline::Words,
             _ => Underline::Single,
         });
+    }
+    if let Some(uc) = t.attr("style:text-underline-color") {
+        if uc == "font-color" {
+            c.underline_color = Some(Color::Auto);
+        } else if let Some(rgb) = parse_color(uc) {
+            c.underline_color = Some(Color::Rgb(rgb));
+        }
     }
     if let Some(s) = t.attr("style:text-line-through-style") {
         let on = s != "none";
