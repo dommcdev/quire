@@ -33,6 +33,7 @@ enum Kind {
     Pie,
     Doughnut,
     Scatter,
+    Radar,
 }
 
 const GRID: u32 = 0xD9D9D9FF;
@@ -185,7 +186,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         cv.rect(0.0, 0.0, w, h, fill, line);
     }
     // The first chart group we draw, and its series.
-    let group = plot.elements().find(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:pieChart" | "c:pie3DChart" | "c:doughnutChart" | "c:scatterChart"));
+    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:radarChart")).collect();
+    let group = groups.first().copied();
     let Some(group) = group else { return cv.parts };
     let kind = match group.name.as_str() {
         "c:barChart" | "c:bar3DChart" => {
@@ -196,16 +198,20 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             }
         }
         "c:lineChart" | "c:line3DChart" => Kind::Line,
-        "c:areaChart" => Kind::Area,
+        "c:areaChart" | "c:area3DChart" => Kind::Area,
         "c:doughnutChart" => Kind::Doughnut,
         "c:scatterChart" => Kind::Scatter,
+        "c:radarChart" => Kind::Radar,
         _ => Kind::Pie,
     };
     let grouping = val(group, "c:grouping").unwrap_or_else(|| "clustered".into());
     let vary = val(group, "c:varyColors").is_some_and(|v| v == "1") && matches!(kind, Kind::Pie | Kind::Doughnut);
+    // A group's series, coloured from accent `first` on.
+    let read_series = |group: &El, kind: Kind, first: usize| -> Vec<Series> {
     let mut series: Vec<Series> = Vec::new();
     for (si, s) in group.children_named("c:ser").enumerate() {
-        let mut ser = Series { markers: kind == Kind::Line || kind == Kind::Scatter, ..Default::default() };
+        let si = si + first;
+        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), ..Default::default() };
         ser.name = s.child("c:tx").map(|t| cache(Some(t)).into_iter().next().map(|p| p.1).unwrap_or_else(|| rich_text(t))).unwrap_or_else(|| format!("Series {}", si + 1));
         ser.cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
         let vals = s.child("c:val").or_else(|| s.child("c:yVal"));
@@ -238,6 +244,17 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             ser.markers = false;
         }
         series.push(ser);
+    }
+    series
+    };
+    let series = read_series(group, kind, 0);
+    // Combination charts: line groups after a column or area group share its axes.
+    let mut overlay: Vec<Series> = Vec::new();
+    if matches!(kind, Kind::Col | Kind::Area) {
+        for g in groups.iter().skip(1).filter(|g| matches!(g.name.as_str(), "c:lineChart" | "c:line3DChart")) {
+            let more = read_series(g, Kind::Line, series.len() + overlay.len());
+            overlay.extend(more);
+        }
     }
     if series.is_empty() {
         return cv.parts;
@@ -278,7 +295,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         let s = &series[0];
         s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]))).collect()
     } else {
-        series.iter().enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
+        series.iter().chain(overlay.iter()).enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
     };
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
     let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
@@ -416,6 +433,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         hi = hi.max(*v);
                     }
                 }
+            }
+            for v in overlay.iter().flat_map(|s| s.vals.iter().flatten()) {
+                lo = lo.min(*v);
+                hi = hi.max(*v);
             }
             if hi <= lo {
                 hi = lo + 1.0;
@@ -591,6 +612,74 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 }
                 _ => {}
             }
+            // Lines over columns (combination charts), through each category's middle.
+            if !horizontal {
+                for s in &overlay {
+                    let c = s.line.or(s.color).unwrap_or(accents[0]);
+                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((px + slot * (at(i) + 0.5), vpos(s.vals[i]?.clamp(vmin, vmax))))).collect();
+                    if pts.is_empty() {
+                        continue;
+                    }
+                    let d: String = pts.iter().enumerate().map(|(k, (x, y))| format!("{}{x} {y} ", if k == 0 { "M" } else { "L" })).collect();
+                    cv.path(d, None, Some(c), 2.25);
+                    if s.markers {
+                        for (x, y) in &pts {
+                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                        }
+                    }
+                }
+            }
+        }
+        Kind::Radar => {
+            // Spokes for the categories, rings for the value axis, a polygon per series.
+            use std::f32::consts::{FRAC_PI_2, TAU};
+            let ncat = series.iter().map(|s| s.vals.len().max(s.cats.len())).max().unwrap_or(0).max(3);
+            let hi = series.iter().flat_map(|s| s.vals.iter().flatten()).fold(0.0f64, |a, v| a.max(*v));
+            let (_, vmax, step) = nice_axis(0.0, hi.max(1e-9));
+            let asize = 9.0;
+            let r = (pw.min(ph) / 2.0 - asize * 2.0).max(4.0);
+            let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
+            let at = |i: usize, v: f64| {
+                let a = -FRAC_PI_2 + TAU * i as f32 / ncat as f32;
+                let rr = r * (v / vmax).clamp(0.0, 1.0) as f32;
+                (cx + rr * a.cos(), cy + rr * a.sin())
+            };
+            let mut v = step;
+            let mut guard = 0;
+            while v <= vmax + step * 0.5 && guard < 20 {
+                let d: String = (0..=ncat).map(|i| { let (x, y) = at(i % ncat, v); format!("{}{x} {y} ", if i == 0 { "M" } else { "L" }) }).collect();
+                cv.path(d, None, Some(GRID), 0.75);
+                let (_, y) = at(0, v);
+                cv.text(&fmt_num(v, step), cx + 2.0, y - asize * 0.75, asize * 4.0, asize * 1.5, asize, INK, false, Align::Left);
+                v += step;
+                guard += 1;
+            }
+            let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
+            for i in 0..ncat {
+                let (x, y) = at(i, vmax);
+                cv.line(cx, cy, x, y, AXIS, 0.75);
+                let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+                let lw = name.chars().count() as f32 * asize * 0.55 + asize;
+                let (lx, ly) = (cx + (x - cx) * 1.12, cy + (y - cy) * 1.12);
+                cv.text(&name, lx - lw / 2.0, ly - asize * 0.75, lw, asize * 1.5, asize, INK, false, Align::Center);
+            }
+            let filled = val(group, "c:radarStyle").as_deref() == Some("filled");
+            for (si, s) in series.iter().enumerate() {
+                let c = s.line.or(s.color).unwrap_or(accents[si % 6]);
+                let pts: Vec<(f32, f32)> = (0..ncat).map(|i| at(i, s.vals.get(i).copied().flatten().unwrap_or(0.0))).collect();
+                let mut d: String = pts.iter().enumerate().map(|(k, (x, y))| format!("{}{x} {y} ", if k == 0 { "M" } else { "L" })).collect();
+                d.push('Z');
+                if filled {
+                    cv.path(d, Some((c & 0xFFFFFF00) | 0x99), Some(c), 1.0);
+                } else {
+                    cv.path(d, None, Some(c), 2.0);
+                    if s.markers {
+                        for (x, y) in &pts {
+                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                        }
+                    }
+                }
+            }
         }
     }
     cv.parts
@@ -609,6 +698,25 @@ mod tests {
 
     fn texts(parts: &[ShapePart]) -> Vec<String> {
         parts.iter().flat_map(|p| p.text.iter()).filter_map(|b| b.as_para()).map(|p| p.text.to_string()).collect()
+    }
+
+    /// A line group after a column group shares its axes and legend; radar charts draw a
+    /// polygon per series over rings.
+    #[test]
+    fn combo_and_radar_charts() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{}</c:barChart><c:lineChart>{}</c:lineChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#, ser(0, "Revenue", &[10.0, 20.0]), ser(1, "Target", &[15.0, 40.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        assert!(texts(&parts).contains(&"Target".to_string()), "{:?}", texts(&parts));
+        // The axis reaches the line's 40, and the line is drawn in the second accent.
+        assert!(texts(&parts).contains(&"40".to_string()), "{:?}", texts(&parts));
+        assert!(parts.iter().any(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(accents[1]) && p.fill.is_none()));
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:radarChart><c:radarStyle val="filled"/>{}{}</c:radarChart></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0, 2.0, 3.0]), ser(1, "B", &[3.0, 2.0, 1.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 300.0, 300.0, &none, accents);
+        let filled = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill.is_some()).count();
+        assert_eq!(filled, 2);
+        assert!(texts(&parts).contains(&"Q3".to_string()));
     }
 
     #[test]
