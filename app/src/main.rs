@@ -7,6 +7,7 @@ mod chrome;
 mod cmd;
 mod icons;
 mod keys;
+mod prefs;
 mod state;
 mod theme;
 
@@ -23,15 +24,29 @@ const BLINK: WakeKey = WakeKey::new(1);
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(false);
     let mut layer = Vec::new();
-    let header = chrome::header(s, &k, &mut layer);
+    let header = s.show_chrome.then(|| chrome::header(s, &k, &mut layer));
     let toolbar = chrome::toolbar(s, &k, &mut layer);
+    // Overlays on the document: find bar (top right), word count (bottom left), outline button.
+    let [_, vh, vw] = s.scroll.get();
+    let ruler_h = if s.prefs.show_ruler { 28.0 } else { 0.0 };
+    let mut overlays: Vec<El> = Vec::new();
+    if let Some(f) = chrome::find_bar(s) {
+        overlays.push(f.absolute((vw - 480.0).max(8.0), ruler_h + 8.0));
+    }
+    if let Some(c) = chrome::word_chip(s) {
+        overlays.push(c.absolute(16.0, ruler_h + vh - 52.0));
+    }
+    if !s.prefs.show_outline {
+        overlays.push(chrome::outline_button().absolute(12.0, ruler_h + 12.0));
+    }
     let doc_column = col()
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
         .h_full()
-        .children(s.show_ruler.then(|| chrome::ruler(s)))
+        .children(s.prefs.show_ruler.then(|| chrome::ruler(s)))
         .child(canvas::document(s, cx))
+        .children(overlays)
         .on_secondary_press(|s: &mut App, p: rune::PointerPress, _tx: &mut Tx| {
             s.menu = None;
             s.dropdown = None;
@@ -52,13 +67,13 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .children(s.show_outline.then(|| chrome::outline(s)))
+        .children(s.prefs.show_outline.then(|| chrome::outline(s)))
         .child(doc_column);
     let root = col()
         .w_full()
         .h_full()
         .fill(theme::bg())
-        .child(header)
+        .children(header)
         .child(toolbar)
         .child(row().w_full().h(1.0).fill(theme::border()))
         .child(body)
@@ -66,7 +81,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_drop_files(|s: &mut App, paths: &[PathBuf], tx: &mut Tx| {
             for p in paths {
                 let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp") {
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "emf" | "wmf") {
                     cmd::insert_image_file(s, p, tx);
                 } else {
                     cmd::open_file(s, p, tx);
@@ -111,7 +126,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.images_ready = ready;
         changed = true;
     }
-    if s.dialog == Some(Dialog::FindReplace) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case) {
+    if (s.dialog == Some(Dialog::FindReplace) || s.find_bar) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case) {
         s.run_find();
         changed = true;
     }
@@ -167,6 +182,7 @@ fn main() {
     let file = document_arg(std::env::args().skip(1).collect());
     let init_state = move || {
         let mut s = App::default();
+        s.prefs = prefs::Prefs::load();
         if let Some(path) = &file
             && let Err(e) = s.open_path(path)
         {
@@ -183,7 +199,7 @@ fn main() {
             ("find", |s| s.dialog = Some(Dialog::FindReplace)),
             ("menu", |s| s.menu = Some("m-format".into())),
             ("style", |s| s.dropdown = Some("dd-style")),
-            ("outline-off", |s| s.show_outline = false),
+            ("outline-off", |s| s.prefs.show_outline = false),
         ],
         ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
     };

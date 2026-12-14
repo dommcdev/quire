@@ -23,142 +23,217 @@ fn sub(label: &str, entries: Vec<MenuEntry>) -> MenuItem {
     MenuItem::new(label).submenu(entries, false)
 }
 
+fn icon_item(label: &str, i: &'static Icon, cmd: Cmd) -> MenuItem {
+    item(label, cmd).icon(i)
+}
+
 /// The menu bar under the title, Google Docs' File / Edit / View / Insert / Format / Tools / Help.
 fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let recent: Vec<MenuEntry> = if s.prefs.recent.is_empty() {
+        vec![MenuEntry::item(MenuItem::new("No recent documents"))]
+    } else {
+        s.prefs
+            .recent
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                let home = std::env::var("HOME").unwrap_or_default();
+                let dir = if !home.is_empty() && dir.starts_with(&home) { format!("~{}", &dir[home.len()..]) } else { dir };
+                MenuEntry::item(item(&name, Cmd::OpenRecent(i)).description(dir))
+            })
+            .collect()
+    };
     let file = Menu::new("m-file")
-        .item(item("New", Cmd::New).shortcut("Ctrl+N"))
-        .item(item("Open…", Cmd::Open).shortcut("Ctrl+O"))
+        .item(icon_item("New", &ic::NOTE_ADD, Cmd::New).shortcut("Ctrl+N"))
+        .item(icon_item("Open…", &ic::FOLDER_OPEN, Cmd::Open).shortcut("Ctrl+O"))
+        .item(sub("Open recent", recent).icon(&ic::HISTORY))
         .separator()
-        .item(item("Save", Cmd::Save).shortcut("Ctrl+S"))
+        .item(icon_item("Save", &ic::SAVE, Cmd::Save).shortcut("Ctrl+S"))
         .item(item("Save as…", Cmd::SaveAs).shortcut("Ctrl+Shift+S"))
-        .item(sub(
-            "Download",
-            vec![
-                entry("Microsoft Word (.docx)", Cmd::Download("docx")),
-                entry("OpenDocument Format (.odt)", Cmd::Download("odt")),
-                entry("Plain text (.txt)", Cmd::Download("txt")),
-                entry("Markdown (.md)", Cmd::Download("md")),
-                entry("Web page (.html)", Cmd::Download("html")),
-                entry("PDF document (.pdf)", Cmd::Download("pdf")),
-            ],
-        ))
+        .item(
+            sub(
+                "Download",
+                vec![
+                    entry("Microsoft Word (.docx)", Cmd::Download("docx")),
+                    entry("OpenDocument Format (.odt)", Cmd::Download("odt")),
+                    entry("PDF document (.pdf)", Cmd::Download("pdf")),
+                    entry("Plain text (.txt)", Cmd::Download("txt")),
+                    entry("Markdown (.md)", Cmd::Download("md")),
+                    entry("Web page (.html)", Cmd::Download("html")),
+                ],
+            )
+            .icon(&ic::DOWNLOAD),
+        )
         .separator()
-        .item(item("Page setup…", Cmd::PageSetup))
-        .item(item("Print", Cmd::Print).shortcut("Ctrl+P"))
+        .item(icon_item("Details", &ic::INFO, Cmd::Details))
+        .item(icon_item("Page setup", &ic::DESCRIPTION, Cmd::PageSetup))
+        .item(icon_item("Print", &ic::PRINT, Cmd::Print).shortcut("Ctrl+P"))
         .separator()
         .item(item("Quit", Cmd::Quit).shortcut("Ctrl+Q"));
     let edit = Menu::new("m-edit")
-        .item(item("Undo", Cmd::Undo).shortcut("Ctrl+Z"))
-        .item(item("Redo", Cmd::Redo).shortcut("Ctrl+Y"))
+        .item(icon_item("Undo", &ic::UNDO, Cmd::Undo).shortcut("Ctrl+Z"))
+        .item(icon_item("Redo", &ic::REDO, Cmd::Redo).shortcut("Ctrl+Y"))
         .separator()
-        .item(item("Cut", Cmd::Cut).shortcut("Ctrl+X"))
-        .item(item("Copy", Cmd::Copy).shortcut("Ctrl+C"))
-        .item(item("Paste", Cmd::Paste).shortcut("Ctrl+V"))
+        .item(icon_item("Cut", &ic::CONTENT_CUT, Cmd::Cut).shortcut("Ctrl+X"))
+        .item(icon_item("Copy", &ic::CONTENT_COPY, Cmd::Copy).shortcut("Ctrl+C"))
+        .item(icon_item("Paste", &ic::CONTENT_PASTE, Cmd::Paste).shortcut("Ctrl+V"))
         .item(item("Paste without formatting", Cmd::PastePlain).shortcut("Ctrl+Shift+V"))
         .separator()
-        .item(item("Select all", Cmd::SelectAll).shortcut("Ctrl+A"))
-        .item(item("Delete", Cmd::Delete))
+        .item(icon_item("Select all", &ic::SELECT_ALL, Cmd::SelectAll).shortcut("Ctrl+A"))
+        .item(icon_item("Delete", &ic::DELETE, Cmd::Delete))
         .separator()
-        .item(item("Find and replace", Cmd::FindReplace).shortcut("Ctrl+H"));
+        .item(icon_item("Find and replace", &ic::FIND_REPLACE, Cmd::FindReplace).shortcut("Ctrl+H"));
     let zooms: Vec<MenuEntry> = [50, 75, 90, 100, 125, 150, 200]
         .iter()
         .map(|&z| MenuEntry::item(item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0)).checked((s.zoom * 100.0).round() as i32 == z)))
-        .chain([MenuEntry::item(item("Fit", Cmd::ZoomFit))])
+        .chain([MenuEntry::Separator, MenuEntry::item(item("Zoom in", Cmd::ZoomIn).shortcut("Ctrl+=")), MenuEntry::item(item("Zoom out", Cmd::ZoomOut).shortcut("Ctrl+-")), MenuEntry::item(item("Fit to width", Cmd::ZoomFit))])
         .collect();
     let view = Menu::new("m-view")
-        .item(item("Show ruler", Cmd::ToggleRuler).checked(s.show_ruler))
-        .item(item("Show outline", Cmd::ToggleOutline).checked(s.show_outline))
+        .item(item("Show ruler", Cmd::ToggleRuler).checked(s.prefs.show_ruler))
+        .item(item("Show outline", Cmd::ToggleOutline).checked(s.prefs.show_outline).shortcut("Ctrl+Alt+A"))
+        .item(item("Show non-printing characters", Cmd::ToggleNonPrinting).checked(s.prefs.nonprinting).shortcut("Ctrl+Shift+P"))
+        .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
         .separator()
-        .item(sub("Zoom", zooms));
-    let tables: Vec<MenuEntry> = [(1, 2), (2, 2), (3, 3), (4, 4), (5, 3), (5, 5), (8, 4), (10, 6)]
-        .iter()
-        .map(|&(r, c)| entry(&format!("{c} × {r}"), Cmd::InsertTable(r, c)))
-        .collect();
+        .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
+        .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
     let insert = Menu::new("m-insert")
-        .item(item("Image…", Cmd::InsertImage))
-        .item(sub("Table", tables))
+        .item(icon_item("Image…", &ic::IMAGE, Cmd::InsertImage))
+        .item(MenuItem::new("Table").icon(&ic::TABLE).submenu(vec![MenuEntry::Custom(table_grid(s))], false))
         .separator()
-        .item(item("Horizontal line", Cmd::InsertHr))
-        .item(item("Date", Cmd::InsertDate))
-        .item(item("Footnote", Cmd::Footnote).shortcut("Ctrl+Alt+F"))
+        .item(icon_item("Horizontal line", &ic::HORIZONTAL_RULE, Cmd::InsertHr))
+        .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
+        .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
+        .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
         .separator()
-        .item(item("Link", Cmd::Link).shortcut("Ctrl+K"))
-        .item(item("Table of contents", Cmd::InsertToc))
+        .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
+        .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
         .separator()
-        .item(sub(
-            "Break",
-            vec![
-                entry("Page break", Cmd::PageBreak),
-                entry("Section break (next page)", Cmd::SectionBreak(true)),
-                entry("Section break (continuous)", Cmd::SectionBreak(false)),
-            ],
-        ))
-        .item(sub("Headers & footers", vec![entry("Header", Cmd::Header), entry("Footer", Cmd::Footer)]))
-        .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]));
+        .item(
+            sub(
+                "Break",
+                vec![
+                    entry("Page break", Cmd::PageBreak),
+                    entry("Section break (next page)", Cmd::SectionBreak(true)),
+                    entry("Section break (continuous)", Cmd::SectionBreak(false)),
+                ],
+            )
+            .icon(&ic::INSERT_PAGE_BREAK),
+        )
+        .item(
+            sub(
+                "Headers & footers",
+                vec![entry("Header", Cmd::Header), entry("Footer", Cmd::Footer), MenuEntry::item(item("Different first page", Cmd::FirstPageHeader).checked(s.ed.doc.final_section.title_page))],
+            )
+            .icon(&ic::PAGE_HEADER),
+        )
+        .item(sub("Page numbers", vec![entry("In the header", Cmd::PageNumbers(false)), entry("In the footer", Cmd::PageNumbers(true))]).icon(&ic::NUMBERS));
     let styles: Vec<MenuEntry> = STYLES.iter().map(|(id, name)| entry(name, Cmd::Style(id))).collect();
+    let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
     let format = Menu::new("m-format")
-        .item(sub(
-            "Text",
-            vec![
-                entry("Bold", Cmd::Bold),
-                entry("Italic", Cmd::Italic),
-                entry("Underline", Cmd::Underline),
-                entry("Strikethrough", Cmd::Strike),
-                entry("Superscript", Cmd::Superscript),
-                entry("Subscript", Cmd::Subscript),
-                entry("Increase font size", Cmd::SizeUp),
-                entry("Decrease font size", Cmd::SizeDown),
-                MenuEntry::item(sub(
-                    "Capitalization",
-                    vec![entry("lowercase", Cmd::Case(0)), entry("UPPERCASE", Cmd::Case(1)), entry("Title Case", Cmd::Case(2))],
-                )),
-            ],
-        ))
-        .item(sub("Paragraph styles", styles))
-        .item(sub(
-            "Align & indent",
-            vec![
-                entry("Left", Cmd::Align(Align::Left)),
-                entry("Center", Cmd::Align(Align::Center)),
-                entry("Right", Cmd::Align(Align::Right)),
-                entry("Justified", Cmd::Align(Align::Justify)),
-                entry("Increase indent", Cmd::Indent(true)),
-                entry("Decrease indent", Cmd::Indent(false)),
-            ],
-        ))
-        .item(sub("Line & paragraph spacing", spacing_entries()))
-        .item(sub("Columns", vec![entry("One column", Cmd::Columns(1)), entry("Two columns", Cmd::Columns(2)), entry("Three columns", Cmd::Columns(3))]))
-        .item(sub(
-            "Bullets & numbering",
-            vec![entry("Bulleted list", Cmd::List(ListKind::Bullet)), entry("Numbered list", Cmd::List(ListKind::Numbered)), entry("Checklist", Cmd::List(ListKind::Check))],
-        ))
-        .item(sub(
-            "Table",
-            vec![
-                entry("Insert row above", Cmd::RowAbove),
-                entry("Insert row below", Cmd::RowBelow),
-                entry("Insert column left", Cmd::ColLeft),
-                entry("Insert column right", Cmd::ColRight),
-                entry("Delete row", Cmd::DeleteRow),
-                entry("Delete column", Cmd::DeleteCol),
-                entry("Delete table", Cmd::DeleteTable),
-            ],
-        ))
-        .item(sub(
-            "Image",
-            IMAGE_MODES
-                .iter()
-                .enumerate()
-                .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
-                .chain([MenuEntry::Separator, entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
-                .collect(),
-        ))
+        .item(
+            sub(
+                "Text",
+                vec![
+                    MenuEntry::item(icon_item("Bold", &ic::FORMAT_BOLD, Cmd::Bold).shortcut("Ctrl+B")),
+                    MenuEntry::item(icon_item("Italic", &ic::FORMAT_ITALIC, Cmd::Italic).shortcut("Ctrl+I")),
+                    MenuEntry::item(icon_item("Underline", &ic::FORMAT_UNDERLINED, Cmd::Underline).shortcut("Ctrl+U")),
+                    MenuEntry::item(icon_item("Strikethrough", &ic::STRIKETHROUGH_S, Cmd::Strike).shortcut("Alt+Shift+5")),
+                    MenuEntry::item(icon_item("Superscript", &ic::SUPERSCRIPT, Cmd::Superscript).shortcut("Ctrl+.")),
+                    MenuEntry::item(icon_item("Subscript", &ic::SUBSCRIPT, Cmd::Subscript).shortcut("Ctrl+,")),
+                    MenuEntry::Separator,
+                    MenuEntry::item(icon_item("Size", &ic::FORMAT_SIZE, Cmd::SizeUp).submenu(vec![entry("Increase font size", Cmd::SizeUp), entry("Decrease font size", Cmd::SizeDown)], false)),
+                    MenuEntry::item(sub("Capitalization", vec![entry("lowercase", Cmd::Case(0)), entry("UPPERCASE", Cmd::Case(1)), entry("Title Case", Cmd::Case(2))]).icon(&ic::TEXT_FIELDS)),
+                ],
+            )
+            .icon(&ic::TEXT_FORMAT),
+        )
+        .item(sub("Paragraph styles", styles).icon(&ic::TITLE))
+        .item(
+            sub(
+                "Align & indent",
+                vec![
+                    MenuEntry::item(icon_item("Left", &ic::FORMAT_ALIGN_LEFT, Cmd::Align(Align::Left)).shortcut("Ctrl+Shift+L")),
+                    MenuEntry::item(icon_item("Center", &ic::FORMAT_ALIGN_CENTER, Cmd::Align(Align::Center)).shortcut("Ctrl+Shift+E")),
+                    MenuEntry::item(icon_item("Right", &ic::FORMAT_ALIGN_RIGHT, Cmd::Align(Align::Right)).shortcut("Ctrl+Shift+R")),
+                    MenuEntry::item(icon_item("Justified", &ic::FORMAT_ALIGN_JUSTIFY, Cmd::Align(Align::Justify)).shortcut("Ctrl+Shift+J")),
+                    MenuEntry::Separator,
+                    MenuEntry::item(icon_item("Increase indent", &ic::FORMAT_INDENT_INCREASE, Cmd::Indent(true)).shortcut("Ctrl+]")),
+                    MenuEntry::item(icon_item("Decrease indent", &ic::FORMAT_INDENT_DECREASE, Cmd::Indent(false)).shortcut("Ctrl+[")),
+                ],
+            )
+            .icon(&ic::FORMAT_ALIGN_LEFT),
+        )
+        .item(sub("Line & paragraph spacing", spacing_entries()).icon(&ic::FORMAT_LINE_SPACING))
+        .item(sub("Columns", vec![entry("One column", Cmd::Columns(1)), entry("Two columns", Cmd::Columns(2)), entry("Three columns", Cmd::Columns(3))]).icon(&ic::VIEW_COLUMN))
+        .item(
+            sub(
+                "Bullets & numbering",
+                vec![
+                    MenuEntry::item(icon_item("Bulleted list", &ic::FORMAT_LIST_BULLETED, Cmd::List(ListKind::Bullet)).shortcut("Ctrl+Shift+8")),
+                    MenuEntry::item(icon_item("Numbered list", &ic::FORMAT_LIST_NUMBERED, Cmd::List(ListKind::Numbered)).shortcut("Ctrl+Shift+7")),
+                    MenuEntry::item(icon_item("Checklist", &ic::CHECKLIST, Cmd::List(ListKind::Check)).shortcut("Ctrl+Shift+9")),
+                    MenuEntry::Separator,
+                    MenuEntry::item(sub("Bullet style", BULLET_PRESETS.iter().enumerate().map(|(i, p)| entry(&p.join("  "), Cmd::ListPreset(ListKind::Bullet, i as u8))).collect())),
+                    MenuEntry::item(sub("Numbering style", NUMBER_PRESETS.iter().enumerate().map(|(i, p)| entry(&p.join("  "), Cmd::ListPreset(ListKind::Numbered, i as u8))).collect())),
+                ],
+            )
+            .icon(&ic::FORMAT_LIST_BULLETED),
+        )
         .separator()
-        .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"));
+        .item(
+            sub(
+                "Table",
+                vec![
+                    entry("Insert row above", Cmd::RowAbove),
+                    entry("Insert row below", Cmd::RowBelow),
+                    entry("Insert column left", Cmd::ColLeft),
+                    entry("Insert column right", Cmd::ColRight),
+                    MenuEntry::Separator,
+                    entry("Merge cells", Cmd::MergeCells),
+                    entry("Unmerge cells", Cmd::UnmergeCells),
+                    MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(Pick::Cell))], false)),
+                    MenuEntry::Separator,
+                    entry("Delete row", Cmd::DeleteRow),
+                    entry("Delete column", Cmd::DeleteCol),
+                    entry("Delete table", Cmd::DeleteTable),
+                ],
+            )
+            .icon(&ic::TABLE),
+        )
+        .item(
+            sub(
+                "Image",
+                IMAGE_MODES
+                    .iter()
+                    .enumerate()
+                    .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
+                    .chain([MenuEntry::Separator, entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
+                    .collect(),
+            )
+            .icon(&ic::IMAGE),
+        )
+        .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).checked(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).checked(landscape(s)))]).icon(&ic::ARTICLE))
+        .separator()
+        .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"));
+    let _ = in_table;
     let tools = Menu::new("m-tools")
-        .item(item("Word count", Cmd::WordCount).shortcut("Ctrl+Shift+C"))
-        .item(item("Spell check", Cmd::ToggleSpelling).checked(s.spellcheck));
-    let help = Menu::new("m-help").item(item("Keyboard shortcuts", Cmd::Shortcuts).shortcut("Ctrl+/")).item(item("About Quire", Cmd::About));
+        .item(icon_item("Word count", &ic::TEXT_FIELDS, Cmd::WordCount).shortcut("Ctrl+Shift+C"))
+        .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
+        .separator()
+        .item(
+            sub(
+                "Preferences",
+                vec![
+                    MenuEntry::item(item("Use smart quotes", Cmd::ToggleSmartQuotes).checked(s.prefs.smart_quotes)),
+                    MenuEntry::item(item("Automatically detect lists", Cmd::ToggleAutoLists).checked(s.prefs.auto_lists)),
+                    MenuEntry::item(item("Display word count while typing", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip)),
+                ],
+            )
+            .icon(&ic::SETTINGS),
+        );
+    let help = Menu::new("m-help").item(icon_item("Keyboard shortcuts", &ic::KEYBOARD, Cmd::Shortcuts).shortcut("Ctrl+/")).item(icon_item("About Quire", &ic::INFO, Cmd::About));
     Menubar::new("menubar")
         .label("Main menu")
         .gap(0.0)
@@ -177,14 +252,53 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k, layer)
 }
 
+fn landscape(s: &App) -> bool {
+    let sect = &s.ed.doc.final_section;
+    sect.landscape || sect.page_w > sect.page_h
+}
+
+/// Bullet glyphs for the first three levels of each bullet style.
+pub const BULLET_PRESETS: &[[&str; 3]] = &[["●", "○", "■"], ["❖", "➢", "■"], ["➔", "◆", "●"], ["★", "○", "■"], ["✓", "●", "○"], ["–", "–", "–"]];
+/// Labels of the first three levels of each numbering style.
+pub const NUMBER_PRESETS: &[[&str; 3]] = &[["1.", "a.", "i."], ["1)", "a)", "i)"], ["1.", "1.1.", "1.1.1."], ["A.", "1.", "a."], ["I.", "A.", "1."], ["01.", "a.", "i."]];
+
+/// Insert → Table: a grid to pick rows and columns, as Google Docs shows.
+fn table_grid(s: &App) -> El {
+    let (hr, hc) = s.table_hover;
+    let mut grid = col().gap(3.0).padding(10.0);
+    for r in 1..=8usize {
+        let mut line = row().gap(3.0);
+        for c in 1..=10usize {
+            let on = r <= hr && c <= hc;
+            line = line.child(
+                el().size(18.0, 18.0)
+                    .radius(2.0)
+                    .fill(if on { Color::srgb(0xD3E3FD) } else { Color::WHITE })
+                    .outline(1.0, 0.0, if on { Color::srgb(0x1A73E8) } else { Color::srgb(0xC4C7C5) })
+                    .on_hover(move |s: &mut App| s.table_hover = (r, c))
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        s.table_hover = (0, 0);
+                        cmd::run(s, Cmd::InsertTable(r, c), tx)
+                    }),
+            );
+        }
+        grid = grid.child(line);
+    }
+    let label = if hr > 0 { format!("{hc} × {hr}") } else { "Insert table".into() };
+    grid.child(row().w_full().justify_center().pt(4.0).child(text(label).font(theme::UI_SMALL).color(theme::text_dim())))
+}
+
 fn spacing_entries() -> Vec<MenuEntry> {
     vec![
         entry("Single", Cmd::LineSpacing(1.0)),
         entry("1.15", Cmd::LineSpacing(1.15)),
         entry("1.5", Cmd::LineSpacing(1.5)),
         entry("Double", Cmd::LineSpacing(2.0)),
+        MenuEntry::Separator,
         entry("Add/remove space before paragraph", Cmd::ToggleSpaceBefore),
         entry("Add/remove space after paragraph", Cmd::ToggleSpaceAfter),
+        MenuEntry::Separator,
+        entry("Custom spacing…", Cmd::CustomSpacing),
     ]
 }
 
@@ -215,36 +329,71 @@ pub const STYLES: &[(&str, &str)] = &[
     ("Heading6", "Heading 6"),
 ];
 
-/// The title row: doc icon, editable title, menu bar.
+/// The title row: doc icon, editable title with the file's format and save state, menu bar, and
+/// the Save button.
 pub fn header(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let dirty = if s.ed.is_dirty() { "Unsaved changes" } else if s.path.is_some() { "Saved" } else { "" };
+    // The title field fits its text, as Google Docs' does.
+    let title_w = (s.title.text.chars().count() as f32 * 9.6 + 16.0).clamp(80.0, 480.0);
     let title = text_input(&s.title, theme::TITLE)
         .key("title")
         .single_line()
-        .w(320.0)
-        .h(26.0)
-        .px(4.0)
+        .w(title_w)
+        .h(28.0)
+        .px(6.0)
         .radius(4.0)
         .hover(theme::hover())
         .color(theme::text())
         .on_edit(|s: &mut App| &mut s.title)
         .on_submit(|_: &mut App, tx: &mut Tx| tx.blur());
+    let ext = s.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_ascii_uppercase());
+    let badge = ext.filter(|e| e != "DOCX" || true).map(|e| {
+        row().h(20.0).px(6.0).center().radius(4.0).outline(1.0, 0.0, Color::srgb(0x747775)).child(text(format!(".{e}")).font(rune::tok::TextStyle::new(11.0, 500.0)).color(theme::text_dim())).help("File format")
+    });
+    let (status_icon, status) = if s.ed.is_dirty() {
+        (&ic::EDIT, "Unsaved changes")
+    } else if s.path.is_some() {
+        (&ic::CLOUD_DONE, "Saved")
+    } else {
+        (&ic::EDIT, "Not saved yet")
+    };
+    let status = row()
+        .gap(4.0)
+        .center_y()
+        .child(icon(status_icon, 18.0).color(theme::text_dim()))
+        .child(text(status).font(theme::UI_SMALL).color(theme::text_dim()))
+        .help(s.path.as_ref().map_or_else(|| "This document hasn't been saved".to_owned(), |p| p.display().to_string()));
+    let save = row()
+        .key("save-btn")
+        .h(40.0)
+        .px(18.0)
+        .gap(8.0)
+        .center_y()
+        .radius(20.0)
+        .fill(Color::srgb(0xC2E7FF))
+        .hover(Color::srgb(0xB3DCF6))
+        .child(icon(&ic::SAVE, 20.0).color(Color::srgb(0x001D35)))
+        .child(text("Save").font(theme::UI_MEDIUM).color(Color::srgb(0x001D35)))
+        .role("button")
+        .label("Save")
+        .help("Save (Ctrl+S)")
+        .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::Save, tx));
     row()
         .w_full()
         .px(12.0)
         .pt(8.0)
         .pb(2.0)
-        .gap(8.0)
+        .gap(6.0)
         .center_y()
         .fill(theme::bg())
         .child(icon(&ic::DESCRIPTION, 40.0).color(Color::srgb(0x4285F4)))
         .child(
             col()
                 .gap(0.0)
-                .child(row().gap(10.0).center_y().child(title).child(text(dirty).font(theme::UI_SMALL).color(theme::text_dim())))
+                .child(row().gap(8.0).center_y().child(title).children(badge).child(status))
                 .child(menubar(s, k, layer)),
         )
         .child(spacer())
+        .child(save)
 }
 
 fn tool(key: &'static str, i: &'static Icon, label: &'static str, active: bool, c: Cmd) -> El {
@@ -305,9 +454,25 @@ const PALETTE: &[u32] = &[
     0x3C78D8, 0x3D85C6, 0x674EA7, 0xA64D79,
 ];
 
-fn palette(highlight: bool) -> El {
+/// What a colour palette sets.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pick {
+    Text,
+    Highlight,
+    Cell,
+}
+
+fn pick_cmd(p: Pick, c: Option<Rgb>) -> Cmd {
+    match p {
+        Pick::Text => Cmd::Color(c),
+        Pick::Highlight => Cmd::Highlight(c),
+        Pick::Cell => Cmd::CellColor(c),
+    }
+}
+
+fn palette(pick: Pick) -> El {
     let mut grid = col().gap(2.0).padding(8.0);
-    let none_label = if highlight { "None" } else { "Reset" };
+    let none_label = if pick == Pick::Text { "Reset" } else { "None" };
     grid = grid.child(
         row()
             .h(26.0)
@@ -316,7 +481,7 @@ fn palette(highlight: bool) -> El {
             .radius(4.0)
             .hover(theme::hover())
             .child(text(none_label).font(theme::UI_SMALL).color(theme::text()))
-            .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, if highlight { Cmd::Highlight(None) } else { Cmd::Color(None) }, tx)),
+            .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, pick_cmd(pick, None), tx)),
     );
     for chunk in PALETTE.chunks(10) {
         let mut r = row().gap(2.0);
@@ -328,7 +493,7 @@ fn palette(highlight: bool) -> El {
                     .outline(1.0, 0.0, Color::srgb(0xDADCE0))
                     .hover(Color::srgba_u8(0, 0, 0, 40))
                     .help(format!("#{c:06X}"))
-                    .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, if highlight { Cmd::Highlight(Some(Rgb(c))) } else { Cmd::Color(Some(Rgb(c))) }, tx)),
+                    .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, pick_cmd(pick, Some(Rgb(c))), tx)),
             );
         }
         grid = grid.child(r);
@@ -394,8 +559,25 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Some(Highlight::Rgb(c)) => Color::srgb(c.0),
         _ => Color::TRANSPARENT,
     };
-    let pill = row()
+    let caret_btn = |label: &'static str| row().size(14.0, 28.0).center().radius(4.0).hover(theme::hover()).child(icon(&ic::ARROW_DROP_DOWN, 16.0).color(theme::icon())).help(label).label(label);
+    let bullet_menu = vec![MenuEntry::Custom(list_presets(ListKind::Bullet))];
+    let number_menu = vec![MenuEntry::Custom(list_presets(ListKind::Numbered))];
+    // Narrow windows drop the less used groups into an overflow menu: level 0 shows everything,
+    // each further level moves another group there.
+    let win_w = s.scroll.get()[2] + if s.prefs.show_outline { 240.0 } else { 0.0 };
+    let level = if win_w >= 1210.0 {
+        0
+    } else if win_w >= 1100.0 {
+        1
+    } else if win_w >= 960.0 {
+        2
+    } else {
+        3
+    };
+    let mut more: Vec<MenuEntry> = Vec::new();
+    let mut pill = row()
         .key("toolbar")
+        .w_full()
         .h(40.0)
         .px(8.0)
         .gap(1.0)
@@ -404,14 +586,27 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(theme::toolbar())
         .child(tool("t-undo", &ic::UNDO, "Undo (Ctrl+Z)", false, Cmd::Undo))
         .child(tool("t-redo", &ic::REDO, "Redo (Ctrl+Y)", false, Cmd::Redo))
-        .child(tool("t-print", &ic::PRINT, "Print (Ctrl+P)", false, Cmd::Print))
-        .child(tool("t-find", &ic::SEARCH, "Find and replace (Ctrl+H)", false, Cmd::FindReplace))
+        .child(tool("t-print", &ic::PRINT, "Print (Ctrl+P)", false, Cmd::Print));
+    if level == 0 {
+        pill = pill
+            .child(tool("t-spell", &ic::SPELLCHECK, if s.prefs.spellcheck { "Turn spell check off" } else { "Turn spell check on" }, !s.prefs.spellcheck, Cmd::ToggleSpelling))
+            .child(tool("t-paint", &ic::FORMAT_PAINT, "Paint format", s.paint_format.is_some(), Cmd::PaintFormat));
+    } else {
+        more.push(MenuEntry::item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck)));
+        more.push(MenuEntry::item(icon_item("Paint format", &ic::FORMAT_PAINT, Cmd::PaintFormat)));
+    }
+    pill = pill.child(tool("t-find", &ic::SEARCH, "Find (Ctrl+F)", s.find_bar, Cmd::Find)).child(sep());
+    if level < 3 {
+        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 70.0), zoom_entries, 100.0)).child(sep());
+    } else {
+        more.push(MenuEntry::item(icon_item("Zoom in", &ic::ZOOM_IN, Cmd::ZoomIn)));
+        more.push(MenuEntry::item(icon_item("Zoom out", &ic::ZOOM_OUT, Cmd::ZoomOut)));
+    }
+    let small = level >= 2;
+    pill = pill
+        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, if small { 92.0 } else { 116.0 }), style_entries, 200.0))
         .child(sep())
-        .child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 72.0), zoom_entries, 100.0))
-        .child(sep())
-        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, 116.0), style_entries, 200.0))
-        .child(sep())
-        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), 110.0), font_entries, 220.0))
+        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), if small { 86.0 } else { 110.0 }), font_entries, 220.0))
         .child(sep())
         .child(tool("t-size-down", &ic::REMOVE, "Decrease font size (Ctrl+Shift+,)", false, Cmd::SizeDown))
         .child(dropdown(
@@ -428,23 +623,95 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(tool("t-bold", &ic::FORMAT_BOLD, "Bold (Ctrl+B)", caret.bold == Some(true), Cmd::Bold))
         .child(tool("t-italic", &ic::FORMAT_ITALIC, "Italic (Ctrl+I)", caret.italic == Some(true), Cmd::Italic))
         .child(tool("t-underline", &ic::FORMAT_UNDERLINED, "Underline (Ctrl+U)", caret.underline.is_some_and(|u| u != Underline::None), Cmd::Underline))
-        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT, "Text color", text_color), vec![MenuEntry::Custom(palette(false))], 240.0))
-        .child(dropdown(s, k, layer, "dd-highlight", color_btn(&ic::INK_HIGHLIGHTER, "Highlight color", hl_color), vec![MenuEntry::Custom(palette(true))], 240.0))
-        .child(sep())
-        .child(tool("t-link", &ic::LINK, "Insert link (Ctrl+K)", caret.link.is_some(), Cmd::Link))
-        .child(tool("t-image", &ic::IMAGE, "Insert image", false, Cmd::InsertImage))
-        .child(tool("t-table", &ic::TABLE, "Insert table", false, Cmd::InsertTable(3, 3)))
-        .child(sep())
-        .child(dropdown(s, k, layer, "dd-align", icon_btn(align_icon, "Align"), align_entries, 150.0))
-        .child(dropdown(s, k, layer, "dd-spacing", icon_btn(&ic::FORMAT_LINE_SPACING, "Line & paragraph spacing"), spacing_entries(), 280.0))
-        .child(tool("t-check", &ic::CHECKLIST, "Checklist (Ctrl+Shift+9)", list == Some(ListKind::Check), Cmd::List(ListKind::Check)))
-        .child(tool("t-bullets", &ic::FORMAT_LIST_BULLETED, "Bulleted list (Ctrl+Shift+8)", list == Some(ListKind::Bullet), Cmd::List(ListKind::Bullet)))
-        .child(tool("t-numbers", &ic::FORMAT_LIST_NUMBERED, "Numbered list (Ctrl+Shift+7)", list == Some(ListKind::Numbered), Cmd::List(ListKind::Numbered)))
-        .child(tool("t-outdent", &ic::FORMAT_INDENT_DECREASE, "Decrease indent (Ctrl+[)", false, Cmd::Indent(false)))
-        .child(tool("t-indent", &ic::FORMAT_INDENT_INCREASE, "Increase indent (Ctrl+])", false, Cmd::Indent(true)))
-        .child(sep())
-        .child(tool("t-clear", &ic::FORMAT_CLEAR, "Clear formatting (Ctrl+\\)", false, Cmd::ClearFormatting));
-    row().w_full().px(12.0).pb(6.0).fill(theme::bg()).child(pill.clip_soft(0.0))
+        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT, "Text color", text_color), vec![MenuEntry::Custom(palette(Pick::Text))], 240.0));
+    if level < 3 {
+        pill = pill.child(dropdown(s, k, layer, "dd-highlight", color_btn(&ic::INK_HIGHLIGHTER, "Highlight color", hl_color), vec![MenuEntry::Custom(palette(Pick::Highlight))], 240.0));
+    }
+    pill = pill.child(sep());
+    if level < 2 {
+        pill = pill
+            .child(tool("t-link", &ic::LINK, "Insert link (Ctrl+K)", caret.link.is_some(), Cmd::Link))
+            .child(tool("t-image", &ic::IMAGE, "Insert image", false, Cmd::InsertImage))
+            .child(dropdown(s, k, layer, "dd-table", icon_btn(&ic::TABLE, "Insert table"), vec![MenuEntry::Custom(table_grid(s))], 230.0))
+            .child(sep());
+    } else {
+        more.push(MenuEntry::item(icon_item("Insert link", &ic::LINK, Cmd::Link)));
+        more.push(MenuEntry::item(icon_item("Insert image", &ic::IMAGE, Cmd::InsertImage)));
+        more.push(MenuEntry::item(icon_item("Insert table", &ic::TABLE, Cmd::InsertTable(3, 3))));
+    }
+    pill = pill.child(dropdown(s, k, layer, "dd-align", icon_btn(align_icon, "Align"), align_entries, 150.0));
+    if level < 3 {
+        pill = pill
+            .child(dropdown(s, k, layer, "dd-spacing", icon_btn(&ic::FORMAT_LINE_SPACING, "Line & paragraph spacing"), spacing_entries(), 280.0))
+            .child(tool("t-check", &ic::CHECKLIST, "Checklist (Ctrl+Shift+9)", list == Some(ListKind::Check), Cmd::List(ListKind::Check)))
+            .child(tool("t-bullets", &ic::FORMAT_LIST_BULLETED, "Bulleted list (Ctrl+Shift+8)", list == Some(ListKind::Bullet), Cmd::List(ListKind::Bullet)))
+            .child(dropdown(s, k, layer, "dd-bullets", caret_btn("Bullet styles"), bullet_menu, 190.0))
+            .child(tool("t-numbers", &ic::FORMAT_LIST_NUMBERED, "Numbered list (Ctrl+Shift+7)", list == Some(ListKind::Numbered), Cmd::List(ListKind::Numbered)))
+            .child(dropdown(s, k, layer, "dd-numbers", caret_btn("Numbering styles"), number_menu, 190.0));
+    } else {
+        more.push(MenuEntry::item(icon_item("Checklist", &ic::CHECKLIST, Cmd::List(ListKind::Check))));
+        more.push(MenuEntry::item(icon_item("Bulleted list", &ic::FORMAT_LIST_BULLETED, Cmd::List(ListKind::Bullet))));
+        more.push(MenuEntry::item(icon_item("Numbered list", &ic::FORMAT_LIST_NUMBERED, Cmd::List(ListKind::Numbered))));
+    }
+    if level == 0 {
+        pill = pill
+            .child(tool("t-outdent", &ic::FORMAT_INDENT_DECREASE, "Decrease indent (Ctrl+[)", false, Cmd::Indent(false)))
+            .child(tool("t-indent", &ic::FORMAT_INDENT_INCREASE, "Increase indent (Ctrl+])", false, Cmd::Indent(true)))
+            .child(sep())
+            .child(tool("t-clear", &ic::FORMAT_CLEAR, "Clear formatting (Ctrl+\\)", false, Cmd::ClearFormatting));
+    } else {
+        more.push(MenuEntry::item(icon_item("Decrease indent", &ic::FORMAT_INDENT_DECREASE, Cmd::Indent(false))));
+        more.push(MenuEntry::item(icon_item("Increase indent", &ic::FORMAT_INDENT_INCREASE, Cmd::Indent(true))));
+        more.push(MenuEntry::item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting)));
+    }
+    if !more.is_empty() {
+        pill = pill.child(sep()).child(dropdown(s, k, layer, "dd-more", icon_btn(&ic::MORE_VERT, "More"), more, 220.0));
+    }
+    pill = pill.child(spacer()).child(tool(
+        "t-chrome",
+        if s.show_chrome { &ic::KEYBOARD_ARROW_UP } else { &ic::KEYBOARD_ARROW_DOWN },
+        if s.show_chrome { "Hide the menus (Ctrl+Shift+F)" } else { "Show the menus (Ctrl+Shift+F)" },
+        false,
+        Cmd::ToggleChrome,
+    ));
+    row().w_full().px(12.0).pt(if s.show_chrome { 0.0 } else { 8.0 }).pb(6.0).fill(theme::bg()).child(pill.clip_soft(0.0))
+}
+
+/// The list style picker: a grid of previews, Google Docs' bullet and numbering menus.
+fn list_presets(kind: ListKind) -> El {
+    let presets: Vec<[&str; 3]> = match kind {
+        ListKind::Bullet => BULLET_PRESETS.to_vec(),
+        _ => NUMBER_PRESETS.to_vec(),
+    };
+    let mut grid = col().gap(6.0).padding(8.0);
+    for chunk in presets.chunks(3).enumerate() {
+        let (ci, ch) = chunk;
+        let mut line = row().gap(6.0);
+        for (j, p) in ch.iter().enumerate() {
+            let idx = (ci * 3 + j) as u8;
+            let mut prev = col().gap(3.0).padding(6.0);
+            for (lvl, label) in p.iter().enumerate() {
+                prev = prev.child(
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .pl(lvl as f32 * 8.0)
+                        .child(text(label.to_string()).font(rune::tok::TextStyle::new(9.0, 400.0)).color(theme::text()))
+                        .child(el().w(22.0 - lvl as f32 * 8.0).h(2.0).fill(Color::srgb(0xC4C7C5))),
+                );
+            }
+            line = line.child(
+                prev.w(52.0)
+                    .h(56.0)
+                    .radius(4.0)
+                    .outline(1.0, 0.0, theme::border())
+                    .hover(theme::hover())
+                    .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ListPreset(kind, idx), tx)),
+            );
+        }
+        grid = grid.child(line);
+    }
+    grid
 }
 
 type Color_ = quire_model::Color;
@@ -502,45 +769,285 @@ pub fn outline(s: &App) -> El {
         .pt(16.0)
         .gap(12.0)
         .fill(theme::bg())
-        .child(row().gap(8.0).center_y().child(icon(&ic::LIST, 20.0).color(theme::icon())).child(text("Outline").font(theme::UI_MEDIUM).color(theme::text())))
-        .child(list)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    row()
+                        .key("outline-close")
+                        .size(32.0, 32.0)
+                        .center()
+                        .radius(16.0)
+                        .hover(theme::hover())
+                        .child(icon(&ic::ARROW_BACK, 20.0).color(theme::icon()))
+                        .help("Hide the outline")
+                        .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleOutline, tx)),
+                )
+                .child(text("Outline").font(rune::tok::TextStyle::new(15.0, 500.0)).color(theme::text())),
+        )
+        .child(el().w_full().h(1.0).fill(theme::border()))
+        .child(col().w_full().scroll(rune::ScrollSpec::default()).grow(1.0).min_h(0.0).child(list))
 }
 
-/// A horizontal ruler over the first page's text column.
+/// What a ruler drag moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RulerMark {
+    First,
+    Left,
+    Right,
+    MarginLeft,
+    MarginRight,
+}
+
+/// The horizontal ruler over the caret's page: margins shaded, inch numbers, and indent markers
+/// (first line, left, right) and margins you drag to change.
 pub fn ruler(s: &App) -> El {
     let k = s.k();
-    let Some(page) = s.layout.pages.first() else { return el() };
+    let pi = s.layout.caret(&s.ed.sel.focus, s.caret_page).map_or(0, |c| c.0 as usize);
+    let Some(page) = s.layout.pages.get(pi).or(s.layout.pages.first()) else { return el() };
     let w = page.w * k;
-    let mut r = el().w(w).h(22.0).fill(Color::WHITE).outline(1.0, 0.0, theme::border());
+    let blue = Color::srgb(0x1A73E8);
+    let mut r = el().key("ruler").w(w).h(24.0).fill(Color::WHITE).outline(1.0, 0.0, theme::border());
     // Margins shaded.
-    r = r.child(el().absolute(0.0, 0.0).size(page.margin_left * k, 22.0).fill(Color::srgb(0xF1F3F4)));
-    r = r.child(el().absolute(w - page.margin_right * k, 0.0).size(page.margin_right * k, 22.0).fill(Color::srgb(0xF1F3F4)));
-    // Ticks every quarter inch, numbers every inch from the left margin.
-    let left = page.margin_left;
-    let mut t = -((left / 18.0).floor()) * 18.0;
+    let (ml, mr) = match s.ruler_drag {
+        Some((RulerMark::MarginLeft, x)) => (x, page.margin_right),
+        Some((RulerMark::MarginRight, x)) => (page.margin_left, page.w - x),
+        _ => (page.margin_left, page.margin_right),
+    };
+    r = r.child(el().absolute(0.0, 0.0).size(ml * k, 24.0).fill(Color::srgb(0xE8EAED)));
+    r = r.child(el().absolute(w - mr * k, 0.0).size(mr * k, 24.0).fill(Color::srgb(0xE8EAED)));
+    // Ticks every eighth of an inch, half-inch marks taller, numbers every inch from the margin.
+    let left = ml;
+    let step = 9.0;
+    let mut t = -((left / step).floor()) * step;
     while left + t <= page.w {
         let x = (left + t) * k;
         let inch = (t / 72.0).round();
         let is_inch = (t - inch * 72.0).abs() < 0.1;
-        if is_inch && inch > 0.0 {
-            r = r.child(text(format!("{}", inch as i32)).font(rune::tok::TextStyle::new(10.0, 400.0)).color(theme::text_dim()).absolute(x - 3.0, 4.0));
+        if is_inch && inch != 0.0 {
+            r = r.child(text(format!("{}", (inch as i32).abs())).font(rune::tok::TextStyle::new(10.0, 400.0)).color(theme::text_dim()).absolute(x - 3.0, 5.0));
         } else if !is_inch {
-            let h = if (t / 36.0 - (t / 36.0).round()).abs() < 0.01 { 6.0 } else { 3.0 };
-            r = r.child(el().absolute(x, 22.0 - h - 3.0).size(1.0, h).fill(theme::divider()));
+            let half = (t / 36.0 - (t / 36.0).round()).abs() < 0.01;
+            let quarter = (t / 18.0 - (t / 18.0).round()).abs() < 0.01;
+            let h = if half { 7.0 } else if quarter { 4.0 } else { 2.0 };
+            r = r.child(el().absolute(x, 24.0 - h - 4.0).size(1.0, h).fill(Color::srgb(0xA8ABB0)));
         }
-        t += 18.0;
+        t += step;
     }
-    // Indent markers of the caret's paragraph.
+    // Indent markers of the caret's paragraph: a bar for the first line over a triangle for the
+    // left indent, and a triangle for the right.
     if let Some((_, pp, _)) = s.layout.locate(&s.ed.sel.focus, s.caret_page) {
         let g = &pp.layout.geom;
-        let lx = (pp.x + g.left) * k;
-        let fx = (pp.x + g.left + g.first) * k;
-        let rx = (pp.x + pp.layout.width - g.right) * k;
-        r = r.child(el().absolute(fx - 5.0, 0.0).size(10.0, 4.0).fill(Color::srgb(0x1A73E8)).radius(1.0));
-        r = r.child(el().absolute(lx - 5.0, 15.0).size(10.0, 6.0).fill(Color::srgb(0x1A73E8)).radius(1.0));
-        r = r.child(el().absolute(rx - 5.0, 15.0).size(10.0, 6.0).fill(Color::srgb(0x1A73E8)).radius(1.0));
+        let mut lx = pp.x + g.left;
+        let mut fx = pp.x + g.left + g.first;
+        let mut rx = pp.x + pp.layout.width - g.right;
+        match s.ruler_drag {
+            Some((RulerMark::First, x)) => fx = x,
+            Some((RulerMark::Left, x)) => {
+                fx += x - lx;
+                lx = x;
+            }
+            Some((RulerMark::Right, x)) => rx = x,
+            _ => {}
+        }
+        r = r.child(el().absolute(fx * k - 6.0, 1.0).size(12.0, 4.0).fill(blue).radius(1.0).help("First line indent").cursor(rune::Cursor::ResizeEw));
+        r = r.child(icon(&ic::ARROW_DROP_DOWN, 22.0).color(blue).absolute(lx * k - 11.0, 6.0).help("Left indent"));
+        r = r.child(icon(&ic::ARROW_DROP_DOWN, 22.0).color(blue).absolute(rx * k - 11.0, 6.0).help("Right indent"));
     }
-    row().w_full().h(26.0).pb(4.0).justify_center().fill(theme::bg()).child(r)
+    if let Some((_, x)) = s.ruler_drag {
+        r = r.child(el().absolute(x * k, 0.0).size(1.0, 24.0).fill(blue));
+    }
+    let r = r.cursor(rune::Cursor::Default).on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| ruler_drag(s, pi, d, tx));
+    row().w_full().h(28.0).pb(4.0).justify_center().fill(theme::bg()).child(r)
+}
+
+fn ruler_drag(s: &mut App, pi: usize, d: &mut rune::Drag, tx: &mut Tx) {
+    let k = s.k();
+    let Some(page) = s.layout.pages.get(pi) else { return };
+    let x = (d.x / k).clamp(0.0, page.w);
+    match d.phase {
+        rune::Phase::Down => {
+            // The nearest marker within reach: indents on their rows, margins anywhere else.
+            let mut best: Option<(RulerMark, f32)> = None;
+            let consider = |m: RulerMark, at: f32, best: &mut Option<(RulerMark, f32)>| {
+                let dist = (at - x).abs() * k;
+                if dist <= 8.0 && best.is_none_or(|(_, bd)| dist < bd) {
+                    *best = Some((m, dist));
+                }
+            };
+            if let Some((_, pp, _)) = s.layout.locate(&s.ed.sel.focus, s.caret_page) {
+                let g = &pp.layout.geom;
+                if d.y < 9.0 {
+                    consider(RulerMark::First, pp.x + g.left + g.first, &mut best);
+                } else {
+                    consider(RulerMark::Left, pp.x + g.left, &mut best);
+                    consider(RulerMark::Right, pp.x + pp.layout.width - g.right, &mut best);
+                }
+            }
+            if best.is_none() {
+                consider(RulerMark::MarginLeft, page.margin_left, &mut best);
+                consider(RulerMark::MarginRight, page.w - page.margin_right, &mut best);
+            }
+            s.ruler_drag = best.map(|(m, _)| (m, x));
+        }
+        rune::Phase::Move => {
+            if let Some((m, _)) = s.ruler_drag {
+                // Snap to eighths of an inch.
+                let snapped = (x / 9.0).round() * 9.0;
+                s.ruler_drag = Some((m, snapped));
+            }
+        }
+        rune::Phase::Up => {
+            if let Some((m, x)) = s.ruler_drag.take()
+                && !d.cancelled()
+            {
+                apply_ruler(s, m, x, tx);
+            }
+        }
+    }
+}
+
+fn apply_ruler(s: &mut App, m: RulerMark, x: f32, tx: &mut Tx) {
+    s.ed.now = s.now;
+    let tw = |pt: f32| units::pt_to_twips(pt);
+    match m {
+        RulerMark::MarginLeft | RulerMark::MarginRight => {
+            let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+            let sect = s.ed.doc.section_at(i.min(s.ed.doc.body.len().saturating_sub(1))).clone();
+            let v = if m == RulerMark::MarginLeft { tw(x) } else { sect.page_w - tw(x) };
+            let v = v.clamp(0, sect.page_w / 2 - 720);
+            s.ed.checkpoint(EditKind::Other);
+            set_section(s, i, |sect| {
+                if m == RulerMark::MarginLeft {
+                    sect.margin_left = v;
+                } else {
+                    sect.margin_right = v;
+                }
+            });
+        }
+        _ => {
+            let Some((_, pp, _)) = s.layout.locate(&s.ed.sel.focus, s.caret_page) else { return };
+            let g = pp.layout.geom.clone();
+            let (col_x, width) = (pp.x, pp.layout.width);
+            let (left, first, right) = (g.left, g.first, g.right);
+            s.ed.format_para(move |p| match m {
+                RulerMark::First => p.indent_first = Some(tw(x - col_x - left)),
+                RulerMark::Left => {
+                    p.indent_left = Some(tw((x - col_x).max(0.0)));
+                    p.indent_first = Some(tw(first));
+                }
+                RulerMark::Right => p.indent_right = Some(tw((col_x + width - x).max(0.0))),
+                _ => {}
+            });
+            let _ = right;
+        }
+    }
+    s.after_edit(tx);
+}
+
+/// Changes the section that block `i` is in.
+pub fn set_section(s: &mut App, i: usize, f: impl Fn(&mut Section)) {
+    let owner = s.ed.doc.body[i.min(s.ed.doc.body.len())..].iter().position(|b| b.as_para().is_some_and(|p| p.section.is_some())).map(|k| i + k);
+    match owner {
+        Some(k) => {
+            if let Some(p) = s.ed.doc.para_mut(Story::Body, &[k as u32])
+                && let Some(sect) = p.section.as_mut()
+            {
+                f(std::sync::Arc::make_mut(sect));
+                p.touch();
+            }
+        }
+        None => f(std::sync::Arc::make_mut(&mut s.ed.doc.final_section)),
+    }
+}
+
+/// The find bar (Ctrl+F) at the top right of the document.
+pub fn find_bar(s: &App) -> Option<El> {
+    if !s.find_bar {
+        return None;
+    }
+    let n = s.find.matches.len();
+    let status = if s.find.query.text.is_empty() { String::new() } else if n == 0 { "0 of 0".into() } else { format!("{} of {n}", s.find.current.min(n - 1) + 1) };
+    let small = |key: &'static str, i: &'static Icon, label: &'static str, f: fn(&mut App, &mut Tx)| {
+        row().key(key).size(32.0, 32.0).center().radius(16.0).hover(theme::hover()).child(icon(i, 20.0).color(theme::icon())).help(label).label(label).role("button").on_press(f)
+    };
+    let input = text_input(&s.find.query, theme::UI)
+        .key("find-bar-query")
+        .single_line()
+        .w(200.0)
+        .h(32.0)
+        .px(8.0)
+        .py(7.0)
+        .placeholder("Find in document", theme::text_dim())
+        .color(theme::text())
+        .on_edit(|s: &mut App| &mut s.find.query)
+        .on_submit(|s: &mut App, tx: &mut Tx| s.find_step(true, tx));
+    Some(
+        row()
+            .key("find-bar")
+            .h(48.0)
+            .px(8.0)
+            .gap(4.0)
+            .center_y()
+            .radius(8.0)
+            .fill(Color::WHITE)
+            .shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70))
+            .child(input)
+            .child(text(status).font(theme::UI_SMALL).color(theme::text_dim()).w(60.0))
+            .child(el().w(1.0).h(24.0).fill(theme::divider()))
+            .child(small("find-prev", &ic::KEYBOARD_ARROW_UP, "Previous (Shift+Enter)", |s, tx| s.find_step(false, tx)))
+            .child(small("find-next", &ic::KEYBOARD_ARROW_DOWN, "Next (Enter)", |s, tx| s.find_step(true, tx)))
+            .child(small("find-more", &ic::MORE_VERT, "Find and replace", |s, tx| {
+                s.find_bar = false;
+                cmd::run(s, Cmd::FindReplace, tx)
+            }))
+            .child(small("find-close", &ic::CLOSE, "Close (Esc)", |s, tx| {
+                s.find_bar = false;
+                s.find.matches.clear();
+                tx.blur();
+            }))
+            .on_press(|_: &mut App| {}),
+    )
+}
+
+/// The word count chip at the bottom left of the document.
+pub fn word_chip(s: &App) -> Option<El> {
+    if !s.prefs.word_count_chip {
+        return None;
+    }
+    let (w, _, _) = s.ed.counts(false);
+    let sel = if s.ed.sel.is_collapsed() { String::new() } else { format!("{} of ", s.ed.selected_text().split_whitespace().count()) };
+    Some(
+        row()
+            .key("word-chip")
+            .h(36.0)
+            .px(14.0)
+            .center_y()
+            .radius(8.0)
+            .fill(Color::WHITE)
+            .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 60))
+            .hover(Color::srgb(0xF1F3F4))
+            .child(text(format!("{sel}{w} word{}", if w == 1 { "" } else { "s" })).font(theme::UI_MEDIUM).color(theme::text()))
+            .help("Word count (Ctrl+Shift+C)")
+            .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::WordCount, tx)),
+    )
+}
+
+/// The button that brings the outline back when it's hidden.
+pub fn outline_button() -> El {
+    row()
+        .key("outline-open")
+        .size(40.0, 40.0)
+        .center()
+        .radius(20.0)
+        .fill(Color::WHITE)
+        .shadow(1.0, 4.0, Color::srgba_u8(60, 64, 67, 50))
+        .hover(Color::srgb(0xF1F3F4))
+        .child(icon(&ic::LIST, 22.0).color(theme::icon()))
+        .help("Show the outline")
+        .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleOutline, tx))
 }
 
 fn button(label: &str, primary: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
@@ -677,6 +1184,108 @@ pub fn dialog(s: &App) -> Option<El> {
                         })),
                 ),
         ),
+        Dialog::Details => {
+            let (w, c, p) = s.ed.counts(false);
+            let line = |k: &str, v: String| {
+                row().w_full().gap(16.0).child(text(k.to_owned()).font(theme::UI_SMALL).color(theme::text_dim()).w(110.0)).child(text(v).font(theme::UI).color(theme::text()).wrap().grow(1.0).min_w(0.0))
+            };
+            let meta = s.path.as_ref().and_then(|p| std::fs::metadata(p).ok());
+            let size = meta.as_ref().map_or_else(|| "—".to_owned(), |m| human_size(m.len()));
+            let modified = meta.and_then(|m| m.modified().ok()).map_or_else(|| "—".to_owned(), fmt_time);
+            let format = match s.ed.doc.preserved.format {
+                SourceFormat::Docx => "Microsoft Word (.docx)",
+                SourceFormat::Odt => "OpenDocument Text (.odt)",
+                SourceFormat::Doc => "Word 97–2003 (.doc)",
+                SourceFormat::Md => "Markdown",
+                SourceFormat::Html => "Web page",
+                SourceFormat::Txt => "Plain text",
+                _ => "New document",
+            };
+            card(
+                "Document details",
+                480.0,
+                col()
+                    .gap(10.0)
+                    .w_full()
+                    .child(line("Location", s.path.as_ref().map_or_else(|| "Not saved yet".to_owned(), |p| p.display().to_string())))
+                    .child(line("Format", format.to_owned()))
+                    .child(line("Size", size))
+                    .child(line("Modified", modified))
+                    .child(line("Pages", s.layout.pages.len().to_string()))
+                    .child(line("Words", w.to_string()))
+                    .child(line("Characters", c.to_string()))
+                    .child(line("Paragraphs", p.to_string()))
+                    .child(line("Images", s.ed.doc.media.len().to_string()))
+                    .child(row().w_full().child(spacer()).child(button("Close", true, |s, _| s.dialog = None))),
+            )
+        }
+        Dialog::SpecialChars(tab) => {
+            let tab = *tab;
+            let mut tabs = row().gap(4.0).w_full();
+            for (i, (name, _)) in SPECIAL.iter().enumerate() {
+                let on = i == tab;
+                tabs = tabs.child(
+                    row()
+                        .h(30.0)
+                        .px(12.0)
+                        .center_y()
+                        .radius(15.0)
+                        .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                        .hover(theme::hover())
+                        .child(text(*name).font(if on { theme::UI_MEDIUM } else { theme::UI_SMALL }).color(theme::text()))
+                        .on_press(move |s: &mut App| s.dialog = Some(Dialog::SpecialChars(i))),
+                );
+            }
+            let mut grid = col().gap(4.0);
+            let chars: Vec<char> = SPECIAL[tab.min(SPECIAL.len() - 1)].1.chars().filter(|c| !c.is_whitespace()).collect();
+            for chunk in chars.chunks(12) {
+                let mut r = row().gap(4.0);
+                for &ch in chunk {
+                    r = r.child(
+                        row()
+                            .size(40.0, 40.0)
+                            .center()
+                            .radius(6.0)
+                            .outline(1.0, 0.0, theme::border())
+                            .hover(theme::hover())
+                            .child(text(ch.to_string()).font(rune::tok::TextStyle::new(20.0, 400.0)).color(theme::text()))
+                            .help(format!("U+{:04X}", ch as u32))
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                s.ed.now = s.now;
+                                s.ed.type_text(&ch.to_string());
+                                s.ed.break_group();
+                                s.after_edit(tx);
+                            }),
+                    );
+                }
+                grid = grid.child(r);
+            }
+            card(
+                "Insert special characters",
+                560.0,
+                col().gap(14.0).w_full().child(tabs).child(grid).child(row().w_full().child(spacer()).child(button("Done", true, |s, _| s.dialog = None))),
+            )
+        }
+        Dialog::Spacing => {
+            let keys = ["sp-line", "sp-before", "sp-after"];
+            let labels = ["Line spacing", "Before (pt)", "After (pt)"];
+            let lenses: [fn(&mut App) -> &mut TextEdit; 3] = [|s| &mut s.spacing_fields[0], |s| &mut s.spacing_fields[1], |s| &mut s.spacing_fields[2]];
+            let mut body = col().gap(10.0).w_full().child(text("Line spacing is a multiple (1.15) or points (14pt).").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
+            for i in 0..3 {
+                body = body.child(
+                    row()
+                        .gap(12.0)
+                        .center_y()
+                        .child(text(labels[i]).font(theme::UI).color(theme::text()).w(110.0))
+                        .child(el().w(140.0).child(field(&s.spacing_fields[i], keys[i], "", lenses[i]).on_submit(|s: &mut App, tx: &mut Tx| apply_spacing(s, tx)))),
+                );
+            }
+            card(
+                "Custom spacing",
+                400.0,
+                body.child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, apply_spacing))),
+            )
+        }
         Dialog::AltText => card(
             "Alt text",
             440.0,
@@ -804,6 +1413,68 @@ pub fn dialog(s: &App) -> Option<El> {
     )
 }
 
+const SPECIAL: &[(&str, &str)] = &[
+    ("Symbols", "© ® ™ § ¶ † ‡ • · … ‰ ° ℃ ℉ № ℓ ※ ✓ ✗ ★ ☆ ♠ ♣ ♥ ♦ ☐ ☑ ☒ ✉ ☎ ⌘ ⌥ ⇧ ⏎"),
+    ("Punctuation", "– — ‘ ’ “ ” ‚ „ ‹ › « » ¡ ¿ ‽ ⁂ ′ ″ ‴ ‐ ‑ ‒ ― ‖ ¦ ¨ ´ ¸ ˆ ˜ ¯ ˘ ˙ ˚"),
+    ("Arrows", "← → ↑ ↓ ↔ ↕ ↖ ↗ ↘ ↙ ⇐ ⇒ ⇑ ⇓ ⇔ ⇕ ➔ ➜ ➝ ➞ ➢ ➤ ↩ ↪ ↺ ↻ ⟵ ⟶ ⟷ ⟸ ⟹ ⟺"),
+    ("Math", "± × ÷ − ∓ ≈ ≠ ≡ ≤ ≥ ≪ ≫ ∞ ∝ √ ∛ ∑ ∏ ∫ ∮ ∂ ∇ ∆ ∈ ∉ ⊂ ⊃ ⊆ ⊇ ∪ ∩ ∧ ∨ ¬ ∀ ∃ ∅ ℕ ℤ ℚ ℝ ℂ ½ ⅓ ¼ ¾ ⅛ ² ³ ¹ ⁰ ⁿ"),
+    ("Greek", "α β γ δ ε ζ η θ ι κ λ μ ν ξ ο π ρ σ τ υ φ χ ψ ω Α Β Γ Δ Ε Ζ Η Θ Ι Κ Λ Μ Ν Ξ Ο Π Ρ Σ Τ Υ Φ Χ Ψ Ω"),
+    ("Currency", "$ ¢ £ ¤ ¥ € ₹ ₽ ₩ ₪ ₫ ₱ ₴ ₸ ₺ ₿ ƒ ฿"),
+    ("Latin", "À Á Â Ã Ä Å Æ Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ø Œ Ù Ú Û Ü Ý ß à á â ã ä å æ ç è é ê ë ì í î ï ñ ò ó ô õ ö ø œ ù ú û ü ý ÿ"),
+];
+
+fn human_size(b: u64) -> String {
+    match b {
+        0..1024 => format!("{b} bytes"),
+        1024..1_048_576 => format!("{:.1} KB", b as f64 / 1024.0),
+        _ => format!("{:.1} MB", b as f64 / 1_048_576.0),
+    }
+}
+
+fn fmt_time(t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y}-{m:02}-{d:02} {:02}:{:02} UTC", tod / 3600, tod / 60 % 60)
+}
+
+fn apply_spacing(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    let line_t = s.spacing_fields[0].text.trim().to_owned();
+    let pt = |t: &str| t.trim().trim_end_matches("pt").trim().parse::<f32>().ok().filter(|v| (0.0..=1584.0).contains(v));
+    let line = if line_t.ends_with("pt") {
+        pt(&line_t).map(|v| LineSpacing::AtLeast(units::pt_to_twips(v)))
+    } else {
+        line_t.parse::<f32>().ok().filter(|v| (0.06..=10.0).contains(v)).map(LineSpacing::Multiple)
+    };
+    let before = pt(&s.spacing_fields[1].text).map(units::pt_to_twips);
+    let after = pt(&s.spacing_fields[2].text).map(units::pt_to_twips);
+    s.ed.now = s.now;
+    s.ed.format_para(move |p| {
+        if let Some(l) = line {
+            p.line = Some(l);
+        }
+        if let Some(b) = before {
+            p.space_before = Some(b);
+            p.before_auto = None;
+        }
+        if let Some(a) = after {
+            p.space_after = Some(a);
+            p.after_auto = None;
+        }
+    });
+    s.after_edit(tx);
+}
+
 fn apply_alt(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
     let alt = s.link_edit.text.trim().to_owned();
@@ -818,6 +1489,11 @@ fn continue_after(s: &mut App, after: AfterSave, tx: &mut Tx) {
     match after {
         AfterSave::New => cmd::new_document(s, tx),
         AfterSave::Open => cmd::open_dialog(tx),
+        AfterSave::OpenPath => {
+            if let Some(p) = s.pending_open.take() {
+                cmd::open_file(s, &p, tx);
+            }
+        }
         AfterSave::Quit => tx.quit(),
     }
 }
@@ -886,7 +1562,7 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
     let mut m = rune_kit::context_menu("ctx", trigger, s.ctx_menu);
     // Spelling suggestions for the word under the caret come first, as in Google Docs.
-    if s.spellcheck
+    if s.prefs.spellcheck
         && s.ctx_menu.is_some()
         && let Some((a, b)) = cmd::misspelled_at_caret(s)
         && let Some(p) = s.ed.doc.para_at(&s.ed.sel.focus)

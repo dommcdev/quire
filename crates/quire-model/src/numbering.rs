@@ -217,6 +217,70 @@ impl Numbering {
         })
     }
 
+    /// Levels for a list style: bullet glyphs (cycled every three levels) or number formats.
+    /// `preset` indexes the toolbar's style menus.
+    pub fn preset_levels(kind: ListKind, preset: u8) -> Vec<Level> {
+        const BULLETS: [[&str; 3]; 6] = [["●", "○", "■"], ["❖", "➢", "■"], ["➔", "◆", "●"], ["★", "○", "■"], ["✓", "●", "○"], ["–", "–", "–"]];
+        (0..9u8)
+            .map(|i| {
+                let left = 720 * (i as i32 + 1);
+                let k = (i % 3) as usize;
+                match kind {
+                    ListKind::Numbered => {
+                        let (fmt, text): (NumFormat, String) = match preset {
+                            1 => ([NumFormat::Decimal, NumFormat::LowerLetter, NumFormat::LowerRoman][k].clone(), format!("%{})", i + 1)),
+                            2 => (NumFormat::Decimal, (1..=i + 1).map(|l| format!("%{l}.")).collect()),
+                            3 => ([NumFormat::UpperLetter, NumFormat::Decimal, NumFormat::LowerLetter][k].clone(), format!("%{}.", i + 1)),
+                            4 => ([NumFormat::UpperRoman, NumFormat::UpperLetter, NumFormat::Decimal][k].clone(), format!("%{}.", i + 1)),
+                            5 => ([NumFormat::DecimalZero, NumFormat::LowerLetter, NumFormat::LowerRoman][k].clone(), format!("%{}.", i + 1)),
+                            _ => ([NumFormat::Decimal, NumFormat::LowerLetter, NumFormat::LowerRoman][k].clone(), format!("%{}.", i + 1)),
+                        };
+                        let hanging = if preset == 2 { 360 + 180 * i as i32 } else { 360 };
+                        let mut l = Level::new(i, fmt, &text, left, hanging);
+                        if matches!(l.format, NumFormat::LowerRoman | NumFormat::UpperRoman) && preset != 2 {
+                            l.align = Align::Right;
+                            l.para.indent_first = Some(-180);
+                        }
+                        l
+                    }
+                    ListKind::Check => {
+                        let mut l = Level::new(i, NumFormat::Bullet, "☐", left, 360);
+                        l.chars.fonts = Fonts::all("Arial");
+                        l
+                    }
+                    ListKind::Bullet => {
+                        let c = BULLETS[(preset as usize).min(BULLETS.len() - 1)][k];
+                        let mut l = Level::new(i, NumFormat::Bullet, c, left, 360);
+                        l.chars.fonts = Fonts::all("Arial");
+                        l.chars.underline = Some(Underline::None);
+                        l
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Restyles list `num_id` (its definition, so every paragraph in it follows).
+    pub fn set_levels(&mut self, num_id: i32, levels: Vec<Level>) {
+        let Some(aid) = self.num(num_id).map(|n| n.abstract_id) else { return };
+        if let Some(n) = self.nums.iter_mut().find(|n| n.id == num_id) {
+            n.overrides.retain(|o| o.level.is_none());
+        }
+        if let Some(a) = self.abstracts.iter_mut().find(|a| a.id == aid) {
+            a.levels = levels;
+            a.source_xml = None;
+        }
+    }
+
+    /// Adds a list with the given levels and returns its `numId`.
+    pub fn add_levels(&mut self, levels: Vec<Level>) -> i32 {
+        let aid = self.abstracts.iter().map(|a| a.id).max().map_or(0, |m| m + 1);
+        self.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: Some("hybridMultilevel".into()), source_xml: None });
+        let nid = self.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+        self.nums.push(Num { id: nid, abstract_id: aid, overrides: Vec::new() });
+        nid
+    }
+
     /// Adds a new list of `kind` in Google Docs' style and returns its `numId`.
     pub fn add_list(&mut self, kind: ListKind) -> i32 {
         let aid = self.abstracts.iter().map(|a| a.id).max().map_or(0, |m| m + 1);

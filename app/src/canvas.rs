@@ -51,7 +51,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
 fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
     let pl = &pp.layout;
     let sh = &pl.shaped;
-    let misspelled = if app.spellcheck { rune::spell::misspelled(&sh.text, None) } else { std::rc::Rc::from([]) };
+    let misspelled = if app.prefs.spellcheck { rune::spell::misspelled(&sh.text, None) } else { std::rc::Rc::from([]) };
     for li in pp.lines.clone() {
         let li = li as usize;
         let line = &pl.lines[li];
@@ -106,11 +106,24 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
                 _ => {}
             }
         }
-        // Empty paragraphs with a highlighted mark show nothing; tabs with leaders draw dots.
-        for c in line.clusters.clone() {
-            let cl = &sh.clusters[c as usize];
-            if cl.kind == Kind::Tab {
-                let _ = cl;
+        // Non-printing characters: spaces, tabs, breaks and the paragraph mark.
+        if app.prefs.nonprinting {
+            let mark = Color::srgb(0x7BAAF7);
+            let st = &sh.styles[sh.mark_style as usize];
+            let ms = TextStyle::new(st.size * k, 400.0).lh((st.css_ascent + st.css_descent) * k);
+            let glyph = |g: &str, x: f32, out: &mut Vec<El>| out.push(text(g.to_owned()).font(ms).color(mark).absolute(x * k, (baseline - st.css_ascent) * k).inert());
+            for c in line.clusters.clone() {
+                let cl = &sh.clusters[c as usize];
+                let x = pp.x + pl.xs[c as usize];
+                match cl.kind {
+                    Kind::Space => glyph("·", x + pl.advs[c as usize] / 2.0 - st.size * 0.12, out),
+                    Kind::Tab => glyph("→", x + (pl.advs[c as usize] - st.size * 0.6).max(0.0) / 2.0, out),
+                    Kind::LineBreak => glyph("↵", x, out),
+                    _ => {}
+                }
+            }
+            if li + 1 == pl.lines.len() {
+                glyph("¶", pp.x + line.right.max(line.left) + 1.0, out);
             }
         }
     }
@@ -169,6 +182,19 @@ fn page_el(app: &App, i: usize) -> El {
         kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));
         kids.push(rect(0.0, page.footer_top - 4.0, page.w, 0.75, theme::accent(), k));
     }
+    // Find matches: all in pale yellow, the current one stronger.
+    if (app.find_bar || app.dialog == Some(crate::state::Dialog::FindReplace)) && !app.find.matches.is_empty() {
+        for (n, (path, r)) in app.find.matches.iter().enumerate() {
+            let a = Pos::new(Story::Body, path.clone(), r.start);
+            let b = Pos::new(Story::Body, path.clone(), r.end);
+            let c = if n == app.find.current { Color::srgba_u8(249, 171, 0, 140) } else { Color::srgba_u8(252, 232, 178, 200) };
+            for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, &a, &b) {
+                if p as usize == i {
+                    kids.push(rect(x, y, w, h, c, k));
+                }
+            }
+        }
+    }
     // Selection and caret; a selected image gets a frame with handles instead.
     let sel = &app.ed.sel;
     let image = app.ed.selected_image().and_then(|(pos, img)| app.layout.image_box(&pos, app.caret_page).map(|b| (pos, img.clone(), b)));
@@ -207,7 +233,7 @@ fn page_el(app: &App, i: usize) -> El {
         .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38))
         .outline(1.0, 0.0, Color::srgb(0xE0E3E7))
         .clip_soft(0.0)
-        .cursor(Cursor::Text)
+        .cursor(if app.paint_format.is_some() { Cursor::Copy } else { Cursor::Text })
         .children(kids)
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
         .on_secondary_press_local(move |s: &mut App, p: rune::PointerEvent, _tx: &mut Tx| {
@@ -313,7 +339,7 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
         let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
         if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h), page: i });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
             return true;
         }
         if inside {
@@ -324,7 +350,7 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         s.caret_page = Some(i as u32);
         s.ed.select_object(&pos);
         if b.floating {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h), page: i });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
         }
         return true;
     }
@@ -494,10 +520,13 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         Phase::Up => {
             s.drag_anchor = None;
             if let Some(dr) = s.img_drag.take() {
-                finish_image_drag(s, dr, tx);
+                if !d.cancelled() {
+                    finish_image_drag(s, dr, tx);
+                }
+            } else if s.paint_format.is_some() {
+                crate::cmd::apply_paint(s, tx);
             }
         }
-        _ => {}
     }
 }
 
@@ -584,4 +613,3 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
         })
 }
 
-pub fn unused(_: Arc<()>) {}

@@ -654,6 +654,33 @@ impl Editor {
 
     /// Toggles a list of `kind` on the selected paragraphs, continuing the list just before
     /// them when it's the same kind.
+    /// Applies a list style: restyles the list the caret is in (if it's of `kind`), else makes
+    /// the selected paragraphs a new list in that style.
+    pub fn apply_list_preset(&mut self, kind: ListKind, preset: u8) {
+        let levels = crate::numbering::Numbering::preset_levels(kind, preset);
+        let (a, b) = self.para_range();
+        let current = self.doc.para_at(&a).and_then(|p| self.doc.styles.resolve_para(&p.props, &self.doc.numbering).numbering.flatten());
+        self.checkpoint(EditKind::Other);
+        if let Some(nr) = current
+            && self.doc.numbering.kind_of(nr.num_id) == Some(kind)
+        {
+            Arc::make_mut(&mut self.doc.numbering).set_levels(nr.num_id, levels);
+            self.doc.styles_changed();
+            return;
+        }
+        let num_id = Arc::make_mut(&mut self.doc.numbering).add_levels(levels);
+        self.doc.styles_changed();
+        self.doc.format_paras(&a, &b, &|p| {
+            let level = match p.numbering {
+                Some(Some(nr)) => nr.level,
+                _ => 0,
+            };
+            p.numbering = Some(Some(NumRef { num_id, level }));
+            p.indent_left = None;
+            p.indent_first = None;
+        });
+    }
+
     pub fn toggle_list(&mut self, kind: ListKind) {
         let (a, b) = self.para_range();
         let current = self.doc.para_at(&a).and_then(|p| match p.props.numbering {

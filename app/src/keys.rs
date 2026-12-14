@@ -1,6 +1,5 @@
 //! Keyboard: editing keys and Google Docs' shortcuts.
 
-use std::sync::Arc;
 
 use quire_model::numbering::ListKind;
 use quire_model::*;
@@ -21,6 +20,12 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // A dialog or title field has the keyboard; Escape still closes dialogs.
         if ev.key == Key::Escape && s.dialog.is_some() {
             s.dialog = None;
+            tx.blur();
+            return true;
+        }
+        if ev.key == Key::Escape && s.find_bar {
+            s.find_bar = false;
+            s.find.matches.clear();
             tx.blur();
             return true;
         }
@@ -45,6 +50,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             c if is(c, 'v') => Some(Cmd::Paste),
             c if is(c, 'k') => Some(Cmd::Link),
             c if is(c, 'f') && m.alt => Some(Cmd::Footnote),
+            c if is(c, 'f') && m.shift => Some(Cmd::ToggleChrome),
+            c if is(c, 'p') && m.shift => Some(Cmd::ToggleNonPrinting),
+            c if is(c, 'a') && m.alt => Some(Cmd::ToggleOutline),
             c if is(c, 'f') => Some(Cmd::Find),
             c if is(c, 'h') => Some(Cmd::FindReplace),
             c if is(c, 's') && m.shift => Some(Cmd::SaveAs),
@@ -210,10 +218,25 @@ fn tab(s: &mut App, back: bool) {
     }
 }
 
-/// Typing with Google Docs' automatic lists ("* ", "1. ") and Markdown headings ("# ").
+/// Typing with smart quotes, Google Docs' automatic lists ("* ", "1. ") and Markdown headings
+/// ("# ").
 fn type_with_autoformat(s: &mut App, t: &str) {
-    s.ed.type_text(t);
-    if t != " " || !s.ed.sel.is_collapsed() {
+    let mut t = t.to_owned();
+    if s.prefs.smart_quotes && (t == "\"" || t == "'") {
+        // Opening after a space, an opening bracket or at the paragraph start; closing otherwise.
+        let at = s.ed.sel.start().clone();
+        let before = s.ed.doc.para_at(&at).and_then(|p| p.text[..at.off().min(p.len())].chars().last());
+        let opening = before.is_none_or(|c| c.is_whitespace() || "([{<“‘—–-/".contains(c));
+        t = match (t.as_str(), opening) {
+            ("\"", true) => "“",
+            ("\"", false) => "”",
+            (_, true) => "‘",
+            _ => "’",
+        }
+        .to_owned();
+    }
+    s.ed.type_text(&t);
+    if t != " " || !s.ed.sel.is_collapsed() || !s.prefs.auto_lists {
         return;
     }
     let pos = s.ed.sel.focus.clone();
@@ -276,4 +299,3 @@ pub fn on_ime(s: &mut App, ime: &Ime, tx: &mut Tx) -> bool {
     }
 }
 
-pub fn unused(_: Arc<()>) {}

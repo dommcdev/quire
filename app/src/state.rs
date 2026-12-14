@@ -26,6 +26,11 @@ pub enum Dialog {
     Shortcuts,
     /// Ask before discarding unsaved changes; then do this.
     Unsaved(AfterSave),
+    Details,
+    /// Special characters, on a category tab.
+    SpecialChars(usize),
+    /// Custom line and paragraph spacing.
+    Spacing,
     Error(String),
 }
 
@@ -33,6 +38,8 @@ pub enum Dialog {
 pub enum AfterSave {
     New,
     Open,
+    /// Open `App::pending_open` (a recent file).
+    OpenPath,
     Quit,
 }
 
@@ -52,7 +59,7 @@ pub struct Find {
 pub type Path_ = quire_model::Path;
 
 /// An image being resized (handles 0–7, clockwise from top-left) or moved (8), with its
-/// starting box, the pointer's start (page points on page element `page`), and the preview box.
+/// starting box, the pointer's start (page points), and the preview box.
 #[derive(Clone, Debug)]
 pub struct ImgDrag {
     pub pos: Pos,
@@ -60,7 +67,6 @@ pub struct ImgDrag {
     pub start: quire_layout::ImageBox,
     pub from: (f32, f32),
     pub cur: (f32, f32, f32, f32),
-    pub page: usize,
 }
 
 pub struct App {
@@ -73,8 +79,15 @@ pub struct App {
     pub path: Option<PathBuf>,
     pub title: TextEdit,
     pub zoom: f32,
-    pub show_outline: bool,
-    pub show_ruler: bool,
+    pub prefs: crate::prefs::Prefs,
+    /// Title and menus shown (Ctrl+Shift+F hides them).
+    pub show_chrome: bool,
+    /// The find bar (Ctrl+F) is open.
+    pub find_bar: bool,
+    /// Format painter: formatting picked up, applied to the next selection.
+    pub paint_format: Option<(Arc<CharProps>, Option<Arc<str>>)>,
+    /// Custom spacing fields: line spacing, before, after (points).
+    pub spacing_fields: [TextEdit; 3],
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -111,13 +124,18 @@ pub struct App {
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
     pub img_drag: Option<ImgDrag>,
+    /// A file to open once unsaved changes are dealt with.
+    pub pending_open: Option<PathBuf>,
+    /// Insert-table grid hover (rows, columns).
+    pub table_hover: (usize, usize),
+    /// A ruler marker being dragged, and where to (page points).
+    pub ruler_drag: Option<(crate::chrome::RulerMark, f32)>,
     pub quit_after_save: bool,
     /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
     pub clip: Option<(String, Vec<Block>)>,
     pub paste_plain_next: bool,
     /// Where the right-click menu opened.
     pub ctx_menu: Option<rune::PointerPress>,
-    pub spellcheck: bool,
     /// The window title last set.
     pub shown_title: String,
 }
@@ -146,8 +164,11 @@ impl App {
             path,
             title: TextEdit::new(title),
             zoom: 1.0,
-            show_outline: true,
-            show_ruler: true,
+            prefs: crate::prefs::Prefs::default(),
+            show_chrome: true,
+            find_bar: false,
+            paint_format: None,
+            spacing_fields: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,
@@ -174,11 +195,13 @@ impl App {
             blink_epoch: 0.0,
             drag_anchor: None,
             img_drag: None,
+            pending_open: None,
+            table_hover: (0, 0),
+            ruler_drag: None,
             quit_after_save: false,
             clip: None,
             paste_plain_next: false,
             ctx_menu: None,
-            spellcheck: true,
             shown_title: String::new(),
         };
         app.relayout();
@@ -277,7 +300,13 @@ impl App {
         let zoom = self.zoom;
         let fonts = std::mem::take(&mut self.fonts);
         let scroll = self.scroll.clone();
+        let mut prefs = std::mem::take(&mut self.prefs);
+        let show_chrome = self.show_chrome;
         *self = App::with_document(doc, Some(path.to_path_buf()));
+        prefs.add_recent(path);
+        prefs.save();
+        self.prefs = prefs;
+        self.show_chrome = show_chrome;
         self.images = images;
         self.waker = waker;
         self.fonts = fonts;
@@ -310,6 +339,8 @@ impl App {
         std::fs::rename(&tmp, &path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
         self.ed.mark_saved();
         self.path = Some(path.clone());
+        self.prefs.add_recent(&path);
+        self.prefs.save();
         Ok(path)
     }
 

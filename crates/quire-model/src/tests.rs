@@ -184,3 +184,33 @@ fn objects_follow_text() {
     let p = e.doc.para(Story::Body, &[0]).unwrap();
     assert!(p.objects.is_empty() && p.text.is_empty());
 }
+
+#[test]
+fn merge_and_unmerge_cells() {
+    let mut d = Document::default();
+    let mark: Arc<CharProps> = Arc::default();
+    d.body = vec![Block::Table(Arc::new(Table::new(3, 3, 9000, mark.clone())))];
+    // Put text in each cell of the first two rows.
+    for r in 0..2u32 {
+        for c in 0..3u32 {
+            let p = Pos::body(&[0, r, c, 0], 0);
+            d.insert_text(&p, &format!("{r}{c}"), &mark);
+        }
+    }
+    // Rows 0–1, columns 0–1.
+    let at = d.merge_cells(Story::Body, &[0], (0, 0), (1, 1)).unwrap();
+    assert_eq!(at.path.as_slice(), &[0, 0, 0, 0]);
+    let t = d.table(Story::Body, &[0]).unwrap();
+    assert_eq!(t.rows[0].cells.len(), 2);
+    assert_eq!(t.rows[0].cells[0].props.grid_span, 2);
+    assert_eq!(t.rows[0].cells[0].props.v_merge, VMerge::Restart);
+    assert_eq!(t.rows[1].cells[0].props.v_merge, VMerge::Continue);
+    let text: Vec<String> = t.rows[0].cells[0].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect();
+    assert_eq!(text, ["00", "01", "10", "11"]);
+    assert_eq!(t.rows[2].cells.len(), 3);
+    d.unmerge_cell(Story::Body, &[0], 0, 0);
+    let t = d.table(Story::Body, &[0]).unwrap();
+    assert_eq!(t.rows[0].cells.len(), 3);
+    assert_eq!(t.rows[1].cells.len(), 3);
+    assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.v_merge == VMerge::None && c.span() == 1)));
+}

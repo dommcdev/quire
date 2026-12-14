@@ -84,6 +84,22 @@ pub enum Cmd {
     ImageWrap(u8),
     ImageResetSize,
     AltText,
+    OpenRecent(usize),
+    Details,
+    ToggleNonPrinting,
+    ToggleWordCountChip,
+    ToggleChrome,
+    ToggleSmartQuotes,
+    ToggleAutoLists,
+    SpecialChars,
+    CustomSpacing,
+    FirstPageHeader,
+    ListPreset(ListKind, u8),
+    MergeCells,
+    UnmergeCells,
+    CellColor(Option<Rgb>),
+    Orientation(bool),
+    PaintFormat,
     About,
     Quit,
     Escape,
@@ -176,9 +192,16 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                     s.find.query = TextEdit::new(t);
                 }
             }
-            s.dialog = Some(Dialog::FindReplace);
-            s.run_find();
-            tx.focus("find-query", true);
+            if cmd == Cmd::Find {
+                s.find_bar = true;
+                s.run_find();
+                tx.focus("find-bar-query", true);
+            } else {
+                s.find_bar = false;
+                s.dialog = Some(Dialog::FindReplace);
+                s.run_find();
+                tx.focus("find-query", true);
+            }
         }
         Cmd::Zoom(z) => s.set_zoom(z),
         Cmd::ZoomIn => s.set_zoom((s.zoom * 1.1).min(4.0)),
@@ -187,8 +210,104 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             let z = s.fit_width_zoom();
             s.set_zoom(z);
         }
-        Cmd::ToggleOutline => s.show_outline = !s.show_outline,
-        Cmd::ToggleRuler => s.show_ruler = !s.show_ruler,
+        Cmd::ToggleOutline => {
+            s.prefs.show_outline = !s.prefs.show_outline;
+            s.prefs.save();
+        }
+        Cmd::ToggleRuler => {
+            s.prefs.show_ruler = !s.prefs.show_ruler;
+            s.prefs.save();
+        }
+        Cmd::ToggleNonPrinting => {
+            s.prefs.nonprinting = !s.prefs.nonprinting;
+            s.prefs.save();
+        }
+        Cmd::ToggleWordCountChip => {
+            s.prefs.word_count_chip = !s.prefs.word_count_chip;
+            s.prefs.save();
+        }
+        Cmd::ToggleSmartQuotes => {
+            s.prefs.smart_quotes = !s.prefs.smart_quotes;
+            s.prefs.save();
+        }
+        Cmd::ToggleAutoLists => {
+            s.prefs.auto_lists = !s.prefs.auto_lists;
+            s.prefs.save();
+        }
+        Cmd::ToggleChrome => s.show_chrome = !s.show_chrome,
+        Cmd::OpenRecent(i) => {
+            if let Some(p) = s.prefs.recent.get(i).cloned() {
+                if s.ed.is_dirty() {
+                    s.pending_open = Some(p);
+                    s.dialog = Some(Dialog::Unsaved(AfterSave::OpenPath));
+                    return;
+                }
+                if p.exists() {
+                    open_file(s, &p, tx);
+                } else {
+                    s.prefs.recent.retain(|r| *r != p);
+                    s.prefs.save();
+                    s.toast(format!("{} no longer exists", p.display()));
+                }
+            }
+        }
+        Cmd::Details => s.dialog = Some(Dialog::Details),
+        Cmd::SpecialChars => s.dialog = Some(Dialog::SpecialChars(0)),
+        Cmd::CustomSpacing => {
+            let p = current_para_props(s);
+            let line = match p.line {
+                Some(LineSpacing::Multiple(m)) => format!("{m:.2}"),
+                Some(LineSpacing::Exact(t)) | Some(LineSpacing::AtLeast(t)) => format!("{}pt", units::twips_to_pt(t)),
+                None => "1.00".into(),
+            };
+            s.spacing_fields = [
+                TextEdit::new(line),
+                TextEdit::new(format!("{}", units::twips_to_pt(p.space_before.unwrap_or(0)))),
+                TextEdit::new(format!("{}", units::twips_to_pt(p.space_after.unwrap_or(0)))),
+            ];
+            s.dialog = Some(Dialog::Spacing);
+            tx.focus("sp-line", true);
+        }
+        Cmd::FirstPageHeader => {
+            s.ed.checkpoint(EditKind::Other);
+            let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+            let on = !s.ed.doc.section_at(i.min(s.ed.doc.body.len().saturating_sub(1))).title_page;
+            crate::chrome::set_section(s, i, |sect| sect.title_page = on);
+        }
+        Cmd::ListPreset(k, p) => s.ed.apply_list_preset(k, p),
+        Cmd::MergeCells => merge_cells(s),
+        Cmd::UnmergeCells => unmerge_cells(s),
+        Cmd::CellColor(c) => cell_color(s, c),
+        Cmd::Orientation(land) => {
+            s.ed.checkpoint(EditKind::Other);
+            let set = |sect: &mut Section| {
+                let (a, b) = (sect.page_w.min(sect.page_h), sect.page_w.max(sect.page_h));
+                sect.landscape = land;
+                (sect.page_w, sect.page_h) = if land { (b, a) } else { (a, b) };
+            };
+            set(Arc::make_mut(&mut s.ed.doc.final_section));
+            for b in &mut s.ed.doc.body {
+                if let Block::Para(p) = b
+                    && p.section.is_some()
+                {
+                    let p = Arc::make_mut(p);
+                    if let Some(sect) = p.section.as_mut() {
+                        set(Arc::make_mut(sect));
+                    }
+                    p.touch();
+                }
+            }
+        }
+        Cmd::PaintFormat => {
+            s.paint_format = if s.paint_format.is_some() {
+                None
+            } else {
+                let props = s.ed.doc.para_at(s.ed.sel.start()).map(|p| p.props_at(if s.ed.sel.is_collapsed() { s.ed.sel.focus.off() } else { s.ed.sel.start().off() + 1 }.min(p.len()))).unwrap_or_default();
+                let style = s.ed.doc.para_at(s.ed.sel.start()).and_then(|p| p.props.style.clone());
+                s.toast("Select text to paint the formatting onto");
+                Some((props, style))
+            };
+        }
         Cmd::InsertImage => {
             let opts = FileDialogOptions::new().filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]);
             tx.open_file(opts, |s: &mut App, r, tx| {
@@ -250,7 +369,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
-        Cmd::ToggleSpelling => s.spellcheck = !s.spellcheck,
+        Cmd::ToggleSpelling => {
+            s.prefs.spellcheck = !s.prefs.spellcheck;
+            s.prefs.save();
+        }
         Cmd::Columns(n) => {
             // The caret's section: the one ending at or after its top-level block.
             s.ed.checkpoint(EditKind::Other);
@@ -319,6 +441,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Escape => {
             if s.dialog.is_some() {
                 s.dialog = None;
+            } else if s.find_bar {
+                s.find_bar = false;
+                s.find.matches.clear();
+            } else if s.paint_format.is_some() {
+                s.paint_format = None;
             } else if !matches!(s.ed.sel.focus.story, Story::Body) {
                 // Leave header/footer/footnote editing.
                 let p = s.ed.doc.story_start(Story::Body);
@@ -336,12 +463,16 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
 pub fn new_document(s: &mut App, tx: &mut Tx) {
     let images = s.images.take();
     let waker = s.waker.take();
+    let prefs = std::mem::take(&mut s.prefs);
+    let show_chrome = s.show_chrome;
     let fonts = std::mem::take(&mut s.fonts);
     let zoom = s.zoom;
     let scroll = s.scroll.clone();
     *s = App::with_document(Document::default(), None);
     s.images = images;
     s.waker = waker;
+    s.prefs = prefs;
+    s.show_chrome = show_chrome;
     s.fonts = fonts;
     s.scroll = scroll;
     s.set_zoom(zoom);
@@ -796,6 +927,84 @@ fn insert_toc(s: &mut App) {
         blocks.push(Block::para(p));
     }
     s.ed.paste_blocks(blocks);
+}
+
+/// The selected table cells: table path, and the (row, grid column) corners, ordered.
+fn cell_rect(s: &App) -> Option<(Story, Path, (usize, usize), (usize, usize))> {
+    let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
+    let (ta, ra, ca) = Document::enclosing_table(&a.path)?;
+    let (tb, rb, cb) = Document::enclosing_table(&b.path).filter(|(t, _, _)| *t == ta).unwrap_or((ta.clone(), ra, ca));
+    let t = s.ed.doc.table(a.story, &ta)?;
+    let ga = *t.cell_cols(ra).get(ca)?;
+    let gb = *t.cell_cols(rb).get(cb)?;
+    let gb_end = gb + t.rows[rb].cells.get(cb).map_or(1, |c| c.span()) - 1;
+    Some((a.story, tb, (ra.min(rb), ga.min(gb)), (ra.max(rb), gb_end.max(ga))))
+}
+
+/// Merges the selected cells into one (spanning columns, and rows by vertical merge).
+fn merge_cells(s: &mut App) {
+    let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else {
+        s.toast("Select cells in a table to merge them.");
+        return;
+    };
+    if r0 == r1 && g0 == g1 {
+        s.toast("Select more than one cell to merge.");
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    if let Some(p) = s.ed.doc.merge_cells(story, &tpath, (r0, g0), (r1, g1)) {
+        s.ed.sel = Selection::caret(p);
+    }
+}
+
+/// Splits the merged cell at the caret back into single cells.
+fn unmerge_cells(s: &mut App) {
+    let pos = s.ed.sel.focus.clone();
+    let Some((tpath, r, c)) = Document::enclosing_table(&pos.path) else { return };
+    s.ed.checkpoint(EditKind::Other);
+    s.ed.doc.unmerge_cell(pos.story, &tpath, r, c);
+}
+
+/// Sets the background of the selected cells (or the caret's).
+fn cell_color(s: &mut App, color: Option<Rgb>) {
+    let Some((story, tpath, (r0, g0), (r1, g1))) = cell_rect(s) else {
+        s.toast("Put the cursor in a table first.");
+        return;
+    };
+    s.ed.checkpoint(EditKind::Other);
+    let Some(t) = s.ed.doc.table_mut(story, &tpath) else { return };
+    for r in r0..=r1 {
+        let cols = t.cell_cols(r);
+        for (i, &g) in cols.iter().enumerate() {
+            if g >= g0 && g <= g1 {
+                t.rows[r].cells[i].props.shading = color;
+            }
+        }
+    }
+    t.touch();
+}
+
+/// Applies picked-up formatting (paint format) to the selection, or the word at the caret.
+pub fn apply_paint(s: &mut App, tx: &mut Tx) {
+    let Some((props, style)) = s.paint_format.take() else { return };
+    s.ed.now = s.now;
+    if s.ed.sel.is_collapsed() {
+        let p = s.ed.sel.focus.clone();
+        s.ed.select_word(&p);
+    }
+    if !s.ed.sel.is_collapsed() {
+        let props = (*props).clone();
+        s.ed.format(move |c| {
+            let link = c.link.take();
+            *c = props.clone();
+            c.link = link;
+        });
+        if let Some(st) = style {
+            s.ed.set_style(&st);
+        }
+        s.ed.break_group();
+    }
+    s.after_edit(tx);
 }
 
 fn table_cmd(s: &mut App, cmd: &Cmd) {

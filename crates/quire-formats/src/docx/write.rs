@@ -211,6 +211,7 @@ fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
 }
 
 struct Ctx<'a> {
+    #[allow(dead_code)]
     doc: &'a Document,
     rels: Vec<Rel>,
     next_rel: u32,

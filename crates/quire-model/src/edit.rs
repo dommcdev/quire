@@ -524,4 +524,99 @@ impl Document {
         }
         true
     }
+
+    /// Merges the cells of table `tpath` from (row, grid column) `a` to `b` inclusive: cells in a
+    /// row join by spanning columns, rows by vertical merge; content moves to the first cell.
+    /// Returns a position in the merged cell.
+    pub fn merge_cells(&mut self, story: Story, tpath: &[u32], a: (usize, usize), b: (usize, usize)) -> Option<Pos> {
+        let (r0, g0) = a;
+        let (r1, g1) = b;
+        let t = self.table_mut(story, tpath)?;
+        let nonempty = |b: &Block| b.as_para().is_none_or(|p| !p.text.is_empty());
+        let mut moved: Vec<Block> = Vec::new();
+        for r in r0..=r1.min(t.rows.len().saturating_sub(1)) {
+            let cols = t.cell_cols(r);
+            let idx: Vec<usize> = (0..t.rows[r].cells.len()).filter(|&i| cols[i] >= g0 && cols[i] <= g1).collect();
+            let Some(&first) = idx.first() else { continue };
+            let row = &mut t.rows[r];
+            let span: u16 = idx.iter().map(|&i| row.cells[i].span() as u16).sum();
+            let width: i32 = idx.iter().map(|&i| row.cells[i].props.width.w).sum();
+            let mut extra: Vec<Block> = Vec::new();
+            for &i in idx.iter().skip(1).rev() {
+                let c = row.cells.remove(i);
+                extra.splice(0..0, c.blocks);
+            }
+            let cell = &mut row.cells[first];
+            cell.props.grid_span = span;
+            cell.props.width.w = width;
+            cell.blocks.extend(extra.into_iter().filter(nonempty));
+            if cell.blocks.len() > 1 && !nonempty(&cell.blocks[0]) {
+                cell.blocks.remove(0);
+            }
+            if r1 > r0 {
+                if r == r0 {
+                    cell.props.v_merge = VMerge::Restart;
+                } else {
+                    cell.props.v_merge = VMerge::Continue;
+                    let mark = cell.blocks.first().and_then(|b| b.as_para()).map(|p| p.mark.clone()).unwrap_or_default();
+                    let blocks = std::mem::replace(&mut cell.blocks, vec![Block::para(Paragraph::new("", mark))]);
+                    moved.extend(blocks.into_iter().filter(nonempty));
+                }
+            }
+        }
+        let ci = t.cell_cols(r0).iter().position(|&g| g == g0)?;
+        let c = t.rows[r0].cells.get_mut(ci)?;
+        if !moved.is_empty() {
+            c.blocks.extend(moved);
+            if c.blocks.len() > 1 && !nonempty(&c.blocks[0]) {
+                c.blocks.remove(0);
+            }
+        }
+        t.touch();
+        let mut p: Path = tpath.iter().copied().collect();
+        p.extend([r0 as u32, ci as u32, 0]);
+        Some(Pos { story, path: p, offset: 0 })
+    }
+
+    /// Splits a merged cell (row `r`, cell `c`) back into single cells.
+    pub fn unmerge_cell(&mut self, story: Story, tpath: &[u32], r: usize, c: usize) {
+        let Some(t) = self.table_mut(story, tpath) else { return };
+        let Some(cell) = t.rows.get(r).and_then(|row| row.cells.get(c)) else { return };
+        let g = t.cell_cols(r)[c];
+        let (span, vm) = (cell.span(), cell.props.v_merge);
+        let split = |row: &mut Row, i: usize| {
+            let cell = &mut row.cells[i];
+            let n = cell.span();
+            if n > 1 {
+                let w = cell.props.width.w / n as i32;
+                cell.props.grid_span = 1;
+                cell.props.width.w = w;
+                let props = CellProps { v_merge: VMerge::None, ..cell.props.clone() };
+                let mark = cell.blocks.first().and_then(|b| b.as_para()).map(|p| p.mark.clone()).unwrap_or_default();
+                for k in 1..n {
+                    let mut nc = Cell::empty(w, mark.clone());
+                    nc.props = props.clone();
+                    row.cells.insert(i + k, nc);
+                }
+            }
+        };
+        if span > 1 {
+            split(&mut t.rows[r], c);
+        }
+        if vm == VMerge::Restart {
+            t.rows[r].cells[c].props.v_merge = VMerge::None;
+            for rr in r + 1..t.rows.len() {
+                let cols = t.cell_cols(rr);
+                let Some(i) = cols.iter().position(|&x| x == g) else { break };
+                if t.rows[rr].cells[i].props.v_merge != VMerge::Continue {
+                    break;
+                }
+                t.rows[rr].cells[i].props.v_merge = VMerge::None;
+                if span > 1 {
+                    split(&mut t.rows[rr], i);
+                }
+            }
+        }
+        t.touch();
+    }
 }
