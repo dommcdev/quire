@@ -364,7 +364,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     if let Some(m) = mark
         && !m.is_empty()
     {
-        k.push(("w:rPr", rpr_xml(m)));
+        k.push(("w:rPr", mark_rpr_xml(m)));
     }
     if let Some(sect) = sect {
         k.push(("w:sectPr", sect_xml(ctx, sect)));
@@ -582,8 +582,45 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
 }
 
 /// Writes run text, turning special characters into their elements.
+/// Unique ids for the `w:ins`/`w:del` elements written.
+static REV_IDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10_000);
+
+fn rev_attrs(r: &Revision) -> String {
+    let id = REV_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut s = format!(" w:id=\"{id}\" w:author=\"{}\"", escape(&r.author));
+    if let Some(d) = &r.date {
+        write!(s, " w:date=\"{}\"", escape(d)).ok();
+    }
+    s
+}
+
+/// A paragraph mark's run properties, with its tracked insertion or deletion.
+fn mark_rpr_xml(m: &CharProps) -> String {
+    let base = rpr_xml(m);
+    let Some(r) = &m.rev else { return base };
+    let tag = if r.kind == RevKind::Insert { "w:ins" } else { "w:del" };
+    let rev = format!("<{tag}{}/>", rev_attrs(r));
+    match base.strip_prefix("<w:rPr>") {
+        Some(rest) => format!("<w:rPr>{rev}{rest}"),
+        None => format!("<w:rPr>{rev}</w:rPr>"),
+    }
+}
+
+thread_local! {
+    /// Text is being written inside `w:del` (as `w:delText`).
+    static IN_DEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn write_text_run(rpr: &str, text: &str, out: &mut String) {
     if text.is_empty() {
+        return;
+    }
+    if IN_DEL.with(|d| d.get()) {
+        out.push_str("<w:r>");
+        out.push_str(rpr);
+        out.push_str("<w:delText xml:space=\"preserve\">");
+        xml::escape_into(out, &text.replace([LINE_BREAK, PAGE_BREAK, COLUMN_BREAK, '\t'], " "), false);
+        out.push_str("</w:delText></w:r>");
         return;
     }
     out.push_str("<w:r>");
@@ -855,11 +892,20 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             out.push_str("</w:hyperlink>");
         }
     };
+    // Tracked changes wrap their runs in w:ins / w:del (inside any hyperlink).
+    let mut open_rev: Option<Arc<Revision>> = None;
+    let close_rev = |open: &mut Option<Arc<Revision>>, out: &mut String| {
+        if let Some(r) = open.take() {
+            out.push_str(if r.kind == RevKind::Insert { "</w:ins>" } else { "</w:del>" });
+            IN_DEL.with(|d| d.set(false));
+        }
+    };
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
         // Markers at `a`.
         while marker_i < markers.len() && markers[marker_i].at as usize <= a {
             let m = markers[marker_i];
+            close_rev(&mut open_rev, out);
             close_link(&mut open_link, out);
             match &m.kind {
                 MarkerKind::BookmarkStart { id, name } => {
@@ -885,7 +931,10 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         let ri = p.run_at(a, false).unwrap_or(0);
         let props = p.runs.get(ri).map(|r| r.props.clone()).unwrap_or_default();
-        // Hyperlink wrapping.
+        // Hyperlink and tracked-change wrapping.
+        if props.link != open_link || props.rev != open_rev {
+            close_rev(&mut open_rev, out);
+        }
         if props.link != open_link {
             close_link(&mut open_link, out);
             if let Some(url) = &props.link {
@@ -898,8 +947,17 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 open_link = Some(url.clone());
             }
         }
+        if props.rev != open_rev
+            && let Some(r) = &props.rev
+        {
+            let tag = if r.kind == RevKind::Insert { "w:ins" } else { "w:del" };
+            write!(out, "<{tag}{}>", rev_attrs(r)).ok();
+            IN_DEL.with(|d| d.set(r.kind == RevKind::Delete));
+            open_rev = Some(r.clone());
+        }
         let mut run_props = (*props).clone();
         run_props.link = None;
+        run_props.rev = None;
         let rpr = rpr_xml(&run_props);
         // Text and objects within a..b.
         let seg = &p.text[a..b];
@@ -953,6 +1011,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
         }
         write_text_run(&rpr, &seg[last..], out);
     }
+    close_rev(&mut open_rev, out);
     close_link(&mut open_link, out);
     while marker_i < markers.len() {
         let m = markers[marker_i];

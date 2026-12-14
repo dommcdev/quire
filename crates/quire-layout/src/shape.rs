@@ -165,14 +165,23 @@ impl Shaper {
             Some(Highlight::Rgb(h)) => Some(h),
             _ => c.shading,
         };
+        // Suggestions: the author's colour, insertions underlined, deletions struck through.
+        let (color, underline, strike) = match &c.rev {
+            Some(r) => (
+                author_color(&r.author),
+                if r.kind == RevKind::Insert { Underline::Single } else { c.underline.unwrap_or_default() },
+                r.kind == RevKind::Delete || c.strike.unwrap_or(false),
+            ),
+            None => (color, c.underline.unwrap_or_default(), c.strike.unwrap_or(false)),
+        };
         let style = DrawStyle {
             family,
             size,
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
             color,
-            underline: c.underline.unwrap_or_default(),
-            strike: c.strike.unwrap_or(false),
+            underline,
+            strike,
             dstrike: c.dstrike.unwrap_or(false),
             highlight,
             shift,
@@ -577,6 +586,13 @@ fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     if st.letter_spacing != 0.0 {
         b.push_default(StyleProperty::LetterSpacing(st.letter_spacing));
     }
+}
+
+/// A colour for an author's suggestions and comments.
+pub fn author_color(name: &str) -> Rgb {
+    const C: [u32; 8] = [0x188038, 0x1A73E8, 0xA142F4, 0xE37400, 0x007B83, 0xD01884, 0x9334E6, 0xB06000];
+    let h = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    Rgb(C[h as usize % C.len()])
 }
 
 /// Replaces characters that should shape as nothing visible with same-length stand-ins: object

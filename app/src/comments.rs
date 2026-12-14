@@ -62,9 +62,65 @@ pub fn at_caret(s: &App) -> Option<u32> {
     s.comment_ranges.iter().filter(|(_, a, b)| a <= c && c <= b && a.story == c.story).min_by_key(|(_, a, b)| (b.path.len(), b.offset as i64 - a.offset as i64)).map(|(id, _, _)| *id)
 }
 
+/// The suggestion at the caret.
+pub fn change_at_caret(s: &App) -> Option<u32> {
+    let c = &s.ed.sel.focus;
+    s.changes.iter().find(|ch| ch.start.story == c.story && ch.start <= *c && *c <= ch.end).map(|ch| ch.id)
+}
+
 /// Whether the rail shows: comments are on and there's an open thread or a draft.
 pub fn rail_visible(s: &App) -> bool {
-    s.prefs.show_comments && (s.comment_draft.is_some() || !s.comment_ranges.is_empty())
+    s.prefs.show_comments && (s.comment_draft.is_some() || !s.comment_ranges.is_empty() || !s.changes.is_empty())
+}
+
+/// A suggestion's card: who, when, what, and accept / reject.
+fn change_card(s: &App, c: &Change, active: bool, today: &str) -> El {
+    let id = c.id;
+    let verb = if c.kind == RevKind::Insert { "Add" } else { "Delete" };
+    let mut snippet: String = c.text.chars().take(140).collect();
+    if c.text.chars().count() > 140 {
+        snippet.push('…');
+    }
+    let color = {
+        let rgb = quire_layout::author_color(&c.author).0;
+        Color::srgb(rgb)
+    };
+    let mut card = col().w(CARD_W).padding(12.0).gap(8.0).radius(10.0).fill(if active { Color::WHITE } else { Color::srgb(0xF8FAFD) }).outline(if active { 0.0 } else { 1.0 }, 0.0, theme::border());
+    if active {
+        card = card.shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70));
+    }
+    card.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(avatar(&c.author))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(text(if c.author.is_empty() { "Unknown".to_owned() } else { c.author.to_string() }).font(theme::UI_MEDIUM).color(theme::text()).truncate())
+                    .child(text(c.date.as_deref().map(|d| short_date(d, today)).unwrap_or_default()).font(TextStyle::new(12.0, 400.0)).color(theme::text_dim())),
+            )
+            .child(small_btn(&ic::CHECK, "Accept suggestion", move |s, tx| {
+                s.ed.now = s.now;
+                s.ed.resolve_changes(Some(id), true);
+                s.after_edit(tx);
+            }))
+            .child(small_btn(&ic::CLOSE, "Reject suggestion", move |s, tx| {
+                s.ed.now = s.now;
+                s.ed.resolve_changes(Some(id), false);
+                s.after_edit(tx);
+            })),
+    )
+    .child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .child(text(format!("{verb}:")).font(theme::UI_MEDIUM).color(theme::text()))
+            .child(text(format!("“{snippet}”")).font(theme::UI).color(color).wrap().grow(1.0).min_w(0.0)),
+    )
+    .on_press(move |s: &mut App| s.active_change = Some(id))
 }
 
 fn initials_color(name: &str) -> Color {
@@ -386,6 +442,17 @@ pub fn rail(s: &App, i: usize, page_h: f32) -> Vec<El> {
         c = c.child(row().gap(8.0).center_y().child(avatar(&s.prefs.author)).child(text(s.prefs.author.clone()).font(theme::UI_MEDIUM).color(theme::text())));
         c = c.child(draft_box(s, d));
         items.push((y * k, 150.0, true, c.on_press(|_: &mut App| {})));
+    }
+    // Suggestions.
+    let active_change = s.active_change.or_else(|| change_at_caret(s));
+    for c in &s.changes {
+        let Some((pg, _, y, _)) = s.layout.caret(&c.start, None) else { continue };
+        if pg as usize != i {
+            continue;
+        }
+        let on = active_change == Some(c.id);
+        let lines = (c.text.chars().count().min(141) / 30 + 1) as f32;
+        items.push((y * k, 72.0 + lines * 20.0, on, change_card(s, c, on, &today)));
     }
     items.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Stack downwards from each anchor, then pull up from the page bottom if they run off it.

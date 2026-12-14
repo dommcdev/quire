@@ -32,9 +32,12 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     s.ed.now = s.now;
+    cmd::refresh_suggest_date(s);
     let m = ev.mods;
     if let Key::Command(c) = ev.key {
         let cmd = match c {
+            c if is(c, 'x') && m.alt && m.shift => Some(Cmd::Suggesting(true)),
+            c if is(c, 'z') && m.alt && m.shift => Some(Cmd::Suggesting(false)),
             c if is(c, 'b') => Some(Cmd::Bold),
             c if is(c, 'i') => Some(Cmd::Italic),
             c if is(c, 'u') => Some(Cmd::Underline),

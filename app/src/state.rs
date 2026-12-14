@@ -136,6 +136,9 @@ pub struct App {
     pub active_comment: Option<u32>,
     /// Open comment threads' ranges, found at each layout.
     pub comment_ranges: Vec<(u32, Pos, Pos)>,
+    /// Tracked changes (suggestions), found at each layout, and the one picked in the rail.
+    pub changes: Vec<Change>,
+    pub active_change: Option<u32>,
     /// A file to open once unsaved changes are dealt with.
     pub pending_open: Option<PathBuf>,
     /// Insert-table grid hover (rows, columns).
@@ -213,6 +216,8 @@ impl App {
             comment_draft: None,
             active_comment: None,
             comment_ranges: Vec::new(),
+            changes: Vec::new(),
+            active_change: None,
             table_hover: (0, 0),
             ruler_drag: None,
             quit_after_save: false,
@@ -233,6 +238,7 @@ impl App {
     pub fn relayout(&mut self) {
         self.layout = Arc::new(self.engine.layout(&self.ed.doc));
         self.comment_ranges = crate::comments::ranges(&self.ed.doc);
+        self.changes = self.ed.doc.changes();
         let k = self.k();
         let mut y = PAGE_GAP;
         self.page_tops = self

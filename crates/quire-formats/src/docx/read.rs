@@ -27,7 +27,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -223,6 +223,13 @@ struct Reader<'a> {
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
     theme: Theme,
+    /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
+    cur_rev: Option<Arc<Revision>>,
+}
+
+/// A `w:ins`/`w:del` element's revision.
+fn revision(e: &El, kind: RevKind) -> Arc<Revision> {
+    Arc::new(Revision { kind, id: e.int("w:id").unwrap_or(0).max(0) as u32, author: e.attr("w:author").unwrap_or("").into(), date: e.attr("w:date").map(Into::into) })
 }
 
 impl Reader<'_> {
@@ -420,10 +427,14 @@ impl Reader<'_> {
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
             "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs",
+            "w:ins", "w:del",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
                 "w:rStyle" => c.style = e.val().map(Into::into),
+                // A paragraph mark's tracked insertion or deletion.
+                "w:ins" => c.rev = Some(revision(e, RevKind::Insert)),
+                "w:del" => c.rev = Some(revision(e, RevKind::Delete)),
                 "w:rFonts" => {
                     let f = |name: &str, theme: &str| -> Option<FontRef> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
@@ -881,8 +892,14 @@ impl Reader<'_> {
                         p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentEnd(id as u32) });
                     }
                 }
-                // Tracked changes: show insertions, hide deletions (accept-all view).
-                "w:ins" | "w:moveTo" | "w:smartTag" | "w:customXml" | "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
+                // Tracked changes: the runs inside carry the revision.
+                "w:ins" | "w:moveTo" | "w:del" | "w:moveFrom" => {
+                    let kind = if matches!(e.name.as_str(), "w:ins" | "w:moveTo") { RevKind::Insert } else { RevKind::Delete };
+                    let saved = self.cur_rev.replace(revision(e, kind));
+                    self.read_inline(e, p, fields, link, _base);
+                    self.cur_rev = saved;
+                }
+                "w:smartTag" | "w:customXml" | "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
                 "w:sdt" => {
                     if let Some(c) = e.child("w:sdtContent") {
                         self.read_inline(c, p, fields, link, _base);
@@ -899,6 +916,9 @@ impl Reader<'_> {
 
     fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>) {
         let mut props = r.child("w:rPr").map(|rp| self.read_rpr(rp)).unwrap_or_default();
+        if self.cur_rev.is_some() {
+            props.rev = self.cur_rev.clone();
+        }
         if let Some(l) = link.or(fields.link.as_ref()) {
             props.link = Some(l.clone());
         }
@@ -943,7 +963,7 @@ impl Reader<'_> {
                     }
                     continue;
                 }
-                "w:instrText" => {
+                "w:instrText" | "w:delInstrText" => {
                     if fields.depth == 1 && fields.in_instr {
                         fields.instr.push_str(&c.text());
                     }
@@ -967,7 +987,7 @@ impl Reader<'_> {
                 }
             };
             match c.name.as_str() {
-                "w:t" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
+                "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
                 "w:tab" | "w:ptab" => push_text(p, "\t", fields),
                 "w:br" => {
                     let ch = match c.attr("w:type") {

@@ -300,3 +300,32 @@ fn comments_roundtrip() {
     let end = p.markers.iter().find(|m| m.kind == MarkerKind::CommentEnd(id)).unwrap();
     assert_eq!(&p.text[start.at as usize..end.at as usize], "world");
 }
+
+/// Suggested insertions and deletions (text and paragraph breaks) round-trip through DOCX.
+#[test]
+fn tracked_changes_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Hello world");
+    e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
+    e.move_to(Pos::body(&[0], 5), false);
+    e.type_text(" big");
+    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.delete_forward(false);
+    e.move_to(Pos::body(&[0], 15), false);
+    e.enter();
+    e.type_text("New line");
+    let before = e.doc.changes();
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let after = back.changes();
+    let summary = |c: &[Change]| c.iter().map(|c| (c.kind, c.text.clone(), c.author.to_string())).collect::<Vec<_>>();
+    assert_eq!(summary(&before), summary(&after));
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().text, "Hello big world");
+    // Accepting all after reading gives the edited text.
+    let mut d = back.clone();
+    d.resolve_changes(None, true);
+    assert_eq!(d.plain_text(), "Hello big \nNew line\n");
+    // Other formats save the accepted view.
+    let txt = String::from_utf8(quire_formats::save(&back, quire_formats::SaveFormat::Txt).unwrap()).unwrap();
+    assert_eq!(txt, "Hello big \nNew line\n");
+}

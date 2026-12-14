@@ -222,6 +222,18 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let _ = in_table;
     let tools = Menu::new("m-tools")
         .item(icon_item("Word count", &ic::TEXT_FIELDS, Cmd::WordCount).shortcut("Ctrl+Shift+C"))
+        .item(
+            sub(
+                "Review suggested edits",
+                vec![
+                    MenuEntry::item(item("Suggesting mode", Cmd::Suggesting(s.ed.suggesting.is_none())).checked(s.ed.suggesting.is_some()).shortcut("Ctrl+Alt+Shift+X")),
+                    MenuEntry::Separator,
+                    MenuEntry::item(item(&format!("Accept all ({})", s.changes.len()), Cmd::ResolveAll(true)).icon(&ic::CHECK)),
+                    MenuEntry::item(item(&format!("Reject all ({})", s.changes.len()), Cmd::ResolveAll(false)).icon(&ic::CLOSE)),
+                ],
+            )
+            .icon(&ic::RATE_REVIEW),
+        )
         .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
         .separator()
         .item(
@@ -570,9 +582,9 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     // Narrow windows drop the less used groups into an overflow menu: level 0 shows everything,
     // each further level moves another group there.
     let win_w = s.scroll.get()[2] + if s.prefs.show_outline { 240.0 } else { 0.0 };
-    let level = if win_w >= 1210.0 {
+    let level = if win_w >= 1270.0 {
         0
-    } else if win_w >= 1100.0 {
+    } else if win_w >= 1140.0 {
         1
     } else if win_w >= 960.0 {
         2
@@ -602,16 +614,16 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     pill = pill.child(tool("t-find", &ic::SEARCH, "Find (Ctrl+F)", s.find_bar, Cmd::Find)).child(sep());
     if level < 3 {
-        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 70.0), zoom_entries, 100.0)).child(sep());
+        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 64.0), zoom_entries, 100.0)).child(sep());
     } else {
         more.push(MenuEntry::item(icon_item("Zoom in", &ic::ZOOM_IN, Cmd::ZoomIn)));
         more.push(MenuEntry::item(icon_item("Zoom out", &ic::ZOOM_OUT, Cmd::ZoomOut)));
     }
     let small = level >= 2;
     pill = pill
-        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, if small { 92.0 } else { 116.0 }), style_entries, 200.0))
+        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, if small { 92.0 } else { 108.0 }), style_entries, 200.0))
         .child(sep())
-        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), if small { 86.0 } else { 110.0 }), font_entries, 220.0))
+        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), if small { 86.0 } else { 100.0 }), font_entries, 220.0))
         .child(sep())
         .child(tool("t-size-down", &ic::REMOVE, "Decrease font size (Ctrl+Shift+,)", false, Cmd::SizeDown))
         .child(dropdown(
@@ -674,7 +686,26 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if !more.is_empty() {
         pill = pill.child(sep()).child(dropdown(s, k, layer, "dd-more", icon_btn(&ic::MORE_VERT, "More"), more, 220.0));
     }
-    pill = pill.child(spacer()).child(tool(
+    // Editing / suggesting, at the right as in Google Docs.
+    let suggesting = s.ed.suggesting.is_some();
+    let mode_btn = row()
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(16.0)
+        .fill(if suggesting { Color::srgb(0xCEEAD6) } else { Color::TRANSPARENT })
+        .hover(theme::hover())
+        .child(icon(if suggesting { &ic::RATE_REVIEW } else { &ic::EDIT }, 18.0).color(if suggesting { Color::srgb(0x137333) } else { theme::icon() }))
+        .children((win_w >= 1400.0).then(|| text(if suggesting { "Suggesting" } else { "Editing" }).font(theme::UI_MEDIUM).color(if suggesting { Color::srgb(0x137333) } else { theme::text() })))
+        .child(icon(&ic::ARROW_DROP_DOWN, 18.0).color(theme::icon()))
+        .help("Editing mode")
+        .label("Editing mode");
+    let modes = vec![
+        MenuEntry::item(item("Editing", Cmd::Suggesting(false)).icon(&ic::EDIT).description("Edit the document directly").checked(!suggesting).shortcut("Ctrl+Alt+Shift+Z")),
+        MenuEntry::item(item("Suggesting", Cmd::Suggesting(true)).icon(&ic::RATE_REVIEW).description("Edits become suggestions").checked(suggesting).shortcut("Ctrl+Alt+Shift+X")),
+    ];
+    pill = pill.child(spacer()).child(dropdown(s, k, layer, "dd-mode", mode_btn, modes, 300.0)).child(tool(
         "t-chrome",
         if s.show_chrome { &ic::KEYBOARD_ARROW_UP } else { &ic::KEYBOARD_ARROW_DOWN },
         if s.show_chrome { "Hide the menus (Ctrl+Shift+F)" } else { "Show the menus (Ctrl+Shift+F)" },

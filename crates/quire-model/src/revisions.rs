@@ -1,0 +1,229 @@
+//! Tracked changes (suggestions): inserted and deleted text stays in the document, marked by a
+//! [`Revision`] on its runs (and on paragraph marks), until it's accepted or rejected.
+
+use std::sync::Arc;
+
+use crate::doc::*;
+use crate::editor::{EditKind, Editor};
+use crate::pos::*;
+use crate::props::*;
+
+/// One tracked change as the review rail lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub id: u32,
+    pub kind: RevKind,
+    pub author: Arc<str>,
+    pub date: Option<Arc<str>>,
+    pub start: Pos,
+    pub end: Pos,
+    /// The text inserted or deleted (a paragraph break shows as ¶).
+    pub text: String,
+}
+
+impl Document {
+    /// Every tracked change, in document order. Runs (and paragraph marks) sharing an id form
+    /// one change.
+    pub fn changes(&self) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        for story in self.stories() {
+            for path in self.para_paths(story) {
+                let Some(p) = self.para(story, &path) else { continue };
+                let mut add = |rev: &Revision, a: usize, b: usize, text: &str| {
+                    let start = Pos { story, path: path.clone(), offset: a as u32 };
+                    let end = Pos { story, path: path.clone(), offset: b as u32 };
+                    if let Some(c) = out.iter_mut().rev().find(|c| c.id == rev.id && c.kind == rev.kind) {
+                        c.end = end;
+                        c.text.push_str(text);
+                    } else {
+                        out.push(Change { id: rev.id, kind: rev.kind, author: rev.author.clone(), date: rev.date.clone(), start, end, text: text.to_owned() });
+                    }
+                };
+                for (i, r) in p.runs.iter().enumerate() {
+                    if let Some(rev) = &r.props.rev {
+                        let rr = p.run_range(i);
+                        let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
+                        add(rev, rr.start, rr.end, &t);
+                    }
+                }
+                if let Some(rev) = &p.mark.rev {
+                    add(rev, p.len(), p.len(), "¶");
+                }
+            }
+        }
+        out
+    }
+
+    /// The largest revision id in use.
+    pub fn max_rev_id(&self) -> u32 {
+        self.changes().iter().map(|c| c.id).max().unwrap_or(0)
+    }
+
+    /// Accepts (or rejects) the change with `id` (`None`: every change).
+    pub fn resolve_changes(&mut self, id: Option<u32>, accept: bool) {
+        let matches = |r: &Option<Arc<Revision>>| r.as_ref().is_some_and(|r| id.is_none_or(|i| r.id == i));
+        for story in self.stories() {
+            // Backwards, so joining a paragraph with the next leaves earlier paths valid.
+            for path in self.para_paths(story).into_iter().rev() {
+                let Some(p) = self.para(story, &path) else { continue };
+                if !p.runs.iter().any(|r| matches(&r.props.rev)) && !matches(&p.mark.rev) {
+                    continue;
+                }
+                let mut remove: Vec<(usize, usize)> = Vec::new();
+                let mut keep: Vec<(usize, usize)> = Vec::new();
+                for (i, r) in p.runs.iter().enumerate() {
+                    if !matches(&r.props.rev) {
+                        continue;
+                    }
+                    let kind = r.props.rev.as_ref().map(|r| r.kind);
+                    let gone = (kind == Some(RevKind::Delete)) == accept;
+                    let rr = p.run_range(i);
+                    if gone { remove.push((rr.start, rr.end)) } else { keep.push((rr.start, rr.end)) }
+                }
+                let mark_join = matches(&p.mark.rev) && (p.mark.rev.as_ref().map(|r| r.kind) == Some(RevKind::Delete)) == accept;
+                let mark_matches = matches(&p.mark.rev);
+                let Some(pm) = self.para_mut(story, &path) else { continue };
+                for (a, b) in keep {
+                    pm.format_range(a, b, &|c| c.rev = None);
+                }
+                for (a, b) in remove.into_iter().rev() {
+                    pm.remove_range(a, b);
+                }
+                if mark_matches {
+                    let mut m = (*pm.mark).clone();
+                    m.rev = None;
+                    pm.mark = Arc::new(m);
+                }
+                pm.normalize_runs();
+                pm.touch();
+                if mark_join {
+                    self.join_with_next(story, &path);
+                }
+            }
+        }
+    }
+}
+
+impl Editor {
+    /// Accepts or rejects one change (or all) as an undoable step.
+    pub fn resolve_changes(&mut self, id: Option<u32>, accept: bool) {
+        self.checkpoint(EditKind::Other);
+        let caret = self.sel.focus.clone();
+        self.doc.resolve_changes(id, accept);
+        self.sel = Selection::caret(self.doc.clamp(&caret));
+    }
+
+    pub(crate) fn suggestion(&self, kind: RevKind, id: u32) -> Option<Arc<Revision>> {
+        let (author, date) = self.suggesting.as_ref()?;
+        Some(Arc::new(Revision { kind, id, author: author.clone(), date: Some(date.clone()) }))
+    }
+
+    pub(crate) fn next_change_id(&mut self) -> u32 {
+        let id = self.rev_seq.max(self.doc.max_rev_id()) + 1;
+        self.rev_seq = id;
+        id
+    }
+
+    /// The revision typed text takes in suggesting mode: the insertion just before the caret if
+    /// it's ours, else a new one.
+    pub(crate) fn insertion_at(&mut self, p: &Pos) -> Option<Arc<Revision>> {
+        let (author, _) = self.suggesting.clone()?;
+        let before = self.doc.para_at(p).filter(|_| p.off() > 0).map(|para| para.props_at(p.off()));
+        if let Some(r) = before.and_then(|c| c.rev.clone())
+            && r.kind == RevKind::Insert
+            && r.author == author
+        {
+            return Some(r);
+        }
+        let id = self.next_change_id();
+        self.suggestion(RevKind::Insert, id)
+    }
+
+    /// Suggests deleting `a..b`: our own suggested insertions there really go; everything else
+    /// is marked deleted (paragraph marks in between too). Returns where `b` ends up.
+    pub(crate) fn suggest_delete(&mut self, a: &Pos, b: &Pos) -> Pos {
+        let Some((author, _)) = self.suggesting.clone() else { return b.clone() };
+        // Continue our deletion right before or after this one.
+        let ours = |c: Option<Arc<CharProps>>| c.and_then(|c| c.rev.clone()).filter(|r| r.kind == RevKind::Delete && r.author == author).map(|r| r.id);
+        let before = self.doc.para_at(a).filter(|_| a.off() > 0).map(|p| p.props_at(a.off()));
+        let after = self.doc.para_at(b).filter(|p| b.off() < p.len()).map(|p| p.props_at(b.off() + 1));
+        let id = match ours(before).or(ours(after)) {
+            Some(id) => id,
+            None => self.next_change_id(),
+        };
+        let del = self.suggestion(RevKind::Delete, id);
+        let paths = self.doc.paras_in(a, b);
+        let mut end = b.clone();
+        for (k, path) in paths.iter().enumerate() {
+            let Some(p) = self.doc.para(a.story, path) else { continue };
+            let lo = if *path == a.path { a.off() } else { 0 };
+            let hi = if *path == b.path { b.off().min(p.len()) } else { p.len() };
+            let mut own: Vec<(usize, usize)> = Vec::new();
+            let mut mark: Vec<(usize, usize)> = Vec::new();
+            for (i, r) in p.runs.iter().enumerate() {
+                let rr = p.run_range(i);
+                let (s, e) = (rr.start.max(lo), rr.end.min(hi));
+                if s >= e {
+                    continue;
+                }
+                match &r.props.rev {
+                    Some(rv) if rv.kind == RevKind::Insert && rv.author == author => own.push((s, e)),
+                    Some(rv) if rv.kind == RevKind::Delete => {}
+                    _ => mark.push((s, e)),
+                }
+            }
+            let last = k + 1 == paths.len();
+            let Some(pm) = self.doc.para_mut(a.story, path) else { continue };
+            for &(s, e) in &mark {
+                let d = del.clone();
+                pm.format_range(s, e, &move |c| c.rev = d.clone());
+            }
+            let mut removed = 0;
+            for &(s, e) in own.iter().rev() {
+                pm.remove_range(s, e);
+                if last {
+                    removed += e - s;
+                }
+            }
+            if !last && pm.mark.rev.is_none() {
+                let mut m = (*pm.mark).clone();
+                m.rev = del.clone();
+                pm.mark = Arc::new(m);
+            }
+            pm.normalize_runs();
+            pm.touch();
+            if last {
+                end = b.at(b.off().saturating_sub(removed));
+            }
+        }
+        end
+    }
+
+    /// Marks the paragraph mark before `p` (the end of the previous paragraph) as a suggested
+    /// deletion; returns the end of that paragraph.
+    pub(crate) fn suggest_delete_mark_before(&mut self, p: &Pos) -> Option<Pos> {
+        let mut prev = p.path.clone();
+        let last = *prev.last()?;
+        if last == 0 {
+            return None;
+        }
+        *prev.last_mut()? = last - 1;
+        let len = self.doc.para(p.story, &prev)?.len();
+        let id = self.next_change_id();
+        let del = self.suggestion(RevKind::Delete, id);
+        let pm = self.doc.para_mut(p.story, &prev)?;
+        if pm.mark.rev.is_none() {
+            let mut m = (*pm.mark).clone();
+            m.rev = del;
+            pm.mark = Arc::new(m);
+            pm.touch();
+        }
+        Some(Pos { story: p.story, path: prev, offset: len as u32 })
+    }
+
+    /// Marks `a..b` as our suggested insertion.
+    pub(crate) fn mark_inserted(&mut self, a: &Pos, b: &Pos) {
+        let Some(rev) = self.insertion_at(a) else { return };
+        self.doc.format_chars(a, b, &move |c| c.rev = Some(rev.clone()));
+    }
+}

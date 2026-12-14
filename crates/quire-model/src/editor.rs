@@ -47,12 +47,16 @@ pub struct Editor {
     pub saved_version: u64,
     /// Clock for undo grouping (seconds), set by the UI.
     pub now: f64,
+    /// Suggesting mode: edits become tracked changes by this author, dated this (ISO 8601).
+    pub suggesting: Option<(Arc<str>, Arc<str>)>,
+    /// Last tracked-change id handed out.
+    pub(crate) rev_seq: u32,
 }
 
 impl Editor {
     pub fn new(doc: Document) -> Editor {
         let sel = Selection::caret(doc.story_start(Story::Body));
-        Editor { doc, sel, pending: None, history: History::default(), version: 0, saved_version: 0, now: 0.0 }
+        Editor { doc, sel, pending: None, history: History::default(), version: 0, saved_version: 0, now: 0.0, suggesting: None, rev_seq: 0 }
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -366,6 +370,10 @@ impl Editor {
                     return Arc::new(props.without_link());
                 }
             }
+            // Typing never continues a tracked change (suggesting mode marks its own).
+            if props.rev.is_some() {
+                return Arc::new(CharProps { rev: None, ..(*props).clone() });
+            }
             props
         });
         let base = base.unwrap_or_default();
@@ -379,21 +387,40 @@ impl Editor {
         }
     }
 
-    /// Deletes the selection if any; returns the caret.
+    /// Deletes the selection if any (in suggesting mode, marks it deleted); returns the caret.
     fn delete_selection(&mut self) -> Pos {
         if self.sel.is_collapsed() {
             return self.sel.focus.clone();
         }
         let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
-        let p = self.doc.delete_range(&a, &b);
+        let p = if self.suggesting.is_some() {
+            self.suggest_delete(&a, &b);
+            a
+        } else {
+            self.doc.delete_range(&a, &b)
+        };
         self.sel = Selection::caret(p.clone());
         p
     }
 
+    /// Where replacement text goes: the selection deleted (or, suggesting, after it struck out).
+    fn replace_point(&mut self) -> Pos {
+        if self.suggesting.is_some() && !self.sel.is_collapsed() {
+            let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+            return self.suggest_delete(&a, &b);
+        }
+        self.delete_selection()
+    }
+
     pub fn type_text(&mut self, text: &str) {
-        let props = self.caret_props();
+        let mut props = self.caret_props();
         self.checkpoint(EditKind::Typing);
-        let p = self.delete_selection();
+        let p = self.replace_point();
+        if self.suggesting.is_some() {
+            let mut c = (*props).clone();
+            c.rev = self.insertion_at(&p);
+            props = Arc::new(c);
+        }
         let p = self.doc.insert_text(&p, text, &props);
         self.sel = Selection::caret(p);
         self.pending = None;
@@ -402,8 +429,11 @@ impl Editor {
     pub fn paste_plain(&mut self, text: &str) {
         let props = self.caret_props();
         self.checkpoint(EditKind::Other);
-        let p = self.delete_selection();
-        let p = self.doc.insert_plain(&p, text, &props);
+        let a = self.replace_point();
+        let p = self.doc.insert_plain(&a, text, &props);
+        if self.suggesting.is_some() {
+            self.mark_inserted(&a, &p);
+        }
         self.sel = Selection::caret(p);
     }
 
@@ -414,7 +444,8 @@ impl Editor {
             return;
         }
         self.checkpoint(EditKind::Other);
-        let mut p = self.delete_selection();
+        let mut p = self.replace_point();
+        let start = p.clone();
         let n = blocks.len();
         for (i, b) in blocks.into_iter().enumerate() {
             match b {
@@ -464,7 +495,11 @@ impl Editor {
                 }
             }
         }
-        self.sel = Selection::caret(self.doc.clamp(&p));
+        let p = self.doc.clamp(&p);
+        if self.suggesting.is_some() {
+            self.mark_inserted(&start, &p);
+        }
+        self.sel = Selection::caret(p);
     }
 
     pub fn enter(&mut self) {
@@ -483,6 +518,23 @@ impl Editor {
             return;
         }
         let p = self.doc.split_paragraph(&p, true);
+        // Suggesting: the new paragraph break is a suggested insertion.
+        if self.suggesting.is_some() {
+            let mut prev = p.path.clone();
+            if let Some(l) = prev.last_mut()
+                && *l > 0
+            {
+                *l -= 1;
+                let id = self.next_change_id();
+                let rev = self.suggestion(RevKind::Insert, id);
+                if let Some(pm) = self.doc.para_mut(p.story, &prev) {
+                    let mut m = (*pm.mark).clone();
+                    m.rev = rev;
+                    pm.mark = Arc::new(m);
+                    pm.touch();
+                }
+            }
+        }
         self.sel = Selection::caret(p);
     }
 
@@ -525,6 +577,14 @@ impl Editor {
                 });
                 return;
             }
+            // Suggesting: the previous paragraph's break is marked deleted.
+            if self.suggesting.is_some() {
+                self.checkpoint(EditKind::Delete);
+                if let Some(q) = self.suggest_delete_mark_before(&p) {
+                    self.sel = Selection::caret(q);
+                }
+                return;
+            }
             // Join with the previous paragraph if it's a sibling paragraph.
             let mut prev = p.path.clone();
             let last = *prev.last().unwrap();
@@ -551,7 +611,12 @@ impl Editor {
         }
         let from = self.step(&p, false, word);
         self.checkpoint(EditKind::Delete);
-        let q = self.doc.delete_range(&from, &p);
+        let q = if self.suggesting.is_some() {
+            self.suggest_delete(&from, &p);
+            from
+        } else {
+            self.doc.delete_range(&from, &p)
+        };
         self.sel = Selection::caret(q);
     }
 
@@ -565,6 +630,14 @@ impl Editor {
         let Some(para) = self.doc.para_at(&p) else { return };
         if p.off() >= para.len() {
             self.checkpoint(EditKind::Delete);
+            if self.suggesting.is_some() {
+                if let Some(next) = self.doc.next_para(p.story, &p.path).filter(|n| n.len() == p.path.len()) {
+                    let n = Pos { story: p.story, path: next, offset: 0 };
+                    self.suggest_delete_mark_before(&n);
+                    self.sel = Selection::caret(n);
+                }
+                return;
+            }
             if let Some(j) = self.doc.join_with_next(p.story, &p.path) {
                 self.sel = Selection::caret(j);
             }
@@ -572,7 +645,7 @@ impl Editor {
         }
         let to = self.step(&p, true, word);
         self.checkpoint(EditKind::Delete);
-        let q = self.doc.delete_range(&p, &to);
+        let q = if self.suggesting.is_some() { self.suggest_delete(&p, &to) } else { self.doc.delete_range(&p, &to) };
         self.sel = Selection::caret(q);
     }
 

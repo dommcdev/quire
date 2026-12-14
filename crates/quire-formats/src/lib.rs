@@ -114,6 +114,16 @@ impl SaveFormat {
 }
 
 pub fn save(doc: &Document, format: SaveFormat) -> Result<Vec<u8>, Error> {
+    // Formats without tracked changes get the document as if every suggestion were accepted.
+    let accepted;
+    let doc = if format != SaveFormat::Docx && !doc.changes().is_empty() {
+        let mut d = doc.clone();
+        d.resolve_changes(None, true);
+        accepted = d;
+        &accepted
+    } else {
+        doc
+    };
     match format {
         SaveFormat::Docx => docx::write(doc),
         SaveFormat::Odt => odt::write(doc),

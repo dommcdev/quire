@@ -233,3 +233,57 @@ fn comments_add_reply_resolve_delete() {
     assert!(e.doc.para(Story::Body, &[0]).unwrap().markers.is_empty());
     let _ = r;
 }
+
+#[test]
+fn suggesting_insert_delete_accept_reject() {
+    let mut e = Editor::new(doc_with(&["Hello world"]));
+    e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
+    // Type " big" before "world".
+    e.move_to(Pos::body(&[0], 5), false);
+    e.type_text(" big");
+    // Strike "world" (a suggested deletion), then backspace over our own insertion's last char.
+    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.backspace(false);
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.text, "Hello big world");
+    let ch = e.doc.changes();
+    assert_eq!(ch.len(), 2);
+    assert_eq!((ch[0].kind, ch[0].text.as_str()), (RevKind::Insert, " big"));
+    assert_eq!((ch[1].kind, ch[1].text.as_str()), (RevKind::Delete, "world"));
+    // Deleting inside our own insertion really deletes.
+    e.move_to(Pos::body(&[0], 9), false);
+    e.backspace(false);
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "Hello bi world");
+    // Accept the insertion, reject the deletion.
+    let (ins, del) = (ch[0].id, ch[1].id);
+    e.resolve_changes(Some(ins), true);
+    e.resolve_changes(Some(del), false);
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.text, "Hello bi world");
+    assert!(p.runs.iter().all(|r| r.props.rev.is_none()));
+    // A suggested paragraph break, rejected, joins the paragraphs again.
+    e.move_to(Pos::body(&[0], 5), false);
+    e.enter();
+    assert_eq!(e.doc.body.len(), 2);
+    e.resolve_changes(None, false);
+    assert_eq!(e.doc.body.len(), 1);
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "Hello bi world");
+    // Accepting a deletion removes the text.
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 6) };
+    e.delete_forward(false);
+    e.resolve_changes(None, true);
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "bi world");
+}
+
+#[test]
+fn adjacent_suggested_deletions_merge() {
+    let mut e = Editor::new(doc_with(&["one two three"]));
+    e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
+    e.move_to(Pos::body(&[0], 13), false);
+    for _ in 0..6 {
+        e.backspace(false);
+    }
+    let ch = e.doc.changes();
+    assert_eq!(ch.len(), 1, "{ch:?}");
+    assert_eq!(ch[0].text, " three");
+}

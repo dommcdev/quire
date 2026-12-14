@@ -579,6 +579,7 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         Phase::Down => {
             // Clicking the text hands the rail back to the caret's comment; empty drafts close.
             s.active_comment = None;
+            s.active_change = None;
             if s.comment_draft.as_ref().is_some_and(|d| d.edit.text.trim().is_empty()) {
                 s.comment_draft = None;
             }

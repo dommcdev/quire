@@ -7,6 +7,7 @@ pub mod editor;
 pub mod numbering;
 mod pos;
 pub mod props;
+mod revisions;
 pub mod style;
 pub mod units;
 
@@ -15,6 +16,7 @@ pub use editor::{EditKind, Editor};
 pub use numbering::{Counter, ListKind, NumFormat, Numbering};
 pub use pos::*;
 pub use props::*;
+pub use revisions::Change;
 pub use style::{Style, StyleKind, StyleSheet};
 
 #[cfg(test)]

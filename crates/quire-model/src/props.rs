@@ -277,8 +277,26 @@ pub struct CharProps {
     /// Hyperlink target (external URL, or `#bookmark`).
     pub link: Option<Arc<str>>,
     pub lang: Option<Arc<str>>,
+    /// A tracked change this text (or paragraph mark) is part of.
+    pub rev: Option<Arc<Revision>>,
     /// Unmodelled `w:rPr` children, preserved verbatim.
     pub extra: Extra,
+}
+
+/// What a tracked change does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RevKind {
+    Insert,
+    Delete,
+}
+
+/// A tracked change (suggestion): its kind, id, and who made it when.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Revision {
+    pub kind: RevKind,
+    pub id: u32,
+    pub author: Arc<str>,
+    pub date: Option<Arc<str>>,
 }
 
 impl CharProps {
@@ -289,7 +307,7 @@ impl CharProps {
         }
         take!(
             style, size, bold, italic, underline, strike, dstrike, caps, small_caps, hidden,
-            vert_align, color, highlight, shading, spacing, position, link, lang, extra
+            vert_align, color, highlight, shading, spacing, position, link, lang, rev, extra
         );
         self.fonts.merge_from(&o.fonts);
     }

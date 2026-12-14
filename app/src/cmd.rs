@@ -101,6 +101,10 @@ pub enum Cmd {
     Orientation(bool),
     PaintFormat,
     AddComment,
+    /// Editing (false) or suggesting (true).
+    Suggesting(bool),
+    /// Accept (true) or reject every suggestion.
+    ResolveAll(bool),
     RemoveHeaderFooter,
     ToggleComments,
     SetAuthor,
@@ -115,6 +119,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
     s.dropdown = None;
     s.ctx_menu = None;
     s.ed.now = s.now;
+    refresh_suggest_date(s);
     let before = s.ed.version;
     match cmd {
         Cmd::New => {
@@ -272,6 +277,19 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.active_comment = None;
                 s.comment_draft = Some(crate::comments::Draft { kind: crate::comments::DraftKind::New(a, b), edit: TextEdit::new("") });
                 tx.focus("comment-draft", true);
+            }
+        }
+        Cmd::Suggesting(on) => {
+            s.ed.suggesting = on.then(|| (s.prefs.author.as_str().into(), crate::comments::now_iso().into()));
+            s.toast(if on { "Suggesting: your edits become suggestions" } else { "Editing: your edits change the document directly" });
+        }
+        Cmd::ResolveAll(accept) => {
+            let n = s.changes.len();
+            if n == 0 {
+                s.toast("There are no suggestions.");
+            } else {
+                s.ed.resolve_changes(None, accept);
+                s.toast(format!("{} {n} suggestion{}", if accept { "Accepted" } else { "Rejected" }, if n == 1 { "" } else { "s" }));
             }
         }
         Cmd::RemoveHeaderFooter => {
@@ -521,6 +539,13 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
     }
 }
 
+/// Suggestions made now carry the current time.
+pub fn refresh_suggest_date(s: &mut App) {
+    if let Some((a, _)) = &s.ed.suggesting {
+        s.ed.suggesting = Some((a.clone(), crate::comments::now_iso().into()));
+    }
+}
+
 pub fn new_document(s: &mut App, tx: &mut Tx) {
     let images = s.images.take();
     let waker = s.waker.take();
@@ -559,8 +584,9 @@ pub fn open_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
             tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
             if s.ed.doc.preserved.format == SourceFormat::Doc {
                 s.toast("Opened a Word 97–2003 file. Saving will create a .docx copy.");
-            } else if s.ed.doc.preserved.had_tracked_changes {
-                s.toast("This document had tracked changes; they're shown accepted and will be saved that way.");
+            } else if !s.changes.is_empty() {
+                let n = s.changes.len();
+                s.toast(format!("This document has {n} suggested change{}. Review them beside the page.", if n == 1 { "" } else { "s" }));
             }
         }
         Err(e) => s.dialog = Some(Dialog::Error(e)),
