@@ -260,7 +260,7 @@ impl Shaper {
                     w: units::emu_to_pt(img.cx),
                     h: units::emu_to_pt(img.cy),
                     media: img.media.clone(),
-                    floating: img.anchor.as_ref().is_some_and(|a| a.wrap == Wrap::None),
+                    floating: img.anchor.is_some(),
                 },
                 Inline::Field(f) => {
                     let t: Arc<str> = match (&f.kind, input.page_text) {

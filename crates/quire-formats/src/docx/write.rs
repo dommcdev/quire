@@ -219,6 +219,8 @@ struct Ctx<'a> {
     used_media: HashSet<String>,
     /// Header/footer index → (rId in document rels, part path).
     hf_rids: Vec<(String, String)>,
+    /// Last `wp:docPr` id handed to a new drawing (unique across the package).
+    drawing_id: u32,
 }
 
 impl Ctx<'_> {
@@ -618,22 +620,57 @@ fn write_text_run(rpr: &str, text: &str, out: &mut String) {
 
 fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
     let alt = img.alt.as_deref().map(escape).unwrap_or_default();
-    format!(
+    let graphic = format!(
         concat!(
-            "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">",
-            "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>",
+            "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>{wrap}<wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>",
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
             "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>",
-            "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"
+            "</pic:pic></a:graphicData></a:graphic>"
         ),
         cx = img.cx,
         cy = img.cy,
         id = id,
         alt = alt,
-        rid = rid
+        rid = rid,
+        wrap = match img.anchor.as_ref().map(|a| a.wrap) {
+            None => "",
+            Some(Wrap::None) => "<wp:wrapNone/>",
+            Some(Wrap::TopBottom) => "<wp:wrapTopAndBottom/>",
+            Some(Wrap::Square) => "<wp:wrapSquare wrapText=\"bothSides\"/>",
+        }
+    );
+    let Some(a) = &img.anchor else {
+        return format!("<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">{graphic}</wp:inline></w:drawing>");
+    };
+    // wp:anchor wants extent before wrap, but positions and simplePos first.
+    let rel = |r: AnchorRel, horiz: bool| match r {
+        AnchorRel::Page => "page",
+        AnchorRel::Margin => "margin",
+        AnchorRel::Column => if horiz { "column" } else { "paragraph" },
+        AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
+    };
+    let pos = |tag: &str, r: AnchorRel, off: i64, al: Option<PosAlign>, horiz: bool| {
+        let inner = match al {
+            Some(PosAlign::Start) => format!("<wp:align>{}</wp:align>", if horiz { "left" } else { "top" }),
+            Some(PosAlign::Center) => "<wp:align>center</wp:align>".to_owned(),
+            Some(PosAlign::End) => format!("<wp:align>{}</wp:align>", if horiz { "right" } else { "bottom" }),
+            None => format!("<wp:posOffset>{off}</wp:posOffset>"),
+        };
+        format!("<wp:{tag} relativeFrom=\"{}\">{inner}</wp:{tag}>", rel(r, horiz))
+    };
+    format!(
+        "<w:drawing><wp:anchor distT=\"{}\" distB=\"{}\" distL=\"{}\" distR=\"{}\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"{}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>{}{}{graphic}</wp:anchor></w:drawing>",
+        a.dist[0],
+        a.dist[1],
+        a.dist[2],
+        a.dist[3],
+        251_659_264 + id,
+        if a.behind { 1 } else { 0 },
+        pos("positionH", a.rel_x, a.x, a.align_x, true),
+        pos("positionV", a.rel_y, a.y, a.align_y, false),
     )
 }
 
@@ -647,6 +684,37 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
                 if k == "r:embed" {
                     *v = rid.to_owned();
                 }
+            }
+        }
+        // VML: the picture's relationship, and its size in the shape's style.
+        if e.name == "v:imagedata" {
+            for (k, v) in &mut e.attrs {
+                if k == "r:id" {
+                    *v = rid.to_owned();
+                }
+            }
+        }
+        if matches!(e.name.as_str(), "v:shape" | "v:rect") {
+            for (k, v) in &mut e.attrs {
+                if k != "style" {
+                    continue;
+                }
+                let pt = |emu: i64| format!("{:.2}pt", emu as f64 / 12_700.0);
+                let mut parts: Vec<String> = Vec::new();
+                for kv in v.split(';') {
+                    match kv.split_once(':').map(|(a, _)| a.trim().to_ascii_lowercase()) {
+                        Some(n) if n == "width" => {
+                            let cur = kv.split_once(':').and_then(|(_, x)| units::parse_length_twips(x)).map(units::twips_to_emu);
+                            if cur.is_some_and(|c| (c - img.cx).abs() > 12_700) { parts.push(format!("width:{}", pt(img.cx))) } else { parts.push(kv.to_owned()) }
+                        }
+                        Some(n) if n == "height" => {
+                            let cur = kv.split_once(':').and_then(|(_, x)| units::parse_length_twips(x)).map(units::twips_to_emu);
+                            if cur.is_some_and(|c| (c - img.cy).abs() > 12_700) { parts.push(format!("height:{}", pt(img.cy))) } else { parts.push(kv.to_owned()) }
+                        }
+                        _ => parts.push(kv.to_owned()),
+                    }
+                }
+                *v = parts.join(";");
             }
         }
         if e.name == "wp:extent" {
@@ -709,7 +777,6 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             out.push_str("</w:hyperlink>");
         }
     };
-    let mut drawing_id = 1000u32;
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
         // Markers at `a`.
@@ -767,10 +834,10 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             match obj {
                 Inline::Image(img) => {
                     let rid = ctx.media_rid(&img.media, media_prefix);
-                    drawing_id += 1;
+                    ctx.drawing_id += 1;
                     let xml = match &img.source_xml {
                         Some(src) => patched_drawing(src, img, &rid),
-                        None => new_drawing_xml(img, &rid, drawing_id),
+                        None => new_drawing_xml(img, &rid, ctx.drawing_id),
                     };
                     write!(out, "<w:r>{rpr}{xml}</w:r>").ok();
                 }
@@ -856,7 +923,7 @@ fn style_xml(s: &Style) -> String {
     if s.q_format {
         out.push_str("<w:qFormat/>");
     }
-    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new() };
+    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
     let ppr = ppr_xml(&mut dummy, &s.para, None, None);
     out.push_str(&ppr);
     out.push_str(&rpr_xml(&s.chars));
@@ -876,7 +943,7 @@ fn styles_xml(doc: &Document) -> String {
             out.push_str("<w:docDefaults><w:rPrDefault>");
             out.push_str(&rpr_xml(&st.default_chars));
             out.push_str("</w:rPrDefault><w:pPrDefault>");
-            let mut dummy = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new() };
+            let mut dummy = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
             out.push_str(&ppr_xml(&mut dummy, &st.default_para, None, None));
             out.push_str("</w:pPrDefault></w:docDefaults>");
         }
@@ -909,7 +976,7 @@ fn level_xml(l: &Level) -> String {
         Suffix::Nothing => out.push_str("<w:suff w:val=\"nothing\"/>"),
     }
     write!(out, "<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{}\"/>", escape(&l.text), l.align.as_ooxml().replace("both", "left")).ok();
-    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new() };
+    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
     out.push_str(&ppr_xml(&mut dummy, &l.para, None, None));
     out.push_str(&rpr_xml(&l.chars));
     out.push_str("</w:lvl>");
@@ -1086,6 +1153,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         media_rids: BTreeMap::new(),
         used_media: HashSet::new(),
         hf_rids: Vec::new(),
+        drawing_id: 1000,
     };
     // Existing image relationships are reused for the same media.
     if let Some(p) = &src {
@@ -1134,6 +1202,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             media_rids: BTreeMap::new(),
             used_media: HashSet::new(),
             hf_rids: Vec::new(),
+            drawing_id: 100_000 * (i as u32 + 1),
         };
         if let Some(p) = &src {
             for r in sub.rels.clone() {
@@ -1194,7 +1263,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         if notes.is_empty() && original.is_none() {
             continue;
         }
-        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new() };
+        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
         let x = notes_xml(&mut sub, tag, notes, original.as_deref());
         files.insert(p.clone(), x.into_bytes());
         if !sub.rels.is_empty() {
@@ -1206,7 +1275,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     if !doc.comments.is_empty() {
         let p = format!("{word_dir}/comments.xml");
-        let mut sub = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new() };
+        let mut sub = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
         files.insert(p.clone(), comments_xml(&mut sub, &doc.comments).into_bytes());
         ctx.add_rel(REL_COMMENTS, "comments.xml", false);
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());

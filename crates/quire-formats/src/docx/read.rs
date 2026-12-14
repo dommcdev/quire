@@ -982,7 +982,7 @@ impl Reader<'_> {
                     }
                 }
                 "w:pict" | "w:object" | "mc:AlternateContent" => {
-                    // Prefer a DrawingML picture inside AlternateContent.
+                    // Prefer a DrawingML picture inside AlternateContent, else a VML one.
                     let img = c.find("w:drawing").and_then(|d| self.read_drawing(d));
                     let at = p.len();
                     match img {
@@ -990,7 +990,10 @@ impl Reader<'_> {
                             img.source_xml = Some(c.to_xml().into());
                             p.insert_object(at, Inline::Image(img), &props);
                         }
-                        _ => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
+                        _ => match self.read_vml_picture(c) {
+                            Some(img) => p.insert_object(at, Inline::Image(img), &props),
+                            None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
+                        },
                     }
                 }
                 "w:footnoteReference" => {
@@ -1014,6 +1017,50 @@ impl Reader<'_> {
         }
     }
 
+    /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
+    /// `v:imagedata`. Kept verbatim for saving; positioned shapes become floating images.
+    fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
+        let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
+        let data = shape.find("v:imagedata")?;
+        let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
+        let media = self.media_for(rid)?;
+        let style: Vec<(String, String)> = shape
+            .attr("style")
+            .unwrap_or("")
+            .split(';')
+            .filter_map(|kv| kv.split_once(':'))
+            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+            .collect();
+        let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let len = |k: &str| get(k).and_then(units::parse_length_twips).map(units::twips_to_emu);
+        let cx = len("width")?;
+        let cy = len("height")?;
+        let anchor = (get("position") == Some("absolute")).then(|| {
+            let rel = |k: &str, para: AnchorRel| match get(k) {
+                Some("page") => AnchorRel::Page,
+                Some("margin") => AnchorRel::Margin,
+                Some("text") => para,
+                _ => para,
+            };
+            let wrap = match shape.find("w10:wrap").and_then(|w| w.attr("type")) {
+                Some("topAndBottom") => Wrap::TopBottom,
+                Some("square" | "tight" | "through") => Wrap::Square,
+                _ => Wrap::None,
+            };
+            Anchor {
+                wrap,
+                behind: get("z-index").is_some_and(|z| z.starts_with('-')),
+                x: len("margin-left").or(len("left")).unwrap_or(0),
+                y: len("margin-top").or(len("top")).unwrap_or(0),
+                rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
+                rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
+                ..Default::default()
+            }
+        });
+        let alt = shape.attr("alt").or_else(|| data.attr("o:title")).filter(|s| !s.is_empty()).map(Into::into);
+        Some(Image { media, cx, cy, alt, anchor, source_xml: Some(c.to_xml().into()) })
+    }
+
     fn read_drawing(&mut self, d: &El) -> Option<Image> {
         let (container, anchored) = match d.child("wp:inline") {
             Some(i) => (i, false),
@@ -1027,19 +1074,24 @@ impl Reader<'_> {
         let media = self.media_for(rid)?;
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = anchored.then(|| {
-            let pos = |name: &str| -> (AnchorRel, i64) {
-                let Some(p) = container.child(name) else { return (AnchorRel::Column, 0) };
+            let pos = |name: &str| -> (AnchorRel, i64, Option<PosAlign>) {
+                let Some(p) = container.child(name) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
-                    Some("margin") => AnchorRel::Margin,
+                    Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
                     Some("paragraph" | "line") => AnchorRel::Paragraph,
                     _ => AnchorRel::Column,
                 };
                 let off = p.child("wp:posOffset").and_then(|o| o.text().trim().parse().ok()).unwrap_or(0);
-                (rel, off)
+                let align = p.child("wp:align").map(|a| match a.text().trim() {
+                    "center" => PosAlign::Center,
+                    "right" | "bottom" | "outside" => PosAlign::End,
+                    _ => PosAlign::Start,
+                });
+                (rel, off, align)
             };
-            let (rel_x, x) = pos("wp:positionH");
-            let (rel_y, y) = pos("wp:positionV");
+            let (rel_x, x, align_x) = pos("wp:positionH");
+            let (rel_y, y, align_y) = pos("wp:positionV");
             let wrap = if container.child("wp:wrapNone").is_some() {
                 Wrap::None
             } else if container.child("wp:wrapTopAndBottom").is_some() {
@@ -1047,7 +1099,8 @@ impl Reader<'_> {
             } else {
                 Wrap::Square
             };
-            Anchor { wrap, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y }
+            let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
+            Anchor { wrap, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist }
         });
         Some(Image { media, cx, cy, alt, anchor, source_xml: Some(d.to_xml().into()) })
     }

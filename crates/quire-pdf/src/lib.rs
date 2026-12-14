@@ -164,16 +164,23 @@ impl Ctx<'_> {
         for it in items {
             match it {
                 Item::Rect { x, y, w, h, color } | Item::Line { x, y, w, h, color, .. } => fill_rect(s, *x, *y, *w, *h, *color),
-                Item::Image { x, y, w, h, media } => {
+                Item::Image { x, y, w, h, media, front: false, .. } => {
                     let media = media.clone();
                     self.draw_image(s, &media, *x, *y, *w, *h);
                 }
-                Item::Para(_) => {}
+                _ => {}
             }
         }
         for it in items {
             if let Item::Para(pp) = it {
                 self.para(s, pp);
+            }
+        }
+        // Images in front of text.
+        for it in items {
+            if let Item::Image { x, y, w, h, media, front: true, .. } = it {
+                let media = media.clone();
+                self.draw_image(s, &media, *x, *y, *w, *h);
             }
         }
     }

@@ -12,3 +12,4 @@ zip.workspace = true
 cfb.workspace = true
 encoding_rs.workspace = true
 rustc-hash.workspace = true
+flate2 = "1"

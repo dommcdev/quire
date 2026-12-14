@@ -17,7 +17,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::{Hash, Hasher};
 
 pub use fonts::{BUNDLED, FontSystem, intern};
-pub use para::{Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout};
+pub use para::{Band, Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout};
 pub use shape::{Cluster, DrawStyle, GlyphRunOut, Kind, ObjBox, Shaped, Shaper};
 
 /// A paragraph placed on a page: lines `lines` of `layout`, line `i` drawn with its top at
@@ -58,7 +58,18 @@ pub enum Item {
     /// A border segment.
     Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
     /// A floating image positioned on the page.
-    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str> },
+    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, src: Option<Pos>, front: bool },
+}
+
+/// Where an image is drawn: page and box (page points), and whether it floats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageBox {
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub floating: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -161,6 +172,62 @@ impl DocLayout {
         Some(Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 })
     }
 
+    /// The image whose object character is at `pos` (its `OBJ` byte), where it's drawn.
+    pub fn image_box(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<ImageBox> {
+        // Floating images are page items carrying their source.
+        for (pi, p) in self.pages.iter().enumerate() {
+            for it in p.items.iter().chain(p.hf_items.iter()) {
+                if let Item::Image { x, y, w, h, src: Some(s), .. } = it
+                    && s == pos
+                    && prefer_page.is_none_or(|pp| pp == pi as u32 || matches!(pos.story, Story::Body))
+                {
+                    return Some(ImageBox { page: pi as u32, x: *x, y: *y, w: *w, h: *h, floating: true });
+                }
+            }
+        }
+        let (page, pp, li) = self.locate(pos, prefer_page)?;
+        let sh = &pp.layout.shaped;
+        let k = sh.text[..pos.off().min(sh.text.len())].matches(OBJ).count();
+        let o = pp.layout.objs.iter().find(|o| o.index as usize == k && o.line as usize == li).or_else(|| pp.layout.objs.iter().find(|o| o.index as usize == k))?;
+        let Some(shape::ObjBox::Image { w, h, floating: false, .. }) = sh.objects.get(k) else { return None };
+        let l = &pp.layout.lines[o.line as usize];
+        let baseline = pp.line_top(o.line as usize) + l.baseline;
+        Some(ImageBox { page, x: pp.x + o.x, y: baseline - h, w: *w, h: *h, floating: false })
+    }
+
+    /// The image under page point `(x, y)`: its object position and box. Floating images on top
+    /// win over inline ones.
+    pub fn image_at(&self, page: u32, x: f32, y: f32, in_hf: bool) -> Option<(Pos, ImageBox)> {
+        let p = self.pages.get(page as usize)?;
+        let items = if in_hf { &p.hf_items } else { &p.items };
+        let inside = |bx: f32, by: f32, w: f32, h: f32| x >= bx && x <= bx + w && y >= by && y <= by + h;
+        for it in items.iter().rev() {
+            if let Item::Image { x: ix, y: iy, w, h, src: Some(s), .. } = it
+                && inside(*ix, *iy, *w, *h)
+            {
+                return Some((s.clone(), ImageBox { page, x: *ix, y: *iy, w: *w, h: *h, floating: true }));
+            }
+        }
+        for it in items {
+            let Item::Para(pp) = it else { continue };
+            for o in &pp.layout.objs {
+                if !pp.lines.contains(&o.line) {
+                    continue;
+                }
+                let Some(shape::ObjBox::Image { w, h, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
+                let l = &pp.layout.lines[o.line as usize];
+                let bx = pp.x + o.x;
+                let by = pp.line_top(o.line as usize) + l.baseline - h;
+                if inside(bx, by, *w, *h) {
+                    let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
+                    let pos = Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 };
+                    return Some((pos, ImageBox { page, x: bx, y: by, w: *w, h: *h, floating: false }));
+                }
+            }
+        }
+        None
+    }
+
     /// Selection highlight rectangles `(page, x, y, w, h)` between two positions in one story.
     pub fn selection_rects(&self, doc: &Document, a: &Pos, b: &Pos) -> Vec<(u32, f32, f32, f32, f32)> {
         let mut out = Vec::new();
@@ -213,6 +280,7 @@ struct BreakKey {
     shape: ShapeKey,
     width: u32,
     label: u64,
+    bands: u64,
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
@@ -244,6 +312,19 @@ impl Engine {
         width: f32,
         label: Option<Label>,
         page_text: Option<(&str, &str)>,
+    ) -> Arc<ParaLayout> {
+        self.para_layout_wrapped(doc, para, width, label, page_text, &[])
+    }
+
+    /// `para_layout` with text wrapping around floating objects (`bands`, paragraph-relative).
+    pub(crate) fn para_layout_wrapped(
+        &mut self,
+        doc: &Document,
+        para: &Paragraph,
+        width: f32,
+        label: Option<Label>,
+        page_text: Option<(&str, &str)>,
+        bands: &[para::Band],
     ) -> Arc<ParaLayout> {
         let page_hash = page_text.map_or(0, |(a, b)| {
             let mut h = FxHasher::default();
@@ -278,14 +359,23 @@ impl Engine {
             l.width.to_bits().hash(&mut h);
             h.finish() | 1
         });
-        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash };
+        let bands_hash = if bands.is_empty() {
+            0
+        } else {
+            let mut h = FxHasher::default();
+            for b in bands {
+                [b.top, b.bottom, b.left, b.right].map(f32::to_bits).hash(&mut h);
+            }
+            h.finish() | 1
+        };
+        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash, bands: bands_hash };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
             return l.clone();
         }
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let geom = ParaGeom::from_props(&props, doc.settings.default_tab);
-        let l = Arc::new(para::break_lines(shaped, geom, width, label));
+        let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l
     }

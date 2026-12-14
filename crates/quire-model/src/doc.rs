@@ -69,6 +69,35 @@ pub struct Anchor {
     pub y: Emu,
     pub rel_x: AnchorRel,
     pub rel_y: AnchorRel,
+    /// Aligned to its reference instead of offset (`wp:align`).
+    pub align_x: Option<PosAlign>,
+    pub align_y: Option<PosAlign>,
+    /// Distance kept from text: top, bottom, left, right (EMUs).
+    pub dist: [Emu; 4],
+}
+
+impl Default for Anchor {
+    fn default() -> Self {
+        Anchor {
+            wrap: Wrap::Square,
+            behind: false,
+            x: 0,
+            y: 0,
+            rel_x: AnchorRel::Column,
+            rel_y: AnchorRel::Paragraph,
+            align_x: None,
+            align_y: None,
+            dist: [0, 0, 114_300, 114_300],
+        }
+    }
+}
+
+/// Alignment of a floating object within its reference box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PosAlign {
+    Start,
+    Center,
+    End,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

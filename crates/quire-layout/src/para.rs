@@ -205,21 +205,77 @@ impl ParaLayout {
 
 const EPS: f32 = 0.01;
 
-/// Breaks `shaped` into lines `width` points wide.
-pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>) -> ParaLayout {
+/// A floating object text wraps around: its box relative to the paragraph's top and the column's
+/// left edge. A band covering the whole width pushes lines below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+/// The narrowest a wrapped line may get before it moves below the object instead.
+const MIN_WRAP: f32 = 54.0;
+
+/// For a line at `top` about `h` tall: extra space above it (to clear objects) and the span
+/// `(left, right)` it may use.
+fn line_span(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, f32, f32) {
+    let mut gap = 0.0f32;
+    for _ in 0..16 {
+        let t = top + gap;
+        let over: Vec<&Band> = bands.iter().filter(|b| b.top < t + h - EPS && b.bottom > t + EPS && b.right > lo && b.left < hi).collect();
+        if over.is_empty() {
+            return (gap, lo, hi);
+        }
+        let mut segs = vec![(lo, hi)];
+        for b in &over {
+            segs = segs
+                .into_iter()
+                .flat_map(|(a, c)| {
+                    let mut v = Vec::new();
+                    if b.left > a {
+                        v.push((a, b.left.min(c)));
+                    }
+                    if b.right < c {
+                        v.push((b.right.max(a), c));
+                    }
+                    v
+                })
+                .filter(|(a, c)| c > a)
+                .collect();
+        }
+        if let Some(&(a, c)) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
+            && c - a >= MIN_WRAP.min(hi - lo)
+        {
+            return (gap, a, c);
+        }
+        // Too narrow: drop below the object that ends first.
+        let next = over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min);
+        gap = (next - top).max(gap + 1.0);
+    }
+    (gap, lo, hi)
+}
+
+/// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
+pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
     let mut advs: Vec<f32> = cl.iter().map(|c| c.adv).collect();
     let mut lines: Vec<LineBox> = Vec::new();
-    let right_edge = (width - geom.right).max(geom.left + 1.0);
+    let full_right = (width - geom.right).max(geom.left + 1.0);
     let mut label_place = None;
 
     let mut i = 0usize;
     let mut first = true;
     let mut top = 0.0f32;
+    let mut last_h = shaped.mark_ascent + shaped.mark_descent;
     loop {
-        let mut x = if first { geom.left + geom.first } else { geom.left };
+        // Wrapping: this line's usable span, and space to skip to clear objects.
+        let (gap, span_l, right_edge) = if bands.is_empty() { (0.0, geom.left, full_right) } else { line_span(bands, top, last_h, geom.left.min(geom.left + geom.first), full_right) };
+        let indent = if first { geom.left + geom.first } else { geom.left };
+        let mut x = indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 });
         let mut lbl_asc = 0.0f32;
         let mut lbl_desc = 0.0f32;
         if first && let Some(lb) = &label {
@@ -371,6 +427,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             desc = shaped.mark_descent;
         }
         let (height, baseline) = line_height(&geom, asc, desc);
+        last_h = height;
+        let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;
         let bytes_start = if range.start < n { cl[range.start].start } else { shaped.text.len() as u32 };
@@ -418,6 +476,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         }
     }
     if lines.is_empty() {
+        let right_edge = full_right;
         let (h, b) = empty_line(&shaped, &geom);
         let lx = match &label {
             Some(lb) => {

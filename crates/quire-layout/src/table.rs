@@ -147,6 +147,7 @@ pub(crate) fn layout_table(
                     (cw - ml - mr).max(4.0),
                     counter,
                     page_text,
+                    None,
                     &mut items,
                 );
                 items = items

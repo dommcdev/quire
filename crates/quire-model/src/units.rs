@@ -32,6 +32,17 @@ pub fn pt_to_emu(pt: f32) -> Emu {
     (pt as f64 * EMU_PER_PT).round() as Emu
 }
 
+/// 635 EMUs per twip.
+#[inline]
+pub fn twips_to_emu(t: Twips) -> Emu {
+    t as Emu * 635
+}
+
+#[inline]
+pub fn emu_to_twips(e: Emu) -> Twips {
+    (e / 635) as Twips
+}
+
 #[inline]
 pub fn half_pt_to_pt(h: HalfPt) -> f32 {
     h as f32 / 2.0

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::para::{Label, ParaLayout};
+use crate::para::{Band, Label, ParaLayout};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace};
 
 const EPS: f32 = 0.01;
@@ -81,33 +81,72 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     }
 }
 
-/// Floating images anchored in a paragraph chunk, positioned on the page.
-fn floating_images(pl: &ParaLayout, para: &Paragraph, x: f32, top: f32, page: (f32, f32, f32, f32), out: &mut Vec<Item>) {
-    for (k, obj) in para.objects.iter().enumerate() {
+/// The page a box of content sits on, for positioning floating objects: page size, margins, and
+/// the box's origin on the page (unpaged layouts' items are relative to their box).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Frame {
+    pub w: f32,
+    pub h: f32,
+    pub ml: f32,
+    pub mr: f32,
+    pub mt: f32,
+    pub mb: f32,
+    pub ox: f32,
+    pub oy: f32,
+}
+
+impl Frame {
+    /// A frame that is just the box itself.
+    fn of_box(w: f32) -> Frame {
+        Frame { w, h: 100_000.0, ..Default::default() }
+    }
+}
+
+/// An area text keeps clear of, in page points; `full` clears the whole width (top and bottom).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Excl {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    full: bool,
+}
+
+/// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
+/// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
+#[allow(clippy::too_many_arguments)]
+fn floating_images(para: &Paragraph, story: Story, path: &Path, col: (f32, f32), top: f32, fr: &Frame, out: &mut Vec<Item>, excl: &mut Vec<Excl>) {
+    if !para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. }))) {
+        return;
+    }
+    for ((off, _), obj) in para.text.match_indices(OBJ).zip(para.objects.iter()) {
         let Inline::Image(img) = obj else { continue };
         let Some(a) = &img.anchor else { continue };
+        let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+        let (rx0, rx1) = match a.rel_x {
+            AnchorRel::Page => (0.0, fr.w),
+            AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
+            AnchorRel::Column | AnchorRel::Paragraph => (col.0, col.0 + col.1),
+        };
+        let (ry0, ry1) = match a.rel_y {
+            AnchorRel::Page => (0.0, fr.h),
+            AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
+            _ => (top, top),
+        };
+        let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
+            Some(PosAlign::Start) => lo,
+            Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
+            Some(PosAlign::End) => hi - size,
+            None => lo + units::emu_to_pt(off),
+        };
+        let x = place(rx0, rx1, w, a.align_x, a.x);
+        let y = place(ry0, ry1, h, a.align_y, a.y);
+        let src = Pos { story, path: path.clone(), offset: off as u32 };
+        out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), src: Some(src), front: a.wrap == Wrap::None && !a.behind });
         if a.wrap != Wrap::None {
-            continue;
+            let d = a.dist.map(units::emu_to_pt);
+            excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom });
         }
-        let (margin_left, margin_top, _, _) = page;
-        let ox = match a.rel_x {
-            AnchorRel::Page => 0.0,
-            AnchorRel::Margin | AnchorRel::Column => margin_left,
-            AnchorRel::Paragraph => x,
-        };
-        let oy = match a.rel_y {
-            AnchorRel::Page => 0.0,
-            AnchorRel::Margin => margin_top,
-            _ => top,
-        };
-        let _ = (pl, k);
-        out.push(Item::Image {
-            x: ox + units::emu_to_pt(a.x),
-            y: oy + units::emu_to_pt(a.y),
-            w: units::emu_to_pt(img.cx),
-            h: units::emu_to_pt(img.cy),
-            media: img.media.clone(),
-        });
     }
 }
 
@@ -123,8 +162,11 @@ pub(crate) fn layout_unpaged(
     width: f32,
     counter: &mut Counter,
     page_text: Option<(&str, &str)>,
+    frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
+    let own = Frame::of_box(width);
+    let fr = frame.unwrap_or(&own);
     let mut y = 0.0f32;
     let mut prev: Option<Prev> = None;
     let mut pending_after = 0.0f32;
@@ -142,6 +184,8 @@ pub(crate) fn layout_unpaged(
                 let mut decor = Vec::new();
                 para_decor(&pl, 0.0, top, top + pl.height, true, true, &mut decor);
                 items.extend(decor);
+                let mut ex = Vec::new();
+                floating_images(p, story, &path, (fr.ox, width), fr.oy + top, fr, items, &mut ex);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
                 y += pl.height;
                 pending_after = pl.geom.after;
@@ -151,6 +195,7 @@ pub(crate) fn layout_unpaged(
                 y += pending_after;
                 pending_after = 0.0;
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_text);
+                let _ = fr;
                 for row in &tl.rows {
                     for it in &row.items {
                         items.push(offset(it, tl.x, y));
@@ -169,7 +214,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
         Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
-        Item::Image { x, y, w, h, media } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone() },
+        Item::Image { x, y, w, h, media, src, front } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), src: src.clone(), front: *front },
     }
 }
 
@@ -214,6 +259,8 @@ struct Paginator<'a> {
     region_top: f32,
     max_y: f32,
     overflowed: bool,
+    /// Areas on this page text wraps around.
+    excl: Vec<Excl>,
 }
 
 struct Checkpoint {
@@ -233,6 +280,7 @@ struct Checkpoint {
     max_y: f32,
     bottom: f32,
     counter: Counter,
+    excl: Vec<Excl>,
 }
 
 impl<'a> Paginator<'a> {
@@ -296,6 +344,7 @@ impl<'a> Paginator<'a> {
             max_y: self.max_y,
             bottom: self.bottom,
             counter: counter.clone(),
+            excl: self.excl.clone(),
         }
     }
 
@@ -321,6 +370,7 @@ impl<'a> Paginator<'a> {
         self.region_top = c.region_top;
         self.max_y = c.max_y;
         self.bottom = c.bottom;
+        self.excl = c.excl.clone();
         self.set_columns();
         *counter = c.counter.clone();
     }
@@ -401,7 +451,7 @@ impl<'a> Paginator<'a> {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
-            layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(("1", "1")), &mut tmp)
+            layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(("1", "1")), None, &mut tmp)
         };
         let hh = hf_h(eng, header);
         let fh = hf_h(eng, footer);
@@ -422,6 +472,49 @@ impl<'a> Paginator<'a> {
         self.pending_after = 0.0;
         self.prev = None;
         self.footnote_h = 0.0;
+        self.excl.clear();
+    }
+
+    /// The current page's frame.
+    fn frame(&self) -> Frame {
+        let p = self.out.pages.last();
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0 }).unwrap_or_default()
+    }
+
+    /// Positions the paragraph's floating images at the current y (into `floats`, recording what
+    /// text wraps around) and lays it out around everything on the page that it overlaps.
+    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
+        let fr = self.frame();
+        floating_images(para, Story::Body, path, (self.col_x, self.col_w), self.y, &fr, floats, &mut self.excl);
+        if self.excl.is_empty() {
+            return base.clone();
+        }
+        let mut pl = base.clone();
+        for _ in 0..4 {
+            let (y, cx, cw) = (self.y, self.col_x, self.col_w);
+            let span = pl.height + 1.0;
+            let bands: Vec<Band> = self
+                .excl
+                .iter()
+                .filter(|e| e.y1 > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+                .map(|e| Band {
+                    top: e.y0 - y,
+                    bottom: e.y1 - y,
+                    left: if e.full { -10_000.0 } else { e.x0 - cx },
+                    right: if e.full { 10_000.0 } else { e.x1 - cx },
+                })
+                .collect();
+            if bands.is_empty() {
+                return pl;
+            }
+            let next = eng.para_layout_wrapped(self.doc, para, cw, label.clone(), None, &bands);
+            let grew = next.height > pl.height + 0.5;
+            pl = next;
+            if !grew {
+                break;
+            }
+        }
+        pl
     }
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
@@ -472,7 +565,7 @@ impl<'a> Paginator<'a> {
     fn footnote_height(&mut self, eng: &mut Engine, id: u32) -> f32 {
         let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { return 0.0 };
         let mut tmp = Vec::new();
-        layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, &mut tmp)
+        layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp)
     }
 
     fn line_footnotes(pl: &ParaLayout, para: &Paragraph, li: usize) -> Vec<u32> {
@@ -500,7 +593,7 @@ impl<'a> Paginator<'a> {
         for id in ids {
             let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
             let mut tmp = Vec::new();
-            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, &mut tmp);
+            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp);
             for it in &tmp {
                 self.push(offset(it, x, y));
             }
@@ -511,12 +604,13 @@ impl<'a> Paginator<'a> {
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
         let doc = self.doc;
         let label = label_for(eng, doc, para, counter);
-        let pl = eng.para_layout(doc, para, self.col_w, label, None);
+        let base = eng.para_layout(doc, para, self.col_w, label.clone(), None);
+        let mut pl = base.clone();
         let g = pl.geom.clone();
         if g.page_break_before && !self.at_top {
             self.new_page(eng, true);
         }
-        let n = pl.lines.len();
+        let n0 = pl.lines.len();
         let gap = |s: &Self| -> f32 {
             if s.at_top {
                 // Space before is dropped at the top of a page the text flowed onto.
@@ -532,7 +626,7 @@ impl<'a> Paginator<'a> {
                 + if g.keep_lines {
                     pl.height
                 } else {
-                    let k = if g.widow_control { n.min(2) } else { 1 };
+                    let k = if g.widow_control { n0.min(2) } else { 1 };
                     pl.lines[..k].iter().map(|l| l.height).sum()
                 };
             if g.keep_next
@@ -549,7 +643,21 @@ impl<'a> Paginator<'a> {
         let before = gap(self);
         self.y += before;
         let mut start = 0usize;
+        // Where floating images were placed for: (page count, column, excl length before).
+        let mut floats_at: Option<(usize, usize, usize)> = None;
+        let mut floats: Vec<Item> = Vec::new();
         loop {
+            if start == 0 && floats_at.is_none_or(|(pg, col, _)| (pg, col) != (self.out.pages.len(), self.col)) {
+                if let Some((pg, _, mark)) = floats_at
+                    && pg == self.out.pages.len()
+                {
+                    self.excl.truncate(mark);
+                }
+                floats.clear();
+                floats_at = Some((self.out.pages.len(), self.col, self.excl.len()));
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), &mut floats);
+            }
+            let n = pl.lines.len();
             // Fit as many lines as the page holds.
             let mut end = start;
             let mut yy = self.y;
@@ -594,11 +702,8 @@ impl<'a> Paginator<'a> {
                 for d in decor {
                     self.push(d);
                 }
-                let page = self.out.pages.last().map(|p| (p.margin_left, p.margin_top, p.w, p.h)).unwrap_or_default();
                 if start == 0 {
-                    let mut imgs = Vec::new();
-                    floating_images(&pl, para, self.col_x, self.y, page, &mut imgs);
-                    for it in imgs {
+                    for it in std::mem::take(&mut floats) {
                         self.push(it);
                     }
                 }
@@ -613,6 +718,7 @@ impl<'a> Paginator<'a> {
                 self.at_top = false;
             }
             if end >= n {
+                let n = pl.lines.len();
                 if pl.lines[n - 1].page_break_after {
                     self.new_page(eng, true);
                     self.prev = None;
@@ -695,15 +801,23 @@ impl<'a> Paginator<'a> {
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {
                 let mut tmp = Vec::new();
-                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), &mut tmp);
+                let page = &self.out.pages[pi];
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist) };
+                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
             if let Some(i) = footer
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {
                 let mut tmp = Vec::new();
-                let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), &mut tmp);
+                let page = &self.out.pages[pi];
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0 };
+                // The footer's top depends on its height: measure, then place.
+                let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
+                fr.oy = top;
+                tmp.clear();
+                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, top)));
             }
             for (k, it) in hf_items.iter().enumerate() {
@@ -743,6 +857,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document) -> DocLayout {
         region_top: 0.0,
         max_y: 0.0,
         overflowed: false,
+        excl: Vec::new(),
     };
     let mut counter = Counter::default();
     let sections = doc.sections();

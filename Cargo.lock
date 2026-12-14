@@ -2626,6 +2626,7 @@ version = "0.1.0"
 dependencies = [
  "cfb",
  "encoding_rs",
+ "flate2",
  "quick-xml",
  "quire-model",
  "rustc-hash 2.1.4",

@@ -2,8 +2,10 @@
 //!
 //! Covers text (piece table, 8-bit and UTF-16), character and paragraph formatting (CHPX/PAPX
 //! FKPs), the style sheet, fonts, sections and page setup, lists, tables, fields (results, links),
-//! footnotes and headers/footers. Pictures and drawing objects are not imported.
+//! footnotes, headers/footers, and pictures (inline ones from the Data stream, floating ones from
+//! the OfficeArt drawing layer). Other drawing objects (shapes, text boxes) are not imported.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
@@ -13,6 +15,7 @@ use quire_model::style::*;
 use quire_model::*;
 
 use crate::Error;
+use crate::officeart::{self, Blip};
 
 fn u8_at(b: &[u8], o: usize) -> u8 {
     b.get(o).copied().unwrap_or(0)
@@ -387,11 +390,11 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
                     text.push_str(&format!("%{}", u + 1));
                 } else {
                     let c = match u {
+                        0xF0FC => '✓',
                         0xF0B7 | 0xF0A5 | 0xF0F0..=0xF0FF => '•',
                         0xF0A7 => '▪',
                         0xF0D8 => '➢',
                         0xF076 => '❖',
-                        0xF0FC => '✓',
                         0xF06F => '◦',
                         0xF000..=0xF0FF => '•',
                         u => char::from_u32(u as u32).unwrap_or('•'),
@@ -489,6 +492,167 @@ struct Ctx<'a> {
     styles: Vec<Option<StyleDef>>,
     style_ids: Vec<Option<String>>,
     footnote_refs: HashMap<u32, u32>,
+    pics: Pictures<'a>,
+}
+
+/// A floating shape's anchor (`FSPA`): its box in twips and placement flags.
+#[derive(Clone, Copy, Debug)]
+struct Fspa {
+    spid: u32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    flags: u16,
+}
+
+/// Pictures: the Data stream (inline pictures), the drawing layer (floating ones), and the media
+/// collected while reading.
+#[derive(Default)]
+struct Pictures<'a> {
+    data: &'a [u8],
+    /// BLIP store, 1-based by `pib`.
+    bstore: Vec<Option<Blip>>,
+    shapes: HashMap<u32, officeart::Shape>,
+    /// Floating shape anchors by CP: main document, then header stories (relative CPs).
+    spa_main: HashMap<u32, Fspa>,
+    spa_hdr: HashMap<u32, Fspa>,
+    /// CP where the header stories start (for `spa_hdr`).
+    hdr_base: u32,
+    media: RefCell<Vec<Media>>,
+    /// Media already added, by source (`fc:N` or `pib:N`).
+    seen: RefCell<HashMap<String, Arc<str>>>,
+}
+
+impl Pictures<'_> {
+    fn add(&self, key: String, blip: &Blip) -> Arc<str> {
+        if let Some(n) = self.seen.borrow().get(&key) {
+            return n.clone();
+        }
+        let mut media = self.media.borrow_mut();
+        let name: Arc<str> = format!("image{}.{}", media.len() + 1, blip.ext).into();
+        media.push(Media { name: name.clone(), mime: blip.mime.into(), data: blip.data.clone().into() });
+        self.seen.borrow_mut().insert(key, name.clone());
+        name
+    }
+
+    /// The inline picture whose `PICF` starts at `fc` in the Data stream.
+    fn inline(&self, fc: u32) -> Option<Image> {
+        let d = self.data;
+        let at = fc as usize;
+        let lcb = u32_at(d, at) as usize;
+        let cb_header = u16_at(d, at + 4) as usize;
+        if lcb < cb_header || cb_header < 0x44 || at + lcb > d.len() {
+            return None;
+        }
+        let mm = u16_at(d, at + 6);
+        let goal_w = i16_at(d, at + 28) as i64;
+        let goal_h = i16_at(d, at + 30) as i64;
+        let mx = u16_at(d, at + 32).max(1) as i64;
+        let my = u16_at(d, at + 34).max(1) as i64;
+        let crop = [i16_at(d, at + 36), i16_at(d, at + 38), i16_at(d, at + 40), i16_at(d, at + 42)].map(|v| v as i64);
+        let mut o = at + cb_header;
+        if mm == 0x66 {
+            o += 1 + u8_at(d, o) as usize;
+        }
+        let blip = officeart::first_blip(&d[o.min(at + lcb)..at + lcb])?;
+        let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
+        let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
+        let media = self.add(format!("fc:{fc}"), &blip);
+        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, anchor: None, source_xml: None })
+    }
+
+    /// The floating picture anchored at `cp` (main document or header stories).
+    fn floating(&self, cp: u32) -> Option<Image> {
+        let spa = match self.spa_main.get(&cp) {
+            Some(s) => *s,
+            None => *self.spa_hdr.get(&cp.checked_sub(self.hdr_base)?)?,
+        };
+        let shape = self.shapes.get(&spa.spid)?;
+        let pib = shape.pib? as usize;
+        let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
+        let media = self.add(format!("pib:{pib}"), blip);
+        let bx = (spa.flags >> 1) & 3;
+        let by = (spa.flags >> 3) & 3;
+        let wr = (spa.flags >> 5) & 0xF;
+        let rel = |v: u16, para: AnchorRel| match v {
+            0 => AnchorRel::Margin,
+            1 => AnchorRel::Page,
+            _ => para,
+        };
+        let anchor = Anchor {
+            wrap: match wr {
+                1 => Wrap::TopBottom,
+                3 => Wrap::None,
+                _ => Wrap::Square,
+            },
+            behind: spa.flags & 0x4000 != 0,
+            x: units::twips_to_emu(spa.left),
+            y: units::twips_to_emu(spa.top),
+            rel_x: rel(bx, AnchorRel::Column),
+            rel_y: rel(by, AnchorRel::Paragraph),
+            ..Default::default()
+        };
+        Some(Image {
+            media,
+            cx: units::twips_to_emu((spa.right - spa.left).max(1)),
+            cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
+            alt: None,
+            anchor: Some(anchor),
+            source_xml: None,
+        })
+    }
+}
+
+fn read_spa(table: &[u8], fc: u32, lcb: u32) -> HashMap<u32, Fspa> {
+    let plc = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let mut out = HashMap::new();
+    if plc.len() < 30 {
+        return out;
+    }
+    let n = (plc.len() - 4) / 30;
+    for k in 0..n {
+        let cp = u32_at(plc, k * 4);
+        let f = (n + 1) * 4 + k * 26;
+        out.insert(cp, Fspa { spid: u32_at(plc, f), left: i32_at(plc, f + 4), top: i32_at(plc, f + 8), right: i32_at(plc, f + 12), bottom: i32_at(plc, f + 16), flags: u16_at(plc, f + 20) });
+    }
+    out
+}
+
+/// The BLIP store and every shape from `OfficeArtContent` (`fcDggInfo`).
+fn read_drawings(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<Blip>>, HashMap<u32, officeart::Shape>) {
+    let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let mut bstore = Vec::new();
+    let mut shapes = Vec::new();
+    let Some(dgg) = officeart::rec(b).filter(|r| r.ty == 0xF000) else { return (bstore, HashMap::new()) };
+    for r in officeart::records(dgg.body) {
+        if r.ty != 0xF001 {
+            continue;
+        }
+        for f in officeart::records(r.body) {
+            let blip = if f.ty == 0xF007 {
+                officeart::fbse_blip(&f).or_else(|| {
+                    let (off, size) = officeart::fbse_delay(&f);
+                    let rec = officeart::rec(word.get(off..off.saturating_add(size.max(8)))?)?;
+                    officeart::blip(&rec)
+                })
+            } else {
+                officeart::blip(&f)
+            };
+            bstore.push(blip);
+        }
+    }
+    // Then the drawings: a one-byte label (main document or headers) and a DgContainer each.
+    let mut o = dgg.size.min(b.len());
+    while o + 9 <= b.len() {
+        let Some(dg) = officeart::rec(&b[o + 1..]) else { break };
+        if dg.ty != 0xF002 {
+            break;
+        }
+        officeart::shapes(dg.body, &mut shapes);
+        o += 1 + dg.size;
+    }
+    (bstore, shapes.into_iter().map(|s| (s.spid, s)).collect())
 }
 
 impl Ctx<'_> {
@@ -628,7 +792,24 @@ impl Ctx<'_> {
                         p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(sup));
                     }
                 }
-                0x01 | 0x03 | 0x04 | 0x05 | 0x07 | 0x08 | 0x0D => {}
+                0x01 | 0x08 => {
+                    let img = if ch == 0x08 {
+                        self.pics.floating(cp as u32)
+                    } else {
+                        // sprmCPicLocation: where the picture is (unless it's an OLE object's).
+                        let sp = self.chpx.at(fc).map(|r| sprms(&r.2).iter().map(|s| (s.op, u32_at(s.arg, 0))).collect::<Vec<_>>()).unwrap_or_default();
+                        let ole = sp.iter().any(|&(op, v)| op == 0x080A && v & 0xFF != 0);
+                        sp.iter().find(|s| s.0 == 0x6A03).filter(|_| !ole).and_then(|&(_, fc_pic)| self.pics.inline(fc_pic))
+                    };
+                    if let Some(img) = img {
+                        flush(&mut p, &mut buf, &cur);
+                        let at = p.len();
+                        let mut c = props.clone();
+                        c.link = None;
+                        p.insert_object(at, Inline::Image(img), &Arc::new(c));
+                    }
+                }
+                0x03 | 0x04 | 0x05 | 0x07 | 0x0D => {}
                 c if c < 0x20 => {}
                 c => {
                     // UTF-16 surrogate pairs.
@@ -816,6 +997,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (fc_papx, lcb_papx) = fc(13);
     let (fc_ffn, lcb_ffn) = fc(15);
     let (fc_clx, lcb_clx) = fc(33);
+    let (fc_spa_mom, lcb_spa_mom) = fc(40);
+    let (fc_spa_hdr, lcb_spa_hdr) = fc(41);
+    let (fc_dgg, lcb_dgg) = fc(50);
     let (fc_lst, lcb_lst) = fc(73);
     let (fc_lfo, lcb_lfo) = fc(74);
 
@@ -880,7 +1064,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         footnote_refs.insert(u32_at(refs, k * 4), k as u32 + 1);
     }
     let sections = read_sections(&word, &table, fc_sed, lcb_sed);
-    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs };
+    let mut data = Vec::new();
+    if let Ok(mut s) = cfb.open_stream("/Data") {
+        s.read_to_end(&mut data)?;
+    }
+    let (bstore, shapes) = read_drawings(&word, &table, fc_dgg, lcb_dgg);
+    let pics = Pictures {
+        data: &data,
+        bstore,
+        shapes,
+        spa_main: read_spa(&table, fc_spa_mom, lcb_spa_mom),
+        spa_hdr: read_spa(&table, fc_spa_hdr, lcb_spa_hdr),
+        hdr_base: (ccp_text + ccp_ftn) as u32,
+        ..Default::default()
+    };
+    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, pics };
     let _ = &ctx.styles;
     // Section breaks other than the last end paragraphs; the last is the document's.
     let (body_breaks, last) = match sections.split_last() {
@@ -943,6 +1141,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.header_footers = Arc::new(hfs);
     // Page numbers in headers/footers are PAGE fields whose result we kept as text; good enough.
     doc.final_section = Arc::new(final_section);
+    doc.media = Arc::new(ctx.pics.media.take());
     doc.preserved = Arc::new(Preserved { format: SourceFormat::Doc, ..Default::default() });
     doc.styles_changed();
     Ok(doc)

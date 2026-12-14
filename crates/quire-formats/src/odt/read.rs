@@ -694,7 +694,7 @@ impl Reader<'_> {
                 let x = len(f, "svg:x").unwrap_or(0);
                 let y = len(f, "svg:y").unwrap_or(0);
                 let rel = if kind == "page" { AnchorRel::Page } else { AnchorRel::Paragraph };
-                Some(Anchor { wrap: Wrap::TopBottom, behind: false, x: x as i64 * 635, y: y as i64 * 635, rel_x: rel, rel_y: rel })
+                Some(Anchor { wrap: Wrap::TopBottom, x: x as i64 * 635, y: y as i64 * 635, rel_x: rel, rel_y: rel, ..Default::default() })
             }
         };
         Some(Image {
@@ -711,7 +711,7 @@ impl Reader<'_> {
         let tstyle = t.attr("table:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).cloned().unwrap_or_default();
         let mut grid = Vec::new();
         let mut rows_el = Vec::new();
-        let mut collect = |e: &El, grid: &mut Vec<i32>, rows: &mut Vec<El>, this: &Self| {
+        let collect = |e: &El, grid: &mut Vec<i32>, rows: &mut Vec<El>, this: &Self| {
             for c in e.elements() {
                 match c.name.as_str() {
                     "table:table-column" => {

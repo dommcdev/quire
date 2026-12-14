@@ -96,13 +96,7 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, floating: false }) => {
-                    let x = pp.x + o.x;
-                    let y = baseline - h;
-                    let e = el().absolute(x * k, y * k).size(w * k, h * k);
-                    images.push(match app.decoded.get(media) {
-                        Some(img) => e.pixels(img.pixels()),
-                        None => e.fill(Color::srgb(0xE8EAED)),
-                    });
+                    images.push(image_el(app, media, pp.x + o.x, baseline - h, *w, *h, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
@@ -124,25 +118,37 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
 fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool) {
     let mut images = Vec::new();
     let mut text_layer = Vec::new();
+    let mut front = Vec::new();
     for it in items {
         match it {
             Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
             Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
             Item::Line { x, y, w, h, color, .. } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
-            Item::Image { x, y, w, h, media } => {
-                let e = el().absolute(x * k, y * k).size(w * k, h * k);
-                images.push(match app.decoded.get(media) {
-                    Some(img) => e.pixels(img.pixels()),
-                    None => e.fill(Color::srgb(0xE8EAED)),
-                });
+            Item::Image { x, y, w, h, media, front: f, .. } => {
+                let e = image_el(app, media, *x, *y, *w, *h, k);
+                if *f { front.push(e) } else { images.push(e) }
             }
         }
     }
     out.extend(images);
     if faded {
         out.extend(text_layer.into_iter().map(|e| e.opacity(0.45)));
+        out.extend(front.into_iter().map(|e| e.opacity(0.45)));
     } else {
         out.extend(text_layer);
+        out.extend(front);
+    }
+}
+
+/// An image at page box `(x, y, w, h)`: its pixels once decoded, a placeholder before, and a
+/// labelled box for formats we can't show.
+fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
+    let e = el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0));
+    match app.decoded.get(media) {
+        Some(img) if img.error().is_none() => e.pixels(img.pixels()),
+        _ => e.fill(Color::srgb(0xF1F3F4)).outline(1.0, 0.0, Color::srgb(0xDADCE0)).center().clip_soft(0.0).child(
+            rune::icon(&crate::icons::IMAGE, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6)),
+        ),
     }
 }
 
