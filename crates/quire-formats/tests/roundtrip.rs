@@ -1097,3 +1097,97 @@ fn inserted_shape_and_chart_roundtrip() {
     let Some(Inline::Shape(d1)) = p1.objects.first() else { panic!("chart missing") };
     assert!(d1.parts.len() >= 5, "grouped chart should preserve parts, got {}", d1.parts.len());
 }
+
+#[test]
+fn rtf_roundtrip_formatting_unicode_and_tables() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Hello Café ");
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
+    e.toggle_bold();
+    e.set_color(Some(Rgb(0xCC2200)));
+    e.set_align(Align::Center);
+    e.move_to(Pos::body(&[0], e.doc.para(Story::Body, &[0]).unwrap().len()), false);
+    e.enter();
+    e.insert_table(2, 2);
+    e.type_text("A1");
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Rtf).unwrap();
+    assert!(bytes.starts_with(b"{\\rtf1"));
+    let back = quire_formats::open(&bytes, "test.rtf").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p0.plain_text(), "Hello Café ");
+    assert_eq!(p0.props.align, Some(Align::Center));
+    assert_eq!(p0.runs[0].props.bold, Some(true));
+    assert_eq!(p0.runs[0].props.color, Some(Color::Rgb(Rgb(0xCC2200))));
+    assert!(back.body.iter().any(|b| matches!(b, Block::Table(t) if t.rows.len() == 2)));
+}
+
+#[test]
+fn epub_export_valid_package() {
+    let mut e = Editor::new(Document::default());
+    e.doc.title = Some("My Book".into());
+    e.set_style("Heading1");
+    e.type_text("Chapter One");
+    e.enter();
+    e.type_text("Body text with a note");
+    e.insert_inline(Inline::FootnoteRef(1));
+    Arc::make_mut(&mut e.doc.footnotes).push(Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Footnote body", Arc::default()))],
+    });
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Epub).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    assert_eq!(zip.name_for_index(0), Some("mimetype"));
+    assert_eq!(zip.by_index(0).unwrap().compression(), zip::CompressionMethod::Stored);
+    let mut nav = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("OEBPS/nav.xhtml").unwrap(), &mut nav).unwrap();
+    assert!(nav.contains("Chapter One"), "nav should contain heading: {nav}");
+    let mut content = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("OEBPS/content.xhtml").unwrap(), &mut content).unwrap();
+    assert!(content.contains("Footnote body"), "content should include footnotes: {content}");
+}
+
+#[test]
+fn markdown_tables_and_footnotes_roundtrip() {
+    let md = "# Title\n\nIntro with note[^1].\n\n| Name | Score |\n| --- | --- |\n| Alice | 95 |\n| Bob | 88 |\n\n[^1]: Footnote explanation.\n";
+    let doc = quire_formats::open(md.as_bytes(), "doc.md").unwrap();
+    assert!(doc.body.iter().any(|b| matches!(b, Block::Table(t) if t.rows.len() == 3)));
+    assert_eq!(doc.footnotes.len(), 1);
+    let out = String::from_utf8(quire_formats::save(&doc, quire_formats::SaveFormat::Md).unwrap()).unwrap();
+    assert!(out.contains("| Alice | 95 |"), "{out}");
+    assert!(out.contains("[^1]") && out.contains("[^1]: Footnote explanation."), "{out}");
+}
+
+#[test]
+fn tracked_format_changes_roundtrip_and_accept_reject() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Important clause");
+    e.suggesting = Some(("Editor".into(), "2026-12-14T14:15:00Z".into()));
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 9) };
+    e.toggle_bold();
+    e.set_align(Align::Center);
+    assert!(e.doc.changes().iter().any(|c| c.kind == RevKind::Format));
+
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "fmt_rev.docx").unwrap();
+    let p = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.runs[0].props.bold, Some(true));
+    assert!(p.runs[0].props.format_change.is_some());
+    assert_eq!(p.props.align, Some(Align::Center));
+    assert!(p.props.format_change.is_some());
+
+    // Rejecting restores prior non-bold, non-centered formatting.
+    let mut rejected = back.clone();
+    rejected.resolve_changes(None, false);
+    let pr = rejected.para(Story::Body, &[0]).unwrap();
+    assert_ne!(pr.runs[0].props.bold, Some(true));
+    assert_eq!(pr.props.align, None);
+    assert!(rejected.changes().is_empty());
+
+    // Accepting keeps bold & centered and clears the revision markers.
+    let mut accepted = back.clone();
+    accepted.resolve_changes(None, true);
+    let pa = accepted.para(Story::Body, &[0]).unwrap();
+    assert_eq!(pa.runs[0].props.bold, Some(true));
+    assert_eq!(pa.props.align, Some(Align::Center));
+    assert!(accepted.changes().is_empty());
+}

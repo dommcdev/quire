@@ -123,7 +123,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     }
     let raw_doc = pkg.raw(&main).map(|b| &b[..]).unwrap_or(&[]);
     let has_bytes = |needle: &[u8]| raw_doc.windows(needle.len()).any(|w| w == needle);
-    let had_tracked_changes = has_bytes(b"<w:ins ") || has_bytes(b"<w:del ") || has_bytes(b"<w:moveFrom ");
+    let had_tracked_changes = has_bytes(b"<w:ins ") || has_bytes(b"<w:del ") || has_bytes(b"<w:moveFrom ") || has_bytes(b"<w:rPrChange ") || has_bytes(b"<w:pPrChange ");
     let mut preserved = Preserved {
         format: SourceFormat::Docx,
         had_tracked_changes,
@@ -517,7 +517,7 @@ impl Reader<'_> {
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
             "w:outline", "w:shadow", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
-            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del",
+            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
@@ -576,6 +576,10 @@ impl Reader<'_> {
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:lang" => c.lang = e.val().map(Into::into),
+                "w:rPrChange" => {
+                    let prev = e.child("w:rPr").map(|pr| self.read_rpr(pr)).unwrap_or_default();
+                    c.format_change = Some(Arc::new(CharFormatChange { rev: revision(e, RevKind::Format), prev: Arc::new(prev) }));
+                }
                 _ => {}
             }
         }
@@ -689,6 +693,10 @@ impl Reader<'_> {
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:rPr" => mark = Some(self.read_rpr(e)),
                 "w:sectPr" => sect = Some(self.read_section_ref(e)),
+                "w:pPrChange" => {
+                    let prev = e.child("w:pPr").map(|pr| self.read_ppr(pr).0).unwrap_or_default();
+                    p.format_change = Some(Arc::new(ParaFormatChange { rev: revision(e, RevKind::Format), prev: Arc::new(prev) }));
+                }
                 _ => {}
             }
         }

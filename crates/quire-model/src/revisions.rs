@@ -45,6 +45,15 @@ impl Document {
                         let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
                         add(rev, rr.start, rr.end, &t);
                     }
+                    if let Some(fc) = &r.props.format_change {
+                        let rr = p.run_range(i);
+                        let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
+                        add(&fc.rev, rr.start, rr.end, &t);
+                    }
+                }
+                if let Some(fc) = &p.props.format_change {
+                    let t: String = p.plain_text().chars().take(60).collect();
+                    add(&fc.rev, 0, p.len(), &t);
                 }
                 if let Some(rev) = &p.mark.rev {
                     add(rev, p.len(), p.len(), "¶");
@@ -66,23 +75,48 @@ impl Document {
             // Backwards, so joining a paragraph with the next leaves earlier paths valid.
             for path in self.para_paths(story).into_iter().rev() {
                 let Some(p) = self.para(story, &path) else { continue };
-                if !p.runs.iter().any(|r| matches(&r.props.rev)) && !matches(&p.mark.rev) {
+                let fc_match = |fc: &Option<Arc<CharFormatChange>>| fc.as_ref().is_some_and(|f| id.is_none_or(|i| f.rev.id == i));
+                let pfc_match = p.props.format_change.as_ref().is_some_and(|f| id.is_none_or(|i| f.rev.id == i));
+                if !p.runs.iter().any(|r| matches(&r.props.rev) || fc_match(&r.props.format_change)) && !matches(&p.mark.rev) && !pfc_match {
                     continue;
                 }
                 let mut remove: Vec<(usize, usize)> = Vec::new();
                 let mut keep: Vec<(usize, usize)> = Vec::new();
+                let mut fmt_ranges: Vec<(usize, usize)> = Vec::new();
                 for (i, r) in p.runs.iter().enumerate() {
+                    let rr = p.run_range(i);
+                    if fc_match(&r.props.format_change) {
+                        fmt_ranges.push((rr.start, rr.end));
+                    }
                     if !matches(&r.props.rev) {
                         continue;
                     }
                     let kind = r.props.rev.as_ref().map(|r| r.kind);
                     let gone = (kind == Some(RevKind::Delete)) == accept;
-                    let rr = p.run_range(i);
                     if gone { remove.push((rr.start, rr.end)) } else { keep.push((rr.start, rr.end)) }
                 }
                 let mark_join = matches(&p.mark.rev) && (p.mark.rev.as_ref().map(|r| r.kind) == Some(RevKind::Delete)) == accept;
                 let mark_matches = matches(&p.mark.rev);
                 let Some(pm) = self.para_mut(story, &path) else { continue };
+                for (a, b) in fmt_ranges {
+                    pm.format_range(a, b, &|c| {
+                        if let Some(fc) = c.format_change.take()
+                            && !accept
+                        {
+                            let link = c.link.clone();
+                            let rev = c.rev.clone();
+                            *c = (*fc.prev).clone();
+                            c.link = link;
+                            c.rev = rev;
+                        }
+                    });
+                }
+                if pfc_match
+                    && let Some(fc) = pm.props.format_change.take()
+                    && !accept
+                {
+                    pm.props = (*fc.prev).clone();
+                }
                 for (a, b) in keep {
                     pm.format_range(a, b, &|c| c.rev = None);
                 }

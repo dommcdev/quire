@@ -287,6 +287,8 @@ pub struct CharProps {
     pub lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
+    /// Tracked character formatting change (`w:rPrChange`): revision metadata + previous properties.
+    pub format_change: Option<Arc<CharFormatChange>>,
     /// Unmodelled `w:rPr` children, preserved verbatim.
     pub extra: Extra,
 }
@@ -296,6 +298,21 @@ pub struct CharProps {
 pub enum RevKind {
     Insert,
     Delete,
+    Format,
+}
+
+/// A tracked character formatting change (`w:rPrChange`), preserving the prior `CharProps`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharFormatChange {
+    pub rev: Arc<Revision>,
+    pub prev: Arc<CharProps>,
+}
+
+/// A tracked paragraph formatting change (`w:pPrChange`), preserving the prior `ParaProps`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParaFormatChange {
+    pub rev: Arc<Revision>,
+    pub prev: Arc<ParaProps>,
 }
 
 /// A tracked change (suggestion): its kind, id, and who made it when.
@@ -315,7 +332,7 @@ impl CharProps {
         }
         take!(
             style, size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden,
-            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, position, link, lang, rev, extra
+            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, position, link, lang, rev, format_change, extra
         );
         self.fonts.merge_from(&o.fonts);
     }
@@ -521,6 +538,8 @@ pub struct ParaProps {
     pub shading: Option<Rgb>,
     pub outline_level: Option<u8>,
     pub bidi: Option<bool>,
+    /// Tracked paragraph formatting change (`w:pPrChange`): revision metadata + previous properties.
+    pub format_change: Option<Arc<ParaFormatChange>>,
     /// Unmodelled `w:pPr` children, preserved verbatim.
     pub extra: Extra,
 }
@@ -551,6 +570,7 @@ impl ParaProps {
             shading,
             outline_level,
             bidi,
+            format_change,
             extra
         );
         if let Some(t) = &o.tabs {

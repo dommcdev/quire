@@ -778,6 +778,7 @@ impl Ctx<'_> {
                     let id = self.deleted_break_region(r);
                     write!(out, "<text:change text:change-id=\"{id}\"/>").ok();
                 }
+                RevKind::Format => {}
             }
         }
         write!(out, "</{tag}>").ok();

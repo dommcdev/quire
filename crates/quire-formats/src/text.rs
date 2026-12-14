@@ -98,15 +98,155 @@ pub fn inline_markdown(src: &str, base: &CharProps, p: &mut Paragraph) {
 }
 
 pub fn read_markdown(s: &str) -> Document {
+    use std::collections::HashMap;
     let mut doc = Document::default();
     let numbering = Arc::make_mut(&mut doc.numbering);
     let bullets = numbering.add_list(ListKind::Bullet);
     let numbers = numbering.add_list(ListKind::Numbered);
+    let norm = s.replace("\r\n", "\n");
+    let lines: Vec<&str> = norm.split('\n').collect();
+
+    // First pass: collect footnote definitions (`[^label]: text`).
+    let mut fn_defs: HashMap<String, String> = HashMap::new();
+    let mut fn_ids: HashMap<String, u32> = HashMap::new();
+    let mut fn_list: Vec<Note> = Vec::new();
+    let mut is_fn_def = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(rest) = line.strip_prefix("[^")
+            && let Some((label, body)) = rest.split_once("]:")
+            && !label.is_empty()
+        {
+            fn_defs.insert(label.to_owned(), body.trim().to_owned());
+            is_fn_def[i] = true;
+        }
+    }
+
+    let mut parse_inline_with_fn = |src: &str, p: &mut Paragraph| {
+        let mut i = 0usize;
+        let mut seg_start = 0usize;
+        while i < src.len() {
+            let rest = &src[i..];
+            if rest.starts_with("[^")
+                && let Some(end) = rest[2..].find(']')
+            {
+                let label = &rest[2..2 + end];
+                if let Some(def) = fn_defs.get(label) {
+                    if i > seg_start {
+                        inline_markdown(&src[seg_start..i], &CharProps::default(), p);
+                    }
+                    let id = *fn_ids.entry(label.to_owned()).or_insert_with(|| {
+                        let id = (fn_list.len() + 1) as u32;
+                        let mut np = Paragraph::default();
+                        inline_markdown(def, &CharProps::default(), &mut np);
+                        fn_list.push(Note { id, blocks: vec![Block::para(np)] });
+                        id
+                    });
+                    let at = p.len();
+                    p.insert_object(at, Inline::FootnoteRef(id), &Arc::default());
+                    i += end + 3;
+                    seg_start = i;
+                    continue;
+                }
+            }
+            let ch = rest.chars().next().unwrap();
+            i += ch.len_utf8();
+        }
+        if seg_start < src.len() {
+            inline_markdown(&src[seg_start..], &CharProps::default(), p);
+        }
+    };
+
+    let split_pipe_row = |line: &str| -> Vec<String> {
+        let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
+        let mut cells = Vec::new();
+        let mut cur = String::new();
+        let mut esc = false;
+        for ch in trimmed.chars() {
+            if esc {
+                cur.push(ch);
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '|' {
+                cells.push(cur.trim().to_owned());
+                cur.clear();
+            } else {
+                cur.push(ch);
+            }
+        }
+        cells.push(cur.trim().to_owned());
+        cells
+    };
+    let is_sep_row = |line: &str| -> bool {
+        let t = line.trim();
+        t.contains('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) && t.contains('-')
+    };
+
     let mut blocks = Vec::new();
     let mut in_code = false;
-    for line in s.replace("\r\n", "\n").split('\n') {
+    let mut li = 0usize;
+    while li < lines.len() {
+        if is_fn_def[li] {
+            li += 1;
+            continue;
+        }
+        let line = lines[li];
         if line.trim_start().starts_with("```") {
             in_code = !in_code;
+            li += 1;
+            continue;
+        }
+        if !in_code
+            && line.trim().contains('|')
+            && li + 1 < lines.len()
+            && is_sep_row(lines[li + 1])
+        {
+            let hdr = split_pipe_row(line);
+            let ncols = hdr.len().max(1);
+            let mut rows = Vec::new();
+            let make_row = |cells_txt: Vec<String>, bold_hdr: bool, parse_fn: &mut dyn FnMut(&str, &mut Paragraph)| -> Row {
+                let mut cells = Vec::with_capacity(ncols);
+                for ci in 0..ncols {
+                    let mut p = Paragraph::default();
+                    let txt = cells_txt.get(ci).map(String::as_str).unwrap_or("");
+                    parse_fn(txt, &mut p);
+                    if bold_hdr {
+                        for r in &mut p.runs {
+                            let mut cp = (*r.props).clone();
+                            cp.bold = Some(true);
+                            r.props = Arc::new(cp);
+                        }
+                    }
+                    cells.push(Cell { props: CellProps::default(), blocks: vec![Block::para(p)] });
+                }
+                Row { props: RowProps { header: bold_hdr, ..Default::default() }, cells }
+            };
+            rows.push(make_row(hdr, true, &mut parse_inline_with_fn));
+            li += 2;
+            while li < lines.len() && !is_fn_def[li] && lines[li].trim().contains('|') && !lines[li].trim().is_empty() {
+                rows.push(make_row(split_pipe_row(lines[li]), false, &mut parse_inline_with_fn));
+                li += 1;
+            }
+            let cw = 9360 / ncols as i32;
+            let bdr = Border::single(4, Rgb(0xCCCCCC));
+            blocks.push(Block::Table(Arc::new(Table {
+                props: TableProps {
+                    width: TblWidth { w: 0, kind: WidthType::Auto },
+                    borders: Some(Borders {
+                        top: Some(bdr),
+                        left: Some(bdr),
+                        bottom: Some(bdr),
+                        right: Some(bdr),
+                        between: Some(bdr),
+                        inside_v: Some(bdr),
+                    }),
+                    cell_margins: Margins { top: None, left: Some(100), bottom: None, right: Some(100) },
+                    ..Default::default()
+                },
+                grid: vec![cw; ncols],
+                rows,
+                rev: next_rev(),
+            })));
             continue;
         }
         let mut p = Paragraph::default();
@@ -115,6 +255,7 @@ pub fn read_markdown(s: &str) -> Document {
             p.insert_str(0, line, &c);
             p.mark = c;
             blocks.push(Block::para(p));
+            li += 1;
             continue;
         }
         let trimmed = line.trim_start();
@@ -138,8 +279,9 @@ pub fn read_markdown(s: &str) -> Document {
         if let Some((id, level)) = list {
             p.props.numbering = Some(Some(NumRef { num_id: id, level }));
         }
-        inline_markdown(content, &CharProps::default(), &mut p);
+        parse_inline_with_fn(content, &mut p);
         blocks.push(Block::para(p));
+        li += 1;
     }
     // Collapse blank-line paragraph separators the way Markdown reads them.
     let mut out: Vec<Block> = Vec::new();
@@ -157,6 +299,9 @@ pub fn read_markdown(s: &str) -> Document {
         out.push(Block::para(Paragraph::default()));
     }
     doc.body = out;
+    if !fn_list.is_empty() {
+        doc.footnotes = Arc::new(fn_list);
+    }
     doc.styles_changed();
     doc.preserved = Arc::new(Preserved { format: SourceFormat::Md, ..Default::default() });
     doc
@@ -208,18 +353,53 @@ pub fn write_markdown(doc: &Document) -> String {
                         _ => out.push_str("- "),
                     }
                 }
+                if p.is_empty() && p.props.borders.as_ref().and_then(|b| b.bottom).is_some() {
+                    out.push_str("---\n");
+                    continue;
+                }
+                let mut obj_idx = 0usize;
                 for (i, r) in p.runs.iter().enumerate() {
-                    let t: String = p.text[p.run_range(i)].chars().filter(|&c| c != OBJ).collect();
-                    let t = t.replace('\n', "  \n");
-                    let mut s = t.clone();
-                    if r.props.italic == Some(true) && !s.trim().is_empty() {
-                        s = format!("*{s}*");
+                    let mut seg = String::new();
+                    for ch in p.text[p.run_range(i)].chars() {
+                        if ch == OBJ {
+                            if let Some(o) = p.objects.get(obj_idx) {
+                                match o {
+                                    Inline::Image(img) => {
+                                        let alt = img.alt.as_deref().unwrap_or("");
+                                        seg.push_str(&format!("![{alt}]({})", img.media));
+                                    }
+                                    Inline::FootnoteRef(id) | Inline::EndnoteRef(id) => {
+                                        seg.push_str(&format!("[^{id}]"));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            obj_idx += 1;
+                        } else if ch == '\n' {
+                            seg.push_str("  \n");
+                        } else {
+                            seg.push(ch);
+                        }
                     }
-                    if r.props.bold == Some(true) && !s.trim().is_empty() {
-                        s = format!("**{s}**");
-                    }
-                    if r.props.strike == Some(true) && !s.trim().is_empty() {
-                        s = format!("~~{s}~~");
+                    let mut s = seg;
+                    let is_code = r
+                        .props
+                        .fonts
+                        .ascii
+                        .as_ref()
+                        .is_some_and(|f| matches!(f, FontRef::Name(n) if n.contains("Courier") || n.contains("Mono")));
+                    if is_code && !s.trim().is_empty() {
+                        s = format!("`{s}`");
+                    } else {
+                        if r.props.italic == Some(true) && !s.trim().is_empty() {
+                            s = format!("*{s}*");
+                        }
+                        if r.props.bold == Some(true) && !s.trim().is_empty() {
+                            s = format!("**{s}**");
+                        }
+                        if r.props.strike == Some(true) && !s.trim().is_empty() {
+                            s = format!("~~{s}~~");
+                        }
                     }
                     if let Some(l) = &r.props.link {
                         s = format!("[{s}]({l})");
@@ -249,6 +429,13 @@ pub fn write_markdown(doc: &Document) -> String {
                 }
                 prev_list = false;
             }
+        }
+    }
+    if !doc.footnotes.is_empty() || !doc.endnotes.is_empty() {
+        out.push('\n');
+        for n in doc.footnotes.iter().chain(doc.endnotes.iter()) {
+            let txt: Vec<String> = n.blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
+            out.push_str(&format!("[^{}]: {}\n", n.id, txt.join(" ")));
         }
     }
     out

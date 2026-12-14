@@ -799,7 +799,25 @@ impl Editor {
         }
         self.checkpoint(EditKind::Other);
         let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
-        self.doc.format_chars(&a, &b, &f);
+        let rev = if self.suggesting.is_some() {
+            let id = self.next_change_id();
+            self.suggestion(RevKind::Format, id)
+        } else {
+            None
+        };
+        if let Some(rev) = rev {
+            self.doc.format_chars(&a, &b, &|c| {
+                let mut prev = c.clone();
+                prev.format_change = None;
+                prev.rev = None;
+                f(c);
+                if c.format_change.is_none() {
+                    c.format_change = Some(Arc::new(CharFormatChange { rev: rev.clone(), prev: Arc::new(prev) }));
+                }
+            });
+        } else {
+            self.doc.format_chars(&a, &b, &f);
+        }
     }
 
     /// Resolved formatting at the caret (style chain applied).
@@ -910,7 +928,24 @@ impl Editor {
     pub fn format_para(&mut self, f: impl Fn(&mut ParaProps)) {
         self.checkpoint(EditKind::Other);
         let (a, b) = self.para_range();
-        self.doc.format_paras(&a, &b, &f);
+        let rev = if self.suggesting.is_some() {
+            let id = self.next_change_id();
+            self.suggestion(RevKind::Format, id)
+        } else {
+            None
+        };
+        if let Some(rev) = rev {
+            self.doc.format_paras(&a, &b, &|p| {
+                let mut prev = p.clone();
+                prev.format_change = None;
+                f(p);
+                if p.format_change.is_none() {
+                    p.format_change = Some(Arc::new(ParaFormatChange { rev: rev.clone(), prev: Arc::new(prev) }));
+                }
+            });
+        } else {
+            self.doc.format_paras(&a, &b, &f);
+        }
     }
 
     pub fn set_align(&mut self, a: Align) {

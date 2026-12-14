@@ -194,7 +194,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
 /// The document to open: the argument after `--`, else the first positional argument that
 /// isn't a flag's value, with a document extension.
 fn document_arg(args: Vec<String>) -> Option<PathBuf> {
-    const DOC_EXT: &[&str] = &["docx", "docm", "dotx", "odt", "ott", "doc", "txt", "md", "markdown", "html", "htm"];
+    const DOC_EXT: &[&str] = &["docx", "docm", "dotx", "odt", "ott", "doc", "rtf", "txt", "md", "markdown", "html", "htm"];
     let is_doc = |a: &str| {
         let p = std::path::Path::new(a);
         p.extension().is_some_and(|e| DOC_EXT.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))

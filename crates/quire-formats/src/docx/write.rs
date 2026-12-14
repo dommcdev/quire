@@ -183,6 +183,13 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(l) = &c.lang {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }
+    if let Some(fc) = &c.format_change {
+        let mut prev = (*fc.prev).clone();
+        prev.format_change = None;
+        let inner = rpr_xml(&prev);
+        let inner = if inner.is_empty() { "<w:rPr/>".into() } else { inner };
+        k.push(("w:rPrChange", format!("<w:rPrChange{}>{inner}</w:rPrChange>", rev_attrs(&fc.rev))));
+    }
     let mut out = String::new();
     // Don't duplicate children the extra blob already carries for names we also wrote.
     let extra = c.extra.as_deref().map(|e| strip_known(e, &k));
@@ -384,6 +391,13 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     }
     if let Some(sect) = sect {
         k.push(("w:sectPr", sect_xml(ctx, sect)));
+    }
+    if let Some(fc) = &p.format_change {
+        let mut prev = (*fc.prev).clone();
+        prev.format_change = None;
+        let inner = ppr_xml(ctx, &prev, None, None);
+        let inner = if inner.is_empty() { "<w:pPr/>".into() } else { inner };
+        k.push(("w:pPrChange", format!("<w:pPrChange{}>{inner}</w:pPrChange>", rev_attrs(&fc.rev))));
     }
     let mut out = String::new();
     let extra = p.extra.as_deref().map(|e| strip_known(e, &k));

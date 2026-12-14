@@ -58,10 +58,12 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 vec![
                     entry("Microsoft Word (.docx)", Cmd::Download("docx")),
                     entry("OpenDocument Format (.odt)", Cmd::Download("odt")),
+                    entry("Rich Text Format (.rtf)", Cmd::Download("rtf")),
                     entry("PDF document (.pdf)", Cmd::Download("pdf")),
                     entry("Plain text (.txt)", Cmd::Download("txt")),
-                    entry("Markdown (.md)", Cmd::Download("md")),
                     entry("Web page (.html)", Cmd::Download("html")),
+                    entry("EPUB Publication (.epub)", Cmd::Download("epub")),
+                    entry("Markdown (.md)", Cmd::Download("md")),
                 ],
             )
             .icon(&ic::DOWNLOAD),

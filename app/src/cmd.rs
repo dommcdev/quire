@@ -528,7 +528,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::CompareDocuments => {
             let opts = FileDialogOptions::new()
-                .filter("Documents", &["docx", "odt", "doc", "txt", "md", "html", "htm"])
+                .filter("Documents", &["docx", "odt", "doc", "rtf", "txt", "md", "html", "htm"])
                 .filter("Word", &["docx", "doc"])
                 .filter("OpenDocument", &["odt"]);
             tx.open_file(opts, |s: &mut App, r, tx| {
@@ -861,7 +861,7 @@ pub fn new_document(s: &mut App, tx: &mut Tx) {
 
 pub fn open_dialog(tx: &mut Tx) {
     let opts = FileDialogOptions::new()
-        .filter("Documents", &["docx", "odt", "doc", "txt", "md", "html", "htm"])
+        .filter("Documents", &["docx", "odt", "doc", "rtf", "txt", "md", "html", "htm"])
         .filter("Word", &["docx", "doc"])
         .filter("OpenDocument", &["odt"]);
     tx.open_file(opts, |s: &mut App, r, tx| {
@@ -926,6 +926,8 @@ pub fn save_as(s: &mut App, tx: &mut Tx, ext: Option<&'static str>) {
     opts.directory = s.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
     let opts = match ext {
         "odt" => opts.filter("OpenDocument Text", &["odt"]),
+        "rtf" => opts.filter("Rich Text Format", &["rtf"]),
+        "epub" => opts.filter("EPUB Publication", &["epub"]),
         "txt" => opts.filter("Plain text", &["txt"]),
         "md" => opts.filter("Markdown", &["md"]),
         "html" => opts.filter("Web page", &["html"]),

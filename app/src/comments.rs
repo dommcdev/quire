@@ -76,7 +76,11 @@ pub fn rail_visible(s: &App) -> bool {
 /// A suggestion's card: who, when, what, and accept / reject.
 fn change_card(_s: &App, c: &Change, active: bool, today: &str) -> El {
     let id = c.id;
-    let verb = if c.kind == RevKind::Insert { "Add" } else { "Delete" };
+    let verb = match c.kind {
+        RevKind::Insert => "Add",
+        RevKind::Delete => "Delete",
+        RevKind::Format => "Format",
+    };
     let mut snippet: String = c.text.chars().take(140).collect();
     if c.text.chars().count() > 140 {
         snippet.push('…');

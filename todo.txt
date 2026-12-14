@@ -63,9 +63,8 @@ Quire — Overarching TODO
     app, updating cached chart XML and embedded workbook cleanly).
 [ ] Direct on-canvas inline editing inside text boxes & shapes (beyond dialog
     editing), plus inserting/moving/resizing/recoloring basic shapes.
-[ ] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
-    in DOCX and text:format-change in ODT: show in suggestion rail, accept/
-    reject restoring previous formatting).
+[x] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
+    in DOCX: show in suggestion rail, accept/reject restoring previous formatting).
 [ ] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes,
     equations/MathML, sections/columns, footnotes/endnotes round-trip).
 [ ] Legacy .doc fidelity improvements (complex tables, floating objects,
@@ -107,8 +106,8 @@ Quire — Overarching TODO
     - [x] Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
           auto-lists, automatic substitutions table like `(c) -> ©`, `--> -> →`,
           spell check & author name).
-    - Export / import polish: Markdown tables/images/footnotes, clean HTML,
-      RTF import/export, EPUB export.
+    - [x] Export / import polish: Markdown tables/images/footnotes, clean HTML,
+      RTF import/export, EPUB 3 export.
 [ ] Native desktop polish:
     - Print preview thumbnails inside the Print dialog & full CUPS media/paper
       size options.

@@ -2,12 +2,14 @@
 //! (read/write), legacy Word .doc (read), plain text and Markdown/HTML (for clipboard and export).
 
 pub mod docx;
+pub mod epub;
 pub mod html;
 pub mod odt;
 pub mod doc;
 mod officeart;
 pub mod metafile;
 pub mod omml;
+pub mod rtf;
 pub mod text;
 pub mod xml;
 
@@ -112,7 +114,7 @@ pub fn open(bytes: &[u8], name: &str) -> Result<Document, Error> {
         SourceFormat::Doc => doc::read(bytes),
         SourceFormat::Html => Ok(html::read(&String::from_utf8_lossy(bytes))),
         SourceFormat::Md => Ok(text::read_markdown(&String::from_utf8_lossy(bytes))),
-        SourceFormat::Rtf => Err(Error::Unsupported("RTF".into())),
+        SourceFormat::Rtf => rtf::read(bytes),
         SourceFormat::Txt | SourceFormat::New => Ok(text::read_plain(&decode_text(bytes))),
     }
 }
@@ -122,6 +124,8 @@ pub fn open(bytes: &[u8], name: &str) -> Result<Document, Error> {
 pub enum SaveFormat {
     Docx,
     Odt,
+    Rtf,
+    Epub,
     Txt,
     Html,
     Md,
@@ -132,6 +136,8 @@ impl SaveFormat {
         match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
             "docx" => Some(SaveFormat::Docx),
             "odt" => Some(SaveFormat::Odt),
+            "rtf" => Some(SaveFormat::Rtf),
+            "epub" => Some(SaveFormat::Epub),
             "txt" => Some(SaveFormat::Txt),
             "html" | "htm" => Some(SaveFormat::Html),
             "md" | "markdown" => Some(SaveFormat::Md),
@@ -143,6 +149,8 @@ impl SaveFormat {
         match self {
             SaveFormat::Docx => "docx",
             SaveFormat::Odt => "odt",
+            SaveFormat::Rtf => "rtf",
+            SaveFormat::Epub => "epub",
             SaveFormat::Txt => "txt",
             SaveFormat::Html => "html",
             SaveFormat::Md => "md",
@@ -164,6 +172,8 @@ pub fn save(doc: &Document, format: SaveFormat) -> Result<Vec<u8>, Error> {
     match format {
         SaveFormat::Docx => docx::write(doc),
         SaveFormat::Odt => odt::write(doc),
+        SaveFormat::Rtf => Ok(rtf::write(doc)),
+        SaveFormat::Epub => epub::write(doc),
         SaveFormat::Txt => Ok(doc.plain_text().into_bytes()),
         SaveFormat::Html => Ok(html::write(doc, &doc.body).into_bytes()),
         SaveFormat::Md => Ok(text::write_markdown(doc).into_bytes()),
