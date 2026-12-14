@@ -72,7 +72,8 @@ Google Docs' editor, minus the cloud:
 - **Equations:** Word (OMML) equations laid out as math: fractions, scripts, radicals, sums and
   integrals with limits, growing brackets, functions, accents, matrices and equation arrays.
   Insert > Equation (or Edit equation on one) takes LaTeX-like input: x^2, \frac{a}{b},
-  \sqrt{x}, \sum_{i=1}^{n}, \left( … \right), Greek letters and symbols.
+  \sqrt{x}, \sum_{i=1}^{n}, \left( … \right), \begin{pmatrix} … \end{pmatrix}, cases, Greek
+  letters and symbols.
 - **Comments:** highlighted in the text with cards beside the page; add (Ctrl+Alt+M), reply,
   edit, resolve and delete; threads and resolved state round-trip with Word.
 - **Suggesting mode:** tracked changes from Word are kept and shown in each author's colour
@@ -138,9 +139,8 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 ## Not yet
 
 A native print dialog (Print opens the PDF in your viewer); editing text inside shapes and text
-boxes, and chart data (they're drawn and kept); matrices and equation arrays in the equation
-editor (they're drawn when imported); stock and bubble charts, secondary axes; WordArt warps
-other than plain, arches and circles (waves, buttons… are drawn as ordinary text); text on both
-sides of a floating object in mid-column (it takes the wider side); duotone recolouring in ODT
-(saved as greyscale); tracked formatting changes, and suggested paragraph breaks in ODT
+boxes, and chart data (they're drawn and kept); stock and bubble charts, secondary axes; WordArt
+warps other than plain, arches and circles (waves, buttons… are drawn as ordinary text); text on
+both sides of a floating object in mid-column (it takes the wider side); duotone recolouring in
+ODT (saved as greyscale); tracked formatting changes, and suggested paragraph breaks in ODT
 (accepted when saved there).

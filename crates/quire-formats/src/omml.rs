@@ -101,6 +101,8 @@ fn esc(s: &str) -> String {
 struct Parser<'a> {
     s: &'a [char],
     i: usize,
+    /// Inside a matrix: cells end at `&`, rows at `\\`, the matrix at `\end`.
+    in_cell: bool,
 }
 
 impl Parser<'_> {
@@ -117,6 +119,71 @@ impl Parser<'_> {
             self.i += 1;
         }
         self.s[start..self.i].iter().collect()
+    }
+
+    fn ahead(&self, s: &str) -> bool {
+        s.chars().enumerate().all(|(k, c)| self.s.get(self.i + k) == Some(&c))
+    }
+
+    /// `\begin{name} … \end{name}` after `\begin`: a matrix (bracketed for pmatrix, bmatrix,
+    /// vmatrix) or cases (a brace and an equation array).
+    fn environment(&mut self) -> String {
+        self.skip_spaces();
+        let mut name = String::new();
+        if self.peek() == Some('{') {
+            self.i += 1;
+            while let Some(c) = self.peek() {
+                self.i += 1;
+                if c == '}' {
+                    break;
+                }
+                name.push(c);
+            }
+        }
+        let outer = self.in_cell;
+        self.in_cell = true;
+        let mut rows: Vec<Vec<String>> = vec![Vec::new()];
+        loop {
+            let cell = self.expr(None);
+            rows.last_mut().unwrap().push(cell);
+            if self.peek() == Some('&') {
+                self.i += 1;
+            } else if self.ahead("\\\\") {
+                self.i += 2;
+                rows.push(Vec::new());
+            } else {
+                if self.ahead("\\end") {
+                    self.i += 4;
+                    self.skip_spaces();
+                    if self.peek() == Some('{') {
+                        while let Some(c) = self.peek() {
+                            self.i += 1;
+                            if c == '}' {
+                                break;
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        self.in_cell = outer;
+        rows.retain(|r| r.iter().any(|c| !c.is_empty()));
+        if name == "cases" {
+            let lines: String = rows.iter().map(|r| format!("<m:e>{}</m:e>", r.join("<m:r><m:t>  </m:t></m:r>"))).collect();
+            return format!("<m:d><m:dPr><m:begChr m:val=\"{{\"/><m:endChr m:val=\"\"/></m:dPr><m:e><m:eqArr>{lines}</m:eqArr></m:e></m:d>");
+        }
+        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1);
+        let body: String = rows.iter().map(|r| format!("<m:mr>{}</m:mr>", (0..cols).map(|k| format!("<m:e>{}</m:e>", r.get(k).map(String::as_str).unwrap_or(""))).collect::<String>())).collect();
+        let m = format!("<m:m>{body}</m:m>");
+        let (open, close) = match name.as_str() {
+            "pmatrix" => ("(", ")"),
+            "bmatrix" => ("[", "]"),
+            "vmatrix" => ("|", "|"),
+            "Vmatrix" => ("‖", "‖"),
+            _ => return m,
+        };
+        format!("<m:d><m:dPr><m:begChr m:val=\"{open}\"/><m:endChr m:val=\"{close}\"/></m:dPr><m:e>{m}</m:e></m:d>")
     }
 
     fn skip_spaces(&mut self) {
@@ -145,6 +212,9 @@ impl Parser<'_> {
                     .collect::<String>()
                     .starts_with("\\right")
             {
+                break;
+            }
+            if self.in_cell && (c == '&' || self.ahead("\\\\") || self.ahead("\\end")) {
                 break;
             }
             match c {
@@ -250,6 +320,7 @@ impl Parser<'_> {
                             None => format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{e}</m:e></m:rad>"),
                         })
                     }
+                    "begin" => Atom::Xml(self.environment()),
                     "left" => {
                         let open = self.delimiter();
                         let e = self.expr(None);
@@ -369,7 +440,7 @@ fn take_last_element(out: &mut String) -> String {
 /// The equation typed as `src`, as an `m:oMath` element.
 pub fn from_latex(src: &str) -> String {
     let chars: Vec<char> = src.trim().chars().collect();
-    let mut p = Parser { s: &chars, i: 0 };
+    let mut p = Parser { s: &chars, i: 0, in_cell: false };
     let mut body = String::new();
     while p.i < chars.len() {
         body.push_str(&p.expr(None));
@@ -487,6 +558,33 @@ fn write_latex(e: &El, out: &mut String) {
                 out.push_str(&format!("^{}", group(sup)));
             }
             out.push_str(&format!(" {}", group(e.child("m:e"))));
+        }
+        "m:m" => {
+            let rows: Vec<String> = e
+                .children_named("m:mr")
+                .map(|r| {
+                    r.children_named("m:e")
+                        .map(|c| {
+                            let mut s = String::new();
+                            write_latex(c, &mut s);
+                            s.trim().to_owned()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" & ")
+                })
+                .collect();
+            out.push_str(&format!("\\begin{{matrix}} {} \\end{{matrix}}", rows.join(" \\\\ ")));
+        }
+        "m:eqArr" => {
+            let rows: Vec<String> = e
+                .children_named("m:e")
+                .map(|c| {
+                    let mut s = String::new();
+                    write_latex(c, &mut s);
+                    s.trim().to_owned()
+                })
+                .collect();
+            out.push_str(&format!("\\begin{{matrix}} {} \\end{{matrix}}", rows.join(" \\\\ ")));
         }
         "m:d" => {
             let pr = e.child("m:dPr");
