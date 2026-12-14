@@ -97,8 +97,22 @@ pub struct Page {
     pub footer_top: f32,
 }
 
+/// A body table's grid on a page, for resizing columns: page, table path, top and bottom of the
+/// rows on this page, column edges (page x), and points per twip of the model's grid.
+#[derive(Clone, Debug)]
+pub struct TableBox {
+    pub page: u32,
+    pub path: Path,
+    pub top: f32,
+    pub bottom: f32,
+    pub edges: Vec<f32>,
+    pub scale: f32,
+}
+
 #[derive(Default)]
 pub struct DocLayout {
+    /// Body tables' grids, per page they're on.
+    pub tables: Vec<TableBox>,
     pub pages: Vec<Page>,
     /// Where each paragraph landed: `(page, index into items or hf_items, is_hf)`.
     pub index: FxHashMap<(Story, Path), Vec<(u32, u32, bool)>>,

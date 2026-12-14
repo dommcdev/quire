@@ -264,6 +264,17 @@ fn page_el(app: &App, i: usize) -> El {
         }
     }
     crate::comments::highlights(app, i, k, &mut kids);
+    // Table column edges: a resize cursor, and the guide while dragging.
+    for t in app.layout.tables.iter().filter(|t| t.page as usize == i) {
+        for e in t.edges.iter().skip(1) {
+            kids.push(el().absolute(e * k - 3.0, t.top * k).size(6.0, ((t.bottom - t.top) * k).max(1.0)).cursor(Cursor::ResizeColumn));
+        }
+    }
+    if let Some((t, _, x)) = &app.col_drag
+        && t.page as usize == i
+    {
+        kids.push(el().absolute(x * k - 0.5, t.top * k).size(1.5, ((t.bottom - t.top) * k).max(1.0)).fill(Color::srgb(0x1A73E8)).inert());
+    }
     // Find matches: all in pale yellow, the current one stronger.
     if (app.find_bar || app.dialog == Some(crate::state::Dialog::FindReplace)) && !app.find.matches.is_empty() {
         for (n, (path, r)) in app.find.matches.iter().enumerate() {
@@ -474,6 +485,43 @@ fn drag_box(d: &crate::state::ImgDrag, px: f32, py: f32, keep_ratio: bool) -> (f
     (x, y, w, hh)
 }
 
+/// Moves edge `n` of a table's grid to page x `x`: the columns either side of it change.
+fn resize_column(s: &mut App, tb: &quire_layout::TableBox, n: usize, x: f32, tx: &mut Tx) {
+    let d_pt = x - tb.edges[n];
+    if d_pt.abs() < 0.5 {
+        return;
+    }
+    let d = (d_pt / tb.scale.max(1e-6)).round() as i32;
+    s.ed.now = s.now;
+    s.ed.checkpoint(EditKind::Other);
+    let Some(t) = s.ed.doc.table_mut(Story::Body, &tb.path) else { return };
+    let ncols = tb.edges.len() - 1;
+    if t.grid.len() != ncols {
+        // No usable grid in the file: start from what's drawn.
+        t.grid = tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect();
+    }
+    t.grid[n - 1] = (t.grid[n - 1] + d).max(200);
+    if n < ncols {
+        t.grid[n] = (t.grid[n] - d).max(200);
+    } else if t.props.width.kind == WidthType::Dxa {
+        t.props.width.w += d;
+    }
+    // Cell widths follow the grid.
+    for r in 0..t.rows.len() {
+        let cols = t.cell_cols(r);
+        for (ci, &c0) in cols.iter().enumerate() {
+            let span = t.rows[r].cells[ci].span();
+            let w: i32 = t.grid[c0.min(ncols)..(c0 + span).min(ncols)].iter().sum();
+            let cw = &mut t.rows[r].cells[ci].props.width;
+            if matches!(cw.kind, WidthType::Dxa | WidthType::Auto) {
+                *cw = TblWidth { w, kind: WidthType::Dxa };
+            }
+        }
+    }
+    t.touch();
+    s.after_edit(tx);
+}
+
 /// Applies a finished image drag to the document.
 fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
     let (x, y, w, h) = d.cur;
@@ -539,6 +587,18 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             let in_hf_zone = ly < page.margin_top.min(page.header_bottom.max(page.margin_top)) || ly > page.footer_top.max(page.h - page.margin_bottom);
             let editing_hf = matches!(s.ed.sel.focus.story, Story::HeaderFooter(_));
             let want_hf = if editing_hf { in_hf_zone } else { in_hf_zone && d.clicks >= 2 && (page.header.is_some() || page.footer.is_some()) };
+            if d.clicks == 1 && !want_hf && !d.press_mods().shift {
+                // A table's column edge starts a resize.
+                let (px, py) = (d.x / k, d.y / k);
+                let reach = 4.0 / k;
+                let hit = s.layout.tables.iter().filter(|t| t.page as usize == i && py >= t.top && py <= t.bottom).find_map(|t| {
+                    t.edges.iter().enumerate().skip(1).find(|(_, e)| (px - **e).abs() <= reach).map(|(n, e)| (t.clone(), n, *e))
+                });
+                if let Some((tb, n, e)) = hit {
+                    s.col_drag = Some((tb, n, e));
+                    return;
+                }
+            }
             if d.clicks == 1 && !d.press_mods().shift && image_press(s, i, d.x, d.y, want_hf) {
                 s.goal_x = None;
                 s.blink_epoch = s.now;
@@ -579,6 +639,14 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             tx.blur();
         }
         Phase::Move => {
+            if let Some((tb, n, _)) = s.col_drag.take() {
+                // Between the neighbouring edges, keeping columns at least a quarter inch.
+                let lo = tb.edges[n - 1] + 18.0;
+                let hi = tb.edges.get(n + 1).map_or(f32::MAX, |e| e - 18.0);
+                let x = (d.x / s.k()).clamp(lo, hi.max(lo));
+                s.col_drag = Some((tb, n, x));
+                return;
+            }
             if let Some(mut dr) = s.img_drag.take() {
                 let k = s.k();
                 // Pointer in page points of the page the drag started on.
@@ -606,6 +674,12 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         }
         Phase::Up => {
             s.drag_anchor = None;
+            if let Some((tb, n, x)) = s.col_drag.take() {
+                if !d.cancelled() {
+                    resize_column(s, &tb, n, x, tx);
+                }
+                return;
+            }
             if let Some(dr) = s.img_drag.take() {
                 if !d.cancelled() {
                     finish_image_drag(s, dr, tx);

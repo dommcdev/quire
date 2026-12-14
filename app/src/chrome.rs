@@ -275,7 +275,8 @@ fn table_grid(s: &App) -> El {
         for c in 1..=10usize {
             let on = r <= hr && c <= hc;
             line = line.child(
-                el().size(18.0, 18.0)
+                el().key(format!("tg-{r}-{c}"))
+                    .size(18.0, 18.0)
                     .radius(2.0)
                     .fill(if on { Color::srgb(0xD3E3FD) } else { Color::WHITE })
                     .outline(1.0, 0.0, if on { Color::srgb(0x1A73E8) } else { Color::srgb(0xC4C7C5) })
@@ -1404,10 +1405,14 @@ pub fn dialog(s: &App) -> Option<El> {
                 ("Page break", "Ctrl+Enter"),
                 ("Line break", "Shift+Enter"),
                 ("Footnote", "Ctrl+Alt+F"),
+                ("Comment", "Ctrl+Alt+M"),
                 ("Find / replace", "Ctrl+F / Ctrl+H"),
                 ("Paste without formatting", "Ctrl+Shift+V"),
                 ("Word count", "Ctrl+Shift+C"),
                 ("Zoom in / out", "Ctrl+= / Ctrl+-"),
+                ("Show outline", "Ctrl+Alt+A"),
+                ("Non-printing characters", "Ctrl+Shift+P"),
+                ("Compact mode (hide menus)", "Ctrl+Shift+F"),
                 ("Lists and headings while typing", "* , 1. , [] , # then space"),
             ];
             let mut list = col().gap(6.0).w_full();

@@ -128,6 +128,8 @@ pub struct App {
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
     pub img_drag: Option<ImgDrag>,
+    /// A table column edge being dragged: the table's grid, which edge, and where it is now.
+    pub col_drag: Option<(quire_layout::TableBox, usize, f32)>,
     /// The comment box being typed in.
     pub comment_draft: Option<crate::comments::Draft>,
     /// The comment thread picked in the rail (else the one at the caret is active).
@@ -206,6 +208,7 @@ impl App {
             blink_epoch: 0.0,
             drag_anchor: None,
             img_drag: None,
+            col_drag: None,
             pending_open: None,
             comment_draft: None,
             active_comment: None,

@@ -16,6 +16,10 @@ pub(crate) struct RowOut {
 pub(crate) struct TableOut {
     /// Offset of the table's left edge from the column.
     pub x: f32,
+    /// Grid column edges from the table's left edge (points), and the scale from the model's
+    /// grid widths to these.
+    pub edges: Vec<f32>,
+    pub scale: f32,
     pub rows: Vec<RowOut>,
 }
 
@@ -336,5 +340,5 @@ pub(crate) fn layout_table(
             items,
         });
     }
-    TableOut { x, rows: out }
+    TableOut { x, rows: out, edges: col_x, scale }
 }

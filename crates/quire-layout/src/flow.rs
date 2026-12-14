@@ -336,6 +336,7 @@ struct Paginator<'a> {
 
 struct Checkpoint {
     pages: usize,
+    tables: usize,
     items: usize,
     heading_pages: usize,
     y: f32,
@@ -400,6 +401,7 @@ impl<'a> Paginator<'a> {
     fn checkpoint(&self, counter: &Counter) -> Checkpoint {
         Checkpoint {
             pages: self.out.pages.len(),
+            tables: self.out.tables.len(),
             items: self.out.pages.last().map_or(0, |p| p.items.len()),
             heading_pages: self.out.heading_pages.len(),
             y: self.y,
@@ -421,6 +423,7 @@ impl<'a> Paginator<'a> {
 
     fn restore(&mut self, c: &Checkpoint, counter: &mut Counter) {
         self.out.pages.truncate(c.pages);
+        self.out.tables.truncate(c.tables);
         if let Some(p) = self.out.pages.last_mut() {
             p.items.truncate(c.items);
         }
@@ -829,9 +832,16 @@ impl<'a> Paginator<'a> {
         self.prev = None;
         let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None);
         let header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
+        let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
+        let mut seg_top = self.y;
+        let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
             if self.y + row.height > self.bottom + EPS && !self.at_top {
+                let e = edges(self);
+                let pg = self.page_no();
+                self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
                 self.advance(eng, false);
+                seg_top = self.y;
                 // Repeat header rows.
                 if !header_rows.contains(&ri) {
                     for &hr in &header_rows {
@@ -851,6 +861,9 @@ impl<'a> Paginator<'a> {
             self.y += row.height;
             self.at_top = false;
         }
+        let e = edges(self);
+        let pg = self.page_no();
+        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
     }
 
     /// Lays out headers and footers on every page with real page numbers.

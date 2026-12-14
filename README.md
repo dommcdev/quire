@@ -26,21 +26,34 @@ packaging/install.sh            # build + install to ~/.local (add --default to 
 
 Google Docs' editor, minus the cloud:
 
-- **Chrome:** title, File/Edit/View/Insert/Format/Tools/Help menu bar, the pill toolbar (undo/redo,
-  find, zoom, paragraph style, font, size −/+, bold/italic/underline, text and highlight colour,
-  link, image, table, align, line spacing, checklist/bullets/numbers, indent, clear formatting),
-  document outline, ruler, right-click menu.
+- **Chrome:** title with the file's format and save state, File/Edit/View/Insert/Format/Tools/Help
+  menus with icons, the pill toolbar (undo/redo, print, spell check, paint format, find, zoom,
+  paragraph style, font, size −/+, bold/italic/underline, text and highlight colour, link, comment,
+  image, table grid, align, line spacing, checklist, bullet and numbering styles, indent, clear
+  formatting) that folds into an overflow menu in narrow windows, compact mode (Ctrl+Shift+F),
+  closable document outline, an interactive ruler (drag indents and margins), find bar with
+  highlighted matches, right-click menu, optional word count, non-printing characters.
 - **Text:** fonts, sizes, bold/italic/underline/strikethrough, super/subscript, colours,
   highlight, capitalization, links (Ctrl+click follows), clear formatting.
 - **Paragraphs:** Normal text, Title, Subtitle, Heading 1–6; alignment; line spacing; space
   before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
   `1. `, `[] `, `# `); tabs and tab stops.
-- **Structure:** tables (insert, rows/columns, delete), inline images, page and section breaks,
-  columns, headers and footers with page numbers, footnotes, table of contents.
-- **Page setup:** Letter/A4, portrait/landscape, margins.
+- **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,
+  delete), page and section breaks, columns, headers and footers (different first page) with
+  page numbers, footnotes, table of contents, special characters.
+- **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
+  with text wrapping around them; select, drag the handles to resize, drag floating ones to move;
+  alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
+  drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
+- **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
+  geometry, theme colours, outlines) and saved as they were.
+- **Comments:** highlighted in the text with cards beside the page; add (Ctrl+Alt+M), reply,
+  edit, resolve and delete; threads and resolved state round-trip with Word.
+- **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
+  colour.
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
-  dictionaries; on Arch `pacman -S hunspell-en_us`).
-- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text; save DOCX/ODT; download PDF/TXT/MD/HTML;
+  dictionaries; on Arch `pacman -S hunspell-en_us`), smart quotes, automatic lists, paint format.
+- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; save DOCX/ODT; download PDF/TXT/MD/HTML;
   print (through the system PDF viewer); rich
   copy/paste with other apps (HTML), paste from Google Docs and browsers; drag a file onto the
   window to open it (or an image to insert it). DOC files are imported and saved as DOCX, as
@@ -92,7 +105,7 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 ## Not yet
 
-A native print dialog (Print opens the PDF in your viewer); comments (preserved, not shown); suggesting mode / tracked changes
-(accepted on open); version history; image resizing handles and text wrap around floating
-images; drawings, shapes and text boxes (preserved, not drawn); equations (shown as text); table
-cell merge, cell colours and column resizing; table style conditional formats; paste of images.
+A native print dialog (Print opens the PDF in your viewer); suggesting mode / tracked changes
+(accepted on open); version history; charts and SmartArt (preserved, not drawn); text effects
+(WordArt warps); equations (shown as text); floating tables; table column resizing; table style
+conditional formats; image cropping.
