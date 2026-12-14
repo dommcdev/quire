@@ -15,7 +15,7 @@ use std::sync::Arc;
 use quire_model::{Document, PreservedPart};
 
 pub use read::{is_watermark, read, watermark};
-pub use write::write;
+pub use write::{set_shape_text, text_box, write};
 
 pub(crate) const REL_DOCUMENT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 pub(crate) const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";

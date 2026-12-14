@@ -284,6 +284,33 @@ impl DocLayout {
         None
     }
 
+    /// The shape/text box at page point `(x, y)`, if any: its object position and hit part index.
+    pub fn shape_at(&self, page: u32, x: f32, y: f32, in_hf: bool) -> Option<(Pos, usize)> {
+        let p = self.pages.get(page as usize)?;
+        let items = if in_hf { &p.hf_items } else { &p.items };
+        for it in items.iter().rev() {
+            if let Item::Shape { x: sx, y: sy, w, h, drawing, src: Some(src), .. } = it
+                && x >= *sx && x <= *sx + *w && y >= *sy && y <= *sy + *h
+            {
+                let hit = drawing
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, pt)| {
+                        let [rx, ry, rw, rh] = pt.rect;
+                        let (px, py, pw, ph) = (*sx + rx * *w, *sy + ry * *h, rw * *w, rh * *h);
+                        x >= px && x <= px + pw && y >= py && y <= py + ph && !pt.text.is_empty()
+                    })
+                    .or_else(|| drawing.parts.iter().enumerate().find(|(_, pt)| !pt.text.is_empty()))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                return Some((src.clone(), hit));
+            }
+        }
+        None
+    }
+
     /// Selection highlight rectangles `(page, x, y, w, h)` between two positions in one story.
     pub fn selection_rects(&self, doc: &Document, a: &Pos, b: &Pos) -> Vec<(u32, f32, f32, f32, f32)> {
         let mut out = Vec::new();
@@ -306,6 +333,36 @@ impl DocLayout {
                         continue;
                     }
                     if s > le || (s == le && !last_line && le > ls) {
+                        continue;
+                    }
+                    let cl = &pp.layout.shaped.clusters;
+                    let mut segs: Vec<(f32, f32)> = Vec::new();
+                    for k in l.clusters.clone() {
+                        let c = &cl[k as usize];
+                        if c.end as usize <= s || c.start as usize >= e {
+                            continue;
+                        }
+                        let cx0 = pp.layout.xs[k as usize];
+                        let cx1 = cx0 + pp.layout.advs[k as usize];
+                        if let Some(last) = segs.last_mut()
+                            && (cx0 - last.1).abs() <= 2.0
+                        {
+                            last.1 = last.1.max(cx1);
+                        } else {
+                            segs.push((cx0, cx1));
+                        }
+                    }
+                    if segs.len() > 1 {
+                        if e > le && (last_line || l.bytes.end as usize >= para.len())
+                            && let Some(last) = segs.last_mut()
+                        {
+                            last.1 += 4.0;
+                        }
+                        for (a, b) in segs {
+                            if b > a {
+                                out.push((page, pp.x + a, pp.line_top(li), b - a, l.height));
+                            }
+                        }
                         continue;
                     }
                     let x0 = pp.x + if s <= ls { l.left.min(pp.layout.caret_x(li, ls)) } else { pp.layout.caret_x(li, s) };
@@ -358,6 +415,14 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Engine {
         Engine { shaper: Shaper::new(), shaped: FxHashMap::default(), broken: FxHashMap::default(), generation: 0, last_shaped: 0 }
+    }
+
+    /// Drops cached paragraph layouts while keeping the initialized font system warm.
+    pub fn clear_cache(&mut self) {
+        self.shaped.clear();
+        self.broken.clear();
+        self.generation = 0;
+        self.last_shaped = 0;
     }
 
     /// Lays out a paragraph at `width`, using caches.
@@ -420,7 +485,7 @@ impl Engine {
         } else {
             let mut h = FxHasher::default();
             for b in bands {
-                [b.top, b.bottom, b.left, b.right].map(f32::to_bits).hash(&mut h);
+                ([b.top, b.bottom, b.left, b.right].map(f32::to_bits), b.largest_only).hash(&mut h);
             }
             h.finish() | 1
         };

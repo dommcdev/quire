@@ -117,6 +117,7 @@ pub const NAMESPACES: &[(&str, &str)] = &[
         "loext",
         "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0",
     ),
+    ("quire", "https://quire.app/ns/odf"),
 ];
 
 /// The first (transitional) URI for a canonical prefix.
@@ -343,7 +344,9 @@ fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>) -> Result<El, XmlError> {
         let a = a.map_err(|e| XmlError(e.to_string()))?;
         let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
         let raw = String::from_utf8_lossy(&a.value);
-        let val = quick_xml::escape::unescape(&raw).map(|v| v.into_owned()).unwrap_or_else(|_| raw.into_owned());
+        let val = quick_xml::escape::unescape(&raw)
+            .map(|v| v.into_owned())
+            .unwrap_or_else(|_| raw.into_owned());
         let known = NAMESPACES.iter().any(|(_, u)| *u == val);
         if key == "xmlns" {
             decls.push((String::new(), val));
@@ -494,7 +497,7 @@ pub fn all_ooxml_decls() -> String {
         }
         if [
             "office", "style", "text", "table", "draw", "fo", "xlink", "dc", "meta", "number",
-            "svg", "manifest", "loext",
+            "svg", "manifest", "loext", "quire",
         ]
         .contains(p)
         {

@@ -114,6 +114,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
         .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
         .item(icon_item("Equation", &ic::FUNCTIONS, Cmd::Equation))
+        .item(icon_item("Text box", &ic::DESCRIPTION, Cmd::InsertTextBox))
         .separator()
         .item(
             sub(
@@ -1382,6 +1383,16 @@ pub fn dialog(s: &App) -> Option<El> {
                 )
                 .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.equation_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_equation))),
         ),
+        Dialog::ShapeText => card(
+            if s.shape_target.is_some() { "Edit shape text" } else { "Insert text box" },
+            480.0,
+            col()
+                .gap(12.0)
+                .w_full()
+                .child(field(&s.shape_text, "shape-text", "Text inside box…", |s| &mut s.shape_text).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_shape_text(s, tx)))
+                .child(text("Double-click any shape or text box on the page to edit its text.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.shape_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_shape_text))),
+        ),
         Dialog::VersionHistory => {
             let now = crate::history::now_ms();
             let mut list = col().gap(2.0).w_full();
@@ -1542,6 +1553,87 @@ pub fn dialog(s: &App) -> Option<El> {
                 .child(text("Carlito and Caladea fonts: SIL Open Font License. Icons: Material Symbols, Apache License 2.0.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
                 .child(row().w_full().child(spacer()).child(button("OK", true, |s, _| s.dialog = None))),
         ),
+        Dialog::Print => {
+            use crate::state::{PrintDuplex, PrintPages};
+            let d = &s.print_dialog;
+            let n_printers = d.printers.len();
+            let total = s.layout.pages.len().max(1);
+            let mut dests = col().gap(4.0).w_full();
+            let dest_item = |idx: usize, label: String, on: bool| {
+                row()
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                    .hover(theme::hover())
+                    .child(el().size(14.0, 14.0).radius(7.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
+                    .child(text(label).font(theme::UI).color(theme::text()))
+                    .on_press(move |s: &mut App| s.print_dialog.dest = idx)
+            };
+            for (i, p) in d.printers.iter().enumerate() {
+                dests = dests.child(dest_item(i, p.clone(), d.dest == i));
+            }
+            dests = dests
+                .child(dest_item(n_printers, "Save as PDF".into(), d.dest == n_printers))
+                .child(dest_item(n_printers + 1, "Open in PDF viewer".into(), d.dest == n_printers + 1));
+            let radio = |label: &str, on: bool, f: fn(&mut App)| {
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .cursor(rune::Cursor::Pointer)
+                    .child(el().size(14.0, 14.0).radius(7.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
+                    .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
+                    .on_press(move |s: &mut App| f(s))
+            };
+            let is_printer = d.dest < n_printers;
+            let action_label = if d.dest == n_printers {
+                "Save PDF"
+            } else if d.dest > n_printers {
+                "Open"
+            } else {
+                "Print"
+            };
+            let mut body = col()
+                .gap(12.0)
+                .w_full()
+                .child(text("Destination").font(theme::UI_MEDIUM).color(theme::text()))
+                .child(col().w_full().max_h(160.0).scroll(rune::ScrollSpec::default()).child(dests))
+                .child(text(format!("Pages ({total} total)")).font(theme::UI_MEDIUM).color(theme::text()))
+                .child(
+                    row()
+                        .gap(14.0)
+                        .child(radio("All", d.pages == PrintPages::All, |s| s.print_dialog.pages = PrintPages::All))
+                        .child(radio("Current", d.pages == PrintPages::Current, |s| s.print_dialog.pages = PrintPages::Current))
+                        .child(radio("Custom", d.pages == PrintPages::Custom, |s| s.print_dialog.pages = PrintPages::Custom)),
+                );
+            if d.pages == PrintPages::Custom {
+                body = body.child(field(&d.range, "print-range", "e.g. 1-3, 5", |s| &mut s.print_dialog.range).on_submit(|s: &mut App, tx: &mut Tx| cmd::execute_print(s, tx)));
+            }
+            if is_printer {
+                body = body
+                    .child(
+                        row()
+                            .gap(12.0)
+                            .center_y()
+                            .child(text("Copies").font(theme::UI_MEDIUM).color(theme::text()).w(70.0))
+                            .child(el().w(80.0).child(field(&d.copies, "print-copies", "1", |s| &mut s.print_dialog.copies))),
+                    )
+                    .child(text("Two-sided").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(
+                        row()
+                            .gap(14.0)
+                            .child(radio("Off", d.duplex == PrintDuplex::OneSided, |s| s.print_dialog.duplex = PrintDuplex::OneSided))
+                            .child(radio("Long edge", d.duplex == PrintDuplex::LongEdge, |s| s.print_dialog.duplex = PrintDuplex::LongEdge))
+                            .child(radio("Short edge", d.duplex == PrintDuplex::ShortEdge, |s| s.print_dialog.duplex = PrintDuplex::ShortEdge)),
+                    );
+            }
+            body = body.child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(action_label, true, cmd::execute_print)));
+            card("Print", 440.0, body)
+        }
         Dialog::Shortcuts => {
             let rows = [
                 ("Bold / Italic / Underline", "Ctrl+B / I / U"),

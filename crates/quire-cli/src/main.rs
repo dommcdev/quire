@@ -1,6 +1,11 @@
 //! `quire-cli info FILE…` — open, lay out and summarize documents.
 //! `quire-cli convert IN OUT` — open IN and save OUT (format from extension).
 //! `quire-cli text FILE` — print plain text.
+//! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
+//! `quire-cli compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]` — pixel-diff compatibility harness.
+mod compat;
+
+use std::path::Path;
 use std::time::Instant;
 
 use quire_layout::{Engine, Item};
@@ -63,6 +68,11 @@ fn main() {
             eprintln!("{} pages, {} KB in {:.0} ms", l.pages.len(), bytes.len() / 1024, t.elapsed().as_secs_f64() * 1e3);
             std::fs::write(&args[2], bytes).expect("write");
         }
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf"),
+        Some("fixtures") => {
+            let dir = args.get(1).map(Path::new).unwrap_or_else(|| Path::new("tests/compat"));
+            compat::generate_fixtures(dir);
+        }
+        Some("compat") => compat::run_compat(&args[1..]),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]"),
     }
 }

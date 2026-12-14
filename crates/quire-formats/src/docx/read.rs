@@ -27,7 +27,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -122,12 +122,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for (path, &idx) in &r.hf_parts {
         hf_paths[idx as usize] = path.as_str().into();
     }
-    let raw_doc = pkg.raw(&main).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-    let had_tracked_changes = raw_doc.contains("<w:ins ") || raw_doc.contains("<w:del ") || raw_doc.contains("<w:moveFrom ");
+    let raw_doc = pkg.raw(&main).map(|b| &b[..]).unwrap_or(&[]);
+    let has_bytes = |needle: &[u8]| raw_doc.windows(needle.len()).any(|w| w == needle);
+    let had_tracked_changes = has_bytes(b"<w:ins ") || has_bytes(b"<w:del ") || has_bytes(b"<w:moveFrom ");
     let mut preserved = Preserved {
         format: SourceFormat::Docx,
         had_tracked_changes,
-        document_root: Some(root_start_tag(pkg.raw(&main).map(|b| &b[..]).unwrap_or(&[])).into()),
+        document_root: Some(root_start_tag(raw_doc).into()),
         hf_paths,
         ..Default::default()
     };
@@ -147,7 +148,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
 
 /// The start tag of the root element (with its namespace declarations), for writing back.
 fn root_start_tag(bytes: &[u8]) -> String {
-    let s = String::from_utf8_lossy(bytes);
+    let head = &bytes[..bytes.len().min(8192)];
+    let s = String::from_utf8_lossy(head);
     let Some(start) = s.find("<w:document").or_else(|| s.find(":document ")).or_else(|| s.find("<document")) else {
         return String::new();
     };
@@ -225,6 +227,8 @@ struct Reader<'a> {
     theme: Theme,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
+    /// The note id when reading `footnotes.xml` or `endnotes.xml`.
+    in_note: Option<u32>,
 }
 
 /// A `w:ins`/`w:del` element's revision.
@@ -690,7 +694,9 @@ impl Reader<'_> {
             }
             let id = n.int("w:id").unwrap_or(0) as u32;
             let mut blocks = Vec::new();
+            let prev = self.in_note.replace(id);
             self.read_blocks(n, &mut blocks, &mut FieldState::default(), false);
+            self.in_note = prev;
             out.push(Note { id, blocks });
         }
         out
@@ -1109,9 +1115,17 @@ impl Reader<'_> {
                     let at = p.len();
                     p.insert_object(at, Inline::CommentRef(c.int("w:id").unwrap_or(0) as u32), &props);
                 }
-                "w:footnoteRef" | "w:endnoteRef" => {
-                    // The note's own number mark inside the note text.
-                    push_text(p, "", fields);
+                "w:footnoteRef" => {
+                    if let Some(id) = self.in_note {
+                        let at = p.len();
+                        p.insert_object(at, Inline::FootnoteRef(id), &props);
+                    }
+                }
+                "w:endnoteRef" => {
+                    if let Some(id) = self.in_note {
+                        let at = p.len();
+                        p.insert_object(at, Inline::EndnoteRef(id), &props);
+                    }
                 }
                 _ => {}
             }
@@ -1148,8 +1162,15 @@ impl Reader<'_> {
                 Some("square" | "tight" | "through") => Wrap::Square,
                 _ => Wrap::None,
             };
+            let wrap_side = match shape.find("w10:wrap").and_then(|w| w.attr("side")) {
+                Some("left") => WrapSide::Left,
+                Some("right") => WrapSide::Right,
+                Some("largest") => WrapSide::Largest,
+                _ => WrapSide::BothSides,
+            };
             Anchor {
                 wrap,
+                wrap_side,
                 behind: get("z-index").is_some_and(|z| z.starts_with('-')),
                 x: len("margin-left").or(len("left")).unwrap_or(0),
                 y: len("margin-top").or(len("top")).unwrap_or(0),
@@ -1236,6 +1257,7 @@ impl Reader<'_> {
         };
         let anchor = Anchor {
             wrap: Wrap::None,
+            wrap_side: WrapSide::BothSides,
             behind: get("z-index").is_some_and(|z| z.starts_with('-')),
             x: len("margin-left").or(len("left")).unwrap_or(0),
             y: len("margin-top").or(len("top")).unwrap_or(0),
@@ -1420,15 +1442,27 @@ impl Reader<'_> {
             };
             let (rel_x, x, align_x) = pos("wp:positionH");
             let (rel_y, y, align_y) = pos("wp:positionV");
-            let wrap = if container.child("wp:wrapNone").is_some() {
-                Wrap::None
+            let (wrap, wrap_side) = if container.child("wp:wrapNone").is_some() {
+                (Wrap::None, WrapSide::BothSides)
             } else if container.child("wp:wrapTopAndBottom").is_some() {
-                Wrap::TopBottom
+                (Wrap::TopBottom, WrapSide::BothSides)
             } else {
-                Wrap::Square
+                let side = container
+                    .child("wp:wrapSquare")
+                    .or_else(|| container.child("wp:wrapTight"))
+                    .or_else(|| container.child("wp:wrapThrough"))
+                    .and_then(|w| w.attr("wrapText"))
+                    .map(|s| match s {
+                        "left" => WrapSide::Left,
+                        "right" => WrapSide::Right,
+                        "largest" => WrapSide::Largest,
+                        _ => WrapSide::BothSides,
+                    })
+                    .unwrap_or(WrapSide::BothSides);
+                (Wrap::Square, side)
             };
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
-            Anchor { wrap, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist }
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist }
         })
     }
 
@@ -1866,13 +1900,12 @@ impl Reader<'_> {
                     Some("b") => VAlign::Bottom,
                     _ => VAlign::Top,
                 };
-                // WordArt's plain warp stretches the text over the shape.
-                // WordArt warps: the plain one stretches the text over the shape, curved ones
-                // follow its ellipse; others (waves, inflations…) are drawn as ordinary text.
+                // WordArt warps: plain stretches text to the shape, curved and envelope warps
+                // transform each letter along its curve or envelope.
                 match b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) {
                     Some("textPlain") => part.fit_text = true,
-                    Some(w @ ("textArchUp" | "textArchDown" | "textCircle" | "textArchUpPour" | "textArchDownPour" | "textCirclePour")) => part.warp = Some(w.trim_end_matches("Pour").into()),
-                    _ => {}
+                    Some("textNoShape") | None => {}
+                    Some(w) => part.warp = Some(w.into()),
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
                 part.text_rot = match b.attr("vert") {

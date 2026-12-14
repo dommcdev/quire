@@ -193,6 +193,8 @@ impl Image {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Anchor {
     pub wrap: Wrap,
+    /// Which sides text wraps on for `Wrap::Square` (`wp:wrapSquare/@wrapText`).
+    pub wrap_side: WrapSide,
     pub behind: bool,
     /// Offset from the paragraph/column/page reference, in EMUs.
     pub x: Emu,
@@ -210,6 +212,7 @@ impl Default for Anchor {
     fn default() -> Self {
         Anchor {
             wrap: Wrap::Square,
+            wrap_side: WrapSide::BothSides,
             behind: false,
             x: 0,
             y: 0,
@@ -220,6 +223,16 @@ impl Default for Anchor {
             dist: [0, 0, 114_300, 114_300],
         }
     }
+}
+
+/// Which sides of a square-wrapped floating object text may flow on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WrapSide {
+    #[default]
+    BothSides,
+    Left,
+    Right,
+    Largest,
 }
 
 /// Alignment of a floating object within its reference box.

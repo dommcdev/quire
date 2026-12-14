@@ -337,9 +337,22 @@ impl Ctx<'_> {
 
 /// Renders `layout` (made from `doc` by `engine`) as a PDF.
 pub fn export(doc: &Doc, layout: &DocLayout, engine: &mut Engine) -> Result<Vec<u8>, String> {
+    export_pages(doc, layout, engine, None)
+}
+
+/// Renders selected 0-based `pages` (`None` = all pages) of `layout` as a PDF.
+pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: Option<&[usize]>) -> Result<Vec<u8>, String> {
     let mut pdf = Document::new();
     let mut ctx = Ctx { doc, engine, fonts: HashMap::new(), images: HashMap::new() };
-    for page in &layout.pages {
+    let indices: Vec<usize> = match pages {
+        Some(list) => list.iter().copied().filter(|&i| i < layout.pages.len()).collect(),
+        None => (0..layout.pages.len()).collect(),
+    };
+    if indices.is_empty() {
+        return Err("No pages selected.".into());
+    }
+    for i in indices {
+        let page = &layout.pages[i];
         let settings = PageSettings::from_wh(page.w, page.h).ok_or("bad page size")?;
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();

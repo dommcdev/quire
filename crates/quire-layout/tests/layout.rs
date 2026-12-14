@@ -149,9 +149,24 @@ fn hanging_indent_first_line() {
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
-    assert!((pp.layout.lines[0].left - 18.0).abs() < 0.01, "first line at {}", pp.layout.lines[0].left);
-    assert!((pp.layout.lines[1].left - 36.0).abs() < 0.01, "second line at {}", pp.layout.lines[1].left);
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(
+        (pp.layout.lines[0].left - 18.0).abs() < 0.01,
+        "first line at {}",
+        pp.layout.lines[0].left
+    );
+    assert!(
+        (pp.layout.lines[1].left - 36.0).abs() < 0.01,
+        "second line at {}",
+        pp.layout.lines[1].left
+    );
 }
 
 #[test]
@@ -167,11 +182,35 @@ fn equations_lay_out_as_math() {
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
-    let Some(ObjBox::Math { w, asc, desc, parts }) = pp.layout.shaped.objects.first() else { panic!("not laid out as math") };
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math {
+        w,
+        asc,
+        desc,
+        parts,
+    }) = pp.layout.shaped.objects.first()
+    else {
+        panic!("not laid out as math")
+    };
     assert!(*w > 10.0 && *asc > 9.0 && *desc > 3.0, "{w} {asc} {desc}");
-    assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Rule(..))), "fraction bar");
-    assert!(pp.layout.lines[0].height > 14.0, "line height {}", pp.layout.lines[0].height);
+    assert!(
+        parts
+            .iter()
+            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Rule(..))),
+        "fraction bar"
+    );
+    assert!(
+        pp.layout.lines[0].height > 14.0,
+        "line height {}",
+        pp.layout.lines[0].height
+    );
 }
 
 /// Paragraph borders keep their width and padding clear of the text, and consecutive
@@ -183,17 +222,44 @@ fn paragraph_borders_pad_and_join() {
         let mut e = Engine::new();
         let l = e.layout(d);
         let page = &l.pages[0];
-        let ys = page.items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.line_top(0)) } else { None }).collect();
+        let ys = page
+            .items
+            .iter()
+            .filter_map(|i| {
+                if let Item::Para(pp) = i {
+                    Some(pp.line_top(0))
+                } else {
+                    None
+                }
+            })
+            .collect();
         (ys, page.items.clone())
     };
-    let mut d = doc(&[("Before", None), ("Boxed one", None), ("Boxed two", None), ("After", None)]);
+    let mut d = doc(&[
+        ("Before", None),
+        ("Boxed one", None),
+        ("Boxed two", None),
+        ("After", None),
+    ]);
     single(&mut d, "Carlito", 22);
     let (plain, _) = tops(&d);
-    let b = Border { style: BorderStyle::Dashed, size: 8, space: 4, color: Color::Rgb(Rgb(0x1A73E8)) };
+    let b = Border {
+        style: BorderStyle::Dashed,
+        size: 8,
+        space: 4,
+        color: Color::Rgb(Rgb(0x1A73E8)),
+    };
     for i in [1, 2] {
         if let Block::Para(p) = &mut d.body[i] {
             let p = Arc::make_mut(p);
-            p.props.borders = Some(Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), between: Some(b), inside_v: None });
+            p.props.borders = Some(Borders {
+                top: Some(b),
+                bottom: Some(b),
+                left: Some(b),
+                right: Some(b),
+                between: Some(b),
+                inside_v: None,
+            });
             p.props.shading = Some(Rgb(0xE8F0FE));
         }
     }
@@ -204,13 +270,28 @@ fn paragraph_borders_pad_and_join() {
     assert!((ys[2] - plain[2] - 10.0).abs() < 0.1, "{ys:?} {plain:?}");
     assert!((ys[3] - plain[3] - 15.0).abs() < 0.1, "{ys:?} {plain:?}");
     // Two horizontal dashed edges per paragraph (top or between, and the bottom), in pieces.
-    let horizontal = items.iter().filter(|i| matches!(i, Item::Line { w, h, .. } if w > h)).count();
+    let horizontal = items
+        .iter()
+        .filter(|i| matches!(i, Item::Line { w, h, .. } if w > h))
+        .count();
     assert_eq!(horizontal, 3, "top, between and bottom");
     assert!(dashes(0.0, 0.0, 100.0, 1.0, BorderStyle::Dashed).len() > 10);
     // The shading runs from the top border down through the gap to the bottom one.
-    let shade: Vec<(f32, f32)> = items.iter().filter_map(|i| if let Item::Rect { y, h, .. } = i { Some((*y, *h)) } else { None }).collect();
+    let shade: Vec<(f32, f32)> = items
+        .iter()
+        .filter_map(|i| {
+            if let Item::Rect { y, h, .. } = i {
+                Some((*y, *h))
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(shade.len(), 2);
-    assert!((shade[0].0 + shade[0].1 - shade[1].0).abs() < 0.5, "{shade:?}");
+    assert!(
+        (shade[0].0 + shade[0].1 - shade[1].0).abs() < 0.5,
+        "{shade:?}"
+    );
 }
 
 /// Curved WordArt is laid out a letter at a time round the shape's ellipse, each turned along
@@ -219,7 +300,10 @@ fn paragraph_borders_pad_and_join() {
 fn wordart_follows_its_curve() {
     let mut d = doc(&[("Anchor", None)]);
     let text = "ROUND AND ROUND";
-    let props = Arc::new(CharProps { size: Some(36), ..Default::default() });
+    let props = Arc::new(CharProps {
+        size: Some(36),
+        ..Default::default()
+    });
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
         rot: 0.0,
@@ -238,19 +322,217 @@ fn wordart_follows_its_curve() {
         text_rot: 0.0,
         warp: Some("textCircle".into()),
     };
-    let anchor = Anchor { wrap: Wrap::None, x: 12_700 * 100, y: 12_700 * 100, rel_x: AnchorRel::Page, rel_y: AnchorRel::Page, ..Default::default() };
-    let drawing = Drawing { cx: 12_700 * 200, cy: 12_700 * 200, anchor: Some(anchor), parts: vec![part], source_xml: "".into() };
+    let anchor = Anchor {
+        wrap: Wrap::None,
+        x: 12_700 * 100,
+        y: 12_700 * 100,
+        rel_x: AnchorRel::Page,
+        rel_y: AnchorRel::Page,
+        ..Default::default()
+    };
+    let drawing = Drawing {
+        cx: 12_700 * 200,
+        cy: 12_700 * 200,
+        anchor: Some(anchor),
+        parts: vec![part],
+        source_xml: "".into(),
+    };
     if let Block::Para(p) = &mut d.body[0] {
         Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let shape = l.pages[0].items.iter().find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None }).expect("shape");
+    let shape = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| {
+            if let Item::Shape { text, .. } = i {
+                Some(text.clone())
+            } else {
+                None
+            }
+        })
+        .expect("shape");
     assert_eq!(shape.len(), text.chars().count());
     // The first letter at the left of the 200pt circle centred on (200, 200), turned upward; the
     // last back near the left, from below.
     let (first, last) = (&shape[0], &shape[shape.len() - 1]);
-    assert!(first.cx < 140.0 && (first.cy - 200.0).abs() < 40.0, "{} {}", first.cx, first.cy);
+    assert!(
+        first.cx < 140.0 && (first.cy - 200.0).abs() < 40.0,
+        "{} {}",
+        first.cx,
+        first.cy
+    );
     assert!((first.rot + 90.0).abs() < 30.0, "{}", first.rot);
-    assert!(last.cx < 160.0 && last.cy > 200.0, "{} {}", last.cx, last.cy);
+    assert!(
+        last.cx < 160.0 && last.cy > 200.0,
+        "{} {}",
+        last.cx,
+        last.cy
+    );
+}
+
+/// A mid-column square-wrapped floating object lets text flow on both sides on the same line,
+/// while `WrapSide::Left` / `Right` / `Largest` restrict it to one side.
+#[test]
+fn floating_wrap_both_sides_mid_column() {
+    let text = "The quick brown fox jumps over the lazy dog and continues flowing around the centered floating object on both sides. ".repeat(4);
+    let make = |side: WrapSide| {
+        let mut d = doc(&[(text.as_str(), None)]);
+        single(&mut d, "Carlito", 22);
+        // Column width on Letter with 1" margins is 468pt; place a 100×40pt box in the middle (184..284).
+        let img = Image {
+            media: "word/media/image1.png".into(),
+            cx: units::pt_to_emu(100.0),
+            cy: units::pt_to_emu(40.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::Square,
+                wrap_side: side,
+                behind: false,
+                x: units::pt_to_emu(184.0),
+                y: 0,
+                rel_x: AnchorRel::Column,
+                rel_y: AnchorRel::Paragraph,
+                align_x: None,
+                align_y: None,
+                dist: [0, 0, units::pt_to_emu(6.0), units::pt_to_emu(6.0)],
+            }),
+            source_xml: None,
+        };
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, Inline::Image(img), &Arc::default());
+        }
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        let Item::Para(pp) = l.pages[0]
+            .items
+            .iter()
+            .find(|i| matches!(i, Item::Para(_)))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        pp.layout.clone()
+    };
+
+    // BothSides: line 0 has fragments both left of x=178 and right of x=290.
+    let both = make(WrapSide::BothSides);
+    let line0_frags: Vec<&Frag> = both.frags.iter().filter(|f| f.line == 0).collect();
+    assert!(
+        line0_frags.iter().any(|f| f.x + f.w <= 180.0),
+        "left frag: {line0_frags:?}"
+    );
+    assert!(
+        line0_frags.iter().any(|f| f.x >= 288.0),
+        "right frag: {line0_frags:?}"
+    );
+    // Nothing overlaps the exclusion zone (178..290).
+    for f in &line0_frags {
+        assert!(
+            f.x + f.w <= 179.0 || f.x >= 289.0,
+            "frag overlaps object: {f:?}"
+        );
+    }
+
+    // Left only: line 0 only has text on the left side.
+    let left = make(WrapSide::Left);
+    assert!(left
+        .frags
+        .iter()
+        .filter(|f| f.line == 0)
+        .all(|f| f.x + f.w <= 180.0));
+
+    // Right only: line 0 only has text on the right side.
+    let right = make(WrapSide::Right);
+    assert!(right
+        .frags
+        .iter()
+        .filter(|f| f.line == 0)
+        .all(|f| f.x >= 288.0));
+}
+
+/// Non-curved WordArt warps (waves, triangles, inflations, buttons) position and scale letters
+/// along the preset's envelope.
+#[test]
+fn wordart_wave_and_envelope_warps() {
+    let run = |warp: &str| {
+        let mut d = doc(&[("Anchor", None)]);
+        let props = Arc::new(CharProps {
+            size: Some(36),
+            ..Default::default()
+        });
+        let part = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset("rect".into(), Vec::new()),
+            fill: None,
+            line: None,
+            line_w: 0.0,
+            image: None,
+            text: vec![Block::para(Paragraph::new("WORDART WAVE", props))],
+            insets: [0.0; 4],
+            v_align: VAlign::Top,
+            fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
+            warp: Some(warp.into()),
+        };
+        let anchor = Anchor {
+            wrap: Wrap::None,
+            x: 12_700 * 50,
+            y: 12_700 * 50,
+            rel_x: AnchorRel::Page,
+            rel_y: AnchorRel::Page,
+            ..Default::default()
+        };
+        let drawing = Drawing {
+            cx: 12_700 * 300,
+            cy: 12_700 * 100,
+            anchor: Some(anchor),
+            parts: vec![part],
+            source_xml: "".into(),
+        };
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+        }
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| {
+                if let Item::Shape { text, .. } = i {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .expect("shape")
+    };
+
+    // Wave: letters oscillate vertically around the centre (y = 100), not on a flat line.
+    let wave = run("textWave1");
+    assert_eq!(wave.len(), "WORDART WAVE".len());
+    let (ymin, ymax) = wave
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), t| (a.min(t.cy), b.max(t.cy)));
+    assert!(
+        ymax - ymin > 20.0,
+        "wave should oscillate vertically: {ymin}..{ymax}"
+    );
+
+    // Inflate: middle letter is taller (larger vertical scale) than the first/last letters.
+    let inflate = run("textInflate");
+    let mid = &inflate[inflate.len() / 2];
+    assert!(
+        mid.scale[1] > inflate[0].scale[1] * 1.4,
+        "mid {} vs end {}",
+        mid.scale[1],
+        inflate[0].scale[1]
+    );
 }

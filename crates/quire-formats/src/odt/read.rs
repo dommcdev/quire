@@ -76,7 +76,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             let info = el.child("office:change-info");
             let author = info.and_then(|i| i.child("dc:creator")).map(|c| c.text()).unwrap_or_default();
             let date = info.and_then(|i| i.child("dc:date")).map(|c| c.text());
-            let deleted = el.elements().filter(|e| matches!(e.name.as_str(), "text:p" | "text:h")).map(|p| p.text()).collect::<Vec<_>>().join(" ");
+            let deleted: Vec<String> = el.elements().filter(|e| matches!(e.name.as_str(), "text:p" | "text:h")).map(|p| p.text()).collect();
             r.regions.insert(id.to_owned(), (Arc::new(Revision { kind, id: n as u32 + 1, author: author.into(), date: date.map(Into::into) }), deleted));
         }
     }
@@ -129,8 +129,8 @@ struct Reader<'a> {
     masters: HashMap<String, (String, Option<Vec<Block>>, Option<Vec<Block>>)>,
     note_id: u32,
     comment_id: u32,
-    /// Tracked changes by id: the suggestion, and the text a deletion took out.
-    regions: HashMap<String, (Arc<Revision>, String)>,
+    /// Tracked changes by id: the suggestion, and the paragraph texts a deletion took out.
+    regions: HashMap<String, (Arc<Revision>, Vec<String>)>,
     /// The suggested insertion the text being read is part of.
     insert_rev: Option<Arc<Revision>>,
 }
@@ -488,8 +488,9 @@ impl Reader<'_> {
         for e in parent.elements() {
             match e.name.as_str() {
                 "text:p" | "text:h" => {
-                    let p = self.read_para(e, list);
-                    out.push(Block::para(p));
+                    for p in self.read_para(e, list) {
+                        out.push(Block::para(p));
+                    }
                 }
                 "text:list" => {
                     let style = e.attr("text:style-name");
@@ -539,7 +540,7 @@ impl Reader<'_> {
         id
     }
 
-    fn read_para(&mut self, e: &El, list: Option<(i32, u8)>) -> Paragraph {
+    fn read_para(&mut self, e: &El, list: Option<(i32, u8)>) -> Vec<Paragraph> {
         let (mut props, mark) = self.para_style(e.attr("text:style-name"));
         if e.name == "text:h" {
             let level = e.attr("text:outline-level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(1).clamp(1, 9);
@@ -557,10 +558,21 @@ impl Reader<'_> {
                 props.indent_left = None;
             }
         }
-        let mut p = Paragraph { props, mark: Arc::new(mark.clone()), ..Default::default() };
-        self.read_inline(e, &mut p, &mark);
-        p.normalize_runs();
-        p
+        let p = Paragraph { props, mark: Arc::new(mark.clone()), ..Default::default() };
+        let mut paras = vec![p];
+        self.read_inline(e, &mut paras, &mark);
+        // An insertion spanning past `</text:p>` marks a suggested paragraph break.
+        if let Some(r) = &self.insert_rev
+            && let Some(last) = paras.last_mut()
+        {
+            let mut m = (*last.mark).clone();
+            m.rev = Some(r.clone());
+            last.mark = Arc::new(m);
+        }
+        for p in &mut paras {
+            p.normalize_runs();
+        }
+        paras
     }
 
     fn push_text(p: &mut Paragraph, s: &str, c: &CharProps) {
@@ -570,8 +582,8 @@ impl Reader<'_> {
         }
     }
 
-    fn read_inline(&mut self, e: &El, p: &mut Paragraph, base: &CharProps) {
-        for n in &e.children {
+    fn read_inline(&mut self, e: &El, paras: &mut Vec<Paragraph>, base: &CharProps) {
+        for (ci, n) in e.children.iter().enumerate() {
             // Text inside a suggested insertion carries it.
             let owned;
             let base = match &self.insert_rev {
@@ -583,6 +595,7 @@ impl Reader<'_> {
                 }
                 None => base,
             };
+            let p = paras.last_mut().expect("paragraph");
             match n {
                 Node::Text(t) => {
                     // ODF collapses runs of whitespace in text content.
@@ -605,7 +618,7 @@ impl Reader<'_> {
                     "text:span" => {
                         let mut cp = base.clone();
                         cp.merge_from(&self.text_style(c.attr("text:style-name")));
-                        self.read_inline(c, p, &cp);
+                        self.read_inline(c, paras, &cp);
                     }
                     "text:a" => {
                         let mut cp = base.clone();
@@ -614,7 +627,7 @@ impl Reader<'_> {
                             cp.style = Some("Hyperlink".into());
                             ensure_hyperlink_style(&mut self.doc);
                         }
-                        self.read_inline(c, p, &cp);
+                        self.read_inline(c, paras, &cp);
                     }
                     "text:s" => {
                         let n = c.attr("text:c").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(1000);
@@ -626,12 +639,39 @@ impl Reader<'_> {
                     }
                     "text:change-end" => self.insert_rev = None,
                     "text:change" => {
-                        if let Some((rev, t)) = c.attr("text:change-id").and_then(|id| self.regions.get(id)).cloned()
+                        if let Some((rev, del_paras)) = c.attr("text:change-id").and_then(|id| self.regions.get(id)).cloned()
                             && rev.kind == RevKind::Delete
                         {
                             let mut cp = base.clone();
-                            cp.rev = Some(rev);
-                            Self::push_text(p, &t, &cp);
+                            cp.rev = Some(rev.clone());
+                            if del_paras.len() <= 1 {
+                                if let Some(t) = del_paras.first() {
+                                    Self::push_text(p, t, &cp);
+                                }
+                            } else {
+                                // Multi-paragraph deletion includes a suggested paragraph break deletion.
+                                Self::push_text(p, &del_paras[0], &cp);
+                                let props_tpl = p.props.clone();
+                                let mark_tpl = p.mark.clone();
+                                let mut m = (*p.mark).clone();
+                                m.rev = Some(rev.clone());
+                                p.mark = Arc::new(m);
+                                for mid in &del_paras[1..del_paras.len() - 1] {
+                                    let mut np = Paragraph { props: props_tpl.clone(), mark: Arc::new(CharProps { rev: Some(rev.clone()), ..(*mark_tpl).clone() }), ..Default::default() };
+                                    Self::push_text(&mut np, mid, &cp);
+                                    paras.push(np);
+                                }
+                                let tail = &del_paras[del_paras.len() - 1];
+                                let has_more = e.children[ci + 1..].iter().any(|x| match x {
+                                    Node::Text(t) => !t.is_empty(),
+                                    Node::El(_) => true,
+                                });
+                                if !tail.is_empty() || has_more {
+                                    let mut np = Paragraph { props: props_tpl, mark: mark_tpl, ..Default::default() };
+                                    Self::push_text(&mut np, tail, &cp);
+                                    paras.push(np);
+                                }
+                            }
                         }
                     }
                     "text:line-break" => Self::push_text(p, "\n", base),
@@ -668,6 +708,7 @@ impl Reader<'_> {
                             f.insert_object(0, if endnote { Inline::EndnoteRef(id) } else { Inline::FootnoteRef(id) }, &num);
                             f.insert_str(3, " ", &Arc::new(CharProps::default()));
                         }
+                        let p = paras.last_mut().expect("paragraph");
                         let at = p.len();
                         if endnote {
                             Arc::make_mut(&mut self.doc.endnotes).push(Note { id, blocks });
@@ -686,6 +727,7 @@ impl Reader<'_> {
                         self.read_blocks(c, &mut blocks, None);
                         let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect();
                         Arc::make_mut(&mut self.doc.comments).push(Comment { id, author: author.into(), initials: initials.into(), date: date.map(Into::into), blocks, done: false, parent: None, para_id: None });
+                        let p = paras.last_mut().expect("paragraph");
                         p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentStart(id) });
                         if c.attr("office:name").is_none() {
                             p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentEnd(id) });
@@ -693,20 +735,21 @@ impl Reader<'_> {
                     }
                     "draw:frame" | "draw:a" => {
                         if let Some(img) = self.read_frame(c) {
+                            let p = paras.last_mut().expect("paragraph");
                             let at = p.len();
                             p.insert_object(at, Inline::Image(img), &Arc::new(base.clone()));
                         } else if let Some(tb) = c.find("draw:text-box") {
                             // Text boxes: inline their text.
                             for tp in tb.elements() {
                                 if tp.name == "text:p" {
-                                    self.read_inline(tp, p, base);
+                                    self.read_inline(tp, paras, base);
                                 }
                             }
                         }
                     }
                     "text:soft-page-break" | "text:bookmark-end" | "office:annotation-end" | "text:sequence-decls" => {}
                     // Fields and other inline wrappers: keep their visible text.
-                    _ => self.read_inline(c, p, base),
+                    _ => self.read_inline(c, paras, base),
                 },
             }
         }
@@ -755,13 +798,17 @@ impl Reader<'_> {
                     Some("right" | "bottom" | "outside") => Some(PosAlign::End),
                     _ => None,
                 };
-                let wrap = match g("style:wrap").as_deref() {
-                    Some("run-through") => Wrap::None,
-                    Some("none") | None => Wrap::TopBottom,
-                    Some(_) => Wrap::Square,
+                let (wrap, wrap_side) = match g("style:wrap").as_deref() {
+                    Some("run-through") => (Wrap::None, WrapSide::BothSides),
+                    Some("none") | None => (Wrap::TopBottom, WrapSide::BothSides),
+                    Some("left") => (Wrap::Square, WrapSide::Left),
+                    Some("right") => (Wrap::Square, WrapSide::Right),
+                    Some("biggest") => (Wrap::Square, WrapSide::Largest),
+                    Some(_) => (Wrap::Square, WrapSide::BothSides),
                 };
                 Some(Anchor {
                     wrap,
+                    wrap_side,
                     behind: wrap == Wrap::None && g("style:run-through").as_deref() == Some("background"),
                     x: x as i64 * 635,
                     y: y as i64 * 635,
@@ -785,12 +832,16 @@ impl Reader<'_> {
             }
         }
         let pct = |n: &str| g(n).and_then(|v| v.trim().trim_end_matches('%').parse::<f32>().ok()).map(|v| v / 100.0);
+        let duotone = g("quire:duotone").and_then(|v| {
+            let mut cols = v.split_whitespace().filter_map(parse_color);
+            Some([cols.next()?, cols.next()?])
+        });
         let adjust = ImageAdjust {
             transparency: pct("draw:image-opacity").map_or(0.0, |o| (1.0 - o).clamp(0.0, 1.0)),
             bright: pct("draw:luminance").unwrap_or(if g("draw:color-mode").as_deref() == Some("watermark") { 0.7 } else { 0.0 }),
             contrast: pct("draw:contrast").unwrap_or(if g("draw:color-mode").as_deref() == Some("watermark") { -0.7 } else { 0.0 }),
-            gray: g("draw:color-mode").as_deref() == Some("greyscale"),
-            duotone: None,
+            gray: duotone.is_none() && g("draw:color-mode").as_deref() == Some("greyscale"),
+            duotone,
         };
         Some(Image {
             media,

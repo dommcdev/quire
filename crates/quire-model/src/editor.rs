@@ -148,6 +148,21 @@ impl Editor {
         true
     }
 
+    /// Changes the shape/text box whose object character is at `at` (one undo step).
+    pub fn update_shape(&mut self, at: &Pos, f: impl FnOnce(&mut Drawing)) -> bool {
+        let Some(k) = self.doc.para_at(at).and_then(|p| p.object_index(at.off())) else { return false };
+        if !matches!(self.doc.para_at(at).and_then(|p| p.objects.get(k)), Some(Inline::Shape(_))) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        let Some(p) = self.doc.para_mut(at.story, &at.path) else { return false };
+        if let Some(Inline::Shape(d)) = p.objects.get_mut(k) {
+            f(Arc::make_mut(d));
+        }
+        p.touch();
+        true
+    }
+
     // ---- comments ---------------------------------------------------------------------------
 
     fn next_comment_id(&self) -> u32 {

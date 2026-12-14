@@ -45,9 +45,42 @@ pub enum Dialog {
     VersionHistory,
     /// An equation typed in the LaTeX-like syntax (`App::equation`), new or replacing one.
     Equation,
+    /// Editing text inside a shape/text box (or inserting a new text box).
+    ShapeText,
     /// Colour adjustments of the selected picture (applied as they're chosen).
     ImageOptions,
+    /// Native print dialog (CUPS printers, Save as PDF, page ranges, copies, duplex).
+    Print,
     Error(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrintPages {
+    #[default]
+    All,
+    Current,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrintDuplex {
+    #[default]
+    OneSided,
+    LongEdge,
+    ShortEdge,
+}
+
+/// The print dialog: destination (CUPS printers + Save as PDF + Open in PDF viewer), page range,
+/// copies and two-sided mode.
+#[derive(Clone, Debug, Default)]
+pub struct PrintDialog {
+    pub printers: Vec<String>,
+    /// `0..printers.len()` = CUPS printer, `printers.len()` = Save as PDF, `printers.len() + 1` = Open in PDF viewer.
+    pub dest: usize,
+    pub pages: PrintPages,
+    pub range: TextEdit,
+    pub copies: TextEdit,
+    pub duplex: PrintDuplex,
 }
 
 /// The table properties dialog: column width, minimum row height, cell padding and left indent
@@ -160,10 +193,14 @@ pub struct App {
     pub border_dialog: BorderDialog,
     pub watermark_dialog: WatermarkDialog,
     pub hf_dialog: HfDialog,
+    pub print_dialog: PrintDialog,
     pub versions: Vec<crate::history::Version>,
     /// The equation being typed, and the one it replaces (its object's position).
     pub equation: TextEdit,
     pub equation_target: Option<Pos>,
+    /// Text being edited for a shape/text box, and the target `(object pos, part index)` (`None` = insert new).
+    pub shape_text: TextEdit,
+    pub shape_target: Option<(Pos, usize)>,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -266,9 +303,12 @@ impl App {
             border_dialog: Default::default(),
             watermark_dialog: Default::default(),
             hf_dialog: Default::default(),
+            print_dialog: Default::default(),
             versions: Vec::new(),
             equation: TextEdit::default(),
             equation_target: None,
+            shape_text: TextEdit::default(),
+            shape_target: None,
             menu: None,
             dropdown: None,
             dialog: None,
@@ -410,28 +450,57 @@ impl App {
         Ok(())
     }
 
-    /// Replaces the open document (keeping the window's state), as `path` when it has one.
+    /// Replaces the open document (keeping the window's state and warm font engine), as `path`
+    /// when it has one.
     pub fn load_doc(&mut self, doc: Document, path: Option<PathBuf>) {
-        let images = self.images.take();
-        let waker = self.waker.take();
-        let zoom = self.zoom;
-        let fonts = std::mem::take(&mut self.fonts);
-        let scroll = self.scroll.clone();
-        let mut prefs = std::mem::take(&mut self.prefs);
-        let show_chrome = self.show_chrome;
-        *self = App::with_document(doc, path.clone());
+        let title = doc
+            .title
+            .as_deref()
+            .map(str::to_owned)
+            .or_else(|| path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "Untitled document".into());
+        self.engine.clear_cache();
+        self.ed = Editor::new(doc);
+        self.path = path.clone();
+        self.title = TextEdit::new(title);
+        self.find_bar = false;
+        self.paint_format = None;
+        self.versions.clear();
+        self.equation = TextEdit::default();
+        self.equation_target = None;
+        self.shape_text = TextEdit::default();
+        self.shape_target = None;
+        self.menu = None;
+        self.dropdown = None;
+        self.dialog = None;
+        self.find = Find::default();
+        self.link_edit = TextEdit::new("");
+        self.goal_x = None;
+        self.caret_page = None;
+        self.decoded.clear();
+        self.rastering.clear();
+        self.raster_failed.clear();
+        self.want_adjusted.borrow_mut().clear();
+        self.images_ready = 0;
+        self.preedit.clear();
+        self.toast = None;
+        self.drag_anchor = None;
+        self.img_drag = None;
+        self.crop_mode = None;
+        self.col_drag = None;
+        self.comment_draft = None;
+        self.active_comment = None;
+        self.active_change = None;
+        self.pending_open = None;
+        self.ruler_drag = None;
+        self.ctx_menu = None;
+        self.shown_title.clear();
         if let Some(path) = &path {
-            prefs.add_recent(path);
-            prefs.save();
+            self.prefs.add_recent(path);
+            self.prefs.save();
         }
-        self.prefs = prefs;
-        self.show_chrome = show_chrome;
-        self.images = images;
-        self.waker = waker;
-        self.fonts = fonts;
-        scroll.set([0.0, scroll.get()[1], scroll.get()[2]]);
-        self.scroll = scroll;
-        self.zoom = zoom;
+        let s = self.scroll.get();
+        self.scroll.set([0.0, s[1], s[2]]);
         self.relayout();
     }
 
@@ -467,8 +536,13 @@ impl App {
 
     /// Writes the document as a PDF of its current layout (doesn't change the document's path).
     pub fn export_pdf(&mut self, path: &Path) -> Result<(), String> {
+        self.export_pdf_pages(path, None)
+    }
+
+    /// Writes selected 0-based pages (`None` = all) as a PDF.
+    pub fn export_pdf_pages(&mut self, path: &Path, pages: Option<&[usize]>) -> Result<(), String> {
         let layout = self.layout.clone();
-        let bytes = quire_pdf::export(&self.ed.doc, &layout, &mut self.engine)?;
+        let bytes = quire_pdf::export_pages(&self.ed.doc, &layout, &mut self.engine, pages)?;
         std::fs::write(path, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))
     }
 

@@ -186,11 +186,28 @@ fn document_arg(args: Vec<String>) -> Option<PathBuf> {
 fn main() {
     let file = document_arg(std::env::args().skip(1).collect());
     let init_state = move || {
-        let mut s = App::default();
-        s.prefs = prefs::Prefs::load();
-        if let Some(path) = &file
-            && let Err(e) = s.open_path(path)
-        {
+        let mut prefs = prefs::Prefs::load();
+        let mut err = None;
+        let mut s = if let Some(path) = &file {
+            match std::fs::read(path)
+                .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
+                .and_then(|bytes| quire_formats::open(&bytes, &path.to_string_lossy()).map_err(|e| format!("Couldn't open {}: {e}", path.display())))
+            {
+                Ok(doc) => {
+                    prefs.add_recent(path);
+                    prefs.save();
+                    App::with_document(doc, Some(path.clone()))
+                }
+                Err(e) => {
+                    err = Some(e);
+                    App::default()
+                }
+            }
+        } else {
+            App::default()
+        };
+        s.prefs = prefs;
+        if let Some(e) = err {
             s.dialog = Some(Dialog::Error(e));
         }
         s

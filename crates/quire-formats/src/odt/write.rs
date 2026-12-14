@@ -25,6 +25,7 @@ const NS: &str = concat!(
     " xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\"",
     " xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\"",
     " xmlns:loext=\"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0\"",
+    " xmlns:quire=\"https://quire.app/ns/odf\"",
     " office:version=\"1.3\""
 );
 
@@ -301,6 +302,8 @@ struct Ctx<'a> {
     /// `text:changed-region`s for suggested insertions and deletions, and how many.
     tracked: String,
     change_n: usize,
+    /// Open insertion change id spanning a suggested paragraph break into the next paragraph.
+    pending_insert_end: Option<String>,
 }
 
 impl Ctx<'_> {
@@ -318,6 +321,15 @@ impl Ctx<'_> {
                 write!(self.tracked, "<text:changed-region xml:id=\"{id}\" text:id=\"{id}\"><text:insertion>{info}</text:insertion></text:changed-region>").ok();
             }
         }
+        id
+    }
+
+    /// A tracked-change region representing a deleted paragraph break.
+    fn deleted_break_region(&mut self, r: &Revision) -> String {
+        self.change_n += 1;
+        let id = format!("ct{}", self.change_n);
+        let info = format!("<office:change-info><dc:creator>{}</dc:creator><dc:date>{}</dc:date></office:change-info>", escape(&r.author), escape(r.date.as_deref().unwrap_or("1970-01-01T00:00:00").trim_end_matches('Z')));
+        write!(self.tracked, "<text:changed-region xml:id=\"{id}\" text:id=\"{id}\"><text:deletion>{info}<text:p/><text:p/></text:deletion></text:changed-region>").ok();
         id
     }
 
@@ -344,7 +356,15 @@ impl Ctx<'_> {
                 (Some(PosAlign::End), false) => "bottom",
             };
             let (wrap, through) = match a.wrap {
-                Wrap::Square => ("parallel", ""),
+                Wrap::Square => (
+                    match a.wrap_side {
+                        WrapSide::Left => "left",
+                        WrapSide::Right => "right",
+                        WrapSide::Largest => "biggest",
+                        WrapSide::BothSides => "parallel",
+                    },
+                    "",
+                ),
                 Wrap::TopBottom => ("none", ""),
                 Wrap::None => ("run-through", if a.behind { " style:run-through=\"background\"" } else { " style:run-through=\"foreground\"" }),
             };
@@ -368,7 +388,22 @@ impl Ctx<'_> {
             write!(gp, " fo:clip=\"rect({}, {}, {}, {})\"", pt_to_odf(c[1] * h), pt_to_odf(c[2] * w), pt_to_odf(c[3] * h), pt_to_odf(c[0] * w)).ok();
         }
         let a = &img.adjust;
-        if a.gray || a.duotone.is_some() {
+        if let Some([dark, light]) = a.duotone {
+            // Greyscale plus RGB channel shifts give LibreOffice a close tint; `quire:duotone`
+            // keeps the exact two-colour map for Quire round-trips.
+            gp.push_str(" draw:color-mode=\"greyscale\"");
+            let shift = |d: u8, l: u8| (((d as f32 + l as f32) * 0.5 - 127.5) / 255.0 * 100.0).round() as i32;
+            write!(
+                gp,
+                " draw:red=\"{}%\" draw:green=\"{}%\" draw:blue=\"{}%\" quire:duotone=\"{} {}\"",
+                shift(dark.r(), light.r()),
+                shift(dark.g(), light.g()),
+                shift(dark.b(), light.b()),
+                color(dark),
+                color(light),
+            )
+            .ok();
+        } else if a.gray {
             gp.push_str(" draw:color-mode=\"greyscale\"");
         }
         if a.bright.abs() > 1e-4 {
@@ -675,7 +710,28 @@ impl Ctx<'_> {
                     .unwrap_or_default();
                 out.push_str(&escape(&t));
             }
-            Inline::Opaque(_) | Inline::Shape(_) => {}
+            Inline::Opaque(_) => {}
+            Inline::Shape(sh) => {
+                // Export text boxes as ODF draw:frame / draw:text-box.
+                let text_blocks: Vec<&Block> = sh.parts.iter().flat_map(|p| p.text.iter()).collect();
+                if !text_blocks.is_empty() {
+                    self.frame_n += 1;
+                    let w = units::emu_to_pt(sh.cx);
+                    let h = units::emu_to_pt(sh.cy);
+                    write!(
+                        out,
+                        "<draw:frame draw:name=\"TextBox{}\" text:anchor-type=\"as-char\" svg:width=\"{}\" svg:height=\"{}\" draw:z-index=\"{}\"><draw:text-box>",
+                        self.frame_n,
+                        pt_to_odf(w),
+                        pt_to_odf(h),
+                        self.frame_n
+                    )
+                    .ok();
+                    let owned: Vec<Block> = text_blocks.into_iter().cloned().collect();
+                    self.write_blocks(&owned, out, true);
+                    out.push_str("</draw:text-box></draw:frame>");
+                }
+            }
         }
     }
 
@@ -698,7 +754,25 @@ impl Ctx<'_> {
             write!(out, " text:outline-level=\"{}\"", l + 1).ok();
         }
         out.push('>');
+        if let Some(id) = self.pending_insert_end.take() {
+            write!(out, "<text:change-end text:change-id=\"{id}\"/>").ok();
+        }
         self.write_inline(p, out, note_body);
+        if !note_body
+            && let Some(r) = p.mark.rev.as_deref()
+        {
+            match r.kind {
+                RevKind::Insert => {
+                    let id = self.change_region(r, None);
+                    write!(out, "<text:change-start text:change-id=\"{id}\"/>").ok();
+                    self.pending_insert_end = Some(id);
+                }
+                RevKind::Delete => {
+                    let id = self.deleted_break_region(r);
+                    write!(out, "<text:change text:change-id=\"{id}\"/>").ok();
+                }
+            }
+        }
         write!(out, "</{tag}>").ok();
     }
 
@@ -1064,6 +1138,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         section_n: 0,
         tracked: String::new(),
         change_n: 0,
+        pending_insert_end: None,
     };
     let mut body = String::with_capacity(64 * 1024);
     // Multi-column sections become text:sections with columns.

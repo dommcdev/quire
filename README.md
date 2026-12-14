@@ -51,19 +51,23 @@ Google Docs' editor, minus the cloud:
   text wrapped around them), page and section breaks, columns, headers and footers (different
   first page, different odd & even, header and footer margins) with page numbers, footnotes,
   table of contents, special characters.
-- **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
-  with text wrapping around them; select, drag the handles to resize, drag floating ones to
-  move; crop (double-click, or the crop button: drag the black handles; Enter when done; Reset
-  crop); Image options (recolour: greyscale, washout, sepia, blue; transparency, brightness,
-  contrast), with Word's picture adjustments shown and saved; alt text; paste images. PNG, JPEG,
-  GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX, ODT and legacy DOC
-  (OfficeArt pictures).
+- **Images:** inline and floating (in line, wrap text on both sides / left / right / largest,
+  break text, behind or in front of text) with text wrapping around them on both sides when placed
+  mid-column; select, drag the handles to resize, drag floating ones to move; crop (double-click,
+  or the crop button: drag the black handles; Enter when done; Reset crop); Image options
+  (recolour: greyscale, washout, sepia, blue; transparency, brightness, contrast), with Word's
+  picture adjustments shown and saved (including duotone in both DOCX and ODT); alt text; paste
+  images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX,
+  ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and
   custom geometry including callouts and clouds, theme colours, outlines, text turned with its
-  shape, vertical and unwrapped text boxes) and saved as they were. Watermarks (Word's VML ones
-  and plain WordArt) are drawn stretched and turned as Word draws them, arched and circular
-  WordArt letter by letter round its curve; Insert > Watermark adds, changes or removes a text
-  watermark (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
+  shape, vertical and unwrapped text boxes), can be inserted (Insert > Text box) or edited by
+  double-clicking them, and save back to DOCX preserving shape styling. Watermarks (Word's VML
+  ones and plain WordArt) are drawn stretched and turned as Word draws them, and curved/envelope
+  WordArt presets (arches, circles, buttons, rings, waves, triangles, chevrons, inflations, fades,
+  slants, cascades, cans) are laid out letter by letter along their curve or envelope; Insert >
+  Watermark adds, changes or removes a text watermark (diagonal or horizontal, colour,
+  transparency) that Word and LibreOffice show too.
 - **Charts:** column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock
   (high–low–close) charts (3D ones drawn flat, column-and-line combinations with a secondary
   axis when they have one) drawn from the data cached in the document (titles, legends, axes,
@@ -89,9 +93,10 @@ Google Docs' editor, minus the cloud:
   hunspell-en_us`), smart quotes, automatic lists, paint format.
 - **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; version history (a copy
   kept on every save, newest 50: restore or open a copy, Ctrl+Alt+Shift+H); save DOCX/ODT;
-  download PDF/TXT/MD/HTML; print (through the system PDF viewer); rich copy/paste with other
-  apps (HTML), paste from Google Docs and browsers; drag a file onto the window to open it (or
-  an image to insert it). DOC files are imported and saved as DOCX, as Google Docs does.
+  download PDF/TXT/MD/HTML; print dialog (CUPS printers via `lpr`, page ranges, copies,
+  two-sided, Save as PDF, or open in PDF viewer); rich copy/paste with other apps (HTML), paste
+  from Google Docs and browsers; drag a file onto the window to open it (or an image to insert
+  it). DOC files are imported and saved as DOCX, as Google Docs does.
 
 ## Fidelity
 
@@ -131,16 +136,19 @@ per frame median, 3.9 ms p95. A 30-page DOCX opens in ~25 ms and lays out in ~25
 | `crates/quire-layout` | Fonts and substitution, shaping, line breaking, pagination, tables, display list, hit testing |
 | `crates/quire-formats` | DOCX read/write, ODT read/write, DOC read, HTML and Markdown |
 | `crates/quire-pdf` | PDF export from the same display list the screen draws (krilla, embedded subset fonts) |
-| `crates/quire-cli` | `quire-cli info FILE…`, `convert IN OUT`, `text FILE`, `pdf IN OUT.pdf` |
+| `crates/quire-cli` | `quire-cli info FILE…`, `convert IN OUT`, `text FILE`, `pdf IN OUT.pdf`, `fixtures DIR`, `compat DIR` |
 | `app` | The Rune app: chrome, canvas, keys, commands |
 
 Every Rune app runs headless for checks: `cargo build --release -p quire --features tooling`, then
 `target/release/quire --snap out.png --settle -- file.docx` or `--script events.json`.
 
+For DOCX visual compatibility testing against Microsoft Word (see `tests/compat/README.md`):
+`quire-cli fixtures tests/compat` generates standard layout fixtures, `tools/word-render.ps1`
+renders `.word.pdf` ground truth from Word, and `quire-cli compat tests/compat` checks 0%
+round-trip pixel diff and pixel-diffs every page against Word (or `--lo` for LibreOffice).
+
 ## Not yet
 
-A native print dialog (Print opens the PDF in your viewer); editing text inside shapes and text
-boxes, and chart data (they're drawn and kept); WordArt warps other than plain, arches and
-circles (waves, buttons… are drawn as ordinary text); text on both sides of a floating object in
-mid-column (it takes the wider side); duotone recolouring in ODT (saved as greyscale); tracked
-formatting changes, and suggested paragraph breaks in ODT (accepted when saved there).
+Editing chart data (charts are drawn and kept), direct on-canvas inline editing inside text boxes
+(double-clicking opens the shape text editor), and tracked formatting changes (`w:rPrChange` /
+`w:pPrChange`). See `todo.txt` for the full roadmap.

@@ -1,0 +1,120 @@
+Quire — Overarching TODO
+
+================================================================================
+1. DOCX PIXEL-PERFECT COMPATIBILITY & TESTING (MATCHING MICROSOFT WORD)
+================================================================================
+[ ] Build and expand a real Microsoft Word ground-truth fixture corpus:
+    - Generate <name>.word.pdf references from real Word (tools/word-render.ps1)
+      covering typography, spacing, pagination, tables, floats, borders, columns,
+      headers/footers, footnotes, equations, shapes, WordArt, and charts.
+    - Track per-fixture pixel-diff % and drive every fixture toward 0.0% diff.
+[ ] Typography & font metric fidelity:
+    - Support embedded DOCX fonts (word/fonts/*.odttf / obfuscated fonts) so
+      documents with custom fonts render identically to Word.
+    - Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15)
+      that alter spacing, table wrapping, footnote layout, and line breaks.
+    - Support kerning (w:kern), character width scaling (w:w), east Asian layout,
+      and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
+    - Support Word's toggle property XOR semantics in style inheritance where
+      required by OOXML spec vs Word's actual behavior (verify against Word).
+    - Support underline colors (w:u w:color), double/thick/wavy/words-only
+      underlines accurately on screen and PDF.
+    - Support small caps (true small caps / scaled uppercase) and outline/shadow
+      text effects (w14:textOutline, w14:shadow).
+[ ] Pagination & flow fidelity:
+    - Tight and Through wrapping around floating objects (wp:wrapTight,
+      wp:wrapThrough with wrapPolygon contours).
+    - Floating tables interacting accurately with surrounding floating objects
+      and page breaks; allowSplit / cantSplit row fidelity.
+    - Multi-column sections with uneven column widths, column separator lines
+      (w:sep), and mid-page continuous breaks with footnotes.
+    - Endnotes (rendered at section end or document end), footnote continuation
+      separators, and multi-page footnotes.
+    - Mirror margins, gutter positioning on odd/even pages, and page borders
+      (w:pgBorders).
+    - Tab leaders (dot, hyphen, underscore) drawn in layout and PDF export.
+[ ] Drawings, shapes, charts, and equations:
+    - Gradient fills, pattern fills, dashed outlines, arrow heads, drop shadows,
+      and 3D-like bevel fallbacks on DrawingML shapes.
+    - Remaining preset geometries (arrows, stars, banners, flowcharts, braces,
+      block arcs, callout tails with adjust handles).
+    - Full OMML math parity (n-ary operator positioning, stretchy fences,
+      Phantom/Box/BorderBox, equation numbering, alignment points in eqArr).
+    - Chart fidelity (trendlines, error bars, log axes, axis number formats,
+      stacked/100%-stacked bar/column/area, custom legend positions).
+
+================================================================================
+2. NEOVIM-GRADE FILE OPEN & STARTUP SPEED
+================================================================================
+[ ] Benchmark cold startup + open-to-first-frame against `nvim file.txt` across
+    small (1-page), medium (30-page), and huge (200+ page / image-heavy) files.
+[ ] Lazy / incremental layout for huge documents:
+    - Lay out visible pages first (pages 1..N) for instant first frame (<15 ms),
+      then finish remaining pages in background / idle ticks without blocking.
+[ ] Lazy zip decompression & media decoding:
+    - Defer reading/decompressing non-visible media parts from DOCX/ODT zip
+      until rendered or saved, so image-heavy 50 MB DOCX files open instantly.
+[ ] Cache fontconfig discovery / metric lookups across launches or avoid
+    blocking font enumeration during startup (populate font dropdown lazily).
+[ ] Optimize XML parsing in quire-formats (streaming pull parser for
+    document.xml instead of full intermediate DOM tree allocation).
+
+================================================================================
+3. REMAINING README GAPS & FORMAT PARITY
+================================================================================
+[ ] Editing chart data (edit titles, series names, categories, and values in
+    app, updating cached chart XML and embedded workbook cleanly).
+[ ] Direct on-canvas inline editing inside text boxes & shapes (beyond dialog
+    editing), plus inserting/moving/resizing/recoloring basic shapes.
+[ ] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
+    in DOCX and text:format-change in ODT: show in suggestion rail, accept/
+    reject restoring previous formatting).
+[ ] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes,
+    equations/MathML, sections/columns, footnotes/endnotes round-trip).
+[ ] Legacy .doc fidelity improvements (complex tables, floating objects,
+    headers/footers, fields, footnotes, tracked changes).
+
+================================================================================
+4. GOOGLE DOCS FEATURE PARITY (COMPLETE BUT UNCLUTTERED)
+================================================================================
+[ ] Editing & writing ergonomics:
+    - Live red squiggly spell-check underlines in canvas + right-click spelling
+      suggestions & personal dictionary ("Add to dictionary").
+    - Smart chip / date / link hover preview card (edit, copy, remove link
+      inline on click, like Google Docs).
+    - Drag-and-drop selected text to move it.
+    - Keyboard shortcuts & accessibility polish (Ctrl+Alt+0..6 headings,
+      Ctrl+Shift+7/8/9 lists, Alt+Shift+5 strikethrough, full IME preedit
+      rendering & positioning).
+    - Multi-cursor / column select or quick style copy/update ("Update Heading
+      1 to match" in style dropdown, like Google Docs).
+[ ] Document structure & formatting:
+    - Document tabs / outline drag-reorder or collapsible sections.
+    - Pageless mode (Google Docs File > Page setup > Pageless) toggle for wide
+      tables and continuous reading, while keeping Pages mode default.
+    - Columns UI (Format > Columns: 1, 2, 3 columns, spacing, line between).
+    - Line numbers (Tools > Line numbers).
+    - Drop caps and horizontal rule (Insert > Horizontal line).
+    - Page count / Page X of Y / Date / Time / File name smart fields insert.
+    - Table of Contents auto-update button & clickable jump-to-heading links
+      with dot leaders and page numbers.
+    - Insert Drawing / simple shape canvas (rectangles, circles, arrows, lines,
+      text boxes) and Insert Chart (bar, column, line, pie) from a mini sheet.
+    - Equation toolbar / palette for quick insertion of Greek letters,
+      operators, fractions, integrals, and matrices alongside LaTeX input.
+[ ] Review & tools:
+    - Compare documents (Tools > Compare documents: diff two DOCX/ODT files
+      and open as tracked changes!).
+    - Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
+      automatic substitutions table like `(c) -> ©`, `--> -> →`, custom spell
+      check options).
+    - Export / import polish: Markdown tables/images/footnotes, clean HTML,
+      RTF import/export, EPUB export.
+[ ] Native desktop polish:
+    - Print preview thumbnails inside the Print dialog & full CUPS media/paper
+      size options.
+    - Multi-window support (File > New opens a new window or switches cleanly)
+      and single-instance / file association handling.
+    - Autosave / crash recovery snapshots so unsaved work is never lost.
+    - Dark mode / subtle theme option (chrome only, keeping page white unless
+      document background is set).

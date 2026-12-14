@@ -213,20 +213,24 @@ pub struct Band {
     pub bottom: f32,
     pub left: f32,
     pub right: f32,
+    /// When set (`wp:wrapSquare/@wrapText="largest"`), only the widest open side of the line is
+    /// used instead of flowing on both sides.
+    pub largest_only: bool,
 }
 
-/// The narrowest a wrapped line may get before it moves below the object instead.
+/// The narrowest a wrapped line segment may get before text skips it or moves below the object.
 const MIN_WRAP: f32 = 54.0;
 
-/// For a line at `top` about `h` tall: extra space above it (to clear objects) and the span
-/// `(left, right)` it may use.
-fn line_span(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, f32, f32) {
+/// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
+/// horizontal spans `(left, right)` in left-to-right order.
+fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
+    let min_w = MIN_WRAP.min(hi - lo);
     for _ in 0..16 {
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| b.top < t + h - EPS && b.bottom > t + EPS && b.right > lo && b.left < hi).collect();
         if over.is_empty() {
-            return (gap, lo, hi);
+            return (gap, vec![(lo, hi)]);
         }
         let mut segs = vec![(lo, hi)];
         for b in &over {
@@ -245,16 +249,20 @@ fn line_span(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, f32, f
                 .filter(|(a, c)| c > a)
                 .collect();
         }
-        if let Some(&(a, c)) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))
-            && c - a >= MIN_WRAP.min(hi - lo)
-        {
-            return (gap, a, c);
+        segs.retain(|&(a, c)| c - a >= min_w);
+        if !segs.is_empty() {
+            if over.iter().any(|b| b.largest_only) {
+                if let Some(&best) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0))) {
+                    return (gap, vec![best]);
+                }
+            }
+            return (gap, segs);
         }
         // Too narrow: drop below the object that ends first.
         let next = over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min);
         gap = (next - top).max(gap + 1.0);
     }
-    (gap, lo, hi)
+    (gap, vec![(lo, hi)])
 }
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
@@ -272,140 +280,182 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
     loop {
-        // Wrapping: this line's usable span, and space to skip to clear objects.
+        // Wrapping: this line's usable horizontal spans, and space to skip to clear objects.
         let lo = geom.left.min(geom.left + geom.first);
-        let (gap, span_l, right_edge) = if bands.is_empty() { (0.0, lo, full_right) } else { line_span(bands, top, last_h, lo, full_right) };
+        let (gap, spans) = if bands.is_empty() { (0.0, vec![(lo, full_right)]) } else { line_spans(bands, top, last_h, lo, full_right) };
         let indent = if first { geom.left + geom.first } else { geom.left };
-        // Lines pushed right by an object start at its edge (plus a positive first-line indent).
-        let mut x = if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
+        let line_start = i;
+        let mut mandatory = false;
         let mut lbl_asc = 0.0f32;
         let mut lbl_desc = 0.0f32;
-        if first && let Some(lb) = &label {
-            // The label sits at the first-line position; text follows its suffix.
-            let lx = match lb.align {
-                Align::Right => x - lb.width,
-                Align::Center => x - lb.width / 2.0,
-                _ => x,
-            };
-            label_place = Some((lb.clone(), lx));
-            x = lx + lb.width;
-            match lb.suffix {
-                numbering::Suffix::Tab => {
-                    x = next_tab(&geom, x, Some(geom.left), right_edge).0;
-                }
-                numbering::Suffix::Space => x += lb.style.size * 0.28,
-                numbering::Suffix::Nothing => {}
-            }
-            lbl_asc = lb.ascent;
-            lbl_desc = lb.descent;
-        }
-        let start_x = x;
-        let line_start = i;
-        let mut last_break: Option<usize> = None;
-        let mut end = n;
-        let mut mandatory = false;
-        let mut j = i;
-        while j < n {
-            let c = &cl[j];
-            if j > i && c.break_before {
-                last_break = Some(j);
-            }
-            match c.kind {
-                Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
-                    xs[j] = x;
-                    advs[j] = 0.0;
-                    end = j + 1;
-                    mandatory = true;
-                    break;
-                }
-                Kind::Tab => {
-                    let (stop, align) = next_tab(&geom, x, (first && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
-                    let seg = segment_width(&shaped, j + 1, align);
-                    let target = match align {
-                        TabAlign::Right => stop - seg,
-                        TabAlign::Center => stop - seg / 2.0,
-                        TabAlign::Decimal => stop - seg,
-                        _ => stop,
+        let mut first_start_x = indent;
+        // Placed segments on this line: (cluster_start, cluster_end, start_x, right_edge).
+        let mut seg_ranges: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(spans.len());
+
+        for (si, &(span_l, right_edge)) in spans.iter().enumerate() {
+            let mut x = if si == 0 {
+                // Lines pushed right by an object start at its edge (plus a positive first-line indent).
+                let mut sx = if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
+                if first && let Some(lb) = &label {
+                    // The label sits at the first-line position; text follows its suffix.
+                    let lx = match lb.align {
+                        Align::Right => sx - lb.width,
+                        Align::Center => sx - lb.width / 2.0,
+                        _ => sx,
                     };
-                    let adv = (target - x).max(0.0);
-                    xs[j] = x;
-                    advs[j] = adv;
-                    x += adv;
-                    // A line may always break after a tab.
-                    if j + 1 < n {
-                        last_break = Some(j + 1).filter(|_| x > right_edge + EPS).or(last_break);
+                    label_place = Some((lb.clone(), lx));
+                    sx = lx + lb.width;
+                    match lb.suffix {
+                        numbering::Suffix::Tab => {
+                            sx = next_tab(&geom, sx, Some(geom.left), right_edge).0;
+                        }
+                        numbering::Suffix::Space => sx += lb.style.size * 0.28,
+                        numbering::Suffix::Nothing => {}
                     }
-                    j += 1;
-                    continue;
+                    lbl_asc = lb.ascent;
+                    lbl_desc = lb.descent;
                 }
-                Kind::Space => {
-                    xs[j] = x;
-                    x += advs[j];
-                    j += 1;
-                    continue;
+                first_start_x = sx;
+                sx
+            } else {
+                span_l
+            };
+            let seg_start = i;
+            let seg_start_x = x;
+            let mut last_break: Option<usize> = None;
+            let mut seg_end = n;
+            let mut j = i;
+            let has_more_segs = si + 1 < spans.len();
+            while j < n {
+                let c = &cl[j];
+                if j > seg_start && c.break_before {
+                    last_break = Some(j);
                 }
-                _ => {}
+                match c.kind {
+                    Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
+                        xs[j] = x;
+                        advs[j] = 0.0;
+                        seg_end = j + 1;
+                        mandatory = true;
+                        break;
+                    }
+                    Kind::Tab => {
+                        let (stop, align) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
+                        let seg = segment_width(&shaped, j + 1, align);
+                        let target = match align {
+                            TabAlign::Right => stop - seg,
+                            TabAlign::Center => stop - seg / 2.0,
+                            TabAlign::Decimal => stop - seg,
+                            _ => stop,
+                        };
+                        let adv = (target - x).max(0.0);
+                        xs[j] = x;
+                        advs[j] = adv;
+                        x += adv;
+                        // A line may always break after a tab.
+                        if j + 1 < n {
+                            last_break = Some(j + 1).filter(|_| x > right_edge + EPS).or(last_break);
+                        }
+                        j += 1;
+                        continue;
+                    }
+                    Kind::Space => {
+                        xs[j] = x;
+                        x += advs[j];
+                        j += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+                let adv = advs[j];
+                if x + adv > right_edge + EPS {
+                    if j > seg_start {
+                        seg_end = match last_break {
+                            Some(b) if b > seg_start => b,
+                            // If a whole word didn't fit and another segment follows (or we already
+                            // placed text earlier on this line), defer the word instead of splitting it.
+                            _ if has_more_segs || seg_start > line_start => seg_start,
+                            _ => j,
+                        };
+                        break;
+                    } else if has_more_segs || seg_start > line_start {
+                        seg_end = seg_start;
+                        break;
+                    }
+                }
+                xs[j] = x;
+                x += adv;
+                j += 1;
             }
-            let adv = advs[j];
-            if x + adv > right_edge + EPS && j > i {
-                end = match last_break {
-                    Some(b) if b > i => b,
-                    _ => j,
-                };
+            if j >= n && !mandatory {
+                seg_end = n;
+            }
+            if seg_end > seg_start || spans.len() == 1 {
+                seg_ranges.push((seg_start, seg_end, seg_start_x, right_edge));
+            }
+            i = seg_end;
+            if i >= n || mandatory {
                 break;
             }
-            xs[j] = x;
-            x += adv;
-            j += 1;
         }
-        if j >= n && !mandatory {
-            end = n;
+        // Guarantee forward progress if a single cluster was wider than every segment.
+        if i == line_start && i < n {
+            let &(span_l, right_edge) = spans.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).unwrap_or(&(lo, full_right));
+            xs[i] = span_l;
+            seg_ranges.push((i, i + 1, span_l, right_edge));
+            i += 1;
         }
-        // Positions of clusters past a rewound break get recomputed on the next line.
-        let range = line_start..end.max(line_start);
-        // Content right edge (excluding trailing spaces and breaks).
-        let mut content_end = range.end;
-        while content_end > range.start
-            && matches!(cl[content_end - 1].kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)
-        {
-            content_end -= 1;
-        }
-        let right = if content_end > range.start { xs[content_end - 1] + advs[content_end - 1] } else { start_x };
+        let range = line_start..i.max(line_start);
         let is_last = range.end >= n;
-        // Alignment.
-        let free = right_edge - right;
-        let shift = match geom.align {
-            Align::Center => free / 2.0,
-            Align::Right => free,
-            _ => 0.0,
-        };
-        let mut right = right;
-        if geom.align == Align::Justify && !is_last && !mandatory && free > 0.0 {
-            // Spaces after the last tab stretch; spaces before it stay put.
-            let after_tab = (range.start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(range.start, |k| k + 1);
-            let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
-            if spaces > 0 {
-                let per = free / spaces as f32;
-                let mut add = 0.0;
-                for k in after_tab..range.end {
-                    xs[k] += add;
-                    if cl[k].kind == Kind::Space && k < content_end {
-                        advs[k] += per;
-                        add += per;
+        // Alignment (per segment when split across a floating object).
+        let mut right = first_start_x;
+        let last_nonempty = seg_ranges.iter().rposition(|&(a, b, _, _)| b > a);
+        for (idx, &(s_start, s_end, s_x0, s_right_edge)) in seg_ranges.iter().enumerate() {
+            let mut content_end = s_end;
+            while content_end > s_start
+                && matches!(cl[content_end - 1].kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)
+            {
+                content_end -= 1;
+            }
+            let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] } else { s_x0 };
+            let free = s_right_edge - seg_right;
+            let shift = match geom.align {
+                Align::Center => free / 2.0,
+                Align::Right => free,
+                _ => 0.0,
+            };
+            let seg_is_last = is_last && Some(idx) == last_nonempty;
+            if geom.align == Align::Justify && !seg_is_last && !mandatory && free > 0.0 {
+                // Spaces after the last tab stretch; spaces before it stay put.
+                let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
+                let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
+                if spaces > 0 {
+                    let per = free / spaces as f32;
+                    let mut add = 0.0;
+                    for k in after_tab..s_end {
+                        xs[k] += add;
+                        if cl[k].kind == Kind::Space && k < content_end {
+                            advs[k] += per;
+                            add += per;
+                        }
                     }
+                    seg_right += free;
                 }
-                right += free;
+            } else if shift != 0.0 {
+                for k in s_start..s_end {
+                    xs[k] += shift;
+                }
+                seg_right += shift;
+                if idx == 0 && let Some((_, lx)) = label_place.as_mut().filter(|_| first) {
+                    *lx += shift;
+                }
             }
-        } else if shift != 0.0 {
-            for k in range.clone() {
-                xs[k] += shift;
+            if idx == 0 {
+                first_start_x += if geom.align == Align::Justify { 0.0 } else { shift };
             }
-            right += shift;
-        }
-        if shift != 0.0
-            && let Some((_, lx)) = label_place.as_mut().filter(|_| first)
-        {
-            *lx += shift;
+            if s_end > s_start || idx == 0 {
+                right = right.max(seg_right);
+            }
         }
         // Height.
         let mut asc = lbl_asc;
@@ -447,7 +497,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             baseline,
             ascent: asc,
             descent: desc,
-            left: if range.is_empty() { start_x + shift } else { xs[range.start] },
+            left: if range.is_empty() { first_start_x } else { xs[range.start] },
             right,
             page_break_after,
             column_break_after,
@@ -628,7 +678,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32]) -> 
                 continue;
             }
             match &mut cur {
-                Some(f) if f.style == c.style && f.bytes.end == c.start => {
+                Some(f) if f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= 0.75 => {
                     f.bytes.end = c.end;
                     f.w = xs[k] + advs[k] - f.x;
                 }

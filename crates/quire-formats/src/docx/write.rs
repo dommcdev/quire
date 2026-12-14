@@ -222,6 +222,8 @@ struct Ctx<'a> {
     hf_rids: Vec<(String, String)>,
     /// Last `wp:docPr` id handed to a new drawing (unique across the package).
     drawing_id: u32,
+    /// Writing inside `footnotes.xml` or `endnotes.xml`: note marks emit `<w:footnoteRef/>`.
+    in_note: bool,
 }
 
 impl Ctx<'_> {
@@ -675,11 +677,14 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         effects = blip_effects(&img.adjust).iter().map(|e| e.to_xml()).collect::<String>(),
-        wrap = match img.anchor.as_ref().map(|a| a.wrap) {
+        wrap = match img.anchor.as_ref().map(|a| (a.wrap, a.wrap_side)) {
             None => "",
-            Some(Wrap::None) => "<wp:wrapNone/>",
-            Some(Wrap::TopBottom) => "<wp:wrapTopAndBottom/>",
-            Some(Wrap::Square) => "<wp:wrapSquare wrapText=\"bothSides\"/>",
+            Some((Wrap::None, _)) => "<wp:wrapNone/>",
+            Some((Wrap::TopBottom, _)) => "<wp:wrapTopAndBottom/>",
+            Some((Wrap::Square, WrapSide::Left)) => "<wp:wrapSquare wrapText=\"left\"/>",
+            Some((Wrap::Square, WrapSide::Right)) => "<wp:wrapSquare wrapText=\"right\"/>",
+            Some((Wrap::Square, WrapSide::Largest)) => "<wp:wrapSquare wrapText=\"largest\"/>",
+            Some((Wrap::Square, WrapSide::BothSides)) => "<wp:wrapSquare wrapText=\"bothSides\"/>",
         }
     );
     let Some(a) = &img.anchor else {
@@ -775,7 +780,13 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                         Wrap::TopBottom => El::new("wp:wrapTopAndBottom"),
                         Wrap::Square => {
                             let mut w = El::new("wp:wrapSquare");
-                            w.attrs.push(("wrapText".into(), "bothSides".into()));
+                            let side = match a.wrap_side {
+                                WrapSide::Left => "left",
+                                WrapSide::Right => "right",
+                                WrapSide::Largest => "largest",
+                                WrapSide::BothSides => "bothSides",
+                            };
+                            w.attrs.push(("wrapText".into(), side.into()));
                             w
                         }
                     };
@@ -1085,10 +1096,18 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
                 Inline::FootnoteRef(id) => {
-                    write!(out, "<w:r>{rpr}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
+                    if ctx.in_note {
+                        write!(out, "<w:r>{rpr}<w:footnoteRef/></w:r>").ok();
+                    } else {
+                        write!(out, "<w:r>{rpr}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
+                    }
                 }
                 Inline::EndnoteRef(id) => {
-                    write!(out, "<w:r>{rpr}<w:endnoteReference w:id=\"{id}\"/></w:r>").ok();
+                    if ctx.in_note {
+                        write!(out, "<w:r>{rpr}<w:endnoteRef/></w:r>").ok();
+                    } else {
+                        write!(out, "<w:r>{rpr}<w:endnoteReference w:id=\"{id}\"/></w:r>").ok();
+                    }
                 }
                 Inline::CommentRef(id) => {
                     write!(out, "<w:r>{rpr}<w:commentReference w:id=\"{id}\"/></w:r>").ok();
@@ -1166,7 +1185,7 @@ fn style_xml(s: &Style) -> String {
     if s.q_format {
         out.push_str("<w:qFormat/>");
     }
-    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
+    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
     let ppr = ppr_xml(&mut dummy, &s.para, None, None);
     out.push_str(&ppr);
     out.push_str(&rpr_xml(&s.chars));
@@ -1186,7 +1205,7 @@ fn styles_xml(doc: &Document) -> String {
             out.push_str("<w:docDefaults><w:rPrDefault>");
             out.push_str(&rpr_xml(&st.default_chars));
             out.push_str("</w:rPrDefault><w:pPrDefault>");
-            let mut dummy = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
+            let mut dummy = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
             out.push_str(&ppr_xml(&mut dummy, &st.default_para, None, None));
             out.push_str("</w:pPrDefault></w:docDefaults>");
         }
@@ -1219,7 +1238,7 @@ fn level_xml(l: &Level) -> String {
         Suffix::Nothing => out.push_str("<w:suff w:val=\"nothing\"/>"),
     }
     write!(out, "<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{}\"/>", escape(&l.text), l.align.as_ooxml().replace("both", "left")).ok();
-    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
+    let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
     out.push_str(&ppr_xml(&mut dummy, &l.para, None, None));
     out.push_str(&rpr_xml(&l.chars));
     out.push_str("</w:lvl>");
@@ -1288,7 +1307,7 @@ fn document_root(doc: &Document) -> String {
                 tag = format!("<w:document xmlns:w=\"{W_NS}\"{}", &tag[tag.find(' ').unwrap_or(tag.len())..]);
             }
             for (p, u) in xml::NAMESPACES {
-                if u.starts_with("urn:oasis") || u.starts_with("http://purl.oclc") || matches!(*p, "rel" | "ct" | "xlink" | "dc" | "manifest" | "loext") {
+                if u.starts_with("urn:oasis") || u.starts_with("http://purl.oclc") || matches!(*p, "rel" | "ct" | "xlink" | "dc" | "manifest" | "loext" | "quire") {
                     continue;
                 }
                 if !tag.contains(&format!("xmlns:{p}=")) {
@@ -1300,6 +1319,171 @@ fn document_root(doc: &Document) -> String {
         }
         None => format!("<w:document{}>", xml::all_ooxml_decls()),
     }
+}
+
+/// Builds a clean inline WordprocessingML text box drawing (`wps:wsp`) ready for DOCX save
+/// and on-screen/PDF rendering.
+pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
+    let cx = units::pt_to_emu(width_pt);
+    let cy = units::pt_to_emu(height_pt);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let blocks: Vec<Block> = lines
+        .iter()
+        .map(|l| Block::para(Paragraph::new(l, Arc::default())))
+        .collect();
+    let mut txbx = String::new();
+    for l in &lines {
+        write!(txbx, "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", escape(l)).ok();
+    }
+    let xml = format!(
+        "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+        <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+        <wp:docPr id=\"100\" name=\"Text Box\"/><wp:cNvGraphicFramePr/>\
+        <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
+        <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
+        <wps:cNvSpPr txBox=\"1\"/>\
+        <wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
+        <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+        <a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>\
+        <a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"5F6368\"/></a:solidFill></a:ln></wps:spPr>\
+        <wps:txbx><w:txbxContent>{txbx}</w:txbxContent></wps:txbx>\
+        <wps:bodyPr lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" wrap=\"square\" anchor=\"t\"/>\
+        </wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"
+    );
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: Some(0xFFFFFFFF),
+        line: Some(0x5F6368FF),
+        line_w: 0.75,
+        image: None,
+        text: blocks,
+        insets: [7.2, 3.6, 7.2, 3.6],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+    };
+    Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
+}
+
+/// Replaces the text inside `drawing.parts[part_idx]` (preserving its first paragraph/run style)
+/// and patches `<w:txbxContent>` (or `<a:txBody>`) inside `drawing.source_xml` so DOCX round-trip
+/// saves the edited text while keeping all shape geometry, fills, and anchors intact.
+pub fn set_shape_text(drawing: &mut Drawing, part_idx: usize, new_text: &str) {
+    let Some(part) = drawing.parts.get_mut(part_idx) else { return };
+    let first_p = part.text.iter().find_map(|b| b.as_para());
+    let para_props = first_p.map(|p| p.props.clone()).unwrap_or_default();
+    let run_props = first_p
+        .and_then(|p| p.runs.first().map(|r| r.props.clone()).or_else(|| Some(p.mark.clone())))
+        .unwrap_or_default();
+    let lines: Vec<&str> = new_text.split('\n').collect();
+    part.text = lines
+        .iter()
+        .map(|l| {
+            let mut p = Paragraph::new(l, run_props.clone());
+            p.props = para_props.clone();
+            Block::para(p)
+        })
+        .collect();
+
+    // Patch the preserved XML so saving back to DOCX writes the updated text.
+    if drawing.source_xml.is_empty() {
+        return;
+    }
+    let wrapped = format!("<root{}>{}</root>", xml::all_ooxml_decls(), drawing.source_xml);
+    let Ok(mut root) = xml::parse(wrapped.as_bytes()) else { return };
+    let Some(xml::Node::El(mut top)) = root.children.pop() else { return };
+    // Patch Choice and Fallback branches independently so both modern and legacy Word match.
+    if top.name == "mc:AlternateContent" {
+        for branch in &mut top.children {
+            if let xml::Node::El(b) = branch {
+                let mut seen = 0usize;
+                patch_shape_text_el(b, part_idx, &mut seen, &lines);
+            }
+        }
+    } else {
+        let mut seen = 0usize;
+        patch_shape_text_el(&mut top, part_idx, &mut seen, &lines);
+    }
+    drawing.source_xml = top.to_xml().into();
+}
+
+fn patch_shape_text_el(el: &mut El, target: usize, seen: &mut usize, lines: &[&str]) -> bool {
+    if el.name == "w:txbxContent" {
+        if *seen == target {
+            let ppr = el.child("w:p").and_then(|p| p.child("w:pPr")).cloned();
+            let rpr = el.child("w:p").and_then(|p| p.child("w:r")).and_then(|r| r.child("w:rPr")).cloned();
+            el.children = lines
+                .iter()
+                .map(|line| {
+                    let mut p = El::new("w:p");
+                    if let Some(pp) = &ppr {
+                        p.children.push(xml::Node::El(pp.clone()));
+                    }
+                    let mut r = El::new("w:r");
+                    if let Some(rp) = &rpr {
+                        r.children.push(xml::Node::El(rp.clone()));
+                    }
+                    let mut t = El::new("w:t");
+                    t.attrs.push(("xml:space".into(), "preserve".into()));
+                    t.children.push(xml::Node::Text((*line).to_owned()));
+                    r.children.push(xml::Node::El(t));
+                    p.children.push(xml::Node::El(r));
+                    xml::Node::El(p)
+                })
+                .collect();
+            *seen += 1;
+            return true;
+        }
+        *seen += 1;
+        return false;
+    }
+    if el.name == "a:txBody" || el.name == "dsp:txBody" {
+        if *seen == target {
+            let keep: Vec<xml::Node> = el
+                .children
+                .iter()
+                .filter(|n| matches!(n, xml::Node::El(c) if matches!(c.name.as_str(), "a:bodyPr" | "a:lstStyle")))
+                .cloned()
+                .collect();
+            let ppr = el.child("a:p").and_then(|p| p.child("a:pPr")).cloned();
+            let rpr = el.child("a:p").and_then(|p| p.child("a:r")).and_then(|r| r.child("a:rPr")).cloned();
+            el.children = keep;
+            for line in lines {
+                let mut p = El::new("a:p");
+                if let Some(pp) = &ppr {
+                    p.children.push(xml::Node::El(pp.clone()));
+                }
+                let mut r = El::new("a:r");
+                if let Some(rp) = &rpr {
+                    r.children.push(xml::Node::El(rp.clone()));
+                }
+                let mut t = El::new("a:t");
+                t.children.push(xml::Node::Text((*line).to_owned()));
+                r.children.push(xml::Node::El(t));
+                p.children.push(xml::Node::El(r));
+                el.children.push(xml::Node::El(p));
+            }
+            *seen += 1;
+            return true;
+        }
+        *seen += 1;
+        return false;
+    }
+    for c in &mut el.children {
+        if let xml::Node::El(ce) = c
+            && patch_shape_text_el(ce, target, seen, lines)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn rels_xml(rels: &[Rel]) -> String {
@@ -1454,6 +1638,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         used_media: HashSet::new(),
         hf_rids: Vec::new(),
         drawing_id: 1000,
+        in_note: false,
     };
     // Existing image relationships are reused for the same media.
     if let Some(p) = &src {
@@ -1503,6 +1688,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             used_media: HashSet::new(),
             hf_rids: Vec::new(),
             drawing_id: 100_000 * (i as u32 + 1),
+            in_note: false,
         };
         if let Some(p) = &src {
             for r in sub.rels.clone() {
@@ -1563,7 +1749,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         if notes.is_empty() && original.is_none() {
             continue;
         }
-        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
+        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: true };
         let x = notes_xml(&mut sub, tag, notes, original.as_deref());
         files.insert(p.clone(), x.into_bytes());
         if !sub.rels.is_empty() {
@@ -1575,7 +1761,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     if !doc.comments.is_empty() {
         let p = format!("{word_dir}/comments.xml");
-        let mut sub = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000 };
+        let mut sub = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
         files.insert(p.clone(), comments_xml(&mut sub, &doc.comments).into_bytes());
         ctx.add_rel(REL_COMMENTS, "comments.xml", false);
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());

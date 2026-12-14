@@ -156,6 +156,7 @@ pub(crate) struct Excl {
     x1: f32,
     y1: f32,
     full: bool,
+    side: WrapSide,
 }
 
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
@@ -205,7 +206,7 @@ fn floating_images(eng: &mut Engine, doc: &Document, para: &Paragraph, story: St
         }
         if a.wrap != Wrap::None {
             let d = a.dist.map(units::emu_to_pt);
-            excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom });
+            excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side });
         }
     }
 }
@@ -285,12 +286,143 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }
 
-/// WordArt text following the ellipse in its shape, one turned letter at a time: over the top
-/// (`textArchUp`), under the bottom (`textArchDown`) or right round (`textCircle`, from the left),
-/// its letters sized so the text fills the arc.
+/// Normalized vertical envelope `(top, bottom)` in `0..=1` of the shape's height and optional
+/// tangent slope (`dy/dx` in shape-fraction units) at horizontal fraction `u` in `0..=1`, for
+/// non-elliptical WordArt warps (`a:prstTxWarp`).
+fn warp_envelope(warp: &str, u: f32) -> Option<(f32, f32, f32)> {
+    use std::f32::consts::{PI, TAU};
+    let u = u.clamp(0.0, 1.0);
+    let abs_mid = (2.0 * u - 1.0).abs();
+    let s = (PI * u).sin();
+    Some(match warp {
+        "textWave1" => {
+            let dy = 0.18 * (TAU * u).sin();
+            (0.18 + dy, 0.82 + dy, 0.18 * TAU * (TAU * u).cos())
+        }
+        "textWave2" => {
+            let dy = -0.18 * (TAU * u).sin();
+            (0.18 + dy, 0.82 + dy, -0.18 * TAU * (TAU * u).cos())
+        }
+        "textWave4" | "textDoubleWave1" => {
+            let dy = 0.16 * (2.0 * TAU * u).sin();
+            (0.16 + dy, 0.84 + dy, 0.16 * 2.0 * TAU * (2.0 * TAU * u).cos())
+        }
+        "textSlantUp" => (0.35 * (1.0 - u), 1.0 - 0.35 * u, -0.35),
+        "textSlantDown" => (0.35 * u, 0.65 + 0.35 * u, 0.35),
+        "textCascadeUp" => (0.55 * (1.0 - u), 1.0 - 0.25 * u, -0.4),
+        "textCascadeDown" => (0.55 * u, 0.75 + 0.25 * u, 0.4),
+        "textTriangle" => (0.55 * abs_mid, 1.0, 0.0),
+        "textTriangleInverted" => (0.0, 1.0 - 0.55 * abs_mid, 0.0),
+        "textChevron" => {
+            let dy = 0.35 * abs_mid;
+            (dy, 0.65 + dy, if u < 0.5 { -0.7 } else { 0.7 })
+        }
+        "textChevronInverted" => {
+            let dy = 0.35 * (1.0 - abs_mid);
+            (dy, 0.65 + dy, if u < 0.5 { 0.7 } else { -0.7 })
+        }
+        "textInflate" => (0.3 * (1.0 - s), 1.0 - 0.3 * (1.0 - s), 0.0),
+        "textDeflate" => (0.3 * s, 1.0 - 0.3 * s, 0.0),
+        "textInflateBottom" => (0.0, 0.6 + 0.4 * s, 0.0),
+        "textDeflateBottom" => (0.0, 1.0 - 0.4 * s, 0.0),
+        "textInflateTop" => (0.4 * (1.0 - s), 1.0, 0.0),
+        "textDeflateTop" => (0.4 * s, 1.0, 0.0),
+        "textDeflateInflate" | "textDeflateInflateDeflate" => (0.25 * s, 1.0 - 0.25 * s, 0.0),
+        "textFadeRight" => (0.32 * u, 1.0 - 0.32 * u, 0.0),
+        "textFadeLeft" => (0.32 * (1.0 - u), 1.0 - 0.32 * (1.0 - u), 0.0),
+        "textFadeUp" => (0.15 * abs_mid, 1.0 - 0.05 * abs_mid, 0.0),
+        "textFadeDown" => (0.05 * abs_mid, 1.0 - 0.15 * abs_mid, 0.0),
+        "textCurveUp" => {
+            let q = 1.0 - u;
+            (0.45 * q * q, 1.0 - 0.18 * u * u, -0.5 * q)
+        }
+        "textCurveDown" => (0.45 * u * u, 1.0 - 0.18 * (1.0 - u) * (1.0 - u), 0.5 * u),
+        "textCanUp" => {
+            let dy = -0.22 * s;
+            (0.22 + dy, 0.78 + dy, -0.22 * PI * (PI * u).cos())
+        }
+        "textCanDown" => {
+            let dy = 0.22 * s;
+            (0.22 + dy, 0.78 + dy, 0.22 * PI * (PI * u).cos())
+        }
+        "textStop" => {
+            let edge = ((0.25 - u).max(0.0).max(u - 0.75)) / 0.25;
+            (0.32 * edge, 1.0 - 0.32 * edge, 0.0)
+        }
+        _ => return None,
+    })
+}
+
+/// WordArt text warped along its preset (`a:prstTxWarp`): elliptical curves (`textArchUp`,
+/// `textArchDown`, `textCircle`, `textButton`, `textRing*`) or envelope/wave/slant warps
+/// (`textWave*`, `textTriangle*`, `textChevron*`, `textInflate*`, `textDeflate*`, `textFade*`,
+/// `textSlant*`, `textCascade*`, `textCurve*`, `textCan*`, `textStop`).
 fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (px, py, pw, ph): (f32, f32, f32, f32)) -> Vec<ShapeText> {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
-    let Some(p) = part.text.iter().find_map(|b| b.as_para()) else { return Vec::new() };
+    let paras: Vec<&Paragraph> = part.text.iter().filter_map(|b| b.as_para()).collect();
+    let Some(p) = paras.first().copied() else { return Vec::new() };
+    let base_warp = warp.trim_end_matches("Pour");
+    // Envelope / wave / slant warps: place each letter across the shape width, scaled and tilted
+    // to follow the preset's top/bottom curves.
+    if let Some(_) = warp_envelope(base_warp, 0.5) {
+        let mut out = Vec::new();
+        let n_lines = paras.len().max(1);
+        for (li, para) in paras.iter().enumerate() {
+            let chars: Vec<char> = para.text.chars().filter(|c| *c != OBJ).collect();
+            if chars.is_empty() {
+                continue;
+            }
+            let props = para.runs.first().map_or_else(|| para.mark.clone(), |r| r.props.clone());
+            let size = props.size.unwrap_or(22) as f32 / 2.0;
+            let letter = |i: usize, k: f32| {
+                let mut c = (*props).clone();
+                c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+                let mut q = Paragraph::new(&chars[i].to_string(), Arc::new(c));
+                q.props.space_before = Some(0);
+                q.props.space_after = Some(0);
+                q.props.line = Some(LineSpacing::Multiple(1.0));
+                q.rev = para.rev ^ ((i as u64 + 1) << 44) ^ ((k.to_bits() as u64) << 8) ^ (1 << 60);
+                vec![Block::para(q)]
+            };
+            let measure = |eng: &mut Engine, blocks: &[Block], i: usize, k: f32| -> (f32, f32, Vec<Item>) {
+                let mut items = Vec::new();
+                let h = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut items);
+                let w = if chars[i].is_whitespace() {
+                    size * k * 0.28
+                } else {
+                    items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max)
+                };
+                (w, h, items)
+            };
+            let base: Vec<(f32, f32)> = (0..chars.len()).map(|i| { let (w, h, _) = measure(eng, &letter(i, 1.0), i, 1.0); (w, h) }).collect();
+            let total = base.iter().map(|b| b.0).sum::<f32>().max(1.0);
+            let height = base.iter().map(|b| b.1).fold(0.0f32, f32::max).max(1.0);
+            let k = (pw / total).min((ph / n_lines as f32) / height).clamp(0.05, 50.0);
+            let sized: Vec<(f32, f32, Vec<Item>)> = (0..chars.len()).map(|i| measure(eng, &letter(i, k), i, k)).collect();
+            let span = sized.iter().map(|m| m.0).sum::<f32>().max(1.0);
+            let sx = (pw / span).clamp(0.2, 5.0);
+            let mut along = 0.0f32;
+            for (w, h, items) in sized {
+                let mid = along + w / 2.0;
+                along += w;
+                let u = (mid / span).clamp(0.0, 1.0);
+                let (et, eb, slope) = warp_envelope(base_warp, u).unwrap_or((0.0, 1.0, 0.0));
+                let band_t = et + (eb - et) * (li as f32 / n_lines as f32);
+                let band_b = et + (eb - et) * ((li + 1) as f32 / n_lines as f32);
+                let target_h = ((band_b - band_t) * ph).max(1.0);
+                let gx = px + u * pw;
+                let gy = py + (band_t + band_b) * 0.5 * ph;
+                let sy = (target_h / h.max(1.0)).clamp(0.15, 6.0);
+                let rot = (slope * (ph / pw.max(1.0))).atan().to_degrees().clamp(-45.0, 45.0);
+                let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
+                let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
+                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy] });
+            }
+        }
+        return out;
+    }
+
+    // Elliptical curve warps: arch up, arch down, circle, button (top arch / middle bar / bottom arch), rings.
     let props = p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone());
     let chars: Vec<char> = p.text.chars().filter(|c| *c != OBJ).collect();
     if chars.is_empty() {
@@ -318,7 +450,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     let (rx, ry) = (pw / 2.0, ph / 2.0);
     let (cx, cy) = (px + rx, py + ry);
     let perimeter = PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).max(0.0).sqrt());
-    let circle = warp == "textCircle";
+    let circle = matches!(base_warp, "textCircle" | "textRingInside" | "textRingOutside");
     let base: Vec<(f32, f32)> = (0..chars.len()).map(|i| { let (w, h, _) = measure(eng, &letter(i, 1.0), i, 1.0); (w, h) }).collect();
     let (total, height) = (base.iter().map(|b| b.0).sum::<f32>().max(1.0), base.iter().map(|b| b.1).fold(0.0f32, f32::max).max(1.0));
     // Letters fill the arc, but stay within a quarter of the shape's depth.
@@ -335,9 +467,9 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     for (w, h, items) in sized {
         let mid = along + w / 2.0;
         along += w;
-        let (theta, rot) = match warp {
+        let (theta, rot) = match base_warp {
             // Round from the left, clockwise, the letters' tops outward.
-            "textCircle" => {
+            "textCircle" | "textRingInside" | "textRingOutside" => {
                 let t = PI + TAU * mid / span.max(1.0);
                 (t, (ey * t.cos()).atan2(-ex * t.sin()))
             }
@@ -346,6 +478,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
                 let t = FRAC_PI_2 - (mid - span / 2.0) / mean_r;
                 (t, (-ey * t.cos()).atan2(ex * t.sin()))
             }
+            // textArchUp, textButton (top arch), or any other elliptical warp.
             _ => {
                 let t = -FRAC_PI_2 + (mid - span / 2.0) / mean_r;
                 (t, (ey * t.cos()).atan2(-ex * t.sin()))
@@ -355,6 +488,21 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
         let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
         out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0] });
+    }
+    // For textButton with 2+ lines, lay out the middle line flat across the centre and the third
+    // along the bottom arch.
+    if base_warp == "textButton" && paras.len() >= 2 {
+        let mid_para = paras[1];
+        let mut tmp = Vec::new();
+        let th = layout_unpaged(eng, doc, &[Block::Para(Arc::new(mid_para.clone()))], Story::Comment(u32::MAX), &Path::new(), (pw * 0.7).max(4.0), &mut Counter::default(), None, None, &mut tmp);
+        let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max);
+        let items = tmp.iter().map(|it| offset(it, cx - tw / 2.0, cy - th / 2.0)).collect();
+        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
+        if let Some(bot_para) = paras.get(2) {
+            let mut bot_part = part.clone();
+            bot_part.text = vec![Block::Para(Arc::new((*bot_para).clone()))];
+            out.extend(curved_text(eng, doc, &bot_part, "textArchDown", (px, py, pw, ph)));
+        }
     }
     out
 }
@@ -774,8 +922,9 @@ impl<'a> Paginator<'a> {
                 .map(|e| Band {
                     top: e.y0 - y,
                     bottom: e.y1 - y,
-                    left: if e.full { -10_000.0 } else { e.x0 - cx },
-                    right: if e.full { 10_000.0 } else { e.x1 - cx },
+                    left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
+                    right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
+                    largest_only: e.side == WrapSide::Largest,
                 })
                 .collect();
             if bands.is_empty() {
@@ -1112,7 +1261,7 @@ impl<'a> Paginator<'a> {
             y += row.height;
         }
         let d = f.dist.map(pt);
-        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false });
+        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
     }

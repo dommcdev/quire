@@ -810,6 +810,14 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 tx.blur();
                 return;
             }
+            if d.clicks == 2
+                && let Some((pos, part_idx)) = s.layout.shape_at(i as u32, d.x / k, d.y / k, want_hf)
+            {
+                // Double-clicking a shape or text box edits its text.
+                s.caret_page = Some(i as u32);
+                crate::cmd::edit_shape_text(s, pos, part_idx, tx);
+                return;
+            }
             if d.clicks == 1 && !d.press_mods().shift && image_press(s, i, d.x, d.y, want_hf) {
                 s.goal_x = None;
                 s.blink_epoch = s.now;

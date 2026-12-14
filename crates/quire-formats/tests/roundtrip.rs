@@ -417,12 +417,17 @@ fn tracked_changes_roundtrip() {
 #[test]
 fn watermark_roundtrip() {
     let mut doc = Document::default();
-    let mark = quire_formats::docx::watermark("DRAFT & FINAL", "Calibri", 0xC0C0C0, 0.5, true, 468.0).expect("watermark");
+    let mark =
+        quire_formats::docx::watermark("DRAFT & FINAL", "Calibri", 0xC0C0C0, 0.5, true, 468.0)
+            .expect("watermark");
     assert_eq!(mark.parts[0].rot, 315.0);
     let hfs = Arc::make_mut(&mut doc.header_footers);
     let mut p = Paragraph::default();
     p.insert_object(0, Inline::Shape(Arc::new(mark)), &Arc::default());
-    hfs.push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(p)] });
+    hfs.push(HeaderFooter {
+        kind: HfKind::Header,
+        blocks: vec![Block::para(p)],
+    });
     Arc::make_mut(&mut doc.final_section).headers.default = Some(0);
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     if let Ok(path) = std::env::var("QUIRE_DUMP") {
@@ -430,14 +435,29 @@ fn watermark_roundtrip() {
     }
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
     let hf = &back.header_footers[back.final_section.headers.default.expect("header") as usize];
-    let Some(Block::Para(p)) = hf.blocks.first() else { panic!("no paragraph") };
-    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("no watermark: {:?}", p.objects) };
+    let Some(Block::Para(p)) = hf.blocks.first() else {
+        panic!("no paragraph")
+    };
+    let Some(Inline::Shape(d)) = p.objects.first() else {
+        panic!("no watermark: {:?}", p.objects)
+    };
     assert!(quire_formats::docx::is_watermark(d));
     let part = &d.parts[0];
     assert!(part.fit_text && part.rot == 315.0);
-    assert_eq!(part.text[0].as_para().map(|p| p.plain_text()), Some("DRAFT & FINAL".to_owned()));
+    assert_eq!(
+        part.text[0].as_para().map(|p| p.plain_text()),
+        Some("DRAFT & FINAL".to_owned())
+    );
     let a = d.anchor.as_ref().expect("floating");
-    assert_eq!((a.align_x, a.align_y, a.rel_x, a.behind), (Some(PosAlign::Center), Some(PosAlign::Center), AnchorRel::Margin, true));
+    assert_eq!(
+        (a.align_x, a.align_y, a.rel_x, a.behind),
+        (
+            Some(PosAlign::Center),
+            Some(PosAlign::Center),
+            AnchorRel::Margin,
+            true
+        )
+    );
 }
 
 /// Bookmarks made here, and links to them, survive DOCX and ODT.
@@ -450,23 +470,44 @@ fn bookmarks_roundtrip() {
     let top = Pos::body(&[0], 0);
     let name = e.add_bookmark(&top, &top, "_heading_").expect("bookmark");
     assert_eq!(&*name, "_heading_1");
-    let mine = e.add_bookmark(&Pos::body(&[1], 4), &Pos::body(&[1], 9), "bookmark").expect("bookmark");
+    let mine = e
+        .add_bookmark(&Pos::body(&[1], 4), &Pos::body(&[1], 9), "bookmark")
+        .expect("bookmark");
     assert_eq!(&*mine, "bookmark1");
-    e.sel = Selection { anchor: Pos::body(&[1], 0), focus: Pos::body(&[1], 3) };
+    e.sel = Selection {
+        anchor: Pos::body(&[1], 0),
+        focus: Pos::body(&[1], 3),
+    };
     let link: Arc<str> = format!("#{name}").into();
     e.format(move |c| c.link = Some(link.clone()));
-    for (fmt, ext) in [(quire_formats::SaveFormat::Docx, "x.docx"), (quire_formats::SaveFormat::Odt, "x.odt")] {
+    for (fmt, ext) in [
+        (quire_formats::SaveFormat::Docx, "x.docx"),
+        (quire_formats::SaveFormat::Odt, "x.odt"),
+    ] {
         let bytes = quire_formats::save(&e.doc, fmt).unwrap();
         let back = Editor::new(quire_formats::open(&bytes, ext).unwrap());
-        let names: Vec<String> = back.bookmarks().into_iter().map(|(n, _)| n.to_string()).collect();
-        assert!(names.contains(&"_heading_1".to_owned()) && names.contains(&"bookmark1".to_owned()), "{ext}: {names:?}");
+        let names: Vec<String> = back
+            .bookmarks()
+            .into_iter()
+            .map(|(n, _)| n.to_string())
+            .collect();
+        assert!(
+            names.contains(&"_heading_1".to_owned()) && names.contains(&"bookmark1".to_owned()),
+            "{ext}: {names:?}"
+        );
         let p = back.doc.para(Story::Body, &[1]).unwrap();
         assert_eq!(p.props_at(1).link.as_deref(), Some("#_heading_1"), "{ext}");
     }
     // Removing one takes both its ends.
     e.remove_bookmark("bookmark1");
     assert!(!e.bookmarks().iter().any(|(n, _)| &**n == "bookmark1"));
-    assert!(!e.doc.para(Story::Body, &[1]).unwrap().markers.iter().any(|m| matches!(m.kind, MarkerKind::BookmarkEnd { .. })));
+    assert!(!e
+        .doc
+        .para(Story::Body, &[1])
+        .unwrap()
+        .markers
+        .iter()
+        .any(|m| matches!(m.kind, MarkerKind::BookmarkEnd { .. })));
 }
 
 /// Different odd and even headers is saved to settings.xml and read back, both ways.
@@ -479,7 +520,12 @@ fn odd_even_headers_roundtrip() {
     assert!(back.settings.even_and_odd_headers);
     Arc::make_mut(&mut back.settings).even_and_odd_headers = false;
     let bytes = quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap();
-    assert!(!quire_formats::open(&bytes, "x.docx").unwrap().settings.even_and_odd_headers);
+    assert!(
+        !quire_formats::open(&bytes, "x.docx")
+            .unwrap()
+            .settings
+            .even_and_odd_headers
+    );
 }
 
 /// Picture colour adjustments survive DOCX, written into new drawings and replaced in imported
@@ -487,15 +533,22 @@ fn odd_even_headers_roundtrip() {
 #[test]
 fn image_adjustments_roundtrip() {
     let png: Vec<u8> = vec![
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4,
-        0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44,
-        0xAE, 0x42, 0x60, 0x82,
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
     let mut e = Editor::new(Document::default());
     let media = e.doc.add_media("png", "image/png", png.into());
     e.insert_image(media, 40.0, 40.0);
     let (pos, _) = first_image(&e.doc);
-    let washout = ImageAdjust { transparency: 0.25, bright: 0.7, contrast: -0.7, gray: true, duotone: None };
+    let washout = ImageAdjust {
+        transparency: 0.25,
+        bright: 0.7,
+        contrast: -0.7,
+        gray: true,
+        duotone: None,
+    };
     e.update_image(&pos, |im| im.adjust = washout);
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
@@ -503,13 +556,25 @@ fn image_adjustments_roundtrip() {
     assert_eq!(img.adjust, washout);
     assert!(img.source_xml.is_some());
     let mut e2 = Editor::new(back);
-    let duo = ImageAdjust { duotone: Some([Rgb(0x1F3864), Rgb(0xFFF2CC)]), ..Default::default() };
+    let duo = ImageAdjust {
+        duotone: Some([Rgb(0x1F3864), Rgb(0xFFF2CC)]),
+        ..Default::default()
+    };
     e2.update_image(&pos2, |im| im.adjust = duo);
     let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
-    assert_eq!(first_image(&quire_formats::open(&bytes, "x.docx").unwrap()).1.adjust, duo);
+    assert_eq!(
+        first_image(&quire_formats::open(&bytes, "x.docx").unwrap())
+            .1
+            .adjust,
+        duo
+    );
     // Pixels: greyscale makes red grey, washout lightens it.
     let mut px = vec![255u8, 0, 0, 255];
-    ImageAdjust { gray: true, ..Default::default() }.apply(&mut px, true);
+    ImageAdjust {
+        gray: true,
+        ..Default::default()
+    }
+    .apply(&mut px, true);
     assert!(px[0] == px[1] && px[1] == px[2] && px[0] < 100);
     let mut px = vec![0u8, 0, 0, 255];
     washout.apply(&mut px, true);
@@ -520,27 +585,60 @@ fn image_adjustments_roundtrip() {
 #[test]
 fn odt_picture_roundtrip() {
     let mut png = Vec::new();
-    image::RgbaImage::new(400, 300).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    image::RgbaImage::new(400, 300)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
     let mut e = Editor::new(Document::default());
     e.type_text("Text before. ");
     let media = e.doc.add_media("png", "image/png", png.into());
     e.insert_image(media, 120.0, 60.0);
     let (pos, _) = first_image(&e.doc);
-    let adjust = ImageAdjust { transparency: 0.5, bright: 0.2, contrast: -0.3, gray: true, duotone: None };
+    let adjust = ImageAdjust {
+        transparency: 0.5,
+        bright: 0.2,
+        contrast: -0.3,
+        gray: true,
+        duotone: None,
+    };
     e.update_image(&pos, |im| {
-        im.anchor = Some(Anchor { wrap: Wrap::Square, x: 0, y: 12_700 * 10, rel_x: AnchorRel::Margin, rel_y: AnchorRel::Paragraph, align_x: Some(PosAlign::Center), ..Default::default() });
+        im.anchor = Some(Anchor {
+            wrap: Wrap::Square,
+            x: 0,
+            y: 12_700 * 10,
+            rel_x: AnchorRel::Margin,
+            rel_y: AnchorRel::Paragraph,
+            align_x: Some(PosAlign::Center),
+            ..Default::default()
+        });
         im.crop = [0.1, 0.2, 0.3, 0.0];
         im.adjust = adjust;
     });
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
     let (_, img) = first_image(&quire_formats::open(&bytes, "x.odt").unwrap());
     let a = img.anchor.expect("floating");
-    assert_eq!((a.wrap, a.rel_x, a.rel_y, a.align_x, a.align_y), (Wrap::Square, AnchorRel::Margin, AnchorRel::Paragraph, Some(PosAlign::Center), None));
+    assert_eq!(
+        (a.wrap, a.rel_x, a.rel_y, a.align_x, a.align_y),
+        (
+            Wrap::Square,
+            AnchorRel::Margin,
+            AnchorRel::Paragraph,
+            Some(PosAlign::Center),
+            None
+        )
+    );
     assert!((a.y - 12_700 * 10).abs() < 2_000, "{}", a.y);
     for (got, want) in img.crop.iter().zip([0.1, 0.2, 0.3, 0.0]) {
         assert!((got - want).abs() < 0.01, "{:?}", img.crop);
     }
-    assert_eq!((img.adjust.gray, (img.adjust.transparency * 100.0).round(), (img.adjust.bright * 100.0).round(), (img.adjust.contrast * 100.0).round()), (true, 50.0, 20.0, -30.0));
+    assert_eq!(
+        (
+            img.adjust.gray,
+            (img.adjust.transparency * 100.0).round(),
+            (img.adjust.bright * 100.0).round(),
+            (img.adjust.contrast * 100.0).round()
+        ),
+        (true, 50.0, 20.0, -30.0)
+    );
     // Behind text survives as run-through in the background.
     let mut e2 = Editor::new(quire_formats::open(&bytes, "x.odt").unwrap());
     let (pos2, _) = first_image(&e2.doc);
@@ -550,7 +648,10 @@ fn odt_picture_roundtrip() {
         a.behind = true;
     });
     let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Odt).unwrap();
-    let a = first_image(&quire_formats::open(&bytes, "x.odt").unwrap()).1.anchor.unwrap();
+    let a = first_image(&quire_formats::open(&bytes, "x.odt").unwrap())
+        .1
+        .anchor
+        .unwrap();
     assert_eq!((a.wrap, a.behind), (Wrap::None, true));
 }
 
@@ -562,9 +663,16 @@ fn odt_tracked_changes_roundtrip() {
     e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
     e.move_to(Pos::body(&[0], 5), false);
     e.type_text(" big");
-    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 10),
+        focus: Pos::body(&[0], 15),
+    };
     e.delete_forward(false);
-    let summary = |c: &[Change]| c.iter().map(|c| (c.kind, c.text.clone(), c.author.to_string())).collect::<Vec<_>>();
+    let summary = |c: &[Change]| {
+        c.iter()
+            .map(|c| (c.kind, c.text.clone(), c.author.to_string()))
+            .collect::<Vec<_>>()
+    };
     let before = summary(&e.doc.changes());
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
     if let Ok(path) = std::env::var("QUIRE_DUMP_ODT") {
@@ -572,7 +680,10 @@ fn odt_tracked_changes_roundtrip() {
     }
     let back = quire_formats::open(&bytes, "x.odt").unwrap();
     assert_eq!(summary(&back.changes()), before);
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().text, "Hello big world, again");
+    assert_eq!(
+        back.para(Story::Body, &[0]).unwrap().text,
+        "Hello big world, again"
+    );
     let mut d = back.clone();
     d.resolve_changes(None, true);
     assert_eq!(d.plain_text(), "Hello big , again\n");
@@ -583,7 +694,11 @@ fn odt_tracked_changes_roundtrip() {
 fn smartart_drawn_from_saved_drawing() {
     use std::io::Write as _;
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    let box_ = |x: i64, text: &str| format!(r#"<dsp:sp><dsp:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></dsp:spPr><dsp:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></dsp:style><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1800" b="1"/><a:t>{text}</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#);
+    let box_ = |x: i64, text: &str| {
+        format!(
+            r#"<dsp:sp><dsp:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></dsp:spPr><dsp:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></dsp:style><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1800" b="1"/><a:t>{text}</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#
+        )
+    };
     let files = [
         ("[Content_Types].xml".to_owned(), r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
         ("_rels/.rels".into(), format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
@@ -596,21 +711,27 @@ fn smartart_drawn_from_saved_drawing() {
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
         for (name, body) in &files {
-            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                .unwrap();
             z.write_all(body.as_bytes()).unwrap();
         }
         z.finish().unwrap();
     }
     let doc = quire_formats::open(&bytes, "x.docx").unwrap();
     let p = doc.para(Story::Body, &[0]).unwrap();
-    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("no diagram: {:?}", p.objects) };
+    let Some(Inline::Shape(d)) = p.objects.first() else {
+        panic!("no diagram: {:?}", p.objects)
+    };
     assert_eq!(d.parts.len(), 2);
     assert_eq!(d.parts[1].rect, [0.5, 0.0, 0.5, 1.0]);
     assert_eq!(d.parts[0].fill, Some(0x4472C4FF));
     let para = d.parts[1].text[0].as_para().unwrap();
     assert_eq!(para.text, "Build");
     let c = para.props_at(1);
-    assert_eq!((c.size, c.bold, c.color), (Some(36), Some(true), Some(Color::Rgb(Rgb(0xFFFFFF)))));
+    assert_eq!(
+        (c.size, c.bold, c.color),
+        (Some(36), Some(true), Some(Color::Rgb(Rgb(0xFFFFFF))))
+    );
 }
 
 /// Equations typed in the editor are Office Math in DOCX and read back the same.
@@ -618,13 +739,124 @@ fn smartart_drawn_from_saved_drawing() {
 fn typed_equation_roundtrip() {
     let mut e = Editor::new(Document::default());
     e.type_text("Euler: ");
-    e.insert_inline(Inline::Opaque(quire_formats::omml::from_latex(r"e^{i\pi} + 1 = 0").into()));
+    e.insert_inline(Inline::Opaque(
+        quire_formats::omml::from_latex(r"e^{i\pi} + 1 = 0").into(),
+    ));
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     if let Ok(path) = std::env::var("QUIRE_DUMP_EQ") {
         std::fs::write(path, &bytes).ok();
     }
     let back = quire_formats::open(&bytes, "x.docx").unwrap();
     let p = back.para(Story::Body, &[0]).unwrap();
-    let Some(Inline::Opaque(x)) = p.objects.first() else { panic!("{:?}", p.objects) };
-    assert_eq!(quire_formats::omml::to_latex(x).as_deref(), Some(r"e^{i\pi} + 1 = 0"));
+    let Some(Inline::Opaque(x)) = p.objects.first() else {
+        panic!("{:?}", p.objects)
+    };
+    assert_eq!(
+        quire_formats::omml::to_latex(x).as_deref(),
+        Some(r"e^{i\pi} + 1 = 0")
+    );
+}
+
+/// Duotone recolouring round-trips through ODT without collapsing to greyscale.
+#[test]
+fn odt_duotone_roundtrip() {
+    let mut png = Vec::new();
+    image::RgbaImage::new(64, 64)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut e = Editor::new(Document::default());
+    let media = e.doc.add_media("png", "image/png", png.into());
+    e.insert_image(media, 60.0, 60.0);
+    let (pos, _) = first_image(&e.doc);
+    let sepia = [Rgb(0x3B2314), Rgb(0xF5E6D3)];
+    e.update_image(&pos, |im| {
+        im.adjust.duotone = Some(sepia);
+    });
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
+    let (_, img) = first_image(&quire_formats::open(&bytes, "x.odt").unwrap());
+    assert_eq!(img.adjust.duotone, Some(sepia));
+    assert!(!img.adjust.gray);
+}
+
+/// Suggested paragraph break insertions and deletions survive ODT round-trip.
+#[test]
+fn odt_suggested_paragraph_breaks_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Alpha");
+    e.enter();
+    e.type_text("Beta");
+    e.suggesting = Some(("Ann".into(), "2026-01-01T00:00:00Z".into()));
+    // Insert a suggested paragraph break inside "Alpha" -> "Al" + ¶(ins) + "pha".
+    e.move_to(Pos::body(&[0], 2), false);
+    e.enter();
+    // Delete the paragraph break between "pha" and "Beta" -> ¶(del).
+    e.move_to(Pos::body(&[2], 0), false);
+    e.backspace(false);
+
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
+    let back = quire_formats::open(&bytes, "x.odt").unwrap();
+    assert_eq!(back.body.len(), 3);
+    assert_eq!(
+        back.para(Story::Body, &[0])
+            .unwrap()
+            .mark
+            .rev
+            .as_ref()
+            .map(|r| r.kind),
+        Some(RevKind::Insert)
+    );
+    assert_eq!(
+        back.para(Story::Body, &[1])
+            .unwrap()
+            .mark
+            .rev
+            .as_ref()
+            .map(|r| r.kind),
+        Some(RevKind::Delete)
+    );
+
+    // Accepting all suggestions keeps the inserted break and joins the deleted break.
+    let mut accepted = back.clone();
+    accepted.resolve_changes(None, true);
+    assert_eq!(accepted.plain_text(), "Al\nphaBeta\n");
+
+    // Rejecting all suggestions restores the original two paragraphs.
+    let mut rejected = back.clone();
+    rejected.resolve_changes(None, false);
+    assert_eq!(rejected.plain_text(), "Alpha\nBeta\n");
+}
+
+/// Inserted text boxes and edited text inside shapes survive DOCX round-trip.
+#[test]
+fn shape_text_edit_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Before ");
+    let tb = quire_formats::docx::text_box("Original box text", 200.0, 60.0);
+    e.insert_inline(Inline::Shape(Arc::new(tb)));
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let p = back.para_mut(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d)) = p.objects.first_mut() else {
+        panic!("no shape")
+    };
+    assert_eq!(
+        d.parts[0].text[0].as_para().unwrap().plain_text(),
+        "Original box text"
+    );
+    quire_formats::docx::set_shape_text(Arc::make_mut(d), 0, "Updated line 1\nUpdated line 2");
+    let bytes2 = quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap();
+    let back2 = quire_formats::open(&bytes2, "x.docx").unwrap();
+    let p2 = back2.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d2)) = p2.objects.first() else {
+        panic!("no shape after edit")
+    };
+    assert_eq!(d2.parts[0].text.len(), 2);
+    assert_eq!(
+        d2.parts[0].text[0].as_para().unwrap().plain_text(),
+        "Updated line 1"
+    );
+    assert_eq!(
+        d2.parts[0].text[1].as_para().unwrap().plain_text(),
+        "Updated line 2"
+    );
 }

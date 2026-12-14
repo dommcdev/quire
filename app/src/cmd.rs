@@ -95,6 +95,7 @@ pub enum Cmd {
     VersionHistory,
     /// Insert an equation, or edit the one beside the caret or selected.
     Equation,
+    InsertTextBox,
     /// Bring back a saved version (replacing the document, unsaved) or open it as a copy.
     RestoreVersion(usize),
     OpenVersion(usize),
@@ -187,18 +188,17 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::Download(ext) => save_as(s, tx, Some(ext)),
         Cmd::Print => {
-            // Print through the system PDF viewer's print dialog.
-            let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-            let name: String = s.title.text.trim().chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
-            let path = dir.join(format!("{}.pdf", if name.is_empty() { "document" } else { &name }));
-            match s.export_pdf(&path) {
-                Ok(()) => {
-                    if tx.open_path(&path).is_err() {
-                        s.dialog = Some(Dialog::Error(format!("Saved {} but couldn't open a viewer to print it.", path.display())));
-                    }
-                }
-                Err(e) => s.dialog = Some(Dialog::Error(e)),
-            }
+            let (printers, default) = list_printers();
+            let dest = default.as_deref().and_then(|d| printers.iter().position(|p| p == d)).unwrap_or(0);
+            s.print_dialog = crate::state::PrintDialog {
+                printers,
+                dest,
+                pages: crate::state::PrintPages::All,
+                range: TextEdit::new(format!("1-{}", s.layout.pages.len().max(1))),
+                copies: TextEdit::new("1"),
+                duplex: crate::state::PrintDuplex::OneSided,
+            };
+            s.dialog = Some(Dialog::Print);
         }
         Cmd::PageSetup => {
             let sect = s.ed.doc.final_section.clone();
@@ -534,6 +534,12 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.equation_target = target;
             s.dialog = Some(Dialog::Equation);
             tx.focus("eq-src", true);
+        }
+        Cmd::InsertTextBox => {
+            s.shape_text = TextEdit::new("");
+            s.shape_target = None;
+            s.dialog = Some(Dialog::ShapeText);
+            tx.focus("shape-text", true);
         }
         Cmd::VersionHistory => match s.path.clone() {
             Some(p) => {
@@ -1465,6 +1471,56 @@ pub fn apply_equation(s: &mut App, tx: &mut Tx) {
     s.after_edit(tx);
 }
 
+/// Opens the shape/text box editor dialog for the shape at `(pos, part_idx)`.
+pub fn edit_shape_text(s: &mut App, pos: Pos, part_idx: usize, tx: &mut Tx) {
+    let existing = s
+        .ed
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_index(pos.off()).and_then(|i| p.objects.get(i)))
+        .and_then(|o| match o {
+            Inline::Shape(d) => d.parts.get(part_idx).map(|part| {
+                part.text
+                    .iter()
+                    .filter_map(|b| b.as_para().map(|p| p.plain_text()))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }),
+            _ => None,
+        })
+        .unwrap_or_default();
+    s.shape_text = TextEdit::new(existing);
+    s.shape_target = Some((pos, part_idx));
+    s.dialog = Some(Dialog::ShapeText);
+    tx.focus("shape-text", true);
+}
+
+/// Applies the edited text to the target shape/text box, or inserts a new text box.
+pub fn apply_shape_text(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    tx.blur();
+    let txt = s.shape_text.text.clone();
+    s.ed.now = s.now;
+    match s.shape_target.take() {
+        Some((pos, part_idx)) => {
+            s.ed.update_shape(&pos, |d| {
+                quire_formats::docx::set_shape_text(d, part_idx, &txt);
+            });
+        }
+        None => {
+            let trimmed = txt.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let lines = trimmed.lines().count().max(1) as f32;
+            let h = (lines * 18.0 + 18.0).max(48.0);
+            let tb = quire_formats::docx::text_box(trimmed, 216.0, h);
+            s.ed.insert_inline(Inline::Shape(Arc::new(tb)));
+        }
+    }
+    s.after_edit(tx);
+}
+
 /// Where the document's watermarks are: their object positions in the headers.
 pub fn watermarks(doc: &Document) -> Vec<Pos> {
     let mut out = Vec::new();
@@ -1534,6 +1590,150 @@ fn sync_cell_widths(t: &mut Table) {
             let span = t.rows[r].cells[ci].span();
             let w: i32 = grid[c0.min(grid.len())..(c0 + span).min(grid.len())].iter().sum();
             t.rows[r].cells[ci].props.width = TblWidth { w, kind: WidthType::Dxa };
+        }
+    }
+}
+
+/// Discovers CUPS printer queues via `lpstat -a` and the default queue via `lpstat -d`.
+fn list_printers() -> (Vec<String>, Option<String>) {
+    let mut printers = Vec::new();
+    if let Ok(out) = std::process::Command::new("lpstat").arg("-a").output()
+        && out.status.success()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if let Some(name) = line.split_whitespace().next()
+                && !name.is_empty()
+            {
+                printers.push(name.to_owned());
+            }
+        }
+    }
+    let default = std::process::Command::new("lpstat")
+        .arg("-d")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .find_map(|l| l.split_once(':').map(|(_, v)| v.trim().to_owned()))
+                .filter(|s| !s.is_empty())
+        });
+    (printers, default)
+}
+
+/// Parses a 1-based page range like `"1-3, 5, 8-10"` into 0-based page indices.
+pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> {
+    if total == 0 {
+        return Err("Document has no pages.".into());
+    }
+    let mut out = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((a, b)) = part.split_once('-') {
+            let lo: usize = a.trim().parse().map_err(|_| format!("Invalid page number “{}”.", a.trim()))?;
+            let hi: usize = b.trim().parse().map_err(|_| format!("Invalid page number “{}”.", b.trim()))?;
+            if lo == 0 || hi == 0 || lo > hi || hi > total {
+                return Err(format!("Page range “{part}” is outside 1–{total}."));
+            }
+            for p in lo..=hi {
+                out.push(p - 1);
+            }
+        } else {
+            let p: usize = part.parse().map_err(|_| format!("Invalid page number “{part}”."))?;
+            if p == 0 || p > total {
+                return Err(format!("Page {p} is outside 1–{total}."));
+            }
+            out.push(p - 1);
+        }
+    }
+    if out.is_empty() {
+        return Err("Enter at least one page number.".into());
+    }
+    Ok(out)
+}
+
+/// Runs the Print dialog's action: submits to a CUPS printer via `lpr`, saves as PDF, or opens
+/// in the system PDF viewer.
+pub fn execute_print(s: &mut App, tx: &mut Tx) {
+    use crate::state::{PrintDuplex, PrintPages};
+    let total = s.layout.pages.len();
+    let pages: Option<Vec<usize>> = match s.print_dialog.pages {
+        PrintPages::All => None,
+        PrintPages::Current => {
+            let cur = s.layout.caret(&s.ed.sel.focus, s.caret_page).map_or(0, |(p, _, _, _)| p as usize);
+            Some(vec![cur.min(total.saturating_sub(1))])
+        }
+        PrintPages::Custom => match parse_page_range(&s.print_dialog.range.text, total) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                s.toast(e);
+                return;
+            }
+        },
+    };
+    let copies: u32 = s.print_dialog.copies.text.trim().parse().unwrap_or(1).clamp(1, 99);
+    let dest = s.print_dialog.dest;
+    let n_printers = s.print_dialog.printers.len();
+    let duplex = s.print_dialog.duplex;
+    s.dialog = None;
+
+    if dest == n_printers {
+        // Save as PDF.
+        let mut opts = FileDialogOptions::new().filter("PDF", &["pdf"]);
+        opts.file_name = Some(format!("{}.pdf", s.title.text.trim().replace(['/', '\\'], "-")));
+        opts.directory = s.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
+        tx.save_file(opts, move |s: &mut App, r, _| {
+            if let Ok(Some(path)) = r {
+                match s.export_pdf_pages(&path, pages.as_deref()) {
+                    Ok(()) => s.toast(format!("Exported {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
+                    Err(e) => s.dialog = Some(Dialog::Error(e)),
+                }
+            }
+        });
+        return;
+    }
+
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let name: String = s.title.text.trim().chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
+    let path = dir.join(format!("{}.pdf", if name.is_empty() { "document" } else { &name }));
+    if let Err(e) = s.export_pdf_pages(&path, pages.as_deref()) {
+        s.dialog = Some(Dialog::Error(e));
+        return;
+    }
+
+    if dest > n_printers {
+        // Open in PDF viewer.
+        if tx.open_path(&path).is_err() {
+            s.dialog = Some(Dialog::Error(format!("Saved {} but couldn't open a viewer to print it.", path.display())));
+        }
+        return;
+    }
+
+    // Print directly via CUPS `lpr`.
+    let printer = s.print_dialog.printers[dest].clone();
+    let mut cmd = std::process::Command::new("lpr");
+    cmd.arg("-P").arg(&printer).arg("-#").arg(copies.to_string());
+    let sides = match duplex {
+        PrintDuplex::OneSided => "one-sided",
+        PrintDuplex::LongEdge => "two-sided-long-edge",
+        PrintDuplex::ShortEdge => "two-sided-short-edge",
+    };
+    cmd.arg("-o").arg(format!("sides={sides}")).arg(&path);
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let count = pages.as_ref().map_or(total, Vec::len);
+            s.toast(format!("Sent {count} page{} to {printer}", if count == 1 { "" } else { "s" }));
+        }
+        Ok(o) => {
+            let msg = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+            s.dialog = Some(Dialog::Error(if msg.is_empty() { format!("Printing to {printer} failed.") } else { msg }));
+        }
+        Err(e) => {
+            s.dialog = Some(Dialog::Error(format!("Couldn't run lpr: {e}")));
         }
     }
 }
