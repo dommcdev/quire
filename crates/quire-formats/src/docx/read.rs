@@ -1249,6 +1249,8 @@ impl Reader<'_> {
             insets: [0.0; 4],
             v_align: VAlign::Center,
             fit_text: true,
+            no_wrap: false,
+            text_rot: 0.0,
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
     }
@@ -1665,6 +1667,8 @@ impl Reader<'_> {
             insets: [7.2, 3.6, 7.2, 3.6],
             v_align: VAlign::Top,
             fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
         };
         if sp.local() == "pic" {
             let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
@@ -1687,6 +1691,12 @@ impl Reader<'_> {
                 };
                 // WordArt's plain warp stretches the text over the shape.
                 part.fit_text = b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) == Some("textPlain");
+                part.no_wrap = b.attr("wrap") == Some("none");
+                part.text_rot = match b.attr("vert") {
+                    Some("vert" | "eaVert" | "mongolianVert") => 90.0,
+                    Some("vert270") => 270.0,
+                    _ => 0.0,
+                };
             }
         }
         Some(part)

@@ -249,14 +249,34 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             }
             continue;
         }
-        let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut tmp);
+        // Vertical text is laid out across the shape's height and turned into place.
+        let turned = (part.text_rot - 90.0).abs() < 0.5 || (part.text_rot - 270.0).abs() < 0.5;
+        let (iw, avail) = if turned { ((ph - ins[1] - ins[3]).max(4.0), pw - ins[0] - ins[2]) } else { (iw, avail) };
+        // Unwrapped lines are as long as they need; their alignment places them against the box.
+        let (lw, shift) = if part.no_wrap {
+            let mut probe = Vec::new();
+            layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut probe);
+            let tw = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(pp.layout.lines.iter().map(|l| l.right - l.left).fold(0.0f32, f32::max)) } else { None }).fold(0.0f32, f32::max);
+            let w2 = (tw + 1.0).max(iw);
+            let align = part.text.iter().find_map(|b| b.as_para()).map(|p| doc.styles.resolve_para(&p.props, &doc.numbering).align.unwrap_or(Align::Left)).unwrap_or(Align::Left);
+            let f = match align {
+                Align::Center => 0.5,
+                Align::Right => 1.0,
+                _ => 0.0,
+            };
+            (w2, (w2 - iw) * f)
+        } else {
+            (iw, 0.0)
+        };
+        let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut tmp);
         let dy = match part.v_align {
             VAlign::Top => 0.0,
             VAlign::Center => ((avail - th) / 2.0).max(0.0),
             VAlign::Bottom => (avail - th).max(0.0),
         };
-        let items = tmp.iter().map(|it| offset(it, px + ins[0], py + ins[1] + dy)).collect();
-        text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
+        let (ox, oy) = if turned { (cx - iw / 2.0, cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
+        let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
+        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }

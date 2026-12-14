@@ -84,6 +84,10 @@ pub struct ShapePart {
     pub v_align: VAlign,
     /// The text is stretched to fill the shape (WordArt's plain warp, watermarks).
     pub fit_text: bool,
+    /// Lines don't wrap at the shape's width (`bodyPr wrap="none"`).
+    pub no_wrap: bool,
+    /// The text runs turned this many degrees clockwise (vertical text: 90 or 270).
+    pub text_rot: f32,
 }
 
 /// Shape geometry.

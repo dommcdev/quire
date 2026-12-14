@@ -56,7 +56,8 @@ Google Docs' editor, minus the cloud:
   alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
   drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
-  geometry including callouts and clouds, theme colours, outlines, text turned with its shape)
+  geometry including callouts and clouds, theme colours, outlines, text turned with its shape,
+  vertical and unwrapped text boxes)
   and saved as they were. Watermarks (Word's VML ones and plain WordArt) are drawn stretched
   and turned as Word draws them; Insert > Watermark adds, changes or removes a text watermark
   (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
