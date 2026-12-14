@@ -215,10 +215,53 @@ fn page_el(app: &App, i: usize) -> El {
     }
     draw_items(app, &page.hf_items, k, &mut kids, !in_hf);
     draw_items(app, &page.items, k, &mut kids, in_hf);
-    // Header/footer editing guides.
+    // Header/footer editing guides, and the options bar under the one being edited.
     if in_hf {
         kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));
         kids.push(rect(0.0, page.footer_top - 4.0, page.w, 0.75, theme::accent(), k));
+        if let Story::HeaderFooter(idx) = app.ed.sel.focus.story
+            && let Some(hf) = app.ed.doc.header_footers.get(idx as usize)
+            && (page.header == Some(idx) || page.footer == Some(idx))
+        {
+            let is_header = hf.kind == HfKind::Header;
+            let y = if is_header { (page.header_bottom + 8.0) * k } else { (page.footer_top - 8.0) * k - 34.0 };
+            let first = app.ed.doc.section_at(0).title_page || app.ed.doc.final_section.title_page;
+            let chip = |label: &'static str, on: Option<bool>, f: fn(&mut App, &mut Tx)| {
+                row()
+                    .h(28.0)
+                    .px(10.0)
+                    .gap(6.0)
+                    .center_y()
+                    .radius(4.0)
+                    .hover(theme::hover())
+                    .cursor(Cursor::Pointer)
+                    .children(on.map(|on| {
+                        el().size(14.0, 14.0)
+                            .radius(2.0)
+                            .outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() })
+                            .fill(if on { theme::accent() } else { Color::TRANSPARENT })
+                            .center()
+                            .children(on.then(|| text("✓").font(TextStyle::new(10.0, 700.0)).color(Color::WHITE)))
+                    }))
+                    .child(text(label).font(TextStyle::new(13.0, 400.0)).color(theme::text()))
+                    .on_press(f)
+            };
+            kids.push(
+                row()
+                    .key("hf-bar")
+                    .absolute(page.margin_left * k, y)
+                    .h(34.0)
+                    .px(4.0)
+                    .gap(4.0)
+                    .center_y()
+                    .radius(6.0)
+                    .fill(Color::WHITE)
+                    .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 60))
+                    .child(chip("Different first page", Some(first), |s, tx| crate::cmd::run(s, crate::cmd::Cmd::FirstPageHeader, tx)))
+                    .child(el().w(1.0).h(18.0).fill(theme::divider()))
+                    .child(chip(if is_header { "Remove header" } else { "Remove footer" }, None, |s, tx| crate::cmd::run(s, crate::cmd::Cmd::RemoveHeaderFooter, tx))),
+            );
+        }
     }
     crate::comments::highlights(app, i, k, &mut kids);
     // Find matches: all in pale yellow, the current one stronger.

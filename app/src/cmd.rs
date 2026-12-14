@@ -101,6 +101,7 @@ pub enum Cmd {
     Orientation(bool),
     PaintFormat,
     AddComment,
+    RemoveHeaderFooter,
     ToggleComments,
     SetAuthor,
     About,
@@ -165,7 +166,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             let inch = |t: i32| TextEdit::new(format!("{:.2}", t as f32 / 1440.0));
             s.setup_fields = [inch(sect.margin_top), inch(sect.margin_bottom), inch(sect.margin_left), inch(sect.margin_right)];
             s.setup_landscape = sect.landscape || sect.page_w > sect.page_h;
-            s.setup_letter = (sect.page_w.min(sect.page_h) - 12240).abs() < 200;
+            let short = sect.page_w.min(sect.page_h);
+            let long = sect.page_w.max(sect.page_h);
+            s.setup_paper = crate::chrome::PAPERS.iter().position(|(_, w, h)| (w - short).abs() < 60 && (h - long).abs() < 60).unwrap_or(usize::MAX);
+            s.setup_color = s.ed.doc.settings.background;
             s.dialog = Some(Dialog::PageSetup);
         }
         Cmd::Undo => {
@@ -268,6 +272,36 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.active_comment = None;
                 s.comment_draft = Some(crate::comments::Draft { kind: crate::comments::DraftKind::New(a, b), edit: TextEdit::new("") });
                 tx.focus("comment-draft", true);
+            }
+        }
+        Cmd::RemoveHeaderFooter => {
+            if let Story::HeaderFooter(idx) = s.ed.sel.focus.story {
+                s.ed.checkpoint(EditKind::Other);
+                let unset = |r: &mut HfRefs| {
+                    for v in [&mut r.default, &mut r.first, &mut r.even] {
+                        if *v == Some(idx) {
+                            *v = None;
+                        }
+                    }
+                };
+                let f = Arc::make_mut(&mut s.ed.doc.final_section);
+                unset(&mut f.headers);
+                unset(&mut f.footers);
+                for b in &mut s.ed.doc.body {
+                    if let Block::Para(p) = b
+                        && p.section.is_some()
+                    {
+                        let p = Arc::make_mut(p);
+                        if let Some(sect) = p.section.as_mut() {
+                            let sect = Arc::make_mut(sect);
+                            unset(&mut sect.headers);
+                            unset(&mut sect.footers);
+                        }
+                        p.touch();
+                    }
+                }
+                let p = s.ed.doc.story_start(Story::Body);
+                s.ed.sel = Selection::caret(p);
             }
         }
         Cmd::ToggleComments => {

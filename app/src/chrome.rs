@@ -1333,12 +1333,15 @@ pub fn dialog(s: &App) -> Option<El> {
             };
             card(
                 "Page setup",
-                420.0,
+                460.0,
                 col()
                     .gap(14.0)
                     .w_full()
                     .child(row().gap(16.0).child(choice("Portrait", !s.setup_landscape, |s| s.setup_landscape = false)).child(choice("Landscape", s.setup_landscape, |s| s.setup_landscape = true)))
-                    .child(row().gap(16.0).child(choice("Letter (8.5\" × 11\")", s.setup_letter, |s| s.setup_letter = true)).child(choice("A4", !s.setup_letter, |s| s.setup_letter = false)))
+                    .child(text("Paper size").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(paper_grid(s))
+                    .child(text("Page color").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(page_colors(s))
                     .child(margins)
                     .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, apply_page_setup))),
             )
@@ -1525,14 +1528,79 @@ fn continue_after(s: &mut App, after: AfterSave, tx: &mut Tx) {
     }
 }
 
+/// Paper sizes: name, short and long side in twips.
+pub const PAPERS: &[(&str, i32, i32)] = &[
+    ("Letter (8.5\" × 11\")", 12240, 15840),
+    ("Legal (8.5\" × 14\")", 12240, 20160),
+    ("Tabloid (11\" × 17\")", 15840, 24480),
+    ("Statement (5.5\" × 8.5\")", 7920, 12240),
+    ("Executive (7.25\" × 10.5\")", 10440, 15120),
+    ("A3 (297 × 420 mm)", 16838, 23811),
+    ("A4 (210 × 297 mm)", 11906, 16838),
+    ("A5 (148 × 210 mm)", 8391, 11906),
+    ("B5 (176 × 250 mm)", 9979, 14175),
+];
+
+fn paper_grid(s: &App) -> El {
+    let mut g = col().gap(4.0).w_full();
+    for chunk in PAPERS.chunks(3).enumerate() {
+        let (ci, ch) = chunk;
+        let mut r = row().gap(4.0).w_full();
+        for (j, (name, _, _)) in ch.iter().enumerate() {
+            let i = ci * 3 + j;
+            let on = s.setup_paper == i;
+            r = r.child(
+                col()
+                    .grow(1.0)
+                    .flex_basis(0.0)
+                    .h(40.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                    .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
+                    .hover(theme::hover())
+                    .child(text(name.split(" (").next().unwrap_or(name).to_owned()).font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(text(name.split(" (").nth(1).map(|v| v.trim_end_matches(')').to_owned()).unwrap_or_default()).font(rune::tok::TextStyle::new(11.0, 400.0)).color(theme::text_dim()))
+                    .on_press(move |s: &mut App| s.setup_paper = i),
+            );
+        }
+        g = g.child(r);
+    }
+    g
+}
+
+fn page_colors(s: &App) -> El {
+    let mut r = row().gap(6.0).center_y();
+    for c in [None, Some(0xFFF8E1u32), Some(0xFCE8E6), Some(0xE6F4EA), Some(0xE8F0FE), Some(0xF3E8FD), Some(0xF1F3F4), Some(0x202124)] {
+        let on = s.setup_color.map(|x| x.0) == c;
+        r = r.child(
+            row()
+                .size(26.0, 26.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::srgb(c.unwrap_or(0xFFFFFF)))
+                .outline(if on { 2.0 } else { 1.0 }, 0.0, if on { theme::accent() } else { theme::border() })
+                .children((c.is_none()).then(|| el().w(18.0).h(1.5).fill(Color::srgb(0xD93025))))
+                .help(if c.is_none() { "White (no color)".to_owned() } else { format!("#{:06X}", c.unwrap_or(0)) })
+                .on_press(move |s: &mut App| s.setup_color = c.map(Rgb)),
+        );
+    }
+    r
+}
+
 fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     let parse = |t: &TextEdit| t.text.trim().trim_end_matches(['"', 'i', 'n']).trim().parse::<f32>().ok().filter(|v| (0.0..=5.0).contains(v)).map(|v| (v * 1440.0).round() as i32);
     let m: Vec<Option<i32>> = s.setup_fields.iter().map(parse).collect();
-    let (landscape, letter) = (s.setup_landscape, s.setup_letter);
+    let (landscape, paper) = (s.setup_landscape, PAPERS.get(s.setup_paper).map(|p| (p.1, p.2)));
+    let color = s.setup_color;
     s.dialog = None;
     s.ed.checkpoint(EditKind::Other);
+    if s.ed.doc.settings.background != color {
+        std::sync::Arc::make_mut(&mut s.ed.doc.settings).background = color;
+        s.ed.doc.styles_changed();
+    }
     let apply = |sect: &mut Section| {
-        let (w, h) = if letter { (12240, 15840) } else { (11906, 16838) };
+        let (w, h) = paper.unwrap_or((sect.page_w.min(sect.page_h), sect.page_w.max(sect.page_h)));
         let (w, h) = if landscape { (h, w) } else { (w, h) };
         sect.page_w = w;
         sect.page_h = h;

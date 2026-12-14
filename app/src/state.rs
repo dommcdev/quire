@@ -100,7 +100,9 @@ pub struct App {
     /// Page setup fields (inches).
     pub setup_fields: [TextEdit; 4],
     pub setup_landscape: bool,
-    pub setup_letter: bool,
+    /// Index into `chrome::PAPERS`.
+    pub setup_paper: usize,
+    pub setup_color: Option<Rgb>,
     /// Remembered x for Up/Down runs (page points).
     pub goal_x: Option<f32>,
     /// The page the caret was last placed on (for repeated headers/footers).
@@ -184,7 +186,8 @@ impl App {
             link_edit: TextEdit::new(""),
             setup_fields: Default::default(),
             setup_landscape: false,
-            setup_letter: true,
+            setup_paper: 0,
+            setup_color: None,
             goal_x: None,
             caret_page: None,
             scroll: std::rc::Rc::new(std::cell::Cell::new([0.0, 800.0, 1200.0])),

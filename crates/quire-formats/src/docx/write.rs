@@ -1398,10 +1398,28 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         ctx.add_rel(REL_COMMENTS_EXT, &ext_target, false);
         content_overrides.insert(format!("/{ext_path}"), "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml".into());
     }
-    // Settings: the source's verbatim, or a minimal one.
-    if !ctx.rels.iter().any(|r| r.ty == REL_SETTINGS) {
+    // Settings: the source's verbatim, or a minimal one; a page colour needs Word told to show it.
+    if let Some(r) = ctx.rels.iter().find(|r| r.ty == REL_SETTINGS).cloned() {
+        let path = src.as_ref().map(|p| p.resolve(&main, &r.target)).unwrap_or_default();
+        if doc.settings.background.is_some()
+            && let Some(raw) = src.as_ref().and_then(|p| p.raw(&path))
+        {
+            let mut x = String::from_utf8_lossy(raw).into_owned();
+            if !x.contains("<w:displayBackgroundShape") {
+                let at = x.find("<w:zoom").and_then(|z| x[z..].find("/>").map(|e| z + e + 2)).or_else(|| x.find("<w:settings").and_then(|s0| x[s0..].find('>').map(|e| s0 + e + 1)));
+                if let Some(at) = at {
+                    x.insert_str(at, "<w:displayBackgroundShape/>");
+                    files.insert(path, x.into_bytes());
+                }
+            }
+        }
+    } else {
         let p = format!("{word_dir}/settings.xml");
-        files.insert(p.clone(), default_settings().into_bytes());
+        let mut x = default_settings();
+        if doc.settings.background.is_some() {
+            x = x.replacen("<w:defaultTabStop", "<w:displayBackgroundShape/><w:defaultTabStop", 1);
+        }
+        files.insert(p.clone(), x.into_bytes());
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
