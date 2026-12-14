@@ -41,6 +41,8 @@ pub enum Dialog {
     Watermark,
     /// Header and footer margins and layout.
     HeaderFooterOptions,
+    /// Colour adjustments of the selected picture (applied as they're chosen).
+    ImageOptions,
     Error(String),
 }
 
@@ -177,6 +179,8 @@ pub struct App {
     pub raster_rx: std::sync::mpsc::Receiver<(Arc<str>, Option<(u32, u32, Vec<u8>)>)>,
     pub rastering: std::collections::HashSet<Arc<str>>,
     pub raster_failed: std::collections::HashSet<Arc<str>>,
+    /// Recoloured pictures drawing asked for and didn't have yet (decoded by `poll`).
+    pub want_adjusted: std::cell::RefCell<Vec<(Arc<str>, ImageAdjust)>>,
     pub images_ready: usize,
     pub fonts: Vec<String>,
     /// Input-method composition shown at the caret.
@@ -268,6 +272,7 @@ impl App {
             raster_rx: rx,
             rastering: Default::default(),
             raster_failed: Default::default(),
+            want_adjusted: Default::default(),
             images_ready: 0,
             fonts: Vec::new(),
             preedit: String::new(),
@@ -473,6 +478,42 @@ impl App {
         let img = cache.load(m.data.clone());
         self.decoded.insert(media.clone(), img.clone());
         Some(img)
+    }
+
+    /// The decoded-image key of a picture with colour adjustments.
+    pub fn adjusted_key(media: &Arc<str>, adjust: &ImageAdjust) -> Arc<str> {
+        format!("{media}#{}", adjust.key()).into()
+    }
+
+    /// Starts decoding the recoloured pictures drawing asked for, on workers.
+    pub fn make_adjusted(&mut self) {
+        let wanted = std::mem::take(&mut *self.want_adjusted.borrow_mut());
+        for (media, adjust) in wanted {
+            let key = Self::adjusted_key(&media, &adjust);
+            if self.decoded.contains_key(&key) || self.raster_failed.contains(&key) || !self.rastering.insert(key.clone()) {
+                continue;
+            }
+            let Some(m) = self.ed.doc.media(&media) else { continue };
+            let (data, tx, waker) = (m.data.clone(), self.raster_tx.clone(), self.waker.clone());
+            std::thread::spawn(move || {
+                let raw = if quire_formats::metafile::is_metafile(&data) {
+                    quire_formats::metafile::raster_fallback(&data, 3.0, 2400)
+                } else if data.windows(4).take(512).any(|w| w == b"<svg") {
+                    quire_formats::metafile::rasterize(&data, 3.0, 2400)
+                } else {
+                    quire_formats::metafile::decode_raster(&data)
+                };
+                // Transparency is drawn as opacity, so only the colours change here.
+                let px = raw.map(|(w, h, mut px)| {
+                    adjust.apply(&mut px, false);
+                    (w, h, px)
+                });
+                let _ = tx.send((key, px));
+                if let Some(w) = waker {
+                    w();
+                }
+            });
+        }
     }
 
     /// Takes rasterized pictures finished by workers; returns whether any arrived.

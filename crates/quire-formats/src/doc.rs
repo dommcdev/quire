@@ -588,7 +588,7 @@ impl Pictures<'_> {
         let media = self.add(format!("fc:{fc}"), &blip);
         let frac = |c: i64, goal: i64| if goal > 0 { (c as f32 / goal as f32).clamp(-1.0, 0.99) } else { 0.0 };
         let crop = [frac(crop[0], goal_w), frac(crop[1], goal_h), frac(crop[2], goal_w), frac(crop[3], goal_h)];
-        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, anchor: None, source_xml: None })
+        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None })
     }
 
     /// The floating picture anchored at `cp` (main document or header stories).
@@ -629,6 +629,7 @@ impl Pictures<'_> {
             alt: None,
             // OfficeArt crops are 16.16 fractions.
             crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
+            adjust: Default::default(),
             anchor: Some(anchor),
             source_xml: None,
         })

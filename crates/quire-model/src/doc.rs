@@ -109,10 +109,68 @@ pub struct Image {
     /// Cropping: the share of the picture cut from its left, top, right and bottom (0–1; negative
     /// pads). `cx`/`cy` are the size of what's left.
     pub crop: [f32; 4],
+    /// Colour adjustments: transparency, brightness, contrast, recolouring.
+    pub adjust: ImageAdjust,
     /// Floating placement (`wp:anchor`); `None` is inline.
     pub anchor: Option<Anchor>,
     /// The original `w:drawing` XML when imported from DOCX, re-emitted unless size changed.
     pub source_xml: Option<Arc<str>>,
+}
+
+/// A picture's colour adjustments, as DrawingML's blip effects carry them: transparency (0 =
+/// opaque), brightness and contrast (-1–1, 0 = as is), greyscale, and a two-colour recolouring
+/// (dark to light).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImageAdjust {
+    pub transparency: f32,
+    pub bright: f32,
+    pub contrast: f32,
+    pub gray: bool,
+    pub duotone: Option<[Rgb; 2]>,
+}
+
+impl ImageAdjust {
+    /// Whether it changes nothing.
+    pub fn is_identity(&self) -> bool {
+        self.transparency.abs() < 1e-4 && !self.recolors()
+    }
+
+    /// Whether it changes the colours (anything but transparency).
+    pub fn recolors(&self) -> bool {
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some()
+    }
+
+    /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
+    pub fn apply(&self, px: &mut [u8], alpha: bool) {
+        let (b, c) = (self.bright.clamp(-1.0, 1.0), self.contrast.clamp(-1.0, 1.0));
+        let duo = self.duotone.map(|[d, l]| [d.0, l.0].map(|v| [((v >> 16) & 255) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32]));
+        for p in px.chunks_exact_mut(4) {
+            let mut rgb = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+            let luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+            if let Some([d, l]) = duo {
+                rgb = std::array::from_fn(|i| (d[i] + (l[i] - d[i]) * luma) / 255.0);
+            } else if self.gray {
+                rgb = [luma; 3];
+            }
+            for v in &mut rgb {
+                // Contrast about mid grey, then brightness toward white or black.
+                *v = if c >= 0.0 { (*v - 0.5) / (1.0 - c).max(0.01) + 0.5 } else { (*v - 0.5) * (1.0 + c) + 0.5 };
+                *v = if b >= 0.0 { *v + (1.0 - *v) * b } else { *v * (1.0 + b) };
+                *v = v.clamp(0.0, 1.0);
+            }
+            for i in 0..3 {
+                p[i] = (rgb[i] * 255.0).round() as u8;
+            }
+            if alpha {
+                p[3] = (p[3] as f32 * (1.0 - self.transparency.clamp(0.0, 1.0))).round() as u8;
+            }
+        }
+    }
+
+    /// A short key telling adjustments apart (for caches).
+    pub fn key(&self) -> String {
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]))
+    }
 }
 
 impl Image {

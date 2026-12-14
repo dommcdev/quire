@@ -60,7 +60,7 @@ pub enum Item {
     /// A border segment.
     Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
     /// A floating image positioned on the page.
-    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], src: Option<Pos>, front: bool },
+    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool },
     /// A drawing (shapes, text boxes): its box, and its text laid out on the page.
     Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool },
 }

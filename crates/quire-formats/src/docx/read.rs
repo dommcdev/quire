@@ -1168,7 +1168,17 @@ impl Reader<'_> {
             };
             f.unwrap_or(0.0).clamp(-1.0, 0.99)
         });
-        Some(Image { media, cx, cy, alt, crop, anchor, source_xml: Some(c.to_xml().into()) })
+        // Picture settings: gain and black level (washed out), greyscale.
+        let gain = data.attr("gain").and_then(|v| match v.strip_suffix('f') {
+            Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
+            None => v.parse::<f32>().ok(),
+        });
+        let black = data.attr("blacklevel").and_then(|v| match v.strip_suffix('f') {
+            Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
+            None => v.parse::<f32>().ok(),
+        });
+        let adjust = ImageAdjust { transparency: 0.0, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None };
+        Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
@@ -1302,7 +1312,39 @@ impl Reader<'_> {
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
-        Some(Image { media, cx, cy, alt, crop, anchor, source_xml: Some(d.to_xml().into()) })
+        let adjust = self.blip_adjust(blip);
+        Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
+    }
+
+    /// A blip's colour effects: transparency, brightness/contrast (Word 2010's or the older
+    /// luminance), greyscale and duotone recolouring.
+    fn blip_adjust(&self, blip: &El) -> ImageAdjust {
+        let pct = |e: &El, n: &str| e.int(n).unwrap_or(0) as f32 / 100_000.0;
+        let mut a = ImageAdjust::default();
+        if let Some(m) = blip.child("a:alphaModFix") {
+            a.transparency = (1.0 - m.int("amt").unwrap_or(100_000) as f32 / 100_000.0).clamp(0.0, 1.0);
+        }
+        if let Some(l) = blip.child("a:lum") {
+            (a.bright, a.contrast) = (pct(l, "bright"), pct(l, "contrast"));
+        }
+        if let Some(bc) = blip.find("a14:brightnessContrast") {
+            (a.bright, a.contrast) = (pct(bc, "bright"), pct(bc, "contrast"));
+        }
+        a.gray = blip.child("a:grayscl").is_some();
+        if let Some(d) = blip.child("a:duotone") {
+            let cs: Vec<u32> = d
+                .elements()
+                .filter_map(|c| {
+                    let mut one = El::new("x");
+                    one.children.push(crate::xml::Node::El(c.clone()));
+                    self.dml_color(&one, None)
+                })
+                .collect();
+            if let [dark, light] = cs[..] {
+                a.duotone = Some([Rgb(dark >> 8), Rgb(light >> 8)]);
+            }
+        }
+        a
     }
 
 }

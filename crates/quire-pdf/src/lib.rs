@@ -50,6 +50,31 @@ impl Ctx<'_> {
         Some(font)
     }
 
+    /// A picture with colour adjustments: decoded, adjusted and kept under its own key.
+    fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust) -> Option<Image> {
+        if adjust.is_identity() {
+            return self.image(media);
+        }
+        let key: Arc<str> = format!("{media}#{}", adjust.key()).into();
+        if let Some(i) = self.images.get(&key) {
+            return i.clone();
+        }
+        let bytes = &self.doc.media(media)?.data;
+        let raw = if quire_formats::metafile::is_metafile(bytes) {
+            quire_formats::metafile::raster_fallback(bytes, 4.0, 3000)
+        } else if bytes.windows(4).take(512).any(|w| w == b"<svg") {
+            quire_formats::metafile::rasterize(bytes, 4.0, 3000)
+        } else {
+            quire_formats::metafile::decode_raster(bytes)
+        };
+        let img = raw.map(|(w, h, mut px)| {
+            adjust.apply(&mut px, true);
+            Image::from_rgba8(px, w, h)
+        });
+        self.images.insert(key, img.clone());
+        img
+    }
+
     fn image(&mut self, media: &Arc<str>) -> Option<Image> {
         if let Some(i) = self.images.get(media) {
             return i.clone();
@@ -151,9 +176,9 @@ impl Ctx<'_> {
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 match sh.objects.get(o.index as usize) {
-                    Some(ObjBox::Image { w, h, media, crop, floating: false }) => {
-                        let media = media.clone();
-                        self.draw_image(s, &media, pp.x + o.x, baseline - h, *w, *h, *crop);
+                    Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
+                        let (media, adjust) = (media.clone(), *adjust);
+                        self.draw_image(s, &media, pp.x + o.x, baseline - h, *w, *h, *crop, &adjust);
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
@@ -197,10 +222,11 @@ impl Ctx<'_> {
     }
 
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
-    fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4]) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust) {
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
-        let (Some(img), Some(size)) = (self.image(media), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
+        let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
         let clip = cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
         if let Some(c) = &clip {
             s.push_clip_path(c, &FillRule::NonZero);
@@ -222,9 +248,9 @@ impl Ctx<'_> {
                         fill_rect(s, x, y, w, h, *color);
                     }
                 }
-                Item::Image { x, y, w, h, media, crop, front: false, .. } => {
+                Item::Image { x, y, w, h, media, crop, adjust, front: false, .. } => {
                     let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h, *crop);
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
                 }
                 Item::Shape { front: false, .. } => self.shape(s, it),
                 _ => {}
@@ -238,9 +264,9 @@ impl Ctx<'_> {
         // Images and shapes in front of text.
         for it in items {
             match it {
-                Item::Image { x, y, w, h, media, crop, front: true, .. } => {
+                Item::Image { x, y, w, h, media, crop, adjust, front: true, .. } => {
                     let media = media.clone();
-                    self.draw_image(s, &media, *x, *y, *w, *h, *crop);
+                    self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
                 }
                 Item::Shape { front: true, .. } => self.shape(s, it),
                 _ => {}
@@ -256,7 +282,7 @@ impl Ctx<'_> {
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
             if let Some(m) = &part.image {
                 let m = m.clone();
-                self.draw_image(s, &m, px, py, pw, ph, [0.0; 4]);
+                self.draw_image(s, &m, px, py, pw, ph, [0.0; 4], &Default::default());
                 continue;
             }
             for c in quire_layout::geom::part_contours(part, pw, ph) {

@@ -664,7 +664,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
-            "<pic:blipFill><a:blip r:embed=\"{rid}\"/>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
+            "<pic:blipFill><a:blip r:embed=\"{rid}\">{effects}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
             "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
@@ -674,6 +674,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         alt = alt,
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
+        effects = blip_effects(&img.adjust).iter().map(|e| e.to_xml()).collect::<String>(),
         wrap = match img.anchor.as_ref().map(|a| a.wrap) {
             None => "",
             Some(Wrap::None) => "<wp:wrapNone/>",
@@ -787,6 +788,57 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
 
 /// Re-emits an imported drawing, with its blip relationship pointed at `rid` and its extent at
 /// the current size.
+/// An image's colour adjustments as blip effects.
+fn blip_effects(a: &ImageAdjust) -> Vec<El> {
+    let pct = |v: f32| ((v * 100_000.0).round() as i64).to_string();
+    let mut out = Vec::new();
+    if a.transparency > 1e-4 {
+        let mut e = El::new("a:alphaModFix");
+        e.attrs.push(("amt".into(), pct(1.0 - a.transparency)));
+        out.push(e);
+    }
+    if let Some([d, l]) = a.duotone {
+        let mut e = El::new("a:duotone");
+        for c in [d, l] {
+            let mut s = El::new("a:srgbClr");
+            s.attrs.push(("val".into(), format!("{:06X}", c.0)));
+            e.children.push(xml::Node::El(s));
+        }
+        out.push(e);
+    } else if a.gray {
+        out.push(El::new("a:grayscl"));
+    }
+    if a.bright.abs() > 1e-4 || a.contrast.abs() > 1e-4 {
+        let mut e = El::new("a:lum");
+        e.attrs.push(("bright".into(), pct(a.bright)));
+        e.attrs.push(("contrast".into(), pct(a.contrast)));
+        out.push(e);
+    }
+    out
+}
+
+/// The adjustments a saved blip carries, as far as telling them apart from an image's goes
+/// (scheme colours in a duotone count as matching any duotone).
+fn blip_matches(blip: &El, a: &ImageAdjust) -> bool {
+    let pct = |e: &El, n: &str| e.int(n).unwrap_or(0) as f32 / 100_000.0;
+    let near = |x: f32, y: f32| (x - y).abs() < 1e-3;
+    let t = blip.child("a:alphaModFix").map_or(0.0, |m| 1.0 - m.int("amt").unwrap_or(100_000) as f32 / 100_000.0);
+    let (mut b, mut c) = blip.child("a:lum").map_or((0.0, 0.0), |l| (pct(l, "bright"), pct(l, "contrast")));
+    if let Some(bc) = blip.find("a14:brightnessContrast") {
+        (b, c) = (pct(bc, "bright"), pct(bc, "contrast"));
+    }
+    let duo = blip.child("a:duotone");
+    let duo_ok = match (duo, a.duotone) {
+        (None, None) => true,
+        (Some(d), Some([x, y])) => {
+            let v: Vec<Option<u32>> = d.elements().map(|e| (e.name == "a:srgbClr").then(|| e.attr("val").and_then(|v| u32::from_str_radix(v, 16).ok())).flatten()).collect();
+            v.iter().all(|x| x.is_none()) || v == [Some(x.0), Some(y.0)]
+        }
+        _ => false,
+    };
+    near(t, a.transparency) && near(b, a.bright) && near(c, a.contrast) && blip.child("a:grayscl").is_some() == a.gray && duo_ok
+}
+
 /// An image's crop as `a:srcRect` (thousandths of a percent), if it has one.
 fn src_rect(img: &Image) -> Option<El> {
     if !img.cropped() {
@@ -814,6 +866,21 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
             for (k, v) in &mut e.attrs {
                 if k == "r:embed" {
                     *v = rid.to_owned();
+                }
+            }
+            // Changed colour adjustments replace the saved ones (and Word 2010's image effects).
+            if !blip_matches(e, &img.adjust) {
+                e.children.retain(|n| !matches!(n, xml::Node::El(c) if matches!(c.name.as_str(), "a:alphaModFix" | "a:lum" | "a:grayscl" | "a:duotone")));
+                for n in &mut e.children {
+                    if let xml::Node::El(l) = n
+                        && l.name == "a:extLst"
+                    {
+                        l.children.retain(|x| !matches!(x, xml::Node::El(x) if x.attr("uri") == Some("{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}")));
+                    }
+                }
+                let at = e.children.iter().position(|n| matches!(n, xml::Node::El(c) if c.name == "a:extLst")).unwrap_or(e.children.len());
+                for (i, fx) in blip_effects(&img.adjust).into_iter().enumerate() {
+                    e.children.insert(at + i, xml::Node::El(fx));
                 }
             }
         }

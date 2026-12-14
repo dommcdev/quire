@@ -119,6 +119,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.shown_title = title;
     }
     // Decoded images arrive asynchronously.
+    if !s.want_adjusted.borrow().is_empty() {
+        s.make_adjusted();
+    }
     if s.collect_rasters() {
         changed = true;
     }

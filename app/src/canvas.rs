@@ -112,8 +112,8 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
         }
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             match sh.objects.get(o.index as usize) {
-                Some(ObjBox::Image { w, h, media, crop, floating: false }) => {
-                    images.push(cropped_image_el(app, media, pp.x + o.x, baseline - h, *w, *h, *crop, k));
+                Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
+                    images.push(cropped_image_el(app, media, pp.x + o.x, baseline - h, *w, *h, *crop, adjust, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
@@ -174,8 +174,8 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
                     out.push(rect(x, y, w, h, rgb(*color), k));
                 }
             }
-            Item::Image { x, y, w, h, media, crop, front: f, .. } => {
-                let e = cropped_image_el(app, media, *x, *y, *w, *h, *crop, k);
+            Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
+                let e = cropped_image_el(app, media, *x, *y, *w, *h, *crop, adjust, k);
                 if *f { front.push(e) } else { images.push(e) }
             }
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
@@ -250,13 +250,27 @@ fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32)
     }
 }
 
-/// An image cropped by `crop`: the whole picture, offset inside a box that clips it.
-fn cropped_image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], k: f32) -> El {
-    if crop.iter().all(|c| c.abs() <= 1e-4) {
-        return image_el(app, media, x, y, w, h, k);
-    }
-    let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
-    el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(app, media, fx - x, fy - y, fw, fh, k))
+/// An image cropped by `crop`: the whole picture, offset inside a box that clips it; recoloured
+/// and see-through as `adjust` says.
+#[allow(clippy::too_many_arguments)]
+fn cropped_image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    // A recoloured picture is its own decoded image, asked for until a worker makes it.
+    let shown = if adjust.recolors() {
+        let key = App::adjusted_key(media, adjust);
+        if !app.decoded.contains_key(&key) && !app.raster_failed.contains(&key) {
+            app.want_adjusted.borrow_mut().push((media.clone(), *adjust));
+        }
+        if app.decoded.contains_key(&key) { key } else { media.clone() }
+    } else {
+        media.clone()
+    };
+    let e = if crop.iter().all(|c| c.abs() <= 1e-4) {
+        image_el(app, &shown, x, y, w, h, k)
+    } else {
+        let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
+        el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(app, &shown, fx - x, fy - y, fw, fh, k))
+    };
+    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
 }
 
 fn page_el(app: &App, i: usize) -> El {
@@ -449,7 +463,7 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
             Wrap::None => 4,
         },
     };
-    let bar_w = 396.0;
+    let bar_w = 424.0;
     let bar_h = 32.0;
     let mut bx = (b.x * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
     let mut by = (b.y + b.h) * k + 8.0;
@@ -484,6 +498,19 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
             .radius(4.0)
             .hover(theme::hover())
             .cursor(Cursor::Pointer)
+            .child(rune::icon(&crate::icons::TUNE, 16.0).color(theme::text()))
+            .help("Image options")
+            .key("image-options")
+            .on_press(|s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ImageOptions, tx)),
+    );
+    bar = bar.child(
+        row()
+            .h(24.0)
+            .w(26.0)
+            .center()
+            .radius(4.0)
+            .hover(theme::hover())
+            .cursor(Cursor::Pointer)
             .child(rune::icon(&crate::icons::CROP, 16.0).color(theme::text()))
             .help("Crop image")
             .key("image-crop")
@@ -507,7 +534,7 @@ fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: 
     let (x, y, w, h) = app.img_drag.as_ref().filter(|d| d.crop).map_or((b.x, b.y, b.w, b.h), |d| d.cur);
     kids.push(image_el(app, &img.media, full.0, full.1, full.2, full.3, k).opacity(0.35).inert());
     kids.push(el().absolute(full.0 * k, full.1 * k).size((full.2 * k).max(1.0), (full.3 * k).max(1.0)).outline(1.0, 0.0, Color::srgba_u8(0, 0, 0, 90)).inert());
-    kids.push(cropped_image_el(app, &img.media, x, y, w, h, crop_of(full, (x, y, w, h)), k).inert());
+    kids.push(cropped_image_el(app, &img.media, x, y, w, h, crop_of(full, (x, y, w, h)), &img.adjust, k).inert());
     kids.push(el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).outline(1.0, 0.0, Color::BLACK).inert());
     let (t, len) = (5.0, 16.0);
     let bar = |bx: f32, by: f32, bw: f32, bh: f32| el().absolute(bx, by).size(bw, bh).fill(Color::BLACK).outline(1.0, 0.0, Color::WHITE).inert();

@@ -69,6 +69,7 @@ pub enum ObjBox {
         media: Arc<str>,
         /// Share cut from each side (left, top, right, bottom).
         crop: [f32; 4],
+        adjust: ImageAdjust,
         floating: bool,
     },
     /// An equation, laid out.
@@ -285,6 +286,7 @@ impl Shaper {
                     h: units::emu_to_pt(img.cy),
                     media: img.media.clone(),
                     crop: img.crop,
+                    adjust: img.adjust,
                     floating: img.anchor.is_some(),
                 },
                 Inline::Shape(d) => ObjBox::Shape {

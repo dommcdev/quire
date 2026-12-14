@@ -105,6 +105,7 @@ pub enum Cmd {
     /// Start or finish cropping the selected image.
     ImageCrop,
     ImageResetCrop,
+    ImageOptions,
     AltText,
     OpenRecent(usize),
     Details,
@@ -585,6 +586,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
             };
             s.dialog = Some(Dialog::ParaBorders);
+        }
+        Cmd::ImageOptions => {
+            if s.ed.selected_image().is_some() {
+                s.dialog = Some(Dialog::ImageOptions);
+            }
         }
         Cmd::ImageCrop => {
             let pos = s.ed.selected_image().map(|(p, _)| p);

@@ -227,7 +227,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .iter()
                     .enumerate()
                     .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
-                    .chain([MenuEntry::Separator, entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
+                    .chain([MenuEntry::Separator, entry("Image options…", Cmd::ImageOptions), entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
                     .collect(),
             )
             .icon(&ic::IMAGE),
@@ -1352,6 +1352,7 @@ pub fn dialog(s: &App) -> Option<El> {
         Dialog::TableProps => table_dialog(s),
         Dialog::ParaBorders => border_dialog(s),
         Dialog::Watermark => watermark_dialog(s),
+        Dialog::ImageOptions => image_options(s),
         Dialog::HeaderFooterOptions => {
             let d = &s.hf_dialog;
             let lenses: [fn(&mut App) -> &mut TextEdit; 2] = [|s| &mut s.hf_dialog.margins[0], |s| &mut s.hf_dialog.margins[1]];
@@ -1508,6 +1509,9 @@ pub fn dialog(s: &App) -> Option<El> {
             card("Keyboard shortcuts", 520.0, col().gap(14.0).w_full().child(list).child(row().w_full().child(spacer()).child(button("Close", true, |s, _| s.dialog = None))))
         }
     };
+    // Image options sits at the side, the page undimmed, so its changes show as they're made.
+    let side = matches!(s.dialog, Some(Dialog::ImageOptions));
+    let body = if side { row().w_full().h_full().center_y().pr(24.0).child(spacer()).child(body) } else { body };
     Some(
         col()
             .key("dialog-scrim")
@@ -1515,7 +1519,7 @@ pub fn dialog(s: &App) -> Option<El> {
             .w_full()
             .h_full()
             .center()
-            .fill(Color::srgba_u8(32, 33, 36, 90))
+            .fill(if side { Color::TRANSPARENT } else { Color::srgba_u8(32, 33, 36, 90) })
             .child(body)
             .on_press(|s: &mut App| {
                 if !matches!(s.dialog, Some(Dialog::Unsaved(_))) {
@@ -1814,6 +1818,75 @@ fn border_dialog(s: &App) -> El {
     )
 }
 
+/// Changes the selected picture's colour adjustments and lays the page out again.
+fn adjust_image(s: &mut App, tx: &mut Tx, f: impl Fn(&mut ImageAdjust)) {
+    let Some(pos) = s.ed.selected_image().map(|(p, _)| p) else { return };
+    s.ed.now = s.now;
+    s.ed.update_image(&pos, |im| f(&mut im.adjust));
+    s.ed.select_object(&pos);
+    s.after_edit(tx);
+}
+
+/// Format > Image > Image options: recolouring, transparency, brightness and contrast, applied
+/// to the selected picture as they're picked.
+fn image_options(s: &App) -> El {
+    let a = s.ed.selected_image().map(|(_, im)| im.adjust).unwrap_or_default();
+    let label = |t: &str| text(t.to_owned()).font(theme::UI).color(theme::text()).w(110.0);
+    let pick = |name: &str, on: bool, f: Box<dyn Fn(&mut ImageAdjust)>| {
+        row()
+            .h(28.0)
+            .px(10.0)
+            .center_y()
+            .radius(14.0)
+            .fill(if on { theme::active() } else { Color::TRANSPARENT })
+            .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
+            .cursor(rune::Cursor::Pointer)
+            .child(text(name.to_owned()).font(theme::UI_SMALL).color(if on { Color::srgb(0x0B57D0) } else { theme::text() }))
+            .on_press(move |s: &mut App, tx: &mut Tx| adjust_image(s, tx, &f))
+    };
+    const WASH: (f32, f32) = (0.7, -0.7);
+    let presets: [(&str, Option<[u32; 2]>, bool, bool); 5] = [("None", None, false, false), ("Greyscale", None, true, false), ("Washout", None, false, true), ("Sepia", Some([0x4E3B22, 0xF4E7D3]), false, false), ("Blue", Some([0x1F3864, 0xDEEAF6]), false, false)];
+    let mut recolor = row().gap(6.0).center_y().child(label("Recolor"));
+    for (name, duo, gray, wash) in presets {
+        let on = a.duotone.map(|d| [d[0].0, d[1].0]) == duo && a.gray == gray && (!wash || (a.bright, a.contrast) == WASH) && !(name == "None" && (a.bright, a.contrast) == WASH);
+        recolor = recolor.child(pick(name, on, Box::new(move |x: &mut ImageAdjust| {
+            x.duotone = duo.map(|d| d.map(Rgb));
+            x.gray = gray;
+            if wash {
+                (x.bright, x.contrast) = WASH;
+            } else if (x.bright, x.contrast) == WASH {
+                (x.bright, x.contrast) = (0.0, 0.0);
+            }
+        })));
+    }
+    let steps = |title: &str, cur: f32, vals: &[(f32, &'static str)], set: fn(&mut ImageAdjust, f32)| {
+        let mut r = row().gap(6.0).center_y().child(label(title));
+        for &(v, name) in vals {
+            r = r.child(pick(name, (cur - v).abs() < 0.01, Box::new(move |x: &mut ImageAdjust| set(x, v))));
+        }
+        r
+    };
+    let levels = [(-0.4, "−40"), (-0.2, "−20"), (0.0, "0"), (0.2, "+20"), (0.4, "+40")];
+    card(
+        "Image options",
+        560.0,
+        col()
+            .gap(12.0)
+            .w_full()
+            .child(recolor)
+            .child(steps("Transparency", a.transparency, &[(0.0, "0%"), (0.25, "25%"), (0.5, "50%"), (0.75, "75%")], |x, v| x.transparency = v))
+            .child(steps("Brightness", a.bright, &levels, |x, v| x.bright = v))
+            .child(steps("Contrast", a.contrast, &levels, |x, v| x.contrast = v))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button("Reset", false, |s, tx| adjust_image(s, tx, |x| *x = ImageAdjust::default())))
+                    .child(spacer())
+                    .child(button("Done", true, |s, _| s.dialog = None)),
+            ),
+    )
+}
+
 /// Insert > Watermark: text, layout, colour and transparency.
 fn watermark_dialog(s: &App) -> El {
     let d = &s.watermark_dialog;
@@ -2048,7 +2121,7 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         for (k, label) in IMAGE_MODES.iter().enumerate() {
             m = m.item(item(label, Cmd::ImageWrap(k as u8)).checked(mode == k as u8));
         }
-        m = m.separator().item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
+        m = m.separator().item(item("Image options…", Cmd::ImageOptions).icon(&crate::icons::TUNE)).item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
         if img.cropped() {
             m = m.item(item("Reset crop", Cmd::ImageResetCrop));
         }

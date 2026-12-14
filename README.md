@@ -53,6 +53,8 @@ Google Docs' editor, minus the cloud:
 - **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
   with text wrapping around them; select, drag the handles to resize, drag floating ones to move;
   crop (double-click, or the crop button: drag the black handles; Enter when done; Reset crop);
+  Image options (recolour: greyscale, washout, sepia, blue; transparency, brightness, contrast),
+  with Word's picture adjustments shown and saved;
   alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
   drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom

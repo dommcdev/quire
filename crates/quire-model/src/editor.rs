@@ -1052,6 +1052,7 @@ impl Editor {
             cy: crate::units::pt_to_emu(h_pt),
             alt: None,
             crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
             anchor: None,
             source_xml: None,
         };

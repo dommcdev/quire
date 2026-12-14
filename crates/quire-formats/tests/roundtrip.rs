@@ -481,3 +481,37 @@ fn odd_even_headers_roundtrip() {
     let bytes = quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap();
     assert!(!quire_formats::open(&bytes, "x.docx").unwrap().settings.even_and_odd_headers);
 }
+
+/// Picture colour adjustments survive DOCX, written into new drawings and replaced in imported
+/// ones when they change.
+#[test]
+fn image_adjustments_roundtrip() {
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4,
+        0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44,
+        0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut e = Editor::new(Document::default());
+    let media = e.doc.add_media("png", "image/png", png.into());
+    e.insert_image(media, 40.0, 40.0);
+    let (pos, _) = first_image(&e.doc);
+    let washout = ImageAdjust { transparency: 0.25, bright: 0.7, contrast: -0.7, gray: true, duotone: None };
+    e.update_image(&pos, |im| im.adjust = washout);
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let (pos2, img) = first_image(&back);
+    assert_eq!(img.adjust, washout);
+    assert!(img.source_xml.is_some());
+    let mut e2 = Editor::new(back);
+    let duo = ImageAdjust { duotone: Some([Rgb(0x1F3864), Rgb(0xFFF2CC)]), ..Default::default() };
+    e2.update_image(&pos2, |im| im.adjust = duo);
+    let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
+    assert_eq!(first_image(&quire_formats::open(&bytes, "x.docx").unwrap()).1.adjust, duo);
+    // Pixels: greyscale makes red grey, washout lightens it.
+    let mut px = vec![255u8, 0, 0, 255];
+    ImageAdjust { gray: true, ..Default::default() }.apply(&mut px, true);
+    assert!(px[0] == px[1] && px[1] == px[2] && px[0] < 100);
+    let mut px = vec![0u8, 0, 0, 255];
+    washout.apply(&mut px, true);
+    assert!(px[0] > 180 && px[3] < 200, "{px:?}");
+}
