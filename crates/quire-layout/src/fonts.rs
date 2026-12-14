@@ -157,7 +157,7 @@ impl FontSystem {
                 "DejaVu Sans",
                 "Noto Sans",
             ])
-            .unwrap_or("sans-serif");
+            .unwrap_or("Carlito");
         fs.default_serif = fs
             .first_installed(&[
                 "Liberation Serif",
@@ -166,7 +166,7 @@ impl FontSystem {
                 "DejaVu Serif",
                 "Noto Serif",
             ])
-            .unwrap_or("serif");
+            .unwrap_or("Caladea");
         fs.default_mono = fs
             .first_installed(&[
                 "Liberation Mono",
@@ -174,7 +174,7 @@ impl FontSystem {
                 "DejaVu Sans Mono",
                 "Noto Sans Mono",
             ])
-            .unwrap_or("monospace");
+            .unwrap_or("Carlito");
         fs
     }
 

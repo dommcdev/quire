@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the latest Quire build into ~/.local (binary, CLI and desktop entry).
 #
-#   gh api -H 'Accept: application/vnd.github.raw' repos/dommcdev/quire/contents/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh
 #
 # QUIRE_VERSION=v0.1.0 picks a release (default: nightly, the latest build of main).
 # QUIRE_DEFAULT=1 also makes Quire the default app for .docx, .odt and .doc files.
@@ -19,15 +19,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading Quire ($TAG)…"
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir "$tmp"
-else
-    # Works once the repository is public.
-    curl -fL --progress-bar -o "$tmp/$ASSET" "https://github.com/$REPO/releases/download/$TAG/$ASSET" || {
-        echo "quire: download failed. The repository is private: install the GitHub CLI and run 'gh auth login'." >&2
-        exit 1
-    }
-fi
+curl -fL --progress-bar -o "$tmp/$ASSET" "https://github.com/$REPO/releases/download/$TAG/$ASSET" || {
+    echo "quire: download failed (no release '$TAG'?). See https://github.com/$REPO/releases" >&2
+    exit 1
+}
 
 tar -xzf "$tmp/$ASSET" -C "$tmp"
 mkdir -p "$BIN" "$APPS"

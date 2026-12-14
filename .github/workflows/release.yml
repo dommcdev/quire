@@ -1,8 +1,11 @@
-# Builds a Linux x86_64 tarball and publishes it as a GitHub release:
+# Builds a portable Linux x86_64 tarball and publishes it as a GitHub release:
 #   push to main → the rolling "nightly" pre-release
 #   push a v* tag → a versioned release
-# The binary links only glibc (Wayland, xkbcommon, fontconfig and Vulkan load at runtime), so the
-# tarball runs on any current distro. Install it with install.sh.
+#
+# Portability: built with cargo-zigbuild against glibc 2.28 (2018), so it runs on any distro
+# from RHEL/Rocky 8, Debian 10 and Ubuntu 20.04 onward. It's pure Rust: Wayland, xkbcommon,
+# fontconfig and Vulkan are loaded at runtime (with a CPU renderer when there's no Vulkan).
+# Smoke tests run the binaries on old and new distros before publishing.
 name: release
 
 on:
@@ -22,6 +25,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   ASSET: quire-x86_64-linux.tar.gz
+  TARGET: x86_64-unknown-linux-gnu
+  GLIBC: "2.28"
 
 jobs:
   linux:
@@ -32,28 +37,64 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release
-
-      - name: System packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libfontconfig-dev
 
       - name: Test (model, layout, formats)
         run: cargo test --locked -p quire-model -p quire-layout -p quire-formats
 
       - name: Build
-        run: cargo build --locked --release -p quire -p quire-cli
+        run: cargo zigbuild --locked --release -p quire -p quire-cli --features quire/tooling --target "${TARGET}.${GLIBC}"
 
       - name: Package
         run: |
+          out="target/${TARGET}/release"
+          newest=$(objdump -T "$out/quire" "$out/quire-cli" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "Newest glibc symbol: $newest"
+          [ "$newest" = "GLIBC_${GLIBC}" ] || [ "$(printf '%s\n' "$newest" "GLIBC_${GLIBC}" | sort -V | tail -1)" = "GLIBC_${GLIBC}" ]
           mkdir -p dist/quire
-          cp target/release/quire target/release/quire-cli dist/quire/
-          cp packaging/quire.desktop README.md dist/quire/
+          cp "$out/quire" "$out/quire-cli" dist/quire/
+          cp packaging/quire.desktop README.md LICENSE dist/quire/
           cp assets/fonts/OFL-*.txt dist/quire/
           echo "${GITHUB_SHA}" > dist/quire/VERSION
           tar -C dist -czf "dist/${ASSET}" quire
-          ls -la dist
+          ls -la dist dist/quire
+
+      - name: Smoke test (CLI on old and new distros)
+        run: |
+          mkdir -p smoke
+          printf '# Smoke test\n\nSome **bold** text and a [link](https://example.com).\n\n- one\n- two\n\n1. first\n2. second\n' > smoke/t.md
+          q=dist/quire/quire-cli
+          $q convert smoke/t.md smoke/t.docx
+          $q convert smoke/t.docx smoke/t.odt
+          for img in rockylinux:8 debian:11 ubuntu:22.04 opensuse/tumbleweed; do
+            echo "== $img"
+            docker run --rm -v "$PWD/dist/quire:/q:ro" -v "$PWD/smoke:/s" "$img" sh -c \
+              'ldd --version | head -1 && /q/quire-cli info /s/t.docx /s/t.odt && /q/quire-cli pdf /s/t.docx /tmp/t.pdf'
+          done
+
+      - name: Smoke test (GUI renders headless on Ubuntu 22.04)
+        run: |
+          docker run --rm -v "$PWD/dist/quire:/q:ro" -v "$PWD/smoke:/s" ubuntu:22.04 sh -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq >/dev/null
+            apt-get install -y -qq mesa-vulkan-drivers libwayland-client0 libxkbcommon0 fontconfig fonts-liberation >/dev/null
+            /q/quire --snap /s/screenshot.png --settle --size 1280x860 -- /s/t.docx'
+          test -s smoke/screenshot.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshot
+          path: smoke/screenshot.png
 
       - name: Publish
         env:
@@ -67,5 +108,5 @@ jobs:
             gh release delete "$tag" --yes --cleanup-tag || true
             gh release create "$tag" "dist/${ASSET}" --prerelease --target "${GITHUB_SHA}" \
               --title "Nightly (${GITHUB_SHA::7})" \
-              --notes "Latest build of main at ${GITHUB_SHA}."
+              --notes "Latest build of main at ${GITHUB_SHA}. Install: curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh"
           fi

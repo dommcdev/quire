@@ -4,12 +4,16 @@ A fast, minimal, native word processor with Google Docs' look and feel, for loca
 ODT and legacy DOC. Written in Rust on [Rune](https://github.com/anomalyco/rune) (GPU-rendered,
 native Wayland), with its own Word-compatible layout engine.
 
-Install the latest build (CI publishes one for every push to `main`; no Rust needed):
+Install the latest build (no Rust needed; any x86_64 Linux with glibc 2.28+, i.e. anything
+from 2018 on):
 
 ```sh
-gh api -H 'Accept: application/vnd.github.raw' repos/dommcdev/quire/contents/install.sh | sh
-# QUIRE_DEFAULT=1 … | sh   also makes it the default app for .docx/.odt/.doc
+curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh
+# … | QUIRE_DEFAULT=1 sh   also makes it the default app for .docx/.odt/.doc
 ```
+
+CI publishes a `nightly` build of every push to `main` (and a release per `v*` tag), after
+smoke-testing it on Rocky 8, Debian 11, Ubuntu 22.04 and openSUSE Tumbleweed.
 
 Or build it yourself:
 

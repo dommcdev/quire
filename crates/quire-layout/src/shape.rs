@@ -669,7 +669,7 @@ pub struct GlyphRunOut {
 
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
 /// other scripts), as Word and browsers fall back.
-const FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Sans CJK SC"];
+const FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Sans CJK SC", "Carlito"];
 
 fn family_stack(primary: &'static str) -> FontFamily<'static> {
     let mut v = Vec::with_capacity(FALLBACK.len() + 1);
