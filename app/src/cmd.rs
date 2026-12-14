@@ -142,6 +142,7 @@ pub enum Cmd {
     UnmergeCells,
     CellColor(Option<Rgb>),
     Orientation(bool),
+    DropCap(Option<DropCap>),
     PaintFormat,
     AddComment,
     /// Editing (false) or suggesting (true).
@@ -202,6 +203,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Print => {
             let (printers, default) = list_printers();
             let dest = default.as_deref().and_then(|d| printers.iter().position(|p| p == d)).unwrap_or(0);
+            let cur_pg = s.layout.caret(&s.ed.sel.focus, s.caret_page).map_or(0, |(p, _, _, _)| p as usize);
             s.print_dialog = crate::state::PrintDialog {
                 printers,
                 dest,
@@ -209,6 +211,8 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 range: TextEdit::new(format!("1-{}", s.layout.pages.len().max(1))),
                 copies: TextEdit::new("1"),
                 duplex: crate::state::PrintDuplex::OneSided,
+                media: 0,
+                preview_page: cur_pg.min(s.layout.pages.len().saturating_sub(1)),
             };
             s.dialog = Some(Dialog::Print);
         }
@@ -558,6 +562,11 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                     Err(e) => s.dialog = Some(Dialog::Error(e)),
                 }
             });
+        }
+        Cmd::DropCap(dc) => {
+            s.ed.now = s.now;
+            s.ed.format_para(move |p| p.drop_cap = dc);
+            s.after_edit(tx);
         }
         Cmd::Columns(n) => {
             edit_caret_section(s, |sect| {
@@ -2047,7 +2056,12 @@ pub fn execute_print(s: &mut App, tx: &mut Tx) {
         PrintDuplex::LongEdge => "two-sided-long-edge",
         PrintDuplex::ShortEdge => "two-sided-short-edge",
     };
-    cmd.arg("-o").arg(format!("sides={sides}")).arg(&path);
+    cmd.arg("-o").arg(format!("sides={sides}"));
+    const CUPS_MEDIA: &[Option<&str>] = &[None, Some("Letter"), Some("Legal"), Some("A4"), Some("A5")];
+    if let Some(Some(m)) = CUPS_MEDIA.get(s.print_dialog.media) {
+        cmd.arg("-o").arg(format!("media={m}"));
+    }
+    cmd.arg(&path);
     match cmd.output() {
         Ok(o) if o.status.success() => {
             let count = pages.as_ref().map_or(total, Vec::len);

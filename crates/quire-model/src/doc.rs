@@ -1151,6 +1151,12 @@ pub struct Settings {
     pub background: Option<Rgb>,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
     pub compat_mode: u8,
+    /// `w:endnotePr/w:pos w:val="sectEnd"`: place endnotes at each section end instead of doc end.
+    pub endnotes_at_section_end: bool,
+    /// `w:compat/w:suppressTopSpacing`: drop space before at the top of every page (even explicit breaks).
+    pub suppress_top_spacing: bool,
+    /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.
+    pub do_not_expand_shift_return: bool,
 }
 
 /// Everything a source package carried that we pass through untouched.

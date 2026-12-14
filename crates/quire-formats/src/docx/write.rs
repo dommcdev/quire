@@ -287,6 +287,19 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     onoff("w:keepNext", p.keep_next, &mut k);
     onoff("w:keepLines", p.keep_lines, &mut k);
     onoff("w:pageBreakBefore", p.page_break_before, &mut k);
+    if let Some(dc) = p.drop_cap {
+        let kind = match dc.kind {
+            DropCapKind::Drop => "drop",
+            DropCapKind::Margin => "margin",
+        };
+        k.push((
+            "w:framePr",
+            format!(
+                "<w:framePr w:dropCap=\"{kind}\" w:lines=\"{}\" w:hSpace=\"120\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
+                dc.lines.clamp(2, 10)
+            ),
+        ));
+    }
     onoff("w:widowControl", p.widow_control, &mut k);
     match p.numbering {
         Some(Some(nr)) => k.push(("w:numPr", format!("<w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{}\"/></w:numPr>", nr.level, nr.num_id))),

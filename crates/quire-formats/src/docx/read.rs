@@ -48,7 +48,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
+        settings.endnotes_at_section_end = x
+            .child("w:endnotePr")
+            .and_then(|e| e.child("w:pos"))
+            .and_then(|p| p.val())
+            == Some("sectEnd");
         if let Some(c) = x.child("w:compat") {
+            settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on())
+                || c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
+            settings.do_not_expand_shift_return = c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
             for s in c.children_named("w:compatSetting") {
                 if s.attr("w:name") == Some("compatibilityMode") {
                     settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
@@ -691,6 +699,19 @@ impl Reader<'_> {
                 "w:shd" => p.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
+                "w:framePr" => {
+                    if let Some(dc) = e.attr("w:dropCap") {
+                        let kind = match dc {
+                            "drop" => Some(DropCapKind::Drop),
+                            "margin" => Some(DropCapKind::Margin),
+                            _ => None,
+                        };
+                        if let Some(kind) = kind {
+                            let lines = e.int("w:lines").unwrap_or(3).clamp(2, 10) as u8;
+                            p.drop_cap = Some(DropCap { kind, lines });
+                        }
+                    }
+                }
                 "w:rPr" => mark = Some(self.read_rpr(e)),
                 "w:sectPr" => sect = Some(self.read_section_ref(e)),
                 "w:pPrChange" => {

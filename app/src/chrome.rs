@@ -297,6 +297,14 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .icon(&ic::IMAGE),
         )
         .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).checked(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).checked(landscape(s)))]).icon(&ic::ARTICLE))
+        .item(sub("Drop cap", {
+            let cur = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| p.props.drop_cap);
+            vec![
+                MenuEntry::item(item("None", Cmd::DropCap(None)).checked(cur.is_none())),
+                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
+                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
+            ]
+        }))
         .separator()
         .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"));
     let _ = in_table;
@@ -2148,7 +2156,26 @@ pub fn dialog(s: &App) -> Option<El> {
                 body = body.child(field(&d.range, "print-range", "e.g. 1-3, 5", |s| &mut s.print_dialog.range).on_submit(|s: &mut App, tx: &mut Tx| cmd::execute_print(s, tx)));
             }
             if is_printer {
+                const MEDIA_LABELS: &[&str] = &["Auto", "Letter", "Legal", "A4", "A5"];
+                let mut media_row = row().gap(4.0).w_full();
+                for (mi, &ml) in MEDIA_LABELS.iter().enumerate() {
+                    let on = d.media == mi;
+                    media_row = media_row.child(
+                        row()
+                            .h(26.0)
+                            .px(8.0)
+                            .center_y()
+                            .radius(13.0)
+                            .fill(if on { theme::active() } else { theme::toolbar() })
+                            .hover(theme::hover())
+                            .cursor(rune::Cursor::Pointer)
+                            .child(text(ml).font(theme::UI_SMALL).color(if on { theme::accent() } else { theme::text() }))
+                            .on_press(move |s: &mut App| s.print_dialog.media = mi),
+                    );
+                }
                 body = body
+                    .child(text("Paper size").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(media_row)
                     .child(
                         row()
                             .gap(12.0)
@@ -2165,8 +2192,79 @@ pub fn dialog(s: &App) -> Option<El> {
                             .child(radio("Short edge", d.duplex == PrintDuplex::ShortEdge, |s| s.print_dialog.duplex = PrintDuplex::ShortEdge)),
                     );
             }
-            body = body.child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(action_label, true, cmd::execute_print)));
-            card("Print", 440.0, body)
+            // Live miniature page thumbnail preview from DocLayout.
+            let pi = d.preview_page.min(total.saturating_sub(1));
+            let preview_pane = {
+                let mut sheet = el().size(164.0, 212.0).fill(Color::WHITE).outline(1.0, 0.0, theme::border()).shadow(2.0, 8.0, Color::srgba_u8(0, 0, 0, 35));
+                if let Some(pg) = s.layout.pages.get(pi) {
+                    let scale = (164.0 / pg.w.max(1.0)).min(212.0 / pg.h.max(1.0));
+                    let (sw, sh) = (pg.w * scale, pg.h * scale);
+                    let mut kids = Vec::new();
+                    for it in pg.items.iter().chain(pg.hf_items.iter()).take(180) {
+                        match it {
+                            quire_layout::Item::Para(pp) => {
+                                for li in pp.lines.start as usize..pp.lines.end as usize {
+                                    let l = &pp.layout.lines[li];
+                                    let lw = (l.right - l.left).max(0.0) * scale;
+                                    if lw > 1.0 {
+                                        let lx = (pp.x + l.left) * scale;
+                                        let ly = (pp.oy + l.top + l.height * 0.35) * scale;
+                                        let lh = (l.height * 0.35 * scale).clamp(1.0, 3.0);
+                                        kids.push(el().absolute(lx, ly).size(lw, lh).fill(Color::srgb(0x5F6368)));
+                                    }
+                                }
+                            }
+                            quire_layout::Item::Rect { x, y, w, h, color } => {
+                                kids.push(el().absolute(x * scale, y * scale).size((w * scale).max(0.5), (h * scale).max(0.5)).fill(Color::srgb(color.0)));
+                            }
+                            quire_layout::Item::Image { x, y, w, h, .. } | quire_layout::Item::Shape { x, y, w, h, .. } => {
+                                kids.push(el().absolute(x * scale, y * scale).size((w * scale).max(2.0), (h * scale).max(2.0)).fill(Color::srgb(0xD3E3FD)).outline(0.5, 0.0, Color::srgb(0x8AB4F8)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    sheet = el().size(sw, sh).fill(Color::WHITE).outline(1.0, 0.0, theme::border()).shadow(2.0, 8.0, Color::srgba_u8(0, 0, 0, 35)).children(kids);
+                }
+                let nav_btn = |lbl: &'static str, enabled: bool, delta: isize| {
+                    let e = row()
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(13.0)
+                        .fill(theme::toolbar())
+                        .child(text(lbl).font(theme::UI_SMALL).color(if enabled { theme::text() } else { theme::text_dim() }));
+                    if enabled {
+                        e.hover(theme::hover()).cursor(rune::Cursor::Pointer).on_press(move |s: &mut App| {
+                            let max = s.layout.pages.len().saturating_sub(1) as isize;
+                            s.print_dialog.preview_page = (s.print_dialog.preview_page as isize + delta).clamp(0, max) as usize;
+                        })
+                    } else {
+                        e
+                    }
+                };
+                col()
+                    .w(184.0)
+                    .gap(10.0)
+                    .center()
+                    .px(10.0)
+                    .py(10.0)
+                    .radius(8.0)
+                    .fill(theme::bg())
+                    .child(sheet)
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .child(nav_btn("‹", pi > 0, -1))
+                            .child(text(format!("{} / {total}", pi + 1)).font(theme::UI_SMALL).color(theme::text_dim()))
+                            .child(nav_btn("›", pi + 1 < total, 1)),
+                    )
+            };
+            let content = col()
+                .gap(14.0)
+                .w_full()
+                .child(row().gap(18.0).w_full().child(preview_pane).child(body.grow(1.0)))
+                .child(row().gap(8.0).w_full().child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(action_label, true, cmd::execute_print)));
+            card("Print", 640.0, content)
         }
         Dialog::Shortcuts => {
             let rows = [

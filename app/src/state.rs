@@ -133,6 +133,10 @@ pub struct PrintDialog {
     pub range: TextEdit,
     pub copies: TextEdit,
     pub duplex: PrintDuplex,
+    /// CUPS media/paper size index (`0` = Auto, `1` = Letter, `2` = Legal, `3` = A4, `4` = A5).
+    pub media: usize,
+    /// Currently previewed 0-based page index in the thumbnail pane.
+    pub preview_page: usize,
 }
 
 /// The table properties dialog: column width, minimum row height, cell padding and left indent

@@ -510,6 +510,20 @@ pub struct NumRef {
     pub level: u8,
 }
 
+/// Drop cap mode (`w:framePr/@w:dropCap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DropCapKind {
+    Drop,
+    Margin,
+}
+
+/// A paragraph drop cap (`w:framePr w:dropCap="drop"|"margin" w:lines="N"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DropCap {
+    pub kind: DropCapKind,
+    pub lines: u8,
+}
+
 /// Paragraph properties. `None` = inherit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParaProps {
@@ -538,6 +552,8 @@ pub struct ParaProps {
     pub shading: Option<Rgb>,
     pub outline_level: Option<u8>,
     pub bidi: Option<bool>,
+    /// Drop cap (`w:framePr/@w:dropCap`).
+    pub drop_cap: Option<DropCap>,
     /// Tracked paragraph formatting change (`w:pPrChange`): revision metadata + previous properties.
     pub format_change: Option<Arc<ParaFormatChange>>,
     /// Unmodelled `w:pPr` children, preserved verbatim.
@@ -570,6 +586,7 @@ impl ParaProps {
             shading,
             outline_level,
             bidi,
+            drop_cap,
             format_change,
             extra
         );

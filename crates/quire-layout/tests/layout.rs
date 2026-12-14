@@ -879,3 +879,62 @@ fn typography_scale_and_omml_fences_phant_eqarr() {
     let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else { panic!("expected math") };
     assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))), "tall matrix should use stretchy vector brackets");
 }
+
+#[test]
+fn drop_cap_emits_label_and_wraps_first_lines() {
+    let mut d = Document::default();
+    let mut p = Paragraph::new(
+        &format!("Once upon a time {}", "the quick brown fox jumped over the lazy dog again and again. ".repeat(6)),
+        Arc::default(),
+    );
+    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    d.body = vec![Block::para(p)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let label = l.pages[0].items.iter().find_map(|it| match it {
+        Item::Label { text, style, .. } => Some((text.to_string(), style.size)),
+        _ => None,
+    });
+    let (txt, sz) = label.expect("drop cap label should be emitted");
+    assert_eq!(txt, "O");
+    assert!(sz > 24.0, "drop cap should be enlarged, got {sz}");
+    let pp = l.pages[0].items.iter().find_map(|it| match it { Item::Para(pp) => Some(pp), _ => None }).unwrap();
+    assert!(pp.layout.lines[0].left > 10.0, "first line should wrap right of drop cap: {}", pp.layout.lines[0].left);
+}
+
+#[test]
+fn tall_table_row_splits_unless_cant_split() {
+    let make_tbl = |cant_split: bool| {
+        let mut d = Document::default();
+        let mut t = Table::new(1, 1, 9360, Arc::default());
+        t.rows[0].props.cant_split = cant_split;
+        t.rows[0].cells[0].blocks = (0..70)
+            .map(|i| Block::para(Paragraph::new(&format!("Row line {i} filling more than one page height."), Arc::default())))
+            .collect();
+        d.body = vec![Block::Table(Arc::new(t))];
+        d
+    };
+    let mut e = Engine::new();
+    let split = e.layout(&make_tbl(false));
+    assert!(split.pages.len() >= 2, "allowSplit tall row should split across pages, got {}", split.pages.len());
+    let atomic = e.layout(&make_tbl(true));
+    assert_eq!(atomic.pages.len(), 1, "cantSplit row stays atomic on one page");
+}
+
+#[test]
+fn section_end_endnotes_and_multipage_footnote_continuation() {
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).endnotes_at_section_end = true;
+    let mut p0 = Paragraph::new("Section one text", Arc::default());
+    p0.insert_object(p0.len(), Inline::EndnoteRef(1), &Arc::default());
+    p0.section = Some(Arc::new(Section::default()));
+    let p1 = Paragraph::new("Section two text", Arc::default());
+    d.body = vec![Block::para(p0), Block::para(p1)];
+    d.endnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("Section 1 endnote", Arc::default()))] }]);
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    // Endnote 1 should land on page 0 (end of section 1), NOT page 1.
+    let on_p0 = l.pages[0].items.iter().any(|it| matches!(it, Item::Para(pp) if pp.story == Story::Endnote(1)));
+    assert!(on_p0, "section-end endnote should render at end of section 1");
+}

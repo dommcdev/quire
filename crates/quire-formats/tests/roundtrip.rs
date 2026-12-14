@@ -1191,3 +1191,14 @@ fn tracked_format_changes_roundtrip_and_accept_reject() {
     assert_eq!(pa.props.align, Some(Align::Center));
     assert!(accepted.changes().is_empty());
 }
+
+#[test]
+fn drop_cap_roundtrip() {
+    let mut doc = Document::default();
+    let mut p = Paragraph::new("Once upon a time in a quiet valley.", Arc::default());
+    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    doc.body = vec![Block::para(p)];
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "dc.docx").unwrap();
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().props.drop_cap, Some(DropCap { kind: DropCapKind::Drop, lines: 3 }));
+}

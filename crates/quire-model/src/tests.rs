@@ -330,3 +330,19 @@ fn drag_drop_move_selection_and_undo() {
     assert!(e.move_selection(Pos::body(&[0], 0)));
     assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "gammaalpha beta ");
 }
+
+#[test]
+fn toggle_property_xor_in_char_style() {
+    let mut quote = Style::para("Quote", "Quote");
+    quote.chars.italic = Some(true);
+    let mut emph = Style::para("Emphasis", "Emphasis");
+    emph.kind = StyleKind::Character;
+    emph.chars.italic = Some(true);
+    let ss = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![quote, emph]);
+    // Italic character style inside italic paragraph style toggles off (upright).
+    let r = ss.resolve_char(Some("Quote"), &CharProps { style: Some("Emphasis".into()), ..Default::default() });
+    assert_eq!(r.italic, Some(false));
+    // Direct formatting still overrides explicitly.
+    let r2 = ss.resolve_char(Some("Quote"), &CharProps { style: Some("Emphasis".into()), italic: Some(true), ..Default::default() });
+    assert_eq!(r2.italic, Some(true));
+}

@@ -245,9 +245,26 @@ impl StyleSheet {
             }
         }
         if let Some(cs) = &direct.style {
+            // OOXML §17.7.3 toggle-property XOR semantics: a character style toggling on
+            // bold/italic/caps/smallCaps/strike when the paragraph style already has it on flips it off
+            // (e.g. Emphasis italic inside an italic blockquote becomes upright).
+            let mut char_style = CharProps::default();
             for s in self.chain(cs) {
-                out.merge_from(&s.chars);
+                char_style.merge_from(&s.chars);
             }
+            macro_rules! xor_toggle {
+                ($f:ident) => {
+                    if char_style.$f == Some(true) && out.$f == Some(true) {
+                        char_style.$f = Some(false);
+                    }
+                };
+            }
+            xor_toggle!(bold);
+            xor_toggle!(italic);
+            xor_toggle!(caps);
+            xor_toggle!(small_caps);
+            xor_toggle!(strike);
+            out.merge_from(&char_style);
         }
         let mut d = direct.clone();
         d.style = None;

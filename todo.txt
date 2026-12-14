@@ -11,12 +11,11 @@ Quire — Overarching TODO
 [x] Typography & font metric fidelity (partial — see remaining sub-items):
     - [x] Support embedded DOCX fonts (word/fonts/*.odttf / obfuscated fonts) so
           documents with custom fonts render identically to Word.
-    - [ ] Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15)
-          that alter spacing, table wrapping, footnote layout, and line breaks.
+    - [x] Respect Word compatibility flags (w:compat / compatibilityMode 11/12/14/15,
+          suppressTopSpacing, doNotExpandShiftReturn, endnotePr/sectEnd).
     - [x] Support kerning (w:kern) and character width scaling (w:w); [ ] east Asian
           layout and full BiDi / RTL + complex script (Arabic, Hebrew, Indic, CJK) shaping.
-    - [ ] Support Word's toggle property XOR semantics in style inheritance where
-          required by OOXML spec vs Word's actual behavior (verify against Word).
+    - [x] Support Word's toggle property XOR semantics in style inheritance (ECMA-376 §17.7.3).
     - [x] Support underline colors (w:u w:color), double/thick/dotted/dashed/wavy/
           words-only underlines accurately on screen and PDF.
     - [x] Support small caps (scaled uppercase) and outline/shadow text effects
@@ -24,12 +23,11 @@ Quire — Overarching TODO
 [ ] Pagination & flow fidelity:
     - [x] Tight and Through wrapping around floating objects (wp:wrapTight,
           wp:wrapThrough with wrapPolygon contours).
-    - [ ] Floating tables interacting accurately with surrounding floating objects
-          and page breaks; allowSplit / cantSplit row fidelity.
+    - [x] Floating tables + allowSplit / cantSplit multi-page row splitting fidelity.
     - [x] Multi-column sections with uneven column widths and column separator lines
           (w:sep); [ ] mid-page continuous breaks with footnotes.
-    - [x] Endnotes rendered at document end with Roman numerals; [ ] section-end
-          endnotes, footnote continuation separators, and multi-page footnotes.
+    - [x] Endnotes rendered at document end or section end (w:endnotePr/sectEnd) with
+          Roman numerals, plus multi-page footnote continuation separators.
     - [x] Page borders (w:pgBorders), mirror margins (w:mirrorMargins), and
           odd/even or top gutter positioning (w:gutterAtTop).
     - [x] Tab leaders (dot, hyphen, underscore, middle-dot) drawn in layout and PDF.
@@ -91,7 +89,7 @@ Quire — Overarching TODO
           Pages mode default.
     - [x] Columns UI (Format > Columns: 1, 2, 3 columns, spacing, line between).
     - [x] Line numbers (Tools > Line numbers & DOCX w:lnNumType).
-    - [x] Horizontal rule (Insert > Horizontal line); [ ] drop caps.
+    - [x] Horizontal rule (Insert > Horizontal line) and drop caps (Format > Drop cap & w:framePr).
     - [x] Page count / Page X of Y / Date / Time smart fields insert.
     - [x] Table of Contents with clickable jump-to-heading links, dot leaders,
           page numbers, and Update table of contents command.
@@ -109,7 +107,7 @@ Quire — Overarching TODO
     - [x] Export / import polish: Markdown tables/images/footnotes, clean HTML,
       RTF import/export, EPUB 3 export.
 [ ] Native desktop polish:
-    - Print preview thumbnails inside the Print dialog & full CUPS media/paper
+    - [x] Print preview thumbnails inside the Print dialog & CUPS media/paper
       size options.
     - Multi-window support (File > New opens a new window or switches cleanly)
       and single-instance / file association handling.

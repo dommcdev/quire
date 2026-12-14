@@ -774,6 +774,8 @@ struct Paginator<'a> {
     pending_after: f32,
     footnote_h: f32,
     footnotes: Vec<u32>,
+    /// Overflowing footnote items carried onto the next page beneath a continuation separator.
+    footnote_cont: Vec<(Item, f32)>,
     /// Column boxes (x, width) on the current page, the current column, where the column set
     /// starts on this page, and the lowest point any column reached.
     cols: Vec<(f32, f32)>,
@@ -1011,6 +1013,13 @@ impl<'a> Paginator<'a> {
         }
         self.finish_column_seps();
         self.finish_footnotes(eng);
+        // Drain any overflowing multi-page footnote continuation onto trailing pages.
+        let mut guard = 0;
+        while !self.footnote_cont.is_empty() && guard < 16 {
+            guard += 1;
+            self.new_page(eng, false);
+            self.finish_footnotes(eng);
+        }
         let s = self.sect.clone();
         let pt = units::twips_to_pt;
         let number = self.next_number;
@@ -1228,24 +1237,92 @@ impl<'a> Paginator<'a> {
         v
     }
 
-    /// Draws this page's footnotes above the bottom margin.
+    /// Draws this page's footnotes above the bottom margin, carrying any multi-page overflow onto
+    /// the next page beneath a full-width continuation separator.
     fn finish_footnotes(&mut self, eng: &mut Engine) {
-        if self.footnotes.is_empty() || self.out.pages.is_empty() {
+        if (self.footnotes.is_empty() && self.footnote_cont.is_empty()) || self.out.pages.is_empty() {
             self.footnotes.clear();
             return;
         }
         let ids = std::mem::take(&mut self.footnotes);
-        let mut y = self.bottom - self.footnote_h + 6.0;
+        let cont = std::mem::take(&mut self.footnote_cont);
+        let is_cont = !cont.is_empty();
         let x = self.col_x;
-        self.push(Item::Line { x, y: y - 4.0, w: 144.0, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
+        let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
+        let avail_h = self.footnote_h.min(max_fn_h);
+        let mut y = (self.bottom - avail_h + 6.0).max(self.top + 12.0);
+        let limit_y = self.bottom;
+        let sep_w = if is_cont { self.col_w } else { 144.0_f32.min(self.col_w) };
+        self.push(Item::Line { x, y: y - 4.0, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
+        let mut next_overflow: Vec<(Item, f32)> = Vec::new();
+        for (it, ih) in cont {
+            if y + ih <= limit_y + EPS || y <= self.top + 18.0 {
+                self.push(offset(&it, x, y));
+                y += ih;
+            } else {
+                next_overflow.push((it, ih));
+            }
+        }
         for id in ids {
             let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
             let mut tmp = Vec::new();
             let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp);
-            for it in &tmp {
-                self.push(offset(it, x, y));
+            if next_overflow.is_empty() && y + h <= limit_y + EPS {
+                for it in &tmp {
+                    self.push(offset(it, x, y));
+                }
+                y += h;
+            } else {
+                // Split footnote by paragraph/line across pages.
+                for it in tmp {
+                    match &it {
+                        Item::Para(pp) => {
+                            let n = pp.lines.len();
+                            let mut s_line = pp.lines.start as usize;
+                            let e_all = pp.lines.end as usize;
+                            if next_overflow.is_empty() && s_line < e_all {
+                                let mut take_end = s_line;
+                                let mut dy = 0.0f32;
+                                while take_end < e_all && y + dy + pp.layout.lines[take_end].height <= limit_y + EPS {
+                                    dy += pp.layout.lines[take_end].height;
+                                    take_end += 1;
+                                }
+                                if take_end > s_line {
+                                    let mut piece = pp.clone();
+                                    let top0 = piece.layout.lines[s_line].top;
+                                    piece.lines = s_line as u32..take_end as u32;
+                                    piece.x += x;
+                                    piece.oy = y - top0;
+                                    self.push(Item::Para(piece));
+                                    y += dy;
+                                    s_line = take_end;
+                                }
+                            }
+                            if s_line < e_all {
+                                let mut rem = pp.clone();
+                                let top0 = rem.layout.lines[s_line].top;
+                                let rem_h: f32 = rem.layout.lines[s_line..e_all].iter().map(|l| l.height).sum();
+                                rem.lines = s_line as u32..e_all as u32;
+                                rem.oy = -top0;
+                                next_overflow.push((Item::Para(rem), rem_h));
+                            }
+                            let _ = n;
+                        }
+                        other => {
+                            if next_overflow.is_empty() && y + 12.0 <= limit_y + EPS {
+                                self.push(offset(other, x, y));
+                            } else {
+                                next_overflow.push((other.clone(), 12.0));
+                            }
+                        }
+                    }
+                }
             }
-            y += h;
+        }
+        if !next_overflow.is_empty() {
+            let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + 10.0;
+            self.footnote_cont = next_overflow;
+            self.footnote_h = cont_h;
         }
     }
 
@@ -1266,9 +1343,13 @@ impl<'a> Paginator<'a> {
         }
     }
 
-    /// Lays out document endnotes after the body text, paginating across pages if needed.
-    fn place_endnotes(&mut self, eng: &mut Engine) {
-        if self.doc.endnotes.is_empty() {
+    /// Lays out document endnotes (or a subset for section-end endnotes), paginating across pages if needed.
+    fn place_endnotes_for(&mut self, eng: &mut Engine, ids: Option<&[u32]>) {
+        let notes: Vec<&Note> = match ids {
+            Some(list) => list.iter().filter_map(|id| self.doc.endnotes.iter().find(|n| n.id == *id)).collect(),
+            None => self.doc.endnotes.iter().collect(),
+        };
+        if notes.is_empty() {
             return;
         }
         if self.cols.len() > 1 {
@@ -1310,7 +1391,7 @@ impl<'a> Paginator<'a> {
         self.y += 10.0;
         self.at_top = false;
         let doc = self.doc;
-        for note in doc.endnotes.iter() {
+        for note in notes {
             let mut tmp = Vec::new();
             let h = layout_unpaged(
                 eng,
@@ -1347,6 +1428,32 @@ impl<'a> Paginator<'a> {
 
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
         let doc = self.doc;
+        // Drop cap: split off the leading character, emit a large Label, and exclude its box for `Drop`.
+        let drop_cap_opt = doc.styles.resolve_para(&para.props, &doc.numbering).drop_cap;
+        let mut drop_cap_para: Option<Paragraph> = None;
+        let mut drop_cap_draw: Option<(Arc<str>, crate::DrawStyle, f32, f32, DropCapKind)> = None;
+        if let Some(dc) = drop_cap_opt
+            && let Some(ch) = para.text.chars().next()
+            && !ch.is_whitespace()
+            && ch != OBJ
+            && para.text.len() > ch.len_utf8()
+        {
+            let first_len = ch.len_utf8();
+            let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
+            let mut cap_style = eng.shaper.draw_style(doc, para_style.as_deref(), &para.props_at(first_len)).0;
+            let base_lh = (cap_style.size * 1.15).max(12.0);
+            let lines = dc.lines.clamp(2, 10) as f32;
+            cap_style.size = base_lh * lines * 0.88;
+            let cap_txt: Arc<str> = ch.to_string().into();
+            let cap_w = eng.shaper.measure(&cap_txt, &cap_style);
+            let cap_h = base_lh * lines;
+            let mut rest = para.clone();
+            rest.remove_range(0, first_len);
+            rest.touch();
+            drop_cap_para = Some(rest);
+            drop_cap_draw = Some((cap_txt, cap_style, cap_w, cap_h, dc.kind));
+        }
+        let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_for(eng, doc, para, counter);
         let base = eng.para_layout(doc, para, self.col_w, label.clone(), None);
         let mut pl = base.clone();
@@ -1357,8 +1464,8 @@ impl<'a> Paginator<'a> {
         let n0 = pl.lines.len();
         let gap = |s: &Self| -> f32 {
             if s.at_top {
-                // Space before is dropped at the top of a page the text flowed onto.
-                if s.explicit_top { pl.geom.before } else { 0.0 }
+                // Space before is dropped at the top of a page the text flowed onto (or always under suppressTopSpacing).
+                if s.explicit_top && !doc.settings.suppress_top_spacing { pl.geom.before } else { 0.0 }
             } else {
                 gap_before(s.prev.as_ref(), &pl)
             }
@@ -1388,6 +1495,24 @@ impl<'a> Paginator<'a> {
         self.y += before;
         let join = if has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
         self.y += join.top_pad;
+        if let Some((cap_txt, cap_style, cap_w, cap_h, kind)) = drop_cap_draw {
+            let cap_x = match kind {
+                DropCapKind::Drop => self.col_x + g.left,
+                DropCapKind::Margin => (self.col_x - cap_w - 6.0).max(4.0),
+            };
+            let baseline = self.y + cap_h * 0.82;
+            self.push(Item::Label { x: cap_x, baseline, text: cap_txt, style: cap_style });
+            if kind == DropCapKind::Drop {
+                self.excl.push(Excl {
+                    x0: cap_x,
+                    x1: cap_x + cap_w + 5.0,
+                    y0: self.y - 1.0,
+                    y1: self.y + cap_h - 1.0,
+                    full: false,
+                    side: WrapSide::Right,
+                });
+            }
+        }
         let mut start = 0usize;
         // Where floating images were placed for: (page count, column, excl length before).
         let mut floats_at: Option<(usize, usize, usize)> = None;
@@ -1542,21 +1667,106 @@ impl<'a> Paginator<'a> {
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
-            if self.y + row.height > self.bottom + EPS && !self.at_top {
-                let e = edges(self);
-                let pg = self.page_no();
-                self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
-                self.advance(eng, false);
-                seg_top = self.y;
-                // Repeat header rows.
-                if !header_rows.contains(&ri) {
-                    for &hr in &header_rows {
-                        let r = &tl.rows[hr];
-                        for it in &r.items {
-                            let it = offset(it, self.col_x + tl.x, self.y);
-                            self.push(it);
+            let cant_split = t.rows.get(ri).is_some_and(|r| r.props.cant_split);
+            let avail = self.bottom - self.y;
+            if self.y + row.height > self.bottom + EPS {
+                let page_h = self.bottom - self.top;
+                // Split tall rows across pages when `!cant_split` and either the row exceeds a full page
+                // or enough room (>= 40pt) remains on the current page.
+                let can_split_row = !cant_split && (row.height > page_h - EPS || (avail >= 40.0 && !self.at_top));
+                if can_split_row && row.items.iter().any(|it| matches!(it, Item::Para(_))) {
+                    let mut cut_y = 0.0f32;
+                    let mut remaining_h = row.height;
+                    while remaining_h > EPS {
+                        let space = (self.bottom - self.y).max(24.0);
+                        let slice_h = remaining_h.min(space);
+                        let y_lo = cut_y;
+                        let y_hi = cut_y + slice_h;
+                        for it in &row.items {
+                            match it {
+                                Item::Para(pp) => {
+                                    let mut s_l = None;
+                                    let mut e_l = 0usize;
+                                    for li in pp.lines.start as usize..pp.lines.end as usize {
+                                        let lt = pp.oy + pp.layout.lines[li].top;
+                                        let lb = lt + pp.layout.lines[li].height;
+                                        if lb > y_lo + EPS && lt < y_hi - EPS {
+                                            s_l.get_or_insert(li);
+                                            e_l = li + 1;
+                                        }
+                                    }
+                                    if let Some(sl) = s_l {
+                                        let mut piece = pp.clone();
+                                        piece.lines = sl as u32..e_l as u32;
+                                        piece.x += self.col_x + tl.x;
+                                        piece.oy += self.y - y_lo;
+                                        self.push(Item::Para(piece));
+                                    }
+                                }
+                                Item::Rect { x, y, w, h, color } => {
+                                    let ry0 = y.max(y_lo);
+                                    let ry1 = (y + h).min(y_hi);
+                                    if ry1 > ry0 + EPS {
+                                        self.push(Item::Rect { x: self.col_x + tl.x + x, y: self.y + (ry0 - y_lo), w: *w, h: ry1 - ry0, color: *color });
+                                    }
+                                }
+                                Item::Line { x, y, w, h, color, style } => {
+                                    if *h > *w {
+                                        let ly0 = y.max(y_lo);
+                                        let ly1 = (y + h).min(y_hi);
+                                        if ly1 > ly0 + EPS {
+                                            self.push(Item::Line { x: self.col_x + tl.x + x, y: self.y + (ly0 - y_lo), w: *w, h: ly1 - ly0, color: *color, style: *style });
+                                        }
+                                    } else if *y >= y_lo - EPS && *y <= y_hi + EPS {
+                                        self.push(Item::Line { x: self.col_x + tl.x + x, y: self.y + (y - y_lo), w: *w, h: *h, color: *color, style: *style });
+                                    }
+                                }
+                                other => {
+                                    if cut_y < EPS {
+                                        self.push(offset(other, self.col_x + tl.x, self.y));
+                                    }
+                                }
+                            }
                         }
-                        self.y += r.height;
+                        self.y += slice_h;
+                        self.at_top = false;
+                        cut_y += slice_h;
+                        remaining_h -= slice_h;
+                        if remaining_h > EPS {
+                            let e = edges(self);
+                            let pg = self.page_no();
+                            self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+                            self.advance(eng, false);
+                            seg_top = self.y;
+                            if !header_rows.contains(&ri) {
+                                for &hr in &header_rows {
+                                    let r = &tl.rows[hr];
+                                    for it in &r.items {
+                                        self.push(offset(it, self.col_x + tl.x, self.y));
+                                    }
+                                    self.y += r.height;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if !self.at_top {
+                    let e = edges(self);
+                    let pg = self.page_no();
+                    self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+                    self.advance(eng, false);
+                    seg_top = self.y;
+                    // Repeat header rows.
+                    if !header_rows.contains(&ri) {
+                        for &hr in &header_rows {
+                            let r = &tl.rows[hr];
+                            for it in &r.items {
+                                let it = offset(it, self.col_x + tl.x, self.y);
+                                self.push(it);
+                            }
+                            self.y += r.height;
+                        }
                     }
                 }
             }
@@ -1627,6 +1837,13 @@ impl<'a> Paginator<'a> {
         }
         self.finish_column_seps();
         self.finish_footnotes(eng);
+        // Drain any overflowing multi-page footnote continuation onto trailing pages.
+        let mut guard = 0;
+        while !self.footnote_cont.is_empty() && guard < 16 {
+            guard += 1;
+            self.new_page(eng, false);
+            self.finish_footnotes(eng);
+        }
         for (pi, page) in self.out.pages.iter().enumerate() {
             for (k, it) in page.items.iter().enumerate() {
                 if let Item::Para(pp) = it {
@@ -1700,6 +1917,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         pending_after: 0.0,
         footnote_h: 0.0,
         footnotes: Vec::new(),
+        footnote_cont: Vec::new(),
         cols: Vec::new(),
         col: 0,
         region_top: 0.0,
@@ -1724,13 +1942,30 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         } else {
             p.place_range(eng, range.clone(), &mut counter);
         }
+        if !p.stopped_early && doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty() {
+            let mut ids = Vec::new();
+            for bi in range.clone() {
+                if let Block::Para(para) = &doc.body[bi] {
+                    for o in &para.objects {
+                        if let Inline::EndnoteRef(id) = o
+                            && !ids.contains(id)
+                        {
+                            ids.push(*id);
+                        }
+                    }
+                }
+            }
+            if !ids.is_empty() {
+                p.place_endnotes_for(eng, Some(&ids));
+            }
+        }
     }
     if p.out.pages.is_empty() {
         let s = doc.final_section.clone();
         p.begin_section(eng, 0, &s);
     }
-    if !p.stopped_early {
-        p.place_endnotes(eng);
+    if !p.stopped_early && !doc.settings.endnotes_at_section_end {
+        p.place_endnotes_for(eng, None);
     }
     p.finish(eng)
 }
