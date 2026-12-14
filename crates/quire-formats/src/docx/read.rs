@@ -1734,11 +1734,12 @@ impl Reader<'_> {
                     _ => VAlign::Top,
                 };
                 // WordArt's plain warp stretches the text over the shape.
-                // WordArt warps: curved ones follow an ellipse; the rest stretch over the shape.
+                // WordArt warps: the plain one stretches the text over the shape, curved ones
+                // follow its ellipse; others (waves, inflations…) are drawn as ordinary text.
                 match b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) {
-                    None | Some("textNoShape") => {}
+                    Some("textPlain") => part.fit_text = true,
                     Some(w @ ("textArchUp" | "textArchDown" | "textCircle" | "textArchUpPour" | "textArchDownPour" | "textCirclePour")) => part.warp = Some(w.trim_end_matches("Pour").into()),
-                    Some(_) => part.fit_text = true,
+                    _ => {}
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
                 part.text_rot = match b.attr("vert") {
