@@ -1537,6 +1537,9 @@ pub fn dialog(s: &App) -> Option<El> {
                 ("Show outline", "Ctrl+Alt+A"),
                 ("Non-printing characters", "Ctrl+Shift+P"),
                 ("Compact mode (hide menus)", "Ctrl+Shift+F"),
+                ("Suggesting / editing mode", "Ctrl+Alt+Shift+X / Z"),
+                ("Version history", "Ctrl+Alt+Shift+H"),
+                ("Crop the selected image", "Double-click it"),
                 ("Lists and headings while typing", "* , 1. , [] , # then space"),
             ];
             let mut list = col().gap(6.0).w_full();
