@@ -416,7 +416,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 continue;
             }
             if let Kind::Object(o) = c.kind
-                && let Some(ObjBox::Image { h, floating: false, .. }) = shaped.objects.get(o as usize)
+                && let Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) = shaped.objects.get(o as usize)
             {
                 asc = asc.max(*h);
                 continue;

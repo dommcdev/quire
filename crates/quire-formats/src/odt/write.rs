@@ -565,7 +565,7 @@ impl Ctx<'_> {
                     .unwrap_or_default();
                 out.push_str(&escape(&t));
             }
-            Inline::Opaque(_) => {}
+            Inline::Opaque(_) | Inline::Shape(_) => {}
         }
     }
 

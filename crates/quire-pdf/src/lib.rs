@@ -9,7 +9,8 @@ use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::Image;
 use krilla::page::PageSettings;
-use krilla::paint::Fill;
+use krilla::num::NormalizedF32;
+use krilla::paint::{Fill, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace};
@@ -179,6 +180,7 @@ impl Ctx<'_> {
                     let media = media.clone();
                     self.draw_image(s, &media, *x, *y, *w, *h);
                 }
+                Item::Shape { front: false, .. } => self.shape(s, it),
                 _ => {}
             }
         }
@@ -187,13 +189,64 @@ impl Ctx<'_> {
                 self.para(s, pp);
             }
         }
-        // Images in front of text.
+        // Images and shapes in front of text.
         for it in items {
-            if let Item::Image { x, y, w, h, media, front: true, .. } = it {
-                let media = media.clone();
-                self.draw_image(s, &media, *x, *y, *w, *h);
+            match it {
+                Item::Image { x, y, w, h, media, front: true, .. } => {
+                    let media = media.clone();
+                    self.draw_image(s, &media, *x, *y, *w, *h);
+                }
+                Item::Shape { front: true, .. } => self.shape(s, it),
+                _ => {}
             }
         }
+    }
+
+    /// A drawing: each part's outline filled and stroked, pictures, then its text.
+    fn shape(&mut self, s: &mut Surface, it: &Item) {
+        let Item::Shape { x, y, w, h, drawing, text, .. } = it else { return };
+        for part in &drawing.parts {
+            let [rx, ry, rw, rh] = part.rect;
+            let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+            if let Some(m) = &part.image {
+                let m = m.clone();
+                self.draw_image(s, &m, px, py, pw, ph);
+                continue;
+            }
+            for c in quire_layout::geom::part_contours(part, pw, ph) {
+                let mut pb = PathBuilder::new();
+                for (i, p) in c.points.iter().enumerate() {
+                    if i == 0 {
+                        pb.move_to(px + p[0], py + p[1]);
+                    } else {
+                        pb.line_to(px + p[0], py + p[1]);
+                    }
+                }
+                if c.closed {
+                    pb.close();
+                }
+                let Some(path) = pb.finish() else { continue };
+                let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
+                    (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
+                };
+                let fill = (c.fill && c.closed).then_some(part.fill).flatten().map(|f| {
+                    let (paint, opacity) = paint(f);
+                    Fill { paint, opacity, ..Default::default() }
+                });
+                let stroke = c.stroke.then_some(part.line).flatten().map(|l| {
+                    let (paint, opacity) = paint(l);
+                    Stroke { paint, opacity, width: part.line_w.max(0.25), ..Default::default() }
+                });
+                if fill.is_none() && stroke.is_none() {
+                    continue;
+                }
+                s.set_fill(fill);
+                s.set_stroke(stroke);
+                s.draw_path(&path);
+                s.set_stroke(None);
+            }
+        }
+        self.items(s, text);
     }
 }
 

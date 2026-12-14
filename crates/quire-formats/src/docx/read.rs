@@ -991,11 +991,12 @@ impl Reader<'_> {
                     }
                 }
                 "w:drawing" => {
+                    let at = p.len();
                     if let Some(img) = self.read_drawing(c) {
-                        let at = p.len();
                         p.insert_object(at, Inline::Image(img), &props);
+                    } else if let Some(sh) = self.read_shape_drawing(c, c) {
+                        p.insert_object(at, Inline::Shape(Arc::new(sh)), &props);
                     } else {
-                        let at = p.len();
                         p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
                     }
                 }
@@ -1010,7 +1011,10 @@ impl Reader<'_> {
                         }
                         _ => match self.read_vml_picture(c) {
                             Some(img) => p.insert_object(at, Inline::Image(img), &props),
-                            None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
+                            None => match c.find("w:drawing").and_then(|d| self.read_shape_drawing(d, c)) {
+                                Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
+                                None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
+                            },
                         },
                     }
                 }
@@ -1079,19 +1083,9 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
-    fn read_drawing(&mut self, d: &El) -> Option<Image> {
-        let (container, anchored) = match d.child("wp:inline") {
-            Some(i) => (i, false),
-            None => (d.child("wp:anchor")?, true),
-        };
-        let ext = container.child("wp:extent")?;
-        let cx = ext.int("cx").unwrap_or(0);
-        let cy = ext.int("cy").unwrap_or(0);
-        let blip = container.find("a:blip")?;
-        let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
-        let media = self.media_for(rid)?;
-        let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
-        let anchor = anchored.then(|| {
+    /// A `wp:anchor`'s placement.
+    fn read_anchor(&self, container: &El) -> Option<Anchor> {
+        Some({
             let pos = |name: &str| -> (AnchorRel, i64, Option<PosAlign>) {
                 let Some(p) = container.child(name) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
@@ -1119,7 +1113,22 @@ impl Reader<'_> {
             };
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
             Anchor { wrap, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist }
-        });
+        })
+    }
+
+    fn read_drawing(&mut self, d: &El) -> Option<Image> {
+        let (container, anchored) = match d.child("wp:inline") {
+            Some(i) => (i, false),
+            None => (d.child("wp:anchor")?, true),
+        };
+        let ext = container.child("wp:extent")?;
+        let cx = ext.int("cx").unwrap_or(0);
+        let cy = ext.int("cy").unwrap_or(0);
+        let blip = container.find("a:blip")?;
+        let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
+        let media = self.media_for(rid)?;
+        let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
+        let anchor = if anchored { self.read_anchor(container) } else { None };
         Some(Image { media, cx, cy, alt, anchor, source_xml: Some(d.to_xml().into()) })
     }
 
@@ -1251,5 +1260,319 @@ fn text_of(n: &Node) -> String {
     match n {
         Node::Text(t) => t.clone(),
         Node::El(e) => e.text(),
+    }
+}
+
+// ---- shapes ---------------------------------------------------------------------------------
+
+/// `rgb` (0xRRGGBB) through DrawingML colour modifiers (lumMod, lumOff, shade, tint, alpha).
+fn color_mods(rgb: u32, e: &El) -> u32 {
+    let (mut r, mut g, mut b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
+    let mut alpha = 1.0f32;
+    for m in e.elements() {
+        let v = m.int("val").unwrap_or(100_000) as f32 / 100_000.0;
+        match m.local() {
+            "lumMod" | "lumOff" => {
+                // In HSL.
+                let mx = r.max(g).max(b);
+                let mn = r.min(g).min(b);
+                let mut l = (mx + mn) / 2.0;
+                let d = mx - mn;
+                let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+                let h = if d == 0.0 {
+                    0.0
+                } else if mx == r {
+                    ((g - b) / d).rem_euclid(6.0)
+                } else if mx == g {
+                    (b - r) / d + 2.0
+                } else {
+                    (r - g) / d + 4.0
+                };
+                if m.local() == "lumMod" {
+                    l *= v;
+                } else {
+                    l += v;
+                }
+                let l = l.clamp(0.0, 1.0);
+                let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+                let x = c * (1.0 - ((h).rem_euclid(2.0) - 1.0).abs());
+                let (r1, g1, b1) = match h as i32 {
+                    0 => (c, x, 0.0),
+                    1 => (x, c, 0.0),
+                    2 => (0.0, c, x),
+                    3 => (0.0, x, c),
+                    4 => (x, 0.0, c),
+                    _ => (c, 0.0, x),
+                };
+                let m0 = l - c / 2.0;
+                (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
+            }
+            "shade" => (r, g, b) = (r * v, g * v, b * v),
+            "tint" => (r, g, b) = (1.0 - (1.0 - r) * v, 1.0 - (1.0 - g) * v, 1.0 - (1.0 - b) * v),
+            "alpha" => alpha = v,
+            _ => {}
+        }
+    }
+    let q = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u32;
+    q(r) << 24 | q(g) << 16 | q(b) << 8 | q(alpha)
+}
+
+impl Reader<'_> {
+    /// A colour element's value (`a:srgbClr`, `a:schemeClr`, …) inside `parent`, as RGBA.
+    fn dml_color(&self, parent: &El, placeholder: Option<u32>) -> Option<u32> {
+        for c in parent.elements() {
+            let base = match c.local() {
+                "srgbClr" => c.attr("val").and_then(|v| u32::from_str_radix(v, 16).ok()),
+                "sysClr" => c.attr("lastClr").and_then(|v| u32::from_str_radix(v, 16).ok()).or(Some(0)),
+                "prstClr" => Some(match c.attr("val").unwrap_or("black") {
+                    "white" => 0xFFFFFF,
+                    "red" => 0xFF0000,
+                    "green" => 0x008000,
+                    "blue" => 0x0000FF,
+                    "yellow" => 0xFFFF00,
+                    "gray" | "grey" => 0x808080,
+                    _ => 0,
+                }),
+                "schemeClr" => {
+                    let v = c.attr("val").unwrap_or("");
+                    if v == "phClr" {
+                        placeholder.map(|p| p >> 8)
+                    } else {
+                        let name = match v {
+                            "tx1" => "dark1",
+                            "bg1" => "light1",
+                            "tx2" => "dark2",
+                            "bg2" => "light2",
+                            "dk1" => "dark1",
+                            "lt1" => "light1",
+                            "dk2" => "dark2",
+                            "lt2" => "light2",
+                            "hlink" => "hyperlink",
+                            o => o,
+                        };
+                        self.theme.color(name).map(|r| r.0)
+                    }
+                }
+                _ => continue,
+            };
+            return base.map(|b| color_mods(b, c));
+        }
+        None
+    }
+
+    /// Fill from `a:solidFill`/`a:gradFill`/`a:noFill` in `sp_pr`, else from the style's
+    /// `a:fillRef`. `Some(None)` is an explicit no fill.
+    fn dml_fill(&self, sp_pr: Option<&El>, style: Option<&El>) -> Option<u32> {
+        if let Some(p) = sp_pr {
+            for c in p.elements() {
+                match c.local() {
+                    "noFill" => return None,
+                    "solidFill" => return self.dml_color(c, None),
+                    "gradFill" => {
+                        // The middle stop stands in for the gradient.
+                        let stops: Vec<&El> = c.find("a:gsLst").map(|l| l.children_named("a:gs").collect()).unwrap_or_default();
+                        return stops.get(stops.len() / 2).and_then(|s| self.dml_color(s, None));
+                    }
+                    "blipFill" | "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
+                    _ => {}
+                }
+            }
+        }
+        let r = style?.child("a:fillRef")?;
+        if r.int("idx").unwrap_or(0) == 0 {
+            return None;
+        }
+        self.dml_color(r, None)
+    }
+
+    /// Outline colour and width (points).
+    fn dml_line(&self, sp_pr: Option<&El>, style: Option<&El>) -> (Option<u32>, f32) {
+        let ln = sp_pr.and_then(|p| p.child("a:ln"));
+        let w = ln.and_then(|l| l.int("w")).map(|w| w as f32 / 12_700.0);
+        if let Some(l) = ln {
+            if l.child("a:noFill").is_some() {
+                return (None, 0.0);
+            }
+            if let Some(f) = l.child("a:solidFill") {
+                return (self.dml_color(f, None), w.unwrap_or(0.75));
+            }
+            if let Some(f) = l.child("a:gradFill").and_then(|g| g.find("a:gs")) {
+                return (self.dml_color(f, None), w.unwrap_or(0.75));
+            }
+        }
+        if let Some(r) = style.and_then(|s| s.child("a:lnRef")) {
+            let idx = r.int("idx").unwrap_or(0);
+            if idx > 0 {
+                return (self.dml_color(r, None), w.unwrap_or([0.5, 0.75, 1.5][(idx as usize - 1).min(2)]));
+            }
+        }
+        (None, 0.0)
+    }
+
+    fn dml_geom(sp_pr: Option<&El>) -> Geom {
+        let Some(p) = sp_pr else { return Geom::Preset("rect".into(), Vec::new()) };
+        if let Some(g) = p.child("a:prstGeom") {
+            let adj: Vec<i64> = g
+                .find("a:avLst")
+                .map(|l| l.children_named("a:gd").filter_map(|gd| gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())).collect())
+                .unwrap_or_default();
+            return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adj);
+        }
+        if let Some(cg) = p.child("a:custGeom") {
+            let mut paths = Vec::new();
+            for path in cg.find("a:pathLst").map(|l| l.children_named("a:path").collect::<Vec<_>>()).unwrap_or_default() {
+                let (w, h) = (path.int("w").unwrap_or(0) as f32, path.int("h").unwrap_or(0) as f32);
+                let mut d = String::new();
+                let pt = |e: &El| -> Option<(f32, f32)> { Some((e.int("x")? as f32, e.int("y")? as f32)) };
+                let mut cur = (0.0f32, 0.0f32);
+                for c in path.elements() {
+                    let pts: Vec<(f32, f32)> = c.children_named("a:pt").filter_map(pt).collect();
+                    match c.local() {
+                        "moveTo" => {
+                            if let Some(&(x, y)) = pts.first() {
+                                d.push_str(&format!("M{x} {y} "));
+                                cur = (x, y);
+                            }
+                        }
+                        "lnTo" => {
+                            if let Some(&(x, y)) = pts.first() {
+                                d.push_str(&format!("L{x} {y} "));
+                                cur = (x, y);
+                            }
+                        }
+                        "cubicBezTo" if pts.len() == 3 => {
+                            d.push_str(&format!("C{} {} {} {} {} {} ", pts[0].0, pts[0].1, pts[1].0, pts[1].1, pts[2].0, pts[2].1));
+                            cur = pts[2];
+                        }
+                        "quadBezTo" if pts.len() == 2 => {
+                            d.push_str(&format!("Q{} {} {} {} ", pts[0].0, pts[0].1, pts[1].0, pts[1].1));
+                            cur = pts[1];
+                        }
+                        "arcTo" => {
+                            // wR, hR, stAng, swAng (60000ths of a degree) from the current point.
+                            let (wr, hr) = (c.int("wR").unwrap_or(0) as f32, c.int("hR").unwrap_or(0) as f32);
+                            let st = c.int("stAng").unwrap_or(0) as f32 / 60_000.0;
+                            let sw = c.int("swAng").unwrap_or(0) as f32 / 60_000.0;
+                            let (a0, a1) = (st.to_radians(), (st + sw).to_radians());
+                            let (cx, cy) = (cur.0 - wr * a0.cos(), cur.1 - hr * a0.sin());
+                            // Flattened into line segments.
+                            let n = ((sw.abs() / 10.0).ceil() as usize).max(2);
+                            for k in 1..=n {
+                                let a = a0 + (a1 - a0) * k as f32 / n as f32;
+                                d.push_str(&format!("L{} {} ", cx + wr * a.cos(), cy + hr * a.sin()));
+                            }
+                            cur = (cx + wr * a1.cos(), cy + hr * a1.sin());
+                        }
+                        "close" => d.push_str("Z "),
+                        _ => {}
+                    }
+                }
+                let filled = path.attr("fill") != Some("none");
+                let stroked = path.attr("stroke") != Some("0") && path.attr("stroke") != Some("false");
+                paths.push((w, h, d.into(), filled, stroked));
+            }
+            return Geom::Paths(paths);
+        }
+        Geom::Preset("rect".into(), Vec::new())
+    }
+
+    /// One `wps:wsp` (or `pic:pic`) as a part placed at `rect` in the drawing.
+    fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool)) -> Option<ShapePart> {
+        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr"));
+        let style = sp.child("wps:style");
+        let mut part = ShapePart {
+            rect,
+            rot,
+            flip_h: flips.0,
+            flip_v: flips.1,
+            geom: Self::dml_geom(sp_pr),
+            fill: None,
+            line: None,
+            line_w: 0.0,
+            image: None,
+            text: Vec::new(),
+            insets: [7.2, 3.6, 7.2, 3.6],
+            v_align: VAlign::Top,
+        };
+        if sp.local() == "pic" {
+            let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
+            part.image = self.media_for(rid);
+        } else {
+            part.fill = self.dml_fill(sp_pr, style);
+            (part.line, part.line_w) = self.dml_line(sp_pr, style);
+            if let Some(tb) = sp.find("w:txbxContent") {
+                let mut blocks = Vec::new();
+                self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);
+                part.text = blocks;
+            }
+            if let Some(b) = sp.child("wps:bodyPr") {
+                let ins = |n: &str, d: f32| b.int(n).map_or(d, |v| v as f32 / 12_700.0);
+                part.insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
+                part.v_align = match b.attr("anchor") {
+                    Some("ctr") => VAlign::Center,
+                    Some("b") => VAlign::Bottom,
+                    _ => VAlign::Top,
+                };
+            }
+        }
+        Some(part)
+    }
+
+    /// The parts of a group, mapped from its child coordinates into `outer` (fractions).
+    fn dml_group(&mut self, g: &El, outer: [f32; 4], out: &mut Vec<ShapePart>) {
+        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("wpg:grpSpPr")).and_then(|p| p.child("a:xfrm"));
+        let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
+        let (cox, coy) = (v(xf.and_then(|x| x.child("a:chOff")), "x"), v(xf.and_then(|x| x.child("a:chOff")), "y"));
+        let (cex, cey) = (v(xf.and_then(|x| x.child("a:chExt")), "cx").max(1.0), v(xf.and_then(|x| x.child("a:chExt")), "cy").max(1.0));
+        for c in g.elements() {
+            let (pr, is_group) = match c.name.as_str() {
+                "wps:wsp" => (c.child("wps:spPr"), false),
+                "pic:pic" => (c.child("pic:spPr"), false),
+                "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                _ => continue,
+            };
+            let xf = pr.and_then(|p| p.child("a:xfrm"));
+            let (ox, oy) = (v(xf.and_then(|x| x.child("a:off")), "x"), v(xf.and_then(|x| x.child("a:off")), "y"));
+            let (ex, ey) = (v(xf.and_then(|x| x.child("a:ext")), "cx"), v(xf.and_then(|x| x.child("a:ext")), "cy"));
+            let rect = [outer[0] + (ox - cox) / cex * outer[2], outer[1] + (oy - coy) / cey * outer[3], ex / cex * outer[2], ey / cey * outer[3]];
+            let rot = xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
+            let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
+            if is_group {
+                self.dml_group(c, rect, out);
+            } else if let Some(p) = self.dml_part(c, rect, rot, flips) {
+                out.push(p);
+            }
+        }
+    }
+
+    /// A drawing that isn't a single picture: a shape, text box, group or canvas.
+    fn read_shape_drawing(&mut self, d: &El, source: &El) -> Option<Drawing> {
+        let (container, anchored) = match d.child("wp:inline") {
+            Some(i) => (i, false),
+            None => (d.child("wp:anchor")?, true),
+        };
+        let ext = container.child("wp:extent")?;
+        let (cx, cy) = (ext.int("cx").unwrap_or(0), ext.int("cy").unwrap_or(0));
+        let data = container.find("a:graphicData")?;
+        let mut parts = Vec::new();
+        for c in data.elements() {
+            match c.name.as_str() {
+                "wps:wsp" => {
+                    let xf = c.child("wps:spPr").and_then(|p| p.child("a:xfrm"));
+                    let rot = xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
+                    let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
+                    if let Some(p) = self.dml_part(c, [0.0, 0.0, 1.0, 1.0], rot, flips) {
+                        parts.push(p);
+                    }
+                }
+                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], &mut parts),
+                _ => {}
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let anchor = if anchored { self.read_anchor(container) } else { None };
+        Some(Drawing { cx, cy, anchor, parts, source_xml: source.to_xml().into() })
     }
 }

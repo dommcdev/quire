@@ -69,6 +69,12 @@ pub enum ObjBox {
         media: Arc<str>,
         floating: bool,
     },
+    /// A drawing's box (drawn from the page's items).
+    Shape {
+        w: f32,
+        h: f32,
+        floating: bool,
+    },
     /// Text drawn in place of the object (fields, note references).
     Text {
         text: Arc<str>,
@@ -262,6 +268,11 @@ impl Shaper {
                     media: img.media.clone(),
                     floating: img.anchor.is_some(),
                 },
+                Inline::Shape(d) => ObjBox::Shape {
+                    w: units::emu_to_pt(d.cx),
+                    h: units::emu_to_pt(d.cy),
+                    floating: d.anchor.is_some(),
+                },
                 Inline::Field(f) => {
                     let t: Arc<str> = match (&f.kind, input.page_text) {
                         (FieldKind::Page, Some((p, _))) => p.into(),
@@ -387,7 +398,7 @@ impl Shaper {
         for c in &mut clusters {
             if let Kind::Object(k) = c.kind {
                 match objects.get(k as usize) {
-                    Some(ObjBox::Image { w, h, floating, .. }) => {
+                    Some(ObjBox::Image { w, h, floating, .. }) | Some(ObjBox::Shape { w, h, floating }) => {
                         if *floating {
                             c.adv = 0.0;
                         } else {

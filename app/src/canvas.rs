@@ -142,6 +142,12 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
                 let e = image_el(app, media, *x, *y, *w, *h, k);
                 if *f { front.push(e) } else { images.push(e) }
             }
+            Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
+                let target = if *f { &mut front } else { &mut images };
+                drawing_els(app, drawing, *x, *y, *w, *h, k, target);
+                // The shape's own text sits on its fill, in its layer.
+                draw_items(app, text, k, target, false);
+            }
         }
     }
     out.extend(images);
@@ -151,6 +157,38 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
     } else {
         out.extend(text_layer);
         out.extend(front);
+    }
+}
+
+fn rgba(c: u32) -> Color {
+    Color::srgba_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// A drawing's parts: filled and stroked outlines, and pictures.
+#[allow(clippy::too_many_arguments)]
+fn drawing_els(app: &App, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
+    for part in &d.parts {
+        let [rx, ry, rw, rh] = part.rect;
+        let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+        if let Some(media) = &part.image {
+            out.push(image_el(app, media, px, py, pw, ph, k));
+            continue;
+        }
+        let mut sh = rune::Shape::new();
+        for c in quire_layout::geom::part_contours(part, pw * k, ph * k) {
+            if c.fill
+                && c.closed
+                && let Some(f) = part.fill
+            {
+                sh = sh.fill(c.points.clone(), rgba(f));
+            }
+            if c.stroke
+                && let Some(l) = part.line
+            {
+                sh = sh.stroke_with(c.points, c.closed, (part.line_w * k).max(0.75), rune::LineCap::Butt, rgba(l));
+            }
+        }
+        out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert());
     }
 }
 

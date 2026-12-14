@@ -115,14 +115,23 @@ pub(crate) struct Excl {
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
 #[allow(clippy::too_many_arguments)]
-fn floating_images(para: &Paragraph, story: Story, path: &Path, col: (f32, f32), top: f32, fr: &Frame, out: &mut Vec<Item>, excl: &mut Vec<Excl>) {
-    if !para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. }))) {
+fn floating_images(eng: &mut Engine, doc: &Document, para: &Paragraph, story: Story, path: &Path, col: (f32, f32), top: f32, fr: &Frame, out: &mut Vec<Item>, excl: &mut Vec<Excl>) {
+    if !para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
         return;
     }
     for ((off, _), obj) in para.text.match_indices(OBJ).zip(para.objects.iter()) {
-        let Inline::Image(img) = obj else { continue };
-        let Some(a) = &img.anchor else { continue };
-        let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+        let (a, cx, cy) = match obj {
+            Inline::Image(img) => match &img.anchor {
+                Some(a) => (a, img.cx, img.cy),
+                None => continue,
+            },
+            Inline::Shape(d) => match &d.anchor {
+                Some(a) => (a, d.cx, d.cy),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let (w, h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
         let (rx0, rx1) = match a.rel_x {
             AnchorRel::Page => (0.0, fr.w),
             AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
@@ -142,11 +151,62 @@ fn floating_images(para: &Paragraph, story: Story, path: &Path, col: (f32, f32),
         let x = place(rx0, rx1, w, a.align_x, a.x);
         let y = place(ry0, ry1, h, a.align_y, a.y);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
-        out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), src: Some(src), front: a.wrap == Wrap::None && !a.behind });
+        let front = a.wrap == Wrap::None && !a.behind;
+        match obj {
+            Inline::Image(img) => out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), src: Some(src), front }),
+            Inline::Shape(d) => out.push(drawing_item(eng, doc, d, x - fr.ox, y - fr.oy, Some(src), front)),
+            _ => {}
+        }
         if a.wrap != Wrap::None {
             let d = a.dist.map(units::emu_to_pt);
             excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom });
         }
+    }
+}
+
+/// A drawing at `(x, y)` with each part's text laid out inside it.
+pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, front: bool) -> Item {
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let mut text = Vec::new();
+    for part in &d.parts {
+        if part.text.is_empty() {
+            continue;
+        }
+        let [rx, ry, rw, rh] = part.rect;
+        let (px, py, pw, ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
+        let ins = part.insets;
+        let iw = (pw - ins[0] - ins[2]).max(4.0);
+        let mut tmp = Vec::new();
+        let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut tmp);
+        let avail = ph - ins[1] - ins[3];
+        let dy = match part.v_align {
+            VAlign::Top => 0.0,
+            VAlign::Center => ((avail - th) / 2.0).max(0.0),
+            VAlign::Bottom => (avail - th).max(0.0),
+        };
+        text.extend(tmp.iter().map(|it| offset(it, px + ins[0], py + ins[1] + dy)));
+    }
+    Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
+}
+
+/// Inline drawings on a placed paragraph's lines `lines`, as page items.
+fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Paragraph, story: Story, path: &Path, x: f32, oy: f32, lines: std::ops::Range<usize>, out: &mut Vec<Item>) {
+    if !para.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.anchor.is_none())) {
+        return;
+    }
+    for o in &pl.objs {
+        if !lines.contains(&(o.line as usize)) {
+            continue;
+        }
+        let Some(Inline::Shape(d)) = para.objects.get(o.index as usize) else { continue };
+        if d.anchor.is_some() {
+            continue;
+        }
+        let l = &pl.lines[o.line as usize];
+        let baseline = oy + l.top + l.baseline;
+        let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
+        let src = Pos { story, path: path.clone(), offset: off as u32 };
+        out.push(drawing_item(eng, doc, d, x + o.x, baseline - units::emu_to_pt(d.cy), Some(src), true));
     }
 }
 
@@ -185,7 +245,8 @@ pub(crate) fn layout_unpaged(
                 para_decor(&pl, 0.0, top, top + pl.height, true, true, &mut decor);
                 items.extend(decor);
                 let mut ex = Vec::new();
-                floating_images(p, story, &path, (fr.ox, width), fr.oy + top, fr, items, &mut ex);
+                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, fr, items, &mut ex);
+                inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
                 y += pl.height;
                 pending_after = pl.geom.after;
@@ -215,6 +276,16 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
         Item::Image { x, y, w, h, media, src, front } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), src: src.clone(), front: *front },
+        Item::Shape { x, y, w, h, drawing, text, src, front } => Item::Shape {
+            x: x + dx,
+            y: y + dy,
+            w: *w,
+            h: *h,
+            drawing: drawing.clone(),
+            text: text.iter().map(|t| offset(t, dx, dy)).collect(),
+            src: src.clone(),
+            front: *front,
+        },
     }
 }
 
@@ -485,7 +556,7 @@ impl<'a> Paginator<'a> {
     /// text wraps around) and lays it out around everything on the page that it overlaps.
     fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
-        floating_images(para, Story::Body, path, (self.col_x, self.col_w), self.y, &fr, floats, &mut self.excl);
+        floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, &fr, floats, &mut self.excl);
         if self.excl.is_empty() {
             return base.clone();
         }
@@ -708,6 +779,11 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 self.push(Item::Para(ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy }));
+                let mut inl = Vec::new();
+                inline_drawings(eng, doc, &pl, para, Story::Body, &path, self.col_x, oy, start..end, &mut inl);
+                for it in inl {
+                    self.push(it);
+                }
                 if start == 0 && (g.outline_level.is_some()) {
                     let pg = self.page_no();
                     self.out.heading_pages.insert(path.clone(), pg);

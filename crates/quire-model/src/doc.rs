@@ -43,8 +43,54 @@ pub enum Inline {
     /// The comment's reference mark (`w:commentReference`).
     CommentRef(u32),
     Field(Field),
+    /// A drawing: shapes, text boxes, groups (drawn from `parts`, saved from `source_xml`).
+    Shape(Arc<Drawing>),
     /// Unmodelled inline XML (math, charts, content controls), kept verbatim for round-trip.
     Opaque(Arc<str>),
+}
+
+/// A DrawingML drawing that isn't a plain picture: one shape or a group of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawing {
+    /// Size in EMUs.
+    pub cx: Emu,
+    pub cy: Emu,
+    pub anchor: Option<Anchor>,
+    pub parts: Vec<ShapePart>,
+    /// The original `w:drawing` (or `mc:AlternateContent`) XML, written back as it was.
+    pub source_xml: Arc<str>,
+}
+
+/// One shape of a drawing: its box as fractions of the drawing's, geometry, paint and text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapePart {
+    /// Left, top, width, height as fractions (0–1) of the drawing's box.
+    pub rect: [f32; 4],
+    /// Rotation in degrees, clockwise.
+    pub rot: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub geom: Geom,
+    /// Fill and outline colours with alpha (`0xRRGGBBAA`); `None` paints nothing.
+    pub fill: Option<u32>,
+    pub line: Option<u32>,
+    /// Outline width in points.
+    pub line_w: f32,
+    /// A picture filling the shape.
+    pub image: Option<Arc<str>>,
+    /// Text box content and its insets (left, top, right, bottom in points), vertical anchor.
+    pub text: Vec<Block>,
+    pub insets: [f32; 4],
+    pub v_align: VAlign,
+}
+
+/// Shape geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Geom {
+    /// A preset shape (`a:prstGeom`) with its adjust values (100000 = the full dimension).
+    Preset(Arc<str>, Vec<i64>),
+    /// Custom paths: (path width, height, SVG path data, filled, stroked) each.
+    Paths(Vec<(f32, f32, Arc<str>, bool, bool)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
