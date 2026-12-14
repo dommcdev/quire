@@ -38,6 +38,78 @@ fn regular(n: usize, w: f32, h: f32, start: f32) -> Vec<[f32; 2]> {
     .collect()
 }
 
+/// A rectangle with corners of radius `r` and a callout tail to `tip` from the side facing it
+/// (none when the tip is inside).
+fn rect_callout(w: f32, h: f32, r: f32, tip: [f32; 2]) -> Vec<[f32; 2]> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let (dx, dy) = (tip[0] - w / 2.0, tip[1] - h / 2.0);
+    let inside = tip[0] >= 0.0 && tip[0] <= w && tip[1] >= 0.0 && tip[1] <= h;
+    // Side: 0 top, 1 right, 2 bottom, 3 left; the base a sixth of the side, toward the tip.
+    let side = if inside { 4 } else if dx.abs() / w.max(1e-3) > dy.abs() / h.max(1e-3) { if dx > 0.0 { 1 } else { 3 } } else if dy > 0.0 { 2 } else { 0 };
+    let base = |len: f32, d: f32| {
+        let c = len / 2.0 + d.clamp(-len / 4.0, len / 4.0);
+        (c - len / 12.0, c + len / 12.0)
+    };
+    let corner = |cx: f32, cy: f32, a0: f32| ellipse_pts(cx, cy, r, r, a0, a0 + FRAC_PI_2, 6);
+    let mut v = Vec::new();
+    v.extend(corner(r, r, PI));
+    if side == 0 {
+        let (b0, b1) = base(w, dx);
+        v.extend([[b0, 0.0], tip, [b1, 0.0]]);
+    }
+    v.extend(corner(w - r, r, -FRAC_PI_2));
+    if side == 1 {
+        let (b0, b1) = base(h, dy);
+        v.extend([[w, b0], tip, [w, b1]]);
+    }
+    v.extend(corner(w - r, h - r, 0.0));
+    if side == 2 {
+        let (b0, b1) = base(w, dx);
+        v.extend([[b1, h], tip, [b0, h]]);
+    }
+    v.extend(corner(r, h - r, FRAC_PI_2));
+    if side == 3 {
+        let (b0, b1) = base(h, dy);
+        v.extend([[0.0, b1], tip, [0.0, b0]]);
+    }
+    v
+}
+
+/// An ellipse filling the box with a wedge out to `tip`, its base 11° either side of the tip's
+/// direction (as Word draws `wedgeEllipseCallout`).
+fn ellipse_callout(w: f32, h: f32, tip: [f32; 2]) -> Vec<[f32; 2]> {
+    let (rx, ry) = (w / 2.0, h / 2.0);
+    let a = ((tip[1] - ry) / ry.max(1e-3)).atan2((tip[0] - rx) / rx.max(1e-3));
+    let half = 11f32.to_radians();
+    let mut v = ellipse_pts(rx, ry, rx, ry, a + half, a + std::f32::consts::TAU - half, 48);
+    let (nx, ny) = ((tip[0] - rx) / rx.max(1e-3), (tip[1] - ry) / ry.max(1e-3));
+    if nx * nx + ny * ny > 1.0 {
+        v.push(tip);
+    }
+    v
+}
+
+/// A cloud: the outer edge of ten overlapping lobes around an ellipse filling the box.
+fn cloud_pts(w: f32, h: f32) -> Vec<[f32; 2]> {
+    use std::f32::consts::TAU;
+    let (n, d, r) = (10, 0.72f32, 0.28f32);
+    (0..180)
+        .map(|i| {
+            let t = TAU * i as f32 / 180.0;
+            // The farthest a ray from the centre at `t` meets any lobe (unit circle space).
+            let far = (0..n)
+                .map(|k| {
+                    let a = t - (TAU * k as f32 / n as f32 + 0.3);
+                    let s = d * a.sin();
+                    if s.abs() > r { 0.0 } else { d * a.cos() + (r * r - s * s).sqrt() }
+                })
+                .fold(0.0f32, f32::max);
+            [w / 2.0 + w / 2.0 * far * t.cos(), h / 2.0 + h / 2.0 * far * t.sin()]
+        })
+        .collect()
+}
+
 /// A preset's outline in a `w`×`h` box: (points, closed).
 fn preset(name: &str, adj: &[i64], w: f32, h: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
     let a = |i: usize, d: i64| adj.get(i).copied().unwrap_or(d) as f32 / 100_000.0;
@@ -45,8 +117,28 @@ fn preset(name: &str, adj: &[i64], w: f32, h: f32) -> Vec<(Vec<[f32; 2]>, bool)>
     let closed = |p: Vec<[f32; 2]>| vec![(p, true)];
     match name {
         "line" | "straightConnector1" | "bentConnector2" | "bentConnector3" | "curvedConnector3" => vec![(vec![[0.0, 0.0], [w, h]], false)],
-        "ellipse" | "flowChartConnector" | "donut" | "cloud" | "flowChartOnlineStorage" => closed(ellipse_pts(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 0.0, std::f32::consts::TAU, 48)),
-        "roundRect" | "flowChartAlternateProcess" | "wedgeRoundRectCallout" | "snip1Rect" | "round1Rect" | "round2SameRect" => closed(rounded_rect(w, h, a(0, 16_667) * m)),
+        "cloud" => closed(cloud_pts(w, h)),
+        "ellipse" | "flowChartConnector" | "donut" | "flowChartOnlineStorage" => closed(ellipse_pts(w / 2.0, h / 2.0, w / 2.0, h / 2.0, 0.0, std::f32::consts::TAU, 48)),
+        // Callouts: the tail's tip is offset from the centre by adj1, adj2 of the size.
+        "wedgeRectCallout" | "wedgeRoundRectCallout" => {
+            let tip = [w / 2.0 + a(0, -20_833) * w, h / 2.0 + a(1, 62_500) * h];
+            let r = if name == "wedgeRoundRectCallout" { a(2, 16_667) * m } else { 0.0 };
+            closed(rect_callout(w, h, r, tip))
+        }
+        "wedgeEllipseCallout" => closed(ellipse_callout(w, h, [w / 2.0 + a(0, -20_833) * w, h / 2.0 + a(1, 62_500) * h])),
+        "cloudCallout" => {
+            // A cloud (drawn as an ellipse) and three shrinking bubbles out to the tip.
+            let tip = [w / 2.0 + a(0, -20_833) * w, h / 2.0 + a(1, 62_500) * h];
+            let mut v = closed(cloud_pts(w, h));
+            let ang = ((tip[1] - h / 2.0) / (h / 2.0).max(1e-3)).atan2((tip[0] - w / 2.0) / (w / 2.0).max(1e-3));
+            let edge = [w / 2.0 + w / 2.0 * ang.cos(), h / 2.0 + h / 2.0 * ang.sin()];
+            for (t, r) in [(1.0f32, 0.035f32), (0.62, 0.06), (0.25, 0.085)] {
+                let c = [edge[0] + (tip[0] - edge[0]) * t, edge[1] + (tip[1] - edge[1]) * t];
+                v.push((ellipse_pts(c[0], c[1], r * m, r * m, 0.0, std::f32::consts::TAU, 16), true));
+            }
+            v
+        }
+        "roundRect" | "flowChartAlternateProcess" | "snip1Rect" | "round1Rect" | "round2SameRect" => closed(rounded_rect(w, h, a(0, 16_667) * m)),
         "flowChartTerminator" => closed(rounded_rect(w, h, h / 2.0)),
         "triangle" | "flowChartExtract" => closed(vec![[w * a(0, 50_000), 0.0], [w, h], [0.0, h]]),
         "rtTriangle" => closed(vec![[0.0, 0.0], [w, h], [0.0, h]]),

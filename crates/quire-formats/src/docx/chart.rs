@@ -74,17 +74,18 @@ fn rich_text(e: &El) -> String {
     ts.iter().map(|t| t.text()).collect()
 }
 
-/// First text run size (points) and colour in rich text or text properties under `e`.
-fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, bool) {
-    let Some(e) = e else { return (size, None, false) };
+/// First text run size (points), colour, bold and italic in rich text or text properties under `e`.
+fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, bool, bool) {
+    let Some(e) = e else { return (size, None, false, false) };
     let mut rprs = Vec::new();
     e.find_all("a:rPr", &mut rprs);
     e.find_all("a:defRPr", &mut rprs);
     let r = rprs.into_iter().next();
     let sz = r.and_then(|r| r.int("sz")).map_or(size, |v| v as f32 / 100.0);
     let bold = r.and_then(|r| r.attr("b")).is_some_and(|v| v == "1");
+    let italic = r.and_then(|r| r.attr("i")).is_some_and(|v| v == "1");
     let c = r.and_then(|r| r.child("a:solidFill")).and_then(color);
-    (sz, c, bold)
+    (sz, c, bold, italic)
 }
 
 fn part(rect: [f32; 4], geom: Geom, fill: Option<u32>, line: Option<u32>, line_w: f32) -> ShapePart {
@@ -119,6 +120,10 @@ impl Canvas {
     }
 
     fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: u32, bold: bool, align: Align) {
+        self.styled_text(s, [x, y, w, h], size, color, (bold, false), align);
+    }
+
+    fn styled_text(&mut self, s: &str, [x, y, w, h]: [f32; 4], size: f32, color: u32, (bold, italic): (bool, bool), align: Align) {
         if s.is_empty() {
             return;
         }
@@ -126,6 +131,7 @@ impl Canvas {
             size: Some((size * 2.0).round().clamp(2.0, 400.0) as u16),
             color: Some(Color::Rgb(Rgb(color >> 8))),
             bold: Some(bold),
+            italic: Some(italic),
             fonts: Fonts::all("Calibri"),
             ..Default::default()
         };
@@ -251,14 +257,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     let mut top = h * 0.04;
     if let Some(t) = chart.child("c:title") {
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { String::new() });
-        let (size, c, bold) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
+        let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
         let th = size * 1.4 * ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
         // A manual layout places the title's top-left corner; otherwise it's centred at the top.
         let (x, y, tw, align) = match manual(Some(t)) {
             Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
             None => (w * 0.025, h * 0.03, w * 0.95, Align::Center),
         };
-        cv.text(&text, x, y, tw, th, size, c.unwrap_or(INK), bold || t.child("c:tx").is_none(), align);
+        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold || t.child("c:tx").is_none(), italic), align);
         if manual(Some(t)).is_none() {
             top = y + th + h * 0.02;
         }
@@ -274,7 +280,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     } else {
         series.iter().enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
     };
-    let (lsize, lcolor, _) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
+    let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
     let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
@@ -323,7 +329,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
     let [px, py, pw, ph] = plot_box;
-    let (dsize, dcolor, _) = text_style(group.child("c:dLbls").and_then(|d| d.child("c:txPr")), color, 9.0);
+    let (dsize, dcolor, ..) = text_style(group.child("c:dLbls").and_then(|d| d.child("c:txPr")), color, 9.0);
 
     match kind {
         Kind::Pie | Kind::Doughnut => {
