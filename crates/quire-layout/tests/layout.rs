@@ -153,3 +153,23 @@ fn hanging_indent_first_line() {
     assert!((pp.layout.lines[0].left - 18.0).abs() < 0.01, "first line at {}", pp.layout.lines[0].left);
     assert!((pp.layout.lines[1].left - 36.0).abs() < 0.01, "second line at {}", pp.layout.lines[1].left);
 }
+
+#[test]
+fn equations_lay_out_as_math() {
+    // x = a/b: a fraction is taller than the text around it, and the line grows to hold it.
+    let mut d = doc(&[("Let ", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x=</m:t></m:r><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>"#;
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let at = p.len();
+        p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+    let Some(ObjBox::Math { w, asc, desc, parts }) = pp.layout.shaped.objects.first() else { panic!("not laid out as math") };
+    assert!(*w > 10.0 && *asc > 9.0 && *desc > 3.0, "{w} {asc} {desc}");
+    assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Rule(..))), "fraction bar");
+    assert!(pp.layout.lines[0].height > 14.0, "line height {}", pp.layout.lines[0].height);
+}

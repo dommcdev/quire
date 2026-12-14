@@ -14,3 +14,4 @@ rustc-hash.workspace = true
 smallvec.workspace = true
 unicode-segmentation.workspace = true
 unicode-linebreak = "0.1"
+quick-xml.workspace = true

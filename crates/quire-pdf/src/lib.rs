@@ -13,6 +13,7 @@ use krilla::num::NormalizedF32;
 use krilla::paint::{Fill, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
+use quire_layout::math::Piece;
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace};
 use quire_model::{Document as Doc, Rgb, Underline};
 
@@ -158,6 +159,36 @@ impl Ctx<'_> {
                         let st = sh.styles[*style as usize].clone();
                         let t = text.to_string();
                         self.text(s, &t, &st, pp.x + o.x, baseline);
+                    }
+                    Some(ObjBox::Math { parts, .. }) => {
+                        let x0 = pp.x + o.x;
+                        let ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
+                        for (px, py, piece) in parts.iter() {
+                            let (x, y) = (x0 + px, baseline + py);
+                            match piece {
+                                Piece::Text(t, st) => {
+                                    let (t, st) = (t.to_string(), st.clone());
+                                    self.text(s, &t, &st, x, y);
+                                }
+                                Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
+                                Piece::Line(pts, w) => {
+                                    let mut pb = PathBuilder::new();
+                                    for (i, p) in pts.iter().enumerate() {
+                                        if i == 0 {
+                                            pb.move_to(x + p[0], y + p[1]);
+                                        } else {
+                                            pb.line_to(x + p[0], y + p[1]);
+                                        }
+                                    }
+                                    if let Some(path) = pb.finish() {
+                                        s.set_fill(None);
+                                        s.set_stroke(Some(Stroke { paint: color(ink).into(), width: w.max(0.3), ..Default::default() }));
+                                        s.draw_path(&path);
+                                        s.set_stroke(None);
+                                    }
+                                }
+                            }
+                        }
                     }
                     _ => {}
                 }

@@ -69,6 +69,13 @@ pub enum ObjBox {
         media: Arc<str>,
         floating: bool,
     },
+    /// An equation, laid out.
+    Math {
+        w: f32,
+        asc: f32,
+        desc: f32,
+        parts: Arc<Vec<(f32, f32, crate::math::Piece)>>,
+    },
     /// A drawing's box (drawn from the page's items).
     Shape {
         w: f32,
@@ -307,21 +314,23 @@ impl Shaper {
                     }
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
-                    // Equations: show their text in italic math type until we render math.
-                    let mut st = styles[style_at as usize].clone();
-                    st.italic = true;
-                    st.family = self.fonts.resolve("Cambria Math");
-                    let idx = match styles.iter().position(|x| *x == st) {
-                        Some(i) => i as u16,
+                    let base = styles[style_at as usize].clone();
+                    match crate::math::layout(self, xml, &base) {
+                        Some(b) => ObjBox::Math { w: b.w, asc: b.asc, desc: b.desc, parts: Arc::new(b.parts) },
                         None => {
-                            styles.push(st);
-                            (styles.len() - 1) as u16
+                            // Unreadable: show its text in italic math type.
+                            let mut st = base;
+                            st.italic = true;
+                            st.family = self.fonts.resolve("Cambria Math");
+                            let idx = match styles.iter().position(|x| *x == st) {
+                                Some(i) => i as u16,
+                                None => {
+                                    styles.push(st);
+                                    (styles.len() - 1) as u16
+                                }
+                            };
+                            ObjBox::Text { text: math_text(xml).into(), style: idx, w: 0.0 }
                         }
-                    };
-                    ObjBox::Text {
-                        text: math_text(xml).into(),
-                        style: idx,
-                        w: 0.0,
                     }
                 }
                 _ => ObjBox::Empty,
@@ -416,6 +425,11 @@ impl Shaper {
                         }
                     }
                     Some(ObjBox::Text { w, .. }) => c.adv = *w,
+                    Some(ObjBox::Math { w, asc, desc, .. }) => {
+                        c.adv = *w;
+                        c.ascent = c.ascent.max(*asc);
+                        c.descent = c.descent.max(*desc);
+                    }
                     _ => c.adv = 0.0,
                 }
             }
@@ -523,6 +537,10 @@ impl Shaper {
     }
 
     /// (css ascent, css descent, underline position, underline thickness) of `st`'s font, cached.
+    pub(crate) fn style_metrics_pub(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32) {
+        self.style_metrics(st)
+    }
+
     fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32) {
         let key = (st.family, st.size.to_bits(), st.bold, st.italic);
         if let Some(m) = self.metric_cache.get(&key) {

@@ -29,7 +29,7 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("calibri", &["Carlito"]),
     ("calibri light", &["Carlito"]),
     ("cambria", &["Caladea"]),
-    ("cambria math", &["Caladea"]),
+    ("cambria math", &["STIX Two Math", "Latin Modern Math", "Libertinus Math", "DejaVu Math TeX Gyre", "Noto Sans Math", "Caladea"]),
     ("aptos", &["Carlito", "Liberation Sans"]),
     ("aptos display", &["Carlito", "Liberation Sans"]),
     ("arial", &["Liberation Sans", "Arimo"]),

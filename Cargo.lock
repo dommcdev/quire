@@ -2682,6 +2682,7 @@ version = "0.1.0"
 dependencies = [
  "fontique",
  "parley",
+ "quick-xml",
  "quire-model",
  "rustc-hash 2.1.4",
  "skrifa 0.44.0",

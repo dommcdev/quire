@@ -6,6 +6,7 @@
 pub mod fonts;
 mod flow;
 pub mod geom;
+pub mod math;
 pub mod para;
 pub mod shape;
 mod table;

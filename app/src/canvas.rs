@@ -103,6 +103,22 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
                     let st = &sh.styles[*style as usize];
                     frag(t, st, pp.x + o.x, baseline, k, out);
                 }
+                Some(ObjBox::Math { parts, .. }) => {
+                    let x0 = pp.x + o.x;
+                    let ink = parts.iter().find_map(|(_, _, p)| if let quire_layout::math::Piece::Text(_, st) = p { Some(rgb(st.color)) } else { None }).unwrap_or(Color::BLACK);
+                    for (px, py, piece) in parts.iter() {
+                        let (x, y) = (x0 + px, baseline + py);
+                        match piece {
+                            quire_layout::math::Piece::Text(t, st) => frag(t, st, x, y, k, out),
+                            quire_layout::math::Piece::Rule(w, h) => out.push(rect(x, y, *w, *h, ink, k)),
+                            quire_layout::math::Piece::Line(pts, w) => {
+                                let pts: Vec<[f32; 2]> = pts.iter().map(|p| [p[0] * k, p[1] * k]).collect();
+                                let sh = rune::Shape::new().stroke_with(pts, false, (w * k).max(0.75), rune::LineCap::Round, ink);
+                                out.push(el().absolute(x * k, y * k).size(1.0, 1.0).shape(sh).inert());
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
