@@ -638,7 +638,7 @@ impl Reader<'_> {
                         let mut blocks = Vec::new();
                         self.read_blocks(c, &mut blocks, None);
                         let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect();
-                        Arc::make_mut(&mut self.doc.comments).push(Comment { id, author: author.into(), initials: initials.into(), date: date.map(Into::into), blocks, done: false, parent: None });
+                        Arc::make_mut(&mut self.doc.comments).push(Comment { id, author: author.into(), initials: initials.into(), date: date.map(Into::into), blocks, done: false, parent: None, para_id: None });
                         p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentStart(id) });
                         if c.attr("office:name").is_none() {
                             p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::CommentEnd(id) });

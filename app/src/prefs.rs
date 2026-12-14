@@ -11,7 +11,30 @@ pub struct Prefs {
     pub auto_lists: bool,
     pub word_count_chip: bool,
     pub nonprinting: bool,
+    pub show_comments: bool,
+    /// The name comments are made under.
+    pub author: String,
     pub recent: Vec<PathBuf>,
+}
+
+/// The user's name: `QUIRE_AUTHOR`, else the account's full name, else the login.
+fn default_author() -> String {
+    if let Ok(a) = std::env::var("QUIRE_AUTHOR") {
+        return a;
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    if let Ok(pw) = std::fs::read_to_string("/etc/passwd") {
+        for line in pw.lines() {
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() > 4 && f[0] == user {
+                let full = f[4].split(',').next().unwrap_or("").trim();
+                if !full.is_empty() {
+                    return full.to_owned();
+                }
+            }
+        }
+    }
+    if user.is_empty() { "Me".into() } else { user }
 }
 
 impl Default for Prefs {
@@ -24,6 +47,8 @@ impl Default for Prefs {
             auto_lists: true,
             word_count_chip: false,
             nonprinting: false,
+            show_comments: true,
+            author: default_author(),
             recent: Vec::new(),
         }
     }
@@ -55,6 +80,8 @@ impl Prefs {
                 "auto_lists" => p.auto_lists = on,
                 "word_count" => p.word_count_chip = on,
                 "nonprinting" => p.nonprinting = on,
+                "comments" => p.show_comments = on,
+                "author" if !v.trim().is_empty() => p.author = v.trim().to_owned(),
                 "recent" => p.recent.push(PathBuf::from(v)),
                 _ => {}
             }
@@ -66,14 +93,16 @@ impl Prefs {
         let Some(f) = file() else { return };
         let b = |v: bool| if v { "1" } else { "0" };
         let mut s = format!(
-            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nword_count={}\nnonprinting={}\n",
+            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nword_count={}\nnonprinting={}\ncomments={}\nauthor={}\n",
             b(self.show_ruler),
             b(self.show_outline),
             b(self.spellcheck),
             b(self.smart_quotes),
             b(self.auto_lists),
             b(self.word_count_chip),
-            b(self.nonprinting)
+            b(self.nonprinting),
+            b(self.show_comments),
+            self.author.replace('\n', " ")
         );
         for r in &self.recent {
             s.push_str(&format!("recent={}\n", r.display()));

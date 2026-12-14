@@ -95,6 +95,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(item("Show outline", Cmd::ToggleOutline).checked(s.prefs.show_outline).shortcut("Ctrl+Alt+A"))
         .item(item("Show non-printing characters", Cmd::ToggleNonPrinting).checked(s.prefs.nonprinting).shortcut("Ctrl+Shift+P"))
         .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
+        .item(item("Show comments", Cmd::ToggleComments).checked(s.prefs.show_comments))
         .separator()
         .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
         .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
@@ -106,6 +107,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
         .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
         .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
+        .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"))
         .separator()
         .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
         .item(icon_item("Table of contents", &ic::TOC, Cmd::InsertToc))
@@ -229,6 +231,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::item(item("Use smart quotes", Cmd::ToggleSmartQuotes).checked(s.prefs.smart_quotes)),
                     MenuEntry::item(item("Automatically detect lists", Cmd::ToggleAutoLists).checked(s.prefs.auto_lists)),
                     MenuEntry::item(item("Display word count while typing", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip)),
+                    MenuEntry::Separator,
+                    MenuEntry::item(item(&format!("Your name: {}…", s.prefs.author), Cmd::SetAuthor)),
                 ],
             )
             .icon(&ic::SETTINGS),
@@ -631,11 +635,13 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if level < 2 {
         pill = pill
             .child(tool("t-link", &ic::LINK, "Insert link (Ctrl+K)", caret.link.is_some(), Cmd::Link))
+            .child(tool("t-comment", &ic::ADD_COMMENT, "Add comment (Ctrl+Alt+M)", false, Cmd::AddComment))
             .child(tool("t-image", &ic::IMAGE, "Insert image", false, Cmd::InsertImage))
             .child(dropdown(s, k, layer, "dd-table", icon_btn(&ic::TABLE, "Insert table"), vec![MenuEntry::Custom(table_grid(s))], 230.0))
             .child(sep());
     } else {
         more.push(MenuEntry::item(icon_item("Insert link", &ic::LINK, Cmd::Link)));
+        more.push(MenuEntry::item(icon_item("Add comment", &ic::ADD_COMMENT, Cmd::AddComment)));
         more.push(MenuEntry::item(icon_item("Insert image", &ic::IMAGE, Cmd::InsertImage)));
         more.push(MenuEntry::item(icon_item("Insert table", &ic::TABLE, Cmd::InsertTable(3, 3))));
     }
@@ -860,7 +866,9 @@ pub fn ruler(s: &App) -> El {
         r = r.child(el().absolute(x * k, 0.0).size(1.0, 24.0).fill(blue));
     }
     let r = r.cursor(rune::Cursor::Default).on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| ruler_drag(s, pi, d, tx));
-    row().w_full().h(28.0).pb(4.0).justify_center().fill(theme::bg()).child(r)
+    // Over the page: the same origin the pages use (pages narrower than the widest center).
+    let widest = s.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
+    row().w_full().h(28.0).pb(4.0).pl(s.page_origin() + (widest - w) / 2.0).fill(theme::bg()).child(r)
 }
 
 fn ruler_drag(s: &mut App, pi: usize, d: &mut rune::Drag, tx: &mut Tx) {
@@ -1286,6 +1294,16 @@ pub fn dialog(s: &App) -> Option<El> {
                 body.child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, apply_spacing))),
             )
         }
+        Dialog::Author => card(
+            "Your name",
+            420.0,
+            col()
+                .gap(12.0)
+                .w_full()
+                .child(text("Comments you make are signed with this name.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                .child(field(&s.link_edit, "author-name", "Name", |s| &mut s.link_edit).on_submit(|s: &mut App, _tx: &mut Tx| apply_author(s)))
+                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, |s, _| apply_author(s)))),
+        ),
         Dialog::AltText => card(
             "Alt text",
             440.0,
@@ -1475,6 +1493,15 @@ fn apply_spacing(s: &mut App, tx: &mut Tx) {
     s.after_edit(tx);
 }
 
+fn apply_author(s: &mut App) {
+    s.dialog = None;
+    let name = s.link_edit.text.trim().to_owned();
+    if !name.is_empty() {
+        s.prefs.author = name;
+        s.prefs.save();
+    }
+}
+
 fn apply_alt(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
     let alt = s.link_edit.text.trim().to_owned();
@@ -1592,7 +1619,8 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         .item(item("Paste", Cmd::Paste).shortcut("Ctrl+V"))
         .item(item("Paste without formatting", Cmd::PastePlain).shortcut("Ctrl+Shift+V"))
         .separator()
-        .item(item("Insert link", Cmd::Link).shortcut("Ctrl+K"));
+        .item(icon_item("Insert link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
+        .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"));
     if in_table {
         m = m
             .separator()

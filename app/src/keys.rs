@@ -53,6 +53,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             c if is(c, 'f') && m.shift => Some(Cmd::ToggleChrome),
             c if is(c, 'p') && m.shift => Some(Cmd::ToggleNonPrinting),
             c if is(c, 'a') && m.alt => Some(Cmd::ToggleOutline),
+            c if is(c, 'm') && m.alt => Some(Cmd::AddComment),
             c if is(c, 'f') => Some(Cmd::Find),
             c if is(c, 'h') => Some(Cmd::FindReplace),
             c if is(c, 's') && m.shift => Some(Cmd::SaveAs),

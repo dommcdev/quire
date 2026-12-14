@@ -144,6 +144,115 @@ impl Editor {
         true
     }
 
+    // ---- comments ---------------------------------------------------------------------------
+
+    fn next_comment_id(&self) -> u32 {
+        self.doc.comments.iter().map(|c| c.id + 1).max().unwrap_or(0)
+    }
+
+    fn comment_body(text: &str) -> Vec<Block> {
+        let lines: Vec<&str> = text.split('\n').collect();
+        lines.iter().map(|l| Block::para(Paragraph::new(l, Arc::default()))).collect()
+    }
+
+    /// Comments on the selection; returns the new comment's id.
+    pub fn add_comment(&mut self, author: &str, initials: &str, date: &str, text: &str) -> Option<u32> {
+        if self.sel.is_collapsed() || self.sel.anchor.story != self.sel.focus.story {
+            return None;
+        }
+        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+        let id = self.next_comment_id();
+        self.checkpoint(EditKind::Other);
+        if let Some(p) = self.doc.para_mut(a.story, &a.path) {
+            p.markers.push(Marker { at: a.offset, kind: MarkerKind::CommentStart(id) });
+            p.touch();
+        }
+        if let Some(p) = self.doc.para_mut(b.story, &b.path) {
+            p.markers.push(Marker { at: b.offset, kind: MarkerKind::CommentEnd(id) });
+            p.touch();
+        }
+        Arc::make_mut(&mut self.doc.comments).push(Comment {
+            id,
+            author: author.into(),
+            initials: initials.into(),
+            date: Some(date.into()),
+            blocks: Self::comment_body(text),
+            done: false,
+            parent: None,
+            para_id: None,
+        });
+        Some(id)
+    }
+
+    /// Replies in comment `parent`'s thread.
+    pub fn reply_comment(&mut self, parent: u32, author: &str, initials: &str, date: &str, text: &str) -> u32 {
+        let id = self.next_comment_id();
+        self.checkpoint(EditKind::Other);
+        Arc::make_mut(&mut self.doc.comments).push(Comment {
+            id,
+            author: author.into(),
+            initials: initials.into(),
+            date: Some(date.into()),
+            blocks: Self::comment_body(text),
+            done: false,
+            parent: Some(parent),
+            para_id: None,
+        });
+        id
+    }
+
+    /// Marks a comment thread resolved (or open again).
+    pub fn resolve_comment(&mut self, id: u32, done: bool) {
+        self.checkpoint(EditKind::Other);
+        for c in Arc::make_mut(&mut self.doc.comments).iter_mut() {
+            if c.id == id || c.parent == Some(id) {
+                c.done = done;
+            }
+        }
+    }
+
+    /// Replaces a comment's text.
+    pub fn edit_comment(&mut self, id: u32, text: &str) {
+        self.checkpoint(EditKind::Other);
+        if let Some(c) = Arc::make_mut(&mut self.doc.comments).iter_mut().find(|c| c.id == id) {
+            c.blocks = Self::comment_body(text);
+        }
+    }
+
+    /// Deletes a comment (a thread's first comment takes its replies), its range marks and
+    /// reference.
+    pub fn delete_comment(&mut self, id: u32) {
+        self.checkpoint(EditKind::Other);
+        let ids: Vec<u32> = self.doc.comments.iter().filter(|c| c.id == id || c.parent == Some(id)).map(|c| c.id).collect();
+        Arc::make_mut(&mut self.doc.comments).retain(|c| !ids.contains(&c.id));
+        let caret = self.sel.focus.clone();
+        for story in self.doc.stories() {
+            for path in self.doc.para_paths(story) {
+                let has = self.doc.para(story, &path).is_some_and(|p| {
+                    p.markers.iter().any(|m| matches!(m.kind, MarkerKind::CommentStart(i) | MarkerKind::CommentEnd(i) if ids.contains(&i)))
+                        || p.objects.iter().any(|o| matches!(o, Inline::CommentRef(i) if ids.contains(i)))
+                });
+                if !has {
+                    continue;
+                }
+                // References are object characters: remove them from the end so offsets hold.
+                let refs: Vec<usize> = self.doc.para(story, &path).map(|p| {
+                    p.text.match_indices(OBJ).zip(p.objects.iter()).filter(|(_, o)| matches!(o, Inline::CommentRef(i) if ids.contains(i))).map(|((off, _), _)| off).collect()
+                }).unwrap_or_default();
+                for off in refs.into_iter().rev() {
+                    let a = Pos::new(story, path.clone(), off);
+                    let b = Pos::new(story, path.clone(), off + OBJ.len_utf8());
+                    self.doc.delete_range(&a, &b);
+                }
+                if let Some(p) = self.doc.para_mut(story, &path) {
+                    p.markers.retain(|m| !matches!(m.kind, MarkerKind::CommentStart(i) | MarkerKind::CommentEnd(i) if ids.contains(&i)));
+                    p.touch();
+                }
+            }
+        }
+        self.sel = Selection::caret(self.doc.clamp(&caret));
+    }
+
     /// The image the selection is exactly, and where its object character is.
     pub fn selected_image(&self) -> Option<(Pos, &Image)> {
         if self.sel.is_collapsed() {

@@ -20,6 +20,8 @@ pub enum Dialog {
     WordCount,
     PageSetup,
     Link,
+    /// The name comments are made under (edited in `link_edit`).
+    Author,
     /// Alt text for the selected image (edited in `link_edit`).
     AltText,
     About,
@@ -124,6 +126,12 @@ pub struct App {
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
     pub img_drag: Option<ImgDrag>,
+    /// The comment box being typed in.
+    pub comment_draft: Option<crate::comments::Draft>,
+    /// The comment thread picked in the rail (else the one at the caret is active).
+    pub active_comment: Option<u32>,
+    /// Open comment threads' ranges, found at each layout.
+    pub comment_ranges: Vec<(u32, Pos, Pos)>,
     /// A file to open once unsaved changes are dealt with.
     pub pending_open: Option<PathBuf>,
     /// Insert-table grid hover (rows, columns).
@@ -196,6 +204,9 @@ impl App {
             drag_anchor: None,
             img_drag: None,
             pending_open: None,
+            comment_draft: None,
+            active_comment: None,
+            comment_ranges: Vec::new(),
             table_hover: (0, 0),
             ruler_drag: None,
             quit_after_save: false,
@@ -215,6 +226,7 @@ impl App {
 
     pub fn relayout(&mut self) {
         self.layout = Arc::new(self.engine.layout(&self.ed.doc));
+        self.comment_ranges = crate::comments::ranges(&self.ed.doc);
         let k = self.k();
         let mut y = PAGE_GAP;
         self.page_tops = self

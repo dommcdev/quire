@@ -100,6 +100,9 @@ pub enum Cmd {
     CellColor(Option<Rgb>),
     Orientation(bool),
     PaintFormat,
+    AddComment,
+    ToggleComments,
+    SetAuthor,
     About,
     Quit,
     Escape,
@@ -252,6 +255,30 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::Details => s.dialog = Some(Dialog::Details),
+        Cmd::AddComment => {
+            if s.ed.sel.is_collapsed() {
+                let p = s.ed.sel.focus.clone();
+                s.ed.select_word(&p);
+            }
+            if s.ed.sel.is_collapsed() {
+                s.toast("Select some text to comment on.");
+            } else {
+                let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
+                s.prefs.show_comments = true;
+                s.active_comment = None;
+                s.comment_draft = Some(crate::comments::Draft { kind: crate::comments::DraftKind::New(a, b), edit: TextEdit::new("") });
+                tx.focus("comment-draft", true);
+            }
+        }
+        Cmd::ToggleComments => {
+            s.prefs.show_comments = !s.prefs.show_comments;
+            s.prefs.save();
+        }
+        Cmd::SetAuthor => {
+            s.link_edit = TextEdit::new(s.prefs.author.clone());
+            s.dialog = Some(Dialog::Author);
+            tx.focus("author-name", true);
+        }
         Cmd::SpecialChars => s.dialog = Some(Dialog::SpecialChars(0)),
         Cmd::CustomSpacing => {
             let p = current_para_props(s);

@@ -636,6 +636,8 @@ pub struct Comment {
     pub done: bool,
     /// Replies thread under a parent comment.
     pub parent: Option<u32>,
+    /// `w14:paraId` of the comment's last paragraph (how Word threads and resolves comments).
+    pub para_id: Option<u32>,
 }
 
 /// Theme fonts and colours (`theme1.xml`).

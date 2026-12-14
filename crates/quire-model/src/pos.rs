@@ -99,6 +99,15 @@ impl Selection {
 }
 
 impl Document {
+    /// The body, headers/footers and notes (stories comments can mark).
+    pub fn stories(&self) -> Vec<Story> {
+        let mut v = vec![Story::Body];
+        v.extend((0..self.header_footers.len() as u32).map(Story::HeaderFooter));
+        v.extend(self.footnotes.iter().map(|n| Story::Footnote(n.id)));
+        v.extend(self.endnotes.iter().map(|n| Story::Endnote(n.id)));
+        v
+    }
+
     pub fn story(&self, s: Story) -> Option<&Vec<Block>> {
         match s {
             Story::Body => Some(&self.body),

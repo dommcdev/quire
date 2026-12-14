@@ -275,3 +275,28 @@ fn anchored_image_roundtrip() {
     assert_eq!((a.wrap, a.y, a.align_x), (Wrap::TopBottom, 12_700 * 20, Some(PosAlign::Center)));
     assert_eq!((img.cx, img.cy), (12_700 * 200, 12_700 * 100));
 }
+
+/// Comments keep their ranges, replies and resolved state through DOCX.
+#[test]
+fn comments_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Hello world, this is commented.");
+    e.sel = Selection { anchor: Pos::body(&[0], 6), focus: Pos::body(&[0], 11) };
+    let id = e.add_comment("Ann Lee", "AL", "2026-01-01T00:00:00Z", "Is this right?").unwrap();
+    e.reply_comment(id, "Bob", "B", "2026-01-02T00:00:00Z", "Yes");
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
+    let id2 = e.add_comment("Ann Lee", "AL", "2026-01-03T00:00:00Z", "Resolved one").unwrap();
+    e.resolve_comment(id2, true);
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    assert_eq!(back.comments.len(), 3);
+    let c = back.comments.iter().find(|c| c.id == id).unwrap();
+    assert_eq!((&*c.author, c.done, c.parent), ("Ann Lee", false, None));
+    let r = back.comments.iter().find(|c| c.parent == Some(id)).expect("reply threads");
+    assert_eq!(r.blocks[0].as_para().unwrap().text, "Yes");
+    assert!(back.comments.iter().find(|c| c.id == id2).unwrap().done);
+    let p = back.para(Story::Body, &[0]).unwrap();
+    let start = p.markers.iter().find(|m| m.kind == MarkerKind::CommentStart(id)).unwrap();
+    let end = p.markers.iter().find(|m| m.kind == MarkerKind::CommentEnd(id)).unwrap();
+    assert_eq!(&p.text[start.at as usize..end.at as usize], "world");
+}

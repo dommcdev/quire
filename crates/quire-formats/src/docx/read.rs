@@ -8,7 +8,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use super::{Package, Rel, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
+use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
 use crate::Error;
 use crate::xml::{self, El, Node};
 
@@ -96,7 +96,24 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_COMMENTS)
         && let Some(x) = pkg.xml(&t)
     {
-        doc.comments = Arc::new(r.with_part(&t, |r| r.read_comments(&x)));
+        let mut comments = r.with_part(&t, |r| r.read_comments(&x));
+        // Threads and resolved state live in commentsExtended, keyed by paragraph ids.
+        if let Some(t) = r.target_of_type(REL_COMMENTS_EXT)
+            && let Some(x) = pkg.xml(&t)
+        {
+            let by_para: std::collections::HashMap<u32, u32> = comments.iter().filter_map(|c| c.para_id.map(|p| (p, c.id))).collect();
+            for e in x.elements().filter(|e| e.local() == "commentEx") {
+                let id = |n: &str| e.attr(n).and_then(|v| u32::from_str_radix(v, 16).ok());
+                let Some(cid) = id("w15:paraId").and_then(|p| by_para.get(&p).copied()) else { continue };
+                let parent = id("w15:paraIdParent").and_then(|p| by_para.get(&p).copied());
+                let done = matches!(e.attr("w15:done"), Some("1" | "true"));
+                if let Some(c) = comments.iter_mut().find(|c| c.id == cid) {
+                    c.done = done;
+                    c.parent = parent;
+                }
+            }
+        }
+        doc.comments = Arc::new(comments);
     }
     doc.header_footers = Arc::new(std::mem::take(&mut r.hf));
     doc.media = Arc::new(std::mem::take(&mut r.media));
@@ -647,6 +664,7 @@ impl Reader<'_> {
                 blocks,
                 done: false,
                 parent: None,
+                para_id: c.children_named("w:p").last().and_then(|p| p.attr("w14:paraId")).and_then(|v| u32::from_str_radix(v, 16).ok()),
             });
         }
         out

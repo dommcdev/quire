@@ -873,6 +873,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 }
                 MarkerKind::CommentEnd(id) => {
                     write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
+                    if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
+                        write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
+                    }
                 }
             }
             marker_i += 1;
@@ -962,6 +965,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             }
             MarkerKind::CommentEnd(id) => {
                 write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
+                if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
+                    write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
+                }
             }
         }
         marker_i += 1;
@@ -1183,6 +1189,11 @@ fn notes_xml(ctx: &mut Ctx, tag: &str, notes: &[Note], original: Option<&[u8]>) 
     out
 }
 
+/// The paragraph id a comment's last paragraph carries (its own, or one made from its id).
+fn comment_para_id(c: &Comment) -> u32 {
+    c.para_id.unwrap_or(0x1000_0000 + c.id) & 0x7FFF_FFFF
+}
+
 fn comments_xml(ctx: &mut Ctx, comments: &[Comment]) -> String {
     let mut out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:comments{}>", xml::all_ooxml_decls());
     for c in comments {
@@ -1191,13 +1202,33 @@ fn comments_xml(ctx: &mut Ctx, comments: &[Comment]) -> String {
             write!(out, " w:date=\"{}\"", escape(d)).ok();
         }
         out.push('>');
-        write_blocks(ctx, &c.blocks, "", false, &mut out);
+        let mut body = String::new();
+        write_blocks(ctx, &c.blocks, "", false, &mut body);
         if c.blocks.is_empty() {
-            out.push_str("<w:p/>");
+            body.push_str("<w:p></w:p>");
         }
+        // The last paragraph carries the id commentsExtended refers to.
+        if let Some(i) = body.rfind("<w:p>") {
+            body.replace_range(i..i + 5, &format!("<w:p w14:paraId=\"{:08X}\" w14:textId=\"77777777\">", comment_para_id(c)));
+        }
+        out.push_str(&body);
         out.push_str("</w:comment>");
     }
     out.push_str("</w:comments>");
+    out
+}
+
+/// `commentsExtended.xml`: replies' parents and resolved state.
+fn comments_ext_xml(comments: &[Comment]) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w15:commentsEx xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" mc:Ignorable=\"w15\">");
+    for c in comments {
+        write!(out, "<w15:commentEx w15:paraId=\"{:08X}\"", comment_para_id(c)).ok();
+        if let Some(p) = c.parent.and_then(|p| comments.iter().find(|x| x.id == p)) {
+            write!(out, " w15:paraIdParent=\"{:08X}\"", comment_para_id(p)).ok();
+        }
+        write!(out, " w15:done=\"{}\"/>", if c.done { 1 } else { 0 }).ok();
+    }
+    out.push_str("</w15:commentsEx>");
     out
 }
 
@@ -1357,6 +1388,12 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         files.insert(p.clone(), comments_xml(&mut sub, &doc.comments).into_bytes());
         ctx.add_rel(REL_COMMENTS, "comments.xml", false);
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());
+        // Threads and resolved state; an existing part (any name) is replaced.
+        let ext_target = ctx.rels.iter().find(|r| r.ty == REL_COMMENTS_EXT).map(|r| r.target.clone()).unwrap_or_else(|| "commentsExtended.xml".into());
+        let ext_path = format!("{word_dir}/{ext_target}");
+        files.insert(ext_path.clone(), comments_ext_xml(&doc.comments).into_bytes());
+        ctx.add_rel(REL_COMMENTS_EXT, &ext_target, false);
+        content_overrides.insert(format!("/{ext_path}"), "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml".into());
     }
     // Settings: the source's verbatim, or a minimal one.
     if !ctx.rels.iter().any(|r| r.ty == REL_SETTINGS) {

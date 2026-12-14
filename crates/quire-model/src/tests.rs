@@ -214,3 +214,22 @@ fn merge_and_unmerge_cells() {
     assert_eq!(t.rows[1].cells.len(), 3);
     assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.v_merge == VMerge::None && c.span() == 1)));
 }
+
+#[test]
+fn comments_add_reply_resolve_delete() {
+    let mut e = Editor::new(doc_with(&["Hello world"]));
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
+    let id = e.add_comment("Ann", "A", "2026-01-01T00:00:00Z", "Check this").unwrap();
+    let r = e.reply_comment(id, "Bob", "B", "2026-01-02T00:00:00Z", "Done");
+    assert_eq!(e.doc.comments.len(), 2);
+    assert_eq!(e.doc.comments[1].parent, Some(id));
+    let p = e.doc.para(Story::Body, &[0]).unwrap();
+    assert!(p.markers.iter().any(|m| m.kind == MarkerKind::CommentStart(id) && m.at == 0));
+    assert!(p.markers.iter().any(|m| m.kind == MarkerKind::CommentEnd(id) && m.at == 5));
+    e.resolve_comment(id, true);
+    assert!(e.doc.comments.iter().all(|c| c.done));
+    e.delete_comment(id);
+    assert!(e.doc.comments.is_empty());
+    assert!(e.doc.para(Story::Body, &[0]).unwrap().markers.is_empty());
+    let _ = r;
+}

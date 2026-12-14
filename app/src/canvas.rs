@@ -182,6 +182,7 @@ fn page_el(app: &App, i: usize) -> El {
         kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));
         kids.push(rect(0.0, page.footer_top - 4.0, page.w, 0.75, theme::accent(), k));
     }
+    crate::comments::highlights(app, i, k, &mut kids);
     // Find matches: all in pale yellow, the current one stronger.
     if (app.find_bar || app.dialog == Some(crate::state::Dialog::FindReplace)) && !app.find.matches.is_empty() {
         for (n, (path, r)) in app.find.matches.iter().enumerate() {
@@ -447,6 +448,11 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
     s.dropdown = None;
     match d.phase {
         Phase::Down => {
+            // Clicking the text hands the rail back to the caret's comment; empty drafts close.
+            s.active_comment = None;
+            if s.comment_draft.as_ref().is_some_and(|d| d.edit.text.trim().is_empty()) {
+                s.comment_draft = None;
+            }
             // Double-clicking the header or footer area edits it; clicking the body leaves it.
             let ly = d.y / k;
             let in_hf_zone = ly < page.margin_top.min(page.header_bottom.max(page.margin_top)) || ly > page.footer_top.max(page.h - page.margin_bottom);
@@ -565,6 +571,20 @@ fn toggle_check_at(s: &mut App, pos: &Pos, x: f32, tx: &mut Tx) {
 }
 
 impl App {
+    /// Left edge of the widest page in the document column (pixels): centered, or shifted left
+    /// to make room for the comment rail.
+    pub fn page_origin(&self) -> f32 {
+        let k = self.k();
+        let widest = self.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
+        let col_w = self.scroll.get()[2];
+        if crate::comments::rail_visible(self) {
+            let need = widest + crate::comments::RAIL_GAP + crate::comments::CARD_W + 12.0;
+            ((col_w - need) / 2.0).max(16.0)
+        } else {
+            ((col_w - widest) / 2.0).max(0.0)
+        }
+    }
+
     /// x offset of page `i` inside the centered column (pages of different widths center).
     pub fn page_x(&self, i: usize) -> f32 {
         let k = self.k();
@@ -590,7 +610,16 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
             |_: &App, i| format!("row-{i}").into(),
             move |s: &App, i| {
                 let h = s.layout.pages.get(i).map_or(0.0, |p| p.h) * s.k();
-                row().w_full().h(h + PAGE_GAP).justify_center().child(el().w(widest).h(h).child(row().w_full().justify_center().child(page_el(s, i))))
+                let x0 = s.page_origin();
+                let page = el().w(widest).h(h).child(row().w_full().justify_center().child(page_el(s, i)));
+                let mut r = row().w_full().h(h + PAGE_GAP).pl(x0).child(page);
+                if crate::comments::rail_visible(s) {
+                    // The rail sits right of the page, overlapping its margin when space is short.
+                    let col_w = s.scroll.get()[2];
+                    let rail_x = (x0 + widest + crate::comments::RAIL_GAP).min(col_w - crate::comments::CARD_W - 16.0).max(x0 + widest * 0.5);
+                    r = r.child(el().absolute(rail_x, 0.0).w(crate::comments::CARD_W + 12.0).h(h).children(crate::comments::rail(s, i, h)));
+                }
+                r
             },
         )
         .virtual_row_heights(|s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + PAGE_GAP));
