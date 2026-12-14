@@ -221,3 +221,57 @@ fn markdown_and_html() {
         .collect();
     assert!(t.iter().any(|s| s.contains("Some bold text")), "{t:?}");
 }
+
+fn first_image(doc: &Document) -> (Pos, Image) {
+    for path in doc.para_paths(Story::Body) {
+        let p = doc.para(Story::Body, &path).unwrap();
+        for ((off, _), o) in p.text.match_indices(OBJ).zip(p.objects.iter()) {
+            if let Inline::Image(img) = o {
+                return (Pos::new(Story::Body, path.clone(), off), img.clone());
+            }
+        }
+    }
+    panic!("no image");
+}
+
+/// Floating images keep their placement through DOCX, and edits to a saved one (wrap, position,
+/// size) are written into its original drawing XML.
+#[test]
+fn anchored_image_roundtrip() {
+    // A 1×1 PNG.
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4,
+        0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44,
+        0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut e = Editor::new(Document::default());
+    e.type_text("Text before. ");
+    let media = e.doc.add_media("png", "image/png", png.into());
+    e.insert_image(media, 100.0, 50.0);
+    let (pos, _) = first_image(&e.doc);
+    e.update_image(&pos, |im| {
+        im.anchor = Some(Anchor { wrap: Wrap::Square, x: 12_700 * 30, y: 12_700 * 10, rel_x: AnchorRel::Margin, rel_y: AnchorRel::Paragraph, ..Default::default() })
+    });
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let (pos2, img) = first_image(&back);
+    let a = img.anchor.clone().expect("still floating");
+    assert_eq!((a.wrap, a.x, a.y, a.rel_x, a.rel_y), (Wrap::Square, 12_700 * 30, 12_700 * 10, AnchorRel::Margin, AnchorRel::Paragraph));
+    assert_eq!((img.cx, img.cy), (12_700 * 100, 12_700 * 50));
+    assert!(img.source_xml.is_some());
+    // Edit the imported drawing: break text, moved, aligned centre, larger.
+    let mut e2 = Editor::new(back);
+    e2.update_image(&pos2, |im| {
+        let a = im.anchor.as_mut().unwrap();
+        a.wrap = Wrap::TopBottom;
+        a.y = 12_700 * 20;
+        a.align_x = Some(PosAlign::Center);
+        im.cx = 12_700 * 200;
+        im.cy = 12_700 * 100;
+    });
+    let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let (_, img) = first_image(&quire_formats::open(&bytes, "x.docx").unwrap());
+    let a = img.anchor.expect("still floating");
+    assert_eq!((a.wrap, a.y, a.align_x), (Wrap::TopBottom, 12_700 * 20, Some(PosAlign::Center)));
+    assert_eq!((img.cx, img.cy), (12_700 * 200, 12_700 * 100));
+}

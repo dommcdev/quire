@@ -144,6 +144,15 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 entry("Delete table", Cmd::DeleteTable),
             ],
         ))
+        .item(sub(
+            "Image",
+            IMAGE_MODES
+                .iter()
+                .enumerate()
+                .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
+                .chain([MenuEntry::Separator, entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
+                .collect(),
+        ))
         .separator()
         .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"));
     let tools = Menu::new("m-tools")
@@ -177,6 +186,21 @@ fn spacing_entries() -> Vec<MenuEntry> {
         entry("Add/remove space before paragraph", Cmd::ToggleSpaceBefore),
         entry("Add/remove space after paragraph", Cmd::ToggleSpaceAfter),
     ]
+}
+
+pub const IMAGE_MODES: [&str; 5] = ["In line", "Wrap text", "Break text", "Behind text", "In front of text"];
+
+/// The wrap mode index of an image (see [`IMAGE_MODES`]).
+pub fn image_mode(img: &Image) -> u8 {
+    match &img.anchor {
+        None => 0,
+        Some(a) => match a.wrap {
+            Wrap::Square => 1,
+            Wrap::TopBottom => 2,
+            Wrap::None if a.behind => 3,
+            Wrap::None => 4,
+        },
+    }
 }
 
 pub const STYLES: &[(&str, &str)] = &[
@@ -653,6 +677,16 @@ pub fn dialog(s: &App) -> Option<El> {
                         })),
                 ),
         ),
+        Dialog::AltText => card(
+            "Alt text",
+            440.0,
+            col()
+                .gap(12.0)
+                .w_full()
+                .child(text("Describe the image for people who use screen readers.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                .child(field(&s.link_edit, "alt-text", "Description", |s| &mut s.link_edit).on_submit(|s: &mut App, tx: &mut Tx| apply_alt(s, tx)))
+                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("OK", true, apply_alt))),
+        ),
         Dialog::PageSetup => {
             let labels = ["Top", "Bottom", "Left", "Right"];
             let keys = ["ps-top", "ps-bottom", "ps-left", "ps-right"];
@@ -770,6 +804,16 @@ pub fn dialog(s: &App) -> Option<El> {
     )
 }
 
+fn apply_alt(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    let alt = s.link_edit.text.trim().to_owned();
+    if let Some((pos, _)) = s.ed.selected_image().map(|(p, i)| (p, i.clone())) {
+        s.ed.update_image(&pos, |im| im.alt = (!alt.is_empty()).then(|| alt.as_str().into()));
+        s.ed.select_object(&pos);
+        s.after_edit(tx);
+    }
+}
+
 fn continue_after(s: &mut App, after: AfterSave, tx: &mut Tx) {
     match after {
         AfterSave::New => cmd::new_document(s, tx),
@@ -856,6 +900,15 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         m = m
             .item(MenuItem::new("Add to dictionary").on_select(move |_: &mut App| rune::spell::learn(&learn)))
             .separator();
+    }
+    if s.ctx_menu.is_some()
+        && let Some((_, img)) = s.ed.selected_image()
+    {
+        let mode = image_mode(img);
+        for (k, label) in IMAGE_MODES.iter().enumerate() {
+            m = m.item(item(label, Cmd::ImageWrap(k as u8)).checked(mode == k as u8));
+        }
+        m = m.separator().item(item("Alt text…", Cmd::AltText)).item(item("Reset size", Cmd::ImageResetSize)).separator();
     }
     let mut m = m
         .item(item("Cut", Cmd::Cut).shortcut("Ctrl+X"))

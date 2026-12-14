@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_model::units;
 use quire_model::*;
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text};
@@ -168,9 +169,14 @@ fn page_el(app: &App, i: usize) -> El {
         kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));
         kids.push(rect(0.0, page.footer_top - 4.0, page.w, 0.75, theme::accent(), k));
     }
-    // Selection and caret.
+    // Selection and caret; a selected image gets a frame with handles instead.
     let sel = &app.ed.sel;
-    if !sel.is_collapsed() {
+    let image = app.ed.selected_image().and_then(|(pos, img)| app.layout.image_box(&pos, app.caret_page).map(|b| (pos, img.clone(), b)));
+    if let Some((_, img, b)) = image {
+        if b.page as usize == i {
+            image_frame(app, &img, &b, k, &mut kids);
+        }
+    } else if !sel.is_collapsed() {
         for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
             if p as usize == i {
                 kids.push(rect(x, y, w, h, theme::selection(), k));
@@ -205,9 +211,13 @@ fn page_el(app: &App, i: usize) -> El {
         .children(kids)
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
         .on_secondary_press_local(move |s: &mut App, p: rune::PointerEvent, _tx: &mut Tx| {
-            // Right-click outside the selection moves the caret there first.
+            // Right-click outside the selection moves the caret there first (or selects an image).
             let in_hf = !matches!(s.ed.sel.focus.story, Story::Body);
-            if let Some((pg, pos)) = hit(s, i, p.x, p.y, in_hf) {
+            let k = s.k();
+            if let Some((pos, _)) = s.layout.image_at(i as u32, p.x / k, p.y / k, in_hf) {
+                s.caret_page = Some(i as u32);
+                s.ed.select_object(&pos);
+            } else if let Some((pg, pos)) = hit(s, i, p.x, p.y, in_hf) {
                 let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
                 if s.ed.sel.is_collapsed() || pos < a || pos > b {
                     s.caret_page = Some(pg);
@@ -218,6 +228,180 @@ fn page_el(app: &App, i: usize) -> El {
             s.dropdown = None;
             s.ctx_menu = Some(p.window());
         })
+}
+
+/// Handle centres of a box, clockwise from the top-left corner.
+fn handles(x: f32, y: f32, w: f32, h: f32) -> [(f32, f32); 8] {
+    [(x, y), (x + w / 2.0, y), (x + w, y), (x + w, y + h / 2.0), (x + w, y + h), (x + w / 2.0, y + h), (x, y + h), (x, y + h / 2.0)]
+}
+
+const HANDLE_CURSORS: [Cursor; 8] =
+    [Cursor::ResizeNwse, Cursor::ResizeNs, Cursor::ResizeNesw, Cursor::ResizeEw, Cursor::ResizeNwse, Cursor::ResizeNs, Cursor::ResizeNesw, Cursor::ResizeEw];
+
+/// The selected image's frame: outline, eight handles, the drag preview, and the wrap bar.
+fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let blue = Color::srgb(0x1A73E8);
+    let outline = |x: f32, y: f32, w: f32, h: f32| el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).outline(1.5, 0.0, blue).inert();
+    kids.push(outline(b.x, b.y, b.w, b.h).cursor(if b.floating { Cursor::Move } else { Cursor::Default }).inert());
+    if let Some(d) = &app.img_drag {
+        let (x, y, w, h) = d.cur;
+        kids.push(outline(x, y, w, h).fill(Color::srgba_u8(26, 115, 232, 30)));
+    }
+    for (n, (hx, hy)) in handles(b.x, b.y, b.w, b.h).into_iter().enumerate() {
+        kids.push(
+            el().absolute(hx * k - 4.0, hy * k - 4.0)
+                .size(8.0, 8.0)
+                .fill(Color::WHITE)
+                .outline(1.5, 0.0, blue)
+                .cursor(HANDLE_CURSORS[n]),
+        );
+    }
+    if app.img_drag.is_some() {
+        return;
+    }
+    // Wrap options under the image (above it near the page bottom), as Google Docs shows them.
+    let page = &app.layout.pages[b.page as usize];
+    let mode = match &img.anchor {
+        None => 0,
+        Some(a) => match a.wrap {
+            Wrap::Square => 1,
+            Wrap::TopBottom => 2,
+            Wrap::None if a.behind => 3,
+            Wrap::None => 4,
+        },
+    };
+    let bar_w = 360.0;
+    let bar_h = 32.0;
+    let mut bx = (b.x * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
+    let mut by = (b.y + b.h) * k + 8.0;
+    if by + bar_h > page.h * k - 4.0 {
+        by = (b.y * k - bar_h - 8.0).max(4.0);
+    }
+    if by < 4.0 {
+        by = 4.0;
+        bx = bx.max(4.0);
+    }
+    let mut bar = row().absolute(bx, by).h(bar_h).px(4.0).gap(2.0).center_y().radius(6.0).fill(Color::WHITE).shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60)).outline(1.0, 0.0, theme::border());
+    for (m, label) in [(0u8, "In line"), (1, "Wrap text"), (2, "Break text"), (3, "Behind text"), (4, "In front")] {
+        let on = m == mode;
+        bar = bar.child(
+            row()
+                .h(24.0)
+                .px(7.0)
+                .center_y()
+                .radius(4.0)
+                .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                .hover(theme::hover())
+                .cursor(Cursor::Pointer)
+                .child(text(label).font(TextStyle::new(12.0, if on { 600.0 } else { 400.0 })).color(if on { Color::srgb(0x0B57D0) } else { theme::text() }))
+                .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ImageWrap(m), tx)),
+        );
+    }
+    kids.push(bar.key("image-bar"));
+}
+
+/// Starts an image drag if the press is on the selected image's handle or body, or selects the
+/// image under the pointer. Returns whether the press was taken.
+fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
+    let k = s.k();
+    let (px, py) = (x / k, y / k);
+    if let Some((pos, _)) = s.ed.selected_image().map(|(p, im)| (p, im.clone()))
+        && let Some(b) = s.layout.image_box(&pos, s.caret_page)
+        && b.page as usize == i
+    {
+        let r = 6.0 / k;
+        let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
+        let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
+        if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h), page: i });
+            return true;
+        }
+        if inside {
+            return true;
+        }
+    }
+    if let Some((pos, b)) = s.layout.image_at(i as u32, px, py, in_hf) {
+        s.caret_page = Some(i as u32);
+        s.ed.select_object(&pos);
+        if b.floating {
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h), page: i });
+        }
+        return true;
+    }
+    false
+}
+
+/// The preview box for an image drag with the pointer at page point `(px, py)`.
+fn drag_box(d: &crate::state::ImgDrag, px: f32, py: f32, keep_ratio: bool) -> (f32, f32, f32, f32) {
+    let (dx, dy) = (px - d.from.0, py - d.from.1);
+    let b = d.start;
+    if d.handle == 8 {
+        return (b.x + dx, b.y + dy, b.w, b.h);
+    }
+    let h = d.handle;
+    let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.x + b.w, b.y + b.h);
+    if matches!(h, 0 | 6 | 7) {
+        x0 += dx;
+    }
+    if matches!(h, 2..=4) {
+        x1 += dx;
+    }
+    if matches!(h, 0..=2) {
+        y0 += dy;
+    }
+    if matches!(h, 4..=6) {
+        y1 += dy;
+    }
+    let min = 8.0;
+    let (mut w, mut hh) = ((x1 - x0).max(min), (y1 - y0).max(min));
+    if keep_ratio && matches!(h, 0 | 2 | 4 | 6) && b.w > 0.0 && b.h > 0.0 {
+        // Corners keep the aspect ratio, following the larger change.
+        let sc = (w / b.w).max(hh / b.h);
+        w = b.w * sc;
+        hh = b.h * sc;
+    }
+    // The opposite edge stays put.
+    let x = if matches!(h, 0 | 6 | 7) { b.x + b.w - w } else { b.x };
+    let y = if matches!(h, 0..=2) { b.y + b.h - hh } else { b.y };
+    (x, y, w, hh)
+}
+
+/// Applies a finished image drag to the document.
+fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
+    let (x, y, w, h) = d.cur;
+    let b = d.start;
+    if (x - b.x).abs() < 0.5 && (y - b.y).abs() < 0.5 && (w - b.w).abs() < 0.5 && (h - b.h).abs() < 0.5 {
+        return;
+    }
+    s.ed.now = s.now;
+    let page = s.layout.pages.get(b.page as usize).map(|p| (p.margin_left, p.margin_top)).unwrap_or_default();
+    let para_top = s.layout.locate(&d.pos, s.caret_page).map(|(_, pp, _)| pp.top()).unwrap_or(b.y);
+    let pos = d.pos.clone();
+    s.ed.update_image(&pos, |img| {
+        img.cx = units::pt_to_emu(w);
+        img.cy = units::pt_to_emu(h);
+        if let Some(a) = &mut img.anchor {
+            // Offsets from the reference: aligned images become offset ones.
+            let ref_x = match a.rel_x {
+                AnchorRel::Page => 0.0,
+                _ => page.0,
+            };
+            let ref_y = match a.rel_y {
+                AnchorRel::Page => 0.0,
+                AnchorRel::Margin => page.1,
+                _ => para_top,
+            };
+            a.x = if a.align_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
+            a.y = if a.align_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
+            a.align_x = None;
+            a.align_y = None;
+            if img.source_xml.as_deref().is_some_and(|x| !x.starts_with("<w:drawing") && !x.starts_with("<mc:")) {
+                img.source_xml = None;
+            }
+        }
+    });
+    s.ed.select_object(&pos);
+    s.after_edit(tx);
 }
 
 /// Maps a point on page `i` (pixels, possibly outside it while dragging) to a position.
@@ -242,6 +426,12 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             let in_hf_zone = ly < page.margin_top.min(page.header_bottom.max(page.margin_top)) || ly > page.footer_top.max(page.h - page.margin_bottom);
             let editing_hf = matches!(s.ed.sel.focus.story, Story::HeaderFooter(_));
             let want_hf = if editing_hf { in_hf_zone } else { in_hf_zone && d.clicks >= 2 && (page.header.is_some() || page.footer.is_some()) };
+            if d.clicks == 1 && !d.press_mods().shift && image_press(s, i, d.x, d.y, want_hf) {
+                s.goal_x = None;
+                s.blink_epoch = s.now;
+                tx.blur();
+                return;
+            }
             let Some((p, pos)) = hit(s, i, d.x, d.y, want_hf) else { return };
             s.caret_page = Some(p);
             let extend = d.press_mods().shift && pos.story == s.ed.sel.anchor.story;
@@ -276,6 +466,14 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             tx.blur();
         }
         Phase::Move => {
+            if let Some(mut dr) = s.img_drag.take() {
+                let k = s.k();
+                // Pointer in page points of the page the drag started on.
+                let (px, py) = (d.x / k, d.y / k);
+                dr.cur = drag_box(&dr, px, py, !d.press_mods().shift);
+                s.img_drag = Some(dr);
+                return;
+            }
             if d.clicks >= 2 {
                 return;
             }
@@ -295,6 +493,9 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         }
         Phase::Up => {
             s.drag_anchor = None;
+            if let Some(dr) = s.img_drag.take() {
+                finish_image_drag(s, dr, tx);
+            }
         }
         _ => {}
     }

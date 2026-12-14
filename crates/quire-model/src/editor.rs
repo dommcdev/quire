@@ -129,6 +129,47 @@ impl Editor {
         self.break_group();
     }
 
+    /// Changes the image whose object character is at `at` (one undo step).
+    pub fn update_image(&mut self, at: &Pos, f: impl FnOnce(&mut Image)) -> bool {
+        let Some(k) = self.doc.para_at(at).and_then(|p| p.object_index(at.off())) else { return false };
+        if !matches!(self.doc.para_at(at).and_then(|p| p.objects.get(k)), Some(Inline::Image(_))) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        let Some(p) = self.doc.para_mut(at.story, &at.path) else { return false };
+        if let Some(Inline::Image(img)) = p.objects.get_mut(k) {
+            f(img);
+        }
+        p.touch();
+        true
+    }
+
+    /// The image the selection is exactly, and where its object character is.
+    pub fn selected_image(&self) -> Option<(Pos, &Image)> {
+        if self.sel.is_collapsed() {
+            return None;
+        }
+        let (a, b) = (self.sel.start(), self.sel.end());
+        if !a.same_para(b) || b.off() != a.off() + OBJ.len_utf8() {
+            return None;
+        }
+        let p = self.doc.para_at(a)?;
+        if !p.text.is_char_boundary(a.off()) {
+            return None;
+        }
+        match p.objects.get(p.object_index(a.off())?)? {
+            Inline::Image(img) => Some((a.clone(), img)),
+            _ => None,
+        }
+    }
+
+    /// Selects the image whose object character is at `at`.
+    pub fn select_object(&mut self, at: &Pos) {
+        self.sel = Selection { anchor: at.clone(), focus: at.at(at.off() + OBJ.len_utf8()) };
+        self.pending = None;
+        self.break_group();
+    }
+
     pub fn select_all(&mut self) {
         let story = self.sel.focus.story;
         self.sel = Selection { anchor: self.doc.story_start(story), focus: self.doc.story_end(story) };

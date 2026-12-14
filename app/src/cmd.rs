@@ -80,6 +80,10 @@ pub enum Cmd {
     Columns(u16),
     /// Replace the misspelled word at the caret.
     Correct(String),
+    /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
+    ImageWrap(u8),
+    ImageResetSize,
+    AltText,
     About,
     Quit,
     Escape,
@@ -283,6 +287,27 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.ed.break_group();
             }
         }
+        Cmd::ImageWrap(m) => image_wrap(s, m),
+        Cmd::ImageResetSize => {
+            if let Some((pos, img)) = s.ed.selected_image().map(|(p, i)| (p, i.clone()))
+                && let Some((w, h)) = s.decoded.get(&img.media).and_then(|i| i.size()).map(|[w, h]| (w as f32 * 0.75, h as f32 * 0.75))
+            {
+                let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
+                let k = if w > max_w { max_w / w } else { 1.0 };
+                s.ed.update_image(&pos, |im| {
+                    im.cx = units::pt_to_emu(w * k);
+                    im.cy = units::pt_to_emu(h * k);
+                });
+                s.ed.select_object(&pos);
+            }
+        }
+        Cmd::AltText => {
+            if let Some((_, img)) = s.ed.selected_image() {
+                s.link_edit = TextEdit::new(img.alt.as_deref().unwrap_or(""));
+                s.dialog = Some(Dialog::AltText);
+                tx.focus("alt-text", true);
+            }
+        }
         Cmd::About => s.dialog = Some(Dialog::About),
         Cmd::Quit => {
             if s.ed.is_dirty() {
@@ -435,10 +460,9 @@ pub fn paste(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
             s.ed.paste_blocks(blocks);
         }
         s.preload_images();
-    } else if let Some(img) = content.image().filter(|_| text.is_empty()) {
-        let _ = img;
-        s.toast("Pasting images isn't supported yet; use Insert → Image.");
-        return;
+    } else if let Some(img) = content.image().filter(|_| text.trim().is_empty() || content.html().is_none()) {
+        let (w, h) = img.size();
+        insert_image_bytes(s, img.png().to_vec(), "png", w, h);
     } else {
         s.ed.paste_plain(&text);
     }
@@ -451,28 +475,94 @@ pub fn insert_image_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
         return;
     };
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_else(|| "png".into());
-    let mime = match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
+    let (w, h) = image_size(&bytes).or_else(|| svg_size(&bytes)).unwrap_or((400, 300));
+    insert_image_bytes(s, bytes, &ext, w, h);
+    s.after_edit(tx);
+}
+
+/// Inserts image bytes at the caret, `w`×`h` pixels shown at 96 dpi, fitted to the text width.
+pub fn insert_image_bytes(s: &mut App, bytes: Vec<u8>, ext: &str, w: u32, h: u32) {
+    let ext = if ext == "jpg" { "jpeg" } else { ext };
+    let mime = match ext {
+        "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "bmp" => "image/bmp",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
+        "emf" => "image/x-emf",
+        "wmf" => "image/x-wmf",
         _ => "image/png",
     };
-    let (w, h) = image_size(&bytes).unwrap_or((400, 300));
-    // Fit within the text width at 96 dpi.
     let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
-    let mut wpt = w as f32 * 0.75;
-    let mut hpt = h as f32 * 0.75;
+    let mut wpt = w.max(1) as f32 * 0.75;
+    let mut hpt = h.max(1) as f32 * 0.75;
     if wpt > max_w {
         hpt *= max_w / wpt;
         wpt = max_w;
     }
     s.ed.now = s.now;
-    let name = s.ed.doc.add_media(&ext, mime, bytes.into());
+    let name = s.ed.doc.add_media(ext, mime, bytes.into());
     s.ed.insert_image(name, wpt, hpt);
     s.preload_images();
-    s.after_edit(tx);
+}
+
+/// An SVG's width and height attributes in pixels.
+fn svg_size(b: &[u8]) -> Option<(u32, u32)> {
+    let t = std::str::from_utf8(b.get(..b.len().min(4096))?).ok()?;
+    let tag = &t[t.find("<svg")?..];
+    let tag = &tag[..tag.find('>')?];
+    let attr = |n: &str| -> Option<f32> {
+        let i = tag.find(&format!(" {n}=\""))? + n.len() + 3;
+        let v = &tag[i..];
+        let v = &v[..v.find('"')?];
+        units::parse_length_twips(v).map(|tw| tw as f32 / 15.0)
+    };
+    match (attr("width"), attr("height")) {
+        (Some(w), Some(h)) => Some((w as u32, h as u32)),
+        _ => {
+            let i = tag.find("viewBox=\"")? + 9;
+            let v: Vec<f32> = tag[i..].split('"').next()?.split([' ', ',']).filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 4).then(|| (v[2] as u32, v[3] as u32))
+        }
+    }
+}
+
+/// Sets the selected image's wrapping: 0 in line, 1 wrap text, 2 break text, 3 behind text,
+/// 4 in front of text. Turning an inline image floating keeps it where it is.
+fn image_wrap(s: &mut App, mode: u8) {
+    let Some((pos, _)) = s.ed.selected_image().map(|(p, i)| (p, i.clone())) else { return };
+    let bx = s.layout.image_box(&pos, s.caret_page);
+    let margin_left = bx.and_then(|b| s.layout.pages.get(b.page as usize)).map_or(72.0, |p| p.margin_left);
+    let para_top = s.layout.locate(&pos, s.caret_page).map(|(_, pp, _)| pp.top());
+    let (x, y) = bx.map_or((0.0, 0.0), |b| (b.x - margin_left, (b.y - para_top.unwrap_or(b.y)).max(0.0)));
+    s.ed.update_image(&pos, |im| {
+        let was_inline = im.anchor.is_none();
+        if mode == 0 {
+            if !was_inline {
+                im.source_xml = None;
+            }
+            im.anchor = None;
+            return;
+        }
+        let mut a = im.anchor.clone().unwrap_or_else(|| Anchor {
+            x: units::pt_to_emu(x),
+            y: units::pt_to_emu(y),
+            rel_x: AnchorRel::Margin,
+            rel_y: AnchorRel::Paragraph,
+            ..Default::default()
+        });
+        a.wrap = match mode {
+            1 => Wrap::Square,
+            2 => Wrap::TopBottom,
+            _ => Wrap::None,
+        };
+        a.behind = mode == 3;
+        if was_inline || im.source_xml.as_deref().is_some_and(|x| !x.starts_with("<w:drawing") && !x.starts_with("<mc:")) {
+            im.source_xml = None;
+        }
+        im.anchor = Some(a);
+    });
+    s.ed.select_object(&pos);
 }
 
 /// Pixel size of PNG/JPEG/GIF/BMP bytes.

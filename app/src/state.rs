@@ -20,6 +20,8 @@ pub enum Dialog {
     WordCount,
     PageSetup,
     Link,
+    /// Alt text for the selected image (edited in `link_edit`).
+    AltText,
     About,
     Shortcuts,
     /// Ask before discarding unsaved changes; then do this.
@@ -48,6 +50,18 @@ pub struct Find {
 }
 
 pub type Path_ = quire_model::Path;
+
+/// An image being resized (handles 0–7, clockwise from top-left) or moved (8), with its
+/// starting box, the pointer's start (page points on page element `page`), and the preview box.
+#[derive(Clone, Debug)]
+pub struct ImgDrag {
+    pub pos: Pos,
+    pub handle: u8,
+    pub start: quire_layout::ImageBox,
+    pub from: (f32, f32),
+    pub cur: (f32, f32, f32, f32),
+    pub page: usize,
+}
 
 pub struct App {
     pub ed: Editor,
@@ -96,6 +110,7 @@ pub struct App {
     /// Caret blink phase reset time.
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
+    pub img_drag: Option<ImgDrag>,
     pub quit_after_save: bool,
     /// What we last copied: (plain text, blocks) for lossless paste back into Quire.
     pub clip: Option<(String, Vec<Block>)>,
@@ -158,6 +173,7 @@ impl App {
             now: 0.0,
             blink_epoch: 0.0,
             drag_anchor: None,
+            img_drag: None,
             quit_after_save: false,
             clip: None,
             paste_plain_next: false,

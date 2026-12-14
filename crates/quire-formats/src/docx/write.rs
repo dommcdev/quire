@@ -674,11 +674,88 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
     )
 }
 
+/// Brings an imported `wp:anchor` in line with the model: position, wrapping, behind text.
+fn patch_anchor(e: &mut El, a: &Anchor) {
+    let behind = if a.behind { "1" } else { "0" };
+    match e.attrs.iter_mut().find(|(k, _)| k == "behindDoc") {
+        Some((_, v)) => *v = behind.into(),
+        None => e.attrs.push(("behindDoc".into(), behind.into())),
+    }
+    let rel_of = |v: Option<&str>, horiz: bool| match v {
+        Some("page") => AnchorRel::Page,
+        Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+        Some("paragraph" | "line") => AnchorRel::Paragraph,
+        _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
+    };
+    for n in &mut e.children {
+        let xml::Node::El(c) = n else { continue };
+        match c.name.as_str() {
+            "wp:positionH" | "wp:positionV" => {
+                let horiz = c.name == "wp:positionH";
+                let (rel, off, al) = if horiz { (a.rel_x, a.x, a.align_x) } else { (a.rel_y, a.y, a.align_y) };
+                if rel_of(c.attr("relativeFrom"), horiz) != rel {
+                    let v = match rel {
+                        AnchorRel::Page => "page",
+                        AnchorRel::Margin => "margin",
+                        AnchorRel::Column => if horiz { "column" } else { "paragraph" },
+                        AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
+                    };
+                    match c.attrs.iter_mut().find(|(k, _)| k == "relativeFrom") {
+                        Some((_, x)) => *x = v.into(),
+                        None => c.attrs.push(("relativeFrom".into(), v.into())),
+                    }
+                }
+                let (name, text) = match al {
+                    Some(PosAlign::Start) => ("wp:align", if horiz { "left" } else { "top" }.to_owned()),
+                    Some(PosAlign::Center) => ("wp:align", "center".to_owned()),
+                    Some(PosAlign::End) => ("wp:align", if horiz { "right" } else { "bottom" }.to_owned()),
+                    None => ("wp:posOffset", off.to_string()),
+                };
+                // Keep an equivalent align word (inside/outside) as it was.
+                let same_align = name == "wp:align" && c.child("wp:align").is_some_and(|x| {
+                    let t = x.text();
+                    let t = t.trim();
+                    matches!((al, t), (Some(PosAlign::Start), "left" | "top" | "inside") | (Some(PosAlign::Center), "center") | (Some(PosAlign::End), "right" | "bottom" | "outside"))
+                });
+                if !same_align {
+                    let mut x = El::new(name);
+                    x.children.push(xml::Node::Text(text));
+                    c.children = vec![xml::Node::El(x)];
+                }
+            }
+            n if n.starts_with("wp:wrap") => {
+                let current = match n {
+                    "wp:wrapNone" => Wrap::None,
+                    "wp:wrapTopAndBottom" => Wrap::TopBottom,
+                    _ => Wrap::Square,
+                };
+                if current != a.wrap {
+                    *c = match a.wrap {
+                        Wrap::None => El::new("wp:wrapNone"),
+                        Wrap::TopBottom => El::new("wp:wrapTopAndBottom"),
+                        Wrap::Square => {
+                            let mut w = El::new("wp:wrapSquare");
+                            w.attrs.push(("wrapText".into(), "bothSides".into()));
+                            w
+                        }
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Re-emits an imported drawing, with its blip relationship pointed at `rid` and its extent at
 /// the current size.
 fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
     let Ok(mut root) = xml::parse(format!("<x{}>{src}</x>", xml::all_ooxml_decls()).as_bytes()) else { return src.to_owned() };
     fn walk(e: &mut El, img: &Image, rid: &str, old: &mut Option<(i64, i64)>) {
+        if e.name == "wp:anchor"
+            && let Some(a) = &img.anchor
+        {
+            patch_anchor(e, a);
+        }
         if e.name == "a:blip" {
             for (k, v) in &mut e.attrs {
                 if k == "r:embed" {
