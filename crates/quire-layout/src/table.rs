@@ -30,6 +30,141 @@ fn rgb(c: Color) -> Rgb {
     }
 }
 
+/// Which conditional formats of its style a table uses (`w:tblLook`).
+struct Look {
+    first_row: bool,
+    last_row: bool,
+    first_col: bool,
+    last_col: bool,
+    h_band: bool,
+    v_band: bool,
+}
+
+impl Look {
+    fn of(t: &Table) -> Look {
+        // Word's default look: first row, first column, banded rows.
+        let mut l = Look { first_row: true, last_row: false, first_col: true, last_col: false, h_band: true, v_band: false };
+        let Some(x) = t.props.look.as_deref() else { return l };
+        let attr = |n: &str| -> Option<bool> {
+            let i = x.find(&format!("w:{n}=\""))? + n.len() + 4;
+            Some(matches!(x[i..].chars().next(), Some('1' | 't')))
+        };
+        if let Some(v) = attr("firstRow") {
+            l.first_row = v;
+            l.last_row = attr("lastRow").unwrap_or(false);
+            l.first_col = attr("firstColumn").unwrap_or(false);
+            l.last_col = attr("lastColumn").unwrap_or(false);
+            l.h_band = !attr("noHBand").unwrap_or(false);
+            l.v_band = !attr("noVBand").unwrap_or(true);
+        } else if let Some(i) = x.find("w:val=\"") {
+            let v = u32::from_str_radix(x[i + 7..].split('"').next().unwrap_or("0"), 16).unwrap_or(0x04A0);
+            l = Look { first_row: v & 0x20 != 0, last_row: v & 0x40 != 0, first_col: v & 0x80 != 0, last_col: v & 0x100 != 0, h_band: v & 0x200 == 0, v_band: v & 0x400 == 0 };
+        }
+        l
+    }
+}
+
+/// The table style's formatting merged for a cell, and a key for it (to cache styled copies
+/// of the cell's paragraphs).
+fn cell_cond(conds: &[TableCond], look: &Look, ri: usize, nrows: usize, col: usize, span: usize, ncols: usize) -> (TableCond, u64) {
+    let mut out = TableCond::default();
+    if conds.is_empty() {
+        return (out, 0);
+    }
+    let first_row = look.first_row && ri == 0;
+    let last_row = look.last_row && ri + 1 == nrows && nrows > 1;
+    let first_col = look.first_col && col == 0;
+    let last_col = look.last_col && col + span >= ncols && ncols > 1;
+    let mut kinds = vec![CondKind::WholeTable];
+    if look.v_band {
+        let c = col as i64 - look.first_col as i64;
+        if c >= 0 {
+            kinds.push(if c % 2 == 0 { CondKind::Band1Vert } else { CondKind::Band2Vert });
+        }
+    }
+    if look.h_band {
+        let r = ri as i64 - look.first_row as i64;
+        if r >= 0 {
+            kinds.push(if r % 2 == 0 { CondKind::Band1Horz } else { CondKind::Band2Horz });
+        }
+    }
+    if first_col {
+        kinds.push(CondKind::FirstCol);
+    }
+    if last_col {
+        kinds.push(CondKind::LastCol);
+    }
+    if first_row {
+        kinds.push(CondKind::FirstRow);
+    }
+    if last_row {
+        kinds.push(CondKind::LastRow);
+    }
+    if first_row && last_col {
+        kinds.push(CondKind::NeCell);
+    }
+    if first_row && first_col {
+        kinds.push(CondKind::NwCell);
+    }
+    if last_row && last_col {
+        kinds.push(CondKind::SeCell);
+    }
+    if last_row && first_col {
+        kinds.push(CondKind::SwCell);
+    }
+    let mut key = 0u64;
+    for k in &kinds {
+        key |= 1 << (*k as u64);
+        for c in conds.iter().filter(|c| c.kind == Some(*k)) {
+            out.chars.merge_from(&c.chars);
+            out.para.merge_from(&c.para);
+            if c.shading.is_some() {
+                out.shading = c.shading;
+            }
+            let b = &c.borders;
+            for (dst, src) in [(&mut out.borders.top, b.top), (&mut out.borders.left, b.left), (&mut out.borders.bottom, b.bottom), (&mut out.borders.right, b.right)] {
+                if src.is_some() {
+                    *dst = src;
+                }
+            }
+        }
+    }
+    (out, key)
+}
+
+/// A cell's paragraphs with the table style's run and paragraph formatting underneath their
+/// own, revisioned apart from the originals by `key`.
+fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>> {
+    if c.chars == CharProps::default() && c.para == ParaProps::default() {
+        return None;
+    }
+    let salt = (key << 40) | (1 << 63);
+    Some(
+        blocks
+            .iter()
+            .map(|b| match b {
+                Block::Para(p) => {
+                    let mut q = (**p).clone();
+                    let mut pp = c.para.clone();
+                    pp.merge_from(&q.props);
+                    q.props = pp;
+                    for r in &mut q.runs {
+                        let mut ch = c.chars.clone();
+                        ch.merge_from(&r.props);
+                        r.props = std::sync::Arc::new(ch);
+                    }
+                    let mut m = c.chars.clone();
+                    m.merge_from(&q.mark);
+                    q.mark = std::sync::Arc::new(m);
+                    q.rev = p.rev ^ salt;
+                    Block::Para(std::sync::Arc::new(q))
+                }
+                other => other.clone(),
+            })
+            .collect(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn layout_table(
     eng: &mut Engine,
@@ -42,12 +177,8 @@ pub(crate) fn layout_table(
     page_text: Option<(&str, &str)>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
-    let style = t
-        .props
-        .style
-        .as_deref()
-        .and_then(|s| doc.styles.get(s))
-        .and_then(|s| s.table.clone());
+    let (conds, style) = t.props.style.as_deref().map(|s| doc.styles.table_style(s)).unwrap_or_default();
+    let look = Look::of(t);
     let borders = t
         .props
         .borders
@@ -138,6 +269,10 @@ pub(crate) fn layout_table(
             );
             let mut items = Vec::new();
             let mut content_h = 0.0;
+            // The table style's formatting for this cell's part of the table.
+            let (cond, salt) = cell_cond(&conds, &look, ri, t.rows.len(), col, span, ncols);
+            let styled = styled_blocks(&cell.blocks, &cond, salt);
+            let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
                 prefix.push(ri as u32);
@@ -145,7 +280,7 @@ pub(crate) fn layout_table(
                 content_h = layout_unpaged(
                     eng,
                     doc,
-                    &cell.blocks,
+                    blocks,
                     story,
                     &prefix,
                     (cw - ml - mr).max(4.0),
@@ -167,8 +302,15 @@ pub(crate) fn layout_table(
                 content_h,
                 v_merge: cell.props.v_merge,
                 v_align: cell.props.v_align,
-                shading: cell.props.shading,
-                borders: cell.props.borders,
+                shading: cell.props.shading.or(cond.shading),
+                borders: Borders {
+                    top: cell.props.borders.top.or(cond.borders.top),
+                    left: cell.props.borders.left.or(cond.borders.left),
+                    bottom: cell.props.borders.bottom.or(cond.borders.bottom),
+                    right: cell.props.borders.right.or(cond.borders.right),
+                    between: cell.props.borders.between,
+                    inside_v: cell.props.borders.inside_v,
+                },
                 mt,
                 mb,
             });

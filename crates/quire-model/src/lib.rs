@@ -17,7 +17,7 @@ pub use numbering::{Counter, ListKind, NumFormat, Numbering};
 pub use pos::*;
 pub use props::*;
 pub use revisions::Change;
-pub use style::{Style, StyleKind, StyleSheet};
+pub use style::{CondKind, Style, StyleKind, StyleSheet, TableCond};
 
 #[cfg(test)]
 mod tests;

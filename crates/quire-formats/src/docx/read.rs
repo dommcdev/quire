@@ -318,6 +318,40 @@ impl Reader<'_> {
             if let Some(tp) = s.child("w:tblPr") {
                 st.table = Some(self.read_tblpr(tp));
             }
+            if kind == StyleKind::Table {
+                // The style's own run/paragraph/cell formatting is the whole table's; then the
+                // conditional parts.
+                let cell = |tc: Option<&El>, cond: &mut TableCond| {
+                    if let Some(tc) = tc {
+                        cond.shading = tc.child("w:shd").and_then(|d| d.attr("w:fill")).filter(|f| *f != "auto").and_then(Rgb::from_hex);
+                        if let Some(b) = tc.child("w:tcBorders") {
+                            cond.borders = self.borders(b);
+                        }
+                    }
+                };
+                let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para: st.para.clone(), ..Default::default() };
+                cell(s.child("w:tcPr"), &mut whole);
+                st.table_cond.push(whole);
+                for c in s.children_named("w:tblStylePr") {
+                    let Some(k) = c.attr("w:type").and_then(CondKind::parse) else { continue };
+                    let mut cond = TableCond { kind: Some(k), ..Default::default() };
+                    if let Some(rp) = c.child("w:rPr") {
+                        cond.chars = self.read_rpr(rp);
+                    }
+                    if let Some(pp) = c.child("w:pPr") {
+                        cond.para = self.read_ppr(pp).0;
+                    }
+                    cell(c.child("w:tcPr"), &mut cond);
+                    if let Some(tp) = c.child("w:tblPr")
+                        && let Some(b) = tp.child("w:tblBorders")
+                    {
+                        let tb = self.borders(b);
+                        cond.borders.top = cond.borders.top.or(tb.top);
+                        cond.borders.bottom = cond.borders.bottom.or(tb.bottom);
+                    }
+                    st.table_cond.push(cond);
+                }
+            }
             st.source_xml = Some(s.to_xml().into());
             st.dirty = false;
             styles.push(st);

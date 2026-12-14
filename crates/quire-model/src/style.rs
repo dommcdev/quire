@@ -30,6 +30,8 @@ pub struct Style {
     pub chars: CharProps,
     /// Table-level properties of a table style (borders, cell margins).
     pub table: Option<crate::doc::TableProps>,
+    /// A table style's formatting for the whole table and its conditional parts.
+    pub table_cond: Vec<TableCond>,
     pub is_default: bool,
     pub hidden: bool,
     pub ui_priority: Option<i32>,
@@ -38,6 +40,56 @@ pub struct Style {
     /// conditional formats and everything else we don't model survive a round trip.
     pub source_xml: Option<Arc<str>>,
     pub dirty: bool,
+}
+
+/// The parts of a table a table style formats differently (`w:tblStylePr/@w:type`), in the
+/// order they apply (later wins).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CondKind {
+    WholeTable,
+    Band1Vert,
+    Band2Vert,
+    Band1Horz,
+    Band2Horz,
+    FirstCol,
+    LastCol,
+    FirstRow,
+    LastRow,
+    NeCell,
+    NwCell,
+    SeCell,
+    SwCell,
+}
+
+impl CondKind {
+    pub fn parse(s: &str) -> Option<CondKind> {
+        Some(match s {
+            "wholeTable" => CondKind::WholeTable,
+            "band1Vert" => CondKind::Band1Vert,
+            "band2Vert" => CondKind::Band2Vert,
+            "band1Horz" => CondKind::Band1Horz,
+            "band2Horz" => CondKind::Band2Horz,
+            "firstCol" => CondKind::FirstCol,
+            "lastCol" => CondKind::LastCol,
+            "firstRow" => CondKind::FirstRow,
+            "lastRow" => CondKind::LastRow,
+            "neCell" => CondKind::NeCell,
+            "nwCell" => CondKind::NwCell,
+            "seCell" => CondKind::SeCell,
+            "swCell" => CondKind::SwCell,
+            _ => return None,
+        })
+    }
+}
+
+/// Formatting a table style gives one part of a table.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TableCond {
+    pub kind: Option<CondKind>,
+    pub chars: CharProps,
+    pub para: ParaProps,
+    pub shading: Option<Rgb>,
+    pub borders: Borders,
 }
 
 impl Style {
@@ -52,6 +104,7 @@ impl Style {
             para: ParaProps::default(),
             chars: CharProps::default(),
             table: None,
+            table_cond: Vec::new(),
             is_default: false,
             hidden: false,
             ui_priority: None,
@@ -89,6 +142,23 @@ impl StyleSheet {
 
     pub fn reindex(&mut self) {
         self.index = self.styles.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+    }
+
+    /// A table style's conditional formats, inherited ones first, and its table-level
+    /// properties (the nearest style in the chain that has them).
+    pub fn table_style(&self, id: &str) -> (Vec<TableCond>, Option<crate::doc::TableProps>) {
+        let mut chain = Vec::new();
+        let mut cur = self.get(id);
+        while let Some(st) = cur {
+            if chain.len() > 10 || chain.iter().any(|s: &&Style| s.id == st.id) {
+                break;
+            }
+            chain.push(st);
+            cur = st.based_on.as_deref().and_then(|b| self.get(b));
+        }
+        let props = chain.iter().find_map(|s| s.table.clone());
+        let conds = chain.iter().rev().flat_map(|s| s.table_cond.iter().cloned()).collect();
+        (conds, props)
     }
 
     pub fn get(&self, id: &str) -> Option<&Style> {
