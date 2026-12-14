@@ -26,43 +26,44 @@ packaging/install.sh            # build + install to ~/.local (add --default to 
 
 Google Docs' editor, minus the cloud:
 
-- **Chrome:** title with the file's format and save state, File/Edit/View/Insert/Format/Tools/Help
-  menus with icons, the pill toolbar (undo/redo, print, spell check, paint format, find, zoom,
-  paragraph style, font, size −/+, bold/italic/underline, text and highlight colour, link, comment,
-  image, table grid, align, line spacing, checklist, bullet and numbering styles, indent, clear
-  formatting) that folds into an overflow menu in narrow windows, compact mode (Ctrl+Shift+F),
-  closable document outline, an interactive ruler (drag indents and margins), find bar with
-  highlighted matches, right-click menu, optional word count, non-printing characters.
+- **Chrome:** title with the file's format and save state,
+  File/Edit/View/Insert/Format/Tools/Help menus with icons, the pill toolbar (undo/redo, print,
+  spell check, paint format, find, zoom, paragraph style, font, size −/+, bold/italic/underline,
+  text and highlight colour, link, comment, image, table grid, align, line spacing, checklist,
+  bullet and numbering styles, indent, clear formatting) that folds into an overflow menu in
+  narrow windows, compact mode (Ctrl+Shift+F), closable document outline, an interactive ruler
+  (drag indents and margins), find bar with highlighted matches, right-click menu, optional word
+  count, non-printing characters.
 - **Text:** fonts, sizes, bold/italic/underline/strikethrough, super/subscript, colours,
-  highlight, capitalization, links (Ctrl+click follows; the Link dialog suggests the
-  document's headings and bookmarks), bookmarks (Insert > Bookmark, flagged in the margin),
-  clear formatting.
+  highlight, capitalization, links (Ctrl+click follows; the Link dialog suggests the document's
+  headings and bookmarks), bookmarks (Insert > Bookmark, flagged in the margin), clear
+  formatting.
 - **Paragraphs:** Normal text, Title, Subtitle, Heading 1–6; alignment; line spacing; space
   before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
-  `1. `, `[] `, `# `), restart or continue numbering; tabs and tab stops; borders and shading (sides, width, solid/dotted/dashed,
-  colour, background, padding), with consecutive bordered paragraphs joined into one box as
-  Word draws them.
+  `1. `, `[] `, `# `), restart or continue numbering; tabs and tab stops; borders and shading
+  (sides, width, solid/dotted/dashed, colour, background, padding), with consecutive bordered
+  paragraphs joined into one box as Word draws them.
 - **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,
-  drag column borders, delete; pin header rows (repeated on each page), distribute columns,
-  sort A→Z / Z→A by the caret's column; Table properties for column width, minimum row height, cell
-  padding, border width and colour, cell vertical alignment, table alignment and indent; Word table styles with header rows, banding and first/last
-  row/column formats; floating tables with text wrapped around them), page and section breaks,
-  columns, headers and footers (different first page, different odd & even, header and footer
-  margins) with page numbers, footnotes, table of
-  contents, special characters.
+  drag column borders, delete; pin header rows (repeated on each page), distribute columns, sort
+  A→Z / Z→A by the caret's column; Table properties for column width, minimum row height, cell
+  padding, border width and colour, cell vertical alignment, table alignment and indent; Word
+  table styles with header rows, banding and first/last row/column formats; floating tables with
+  text wrapped around them), page and section breaks, columns, headers and footers (different
+  first page, different odd & even, header and footer margins) with page numbers, footnotes,
+  table of contents, special characters.
 - **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
-  with text wrapping around them; select, drag the handles to resize, drag floating ones to move;
-  crop (double-click, or the crop button: drag the black handles; Enter when done; Reset crop);
-  Image options (recolour: greyscale, washout, sepia, blue; transparency, brightness, contrast),
-  with Word's picture adjustments shown and saved;
-  alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
-  drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
-- **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
-  geometry including callouts and clouds, theme colours, outlines, text turned with its shape,
-  vertical and unwrapped text boxes)
-  and saved as they were. Watermarks (Word's VML ones and plain WordArt) are drawn stretched
-  and turned as Word draws them, arched and circular WordArt letter by letter round its curve; Insert > Watermark adds, changes or removes a text watermark
-  (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
+  with text wrapping around them; select, drag the handles to resize, drag floating ones to
+  move; crop (double-click, or the crop button: drag the black handles; Enter when done; Reset
+  crop); Image options (recolour: greyscale, washout, sepia, blue; transparency, brightness,
+  contrast), with Word's picture adjustments shown and saved; alt text; paste images. PNG, JPEG,
+  GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX, ODT and legacy DOC
+  (OfficeArt pictures).
+- **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and
+  custom geometry including callouts and clouds, theme colours, outlines, text turned with its
+  shape, vertical and unwrapped text boxes) and saved as they were. Watermarks (Word's VML ones
+  and plain WordArt) are drawn stretched and turned as Word draws them, arched and circular
+  WordArt letter by letter round its curve; Insert > Watermark adds, changes or removes a text
+  watermark (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
 - **Charts:** column, bar, line, area, pie, doughnut and scatter charts drawn from the data
   cached in the document (titles, legends, axes, gridlines, data labels, point colours), on
   screen and in PDF; the chart itself is saved as it was.
@@ -77,12 +78,12 @@ Google Docs' editor, minus the cloud:
 - **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
   colour.
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
-  dictionaries; on Arch `pacman -S hunspell-en_us`), smart quotes, automatic lists, paint format.
-- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; save DOCX/ODT; download PDF/TXT/MD/HTML;
-  print (through the system PDF viewer); rich
-  copy/paste with other apps (HTML), paste from Google Docs and browsers; drag a file onto the
-  window to open it (or an image to insert it). DOC files are imported and saved as DOCX, as
-  Google Docs does.
+  dictionaries; on Arch `pacman -S hunspell-en_us`), smart quotes, automatic lists, paint
+  format.
+- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; save DOCX/ODT; download
+  PDF/TXT/MD/HTML; print (through the system PDF viewer); rich copy/paste with other apps
+  (HTML), paste from Google Docs and browsers; drag a file onto the window to open it (or an
+  image to insert it). DOC files are imported and saved as DOCX, as Google Docs does.
 
 ## Fidelity
 
@@ -130,9 +131,10 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 ## Not yet
 
-A native print dialog (Print opens the PDF in your viewer); version history; editing charts and
-equations (they're drawn and kept, not editable); SmartArt (preserved, not drawn); 3D, stock,
-radar and combo charts (the first chart type is drawn); WordArt warps other than plain, arches
-and circles (waves, buttons… are drawn as ordinary text); image
-crops in ODT files (DOCX and DOC crops are shown and saved); tracked formatting changes and
-tracked changes in ODT.
+A native print dialog (Print opens the PDF in your viewer); version history; editing text inside
+shapes and text boxes, charts and equations (they're drawn and kept, not editable); SmartArt
+(preserved, not drawn); 3D, stock, radar and combo charts (the first chart type is drawn);
+WordArt warps other than plain, arches and circles (waves, buttons… are drawn as ordinary text);
+text on both sides of a floating object in mid-column (it takes the wider side); image crops and
+colour adjustments in ODT files (DOCX and DOC ones are shown and saved); tracked formatting
+changes and tracked changes in ODT.
