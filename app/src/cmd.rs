@@ -922,7 +922,7 @@ fn footnote(s: &mut App) {
 }
 
 /// Edits (creating if needed) the default header or footer of the caret's section.
-fn edit_header_footer(s: &mut App, kind: HfKind) {
+pub fn edit_header_footer(s: &mut App, kind: HfKind) {
     let existing = {
         let sect = &s.ed.doc.final_section;
         match kind {

@@ -201,6 +201,10 @@ fn main() {
             ("menu", |s| s.menu = Some("m-format".into())),
             ("style", |s| s.dropdown = Some("dd-style")),
             ("outline-off", |s| s.prefs.show_outline = false),
+            ("header", |s| {
+                cmd::edit_header_footer(s, quire_model::HfKind::Header);
+                s.relayout();
+            }),
         ],
         ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
     };
