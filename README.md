@@ -80,10 +80,11 @@ Google Docs' editor, minus the cloud:
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
   dictionaries; on Arch `pacman -S hunspell-en_us`), smart quotes, automatic lists, paint
   format.
-- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; save DOCX/ODT; download
-  PDF/TXT/MD/HTML; print (through the system PDF viewer); rich copy/paste with other apps
-  (HTML), paste from Google Docs and browsers; drag a file onto the window to open it (or an
-  image to insert it). DOC files are imported and saved as DOCX, as Google Docs does.
+- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; version history (a copy
+  kept on every save, newest 50: restore or open a copy, Ctrl+Alt+Shift+H); save DOCX/ODT;
+  download PDF/TXT/MD/HTML; print (through the system PDF viewer); rich copy/paste with other
+  apps (HTML), paste from Google Docs and browsers; drag a file onto the window to open it (or
+  an image to insert it). DOC files are imported and saved as DOCX, as Google Docs does.
 
 ## Fidelity
 
@@ -131,9 +132,9 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 ## Not yet
 
-A native print dialog (Print opens the PDF in your viewer); version history; editing text inside
-shapes and text boxes, charts and equations (they're drawn and kept, not editable); SmartArt
-(preserved, not drawn); 3D, stock, radar and combo charts (the first chart type is drawn);
-WordArt warps other than plain, arches and circles (waves, buttons… are drawn as ordinary text);
-text on both sides of a floating object in mid-column (it takes the wider side); duotone
-recolouring in ODT (saved as greyscale); tracked formatting changes and tracked changes in ODT.
+A native print dialog (Print opens the PDF in your viewer); editing text inside shapes and text
+boxes, charts and equations (they're drawn and kept, not editable); SmartArt (preserved, not
+drawn); 3D, stock, radar and combo charts (the first chart type is drawn); WordArt warps other
+than plain, arches and circles (waves, buttons… are drawn as ordinary text); text on both sides
+of a floating object in mid-column (it takes the wider side); duotone recolouring in ODT (saved
+as greyscale); tracked formatting changes and tracked changes in ODT.

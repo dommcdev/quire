@@ -41,6 +41,8 @@ pub enum Dialog {
     Watermark,
     /// Header and footer margins and layout.
     HeaderFooterOptions,
+    /// Saved versions of the document (listed in `App::versions`).
+    VersionHistory,
     /// Colour adjustments of the selected picture (applied as they're chosen).
     ImageOptions,
     Error(String),
@@ -151,6 +153,7 @@ pub struct App {
     pub border_dialog: BorderDialog,
     pub watermark_dialog: WatermarkDialog,
     pub hf_dialog: HfDialog,
+    pub versions: Vec<crate::history::Version>,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -253,6 +256,7 @@ impl App {
             border_dialog: Default::default(),
             watermark_dialog: Default::default(),
             hf_dialog: Default::default(),
+            versions: Vec::new(),
             menu: None,
             dropdown: None,
             dialog: None,
@@ -390,6 +394,12 @@ impl App {
         let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
         let name = path.to_string_lossy();
         let doc = quire_formats::open(&bytes, &name).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
+        self.load_doc(doc, Some(path.to_path_buf()));
+        Ok(())
+    }
+
+    /// Replaces the open document (keeping the window's state), as `path` when it has one.
+    pub fn load_doc(&mut self, doc: Document, path: Option<PathBuf>) {
         let images = self.images.take();
         let waker = self.waker.take();
         let zoom = self.zoom;
@@ -397,9 +407,11 @@ impl App {
         let scroll = self.scroll.clone();
         let mut prefs = std::mem::take(&mut self.prefs);
         let show_chrome = self.show_chrome;
-        *self = App::with_document(doc, Some(path.to_path_buf()));
-        prefs.add_recent(path);
-        prefs.save();
+        *self = App::with_document(doc, path.clone());
+        if let Some(path) = &path {
+            prefs.add_recent(path);
+            prefs.save();
+        }
         self.prefs = prefs;
         self.show_chrome = show_chrome;
         self.images = images;
@@ -409,7 +421,6 @@ impl App {
         self.scroll = scroll;
         self.zoom = zoom;
         self.relayout();
-        Ok(())
     }
 
     /// Saves to `path` in the format its extension names; `.doc` saves as DOCX beside it.
@@ -428,10 +439,13 @@ impl App {
             doc.title = Some(t.into());
         }
         let bytes = quire_formats::save(&doc, fmt).map_err(|e| format!("Couldn't save: {e}"))?;
+        // The file as it was before its first save here stays in the version history.
+        crate::history::keep_original(&path);
         // Write to a temporary file and rename, so a failed save never truncates the original.
         let tmp = path.with_extension(format!("{}.quire-tmp", fmt.extension()));
         std::fs::write(&tmp, &bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
         std::fs::rename(&tmp, &path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+        crate::history::record_at(&path, &bytes, crate::history::now_ms());
         self.ed.mark_saved();
         self.path = Some(path.clone());
         self.prefs.add_recent(&path);

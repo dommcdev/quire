@@ -92,6 +92,10 @@ pub enum Cmd {
     BordersShading,
     Watermark,
     HeaderFooterOptions,
+    VersionHistory,
+    /// Bring back a saved version (replacing the document, unsaved) or open it as a copy.
+    RestoreVersion(usize),
+    OpenVersion(usize),
     /// Restart the caret's numbered list at 1 from its item, or join it to the list before.
     RestartNumbering,
     ContinueNumbering,
@@ -518,6 +522,42 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::VersionHistory => match s.path.clone() {
+            Some(p) => {
+                s.versions = crate::history::list(&p);
+                s.dialog = Some(Dialog::VersionHistory);
+            }
+            None => s.toast("Save the document to start its version history."),
+        },
+        Cmd::RestoreVersion(i) | Cmd::OpenVersion(i) => {
+            let restore = matches!(cmd, Cmd::RestoreVersion(_));
+            if restore && s.ed.is_dirty() {
+                s.toast("Save your changes first; they'll be kept as a version too.");
+                return;
+            }
+            let Some(v) = s.versions.get(i).cloned() else { return };
+            let opened = std::fs::read(&v.file).map_err(|e| e.to_string()).and_then(|b| quire_formats::open(&b, &v.file.to_string_lossy()).map_err(|e| e.to_string()));
+            match opened {
+                Ok(doc) => {
+                    let when = crate::history::age(v.ms, crate::history::now_ms()).to_lowercase();
+                    s.dialog = None;
+                    if restore {
+                        let path = s.path.clone();
+                        s.load_doc(doc, path);
+                        // Restored, but not saved over the file until asked.
+                        s.ed.saved_version = u64::MAX;
+                        s.toast(format!("Restored the version from {when}. Save to keep it."));
+                    } else {
+                        let stem = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        s.load_doc(doc, None);
+                        s.title = TextEdit::new(format!("{stem} (version from {when})"));
+                    }
+                    s.preload_images();
+                    tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
+                }
+                Err(e) => s.dialog = Some(Dialog::Error(format!("Couldn't open that version: {e}"))),
+            }
+        }
         Cmd::HeaderFooterOptions => {
             let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
             let sect = s.ed.doc.section_at(i.min(s.ed.doc.body.len().saturating_sub(1))).clone();

@@ -66,6 +66,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             c if is(c, 'a') && m.alt => Some(Cmd::ToggleOutline),
             c if is(c, 'm') && m.alt => Some(Cmd::AddComment),
             c if is(c, 'f') => Some(Cmd::Find),
+            c if is(c, 'h') && m.alt && m.shift => Some(Cmd::VersionHistory),
             c if is(c, 'h') => Some(Cmd::FindReplace),
             c if is(c, 's') && m.shift => Some(Cmd::SaveAs),
             c if is(c, 's') => Some(Cmd::Save),

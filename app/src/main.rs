@@ -6,6 +6,7 @@ mod canvas;
 mod chrome;
 mod cmd;
 mod comments;
+mod history;
 mod icons;
 mod keys;
 mod prefs;

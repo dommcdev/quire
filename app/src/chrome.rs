@@ -67,6 +67,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .icon(&ic::DOWNLOAD),
         )
         .separator()
+        .item(icon_item("Version history", &ic::HISTORY, Cmd::VersionHistory).shortcut("Ctrl+Alt+Shift+H"))
         .item(icon_item("Details", &ic::INFO, Cmd::Details))
         .item(icon_item("Page setup", &ic::DESCRIPTION, Cmd::PageSetup))
         .item(icon_item("Print", &ic::PRINT, Cmd::Print).shortcut("Ctrl+P"))
@@ -1353,6 +1354,42 @@ pub fn dialog(s: &App) -> Option<El> {
         Dialog::ParaBorders => border_dialog(s),
         Dialog::Watermark => watermark_dialog(s),
         Dialog::ImageOptions => image_options(s),
+        Dialog::VersionHistory => {
+            let now = crate::history::now_ms();
+            let mut list = col().gap(2.0).w_full();
+            if s.versions.is_empty() {
+                list = list.child(text("No saved versions yet: one is kept each time you save.").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
+            }
+            for (i, v) in s.versions.iter().enumerate().take(50) {
+                let label = if i == 0 { format!("{} · latest", crate::history::age(v.ms, now)) } else { crate::history::age(v.ms, now) };
+                let link = |t: &'static str, cmd: Cmd| row().h(28.0).px(10.0).center_y().radius(14.0).hover(theme::hover()).cursor(rune::Cursor::Pointer).child(text(t).font(theme::UI_SMALL).color(theme::accent())).on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, cmd.clone(), tx));
+                list = list.child(
+                    row()
+                        .w_full()
+                        .h(40.0)
+                        .px(8.0)
+                        .gap(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .hover(theme::hover())
+                        .child(icon(&ic::HISTORY, 18.0).color(theme::icon()))
+                        .child(col().child(text(label).font(theme::UI).color(theme::text())).child(text(human_size(v.size)).font(theme::UI_SMALL).color(theme::text_dim())))
+                        .child(spacer())
+                        .child(link("Open a copy", Cmd::OpenVersion(i)))
+                        .child(link("Restore", Cmd::RestoreVersion(i))),
+                );
+            }
+            card(
+                "Version history",
+                520.0,
+                col()
+                    .gap(12.0)
+                    .w_full()
+                    .child(text("A copy of the document is kept each time it's saved (the newest 50).").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                    .child(col().w_full().max_h(420.0).scroll(rune::ScrollSpec::default()).child(list))
+                    .child(row().w_full().child(spacer()).child(button("Close", true, |s, _| s.dialog = None))),
+            )
+        }
         Dialog::HeaderFooterOptions => {
             let d = &s.hf_dialog;
             let lenses: [fn(&mut App) -> &mut TextEdit; 2] = [|s| &mut s.hf_dialog.margins[0], |s| &mut s.hf_dialog.margins[1]];
