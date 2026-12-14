@@ -188,7 +188,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         cv.rect(0.0, 0.0, w, h, fill, line);
     }
     // The first chart group we draw, and its series.
-    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart")).collect();
+    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart" | "c:stockChart")).collect();
     let group = groups.first().copied();
     let Some(group) = group else { return cv.parts };
     let kind = match group.name.as_str() {
@@ -199,7 +199,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 Kind::Col
             }
         }
-        "c:lineChart" | "c:line3DChart" => Kind::Line,
+        "c:lineChart" | "c:line3DChart" | "c:stockChart" => Kind::Line,
         "c:areaChart" | "c:area3DChart" => Kind::Area,
         "c:doughnutChart" => Kind::Doughnut,
         "c:scatterChart" | "c:bubbleChart" => Kind::Scatter,
@@ -592,6 +592,20 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                             guard += 1;
                         }
                     }
+                    // Stock charts: a line from each category's low to its high, the close ticked.
+                    if group.name == "c:stockChart" {
+                        for i in 0..ncat {
+                            let vs: Vec<f64> = series.iter().filter_map(|s| s.vals.get(i).copied().flatten()).collect();
+                            let (Some(lo), Some(hi)) = (vs.iter().cloned().reduce(f64::min), vs.iter().cloned().reduce(f64::max)) else { continue };
+                            let x = px + slot * (at(i) + 0.5);
+                            cv.line(x, vpos(lo.clamp(vmin, vmax)), x, vpos(hi.clamp(vmin, vmax)), INK, 1.0);
+                            if let Some(close) = series.last().and_then(|s| s.vals.get(i).copied().flatten()) {
+                                let y = vpos(close.clamp(vmin, vmax));
+                                cv.line(x, y, x + slot * 0.2, y, INK, 1.5);
+                            }
+                        }
+                    }
+                    let stock = group.name == "c:stockChart";
                     let mut acc = vec![0.0f64; ncat];
                     for (si, s) in series.iter().enumerate() {
                         let c = s.line.or(s.color).unwrap_or(accents[si % 6]);
@@ -616,6 +630,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         let mut d = String::new();
                         for (k, (x, y)) in pts.iter().enumerate() {
                             d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
+                        }
+                        if stock {
+                            continue;
                         }
                         if !s.sizes.is_empty() {
                             // Bubbles: circles whose area follows the size, see-through.
@@ -787,6 +804,19 @@ mod tests {
         let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 300.0, 300.0, &none, accents);
         let circles = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill.is_some_and(|f| f & 0xFF == 0xB0)).count();
         assert_eq!(circles, 3);
+    }
+
+    /// Stock charts draw a high–low line per category and tick its close, without joining
+    /// the series.
+    #[test]
+    fn stock_chart_high_low_close() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:stockChart>{}{}{}</c:stockChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "High", &[12.0, 15.0]), ser(1, "Low", &[8.0, 9.0]), ser(2, "Close", &[10.0, 14.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 300.0, 200.0, &none, accents);
+        let ink = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(INK)).count();
+        assert_eq!(ink, 4);
+        assert!(!parts.iter().any(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(accents[0])));
     }
 
     #[test]
