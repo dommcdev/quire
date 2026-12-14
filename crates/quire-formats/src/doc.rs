@@ -141,6 +141,8 @@ struct Pap {
     ttp: bool,
     /// Cell boundaries (twips) from sprmTDefTable.
     cells: Vec<i16>,
+    /// Cell background colours (sprmTDefTableShd*).
+    shd: Vec<Option<Rgb>>,
     ilfo: u16,
     ilvl: u8,
 }
@@ -191,6 +193,31 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             0xD608 => {
                 let n = u8_at(s.arg, 0) as usize;
                 p.cells = (0..=n).map(|i| i16_at(s.arg, 1 + i * 2)).collect();
+            }
+            // SHDOperand per cell: foreground, background (COLORREF), pattern.
+            0xD612 | 0xD616 | 0xD60C => {
+                let first = match s.op {
+                    0xD612 => 0,
+                    0xD616 => 22,
+                    _ => 44,
+                };
+                for (k, e) in s.arg.chunks_exact(10).enumerate() {
+                    let back = u32_at(e, 4);
+                    let c = (back & 0xFF00_0000 == 0).then(|| Rgb((back & 0xFF) << 16 | (back & 0xFF00) | (back >> 16 & 0xFF)));
+                    let i = first + k;
+                    if p.shd.len() <= i {
+                        p.shd.resize(i + 1, None);
+                    }
+                    p.shd[i] = c.filter(|c| c.0 != 0xFFFFFF);
+                }
+            }
+            // Shd80 per cell: palette indexes.
+            0xD609 if p.shd.is_empty() => {
+                p.shd = s.arg.chunks_exact(2).map(|e| {
+                    let v = u16_at(e, 0);
+                    let back = ((v >> 5) & 0x1F) as usize;
+                    (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]))
+                }).collect();
             }
             _ => {}
         }
@@ -836,8 +863,8 @@ impl Ctx<'_> {
         let mut start = a;
         let mut cell: Vec<Block> = Vec::new();
         let mut row: Vec<Cell> = Vec::new();
-        let mut rows: Vec<(Vec<Cell>, Vec<i16>)> = Vec::new();
-        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>)>, out: &mut Vec<Block>| {
+        let mut rows: Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>)> = Vec::new();
+        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>)>, out: &mut Vec<Block>| {
             if rows.is_empty() {
                 return;
             }
@@ -854,12 +881,13 @@ impl Ctx<'_> {
                 rows: Vec::new(),
                 rev: next_rev(),
             };
-            for (cells, cb) in rows.drain(..) {
+            for (cells, cb, shd) in rows.drain(..) {
                 let mut cells = cells;
                 for (k, c) in cells.iter_mut().enumerate() {
                     let w = cb.get(k + 1).zip(cb.get(k)).map_or(0, |(b, a)| (*b as i32 - *a as i32).max(0));
                     c.props.width = TblWidth { w, kind: WidthType::Dxa };
                     c.props.grid_span = 1;
+                    c.props.shading = shd.get(k).copied().flatten();
                 }
                 t.rows.push(Row { props: RowProps::default(), cells });
             }
@@ -878,7 +906,7 @@ impl Ctx<'_> {
             let pap = self.pap_at(fc);
             if pap.in_table {
                 if ch == 0x07 && pap.ttp {
-                    rows.push((std::mem::take(&mut row), pap.cells.clone()));
+                    rows.push((std::mem::take(&mut row), pap.cells.clone(), pap.shd.clone()));
                     start = cp + 1;
                     continue;
                 }
@@ -889,7 +917,7 @@ impl Ctx<'_> {
                 }
             } else {
                 if !row.is_empty() {
-                    rows.push((std::mem::take(&mut row), Vec::new()));
+                    rows.push((std::mem::take(&mut row), Vec::new(), Vec::new()));
                 }
                 flush_table(&mut rows, &mut out);
                 let mut para = self.para(start, cp, &pap);
@@ -901,7 +929,7 @@ impl Ctx<'_> {
             start = cp + 1;
         }
         if !row.is_empty() {
-            rows.push((row, Vec::new()));
+            rows.push((row, Vec::new(), Vec::new()));
         }
         flush_table(&mut rows, &mut out);
         out

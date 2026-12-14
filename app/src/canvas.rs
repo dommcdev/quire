@@ -146,6 +146,7 @@ fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32)
     let e = el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0));
     match app.decoded.get(media) {
         Some(img) if img.error().is_none() => e.pixels(img.pixels()),
+        None if app.rastering.contains(media) && !app.raster_failed.contains(media) => e.fill(Color::srgb(0xF8F9FA)),
         _ => e.fill(Color::srgb(0xF1F3F4)).outline(1.0, 0.0, Color::srgb(0xDADCE0)).center().clip_soft(0.0).child(
             rune::icon(&crate::icons::IMAGE, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6)),
         ),

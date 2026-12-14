@@ -6,6 +6,7 @@ pub mod html;
 pub mod odt;
 pub mod doc;
 mod officeart;
+pub mod metafile;
 pub mod text;
 pub mod xml;
 

@@ -1,0 +1,1532 @@
+//! Windows metafiles (WMF, EMF) to SVG, so pictures Word stores that way (equations, clip art,
+//! charts, pasted drawings) can be shown and printed. Covers the GDI drawing records documents
+//! use: lines, polygons, beziers, paths, rectangles, ellipses, arcs, text and bitmaps, with
+//! window/viewport mapping and world transforms. EMF+ records are skipped (dual files carry GDI
+//! records too); clipping is ignored.
+
+use std::fmt::Write as _;
+
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    if o + 2 <= b.len() {
+        u16::from_le_bytes([b[o], b[o + 1]])
+    } else {
+        0
+    }
+}
+fn i16_at(b: &[u8], o: usize) -> i16 {
+    u16_at(b, o) as i16
+}
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    if o + 4 <= b.len() {
+        u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+    } else {
+        0
+    }
+}
+fn i32_at(b: &[u8], o: usize) -> i32 {
+    u32_at(b, o) as i32
+}
+fn f32_at(b: &[u8], o: usize) -> f32 {
+    f32::from_bits(u32_at(b, o))
+}
+
+/// Whether `b` looks like an EMF or WMF file.
+pub fn is_metafile(b: &[u8]) -> bool {
+    is_emf(b) || is_wmf(b)
+}
+
+fn is_emf(b: &[u8]) -> bool {
+    u32_at(b, 0) == 1 && b.get(40..44) == Some(b" EMF")
+}
+
+fn is_wmf(b: &[u8]) -> bool {
+    u32_at(b, 0) == 0x9AC6_CDD7
+        || (matches!(u16_at(b, 0), 1 | 2)
+            && u16_at(b, 2) == 9
+            && matches!(u16_at(b, 4), 0x0100 | 0x0300))
+}
+
+/// Converts a WMF or EMF to an SVG document.
+pub fn to_svg(b: &[u8]) -> Option<String> {
+    if is_emf(b) {
+        emf(b)
+    } else if is_wmf(b) {
+        wmf(b)
+    } else {
+        None
+    }
+}
+
+/// An affine transform `[a, b, c, d, e, f]`: x' = a x + c y + e, y' = b x + d y + f.
+type M = [f64; 6];
+const ID: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+fn mul(p: &M, q: &M) -> M {
+    // p then q.
+    [
+        p[0] * q[0] + p[1] * q[2],
+        p[0] * q[1] + p[1] * q[3],
+        p[2] * q[0] + p[3] * q[2],
+        p[2] * q[1] + p[3] * q[3],
+        p[4] * q[0] + p[5] * q[2] + q[4],
+        p[4] * q[1] + p[5] * q[3] + q[5],
+    ]
+}
+
+fn apply(m: &M, x: f64, y: f64) -> (f64, f64) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pen {
+    style: u32,
+    width: f64,
+    color: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Brush {
+    style: u32,
+    color: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Font {
+    height: f64,
+    weight: i32,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    escapement: f64,
+    face: String,
+}
+
+#[derive(Clone, Debug)]
+enum Obj {
+    Pen(Pen),
+    Brush(Brush),
+    Font(Font),
+    Other,
+}
+
+#[derive(Clone, Debug)]
+struct Dc {
+    world: M,
+    map_mode: u32,
+    win_org: (f64, f64),
+    win_ext: (f64, f64),
+    vp_org: (f64, f64),
+    vp_ext: (f64, f64),
+    pen: Pen,
+    brush: Brush,
+    font: Font,
+    text_color: u32,
+    text_align: u32,
+    fill_rule_winding: bool,
+    pos: (f64, f64),
+}
+
+impl Default for Dc {
+    fn default() -> Self {
+        Dc {
+            world: ID,
+            map_mode: 1,
+            win_org: (0.0, 0.0),
+            win_ext: (1.0, 1.0),
+            vp_org: (0.0, 0.0),
+            vp_ext: (1.0, 1.0),
+            pen: Pen {
+                style: 0,
+                width: 0.0,
+                color: 0,
+            },
+            brush: Brush {
+                style: 0,
+                color: 0xFFFFFF,
+            },
+            font: Font {
+                height: 12.0,
+                weight: 400,
+                italic: false,
+                underline: false,
+                strike: false,
+                escapement: 0.0,
+                face: "Arial".into(),
+            },
+            text_color: 0,
+            text_align: 0,
+            fill_rule_winding: false,
+            pos: (0.0, 0.0),
+        }
+    }
+}
+
+/// Drawing state shared by both formats, and the SVG being written.
+struct Gdi {
+    dc: Dc,
+    saved: Vec<Dc>,
+    objects: Vec<Option<Obj>>,
+    out: String,
+    /// Path being built between BeginPath and EndPath (device-space SVG path data).
+    path: Option<String>,
+    /// Device units per logical unit for mapping modes other than text/anisotropic.
+    dev_per_mm: f64,
+}
+
+fn rgb(c: u32) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        c & 0xFF,
+        (c >> 8) & 0xFF,
+        (c >> 16) & 0xFF
+    )
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            c if (c as u32) < 0x20 => {}
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+impl Gdi {
+    fn new(dev_per_mm: f64) -> Gdi {
+        Gdi {
+            dc: Dc::default(),
+            saved: Vec::new(),
+            objects: Vec::new(),
+            out: String::new(),
+            path: None,
+            dev_per_mm,
+        }
+    }
+
+    /// Logical (page) → device mapping from the window and viewport.
+    fn page_to_device(&self) -> M {
+        let d = &self.dc;
+        let (sx, sy) = match d.map_mode {
+            // MM_TEXT.
+            1 => (1.0, 1.0),
+            // MM_LOMETRIC, MM_HIMETRIC, MM_LOENGLISH, MM_HIENGLISH, MM_TWIPS (y up).
+            2 => (0.1 * self.dev_per_mm, -0.1 * self.dev_per_mm),
+            3 => (0.01 * self.dev_per_mm, -0.01 * self.dev_per_mm),
+            4 => (0.254 * self.dev_per_mm, -0.254 * self.dev_per_mm),
+            5 => (0.0254 * self.dev_per_mm, -0.0254 * self.dev_per_mm),
+            6 => (
+                25.4 / 1440.0 * self.dev_per_mm,
+                -25.4 / 1440.0 * self.dev_per_mm,
+            ),
+            _ => {
+                let sx = if d.win_ext.0 != 0.0 {
+                    d.vp_ext.0 / d.win_ext.0
+                } else {
+                    1.0
+                };
+                let sy = if d.win_ext.1 != 0.0 {
+                    d.vp_ext.1 / d.win_ext.1
+                } else {
+                    1.0
+                };
+                if d.map_mode == 7 {
+                    // Isotropic: the smaller scale both ways, keeping signs.
+                    let s = sx.abs().min(sy.abs());
+                    (s * sx.signum(), s * sy.signum())
+                } else {
+                    (sx, sy)
+                }
+            }
+        };
+        [
+            sx,
+            0.0,
+            0.0,
+            sy,
+            d.vp_org.0 - d.win_org.0 * sx,
+            d.vp_org.1 - d.win_org.1 * sy,
+        ]
+    }
+
+    fn m(&self) -> M {
+        mul(&self.dc.world, &self.page_to_device())
+    }
+
+    fn pt(&self, x: f64, y: f64) -> (f64, f64) {
+        apply(&self.m(), x, y)
+    }
+
+    /// Device units per logical unit (for pen widths and font sizes).
+    fn scale(&self) -> f64 {
+        let m = self.m();
+        (m[0] * m[3] - m[1] * m[2]).abs().sqrt().max(1e-9)
+    }
+
+    fn select(&mut self, i: usize) {
+        match self.objects.get(i).cloned().flatten() {
+            Some(Obj::Pen(p)) => self.dc.pen = p,
+            Some(Obj::Brush(b)) => self.dc.brush = b,
+            Some(Obj::Font(f)) => self.dc.font = f,
+            _ => {}
+        }
+    }
+
+    fn select_stock(&mut self, n: u32) {
+        match n {
+            0 => {
+                self.dc.brush = Brush {
+                    style: 0,
+                    color: 0xFFFFFF,
+                }
+            }
+            1 => {
+                self.dc.brush = Brush {
+                    style: 0,
+                    color: 0xC0C0C0,
+                }
+            }
+            2 => {
+                self.dc.brush = Brush {
+                    style: 0,
+                    color: 0x808080,
+                }
+            }
+            3 => {
+                self.dc.brush = Brush {
+                    style: 0,
+                    color: 0x404040,
+                }
+            }
+            4 => self.dc.brush = Brush { style: 0, color: 0 },
+            5 => self.dc.brush = Brush { style: 1, color: 0 },
+            6 => {
+                self.dc.pen = Pen {
+                    style: 0,
+                    width: 0.0,
+                    color: 0xFFFFFF,
+                }
+            }
+            7 => {
+                self.dc.pen = Pen {
+                    style: 0,
+                    width: 0.0,
+                    color: 0,
+                }
+            }
+            8 => {
+                self.dc.pen = Pen {
+                    style: 5,
+                    width: 0.0,
+                    color: 0,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts `o` in the lowest free slot (WMF) and returns its index.
+    fn add_lowest(&mut self, o: Obj) {
+        match self.objects.iter().position(Option::is_none) {
+            Some(i) => self.objects[i] = Some(o),
+            None => self.objects.push(Some(o)),
+        }
+    }
+
+    fn put(&mut self, i: usize, o: Obj) {
+        if i > 100_000 {
+            return;
+        }
+        if self.objects.len() <= i {
+            self.objects.resize(i + 1, None);
+        }
+        self.objects[i] = Some(o);
+    }
+
+    /// Stroke attributes; `div` divides the width (for elements drawn under a transform).
+    fn stroke_attrs_div(&self, div: f64) -> String {
+        let p = self.dc.pen;
+        let style = p.style & 0xF;
+        if style == 5 {
+            return " stroke=\"none\"".into();
+        }
+        // Geometric pens are in logical units; cosmetic and zero-width ones are a device pixel.
+        let geometric = p.style & 0x0001_0000 != 0 || p.width > 1.0;
+        let w = if geometric {
+            p.width * self.scale()
+        } else {
+            1.0
+        }
+        .max(0.5)
+            / div;
+        let mut s = format!(" stroke=\"{}\" stroke-width=\"{w:.4}\"", rgb(p.color));
+        let dash = match style {
+            1 => Some([3.0, 1.0]),
+            2 => Some([1.0, 1.0]),
+            3 => Some([3.0, 1.0]),
+            4 => Some([3.0, 1.0]),
+            _ => None,
+        };
+        if let Some(d) = dash {
+            write!(
+                s,
+                " stroke-dasharray=\"{:.3} {:.3}\"",
+                d[0] * w * 2.0,
+                d[1] * w * 2.0
+            )
+            .ok();
+        }
+        let join = match p.style & 0xF000 {
+            0x1000 => "bevel",
+            0x2000 => "miter",
+            _ => "round",
+        };
+        let cap = match p.style & 0x0F00 {
+            0x0100 => "square",
+            0x0200 => "butt",
+            _ => "round",
+        };
+        write!(s, " stroke-linejoin=\"{join}\" stroke-linecap=\"{cap}\"").ok();
+        s
+    }
+
+    fn stroke_attrs(&self) -> String {
+        self.stroke_attrs_div(1.0)
+    }
+
+    fn fill_attrs(&self) -> String {
+        let b = self.dc.brush;
+        if b.style == 1 {
+            return " fill=\"none\"".into();
+        }
+        format!(
+            " fill=\"{}\" fill-rule=\"{}\"",
+            rgb(b.color),
+            if self.dc.fill_rule_winding {
+                "nonzero"
+            } else {
+                "evenodd"
+            }
+        )
+    }
+
+    fn emit_path(&mut self, d: &str, fill: bool, stroke: bool) {
+        if d.is_empty() {
+            return;
+        }
+        let f = if fill {
+            self.fill_attrs()
+        } else {
+            " fill=\"none\"".into()
+        };
+        let s = if stroke {
+            self.stroke_attrs()
+        } else {
+            String::new()
+        };
+        writeln!(self.out, "<path d=\"{d}\"{f}{s}/>").ok();
+    }
+
+    fn poly_d(&self, pts: &[(f64, f64)], close: bool) -> String {
+        let mut d = String::new();
+        for (i, &(x, y)) in pts.iter().enumerate() {
+            let (x, y) = self.pt(x, y);
+            write!(d, "{}{x:.2} {y:.2} ", if i == 0 { "M" } else { "L" }).ok();
+        }
+        if close && !pts.is_empty() {
+            d.push('Z');
+        }
+        d
+    }
+
+    fn polygon(&mut self, pts: &[(f64, f64)]) {
+        let d = self.poly_d(pts, true);
+        if let Some(p) = &mut self.path {
+            p.push_str(&d);
+            return;
+        }
+        self.emit_path(&d, true, true);
+    }
+
+    fn polypolygon(&mut self, polys: &[Vec<(f64, f64)>]) {
+        let d: String = polys.iter().map(|p| self.poly_d(p, true)).collect();
+        if let Some(p) = &mut self.path {
+            p.push_str(&d);
+            return;
+        }
+        self.emit_path(&d, true, true);
+    }
+
+    fn polyline(&mut self, pts: &[(f64, f64)]) {
+        let d = self.poly_d(pts, false);
+        if let Some(p) = &mut self.path {
+            p.push_str(&d);
+            return;
+        }
+        self.emit_path(&d, false, true);
+    }
+
+    /// Lines (or beziers) from the current position through `pts`.
+    fn to(&mut self, pts: &[(f64, f64)], bezier: bool) {
+        let Some(&last) = pts.last() else { return };
+        let (sx, sy) = self.pt(self.dc.pos.0, self.dc.pos.1);
+        let mut seg = String::new();
+        if bezier {
+            for c in pts.chunks(3) {
+                if c.len() < 3 {
+                    break;
+                }
+                let a = self.pt(c[0].0, c[0].1);
+                let b = self.pt(c[1].0, c[1].1);
+                let e = self.pt(c[2].0, c[2].1);
+                write!(
+                    seg,
+                    "C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} ",
+                    a.0, a.1, b.0, b.1, e.0, e.1
+                )
+                .ok();
+            }
+        } else {
+            for &(x, y) in pts {
+                let (x, y) = self.pt(x, y);
+                write!(seg, "L{x:.2} {y:.2} ").ok();
+            }
+        }
+        self.dc.pos = last;
+        match &mut self.path {
+            Some(p) => {
+                if p.is_empty() {
+                    write!(p, "M{sx:.2} {sy:.2} ").ok();
+                }
+                p.push_str(&seg);
+            }
+            None => self.emit_path(&format!("M{sx:.2} {sy:.2} {seg}"), false, true),
+        }
+    }
+
+    fn move_to(&mut self, x: f64, y: f64) {
+        self.dc.pos = (x, y);
+        let (dx, dy) = self.pt(x, y);
+        if let Some(p) = &mut self.path {
+            write!(p, "M{dx:.2} {dy:.2} ").ok();
+        }
+    }
+
+    /// A bezier from its first point (PolyBezier).
+    fn bezier(&mut self, pts: &[(f64, f64)]) {
+        let Some(&first) = pts.first() else { return };
+        let (x, y) = self.pt(first.0, first.1);
+        self.dc.pos = first;
+        match &mut self.path {
+            Some(p) => {
+                write!(p, "M{x:.2} {y:.2} ").ok();
+                self.to(&pts[1..], true);
+            }
+            None => {
+                self.path = Some(format!("M{x:.2} {y:.2} "));
+                self.to(&pts[1..], true);
+                let d = self.path.take().unwrap_or_default();
+                self.emit_path(&d, false, true);
+            }
+        }
+    }
+
+    fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, rx: f64, ry: f64) {
+        if rx > 0.0 || ry > 0.0 {
+            let m = self.m();
+            let (f, st) = (self.fill_attrs(), self.stroke_attrs_div(self.scale()));
+            writeln!(
+                self.out,
+                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" ry=\"{:.2}\" transform=\"matrix({:.6} {:.6} {:.6} {:.6} {:.3} {:.3})\"{f}{st}/>",
+                l.min(r),
+                t.min(b),
+                (r - l).abs(),
+                (b - t).abs(),
+                rx / 2.0,
+                ry / 2.0,
+                m[0],
+                m[1],
+                m[2],
+                m[3],
+                m[4],
+                m[5],
+            )
+            .ok();
+            return;
+        }
+        self.polygon(&[(l, t), (r, t), (r, b), (l, b)]);
+    }
+
+    fn ellipse(&mut self, l: f64, t: f64, r: f64, b: f64) {
+        let (cx, cy, rx, ry) = (
+            (l + r) / 2.0,
+            (t + b) / 2.0,
+            (r - l).abs() / 2.0,
+            (b - t).abs() / 2.0,
+        );
+        // As two arcs so it can join a path and take any transform.
+        let k = 0.552_284_75;
+        let pts = [
+            (cx + rx, cy),
+            (cx + rx, cy + ry * k),
+            (cx + rx * k, cy + ry),
+            (cx, cy + ry),
+            (cx - rx * k, cy + ry),
+            (cx - rx, cy + ry * k),
+            (cx - rx, cy),
+            (cx - rx, cy - ry * k),
+            (cx - rx * k, cy - ry),
+            (cx, cy - ry),
+            (cx + rx * k, cy - ry),
+            (cx + rx, cy - ry * k),
+            (cx + rx, cy),
+        ];
+        let p0 = self.pt(pts[0].0, pts[0].1);
+        let mut d = format!("M{:.2} {:.2} ", p0.0, p0.1);
+        for c in pts[1..].chunks(3) {
+            let a = self.pt(c[0].0, c[0].1);
+            let b = self.pt(c[1].0, c[1].1);
+            let e = self.pt(c[2].0, c[2].1);
+            write!(
+                d,
+                "C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} ",
+                a.0, a.1, b.0, b.1, e.0, e.1
+            )
+            .ok();
+        }
+        d.push('Z');
+        match &mut self.path {
+            Some(p) => p.push_str(&d),
+            None => self.emit_path(&d, true, true),
+        }
+    }
+
+    /// Arc, chord (`kind` 1) or pie (2) of the ellipse in `box`, counter-clockwise from the
+    /// radial through `s` to the one through `e`.
+    fn arc(&mut self, bx: [f64; 4], s: (f64, f64), e: (f64, f64), kind: u8) {
+        let (cx, cy) = ((bx[0] + bx[2]) / 2.0, (bx[1] + bx[3]) / 2.0);
+        let (rx, ry) = ((bx[2] - bx[0]).abs() / 2.0, (bx[3] - bx[1]).abs() / 2.0);
+        if rx <= 0.0 || ry <= 0.0 {
+            return;
+        }
+        let a0 = ((s.1 - cy) / ry).atan2((s.0 - cx) / rx);
+        let mut a1 = ((e.1 - cy) / ry).atan2((e.0 - cx) / rx);
+        // Counter-clockwise on screen (y down) is decreasing angle.
+        while a1 >= a0 {
+            a1 -= std::f64::consts::TAU;
+        }
+        let n = (((a0 - a1) / (std::f64::consts::PI / 16.0)).ceil() as usize).max(2);
+        let pts: Vec<(f64, f64)> = (0..=n)
+            .map(|i| {
+                let a = a0 + (a1 - a0) * i as f64 / n as f64;
+                (cx + rx * a.cos(), cy + ry * a.sin())
+            })
+            .collect();
+        match kind {
+            0 => self.polyline(&pts),
+            1 => self.polygon(&pts),
+            _ => {
+                let mut p = vec![(cx, cy)];
+                p.extend(pts);
+                self.polygon(&p);
+            }
+        }
+    }
+
+    /// Text at logical `(x, y)`. GDI keeps glyphs upright whatever the mapping, so text is
+    /// placed in device space, scaled but never mirrored.
+    fn text(&mut self, x: f64, y: f64, s: &str, dx: &[f64]) {
+        if s.trim().is_empty() {
+            return;
+        }
+        let f = self.dc.font.clone();
+        let m = self.m();
+        let (sx, sy) = (
+            (m[0] * m[0] + m[1] * m[1]).sqrt(),
+            (m[2] * m[2] + m[3] * m[3]).sqrt(),
+        );
+        let em = if f.height == 0.0 {
+            12.0
+        } else if f.height < 0.0 {
+            -f.height
+        } else {
+            f.height * 0.83
+        };
+        let size = em * sy;
+        let align = self.dc.text_align;
+        let anchor = match align & 6 {
+            6 => "middle",
+            2 => "end",
+            _ => "start",
+        };
+        let baseline = match align & 24 {
+            24 => "",
+            8 => " dominant-baseline=\"text-after-edge\"",
+            _ => " dominant-baseline=\"text-before-edge\"",
+        };
+        let (lx, ly) = if align & 1 != 0 { self.dc.pos } else { (x, y) };
+        let (px, py) = self.pt(lx, ly);
+        // Per-character positions when the record gives advances (device-space x of each).
+        let n = s.chars().count();
+        let dir = if m[0] < 0.0 { -1.0 } else { 1.0 };
+        let xs = if !dx.is_empty() && dx.len() >= n && anchor == "start" {
+            let mut acc = px;
+            let mut v = Vec::with_capacity(n);
+            for d in dx.iter().take(n) {
+                v.push(format!("{acc:.2}"));
+                acc += d * sx * dir;
+            }
+            v.join(" ")
+        } else {
+            format!("{px:.2}")
+        };
+        let rot = if f.escapement != 0.0 {
+            format!(
+                " transform=\"rotate({:.2} {px:.2} {py:.2})\"",
+                -f.escapement / 10.0
+            )
+        } else {
+            String::new()
+        };
+        let deco = match (f.underline, f.strike) {
+            (true, true) => " text-decoration=\"underline line-through\"",
+            (true, false) => " text-decoration=\"underline\"",
+            (false, true) => " text-decoration=\"line-through\"",
+            _ => "",
+        };
+        writeln!(
+            self.out,
+            "<text x=\"{xs}\" y=\"{py:.2}\" font-family=\"{}\" font-size=\"{size:.2}\" font-weight=\"{}\"{} fill=\"{}\" text-anchor=\"{anchor}\"{baseline}{deco}{rot} xml:space=\"preserve\">{}</text>",
+            xml_escape(&f.face),
+            (f.weight.clamp(100, 900) / 100) * 100,
+            if f.italic { " font-style=\"italic\"" } else { "" },
+            rgb(self.dc.text_color),
+            xml_escape(s)
+        )
+        .ok();
+        if align & 1 != 0 {
+            self.dc.pos.0 += dx.iter().sum::<f64>();
+        }
+    }
+
+    /// A DIB drawn into the logical box.
+    fn bitmap(&mut self, bmi: &[u8], bits: &[u8], x: f64, y: f64, w: f64, h: f64) {
+        let Some(png) = dib_png(bmi, bits) else {
+            return;
+        };
+        let m = self.m();
+        let (w, h) = (w, h);
+        writeln!(
+            self.out,
+            "<image x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" transform=\"matrix({:.6} {:.6} {:.6} {:.6} {:.3} {:.3}){}\" href=\"data:image/png;base64,{}\"/>",
+            w.abs(),
+            h.abs(),
+            m[0],
+            m[1],
+            m[2],
+            m[3],
+            m[4],
+            m[5],
+            // Negative sizes mirror.
+            match (w < 0.0, h < 0.0) {
+                (false, false) => String::new(),
+                (fx, fy) => format!(" translate({:.2} {:.2}) scale({} {}) translate({:.2} {:.2})", x, y, if fx { -1 } else { 1 }, if fy { -1 } else { 1 }, -x, -y),
+            },
+            base64(&png)
+        )
+        .ok();
+    }
+
+    /// The SVG document: `view` is the picture's box in device space, `size` its natural size in
+    /// CSS pixels (96 per inch).
+    fn finish(self, view: (f64, f64, f64, f64), size: (f64, f64)) -> String {
+        let (x, y, w, h) = view;
+        let w = w.max(1.0);
+        let h = h.max(1.0);
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" width=\"{:.1}\" height=\"{:.1}\" preserveAspectRatio=\"none\">\n{}</svg>",
+            size.0.max(1.0),
+            size.1.max(1.0),
+            self.out
+        )
+    }
+}
+
+fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        o.push(T[(n >> 18) as usize & 63] as char);
+        o.push(T[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        o.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    o
+}
+
+/// A DIB (header + optional palette in `bmi`, pixels in `bits`) as PNG bytes.
+pub(crate) fn dib_png(bmi: &[u8], bits: &[u8]) -> Option<Vec<u8>> {
+    let mut dib = bmi.to_vec();
+    dib.extend_from_slice(bits);
+    let hs = u32_at(&dib, 0) as usize;
+    let (bitc, used, compression) = if hs == 12 {
+        (u16_at(&dib, 10) as u32, 0, 0)
+    } else {
+        (u16_at(&dib, 14) as u32, u32_at(&dib, 32), u32_at(&dib, 16))
+    };
+    let colors = if used > 0 {
+        used as usize
+    } else if bitc <= 8 {
+        1 << bitc
+    } else {
+        0
+    };
+    let masks = if hs == 40 && compression == 3 { 12 } else { 0 };
+    let off = 14
+        + bmi
+            .len()
+            .max(hs + colors * if hs == 12 { 3 } else { 4 } + masks);
+    let mut file = Vec::with_capacity(dib.len() + 14);
+    file.extend_from_slice(b"BM");
+    file.extend_from_slice(&((dib.len() + 14) as u32).to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(&(off as u32).to_le_bytes());
+    file.extend_from_slice(&dib);
+    let img = image::load_from_memory_with_format(&file, image::ImageFormat::Bmp).ok()?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+// ---- WMF ----------------------------------------------------------------------------------
+
+fn wmf(b: &[u8]) -> Option<String> {
+    let mut o = 0;
+    let mut bbox: Option<(f64, f64, f64, f64)> = None;
+    let mut inch = 1440.0;
+    if u32_at(b, 0) == 0x9AC6_CDD7 {
+        let (l, t, r, bt) = (
+            i16_at(b, 6) as f64,
+            i16_at(b, 8) as f64,
+            i16_at(b, 10) as f64,
+            i16_at(b, 12) as f64,
+        );
+        bbox = Some((l, t, r, bt));
+        inch = (u16_at(b, 14) as f64).max(1.0);
+        o = 22;
+    }
+    let header_words = u16_at(b, o + 2) as usize;
+    o += header_words * 2;
+    let mut g = Gdi::new(96.0 / 25.4);
+    // WMF logical units map straight through the window unless a viewport says otherwise.
+    g.dc.map_mode = 8;
+    let mut win_set = false;
+    if let Some((l, t, r, bt)) = bbox {
+        g.dc.win_org = (l, t);
+        g.dc.win_ext = (r - l, bt - t);
+        g.dc.vp_ext = ((r - l).abs(), (bt - t).abs());
+    }
+    let mut records = 0;
+    while o + 6 <= b.len() && records < 200_000 {
+        records += 1;
+        let size = u32_at(b, o) as usize * 2;
+        let func = u16_at(b, o + 4);
+        if size < 6 || o + size > b.len() {
+            break;
+        }
+        let p = &b[o + 6..o + size];
+        let s = |i: usize| i16_at(p, i * 2) as f64;
+        match func {
+            0x0000 => break,
+            0x020B => g.dc.win_org = (s(1), s(0)),
+            0x020C => {
+                g.dc.win_ext = (s(1), s(0));
+                if !win_set {
+                    g.dc.vp_ext = (s(1).abs(), s(0).abs());
+                }
+                win_set = true;
+            }
+            0x020D => g.dc.vp_org = (s(1), s(0)),
+            0x020E => g.dc.vp_ext = (s(1), s(0)),
+            0x0103 => {}
+            0x0209 => g.dc.text_color = u32_at(p, 0),
+            0x012E => g.dc.text_align = u16_at(p, 0) as u32,
+            0x0106 => g.dc.fill_rule_winding = u16_at(p, 0) == 2,
+            0x001E => g.saved.push(g.dc.clone()),
+            0x0127 => {
+                let n = (i16_at(p, 0) as i32).unsigned_abs().max(1) as usize;
+                for _ in 0..n {
+                    if let Some(d) = g.saved.pop() {
+                        g.dc = d;
+                    }
+                }
+            }
+            0x02FA => g.add_lowest(Obj::Pen(Pen {
+                style: u16_at(p, 0) as u32,
+                width: s(1),
+                color: u32_at(p, 6),
+            })),
+            0x02FC => g.add_lowest(Obj::Brush(Brush {
+                style: u16_at(p, 0) as u32,
+                color: u32_at(p, 2),
+            })),
+            0x02FB => {
+                let face: String = p
+                    .get(18..50)
+                    .unwrap_or(&[])
+                    .iter()
+                    .take_while(|&&c| c != 0)
+                    .map(|&c| c as char)
+                    .collect();
+                g.add_lowest(Obj::Font(Font {
+                    height: s(0),
+                    weight: i16_at(p, 8) as i32,
+                    italic: p.get(10).is_some_and(|&v| v != 0),
+                    underline: p.get(11).is_some_and(|&v| v != 0),
+                    strike: p.get(12).is_some_and(|&v| v != 0),
+                    escapement: s(2),
+                    face: if face.is_empty() {
+                        "Arial".into()
+                    } else {
+                        face
+                    },
+                }));
+            }
+            0x00F7 | 0x01F9 | 0x0142 | 0x06FF => {
+                // Palettes, pattern brushes, regions: still take a slot. Pattern brushes paint grey.
+                g.add_lowest(if func == 0x0142 || func == 0x01F9 {
+                    Obj::Brush(Brush {
+                        style: 0,
+                        color: 0x808080,
+                    })
+                } else {
+                    Obj::Other
+                });
+            }
+            0x012D => g.select(u16_at(p, 0) as usize),
+            0x01F0 => {
+                let i = u16_at(p, 0) as usize;
+                if i < g.objects.len() {
+                    g.objects[i] = None;
+                }
+            }
+            0x0214 => g.move_to(s(1), s(0)),
+            0x0213 => g.to(&[(s(1), s(0))], false),
+            0x0324 | 0x0325 => {
+                let n = u16_at(p, 0) as usize;
+                let pts: Vec<(f64, f64)> = (0..n).map(|i| (s(1 + i * 2), s(2 + i * 2))).collect();
+                if func == 0x0324 {
+                    g.polygon(&pts);
+                } else {
+                    g.polyline(&pts);
+                }
+            }
+            0x0538 => {
+                let n = u16_at(p, 0) as usize;
+                let counts: Vec<usize> = (0..n).map(|i| u16_at(p, 2 + i * 2) as usize).collect();
+                let mut k = 1 + n;
+                let mut polys = Vec::new();
+                for c in counts {
+                    polys.push((0..c).map(|i| (s(k + i * 2), s(k + i * 2 + 1))).collect());
+                    k += c * 2;
+                }
+                g.polypolygon(&polys);
+            }
+            0x041B => g.rect(s(3), s(2), s(1), s(0), 0.0, 0.0),
+            0x061C => g.rect(s(5), s(4), s(3), s(2), s(1), s(0)),
+            0x0418 => g.ellipse(s(3), s(2), s(1), s(0)),
+            0x0817 | 0x0830 | 0x081A => {
+                let kind = match func {
+                    0x0817 => 0,
+                    0x0830 => 1,
+                    _ => 2,
+                };
+                g.arc([s(7), s(6), s(5), s(4)], (s(3), s(2)), (s(1), s(0)), kind);
+            }
+            0x0521 => {
+                let n = u16_at(p, 0) as usize;
+                let txt = decode_ansi(p.get(2..2 + n).unwrap_or(&[]));
+                let k = 2 + n.div_ceil(2) * 2;
+                g.text(i16_at(p, k + 2) as f64, i16_at(p, k) as f64, &txt, &[]);
+            }
+            0x0A32 => {
+                let y = s(0);
+                let x = s(1);
+                let n = u16_at(p, 4) as usize;
+                let opts = u16_at(p, 6);
+                let mut k = 8;
+                if opts & 0x0006 != 0 {
+                    k += 8;
+                }
+                let txt = decode_ansi(p.get(k..k + n).unwrap_or(&[]));
+                let k2 = k + n.div_ceil(2) * 2;
+                let dx: Vec<f64> = if p.len() >= k2 + n * 2 {
+                    (0..n).map(|i| i16_at(p, k2 + i * 2) as f64).collect()
+                } else {
+                    Vec::new()
+                };
+                g.text(x, y, &txt, &dx);
+            }
+            0x0F43 => {
+                // StretchDIB: rop, usage, srcH, srcW, ySrc, xSrc, destH, destW, yDest, xDest, DIB.
+                let (dh, dw, dy, dx) = (s(6), s(7), s(8), s(9));
+                let dib = p.get(22..).unwrap_or(&[]);
+                let (bmi, bits) = split_dib(dib);
+                g.bitmap(bmi, bits, dx, dy, dw, dh);
+            }
+            0x0B41 => {
+                // DIBStretchBlt: rop, srcH, srcW, ySrc, xSrc, destH, destW, yDest, xDest, DIB.
+                let (dh, dw, dy, dx) = (s(5), s(6), s(7), s(8));
+                if size > 26 + 6 {
+                    let dib = p.get(20..).unwrap_or(&[]);
+                    let (bmi, bits) = split_dib(dib);
+                    g.bitmap(bmi, bits, dx, dy, dw, dh);
+                }
+            }
+            0x0940 => {
+                // DIBBitBlt: rop, ySrc, xSrc, height, width, yDest, xDest, DIB.
+                let (h, w, dy, dx) = (s(3), s(4), s(5), s(6));
+                if size > 22 + 6 {
+                    let dib = p.get(16..).unwrap_or(&[]);
+                    let (bmi, bits) = split_dib(dib);
+                    g.bitmap(bmi, bits, dx, dy, w, h);
+                }
+            }
+            _ => {}
+        }
+        o += size;
+    }
+    // The picture is the window (or the placeable box) in device space.
+    let (l, t, r, bt) = match bbox {
+        Some(bb) if !win_set => bb,
+        _ => (
+            g.dc.win_org.0,
+            g.dc.win_org.1,
+            g.dc.win_org.0 + g.dc.win_ext.0,
+            g.dc.win_org.1 + g.dc.win_ext.1,
+        ),
+    };
+    let m = g.page_to_device();
+    let (x0, y0) = apply(&m, l, t);
+    let (x1, y1) = apply(&m, r, bt);
+    // Natural size from the placeable header's units per inch.
+    let natural = match bbox {
+        Some((bl, bt2, br, bb)) => (
+            (br - bl).abs() / inch * 96.0,
+            (bb - bt2).abs() / inch * 96.0,
+        ),
+        None => (
+            (x1 - x0).abs() / 1440.0 * 96.0,
+            (y1 - y0).abs() / 1440.0 * 96.0,
+        ),
+    };
+    Some(g.finish(
+        (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()),
+        natural,
+    ))
+}
+
+fn split_dib(dib: &[u8]) -> (&[u8], &[u8]) {
+    let hs = u32_at(dib, 0) as usize;
+    if hs < 12 || hs > dib.len() {
+        return (&[], &[]);
+    }
+    let (bitc, used, compression) = if hs == 12 {
+        (u16_at(dib, 10) as u32, 0, 0)
+    } else {
+        (u16_at(dib, 14) as u32, u32_at(dib, 32), u32_at(dib, 16))
+    };
+    let colors = if used > 0 {
+        used as usize
+    } else if bitc <= 8 {
+        1 << bitc
+    } else {
+        0
+    };
+    let masks = if hs == 40 && compression == 3 { 12 } else { 0 };
+    let n = (hs + colors * if hs == 12 { 3 } else { 4 } + masks).min(dib.len());
+    (&dib[..n], &dib[n..])
+}
+
+fn decode_ansi(b: &[u8]) -> String {
+    encoding_rs::WINDOWS_1252
+        .decode_without_bom_handling(b)
+        .0
+        .into_owned()
+}
+
+// ---- EMF ----------------------------------------------------------------------------------
+
+fn emf(b: &[u8]) -> Option<String> {
+    let bounds = (
+        i32_at(b, 8) as f64,
+        i32_at(b, 12) as f64,
+        i32_at(b, 16) as f64,
+        i32_at(b, 20) as f64,
+    );
+    let frame = (
+        i32_at(b, 24) as f64,
+        i32_at(b, 28) as f64,
+        i32_at(b, 32) as f64,
+        i32_at(b, 36) as f64,
+    );
+    let dev = (i32_at(b, 72) as f64, i32_at(b, 76) as f64);
+    let mm = (i32_at(b, 80) as f64, i32_at(b, 84) as f64);
+    let px_per_mm = if mm.0 > 0.0 && dev.0 > 0.0 {
+        dev.0 / mm.0
+    } else {
+        96.0 / 25.4
+    };
+    let px_per_mm_y = if mm.1 > 0.0 && dev.1 > 0.0 {
+        dev.1 / mm.1
+    } else {
+        px_per_mm
+    };
+    let mut g = Gdi::new(px_per_mm);
+    let mut o = 0;
+    let mut records = 0;
+    while o + 8 <= b.len() && records < 500_000 {
+        records += 1;
+        let ty = u32_at(b, o);
+        let size = u32_at(b, o + 4) as usize;
+        if size < 8 || o + size > b.len() {
+            break;
+        }
+        let r = &b[o..o + size];
+        let p = &r[8..];
+        let l = |i: usize| i32_at(p, i * 4) as f64;
+        let pts32 = |at: usize, n: usize| -> Vec<(f64, f64)> {
+            (0..n)
+                .map(|i| {
+                    (
+                        i32_at(p, at + i * 8) as f64,
+                        i32_at(p, at + i * 8 + 4) as f64,
+                    )
+                })
+                .collect()
+        };
+        let pts16 = |at: usize, n: usize| -> Vec<(f64, f64)> {
+            (0..n)
+                .map(|i| {
+                    (
+                        i16_at(p, at + i * 4) as f64,
+                        i16_at(p, at + i * 4 + 2) as f64,
+                    )
+                })
+                .collect()
+        };
+        match ty {
+            14 => break,
+            2 | 3 | 4 | 5 | 6 => {
+                let n = u32_at(p, 16) as usize;
+                let pts = pts32(20, n.min(p.len() / 8));
+                match ty {
+                    2 => g.bezier(&pts),
+                    3 => g.polygon(&pts),
+                    4 => g.polyline(&pts),
+                    5 => g.to(&pts, true),
+                    _ => g.to(&pts, false),
+                }
+            }
+            85..=89 => {
+                let n = u32_at(p, 16) as usize;
+                let pts = pts16(20, n.min(p.len() / 4));
+                match ty {
+                    85 => g.bezier(&pts),
+                    86 => g.polygon(&pts),
+                    87 => g.polyline(&pts),
+                    88 => g.to(&pts, true),
+                    _ => g.to(&pts, false),
+                }
+            }
+            7 | 8 | 90 | 91 => {
+                let npolys = u32_at(p, 16) as usize;
+                let total = u32_at(p, 20) as usize;
+                if npolys > 100_000 {
+                    o += size;
+                    continue;
+                }
+                let counts: Vec<usize> = (0..npolys)
+                    .map(|i| u32_at(p, 24 + i * 4) as usize)
+                    .collect();
+                let at = 24 + npolys * 4;
+                let all = if ty >= 90 {
+                    pts16(at, total.min(p.len() / 4))
+                } else {
+                    pts32(at, total.min(p.len() / 8))
+                };
+                let mut k = 0;
+                let mut polys = Vec::new();
+                for c in counts {
+                    polys.push(all.get(k..(k + c).min(all.len())).unwrap_or(&[]).to_vec());
+                    k += c;
+                }
+                if ty == 8 || ty == 91 {
+                    g.polypolygon(&polys);
+                } else {
+                    for poly in polys {
+                        g.polyline(&poly);
+                    }
+                }
+            }
+            9 => g.dc.win_ext = (l(0), l(1)),
+            10 => g.dc.win_org = (l(0), l(1)),
+            11 => g.dc.vp_ext = (l(0), l(1)),
+            12 => g.dc.vp_org = (l(0), l(1)),
+            17 => g.dc.map_mode = u32_at(p, 0),
+            19 => g.dc.fill_rule_winding = u32_at(p, 0) == 2,
+            22 => g.dc.text_align = u32_at(p, 0),
+            24 => g.dc.text_color = u32_at(p, 0),
+            27 => g.move_to(l(0), l(1)),
+            33 => g.saved.push(g.dc.clone()),
+            34 => {
+                let n = i32_at(p, 0);
+                let k = if n < 0 { n.unsigned_abs() as usize } else { 1 };
+                for _ in 0..k {
+                    if let Some(d) = g.saved.pop() {
+                        g.dc = d;
+                    }
+                }
+            }
+            35 => {
+                g.dc.world = [
+                    f32_at(p, 0),
+                    f32_at(p, 4),
+                    f32_at(p, 8),
+                    f32_at(p, 12),
+                    f32_at(p, 16),
+                    f32_at(p, 20),
+                ]
+                .map(|v| v as f64)
+            }
+            36 => {
+                let x = [
+                    f32_at(p, 0),
+                    f32_at(p, 4),
+                    f32_at(p, 8),
+                    f32_at(p, 12),
+                    f32_at(p, 16),
+                    f32_at(p, 20),
+                ]
+                .map(|v| v as f64);
+                g.dc.world = match u32_at(p, 24) {
+                    1 => ID,
+                    2 => mul(&x, &g.dc.world),
+                    3 => mul(&g.dc.world, &x),
+                    4 => x,
+                    _ => g.dc.world,
+                };
+            }
+            37 => {
+                let i = u32_at(p, 0);
+                if i & 0x8000_0000 != 0 {
+                    g.select_stock(i & 0x7FFF_FFFF);
+                } else {
+                    g.select(i as usize);
+                }
+            }
+            38 => {
+                let i = u32_at(p, 0) as usize;
+                g.put(
+                    i,
+                    Obj::Pen(Pen {
+                        style: u32_at(p, 4),
+                        width: i32_at(p, 8) as f64,
+                        color: u32_at(p, 16),
+                    }),
+                );
+            }
+            95 => {
+                let i = u32_at(p, 0) as usize;
+                let style = u32_at(p, 20);
+                let brush_style = u32_at(p, 28);
+                g.put(
+                    i,
+                    Obj::Pen(Pen {
+                        style: if brush_style == 1 { 5 } else { style },
+                        width: u32_at(p, 24) as f64,
+                        color: u32_at(p, 32),
+                    }),
+                );
+            }
+            39 => {
+                let i = u32_at(p, 0) as usize;
+                g.put(
+                    i,
+                    Obj::Brush(Brush {
+                        style: u32_at(p, 4),
+                        color: u32_at(p, 8),
+                    }),
+                );
+            }
+            93 | 94 => {
+                // Pattern brushes: grey.
+                g.put(
+                    u32_at(p, 0) as usize,
+                    Obj::Brush(Brush {
+                        style: 0,
+                        color: 0x808080,
+                    }),
+                );
+            }
+            82 => {
+                let i = u32_at(p, 0) as usize;
+                let lf = &p[4..];
+                let face: String = char::decode_utf16(
+                    (0..32)
+                        .map(|k| u16_at(lf, 28 + k * 2))
+                        .take_while(|&c| c != 0),
+                )
+                .filter_map(Result::ok)
+                .collect();
+                g.put(
+                    i,
+                    Obj::Font(Font {
+                        height: i32_at(lf, 0) as f64,
+                        weight: i32_at(lf, 16),
+                        italic: lf.get(20).is_some_and(|&v| v != 0),
+                        underline: lf.get(21).is_some_and(|&v| v != 0),
+                        strike: lf.get(22).is_some_and(|&v| v != 0),
+                        escapement: i32_at(lf, 8) as f64,
+                        face: if face.is_empty() {
+                            "Arial".into()
+                        } else {
+                            face
+                        },
+                    }),
+                );
+            }
+            40 => {
+                let i = u32_at(p, 0) as usize;
+                if i < g.objects.len() {
+                    g.objects[i] = None;
+                }
+            }
+            42 => g.ellipse(l(0), l(1), l(2), l(3)),
+            43 => g.rect(l(0), l(1), l(2), l(3), 0.0, 0.0),
+            44 => g.rect(l(0), l(1), l(2), l(3), l(4), l(5)),
+            45 | 46 | 47 => {
+                let kind = match ty {
+                    45 => 0,
+                    46 => 1,
+                    _ => 2,
+                };
+                g.arc([l(0), l(1), l(2), l(3)], (l(4), l(5)), (l(6), l(7)), kind);
+            }
+            54 => g.to(&[(l(0), l(1))], false),
+            59 => g.path = Some(String::new()),
+            60 => {}
+            61 => {
+                if let Some(pd) = &mut g.path {
+                    pd.push_str("Z ");
+                }
+            }
+            62..=64 => {
+                let d = g.path.take().unwrap_or_default();
+                g.emit_path(&d, ty != 64, ty != 62);
+            }
+            68 => g.path = None,
+            83 | 84 => {
+                // ExtTextOut: bounds, graphics mode, scales, then EmrText.
+                let t = &p[28..];
+                let (x, y) = (i32_at(t, 0) as f64, i32_at(t, 4) as f64);
+                let n = u32_at(t, 8) as usize;
+                let off = u32_at(t, 12) as usize;
+                let off_dx = u32_at(t, 36) as usize;
+                let s = if ty == 84 {
+                    char::decode_utf16((0..n).map(|k| u16_at(r, off + k * 2)))
+                        .map(|c| c.unwrap_or('\u{FFFD}'))
+                        .collect::<String>()
+                } else {
+                    decode_ansi(r.get(off..off + n).unwrap_or(&[]))
+                };
+                let dx: Vec<f64> = if off_dx > 0 && off_dx + n * 4 <= r.len() {
+                    (0..n).map(|k| i32_at(r, off_dx + k * 4) as f64).collect()
+                } else {
+                    Vec::new()
+                };
+                g.text(x, y, &s, &dx);
+            }
+            81 => {
+                // StretchDIBits.
+                let (xd, yd) = (l(4), l(5));
+                let off_bmi = u32_at(p, 40) as usize;
+                let cb_bmi = u32_at(p, 44) as usize;
+                let off_bits = u32_at(p, 48) as usize;
+                let cb_bits = u32_at(p, 52) as usize;
+                let (cxd, cyd) = (i32_at(p, 64) as f64, i32_at(p, 68) as f64);
+                if let (Some(bmi), Some(bits)) = (
+                    r.get(off_bmi..off_bmi + cb_bmi),
+                    r.get(off_bits..off_bits + cb_bits),
+                ) {
+                    g.bitmap(bmi, bits, xd, yd, cxd, cyd);
+                }
+            }
+            76 | 77 => {
+                // BitBlt / StretchBlt.
+                let (xd, yd, cxd, cyd) = (l(4), l(5), l(6), l(7));
+                let off_bmi = u32_at(p, 64) as usize;
+                let cb_bmi = u32_at(p, 68) as usize;
+                let off_bits = u32_at(p, 72) as usize;
+                let cb_bits = u32_at(p, 76) as usize;
+                if cb_bmi > 0 {
+                    if let (Some(bmi), Some(bits)) = (
+                        r.get(off_bmi..off_bmi + cb_bmi),
+                        r.get(off_bits..off_bits + cb_bits),
+                    ) {
+                        g.bitmap(bmi, bits, xd, yd, cxd, cyd);
+                    }
+                } else if g.dc.brush.style != 1 {
+                    // A pattern blit fills with the brush.
+                    let pen = g.dc.pen;
+                    g.dc.pen.style = 5;
+                    g.rect(xd, yd, xd + cxd, yd + cyd, 0.0, 0.0);
+                    g.dc.pen = pen;
+                }
+            }
+            _ => {}
+        }
+        o += size;
+    }
+    // The picture's extent: the frame (0.01 mm) in device pixels, else the bounds.
+    let (view, natural) = if frame.2 > frame.0 && frame.3 > frame.1 {
+        let k = px_per_mm / 100.0;
+        let ky = px_per_mm_y / 100.0;
+        let mm = ((frame.2 - frame.0) / 100.0, (frame.3 - frame.1) / 100.0);
+        (
+            (
+                frame.0 * k,
+                frame.1 * ky,
+                (frame.2 - frame.0) * k,
+                (frame.3 - frame.1) * ky,
+            ),
+            (mm.0 / 25.4 * 96.0, mm.1 / 25.4 * 96.0),
+        )
+    } else {
+        let v = (
+            bounds.0,
+            bounds.1,
+            bounds.2 - bounds.0 + 1.0,
+            bounds.3 - bounds.1 + 1.0,
+        );
+        (v, (v.2, v.3))
+    };
+    Some(g.finish(view, natural))
+}
+
+/// System fonts for text in pictures, loaded once.
+fn fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
+    static DB: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        db.set_serif_family("Liberation Serif");
+        db.set_sans_serif_family("Liberation Sans");
+        std::sync::Arc::new(db)
+    })
+    .clone()
+}
+
+/// Renders SVG bytes to straight-alpha RGBA at `scale` times their natural size, at most
+/// `max_side` pixels on the long side. Returns (width, height, pixels).
+pub fn rasterize(svg: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    use resvg::{tiny_skia, usvg};
+    let opt = usvg::Options {
+        fontdb: fontdb(),
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_data(svg, &opt).ok()?;
+    let size = tree.size();
+    let long = size.width().max(size.height()).max(1.0);
+    let k = (scale).min(max_side as f32 / long).max(0.01);
+    let (w, h) = (
+        ((size.width() * k).ceil() as u32).max(1),
+        ((size.height() * k).ceil() as u32).max(1),
+    );
+    let mut pm = tiny_skia::Pixmap::new(w, h)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(k, k),
+        &mut pm.as_mut(),
+    );
+    let mut px = pm.take();
+    for c in px.chunks_exact_mut(4) {
+        let a = c[3] as u32;
+        if a > 0 && a < 255 {
+            for v in &mut c[..3] {
+                *v = ((*v as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    Some((w, h, px))
+}
+
+/// Decodes a raster image the image crate reads here (BMP, PNG) to straight RGBA.
+pub fn decode_raster(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::load_from_memory(data).ok()?.into_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
+}
+
+/// An image's pixels for formats the image decoders can't read (metafiles, SVG text): the
+/// picture rasterized at `scale` times its natural size.
+pub fn raster_fallback(data: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if is_metafile(data) {
+        let svg = to_svg(data)?;
+        return rasterize(svg.as_bytes(), scale, max_side);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wmf_rectangle() {
+        // Placeable header, META_HEADER, SetWindowOrg/Ext, CreateBrush, Select, Rectangle, EOF.
+        let mut b = Vec::new();
+        b.extend_from_slice(&0x9AC6_CDD7u32.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        for v in [0i16, 0, 100, 50] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&1440u16.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&[1, 0, 9, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        let rec = |b: &mut Vec<u8>, f: u16, params: &[i16]| {
+            b.extend_from_slice(&((3 + params.len()) as u32).to_le_bytes());
+            b.extend_from_slice(&f.to_le_bytes());
+            for p in params {
+                b.extend_from_slice(&p.to_le_bytes());
+            }
+        };
+        rec(&mut b, 0x020B, &[0, 0]);
+        rec(&mut b, 0x020C, &[50, 100]);
+        rec(&mut b, 0x02FC, &[0, 0x00FF, 0, 0]);
+        rec(&mut b, 0x012D, &[0]);
+        rec(&mut b, 0x041B, &[40, 90, 10, 10]);
+        rec(&mut b, 0x0000, &[]);
+        let svg = to_svg(&b).expect("svg");
+        assert!(svg.contains("viewBox=\"0.00 0.00 100.00 50.00\""), "{svg}");
+        assert!(svg.contains("fill=\"#ff0000\""), "{svg}");
+        assert!(svg.contains("M10.00 10.00 L90.00 10.00"), "{svg}");
+    }
+}

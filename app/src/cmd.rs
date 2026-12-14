@@ -310,11 +310,13 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
 
 pub fn new_document(s: &mut App, tx: &mut Tx) {
     let images = s.images.take();
+    let waker = s.waker.take();
     let fonts = std::mem::take(&mut s.fonts);
     let zoom = s.zoom;
     let scroll = s.scroll.clone();
     *s = App::with_document(Document::default(), None);
     s.images = images;
+    s.waker = waker;
     s.fonts = fonts;
     s.scroll = scroll;
     s.set_zoom(zoom);

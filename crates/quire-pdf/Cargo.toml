@@ -8,5 +8,6 @@ description = "PDF export of laid-out documents"
 [dependencies]
 quire-model.workspace = true
 quire-layout.workspace = true
+quire-formats.workspace = true
 parley.workspace = true
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }

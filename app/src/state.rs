@@ -80,6 +80,13 @@ pub struct App {
     pub scroll: std::rc::Rc<std::cell::Cell<[f32; 3]>>,
     pub images: Option<ImageCache>,
     pub decoded: HashMap<Arc<str>, Image>,
+    /// Wakes the window from worker threads.
+    pub waker: Option<rune::Waker>,
+    /// Pictures the image decoders can't read (WMF/EMF), rasterized off-thread.
+    pub raster_tx: std::sync::mpsc::Sender<(Arc<str>, Option<(u32, u32, Vec<u8>)>)>,
+    pub raster_rx: std::sync::mpsc::Receiver<(Arc<str>, Option<(u32, u32, Vec<u8>)>)>,
+    pub rastering: std::collections::HashSet<Arc<str>>,
+    pub raster_failed: std::collections::HashSet<Arc<str>>,
     pub images_ready: usize,
     pub fonts: Vec<String>,
     /// Input-method composition shown at the caret.
@@ -114,6 +121,7 @@ impl App {
             .map(str::to_owned)
             .or_else(|| path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "Untitled document".into());
+        let (tx, rx) = std::sync::mpsc::channel();
         let mut app = App {
             ed: Editor::new(doc),
             engine: Engine::new(),
@@ -138,6 +146,11 @@ impl App {
             scroll: std::rc::Rc::new(std::cell::Cell::new([0.0, 800.0, 1200.0])),
             images: None,
             decoded: HashMap::new(),
+            waker: None,
+            raster_tx: tx,
+            raster_rx: rx,
+            rastering: Default::default(),
+            raster_failed: Default::default(),
             images_ready: 0,
             fonts: Vec::new(),
             preedit: String::new(),
@@ -244,11 +257,13 @@ impl App {
         let name = path.to_string_lossy();
         let doc = quire_formats::open(&bytes, &name).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
         let images = self.images.take();
+        let waker = self.waker.take();
         let zoom = self.zoom;
         let fonts = std::mem::take(&mut self.fonts);
         let scroll = self.scroll.clone();
         *self = App::with_document(doc, Some(path.to_path_buf()));
         self.images = images;
+        self.waker = waker;
         self.fonts = fonts;
         scroll.set([0.0, scroll.get()[1], scroll.get()[2]]);
         self.scroll = scroll;
@@ -304,9 +319,41 @@ impl App {
         }
         let cache = self.images.as_ref()?;
         let m = self.ed.doc.media(media)?;
+        if quire_formats::metafile::is_metafile(&m.data) {
+            // Metafiles become SVG and are rasterized on a worker; `poll` collects them.
+            if self.rastering.insert(media.clone()) {
+                let (data, name, tx, waker) = (m.data.clone(), media.clone(), self.raster_tx.clone(), self.waker.clone());
+                std::thread::spawn(move || {
+                    let px = quire_formats::metafile::raster_fallback(&data, 3.0, 2400);
+                    let _ = tx.send((name, px));
+                    if let Some(w) = waker {
+                        w();
+                    }
+                });
+            }
+            return None;
+        }
         let img = cache.load(m.data.clone());
         self.decoded.insert(media.clone(), img.clone());
         Some(img)
+    }
+
+    /// Takes rasterized pictures finished by workers; returns whether any arrived.
+    pub fn collect_rasters(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((name, px)) = self.raster_rx.try_recv() {
+            any = true;
+            match (px, self.images.as_ref()) {
+                (Some((w, h, px)), Some(cache)) => {
+                    let img = cache.rgba(w, h, px);
+                    self.decoded.insert(name, img);
+                }
+                _ => {
+                    self.raster_failed.insert(name);
+                }
+            }
+        }
+        any
     }
 
     /// Decodes every image the document uses (off-thread; the cache wakes the window).

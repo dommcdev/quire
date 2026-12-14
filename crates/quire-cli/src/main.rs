@@ -49,6 +49,11 @@ fn main() {
             std::fs::write(&args[2], bytes).expect("write");
         }
         Some("text") => print!("{}", open(&args[1]).plain_text()),
+        Some("metafile") => {
+            let b = std::fs::read(&args[1]).expect("read");
+            let svg = quire_formats::metafile::to_svg(&b).expect("not a metafile");
+            std::fs::write(&args[2], svg).expect("write");
+        }
         Some("pdf") => {
             let doc = open(&args[1]);
             let mut eng = Engine::new();

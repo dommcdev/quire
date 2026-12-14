@@ -87,7 +87,8 @@ fn setup(s: &mut App, waker: Waker) {
     for f in quire_layout::BUNDLED {
         rune::text::add_static_font(f);
     }
-    s.images = Some(ImageCache::new(waker));
+    s.images = Some(ImageCache::new(waker.clone()));
+    s.waker = Some(waker);
     s.preload_images();
     s.fonts = s.engine.shaper.fonts.families();
 }
@@ -102,6 +103,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.shown_title = title;
     }
     // Decoded images arrive asynchronously.
+    if s.collect_rasters() {
+        changed = true;
+    }
     let ready = s.decoded.values().filter(|i| i.size().is_some()).count();
     if ready != s.images_ready {
         s.images_ready = ready;
