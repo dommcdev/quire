@@ -22,6 +22,8 @@ struct Series {
     points: Vec<(usize, u32)>,
     labels: Vec<(usize, String)>,
     markers: bool,
+    /// Bubble charts: each point's size.
+    sizes: Vec<f64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -186,7 +188,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         cv.rect(0.0, 0.0, w, h, fill, line);
     }
     // The first chart group we draw, and its series.
-    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:radarChart")).collect();
+    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart")).collect();
     let group = groups.first().copied();
     let Some(group) = group else { return cv.parts };
     let kind = match group.name.as_str() {
@@ -200,7 +202,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         "c:lineChart" | "c:line3DChart" => Kind::Line,
         "c:areaChart" | "c:area3DChart" => Kind::Area,
         "c:doughnutChart" => Kind::Doughnut,
-        "c:scatterChart" => Kind::Scatter,
+        "c:scatterChart" | "c:bubbleChart" => Kind::Scatter,
         "c:radarChart" => Kind::Radar,
         _ => Kind::Pie,
     };
@@ -218,6 +220,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         ser.vals = dense(cache(vals).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok())).collect());
         if kind == Kind::Scatter {
             ser.xs = dense(cache(s.child("c:xVal")).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().unwrap_or(i as f64))).collect());
+            ser.sizes = dense(cache(s.child("c:bubbleSize")).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().unwrap_or(0.0))).collect());
+            if !ser.sizes.is_empty() {
+                ser.markers = false;
+            }
         }
         let accent = accents[si % 6];
         let sp = s.child("c:spPr");
@@ -249,10 +255,15 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     };
     let series = read_series(group, kind, 0);
     // Combination charts: line groups after a column or area group share its axes.
+    // Lines on another value axis than the columns' go on a secondary axis at the right.
+    let val_axis = |g: &El| g.children_named("c:axId").last().and_then(|a| a.attr("val")).map(str::to_owned);
     let mut overlay: Vec<Series> = Vec::new();
+    let mut secondary: Vec<bool> = Vec::new();
     if matches!(kind, Kind::Col | Kind::Area) {
         for g in groups.iter().skip(1).filter(|g| matches!(g.name.as_str(), "c:lineChart" | "c:line3DChart")) {
             let more = read_series(g, Kind::Line, series.len() + overlay.len());
+            let second = val_axis(g).is_some() && val_axis(g) != val_axis(group);
+            secondary.extend(std::iter::repeat_n(second, more.len()));
             overlay.extend(more);
         }
     }
@@ -434,10 +445,18 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     }
                 }
             }
-            for v in overlay.iter().flat_map(|s| s.vals.iter().flatten()) {
+            for v in overlay.iter().zip(&secondary).filter(|(_, sec)| !**sec).flat_map(|(s, _)| s.vals.iter().flatten()) {
                 lo = lo.min(*v);
                 hi = hi.max(*v);
             }
+            // The secondary axis's own range.
+            let (mut lo2, mut hi2) = (0.0f64, 0.0f64);
+            for v in overlay.iter().zip(&secondary).filter(|(_, sec)| **sec).flat_map(|(s, _)| s.vals.iter().flatten()) {
+                lo2 = lo2.min(*v);
+                hi2 = hi2.max(*v);
+            }
+            let has_secondary = secondary.iter().any(|s| *s) && !horizontal;
+            let (vmin2, vmax2, step2) = nice_axis(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 });
             if hi <= lo {
                 hi = lo + 1.0;
             }
@@ -455,7 +474,18 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let asize = 9.0;
             let label_w = [vmin, vmax].iter().map(|v| fmt_num(*v, step).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize;
             let cat_h = asize * 1.8;
-            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w).max(10.0), (ph - cat_h).max(10.0)) };
+            let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
+            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
+            let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
+            if has_secondary {
+                let mut v = vmin2;
+                let mut guard = 0;
+                while v <= vmax2 + step2 * 0.5 && guard < 50 {
+                    cv.text(&fmt_num(v, step2), px + pw + asize * 0.4, vpos2(v) - asize * 0.75, label_w2, asize * 1.5, asize, INK, false, Align::Left);
+                    v += step2;
+                    guard += 1;
+                }
+            }
             let vpos = |v: f64| -> f32 {
                 let t = ((v - vmin) / (vmax - vmin)) as f32;
                 if horizontal { px + t * pw } else { py + ph - t * ph }
@@ -587,7 +617,22 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         for (k, (x, y)) in pts.iter().enumerate() {
                             d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
                         }
-                        if kind == Kind::Area {
+                        if !s.sizes.is_empty() {
+                            // Bubbles: circles whose area follows the size, see-through.
+                            let biggest = series.iter().flat_map(|s| s.sizes.iter()).fold(0.0f64, |a, b| a.max(*b)).max(1e-9);
+                            let rmax = pw.min(ph) * 0.12;
+                            for ((x, y), size) in pts.iter().zip(&s.sizes) {
+                                let r = rmax * (size.max(0.0) / biggest).sqrt() as f32;
+                                let n = 32;
+                                let mut d = String::new();
+                                for k in 0..=n {
+                                    let a = std::f32::consts::TAU * k as f32 / n as f32;
+                                    d.push_str(&format!("{}{} {} ", if k == 0 { "M" } else { "L" }, x + r * a.cos(), y + r * a.sin()));
+                                }
+                                d.push('Z');
+                                cv.path(d, Some((c & 0xFFFFFF00) | 0xB0), Some(c), 0.75);
+                            }
+                        } else if kind == Kind::Area {
                             let (x0, x1) = (pts[0].0, pts[pts.len() - 1].0);
                             let mut a = d.clone();
                             a.push_str(&format!("L{x1} {zero} L{x0} {zero} Z"));
@@ -614,9 +659,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             }
             // Lines over columns (combination charts), through each category's middle.
             if !horizontal {
-                for s in &overlay {
+                for (s, sec) in overlay.iter().zip(&secondary) {
                     let c = s.line.or(s.color).unwrap_or(accents[0]);
-                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((px + slot * (at(i) + 0.5), vpos(s.vals[i]?.clamp(vmin, vmax))))).collect();
+                    let y = |v: f64| if *sec { vpos2(v.clamp(vmin2, vmax2)) } else { vpos(v.clamp(vmin, vmax)) };
+                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((px + slot * (at(i) + 0.5), y(s.vals[i]?)))).collect();
                     if pts.is_empty() {
                         continue;
                     }
@@ -717,6 +763,30 @@ mod tests {
         let filled = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill.is_some()).count();
         assert_eq!(filled, 2);
         assert!(texts(&parts).contains(&"Q3".to_string()));
+    }
+
+    /// A line on its own value axis gets a scale at the right; bubbles are sized circles.
+    #[test]
+    fn secondary_axis_and_bubbles() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:lineChart>{}<c:axId val="3"/><c:axId val="4"/></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "Revenue", &[100.0, 200.0]), ser(1, "Growth", &[0.5, 2.5]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let t = texts(&parts);
+        assert!(t.contains(&"200".to_string()) && t.contains(&"2.5".to_string()), "{t:?}");
+        // The growth line reaches the top (2.5 of 2.5), not the bottom (2.5 of 200).
+        let line = parts.iter().find(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(accents[1])).expect("line");
+        let Geom::Paths(ps) = &line.geom else { unreachable!() };
+        let ys: Vec<f32> = ps[0].2.split(|c: char| c == 'M' || c == 'L').filter_map(|pt| pt.split_whitespace().nth(1).and_then(|y| y.parse().ok())).collect();
+        assert!(ys.iter().cloned().fold(f32::MAX, f32::min) < 100.0, "{ys:?}");
+        let bub = |i: usize, xs: &[f64], ys: &[f64], ss: &[f64]| {
+            let pts = |v: &[f64]| v.iter().enumerate().map(|(k, x)| format!(r#"<c:pt idx="{k}"><c:v>{x}</c:v></c:pt>"#)).collect::<String>();
+            format!(r#"<c:ser><c:idx val="{i}"/><c:xVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:yVal><c:bubbleSize><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:bubbleSize></c:ser>"#, pts(xs), pts(ys), pts(ss))
+        };
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:bubbleChart>{}</c:bubbleChart><c:valAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, bub(0, &[1.0, 2.0, 3.0], &[3.0, 1.0, 2.0], &[10.0, 40.0, 90.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 300.0, 300.0, &none, accents);
+        let circles = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill.is_some_and(|f| f & 0xFF == 0xB0)).count();
+        assert_eq!(circles, 3);
     }
 
     #[test]

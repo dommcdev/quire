@@ -64,11 +64,11 @@ Google Docs' editor, minus the cloud:
   and plain WordArt) are drawn stretched and turned as Word draws them, arched and circular
   WordArt letter by letter round its curve; Insert > Watermark adds, changes or removes a text
   watermark (diagonal or horizontal, colour, transparency) that Word and LibreOffice show too.
-- **Charts:** column, bar, line, area, pie, doughnut, scatter and radar charts (3D ones drawn
-  flat, column-and-line combinations on shared axes) drawn from the data cached in the document
-  (titles, legends, axes, gridlines, data labels, point colours), on screen and in PDF; the
-  chart itself is saved as it was. SmartArt diagrams are drawn from the drawing Word saves with
-  them (shapes, colours, text) and kept as they were.
+- **Charts:** column, bar, line, area, pie, doughnut, scatter, bubble and radar charts (3D ones
+  drawn flat, column-and-line combinations with a secondary axis when they have one) drawn from
+  the data cached in the document (titles, legends, axes, gridlines, data labels, point
+  colours), on screen and in PDF; the chart itself is saved as it was. SmartArt diagrams are
+  drawn from the drawing Word saves with them (shapes, colours, text) and kept as they were.
 - **Equations:** Word (OMML) equations laid out as math: fractions, scripts, radicals, sums and
   integrals with limits, growing brackets, functions, accents, matrices and equation arrays.
   Insert > Equation (or Edit equation on one) takes LaTeX-like input: x^2, \frac{a}{b},
@@ -139,8 +139,8 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 ## Not yet
 
 A native print dialog (Print opens the PDF in your viewer); editing text inside shapes and text
-boxes, and chart data (they're drawn and kept); stock and bubble charts, secondary axes; WordArt
-warps other than plain, arches and circles (waves, buttons… are drawn as ordinary text); text on
-both sides of a floating object in mid-column (it takes the wider side); duotone recolouring in
-ODT (saved as greyscale); tracked formatting changes, and suggested paragraph breaks in ODT
-(accepted when saved there).
+boxes, and chart data (they're drawn and kept); stock charts; WordArt warps other than plain,
+arches and circles (waves, buttons… are drawn as ordinary text); text on both sides of a
+floating object in mid-column (it takes the wider side); duotone recolouring in ODT (saved as
+greyscale); tracked formatting changes, and suggested paragraph breaks in ODT (accepted when
+saved there).
