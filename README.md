@@ -27,7 +27,8 @@ Google Docs' editor, minus the cloud:
 - **Page setup:** Letter/A4, portrait/landscape, margins.
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
   dictionaries; on Arch `pacman -S hunspell-en_us`).
-- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text; save DOCX/ODT; download TXT/MD/HTML; rich
+- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text; save DOCX/ODT; download PDF/TXT/MD/HTML;
+  print (through the system PDF viewer); rich
   copy/paste with other apps (HTML), paste from Google Docs and browsers; drag a file onto the
   window to open it (or an image to insert it). DOC files are imported and saved as DOCX, as
   Google Docs does.
@@ -69,7 +70,8 @@ per frame median, 3.9 ms p95. A 30-page DOCX opens in ~25 ms and lays out in ~25
 | `crates/quire-model` | Document tree (DOCX-shaped: twips, half-points, EMUs), styles and their cascade, lists, editing primitives, the editing session with undo |
 | `crates/quire-layout` | Fonts and substitution, shaping, line breaking, pagination, tables, display list, hit testing |
 | `crates/quire-formats` | DOCX read/write, ODT read/write, DOC read, HTML and Markdown |
-| `crates/quire-cli` | `quire-cli info FILE…`, `convert IN OUT`, `text FILE` |
+| `crates/quire-pdf` | PDF export from the same display list the screen draws (krilla, embedded subset fonts) |
+| `crates/quire-cli` | `quire-cli info FILE…`, `convert IN OUT`, `text FILE`, `pdf IN OUT.pdf` |
 | `app` | The Rune app: chrome, canvas, keys, commands |
 
 Every Rune app runs headless for checks: `cargo build --release -p quire --features tooling`, then
@@ -77,7 +79,7 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 ## Not yet
 
-PDF export and printing; comments (preserved, not shown); suggesting mode / tracked changes
+A native print dialog (Print opens the PDF in your viewer); comments (preserved, not shown); suggesting mode / tracked changes
 (accepted on open); version history; image resizing handles and text wrap around floating
 images; drawings, shapes and text boxes (preserved, not drawn); equations (shown as text); table
 cell merge, cell colours and column resizing; table style conditional formats; paste of images.

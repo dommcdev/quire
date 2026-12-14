@@ -1,0 +1,12 @@
+[package]
+name = "quire-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PDF export of laid-out documents"
+
+[dependencies]
+quire-model.workspace = true
+quire-layout.workspace = true
+parley.workspace = true
+krilla = { version = "0.8", default-features = false, features = ["raster-images"] }

@@ -12,6 +12,7 @@ rune-kit.workspace = true
 quire-model.workspace = true
 quire-formats.workspace = true
 quire-layout.workspace = true
+quire-pdf.workspace = true
 
 [features]
 # Headless flags (--snap, --script, …) in release builds.

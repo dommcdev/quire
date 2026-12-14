@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use parley::style::{FontFamily, FontStyle, FontWeight, StyleProperty};
+use parley::style::{FontFamily, FontFamilyName, FontStyle, FontWeight, StyleProperty};
 use parley::{Layout, LayoutContext};
 use quire_model::*;
 
@@ -63,9 +63,18 @@ pub struct Cluster {
 /// How an inline object occupies a line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjBox {
-    Image { w: f32, h: f32, media: Arc<str>, floating: bool },
+    Image {
+        w: f32,
+        h: f32,
+        media: Arc<str>,
+        floating: bool,
+    },
     /// Text drawn in place of the object (fields, note references).
-    Text { text: Arc<str>, style: u16, w: f32 },
+    Text {
+        text: Arc<str>,
+        style: u16,
+        w: f32,
+    },
     Empty,
 }
 
@@ -112,11 +121,21 @@ struct ResolvedRun {
 
 impl Shaper {
     pub fn new() -> Shaper {
-        Shaper { fonts: FontSystem::new(), lcx: LayoutContext::new(), layout: Layout::new(), metric_cache: Default::default() }
+        Shaper {
+            fonts: FontSystem::new(),
+            lcx: LayoutContext::new(),
+            layout: Layout::new(),
+            metric_cache: Default::default(),
+        }
     }
 
     /// Resolves a run's character properties into a draw style.
-    pub fn draw_style(&mut self, doc: &Document, para_style: Option<&str>, props: &CharProps) -> (DrawStyle, f32) {
+    pub fn draw_style(
+        &mut self,
+        doc: &Document,
+        para_style: Option<&str>,
+        props: &CharProps,
+    ) -> (DrawStyle, f32) {
         let c = doc.styles.resolve_char(para_style, props);
         let name = match c.fonts.ascii.as_ref().or(c.fonts.h_ansi.as_ref()) {
             Some(FontRef::Name(n)) => n.to_string(),
@@ -197,18 +216,32 @@ impl Shaper {
                     let lower = ch.is_lowercase();
                     if cur_lower.is_some_and(|l| l != lower) {
                         let s = if cur_lower == Some(true) { little } else { big };
-                        let size = if cur_lower == Some(true) { small_st.size } else { st.size };
+                        let size = if cur_lower == Some(true) {
+                            small_st.size
+                        } else {
+                            st.size
+                        };
                         segs.push((seg_start..r.start + ci, ResolvedRun { style: s, size }));
                         seg_start = r.start + ci;
                     }
                     cur_lower = Some(lower);
                 }
                 let s = if cur_lower == Some(true) { little } else { big };
-                let size = if cur_lower == Some(true) { small_st.size } else { st.size };
+                let size = if cur_lower == Some(true) {
+                    small_st.size
+                } else {
+                    st.size
+                };
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
-                segs.push((r, ResolvedRun { style: intern(st), size }));
+                segs.push((
+                    r,
+                    ResolvedRun {
+                        style: intern(st),
+                        size,
+                    },
+                ));
             }
         }
         let (mark_st, _) = self.draw_style(doc, input.para_style, &para.mark);
@@ -235,11 +268,23 @@ impl Shaper {
                         (FieldKind::NumPages, Some((_, n))) => n.into(),
                         _ => f.result.clone(),
                     };
-                    ObjBox::Text { text: t, style: style_at, w: 0.0 }
+                    ObjBox::Text {
+                        text: t,
+                        style: style_at,
+                        w: 0.0,
+                    }
                 }
                 Inline::FootnoteRef(id) | Inline::EndnoteRef(id) => {
-                    let n = doc.footnotes.iter().position(|n| n.id == *id).map_or(*id as usize, |i| i + 1);
-                    ObjBox::Text { text: n.to_string().into(), style: style_at, w: 0.0 }
+                    let n = doc
+                        .footnotes
+                        .iter()
+                        .position(|n| n.id == *id)
+                        .map_or(*id as usize, |i| i + 1);
+                    ObjBox::Text {
+                        text: n.to_string().into(),
+                        style: style_at,
+                        w: 0.0,
+                    }
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     // Equations: show their text in italic math type until we render math.
@@ -253,7 +298,11 @@ impl Shaper {
                             (styles.len() - 1) as u16
                         }
                     };
-                    ObjBox::Text { text: math_text(xml).into(), style: idx, w: 0.0 }
+                    ObjBox::Text {
+                        text: math_text(xml).into(),
+                        style: idx,
+                        w: 0.0,
+                    }
                 }
                 _ => ObjBox::Empty,
             });
@@ -274,11 +323,16 @@ impl Shaper {
         replace_inert(&mut shape_text);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
         if !shape_text.is_empty() {
-            let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
+            let mut b = self
+                .lcx
+                .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFamily(FontFamily::named(st.family)), r.clone());
+                b.push(
+                    StyleProperty::FontFamily(family_stack(st.family)),
+                    r.clone(),
+                );
                 b.push(StyleProperty::FontSize(rr.size), r.clone());
                 if st.bold {
                     b.push(StyleProperty::FontWeight(FontWeight::BOLD), r.clone());
@@ -345,7 +399,10 @@ impl Shaper {
                     _ => c.adv = 0.0,
                 }
             }
-            if matches!(c.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+            if matches!(
+                c.kind,
+                Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak
+            ) {
                 c.adv = 0.0;
             }
         }
@@ -359,7 +416,52 @@ impl Shaper {
             st.underline_pos = m.2;
             st.underline_thickness = m.3;
         }
-        Shaped { text, clusters, styles, objects, mark_ascent, mark_descent, mark_style }
+        Shaped {
+            text,
+            clusters,
+            styles,
+            objects,
+            mark_ascent,
+            mark_descent,
+            mark_style,
+        }
+    }
+
+    /// `text` shaped in `st` as positioned glyph runs (for PDF export): each run's font, size,
+    /// synthetic bold/italic, and its glyphs as (id, x, y offset, advance, cluster byte range).
+    pub fn glyph_runs(&mut self, text: &str, st: &DrawStyle) -> Vec<GlyphRunOut> {
+        let mut out = Vec::new();
+        if text.is_empty() {
+            return out;
+        }
+        let mut b = self
+            .lcx
+            .ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, text);
+        self.layout.break_all_lines(None);
+        for line in self.layout.lines() {
+            let mut x = 0.0f32;
+            for run in line.runs() {
+                let synth = run.synthesis();
+                let mut glyphs = Vec::new();
+                for cl in run.visual_clusters() {
+                    let r = cl.text_range();
+                    for g in cl.glyphs() {
+                        glyphs.push((g.id, x + g.x, g.y, g.advance, r.clone()));
+                        x += g.advance;
+                    }
+                }
+                out.push(GlyphRunOut {
+                    font: run.font().clone(),
+                    size: run.font_size(),
+                    embolden: synth.embolden(),
+                    skew: synth.skew().unwrap_or(0.0),
+                    glyphs,
+                });
+            }
+        }
+        out
     }
 
     /// Width of `text` in `st`.
@@ -367,16 +469,23 @@ impl Shaper {
         if text.is_empty() {
             return 0.0;
         }
-        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
+        let mut b = self
+            .lcx
+            .ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
         push_style(&mut b, st);
         b.build_into(&mut self.layout, text);
         self.layout.break_all_lines(None);
-        self.layout.lines().map(|l| l.runs().map(|r| r.advance()).sum::<f32>()).sum()
+        self.layout
+            .lines()
+            .map(|l| l.runs().map(|r| r.advance()).sum::<f32>())
+            .sum()
     }
 
     /// Word metrics (ascent, descent in points) of `st`'s font.
     pub fn mark_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
-        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
+        let mut b = self
+            .lcx
+            .ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
         push_style(&mut b, st);
         b.build_into(&mut self.layout, " ");
         self.layout.break_all_lines(None);
@@ -385,7 +494,10 @@ impl Shaper {
             let size = run.font_size();
             let font = run.font().clone();
             let m = self.fonts.metrics(&font);
-            out = (m.ascent * size + st.shift.max(0.0), m.descent * size - st.shift.min(0.0));
+            out = (
+                m.ascent * size + st.shift.max(0.0),
+                m.descent * size - st.shift.min(0.0),
+            );
         }
         out
     }
@@ -396,17 +508,29 @@ impl Shaper {
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
-        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
+        let mut b = self
+            .lcx
+            .ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
         push_style(&mut b, st);
         b.build_into(&mut self.layout, "x");
         self.layout.break_all_lines(None);
-        let mut m = (st.size * 0.9, st.size * 0.22, -st.size * 0.1, st.size * 0.06);
+        let mut m = (
+            st.size * 0.9,
+            st.size * 0.22,
+            -st.size * 0.1,
+            st.size * 0.06,
+        );
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
             let fm = *run.font_metrics();
             let size = run.font_size();
             let font = run.font().clone();
             let wm = self.fonts.metrics(&font);
-            m = (fm.ascent, fm.descent, wm.underline_pos * size, wm.underline_thickness * size);
+            m = (
+                fm.ascent,
+                fm.descent,
+                wm.underline_pos * size,
+                wm.underline_thickness * size,
+            );
         }
         self.metric_cache.insert(key, m);
         m
@@ -414,7 +538,9 @@ impl Shaper {
 
     /// The ascent/descent Rune lays `st` out with.
     pub fn css_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
-        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
+        let mut b = self
+            .lcx
+            .ranged_builder(&mut self.fonts.fcx, "x", 1.0, false);
         push_style(&mut b, st);
         b.build_into(&mut self.layout, "x");
         self.layout.break_all_lines(None);
@@ -422,12 +548,14 @@ impl Shaper {
             .lines()
             .next()
             .and_then(|l| l.runs().next())
-            .map_or((st.size * 0.9, st.size * 0.22), |r| (r.font_metrics().ascent, r.font_metrics().descent))
+            .map_or((st.size * 0.9, st.size * 0.22), |r| {
+                (r.font_metrics().ascent, r.font_metrics().descent)
+            })
     }
 }
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
-    b.push_default(StyleProperty::FontFamily(FontFamily::named(st.family)));
+    b.push_default(StyleProperty::FontFamily(family_stack(st.family)));
     b.push_default(StyleProperty::FontSize(st.size));
     if st.bold {
         b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
@@ -474,8 +602,16 @@ fn math_text(xml: &str) -> String {
             continue;
         }
         rest = &rest[gt + 1..];
-        let Some(end) = rest.find("</m:t>") else { break };
-        out.push_str(&rest[..end].replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"));
+        let Some(end) = rest.find("</m:t>") else {
+            break;
+        };
+        out.push_str(
+            &rest[..end]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&amp;", "&"),
+        );
         rest = &rest[end..];
     }
     out
@@ -519,4 +655,25 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
         }
         c.break_before = k < opps.len() && opps[k] == c.start as usize;
     }
+}
+
+/// A shaped run of glyphs in one font (see [`Shaper::glyph_runs`]).
+pub struct GlyphRunOut {
+    pub font: parley::FontData,
+    pub size: f32,
+    pub embolden: bool,
+    pub skew: f32,
+    /// (glyph id, x from the run start of the text, y offset, advance, cluster byte range)
+    pub glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)>,
+}
+
+/// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
+/// other scripts), as Word and browsers fall back.
+const FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Sans CJK SC"];
+
+fn family_stack(primary: &'static str) -> FontFamily<'static> {
+    let mut v = Vec::with_capacity(FALLBACK.len() + 1);
+    v.push(FontFamilyName::named(primary));
+    v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
+    FontFamily::List(std::borrow::Cow::Owned(v))
 }

@@ -17,6 +17,7 @@ pub enum Cmd {
     SaveAs,
     Download(&'static str),
     PageSetup,
+    Print,
     Undo,
     Redo,
     Cut,
@@ -108,7 +109,34 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::Save => save(s, tx),
         Cmd::SaveAs => save_as(s, tx, None),
+        Cmd::Download("pdf") => {
+            let mut opts = FileDialogOptions::new().filter("PDF", &["pdf"]);
+            opts.file_name = Some(format!("{}.pdf", s.title.text.trim().replace(['/', '\\'], "-")));
+            opts.directory = s.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
+            tx.save_file(opts, |s: &mut App, r, _tx| {
+                if let Ok(Some(path)) = r {
+                    match s.export_pdf(&path) {
+                        Ok(()) => s.toast(format!("Exported {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
+                        Err(e) => s.dialog = Some(Dialog::Error(e)),
+                    }
+                }
+            });
+        }
         Cmd::Download(ext) => save_as(s, tx, Some(ext)),
+        Cmd::Print => {
+            // Print through the system PDF viewer's print dialog.
+            let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            let name: String = s.title.text.trim().chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
+            let path = dir.join(format!("{}.pdf", if name.is_empty() { "document" } else { &name }));
+            match s.export_pdf(&path) {
+                Ok(()) => {
+                    if tx.open_path(&path).is_err() {
+                        s.dialog = Some(Dialog::Error(format!("Saved {} but couldn't open a viewer to print it.", path.display())));
+                    }
+                }
+                Err(e) => s.dialog = Some(Dialog::Error(e)),
+            }
+        }
         Cmd::PageSetup => {
             let sect = s.ed.doc.final_section.clone();
             let inch = |t: i32| TextEdit::new(format!("{:.2}", t as f32 / 1440.0));

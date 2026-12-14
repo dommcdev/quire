@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 
 pub use fonts::{BUNDLED, FontSystem, intern};
 pub use para::{Frag, Label, LineBox, ObjPlace, ParaGeom, ParaLayout};
-pub use shape::{Cluster, DrawStyle, Kind, ObjBox, Shaped, Shaper};
+pub use shape::{Cluster, DrawStyle, GlyphRunOut, Kind, ObjBox, Shaped, Shaper};
 
 /// A paragraph placed on a page: lines `lines` of `layout`, line `i` drawn with its top at
 /// `y + layout.lines[i].top - layout.lines[lines.start].top`... expressed simply as `oy`:

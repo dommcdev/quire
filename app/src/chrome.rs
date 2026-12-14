@@ -39,10 +39,12 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 entry("Plain text (.txt)", Cmd::Download("txt")),
                 entry("Markdown (.md)", Cmd::Download("md")),
                 entry("Web page (.html)", Cmd::Download("html")),
+                entry("PDF document (.pdf)", Cmd::Download("pdf")),
             ],
         ))
         .separator()
         .item(item("Page setup…", Cmd::PageSetup))
+        .item(item("Print", Cmd::Print).shortcut("Ctrl+P"))
         .separator()
         .item(item("Quit", Cmd::Quit).shortcut("Ctrl+Q"));
     let edit = Menu::new("m-edit")
@@ -378,6 +380,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .fill(theme::toolbar())
         .child(tool("t-undo", &ic::UNDO, "Undo (Ctrl+Z)", false, Cmd::Undo))
         .child(tool("t-redo", &ic::REDO, "Redo (Ctrl+Y)", false, Cmd::Redo))
+        .child(tool("t-print", &ic::PRINT, "Print (Ctrl+P)", false, Cmd::Print))
         .child(tool("t-find", &ic::SEARCH, "Find and replace (Ctrl+H)", false, Cmd::FindReplace))
         .child(sep())
         .child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 72.0), zoom_entries, 100.0))

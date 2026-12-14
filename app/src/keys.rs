@@ -50,6 +50,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             c if is(c, 's') && m.shift => Some(Cmd::SaveAs),
             c if is(c, 's') => Some(Cmd::Save),
             c if is(c, 'o') => Some(Cmd::Open),
+            c if is(c, 'p') => Some(Cmd::Print),
             c if is(c, 'n') => Some(Cmd::New),
             c if is(c, 'q') => Some(Cmd::Quit),
             c if is(c, 'l') && m.shift => Some(Cmd::Align(Align::Left)),

@@ -282,6 +282,13 @@ impl App {
         Ok(path)
     }
 
+    /// Writes the document as a PDF of its current layout (doesn't change the document's path).
+    pub fn export_pdf(&mut self, path: &Path) -> Result<(), String> {
+        let layout = self.layout.clone();
+        let bytes = quire_pdf::export(&self.ed.doc, &layout, &mut self.engine)?;
+        std::fs::write(path, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))
+    }
+
     /// The path Save writes to without asking (only formats we write losslessly enough).
     pub fn save_target(&self) -> Option<PathBuf> {
         let p = self.path.as_ref()?;

@@ -49,6 +49,15 @@ fn main() {
             std::fs::write(&args[2], bytes).expect("write");
         }
         Some("text") => print!("{}", open(&args[1]).plain_text()),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE"),
+        Some("pdf") => {
+            let doc = open(&args[1]);
+            let mut eng = Engine::new();
+            let l = eng.layout(&doc);
+            let t = Instant::now();
+            let bytes = quire_pdf::export(&doc, &l, &mut eng).expect("pdf");
+            eprintln!("{} pages, {} KB in {:.0} ms", l.pages.len(), bytes.len() / 1024, t.elapsed().as_secs_f64() * 1e3);
+            std::fs::write(&args[2], bytes).expect("write");
+        }
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf"),
     }
 }
