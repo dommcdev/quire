@@ -116,6 +116,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
         .item(item("Time", Cmd::InsertTime))
         .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
+        .item(icon_item("Endnote", &ic::FORMAT_QUOTE, Cmd::Endnote).shortcut("Ctrl+Alt+D"))
         .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"))
         .separator()
         .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
@@ -2312,6 +2313,7 @@ pub fn dialog(s: &App) -> Option<El> {
                 ("Page break", "Ctrl+Enter"),
                 ("Line break", "Shift+Enter"),
                 ("Footnote", "Ctrl+Alt+F"),
+                ("Endnote", "Ctrl+Alt+D"),
                 ("Comment", "Ctrl+Alt+M"),
                 ("Find / replace", "Ctrl+F / Ctrl+H"),
                 ("Paste without formatting", "Ctrl+Shift+V"),

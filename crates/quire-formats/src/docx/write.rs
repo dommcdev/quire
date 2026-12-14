@@ -664,8 +664,23 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                 VMerge::Continue => k.push(("w:vMerge", "<w:vMerge/>".into())),
                 VMerge::None => {}
             }
-            if !c.borders.is_empty() {
-                k.push(("w:tcBorders", borders_xml("w:tcBorders", &c.borders, "w:insideH")));
+            if !c.borders.is_empty() || c.diag_down.is_some() || c.diag_up.is_some() {
+                let mut xml = borders_xml("w:tcBorders", &c.borders, "w:insideH");
+                if c.diag_down.is_some() || c.diag_up.is_some() {
+                    let close = "</w:tcBorders>";
+                    if let Some(stem) = xml.strip_suffix(close) {
+                        let mut s = stem.to_owned();
+                        if let Some(b) = c.diag_down {
+                            s.push_str(&border_xml("w:tl2br", &b));
+                        }
+                        if let Some(b) = c.diag_up {
+                            s.push_str(&border_xml("w:tr2bl", &b));
+                        }
+                        s.push_str(close);
+                        xml = s;
+                    }
+                }
+                k.push(("w:tcBorders", xml));
             }
             if let Some(s) = c.shading {
                 k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
@@ -1112,6 +1127,30 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
 }
 
 fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: &mut String) {
+    // Word represents drop caps as a 1-char framed paragraph (`w:framePr w:dropCap`) immediately
+    // followed by the body paragraph. Split single-paragraph Quire drop caps into that canonical
+    // 2-paragraph OOXML so Microsoft Word, LibreOffice, and Quire all render them identically.
+    if top
+        && let Some(dc) = p.props.drop_cap
+        && let Some(ch) = p.text.chars().next()
+        && !ch.is_whitespace()
+        && ch != OBJ
+        && p.text.len() > ch.len_utf8()
+    {
+        let n = ch.len_utf8();
+        let cap_props = p.props_at(n);
+        let mut cap_p = Paragraph::new(&p.text[..n], cap_props.clone());
+        cap_p.props.style = p.props.style.clone();
+        cap_p.props.drop_cap = Some(dc);
+        cap_p.mark = cap_props;
+        write_para(ctx, &cap_p, media_prefix, false, out);
+
+        let mut rest_p = p.clone();
+        rest_p.props.drop_cap = None;
+        rest_p.remove_range(0, n);
+        write_para(ctx, &rest_p, media_prefix, top, out);
+        return;
+    }
     out.push_str("<w:p>");
     let sect = if top { p.section.as_deref() } else { None };
     let ppr = ppr_xml(ctx, &p.props, Some(&p.mark), sect);

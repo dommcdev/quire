@@ -249,6 +249,8 @@ pub(crate) fn layout_table(
         v_align: VAlign,
         shading: Option<Rgb>,
         borders: Borders,
+        diag_down: Option<Border>,
+        diag_up: Option<Border>,
         mt: f32,
         mb: f32,
     }
@@ -311,6 +313,8 @@ pub(crate) fn layout_table(
                     between: cell.props.borders.between,
                     inside_v: cell.props.borders.inside_v,
                 },
+                diag_down: cell.props.diag_down,
+                diag_up: cell.props.diag_up,
                 mt,
                 mb,
             });
@@ -392,6 +396,64 @@ pub(crate) fn layout_table(
                     VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
                 };
                 items.extend(c.items.iter().map(|it| offset(it, 0.0, dy)));
+                // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
+                for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
+                    if let Some(b) = diag
+                        && b.style != BorderStyle::None
+                    {
+                        let cw = (x1 - x0).max(1.0);
+                        let ch = span_h.max(1.0);
+                        let sw = (b.size as f32 / 8.0).max(0.5);
+                        let rgb = match b.color {
+                            Color::Rgb(c) => c,
+                            Color::Auto => Rgb::BLACK,
+                        };
+                        let dash = match b.style {
+                            BorderStyle::Dotted => LineDash::Dot,
+                            BorderStyle::Dashed => LineDash::Dash,
+                            _ => LineDash::Solid,
+                        };
+                        let mut effects = ShapeEffects::default();
+                        effects.line_dash = dash;
+                        let part = ShapePart {
+                            rect: [0.0, 0.0, 1.0, 1.0],
+                            rot: 0.0,
+                            flip_h: false,
+                            flip_v: !down,
+                            geom: Geom::Preset("line".into(), Vec::new()),
+                            fill: None,
+                            line: Some((rgb.0 << 8) | 0xFF),
+                            line_w: sw,
+                            image: None,
+                            text: Vec::new(),
+                            insets: [0.0; 4],
+                            v_align: VAlign::Top,
+                            fit_text: false,
+                            no_wrap: false,
+                            text_rot: 0.0,
+                            warp: None,
+                            effects,
+                        };
+                        let drawing = std::sync::Arc::new(Drawing {
+                            cx: units::pt_to_emu(cw),
+                            cy: units::pt_to_emu(ch),
+                            anchor: None,
+                            parts: vec![part],
+                            source_xml: "".into(),
+                            chart_data: None,
+                        });
+                        lines.push(Item::Shape {
+                            x: x0,
+                            y: 0.0,
+                            w: cw,
+                            h: ch,
+                            drawing,
+                            text: Vec::new(),
+                            src: None,
+                            front: true,
+                        });
+                    }
+                }
             }
             // Borders: each cell draws its top and left; the last row and column close the box.
             let top = if c.v_merge == VMerge::Continue {

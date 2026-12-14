@@ -65,6 +65,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             c if is(c, 'v') => Some(Cmd::Paste),
             c if is(c, 'k') => Some(Cmd::Link),
             c if is(c, 'f') && m.alt => Some(Cmd::Footnote),
+            c if is(c, 'd') && m.alt => Some(Cmd::Endnote),
             c if is(c, 'f') && m.shift => Some(Cmd::ToggleChrome),
             c if is(c, 'p') && m.shift => Some(Cmd::ToggleNonPrinting),
             c if is(c, 'a') && m.alt => Some(Cmd::ToggleOutline),

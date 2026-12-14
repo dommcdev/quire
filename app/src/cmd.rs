@@ -41,6 +41,7 @@ pub enum Cmd {
     PageBreak,
     SectionBreak(bool),
     Footnote,
+    Endnote,
     Header,
     Footer,
     PageNumbers(bool),
@@ -477,6 +478,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::PageBreak => s.ed.page_break(),
         Cmd::SectionBreak(next_page) => section_break(s, next_page),
         Cmd::Footnote => footnote(s),
+        Cmd::Endnote => endnote(s),
         Cmd::Header => edit_header_footer(s, HfKind::Header),
         Cmd::Footer => edit_header_footer(s, HfKind::Footer),
         Cmd::PageNumbers(footer) => page_numbers(s, footer, false),
@@ -1438,6 +1440,26 @@ fn footnote(s: &mut App) {
     let _ = after;
     // Continue typing in the note.
     let p = Pos { story: Story::Footnote(id), path: [0u32].into_iter().collect(), offset: 4 };
+    s.ed.sel = Selection::caret(p);
+}
+
+fn endnote(s: &mut App) {
+    let pos = s.ed.sel.focus.clone();
+    if pos.story != Story::Body {
+        return;
+    }
+    let id = s.ed.doc.endnotes.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+    s.ed.checkpoint(EditKind::Other);
+    let mark = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let mut note = Paragraph::default();
+    let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), size: Some(20), ..Default::default() });
+    note.insert_object(0, Inline::EndnoteRef(id), &num);
+    note.insert_str(note.len(), " ", &Arc::new(CharProps { size: Some(20), ..Default::default() }));
+    note.mark = Arc::new(CharProps { size: Some(20), ..Default::default() });
+    Arc::make_mut(&mut s.ed.doc.endnotes).push(Note { id, blocks: vec![Block::para(note)] });
+    let _ = s.ed.doc.insert_inline(&pos, Inline::EndnoteRef(id), &mark);
+    // Continue typing in the endnote.
+    let p = Pos { story: Story::Endnote(id), path: [0u32].into_iter().collect(), offset: 4 };
     s.ed.sel = Selection::caret(p);
 }
 

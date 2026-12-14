@@ -98,6 +98,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
+    merge_word_drop_caps(&mut blocks);
     doc.body = blocks;
     for (kind, id_type) in [(REL_FOOTNOTES, true), (REL_ENDNOTES, false)] {
         if let Some(t) = r.target_of_type(kind)
@@ -169,6 +170,36 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.preserved = Arc::new(preserved);
     doc.styles_changed();
     Ok(doc)
+}
+
+/// Merges Word's canonical 2-paragraph drop cap (`<w:p>` with 1-char `w:framePr w:dropCap`
+/// immediately followed by a body `<w:p>`) into a single Quire paragraph with `props.drop_cap`.
+fn merge_word_drop_caps(blocks: &mut Vec<Block>) {
+    let mut i = 0;
+    while i + 1 < blocks.len() {
+        let can_merge = match (&blocks[i], &blocks[i + 1]) {
+            (Block::Para(p1), Block::Para(p2)) => {
+                p1.props.drop_cap.is_some()
+                    && p1.text.chars().count() == 1
+                    && p1.objects.is_empty()
+                    && p1.section.is_none()
+                    && p2.props.drop_cap.is_none()
+            }
+            _ => false,
+        };
+        if can_merge {
+            let cap_block = blocks.remove(i);
+            if let (Block::Para(p1), Block::Para(p2)) = (cap_block, &mut blocks[i]) {
+                let p2_mut = Arc::make_mut(p2);
+                let ch_props = p1.props_at(p1.len());
+                p2_mut.insert_str(0, &p1.text, &ch_props);
+                p2_mut.props.drop_cap = p1.props.drop_cap;
+                p2_mut.normalize_runs();
+                p2_mut.touch();
+            }
+        }
+        i += 1;
+    }
 }
 
 
@@ -966,7 +997,11 @@ impl Reader<'_> {
                             "w:tcW" => cp.width = read_width(c),
                             "w:gridSpan" => cp.grid_span = c.int("w:val").unwrap_or(1).clamp(1, 63) as u16,
                             "w:vMerge" => cp.v_merge = if c.val() == Some("restart") { VMerge::Restart } else { VMerge::Continue },
-                            "w:tcBorders" => cp.borders = self.borders(c),
+                            "w:tcBorders" => {
+                                cp.borders = self.borders(c);
+                                cp.diag_down = c.child("w:tl2br").and_then(|b| self.border(b));
+                                cp.diag_up = c.child("w:tr2bl").and_then(|b| self.border(b));
+                            }
                             "w:shd" => cp.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
                             "w:vAlign" => {
                                 cp.v_align = match c.val() {

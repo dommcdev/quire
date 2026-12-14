@@ -955,3 +955,27 @@ fn bidi_rtl_defaults_right_aligned_and_swaps_indents() {
     assert!((pp.layout.geom.right - 36.0).abs() < 0.1);
     assert!(pp.layout.lines[0].left > 200.0, "RTL paragraph should align near right margin: {}", pp.layout.lines[0].left);
 }
+
+#[test]
+fn table_diagonal_borders_emit_line_shapes() {
+    let mut d = Document::default();
+    let mut tbl = Table::new(1, 2, 9360, Arc::default());
+    tbl.rows[0].cells[0].props.diag_down = Some(Border::single(8, Rgb(0x1A73E8)));
+    tbl.rows[0].cells[1].props.diag_up = Some(Border::single(6, Rgb(0xD93025)));
+    d.body = vec![Block::Table(Arc::new(tbl))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let diag_shapes: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Shape { drawing, .. }
+                if drawing.parts.len() == 1 && matches!(&drawing.parts[0].geom, Geom::Preset(p, _) if &**p == "line") =>
+            {
+                Some(drawing.parts[0].flip_v)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(diag_shapes, vec![false, true]);
+}

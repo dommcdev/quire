@@ -1325,3 +1325,33 @@ fn shape_resize_recolor_and_wrap_roundtrip() {
     assert!((units::emu_to_pt(a.x) - 36.0).abs() < 0.5);
     assert_eq!(d.parts[0].fill, Some(0x34A8_53FF));
 }
+
+#[test]
+fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
+    let mut doc = Document::default();
+    let mut tbl = Table::new(1, 2, 9360, Arc::default());
+    tbl.rows[0].cells[0].props.diag_down = Some(Border::single(8, Rgb(0x1A73E8)));
+    tbl.rows[0].cells[1].props.diag_up = Some(Border { style: BorderStyle::Dashed, size: 6, space: 0, color: Color::Rgb(Rgb(0xD93025)) });
+    let mut dc = Paragraph::new("Once upon a time there was a drop cap.", Arc::default());
+    dc.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    doc.body = vec![Block::para(dc), Block::Table(Arc::new(tbl))];
+
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    // Verify saved document.xml uses Word's canonical 2-paragraph drop cap format.
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut doc_xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut doc_xml).unwrap();
+    assert!(doc_xml.contains("<w:framePr w:dropCap=\"drop\""));
+    assert!(doc_xml.contains(">O</w:t>"));
+    assert!(doc_xml.contains("nce upon a time"));
+    assert!(doc_xml.contains("<w:tl2br "));
+    assert!(doc_xml.contains("<w:tr2bl "));
+
+    let back = quire_formats::open(&bytes, "diag-dc.docx").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p0.plain_text(), "Once upon a time there was a drop cap.");
+    assert_eq!(p0.props.drop_cap, Some(DropCap { kind: DropCapKind::Drop, lines: 3 }));
+    let Block::Table(t) = &back.body[1] else { panic!("expected table") };
+    assert_eq!(t.rows[0].cells[0].props.diag_down.unwrap().color, Color::Rgb(Rgb(0x1A73E8)));
+    assert_eq!(t.rows[0].cells[1].props.diag_up.unwrap().style, BorderStyle::Dashed);
+}

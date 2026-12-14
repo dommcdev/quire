@@ -564,6 +564,10 @@ pub struct CellProps {
     pub grid_span: u16,
     pub v_merge: VMerge,
     pub borders: Borders,
+    /// Diagonal cell border from top-left to bottom-right (`w:tl2br`).
+    pub diag_down: Option<Border>,
+    /// Diagonal cell border from top-right to bottom-left (`w:tr2bl`).
+    pub diag_up: Option<Border>,
     pub shading: Option<Rgb>,
     pub v_align: VAlign,
     pub margins: Margins,

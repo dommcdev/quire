@@ -1442,7 +1442,6 @@ impl<'a> Paginator<'a> {
             && let Some(ch) = para.text.chars().next()
             && !ch.is_whitespace()
             && ch != OBJ
-            && para.text.len() > ch.len_utf8()
         {
             let first_len = ch.len_utf8();
             let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
@@ -1454,9 +1453,33 @@ impl<'a> Paginator<'a> {
             let ratio = cap_style.size / old_size;
             cap_style.css_ascent *= ratio;
             cap_style.css_descent *= ratio;
-            let cap_txt: Arc<str> = ch.to_string().into();
+            let cap_txt: Arc<str> = if para.text.len() == first_len {
+                para.text.as_str().into()
+            } else {
+                ch.to_string().into()
+            };
             let cap_w = eng.shaper.measure(&cap_txt, &cap_style);
             let cap_h = base_lh * lines;
+            if para.text.len() == first_len {
+                // Standalone Word-style 1-char drop cap paragraph: place it and let the next paragraph wrap around it.
+                let cap_x = match dc.kind {
+                    DropCapKind::Drop => self.col_x,
+                    DropCapKind::Margin => (self.col_x - cap_w - 6.0).max(4.0),
+                };
+                let baseline = self.y + cap_h * 0.82;
+                self.push(Item::Label { x: cap_x, baseline, text: cap_txt, style: cap_style });
+                if dc.kind == DropCapKind::Drop {
+                    self.excl.push(Excl {
+                        x0: cap_x,
+                        x1: cap_x + cap_w + 5.0,
+                        y0: self.y - 1.0,
+                        y1: self.y + cap_h - 1.0,
+                        full: false,
+                        side: WrapSide::Right,
+                    });
+                }
+                return;
+            }
             let mut rest = para.clone();
             rest.remove_range(0, first_len);
             rest.touch();
