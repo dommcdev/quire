@@ -367,6 +367,28 @@ impl DocLayout {
         None
     }
 
+    /// The placed bounding box of the shape at `pos`, if visible on any page.
+    pub fn shape_box(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<ImageBox> {
+        for (pi, p) in self.pages.iter().enumerate() {
+            for it in p.items.iter().chain(p.hf_items.iter()) {
+                if let Item::Shape { x, y, w, h, drawing, src: Some(s), .. } = it
+                    && s == pos
+                    && prefer_page.is_none_or(|pp| pp == pi as u32 || matches!(pos.story, Story::Body))
+                {
+                    return Some(ImageBox {
+                        page: pi as u32,
+                        x: *x,
+                        y: *y,
+                        w: *w,
+                        h: *h,
+                        floating: drawing.anchor.is_some(),
+                    });
+                }
+            }
+        }
+        None
+    }
+
     /// Selection highlight rectangles `(page, x, y, w, h)` between two positions in one story.
     pub fn selection_rects(&self, doc: &Document, a: &Pos, b: &Pos) -> Vec<(u32, f32, f32, f32, f32)> {
         let mut out = Vec::new();

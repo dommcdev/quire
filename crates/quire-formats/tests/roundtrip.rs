@@ -1285,3 +1285,43 @@ fn odt_page_borders_column_sep_textbox_and_mathml() {
     let mp = math_doc.para(Story::Body, &[0]).unwrap();
     assert!(mp.objects.iter().any(|o| matches!(o, Inline::Opaque(x) if x.contains("<m:f>") && x.contains("<m:num>"))));
 }
+
+#[test]
+fn shape_resize_recolor_and_wrap_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    let mut sh = quire_formats::docx::preset_shape(
+        "roundRect",
+        "Resizable",
+        160.0,
+        60.0,
+        Some(Rgb(0xD3E3FD)),
+        Some(Rgb(0x0B57D0)),
+        1.0,
+    );
+    // Resize, switch to floating Wrap::Square at an explicit offset, and recolor fill.
+    sh.cx = units::pt_to_emu(240.0);
+    sh.cy = units::pt_to_emu(96.0);
+    sh.anchor = Some(Anchor {
+        x: units::pt_to_emu(36.0),
+        y: units::pt_to_emu(18.0),
+        rel_x: AnchorRel::Margin,
+        rel_y: AnchorRel::Paragraph,
+        wrap: Wrap::Square,
+        behind: false,
+        ..Default::default()
+    });
+    sh.parts[0].fill = Some(0x34A8_53FF);
+    quire_formats::docx::patch_shape_geometry(&mut sh, Some(Some(Rgb(0x34A853))));
+    e.insert_inline(Inline::Shape(Arc::new(sh)));
+
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "shape-edit.docx").unwrap();
+    let p = back.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("expected shape") };
+    assert!((units::emu_to_pt(d.cx) - 240.0).abs() < 0.5);
+    assert!((units::emu_to_pt(d.cy) - 96.0).abs() < 0.5);
+    let a = d.anchor.as_ref().expect("shape should be anchored");
+    assert_eq!(a.wrap, Wrap::Square);
+    assert!((units::emu_to_pt(a.x) - 36.0).abs() < 0.5);
+    assert_eq!(d.parts[0].fill, Some(0x34A8_53FF));
+}

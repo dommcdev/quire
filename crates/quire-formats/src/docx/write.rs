@@ -1917,6 +1917,267 @@ fn patch_shape_text_el(el: &mut El, target: usize, seen: &mut usize, lines: &[&s
     false
 }
 
+/// Patches `drawing.source_xml` in place to reflect updated size (`cx`, `cy`), anchor/wrap mode,
+/// and optionally a new primary fill color (`Some(Some(rgb))` for solid fill, `Some(None)` for no fill),
+/// keeping all other OOXML shape metadata and schema element ordering intact.
+pub fn patch_shape_geometry(drawing: &mut Drawing, fill: Option<Option<Rgb>>) {
+    if drawing.source_xml.is_empty() {
+        return;
+    }
+    let wrapped = format!("<root{}>{}</root>", xml::all_ooxml_decls(), drawing.source_xml);
+    let Ok(mut root) = xml::parse(wrapped.as_bytes()) else { return };
+    let Some(xml::Node::El(mut top)) = root.children.pop() else { return };
+
+    fn patch_branch(el: &mut El, d: &Drawing, fill: Option<Option<Rgb>>) {
+        let mut old_ext: Option<(i64, i64)> = None;
+        patch_drawing_tree(el, d, &mut old_ext);
+        if let Some(new_fill) = fill {
+            patch_first_sppr_fill(el, new_fill);
+        }
+    }
+
+    if top.name == "mc:AlternateContent" {
+        for branch in &mut top.children {
+            if let xml::Node::El(b) = branch {
+                patch_branch(b, drawing, fill);
+            }
+        }
+    } else {
+        patch_branch(&mut top, drawing, fill);
+    }
+    drawing.source_xml = top.to_xml().into();
+}
+
+fn patch_drawing_tree(el: &mut El, d: &Drawing, old_ext: &mut Option<(i64, i64)>) {
+    if matches!(el.name.as_str(), "wp:inline" | "wp:anchor") {
+        // Record old extent before overwriting it.
+        if let Some(ext) = el.child("wp:extent") {
+            let ocx = ext.int("cx").unwrap_or(d.cx);
+            let ocy = ext.int("cy").unwrap_or(d.cy);
+            *old_ext = Some((ocx, ocy));
+        }
+        // Rewrite inline <-> anchor wrapper + positioning + wrap elements in valid OOXML order.
+        let mut extent_el: Option<El> = None;
+        let mut effect_el: Option<El> = None;
+        let mut doc_pr_el: Option<El> = None;
+        let mut cnv_el: Option<El> = None;
+        let mut graphic_el: Option<El> = None;
+        let mut other_tail: Vec<xml::Node> = Vec::new();
+        for node in std::mem::take(&mut el.children) {
+            if let xml::Node::El(mut c) = node {
+                match c.name.as_str() {
+                    "wp:simplePos"
+                    | "wp:positionH"
+                    | "wp:positionV"
+                    | "wp:wrapNone"
+                    | "wp:wrapSquare"
+                    | "wp:wrapTight"
+                    | "wp:wrapThrough"
+                    | "wp:wrapTopAndBottom" => {}
+                    "wp:extent" => {
+                        set_attr(&mut c, "cx", d.cx.to_string());
+                        set_attr(&mut c, "cy", d.cy.to_string());
+                        extent_el = Some(c);
+                    }
+                    "wp:effectExtent" => effect_el = Some(c),
+                    "wp:docPr" => doc_pr_el = Some(c),
+                    "wp:cNvGraphicFramePr" => cnv_el = Some(c),
+                    "a:graphic" => graphic_el = Some(c),
+                    _ => other_tail.push(xml::Node::El(c)),
+                }
+            }
+        }
+        let extent = extent_el.unwrap_or_else(|| {
+            let mut e = El::new("wp:extent");
+            e.attrs.push(("cx".into(), d.cx.to_string()));
+            e.attrs.push(("cy".into(), d.cy.to_string()));
+            e
+        });
+        let effect = effect_el.unwrap_or_else(|| {
+            let mut e = El::new("wp:effectExtent");
+            for k in ["l", "t", "r", "b"] {
+                e.attrs.push((k.into(), "0".into()));
+            }
+            e
+        });
+        if let Some(a) = &d.anchor {
+            el.name = "wp:anchor".into();
+            el.attrs = vec![
+                ("distT".into(), a.dist[2].to_string()),
+                ("distB".into(), a.dist[3].to_string()),
+                ("distL".into(), a.dist[0].to_string()),
+                ("distR".into(), a.dist[1].to_string()),
+                ("simplePos".into(), "0".into()),
+                ("relativeHeight".into(), "251658240".into()),
+                ("behindDoc".into(), if a.behind { "1" } else { "0" }.into()),
+                ("locked".into(), "0".into()),
+                ("layoutInCell".into(), "1".into()),
+                ("allowOverlap".into(), "1".into()),
+            ];
+            let mut sp = El::new("wp:simplePos");
+            sp.attrs.push(("x".into(), "0".into()));
+            sp.attrs.push(("y".into(), "0".into()));
+            let mut ph = El::new("wp:positionH");
+            ph.attrs.push(("relativeFrom".into(), rel_from_h(a.rel_x).into()));
+            if let Some(al) = a.align_x {
+                let mut ae = El::new("wp:align");
+                ae.children.push(xml::Node::Text(
+                    match al {
+                        PosAlign::Start => "left",
+                        PosAlign::Center => "center",
+                        PosAlign::End => "right",
+                    }
+                    .into(),
+                ));
+                ph.children.push(xml::Node::El(ae));
+            } else {
+                let mut po = El::new("wp:posOffset");
+                po.children.push(xml::Node::Text(a.x.to_string()));
+                ph.children.push(xml::Node::El(po));
+            }
+            let mut pv = El::new("wp:positionV");
+            pv.attrs.push(("relativeFrom".into(), rel_from_v(a.rel_y).into()));
+            if let Some(al) = a.align_y {
+                let mut ae = El::new("wp:align");
+                ae.children.push(xml::Node::Text(
+                    match al {
+                        PosAlign::Start => "top",
+                        PosAlign::Center => "center",
+                        PosAlign::End => "bottom",
+                    }
+                    .into(),
+                ));
+                pv.children.push(xml::Node::El(ae));
+            } else {
+                let mut po = El::new("wp:posOffset");
+                po.children.push(xml::Node::Text(a.y.to_string()));
+                pv.children.push(xml::Node::El(po));
+            }
+            let wrap = match a.wrap {
+                Wrap::None => El::new("wp:wrapNone"),
+                Wrap::TopBottom => El::new("wp:wrapTopAndBottom"),
+                Wrap::Square | Wrap::Tight | Wrap::Through => {
+                    let mut w = El::new("wp:wrapSquare");
+                    w.attrs.push(("wrapText".into(), "bothSides".into()));
+                    w
+                }
+            };
+            el.children.push(xml::Node::El(sp));
+            el.children.push(xml::Node::El(ph));
+            el.children.push(xml::Node::El(pv));
+            el.children.push(xml::Node::El(extent));
+            el.children.push(xml::Node::El(effect));
+            el.children.push(xml::Node::El(wrap));
+        } else {
+            el.name = "wp:inline".into();
+            el.attrs = vec![
+                ("distT".into(), "0".into()),
+                ("distB".into(), "0".into()),
+                ("distL".into(), "0".into()),
+                ("distR".into(), "0".into()),
+            ];
+            el.children.push(xml::Node::El(extent));
+            el.children.push(xml::Node::El(effect));
+        }
+        if let Some(dp) = doc_pr_el {
+            el.children.push(xml::Node::El(dp));
+        }
+        if let Some(cnv) = cnv_el {
+            el.children.push(xml::Node::El(cnv));
+        }
+        if let Some(mut g) = graphic_el {
+            patch_drawing_tree(&mut g, d, old_ext);
+            el.children.push(xml::Node::El(g));
+        }
+        el.children.extend(other_tail);
+        return;
+    }
+    if el.name == "a:ext"
+        && let Some((ocx, ocy)) = *old_ext
+    {
+        let cur_cx = el.int("cx");
+        let cur_cy = el.int("cy");
+        if cur_cx == Some(ocx) && cur_cy == Some(ocy) {
+            set_attr(el, "cx", d.cx.to_string());
+            set_attr(el, "cy", d.cy.to_string());
+        }
+    }
+    for n in &mut el.children {
+        if let xml::Node::El(c) = n {
+            patch_drawing_tree(c, d, old_ext);
+        }
+    }
+}
+
+fn set_attr(el: &mut El, key: &str, val: String) {
+    if let Some((_, v)) = el.attrs.iter_mut().find(|(k, _)| k == key) {
+        *v = val;
+    } else {
+        el.attrs.push((key.to_owned(), val));
+    }
+}
+
+fn rel_from_h(r: AnchorRel) -> &'static str {
+    match r {
+        AnchorRel::Page => "page",
+        AnchorRel::Margin => "margin",
+        AnchorRel::Column | AnchorRel::Paragraph => "column",
+    }
+}
+
+fn rel_from_v(r: AnchorRel) -> &'static str {
+    match r {
+        AnchorRel::Page => "page",
+        AnchorRel::Margin | AnchorRel::Column => "margin",
+        AnchorRel::Paragraph => "paragraph",
+    }
+}
+
+fn patch_first_sppr_fill(el: &mut El, fill: Option<Rgb>) -> bool {
+    if matches!(el.name.as_str(), "wps:spPr" | "a:spPr") {
+        el.children.retain(|n| {
+            !matches!(
+                n,
+                xml::Node::El(c) if matches!(c.name.as_str(), "a:solidFill" | "a:noFill" | "a:gradFill" | "a:pattFill")
+            )
+        });
+        let fill_el = match fill {
+            Some(c) => {
+                let mut sf = El::new("a:solidFill");
+                let mut clr = El::new("a:srgbClr");
+                clr.attrs.push(("val".into(), c.hex()));
+                sf.children.push(xml::Node::El(clr));
+                sf
+            }
+            None => El::new("a:noFill"),
+        };
+        // Insert right before `a:ln` / `a:effectLst` (after `a:xfrm` and `a:prstGeom`/`a:custGeom`).
+        let pos = el
+            .children
+            .iter()
+            .position(|n| {
+                matches!(
+                    n,
+                    xml::Node::El(c) if matches!(c.name.as_str(), "a:ln" | "a:effectLst" | "a:scene3d" | "a:sp3d" | "a:extLst")
+                )
+            })
+            .unwrap_or(el.children.len());
+        el.children.insert(pos, xml::Node::El(fill_el));
+        return true;
+    }
+    if el.name == "a:ln" {
+        return false;
+    }
+    for n in &mut el.children {
+        if let xml::Node::El(c) = n
+            && patch_first_sppr_fill(c, fill)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn rels_xml(rels: &[Rel]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     for r in rels {

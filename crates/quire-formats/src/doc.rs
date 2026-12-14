@@ -79,6 +79,52 @@ const ICO: [u32; 17] = [
     0x808000, 0x808080, 0xC0C0C0,
 ];
 
+fn decode_colorref(b: &[u8]) -> Option<Rgb> {
+    if b.len() < 4 || b[3] == 0xFF {
+        return None;
+    }
+    Some(Rgb((b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32))
+}
+
+fn decode_brc_type(ty: u8) -> BorderStyle {
+    match ty {
+        0 | 255 => BorderStyle::None,
+        3 => BorderStyle::Double,
+        6 => BorderStyle::Dotted,
+        7 | 8 | 9 | 22 | 23 => BorderStyle::Dashed,
+        _ => BorderStyle::Single,
+    }
+}
+
+fn decode_brc80(b: &[u8]) -> Option<Border> {
+    if b.len() < 4 {
+        return None;
+    }
+    let size = b[0] as u16;
+    let style = decode_brc_type(b[1]);
+    if style == BorderStyle::None || size == 0 {
+        return None;
+    }
+    let ico = (b[2] as usize).min(16);
+    let space = (b[3] & 0x1F) as u16;
+    let color = if ico == 0 { Color::Auto } else { Color::Rgb(Rgb(ICO[ico])) };
+    Some(Border { style, size, space, color })
+}
+
+fn decode_brc(b: &[u8]) -> Option<Border> {
+    if b.len() < 8 {
+        return None;
+    }
+    let size = b[4] as u16;
+    let style = decode_brc_type(b[5]);
+    if style == BorderStyle::None || size == 0 {
+        return None;
+    }
+    let color = decode_colorref(&b[0..4]).map(Color::Rgb).unwrap_or(Color::Auto);
+    let space = (b[6] & 0x1F) as u16;
+    Some(Border { style, size, space, color })
+}
+
 fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
     let toggle = |v: u8| v == 1 || v == 0x81;
     for s in sprms(g) {
@@ -87,10 +133,13 @@ fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
             0x0835 => c.bold = Some(toggle(b)),
             0x0836 => c.italic = Some(toggle(b)),
             0x0837 => c.strike = Some(toggle(b)),
+            0x0838 => c.outline = Some(toggle(b)),
+            0x0839 => c.shadow = Some(toggle(b)),
             0x2A53 => c.dstrike = Some(toggle(b)),
             0x083A => c.small_caps = Some(toggle(b)),
             0x083B => c.caps = Some(toggle(b)),
             0x083C => c.hidden = Some(toggle(b)),
+            0x085A => c.rtl = Some(toggle(b)),
             0x2A3E => {
                 c.underline = Some(match b {
                     0 => Underline::None,
@@ -103,6 +152,11 @@ fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
                     _ => Underline::Single,
                 })
             }
+            0x6877 => {
+                if let Some(rgb) = decode_colorref(s.arg) {
+                    c.underline_color = Some(Color::Rgb(rgb));
+                }
+            }
             0x2A42 => c.color = Some(if b == 0 { Color::Auto } else { Color::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
             0x6870 => {
                 if s.arg.len() >= 4 {
@@ -110,6 +164,13 @@ fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
                 }
             }
             0x4A43 => c.size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
+            0x484B => c.kern = Some(u16_at(s.arg, 0)),
+            0x4852 => {
+                let pct = u16_at(s.arg, 0);
+                if (1..=600).contains(&pct) {
+                    c.scale = Some(pct);
+                }
+            }
             0x2A48 => {
                 c.vert_align = Some(match b {
                     1 => VertAlign::Super,
@@ -143,6 +204,7 @@ struct Pap {
     cells: Vec<i16>,
     /// Cell background colours (sprmTDefTableShd*).
     shd: Vec<Option<Rgb>>,
+    row_props: RowProps,
     ilfo: u16,
     ilvl: u8,
 }
@@ -160,6 +222,7 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     _ => Align::Left,
                 })
             }
+            0x2441 => p.props.bidi = Some(b != 0),
             0x840F | 0x845E => p.props.indent_left = Some(w),
             0x840E | 0x845D => p.props.indent_right = Some(w),
             0x8411 | 0x8460 => p.props.indent_first = Some(w),
@@ -180,11 +243,51 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
+            // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
+            0x6424 | 0xC64E => {
+                let br = if s.op == 0x6424 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                p.props.borders.get_or_insert_with(Default::default).top = br;
+            }
+            0x6425 | 0xC64F => {
+                let br = if s.op == 0x6425 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                p.props.borders.get_or_insert_with(Default::default).left = br;
+            }
+            0x6426 | 0xC650 => {
+                let br = if s.op == 0x6426 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                p.props.borders.get_or_insert_with(Default::default).bottom = br;
+            }
+            0x6427 | 0xC651 => {
+                let br = if s.op == 0x6427 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                p.props.borders.get_or_insert_with(Default::default).right = br;
+            }
+            0x6428 | 0xC652 => {
+                let br = if s.op == 0x6428 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                p.props.borders.get_or_insert_with(Default::default).between = br;
+            }
+            // Paragraph shading (Shd80 / 10-byte SHDOperand).
+            0x442D => {
+                let v = u16_at(s.arg, 0);
+                let back = ((v >> 5) & 0x1F) as usize;
+                p.props.shading = (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]));
+            }
+            0xC64D if s.arg.len() >= 8 => {
+                p.props.shading = decode_colorref(&s.arg[4..8]).filter(|c| c.0 != 0xFFFFFF);
+            }
             0x260A => p.ilvl = b.min(8),
             0x460B => p.ilfo = u16_at(s.arg, 0),
             0x2416 => p.in_table = b != 0,
             0x2417 => p.ttp = b != 0,
             0x6649 => p.in_table = u32_at(s.arg, 0) > 0,
+            0x3403 => p.row_props.cant_split = b != 0,
+            0x3404 => p.row_props.header = b != 0,
+            0x9407 => {
+                let dya = i16_at(s.arg, 0) as i32;
+                if dya < 0 {
+                    p.row_props.height = Some((-dya, HeightRule::Exact));
+                } else if dya > 0 {
+                    p.row_props.height = Some((dya, HeightRule::AtLeast));
+                }
+            }
             0x2640 => {
                 if b < 9 {
                     p.props.outline_level = Some(b)
@@ -519,6 +622,7 @@ struct Ctx<'a> {
     styles: Vec<Option<StyleDef>>,
     style_ids: Vec<Option<String>>,
     footnote_refs: HashMap<u32, u32>,
+    endnote_refs: HashMap<u32, u32>,
     pics: Pictures<'a>,
 }
 
@@ -822,6 +926,11 @@ impl Ctx<'_> {
                         let mut sup = props.clone();
                         sup.vert_align = Some(VertAlign::Super);
                         p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(sup));
+                    } else if let Some(&id) = self.endnote_refs.get(&(cp as u32)) {
+                        let at = p.len();
+                        let mut sup = props.clone();
+                        sup.vert_align = Some(VertAlign::Super);
+                        p.insert_object(at, Inline::EndnoteRef(id), &Arc::new(sup));
                     }
                 }
                 0x01 | 0x08 => {
@@ -868,8 +977,8 @@ impl Ctx<'_> {
         let mut start = a;
         let mut cell: Vec<Block> = Vec::new();
         let mut row: Vec<Cell> = Vec::new();
-        let mut rows: Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>)> = Vec::new();
-        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>)>, out: &mut Vec<Block>| {
+        let mut rows: Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>, RowProps)> = Vec::new();
+        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>, RowProps)>, out: &mut Vec<Block>| {
             if rows.is_empty() {
                 return;
             }
@@ -886,7 +995,7 @@ impl Ctx<'_> {
                 rows: Vec::new(),
                 rev: next_rev(),
             };
-            for (cells, cb, shd) in rows.drain(..) {
+            for (cells, cb, shd, rprops) in rows.drain(..) {
                 let mut cells = cells;
                 for (k, c) in cells.iter_mut().enumerate() {
                     let w = cb.get(k + 1).zip(cb.get(k)).map_or(0, |(b, a)| (*b as i32 - *a as i32).max(0));
@@ -894,7 +1003,7 @@ impl Ctx<'_> {
                     c.props.grid_span = 1;
                     c.props.shading = shd.get(k).copied().flatten();
                 }
-                t.rows.push(Row { props: RowProps::default(), cells });
+                t.rows.push(Row { props: rprops, cells });
             }
             if t.grid.is_empty() {
                 let n = t.rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
@@ -911,7 +1020,7 @@ impl Ctx<'_> {
             let pap = self.pap_at(fc);
             if pap.in_table {
                 if ch == 0x07 && pap.ttp {
-                    rows.push((std::mem::take(&mut row), pap.cells.clone(), pap.shd.clone()));
+                    rows.push((std::mem::take(&mut row), pap.cells.clone(), pap.shd.clone(), pap.row_props.clone()));
                     start = cp + 1;
                     continue;
                 }
@@ -922,7 +1031,7 @@ impl Ctx<'_> {
                 }
             } else {
                 if !row.is_empty() {
-                    rows.push((std::mem::take(&mut row), Vec::new(), Vec::new()));
+                    rows.push((std::mem::take(&mut row), Vec::new(), Vec::new(), RowProps::default()));
                 }
                 flush_table(&mut rows, &mut out);
                 let mut para = self.para(start, cp, &pap);
@@ -934,7 +1043,7 @@ impl Ctx<'_> {
             start = cp + 1;
         }
         if !row.is_empty() {
-            rows.push((row, Vec::new(), Vec::new()));
+            rows.push((row, Vec::new(), Vec::new(), RowProps::default()));
         }
         flush_table(&mut rows, &mut out);
         out
@@ -972,6 +1081,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x301D => s.landscape = b == 2,
                     0x500B => s.columns = (w as u16 + 1).clamp(1, 16),
                     0x900C => s.column_space = w,
+                    0x3019 => s.column_sep = b != 0,
                     0x300A => s.title_page = b != 0,
                     0x3009 => {
                         s.start = match b {
@@ -1015,6 +1125,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let ccp_text = lw(3) as usize;
     let ccp_ftn = lw(4) as usize;
     let ccp_hdd = lw(5) as usize;
+    let ccp_atn = lw(7) as usize;
+    let ccp_edn = lw(8) as usize;
     let fc_min = u32_at(&word, 0x18);
     let csw = u16_at(&word, 0x20) as usize;
     let cslw_at = 0x22 + csw * 2;
@@ -1032,11 +1144,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (fc_clx, lcb_clx) = fc(33);
     let (fc_spa_mom, lcb_spa_mom) = fc(40);
     let (fc_spa_hdr, lcb_spa_hdr) = fc(41);
+    let (fc_end_ref, lcb_end_ref) = fc(46);
+    let (fc_end_txt, lcb_end_txt) = fc(47);
     let (fc_dgg, lcb_dgg) = fc(50);
     let (fc_lst, lcb_lst) = fc(73);
     let (fc_lfo, lcb_lfo) = fc(74);
 
-    let text = read_text(&word, &table, fc_clx, lcb_clx, ccp_text + ccp_ftn + ccp_hdd + 1, fc_min);
+    let total_ccp = ccp_text + ccp_ftn + ccp_hdd + ccp_atn + ccp_edn + 1;
+    let text = read_text(&word, &table, fc_clx, lcb_clx, total_ccp, fc_min);
     let fonts = read_fonts(&table, fc_ffn, lcb_ffn);
     let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
     let style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
@@ -1089,12 +1204,18 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts));
     doc.settings = Arc::new(Settings { default_tab: 720, compat_mode: 11, ..Default::default() });
 
-    // Footnotes: references in the main text and their text ranges in the footnote story.
+    // Footnotes & endnotes: references in the main text and their text ranges.
     let mut footnote_refs = HashMap::new();
     let refs = table.get(fc_fnd_ref as usize..(fc_fnd_ref + lcb_fnd_ref) as usize).unwrap_or(&[]);
     let nrefs = if refs.len() >= 4 { (refs.len() - 4) / 6 } else { 0 };
     for k in 0..nrefs {
         footnote_refs.insert(u32_at(refs, k * 4), k as u32 + 1);
+    }
+    let mut endnote_refs = HashMap::new();
+    let erefs = table.get(fc_end_ref as usize..(fc_end_ref + lcb_end_ref) as usize).unwrap_or(&[]);
+    let nerefs = if erefs.len() >= 4 { (erefs.len() - 4) / 6 } else { 0 };
+    for k in 0..nerefs {
+        endnote_refs.insert(u32_at(erefs, k * 4), k as u32 + 1);
     }
     let sections = read_sections(&word, &table, fc_sed, lcb_sed);
     let mut data = Vec::new();
@@ -1111,7 +1232,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         hdr_base: (ccp_text + ccp_ftn) as u32,
         ..Default::default()
     };
-    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, pics };
+    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics };
     let _ = &ctx.styles;
     // Section breaks other than the last end paragraphs; the last is the document's.
     let (body_breaks, last) = match sections.split_last() {
@@ -1140,6 +1261,25 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         notes.push(Note { id: k as u32 + 1, blocks });
     }
     doc.footnotes = Arc::new(notes);
+    // Endnote texts.
+    if ccp_edn > 0 && nerefs > 0 {
+        let etxt = table.get(fc_end_txt as usize..(fc_end_txt + lcb_end_txt) as usize).unwrap_or(&[]);
+        let netxt = if etxt.len() >= 4 { etxt.len() / 4 - 1 } else { 0 };
+        let edn_base = ccp_text + ccp_ftn + ccp_hdd + ccp_atn;
+        let mut enotes = Vec::new();
+        for k in 0..netxt.min(nerefs) {
+            let a = edn_base + u32_at(etxt, k * 4) as usize;
+            let b = edn_base + u32_at(etxt, (k + 1) * 4) as usize;
+            let mut blocks = ctx.blocks(a, b, &[]);
+            if let Some(Block::Para(first)) = blocks.first_mut() {
+                let f = Arc::make_mut(first);
+                let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+                f.insert_object(0, Inline::EndnoteRef(k as u32 + 1), &num);
+            }
+            enotes.push(Note { id: k as u32 + 1, blocks });
+        }
+        doc.endnotes = Arc::new(enotes);
+    }
     // Headers and footers of the first section: stories 6.. are (even hdr, odd hdr, even ftr,
     // odd ftr, first hdr, first ftr) per section.
     let hdd = table.get(fc_hdd as usize..(fc_hdd + lcb_hdd) as usize).unwrap_or(&[]);
@@ -1154,7 +1294,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let b = base + u32_at(hdd, (i + 1) * 4) as usize;
         (b > a + 1).then_some((a, b))
     };
-    for (slot, kind, is_header, which) in [(7, HfKind::Header, true, 0), (9, HfKind::Footer, false, 0), (10, HfKind::Header, true, 1), (11, HfKind::Footer, false, 1)] {
+    let mut has_even_hf = false;
+    for (slot, kind, is_header, which) in [
+        (6, HfKind::Header, true, 2),
+        (7, HfKind::Header, true, 0),
+        (8, HfKind::Footer, false, 2),
+        (9, HfKind::Footer, false, 0),
+        (10, HfKind::Header, true, 1),
+        (11, HfKind::Footer, false, 1),
+    ] {
         if let Some((a, b)) = story(slot) {
             let blocks = ctx.blocks(a, b, &[]);
             let has_text = blocks.iter().any(|bl| bl.as_para().is_none_or(|p| !p.text.trim().is_empty()));
@@ -1164,12 +1312,18 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             hfs.push(HeaderFooter { kind, blocks });
             let idx = Some((hfs.len() - 1) as u32);
             let refs = if is_header { &mut final_section.headers } else { &mut final_section.footers };
-            if which == 0 {
-                refs.default = idx;
-            } else {
-                refs.first = idx;
+            match which {
+                0 => refs.default = idx,
+                1 => refs.first = idx,
+                _ => {
+                    refs.even = idx;
+                    has_even_hf = true;
+                }
             }
         }
+    }
+    if has_even_hf {
+        Arc::make_mut(&mut doc.settings).even_and_odd_headers = true;
     }
     doc.header_footers = Arc::new(hfs);
     // Page numbers in headers/footers are PAGE fields whose result we kept as text; good enough.
@@ -1178,4 +1332,65 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.preserved = Arc::new(Preserved { format: SourceFormat::Doc, ..Default::default() });
     doc.styles_changed();
     Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chp_and_pap_sprms_decode_borders_shading_rtl_and_row_props() {
+        let mut chp = CharProps::default();
+        // sprmCFOutline(1), sprmCFShadow(1), sprmCFBiDi(1), sprmCCharScale(125), sprmCHpsKern(24), sprmCCvUl(#1A73E8)
+        let mut g = Vec::new();
+        g.extend_from_slice(&0x0838u16.to_le_bytes());
+        g.push(1);
+        g.extend_from_slice(&0x0839u16.to_le_bytes());
+        g.push(1);
+        g.extend_from_slice(&0x085Au16.to_le_bytes());
+        g.push(1);
+        g.extend_from_slice(&0x4852u16.to_le_bytes());
+        g.extend_from_slice(&125u16.to_le_bytes());
+        g.extend_from_slice(&0x484Bu16.to_le_bytes());
+        g.extend_from_slice(&24u16.to_le_bytes());
+        g.extend_from_slice(&0x6877u16.to_le_bytes());
+        g.extend_from_slice(&[0x1A, 0x73, 0xE8, 0x00]);
+        apply_chp(&mut chp, &g, &[]);
+        assert_eq!(chp.outline, Some(true));
+        assert_eq!(chp.shadow, Some(true));
+        assert_eq!(chp.rtl, Some(true));
+        assert_eq!(chp.scale, Some(125));
+        assert_eq!(chp.kern, Some(24));
+        assert_eq!(chp.underline_color, Some(Color::Rgb(Rgb(0x1A73E8))));
+
+        let mut pap = Pap::default();
+        let mut pg = Vec::new();
+        // sprmPFBiDi(1)
+        pg.extend_from_slice(&0x2441u16.to_le_bytes());
+        pg.push(1);
+        // sprmPBrcTop80: width=8 (1pt), type=1 (single), ico=6 (red), space=4
+        pg.extend_from_slice(&0x6424u16.to_le_bytes());
+        pg.extend_from_slice(&[8, 1, 6, 4]);
+        // sprmPShd (0xC64D, len=10): fg(4) + bg(4=#E8F0FE) + pat(2)
+        pg.extend_from_slice(&0xC64Du16.to_le_bytes());
+        pg.push(10);
+        pg.extend_from_slice(&[0, 0, 0, 0xFF, 0xE8, 0xF0, 0xFE, 0x00, 0, 0]);
+        // sprmTFCantSplit(1), sprmTTableHeader(1), sprmTDyaRowHeight(-400 = exact 400 twips)
+        pg.extend_from_slice(&0x3403u16.to_le_bytes());
+        pg.push(1);
+        pg.extend_from_slice(&0x3404u16.to_le_bytes());
+        pg.push(1);
+        pg.extend_from_slice(&0x9407u16.to_le_bytes());
+        pg.extend_from_slice(&(-400i16).to_le_bytes());
+        apply_pap(&mut pap, &pg);
+        assert_eq!(pap.props.bidi, Some(true));
+        let top = pap.props.borders.as_ref().and_then(|b| b.top).expect("top border");
+        assert_eq!(top.size, 8);
+        assert_eq!(top.style, BorderStyle::Single);
+        assert_eq!(top.color, Color::Rgb(Rgb(0xFF0000)));
+        assert_eq!(pap.props.shading, Some(Rgb(0xE8F0FE)));
+        assert!(pap.row_props.cant_split);
+        assert!(pap.row_props.header);
+        assert_eq!(pap.row_props.height, Some((400, HeightRule::Exact)));
+    }
 }

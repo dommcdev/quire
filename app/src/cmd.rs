@@ -98,6 +98,14 @@ pub enum Cmd {
     Correct(String),
     /// The selected image's text wrapping: in line, wrap text, break text, behind, in front.
     ImageWrap(u8),
+    /// The selected shape/chart's text wrapping: 0 in line, 1 wrap, 2 break, 3 behind, 4 in front.
+    ShapeWrap(u8),
+    /// Recolor the selected shape's primary fill (None = transparent).
+    ShapeFill(Option<Rgb>),
+    /// Edit the selected shape's text or chart data.
+    ShapeEdit,
+    /// Delete the selected shape/chart.
+    ShapeDelete,
     ImageResetSize,
     TableProperties,
     BordersShading,
@@ -615,6 +623,18 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             }
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
+        Cmd::ShapeWrap(m) => shape_wrap(s, m),
+        Cmd::ShapeFill(color) => shape_fill(s, color),
+        Cmd::ShapeEdit => {
+            if let Some((pos, _)) = s.ed.selected_shape() {
+                edit_shape_text(s, pos, 0, tx);
+            }
+        }
+        Cmd::ShapeDelete => {
+            if s.ed.selected_shape().is_some() {
+                s.ed.delete_forward(false);
+            }
+        }
         Cmd::TableProperties => open_table_dialog(s, tx),
         Cmd::Equation => {
             let target = equation_at(s);
@@ -1096,6 +1116,50 @@ fn image_wrap(s: &mut App, mode: u8) {
             im.source_xml = None;
         }
         im.anchor = Some(a);
+    });
+    s.ed.select_object(&pos);
+}
+
+/// Sets the selected shape/chart's text wrapping and patches its DOCX XML.
+fn shape_wrap(s: &mut App, mode: u8) {
+    let Some((pos, _)) = s.ed.selected_shape().map(|(p, d)| (p, d.clone())) else { return };
+    let bx = s.layout.shape_box(&pos, s.caret_page);
+    let margin_left = bx.and_then(|b| s.layout.pages.get(b.page as usize)).map_or(72.0, |p| p.margin_left);
+    let para_top = s.layout.locate(&pos, s.caret_page).map(|(_, pp, _)| pp.top());
+    let (x, y) = bx.map_or((0.0, 0.0), |b| (b.x - margin_left, (b.y - para_top.unwrap_or(b.y)).max(0.0)));
+    s.ed.update_shape(&pos, |d| {
+        if mode == 0 {
+            d.anchor = None;
+        } else {
+            let mut a = d.anchor.clone().unwrap_or_else(|| Anchor {
+                x: units::pt_to_emu(x),
+                y: units::pt_to_emu(y),
+                rel_x: AnchorRel::Margin,
+                rel_y: AnchorRel::Paragraph,
+                ..Default::default()
+            });
+            a.wrap = match mode {
+                1 => Wrap::Square,
+                2 => Wrap::TopBottom,
+                _ => Wrap::None,
+            };
+            a.behind = mode == 3;
+            d.anchor = Some(a);
+        }
+        quire_formats::docx::patch_shape_geometry(d, None);
+    });
+    s.ed.select_object(&pos);
+}
+
+/// Recolors the selected shape's primary fill and patches its DOCX XML.
+fn shape_fill(s: &mut App, color: Option<Rgb>) {
+    let Some((pos, _)) = s.ed.selected_shape().map(|(p, d)| (p, d.clone())) else { return };
+    s.ed.update_shape(&pos, |d| {
+        if let Some(p) = d.parts.first_mut() {
+            p.fill = color.map(|c| (c.0 << 8) | 0xFF);
+            p.effects.gradient = None;
+        }
+        quire_formats::docx::patch_shape_geometry(d, Some(color));
     });
     s.ed.select_object(&pos);
 }

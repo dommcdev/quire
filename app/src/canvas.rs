@@ -458,9 +458,14 @@ fn page_el(app: &App, i: usize) -> El {
             }
         }
     }
-    // Selection and caret; a selected image gets a frame with handles instead.
+    // Selection and caret; a selected image or shape gets a frame with handles instead.
     let sel = &app.ed.sel;
     let image = app.ed.selected_image().and_then(|(pos, img)| app.layout.image_box(&pos, app.caret_page).map(|b| (pos, img.clone(), b)));
+    let shape = if image.is_none() {
+        app.ed.selected_shape().and_then(|(pos, d)| app.layout.shape_box(&pos, app.caret_page).map(|b| (pos, d.clone(), b)))
+    } else {
+        None
+    };
     if let Some((pos, img, b)) = image {
         if b.page as usize == i {
             if app.crop_mode.as_ref() == Some(&pos) {
@@ -468,6 +473,10 @@ fn page_el(app: &App, i: usize) -> El {
             } else {
                 image_frame(app, &img, &b, k, &mut kids);
             }
+        }
+    } else if let Some((_, drawing, b)) = shape {
+        if b.page as usize == i {
+            shape_frame(app, &drawing, &b, k, &mut kids);
         }
     } else if !sel.is_collapsed() {
         for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
@@ -626,6 +635,9 @@ fn page_el(app: &App, i: usize) -> El {
             if let Some((pos, _)) = s.layout.image_at(i as u32, p.x / k, p.y / k, in_hf) {
                 s.caret_page = Some(i as u32);
                 s.ed.select_object(&pos);
+            } else if let Some((pos, _)) = s.layout.shape_at(i as u32, p.x / k, p.y / k, in_hf) {
+                s.caret_page = Some(i as u32);
+                s.ed.select_object(&pos);
             } else if let Some((pg, pos)) = hit(s, i, p.x, p.y, in_hf) {
                 let (a, b) = (s.ed.sel.start().clone(), s.ed.sel.end().clone());
                 if s.ed.sel.is_collapsed() || pos < a || pos > b {
@@ -735,6 +747,150 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
     kids.push(bar.key("image-bar"));
 }
 
+/// The selected shape/chart's frame: blue outline, eight resize handles, drag preview,
+/// and a floating bar with Edit, fill swatches, wrap modes, and Delete.
+fn shape_frame(app: &App, d: &Drawing, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let blue = Color::srgb(0x1A73E8);
+    let outline = |x: f32, y: f32, w: f32, h: f32| {
+        el().absolute(x * k, y * k)
+            .size((w * k).max(1.0), (h * k).max(1.0))
+            .outline(1.5, 0.0, blue)
+            .inert()
+    };
+    kids.push(outline(b.x, b.y, b.w, b.h));
+    if let Some(dr) = &app.img_drag {
+        let (x, y, w, h) = dr.cur;
+        kids.push(outline(x, y, w, h).fill(Color::srgba_u8(26, 115, 232, 30)));
+    }
+    for (n, (hx, hy)) in handles(b.x, b.y, b.w, b.h).into_iter().enumerate() {
+        kids.push(
+            el().absolute(hx * k - 4.0, hy * k - 4.0)
+                .size(8.0, 8.0)
+                .fill(Color::WHITE)
+                .outline(1.5, 0.0, blue)
+                .cursor(HANDLE_CURSORS[n]),
+        );
+    }
+    if app.img_drag.is_some() {
+        return;
+    }
+    let page = &app.layout.pages[b.page as usize];
+    let is_chart = d.chart_data.is_some();
+    let mode = match &d.anchor {
+        None => 0,
+        Some(a) => match a.wrap {
+            Wrap::Square | Wrap::Tight | Wrap::Through => 1,
+            Wrap::TopBottom => 2,
+            Wrap::None if a.behind => 3,
+            Wrap::None => 4,
+        },
+    };
+    let bar_w = if is_chart { 370.0 } else { 490.0 };
+    let bar_h = 32.0;
+    let bx = (b.x * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
+    let mut by = (b.y + b.h) * k + 8.0;
+    if by + bar_h > page.h * k - 4.0 {
+        by = (b.y * k - bar_h - 8.0).max(4.0);
+    }
+    let mut bar = row()
+        .absolute(bx, by)
+        .h(bar_h)
+        .px(5.0)
+        .gap(2.0)
+        .center_y()
+        .radius(6.0)
+        .fill(theme::panel())
+        .shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60))
+        .outline(1.0, 0.0, theme::border())
+        .child(
+            row()
+                .h(24.0)
+                .px(7.0)
+                .gap(4.0)
+                .center_y()
+                .radius(4.0)
+                .hover(theme::hover())
+                .cursor(Cursor::Pointer)
+                .child(rune::icon(&crate::icons::EDIT, 14.0).color(theme::accent()))
+                .child(
+                    text(if is_chart { "Edit chart" } else { "Edit text" })
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(theme::accent()),
+                )
+                .on_press(|s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ShapeEdit, tx)),
+        );
+    if !is_chart {
+        bar = bar.child(el().size(1.0, 18.0).fill(theme::border()).mx(2.0));
+        let cur_fill = d.parts.first().and_then(|p| p.fill).map(|c| Rgb(c >> 8));
+        let swatches: [Option<Rgb>; 7] = [
+            None,
+            Some(Rgb(0x4285F4)),
+            Some(Rgb(0x34A853)),
+            Some(Rgb(0xFBBC04)),
+            Some(Rgb(0xEA4335)),
+            Some(Rgb(0x8E24AA)),
+            Some(Rgb(0xE8F0FE)),
+        ];
+        for sw in swatches {
+            let active = cur_fill == sw;
+            let fill_c = sw.map(rgb).unwrap_or(Color::WHITE);
+            let ring = if active { blue } else { theme::border() };
+            let mut dot = el()
+                .size(16.0, 16.0)
+                .radius(8.0)
+                .fill(fill_c)
+                .outline(if active { 2.0 } else { 1.0 }, 0.0, ring)
+                .cursor(Cursor::Pointer)
+                .help(if sw.is_none() { "No fill" } else { "Fill color" })
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    crate::cmd::run(s, crate::cmd::Cmd::ShapeFill(sw), tx);
+                });
+            if sw.is_none() {
+                dot = dot.child(
+                    text("∅")
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(theme::icon())
+                        .absolute(2.5, 0.5),
+                );
+            }
+            bar = bar.child(dot);
+        }
+    }
+    bar = bar.child(el().size(1.0, 18.0).fill(theme::border()).mx(2.0));
+    for (m, label) in [(0u8, "In line"), (1, "Wrap"), (3, "Behind"), (4, "Front")] {
+        let on = m == mode;
+        bar = bar.child(
+            row()
+                .h(24.0)
+                .px(6.0)
+                .center_y()
+                .radius(4.0)
+                .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                .hover(theme::hover())
+                .cursor(Cursor::Pointer)
+                .child(
+                    text(label)
+                        .font(TextStyle::new(12.0, if on { 600.0 } else { 400.0 }))
+                        .color(if on { theme::accent() } else { theme::text() }),
+                )
+                .on_press(move |s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ShapeWrap(m), tx)),
+        );
+    }
+    bar = bar.child(el().size(1.0, 18.0).fill(theme::border()).mx(2.0)).child(
+        row()
+            .h(24.0)
+            .w(26.0)
+            .center()
+            .radius(4.0)
+            .hover(theme::hover())
+            .cursor(Cursor::Pointer)
+            .child(rune::icon(&crate::icons::DELETE, 16.0).color(theme::text()))
+            .help("Delete shape")
+            .on_press(|s: &mut App, tx: &mut Tx| crate::cmd::run(s, crate::cmd::Cmd::ShapeDelete, tx)),
+    );
+    kids.push(bar.key("shape-bar"));
+}
+
 /// A cropped image's crop as the share of `full` (x, y, w, h) outside `kept`.
 fn crop_of(full: (f32, f32, f32, f32), kept: (f32, f32, f32, f32)) -> [f32; 4] {
     let (fx, fy, fw, fh) = full;
@@ -826,7 +982,7 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         {
             let r = 11.0 / k;
             if let Some(h) = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r) {
-                s.img_drag = Some(crate::state::ImgDrag { pos: p, handle: h as u8, crop: true, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+                s.img_drag = Some(crate::state::ImgDrag { pos: p, handle: h as u8, crop: true, is_shape: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
                 return true;
             }
             let (fx, fy, fw, fh) = Image::uncropped(crop, b.x, b.y, b.w, b.h);
@@ -844,7 +1000,22 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
         let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
         if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, crop: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, crop: false, is_shape: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            return true;
+        }
+        if inside {
+            return true;
+        }
+    }
+    if let Some((pos, _)) = s.ed.selected_shape().map(|(p, d)| (p, d.clone()))
+        && let Some(b) = s.layout.shape_box(&pos, s.caret_page)
+        && b.page as usize == i
+    {
+        let r = 6.0 / k;
+        let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
+        let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
+        if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: h, crop: false, is_shape: true, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
             return true;
         }
         if inside {
@@ -855,7 +1026,17 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         s.caret_page = Some(i as u32);
         s.ed.select_object(&pos);
         if b.floating {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, is_shape: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+        }
+        return true;
+    }
+    if let Some((pos, _)) = s.layout.shape_at(i as u32, px, py, in_hf) {
+        s.caret_page = Some(i as u32);
+        s.ed.select_object(&pos);
+        if let Some(b) = s.layout.shape_box(&pos, Some(i as u32))
+            && b.floating
+        {
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, is_shape: true, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
         }
         return true;
     }
@@ -945,6 +1126,31 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
     let page = s.layout.pages.get(b.page as usize).map(|p| (p.margin_left, p.margin_top)).unwrap_or_default();
     let para_top = s.layout.locate(&d.pos, s.caret_page).map(|(_, pp, _)| pp.top()).unwrap_or(b.y);
     let pos = d.pos.clone();
+    if d.is_shape {
+        s.ed.update_shape(&pos, |sh| {
+            sh.cx = units::pt_to_emu(w);
+            sh.cy = units::pt_to_emu(h);
+            if let Some(a) = &mut sh.anchor {
+                let ref_x = match a.rel_x {
+                    AnchorRel::Page => 0.0,
+                    _ => page.0,
+                };
+                let ref_y = match a.rel_y {
+                    AnchorRel::Page => 0.0,
+                    AnchorRel::Margin => page.1,
+                    _ => para_top,
+                };
+                a.x = if a.align_x.is_some() { units::pt_to_emu(x - ref_x) } else { a.x + units::pt_to_emu(x - b.x) };
+                a.y = if a.align_y.is_some() { units::pt_to_emu(y - ref_y) } else { a.y + units::pt_to_emu(y - b.y) };
+                a.align_x = None;
+                a.align_y = None;
+            }
+            quire_formats::docx::patch_shape_geometry(sh, None);
+        });
+        s.ed.select_object(&pos);
+        s.after_edit(tx);
+        return;
+    }
     let crop = d.crop.then(|| s.ed.selected_image().map(|(_, im)| crop_of(Image::uncropped(im.crop, b.x, b.y, b.w, b.h), (x, y, w, h)))).flatten();
     s.ed.update_image(&pos, |img| {
         if let Some(c) = crop {

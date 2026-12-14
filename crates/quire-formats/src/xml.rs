@@ -306,66 +306,87 @@ impl std::fmt::Display for XmlError {
     }
 }
 
-/// A scope of namespace declarations.
+/// A scope of namespace declarations (only pushed for elements that declare namespaces).
 struct Scope {
-    decls: Vec<(String, String)>,
+    depth: usize,
+    /// `(declared_prefix_or_empty, resolved_canonical_prefix_if_known)`
+    decls: Vec<(String, Option<&'static str>)>,
 }
 
 fn canonical(prefix: Option<&str>, local: &str, scopes: &[Scope], default_ns: bool) -> String {
-    let uri = match prefix {
+    let known = match prefix {
         Some("xml") => return format!("xml:{local}"),
-        Some(p) => scopes.iter().rev().find_map(|s| {
-            s.decls
-                .iter()
-                .find(|(k, _)| k == p)
-                .map(|(_, v)| v.as_str())
-        }),
-        None if default_ns => scopes.iter().rev().find_map(|s| {
-            s.decls
-                .iter()
-                .find(|(k, _)| k.is_empty())
-                .map(|(_, v)| v.as_str())
-        }),
+        Some(p) => scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.decls.iter().find(|(k, _)| k == p).map(|(_, cp)| *cp))
+            .flatten(),
+        None if default_ns => scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.decls.iter().find(|(k, _)| k.is_empty()).map(|(_, cp)| *cp))
+            .flatten(),
         None => None,
     };
-    match uri.and_then(|u| NAMESPACES.iter().find(|(_, nu)| *nu == u)) {
-        Some((cp, _)) => format!("{cp}:{local}"),
+    match known {
+        Some(cp) => {
+            let mut out = String::with_capacity(cp.len() + 1 + local.len());
+            out.push_str(cp);
+            out.push(':');
+            out.push_str(local);
+            out
+        }
         None => match prefix {
-            Some(p) => format!("{p}:{local}"),
+            Some(p) => {
+                let mut out = String::with_capacity(p.len() + 1 + local.len());
+                out.push_str(p);
+                out.push(':');
+                out.push_str(local);
+                out
+            }
             None => local.to_owned(),
         },
     }
 }
 
-fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>) -> Result<El, XmlError> {
+fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>, depth: usize) -> Result<El, XmlError> {
     let mut decls = Vec::new();
     let mut raw_attrs = Vec::new();
     for a in e.attributes().with_checks(false) {
         let a = a.map_err(|e| XmlError(e.to_string()))?;
-        let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+        let key_cow = String::from_utf8_lossy(a.key.as_ref());
         let raw = String::from_utf8_lossy(&a.value);
-        let val = quick_xml::escape::unescape(&raw)
-            .map(|v| v.into_owned())
-            .unwrap_or_else(|_| raw.into_owned());
-        let known = NAMESPACES.iter().any(|(_, u)| *u == val);
-        if key == "xmlns" {
-            decls.push((String::new(), val));
-        } else if let Some(p) = key.strip_prefix("xmlns:") {
+        let val = if raw.as_bytes().contains(&b'&') {
+            quick_xml::escape::unescape(&raw)
+                .map(|v| v.into_owned())
+                .unwrap_or_else(|_| raw.into_owned())
+        } else {
+            raw.into_owned()
+        };
+        if key_cow == "xmlns" {
+            let cp = NAMESPACES.iter().find(|(_, u)| *u == val).map(|(p, _)| *p);
+            decls.push((String::new(), cp));
+        } else if let Some(p) = key_cow.strip_prefix("xmlns:") {
+            let cp = NAMESPACES.iter().find(|(_, u)| *u == val).map(|(p, _)| *p);
+            let p_owned = p.to_owned();
             // Declarations of namespaces we don't normalize stay on the element, so verbatim
             // subtrees (charts, ink, extensions) remain self-contained.
-            if !known {
-                raw_attrs.push((key.clone(), val.clone()));
+            if cp.is_none() {
+                raw_attrs.push((key_cow.into_owned(), val));
             }
-            decls.push((p.to_owned(), val));
+            decls.push((p_owned, cp));
         } else {
-            raw_attrs.push((key, val));
+            raw_attrs.push((key_cow.into_owned(), val));
         }
     }
-    scopes.push(Scope { decls });
-    let qname = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+    if !decls.is_empty() {
+        scopes.push(Scope { depth, decls });
+    }
+    let e_name = e.name();
+    let qname = String::from_utf8_lossy(e_name.as_ref());
     let (p, l) = match qname.split_once(':') {
         Some((p, l)) => (Some(p), l),
-        None => (None, qname.as_str()),
+        None => (None, qname.as_ref()),
     };
     let name = canonical(p, l, scopes, true);
     let attrs = raw_attrs
@@ -394,25 +415,33 @@ pub fn parse(bytes: &[u8]) -> Result<El, XmlError> {
     let mut scopes: Vec<Scope> = Vec::new();
     let mut root: Option<El> = None;
     let mut buf = Vec::new();
+    let mut depth: usize = 0;
     loop {
         let ev = r
             .read_event_into(&mut buf)
             .map_err(|e| XmlError(format!("xml: {e}")))?;
         match ev {
             Event::Start(e) => {
-                let el = start_el(&e, &mut scopes)?;
+                depth += 1;
+                let el = start_el(&e, &mut scopes, depth)?;
                 stack.push(el);
             }
             Event::Empty(e) => {
-                let el = start_el(&e, &mut scopes)?;
-                scopes.pop();
+                let d = depth + 1;
+                let el = start_el(&e, &mut scopes, d)?;
+                if scopes.last().is_some_and(|s| s.depth == d) {
+                    scopes.pop();
+                }
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(Node::El(el)),
                     None => root = Some(el),
                 }
             }
             Event::End(_) => {
-                scopes.pop();
+                if scopes.last().is_some_and(|s| s.depth == depth) {
+                    scopes.pop();
+                }
+                depth = depth.saturating_sub(1);
                 let el = stack.pop().ok_or_else(|| XmlError("unbalanced".into()))?;
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(Node::El(el)),
@@ -424,9 +453,13 @@ pub fn parse(bytes: &[u8]) -> Result<El, XmlError> {
             Event::Text(t) => {
                 if let Some(parent) = stack.last_mut() {
                     let s = t.decode().map(|c| c.into_owned()).unwrap_or_default();
-                    let s = quick_xml::escape::unescape(&s)
-                        .map(|c| c.into_owned())
-                        .unwrap_or(s);
+                    let s = if s.as_bytes().contains(&b'&') {
+                        quick_xml::escape::unescape(&s)
+                            .map(|c| c.into_owned())
+                            .unwrap_or(s)
+                    } else {
+                        s
+                    };
                     if !s.is_empty() {
                         push_text(parent, s);
                     }
@@ -450,6 +483,116 @@ pub fn parse(bytes: &[u8]) -> Result<El, XmlError> {
         buf.clear();
     }
     root.ok_or_else(|| XmlError("empty document".into()))
+}
+
+/// Streams direct children of `w:body` (and any `w:background` under the root)
+/// without building a full DOM for the entire `word/document.xml`.
+/// Returns `Ok(true)` if a `w:body` element was encountered.
+pub fn stream_document_body(
+    bytes: &[u8],
+    mut on_bg: impl FnMut(&El),
+    mut on_body_child: impl FnMut(El),
+) -> Result<bool, XmlError> {
+    let mut r = Reader::from_reader(bytes);
+    r.config_mut().trim_text(false);
+    let mut scopes: Vec<Scope> = Vec::new();
+    let mut depth: usize = 0;
+    let mut in_body = false;
+    let mut saw_body = false;
+    let mut stack: Vec<El> = Vec::new();
+    let mut capturing_bg = false;
+    let mut buf = Vec::new();
+    loop {
+        let ev = r
+            .read_event_into(&mut buf)
+            .map_err(|e| XmlError(format!("xml: {e}")))?;
+        match ev {
+            Event::Start(e) => {
+                depth += 1;
+                let el = start_el(&e, &mut scopes, depth)?;
+                if !stack.is_empty() {
+                    stack.push(el);
+                } else if depth == 2 && el.name == "w:body" {
+                    in_body = true;
+                    saw_body = true;
+                } else if depth == 2 && el.name == "w:background" {
+                    capturing_bg = true;
+                    stack.push(el);
+                } else if in_body && depth == 3 {
+                    stack.push(el);
+                }
+            }
+            Event::Empty(e) => {
+                let d = depth + 1;
+                let el = start_el(&e, &mut scopes, d)?;
+                if scopes.last().is_some_and(|s| s.depth == d) {
+                    scopes.pop();
+                }
+                if let Some(parent) = stack.last_mut() {
+                    parent.children.push(Node::El(el));
+                } else if depth == 1 && el.name == "w:body" {
+                    saw_body = true;
+                } else if depth == 1 && el.name == "w:background" {
+                    on_bg(&el);
+                } else if in_body && depth == 2 {
+                    on_body_child(el);
+                }
+            }
+            Event::End(_) => {
+                if scopes.last().is_some_and(|s| s.depth == depth) {
+                    scopes.pop();
+                }
+                if depth == 0 {
+                    return Err(XmlError("unbalanced".into()));
+                }
+                if !stack.is_empty() {
+                    let el = stack.pop().ok_or_else(|| XmlError("unbalanced".into()))?;
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(Node::El(el));
+                    } else if capturing_bg {
+                        capturing_bg = false;
+                        on_bg(&el);
+                    } else {
+                        on_body_child(el);
+                    }
+                } else if in_body && depth == 2 {
+                    in_body = false;
+                }
+                depth -= 1;
+            }
+            Event::Text(t) => {
+                if let Some(parent) = stack.last_mut() {
+                    let s = t.decode().map(|c| c.into_owned()).unwrap_or_default();
+                    let s = if s.as_bytes().contains(&b'&') {
+                        quick_xml::escape::unescape(&s)
+                            .map(|c| c.into_owned())
+                            .unwrap_or(s)
+                    } else {
+                        s
+                    };
+                    if !s.is_empty() {
+                        push_text(parent, s);
+                    }
+                }
+            }
+            Event::GeneralRef(e) => {
+                if let Some(parent) = stack.last_mut() {
+                    let name = String::from_utf8_lossy(&e).into_owned();
+                    let s = resolve_entity(&name);
+                    push_text(parent, s);
+                }
+            }
+            Event::CData(t) => {
+                if let Some(parent) = stack.last_mut() {
+                    push_text(parent, String::from_utf8_lossy(&t).into_owned());
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    Ok(saw_body)
 }
 
 fn push_text(parent: &mut El, s: String) {

@@ -51,22 +51,25 @@ Quire — Overarching TODO
 [x] Defer non-visible image decoding to on-demand visible pages + populate
     system font dropdown lazily on first open (zero startup enumeration).
 [x] Lazy zip decompression for huge 50+ MB media-heavy DOCX/ODT packages (`Blob::lazy`).
-[ ] Optimize XML parsing in quire-formats (streaming pull parser for
-    document.xml instead of full intermediate DOM tree allocation).
+[x] Optimize XML parsing in quire-formats (streaming pull parser for
+    document.xml instead of full intermediate DOM tree allocation + pre-resolved
+    namespace scope cache).
 
 ================================================================================
 3. REMAINING README GAPS & FORMAT PARITY
 ================================================================================
 [x] Editing chart data (double-click any chart to edit type, title, series names,
     categories, and values in-app, updating rendered parts and cached DOCX chart XML).
-[ ] Direct on-canvas inline editing inside text boxes & shapes (beyond dialog
-    editing), plus inserting/moving/resizing/recoloring basic shapes.
+[x] On-canvas shape & chart selection, 8-handle resize, floating move,
+    inline/wrap switching, fill swatch recoloring, and floating bar (with
+    lossless OOXML patching), alongside shape text & chart data editing.
 [x] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
     in DOCX: show in suggestion rail, accept/reject restoring previous formatting).
 [x] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes/text boxes,
     equations/MathML import, page borders, sections/columns + separators, footnotes/endnotes round-trip).
-[ ] Legacy .doc fidelity improvements (complex tables, floating objects,
-    headers/footers, fields, footnotes, tracked changes).
+[x] Legacy .doc fidelity improvements (paragraph borders & shading, BiDi/RTL,
+    underline colors, kerning/scale/outline/shadow, table row headers/heights/cantSplit,
+    endnotes, even headers/footers, section column separators).
 
 ================================================================================
 4. GOOGLE DOCS FEATURE PARITY (COMPLETE BUT UNCLUTTERED)

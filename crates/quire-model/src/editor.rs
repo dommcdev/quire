@@ -409,6 +409,25 @@ impl Editor {
         }
     }
 
+    /// The shape/chart drawing the selection is exactly, and where its object character is.
+    pub fn selected_shape(&self) -> Option<(Pos, &Arc<Drawing>)> {
+        if self.sel.is_collapsed() {
+            return None;
+        }
+        let (a, b) = (self.sel.start(), self.sel.end());
+        if !a.same_para(b) || b.off() != a.off() + OBJ.len_utf8() {
+            return None;
+        }
+        let p = self.doc.para_at(a)?;
+        if !p.text.is_char_boundary(a.off()) {
+            return None;
+        }
+        match p.objects.get(p.object_index(a.off())?)? {
+            Inline::Shape(d) => Some((a.clone(), d)),
+            _ => None,
+        }
+    }
+
     /// Selects the image whose object character is at `at`.
     pub fn select_object(&mut self, at: &Pos) {
         self.sel = Selection { anchor: at.clone(), focus: at.at(at.off() + OBJ.len_utf8()) };

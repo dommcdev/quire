@@ -64,17 +64,36 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             }
         }
     }
-    let root = pkg.xml(&main).ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
-    if let Some(bg) = root.child("w:background").and_then(|b| b.attr("w:color")).and_then(Rgb::from_hex) {
-        settings.background = Some(bg);
-    }
-    doc.settings = Arc::new(settings);
-    let body = root.child("w:body").ok_or_else(|| Error::Format("no body".into()))?;
+    let raw_doc = pkg
+        .raw(&main)
+        .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
     let mut blocks = Vec::new();
     let mut fields = FieldState::default();
-    r.read_blocks(body, &mut blocks, &mut fields, true);
-    if let Some(sp) = body.child("w:sectPr") {
-        doc.final_section = Arc::new(r.read_section(sp));
+    let mut final_sect: Option<Section> = None;
+    let saw_body = crate::xml::stream_document_body(
+        raw_doc,
+        |bg| {
+            if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
+                settings.background = Some(c);
+            }
+        },
+        |el| {
+            if el.name == "w:sectPr" {
+                if final_sect.is_none() {
+                    final_sect = Some(r.read_section(&el));
+                }
+            } else {
+                r.read_block_el(&el, &mut blocks, &mut fields, true);
+            }
+        },
+    )
+    .map_err(|_| Error::Format("unreadable document.xml".into()))?;
+    if !saw_body {
+        return Err(Error::Format("no body".into()));
+    }
+    doc.settings = Arc::new(settings);
+    if let Some(sp) = final_sect {
+        doc.final_section = Arc::new(sp);
     }
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
@@ -864,25 +883,29 @@ impl Reader<'_> {
 
     fn read_blocks(&mut self, parent: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         for e in parent.elements() {
-            match e.name.as_str() {
-                "w:p" => {
-                    let p = self.read_para(e, fields, top);
-                    out.push(Block::para(p));
-                }
-                "w:tbl" => {
-                    if let Some(t) = self.read_table(e, fields) {
-                        out.push(Block::Table(Arc::new(t)));
-                    }
-                }
-                // Content controls and custom XML: keep their content.
-                "w:sdt" => {
-                    if let Some(c) = e.child("w:sdtContent") {
-                        self.read_blocks(c, out, fields, top);
-                    }
-                }
-                "w:customXml" | "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
-                _ => {}
+            self.read_block_el(e, out, fields, top);
+        }
+    }
+
+    fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
+        match e.name.as_str() {
+            "w:p" => {
+                let p = self.read_para(e, fields, top);
+                out.push(Block::para(p));
             }
+            "w:tbl" => {
+                if let Some(t) = self.read_table(e, fields) {
+                    out.push(Block::Table(Arc::new(t)));
+                }
+            }
+            // Content controls and custom XML: keep their content.
+            "w:sdt" => {
+                if let Some(c) = e.child("w:sdtContent") {
+                    self.read_blocks(c, out, fields, top);
+                }
+            }
+            "w:customXml" | "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
+            _ => {}
         }
     }
 

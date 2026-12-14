@@ -221,6 +221,7 @@ pub struct ImgDrag {
     pub pos: Pos,
     pub handle: u8,
     pub crop: bool,
+    pub is_shape: bool,
     pub start: quire_layout::ImageBox,
     pub from: (f32, f32),
     pub cur: (f32, f32, f32, f32),
