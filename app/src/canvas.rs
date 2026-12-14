@@ -165,8 +165,17 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
                 let target = if *f { &mut front } else { &mut images };
                 drawing_els(app, drawing, *x, *y, *w, *h, k, target);
-                // The shape's own text sits on its fill, in its layer.
-                draw_items(app, text, k, target, false);
+                // The shape's own text sits on its fill, in its layer, turned and stretched with it.
+                for t in text {
+                    if t.upright() || t.cx <= 0.0 || t.cy <= 0.0 {
+                        draw_items(app, &t.items, k, target, false);
+                        continue;
+                    }
+                    let mut els = Vec::new();
+                    draw_items(app, &t.items, k, &mut els, false);
+                    // A box centred on the turning point, so its default origin is that point.
+                    target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
+                }
             }
         }
     }

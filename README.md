@@ -52,7 +52,9 @@ Google Docs' editor, minus the cloud:
   alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
   drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
-  geometry, theme colours, outlines) and saved as they were.
+  geometry including callouts and clouds, theme colours, outlines, text turned with its shape)
+  and saved as they were. Watermarks (Word's VML ones and plain WordArt) are drawn stretched
+  and turned as Word draws them.
 - **Charts:** column, bar, line, area, pie, doughnut and scatter charts drawn from the data
   cached in the document (titles, legends, axes, gridlines, data labels, point colours), on
   screen and in PDF; the chart itself is saved as it was.
@@ -122,6 +124,6 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 A native print dialog (Print opens the PDF in your viewer); version history; editing charts and
 equations (they're drawn and kept, not editable); SmartArt (preserved, not drawn); 3D, stock,
-radar and combo charts (the first chart type is drawn); text effects (WordArt warps); image
+radar and combo charts (the first chart type is drawn); WordArt warps other than plain (circle, arch, wave…); image
 crops in ODT files (DOCX and DOC crops are shown and saved); tracked formatting changes and
 tracked changes in ODT.

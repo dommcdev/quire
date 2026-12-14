@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaLayout};
-use crate::{DocLayout, Engine, Item, Page, ParaPlace};
+use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
 
@@ -220,17 +220,39 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         }
         let [rx, ry, rw, rh] = part.rect;
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
+        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let ins = part.insets;
         let iw = (pw - ins[0] - ins[2]).max(4.0);
-        let mut tmp = Vec::new();
-        let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut tmp);
         let avail = ph - ins[1] - ins[3];
+        let mut tmp = Vec::new();
+        if part.fit_text {
+            // Laid out on one line, centred on the shape, and stretched to fill it.
+            let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut tmp);
+            let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right - l.left).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b)))) } else { None }).fold(0.0f32, f32::max);
+            if tw > 0.0 && th > 0.0 {
+                // Lines laid out 20000pt wide sit wherever their alignment put them; pull each to the left.
+                let items: Vec<Item> = tmp
+                    .iter()
+                    .map(|it| match it {
+                        Item::Para(pp) => {
+                            let left = pp.layout.lines.iter().map(|l| l.left).fold(f32::MAX, f32::min);
+                            offset(it, cx - tw / 2.0 - left.min(20_000.0), cy - th / 2.0)
+                        }
+                        _ => offset(it, cx - tw / 2.0, cy - th / 2.0),
+                    })
+                    .collect();
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, avail.max(1.0) / th] });
+            }
+            continue;
+        }
+        let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut tmp);
         let dy = match part.v_align {
             VAlign::Top => 0.0,
             VAlign::Center => ((avail - th) / 2.0).max(0.0),
             VAlign::Bottom => (avail - th).max(0.0),
         };
-        text.extend(tmp.iter().map(|it| offset(it, px + ins[0], py + ins[1] + dy)));
+        let items = tmp.iter().map(|it| offset(it, px + ins[0], py + ins[1] + dy)).collect();
+        text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }
@@ -330,7 +352,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| offset(t, dx, dy)).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale }).collect(),
             src: src.clone(),
             front: *front,
         },

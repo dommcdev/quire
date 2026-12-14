@@ -292,7 +292,20 @@ impl Ctx<'_> {
                 s.set_stroke(None);
             }
         }
-        self.items(s, text);
+        for t in text {
+            if t.upright() {
+                self.items(s, &t.items);
+                continue;
+            }
+            // Turned and stretched about the part's centre.
+            for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {
+                s.push_transform(&tr);
+            }
+            self.items(s, &t.items);
+            for _ in 0..4 {
+                s.pop();
+            }
+        }
     }
 }
 

@@ -62,7 +62,7 @@ pub enum Item {
     /// A floating image positioned on the page.
     Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], src: Option<Pos>, front: bool },
     /// A drawing (shapes, text boxes): its box, and its text laid out on the page.
-    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<Item>, src: Option<Pos>, front: bool },
+    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool },
 }
 
 /// Where an image is drawn: page and box (page points), and whether it floats.
@@ -108,6 +108,24 @@ pub struct TableBox {
     pub bottom: f32,
     pub edges: Vec<f32>,
     pub scale: f32,
+}
+
+/// One shape part's text, laid out on the page upright and unscaled: drawn stretched by
+/// `scale` and turned `rot` degrees clockwise about the part's centre `(cx, cy)`.
+#[derive(Clone, Debug)]
+pub struct ShapeText {
+    pub items: Vec<Item>,
+    pub cx: f32,
+    pub cy: f32,
+    pub rot: f32,
+    pub scale: [f32; 2],
+}
+
+impl ShapeText {
+    /// Whether it's drawn as laid out.
+    pub fn upright(&self) -> bool {
+        self.rot.rem_euclid(360.0).abs() < 0.01 && self.scale == [1.0, 1.0]
+    }
 }
 
 /// The pieces a border segment is drawn as: one for solid lines, dots or dashes along its long

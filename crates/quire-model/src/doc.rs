@@ -82,6 +82,8 @@ pub struct ShapePart {
     pub text: Vec<Block>,
     pub insets: [f32; 4],
     pub v_align: VAlign,
+    /// The text is stretched to fill the shape (WordArt's plain warp, watermarks).
+    pub fit_text: bool,
 }
 
 /// Shape geometry.

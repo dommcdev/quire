@@ -1090,7 +1090,7 @@ impl Reader<'_> {
                         }
                         _ => match self.read_vml_picture(c) {
                             Some(img) => p.insert_object(at, Inline::Image(img), &props),
-                            None => match c.find("w:drawing").and_then(|d| self.read_shape_drawing(d, c)) {
+                            None => match c.find("w:drawing").and_then(|d| self.read_shape_drawing(d, c)).or_else(|| Self::read_vml_textpath(c)) {
                                 Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
                                 None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
                             },
@@ -1169,6 +1169,88 @@ impl Reader<'_> {
             f.unwrap_or(0.0).clamp(-1.0, 0.99)
         });
         Some(Image { media, cx, cy, alt, crop, anchor, source_xml: Some(c.to_xml().into()) })
+    }
+
+    /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
+    /// the shape, turned by its rotation, in its fill colour faded by the fill's opacity. Kept
+    /// verbatim for saving.
+    fn read_vml_textpath(c: &El) -> Option<Drawing> {
+        let shape = c.find("v:shape")?;
+        let tp = shape.find("v:textpath")?;
+        let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
+        let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
+        let style = css(shape.attr("style"));
+        let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let len = |k: &str| get(k).and_then(units::parse_length_twips).map(units::twips_to_emu);
+        let (cx, cy) = (len("width")?, len("height")?);
+        // Degrees, or 1/65536ths with an "fd" suffix.
+        let rot = get("rotation").and_then(|r| match r.strip_suffix("fd") {
+            Some(n) => n.trim().parse::<f32>().ok().map(|v| v / 65536.0),
+            None => r.trim().parse::<f32>().ok(),
+        });
+        let frac = |v: &str| match v.trim().strip_suffix('f') {
+            Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
+            None => v.trim().parse::<f32>().ok(),
+        };
+        let opacity = shape.find("v:fill").and_then(|f| f.attr("opacity")).and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0);
+        let rgb = vml_color(shape.attr("fillcolor").unwrap_or("black")).unwrap_or(0);
+        let fade = |shift: u32| (((rgb >> shift) & 0xFF) as f32 * opacity + 255.0 * (1.0 - opacity)).round() as u32;
+        let color = fade(16) << 16 | fade(8) << 8 | fade(0);
+        let tstyle = css(tp.attr("style"));
+        let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
+        let props = CharProps {
+            fonts: Fonts::all(&font),
+            size: Some(72),
+            color: Some(Color::Rgb(Rgb(color))),
+            bold: tget("font-weight").map(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600)),
+            italic: tget("font-style").map(|s| s == "italic"),
+            ..Default::default()
+        };
+        let mut para = Paragraph::new(string, Arc::new(props.clone()));
+        para.mark = Arc::new(props);
+        para.props.align = Some(Align::Center);
+        para.props.space_before = Some(0);
+        para.props.space_after = Some(0);
+        para.props.line = Some(LineSpacing::Multiple(1.0));
+        let align = |k: &str| match get(k) {
+            Some("center") => Some(PosAlign::Center),
+            Some("left" | "top") => Some(PosAlign::Start),
+            Some("right" | "bottom") => Some(PosAlign::End),
+            _ => None,
+        };
+        let rel = |k: &str, para: AnchorRel| match get(k) {
+            Some("page") => AnchorRel::Page,
+            Some("margin") => AnchorRel::Margin,
+            _ => para,
+        };
+        let anchor = Anchor {
+            wrap: Wrap::None,
+            behind: get("z-index").is_some_and(|z| z.starts_with('-')),
+            x: len("margin-left").or(len("left")).unwrap_or(0),
+            y: len("margin-top").or(len("top")).unwrap_or(0),
+            rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
+            rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
+            align_x: align("mso-position-horizontal"),
+            align_y: align("mso-position-vertical"),
+            dist: [0; 4],
+        };
+        let part = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: rot.unwrap_or(0.0),
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset("rect".into(), Vec::new()),
+            fill: None,
+            line: None,
+            line_w: 0.0,
+            image: None,
+            text: vec![Block::para(para)],
+            insets: [0.0; 4],
+            v_align: VAlign::Center,
+            fit_text: true,
+        };
+        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
     }
 
     /// A `wp:anchor`'s placement.
@@ -1582,6 +1664,7 @@ impl Reader<'_> {
             text: Vec::new(),
             insets: [7.2, 3.6, 7.2, 3.6],
             v_align: VAlign::Top,
+            fit_text: false,
         };
         if sp.local() == "pic" {
             let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
@@ -1602,6 +1685,8 @@ impl Reader<'_> {
                     Some("b") => VAlign::Bottom,
                     _ => VAlign::Top,
                 };
+                // WordArt's plain warp stretches the text over the shape.
+                part.fit_text = b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) == Some("textPlain");
             }
         }
         Some(part)
@@ -1673,4 +1758,35 @@ impl Reader<'_> {
         let anchor = if anchored { self.read_anchor(container) } else { None };
         Some(Drawing { cx, cy, anchor, parts, source_xml: source.to_xml().into() })
     }
+}
+
+/// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
+fn vml_color(v: &str) -> Option<u32> {
+    let v = v.split_whitespace().next()?.to_ascii_lowercase();
+    if let Some(h) = v.strip_prefix('#') {
+        return match h.len() {
+            3 => u32::from_str_radix(&h.chars().flat_map(|c| [c, c]).collect::<String>(), 16).ok(),
+            6 => u32::from_str_radix(h, 16).ok(),
+            _ => None,
+        };
+    }
+    Some(match v.as_str() {
+        "black" => 0x000000,
+        "white" => 0xFFFFFF,
+        "silver" => 0xC0C0C0,
+        "gray" | "grey" => 0x808080,
+        "red" => 0xFF0000,
+        "maroon" => 0x800000,
+        "yellow" => 0xFFFF00,
+        "olive" => 0x808000,
+        "lime" => 0x00FF00,
+        "green" => 0x008000,
+        "aqua" | "cyan" => 0x00FFFF,
+        "teal" => 0x008080,
+        "blue" => 0x0000FF,
+        "navy" => 0x000080,
+        "fuchsia" | "magenta" => 0xFF00FF,
+        "purple" => 0x800080,
+        _ => return None,
+    })
 }
