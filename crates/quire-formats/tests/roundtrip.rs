@@ -1072,3 +1072,28 @@ fn typography_scale_kern_outline_shadow_roundtrip() {
     assert_eq!(r.outline, Some(true));
     assert_eq!(r.shadow, Some(true));
 }
+
+#[test]
+fn inserted_shape_and_chart_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    let sh = quire_formats::docx::preset_shape("roundRect", "Callout Box", 180.0, 80.0, Some(Rgb(0xD3E3FD)), Some(Rgb(0x0B57D0)), 1.0);
+    e.insert_inline(Inline::Shape(Arc::new(sh)));
+    e.enter();
+    let ch = quire_formats::docx::chart_drawing(
+        "col",
+        "Revenue",
+        &["Q1".into(), "Q2".into(), "Q3".into()],
+        &[("2025".into(), vec![10.0, 20.0, 15.0])],
+        360.0,
+        200.0,
+    );
+    e.insert_inline(Inline::Shape(Arc::new(ch)));
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "shapes_chart.docx").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(d0)) = p0.objects.first() else { panic!("shape missing") };
+    assert_eq!(d0.parts[0].text[0].as_para().unwrap().plain_text(), "Callout Box");
+    let p1 = back.para(Story::Body, &[1]).unwrap();
+    let Some(Inline::Shape(d1)) = p1.objects.first() else { panic!("chart missing") };
+    assert!(d1.parts.len() >= 5, "grouped chart should preserve parts, got {}", d1.parts.len());
+}

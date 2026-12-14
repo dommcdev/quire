@@ -79,10 +79,10 @@ Quire — Overarching TODO
           suggestions & personal dictionary ("Add to dictionary").
     - [x] Inline link preview card when caret is in a link (open, copy, edit, remove
           link inline on click, like Google Docs).
-    - [ ] Drag-and-drop selected text to move it.
+    - [x] Drag-and-drop selected text to move it.
     - [x] Keyboard shortcuts polish (Ctrl+Alt+0..6 headings, Ctrl+Shift+7/8/9
-          lists, Alt+Shift+5 strikethrough, IME preedit/commit); [ ] IME preedit
-          inline underline & cursor positioning.
+          lists, Alt+Shift+5 strikethrough, IME preedit/commit + inline preedit
+          underline & cursor positioning).
     - [x] Quick style update ("Update '<Style>' to match" in style dropdown &
           Format > Paragraph styles, like Google Docs).
 [ ] Document structure & formatting:
@@ -96,13 +96,14 @@ Quire — Overarching TODO
     - [x] Page count / Page X of Y / Date / Time smart fields insert.
     - [x] Table of Contents with clickable jump-to-heading links, dot leaders,
           page numbers, and Update table of contents command.
-    - Insert Drawing / simple shape canvas (rectangles, circles, arrows, lines,
-      text boxes) and Insert Chart (bar, column, line, pie) from a mini sheet.
-    - Equation toolbar / palette for quick insertion of Greek letters,
+    - [x] Insert Drawing / simple shape dialog (rectangles, rounded, circles,
+      diamonds, arrows, stars, callouts, arrowed lines) and Insert Chart (column,
+      bar, line, pie) from a mini sheet.
+    - [x] Equation toolbar / palette for quick insertion of Greek letters,
       operators, fractions, integrals, and matrices alongside LaTeX input.
 [ ] Review & tools:
-    - Compare documents (Tools > Compare documents: diff two DOCX/ODT files
-      and open as tracked changes!).
+    - [x] Compare documents (Tools > Compare documents & `quire-cli compare`:
+      diff two DOCX/ODT files and open as tracked changes!).
     - [x] Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
           auto-lists, automatic substitutions table like `(c) -> ©`, `--> -> →`,
           spell check & author name).

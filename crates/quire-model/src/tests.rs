@@ -314,3 +314,19 @@ fn adjacent_suggested_deletions_merge() {
     assert_eq!(ch.len(), 1, "{ch:?}");
     assert_eq!(ch[0].text, " three");
 }
+
+#[test]
+fn drag_drop_move_selection_and_undo() {
+    let mut e = Editor::new(doc_with(&["alpha beta gamma"]));
+    // Drag "alpha " forward to the end.
+    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 6) };
+    assert!(e.move_selection(Pos::body(&[0], 16)));
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "beta gammaalpha ");
+    // Single undo restores the original text.
+    assert!(e.undo());
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "alpha beta gamma");
+    // Drag "gamma" backward to the start.
+    e.sel = Selection { anchor: Pos::body(&[0], 11), focus: Pos::body(&[0], 16) };
+    assert!(e.move_selection(Pos::body(&[0], 0)));
+    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "gammaalpha beta ");
+}

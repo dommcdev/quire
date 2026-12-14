@@ -1,6 +1,7 @@
 //! Quire's document model: a DOCX-shaped tree of paragraphs and tables with styles, lists and
 //! sections, editing primitives over it, and an editing session with undo.
 
+pub mod compare;
 mod doc;
 mod edit;
 pub mod editor;
@@ -11,6 +12,7 @@ mod revisions;
 pub mod style;
 pub mod units;
 
+pub use compare::compare_documents;
 pub use doc::*;
 pub use editor::{EditKind, Editor};
 pub use numbering::{Counter, ListKind, NumFormat, Numbering};

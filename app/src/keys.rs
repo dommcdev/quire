@@ -344,12 +344,14 @@ fn type_with_autoformat(s: &mut App, t: &str) {
 /// Input method events for the drawn caret.
 pub fn on_ime(s: &mut App, ime: &Ime, tx: &mut Tx) -> bool {
     match ime {
-        Ime::Preedit(text, _, _) => {
+        Ime::Preedit(text, cursor, _) => {
             s.preedit = text.clone();
+            s.preedit_cursor = *cursor;
             true
         }
         Ime::Commit(text) => {
             s.preedit.clear();
+            s.preedit_cursor = None;
             s.ed.now = s.now;
             s.ed.type_text(text);
             s.after_edit(tx);

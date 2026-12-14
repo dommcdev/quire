@@ -577,6 +577,10 @@ impl Editor {
             return;
         }
         self.checkpoint(EditKind::Other);
+        self.paste_blocks_inner(blocks);
+    }
+
+    fn paste_blocks_inner(&mut self, blocks: Vec<Block>) {
         let mut p = self.replace_point();
         let start = p.clone();
         let n = blocks.len();
@@ -1138,6 +1142,51 @@ impl Editor {
             out.push(Block::para(Paragraph { section: None, ..q }));
         }
         out
+    }
+
+    /// Moves the currently selected range to `target` as a single undoable edit (drag-and-drop text).
+    pub fn move_selection(&mut self, target: Pos) -> bool {
+        if self.sel.is_collapsed() {
+            return false;
+        }
+        let (start, end) = (self.sel.start().clone(), self.sel.end().clone());
+        if target.story != start.story || (target >= start && target <= end) {
+            return false;
+        }
+        let blocks = self.selected_blocks();
+        if blocks.is_empty() {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        self.pending = None;
+        if target < start {
+            self.doc.delete_range(&start, &end);
+            let dst = self.doc.clamp(&target);
+            self.sel = Selection::caret(dst.clone());
+            self.paste_blocks_inner(blocks);
+            let new_end = self.sel.focus.clone();
+            self.sel = Selection { anchor: dst, focus: new_end };
+        } else {
+            // Insert at `target` first so `[start, end]` coordinates remain untouched, then delete `[start, end]`.
+            let dst = self.doc.clamp(&target);
+            self.sel = Selection::caret(dst.clone());
+            self.paste_blocks_inner(blocks);
+            let pasted_end = self.sel.focus.clone();
+            self.doc.delete_range(&start, &end);
+            // Shift `dst..pasted_end` back to account for the deleted `[start, end]`.
+            let shift = |mut pos: Pos| -> Pos {
+                if pos.path == end.path {
+                    let delta = pos.offset.saturating_sub(end.offset);
+                    pos.path = start.path.clone();
+                    pos.offset = start.offset + delta;
+                } else if start.path.len() == 1 && end.path.len() == 1 && pos.path.len() == 1 && pos.path[0] > end.path[0] {
+                    pos.path[0] -= end.path[0] - start.path[0];
+                }
+                self.doc.clamp(&pos)
+            };
+            self.sel = Selection { anchor: shift(dst), focus: shift(pasted_end) };
+        }
+        true
     }
 
     /// Word, character and paragraph counts of the selection (or document).

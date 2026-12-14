@@ -105,6 +105,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let insert = Menu::new("m-insert")
         .item(icon_item("Image…", &ic::IMAGE, Cmd::InsertImage))
         .item(MenuItem::new("Table").icon(&ic::TABLE).submenu(vec![MenuEntry::Custom(table_grid(s))], false))
+        .item(icon_item("Drawing…", &ic::IMAGE, Cmd::InsertShape))
+        .item(icon_item("Chart…", &ic::TABLE, Cmd::InsertChart))
         .separator()
         .item(icon_item("Horizontal line", &ic::HORIZONTAL_RULE, Cmd::InsertHr))
         .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
@@ -310,6 +312,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::RATE_REVIEW),
         )
+        .item(icon_item("Compare documents…", &ic::ARTICLE, Cmd::CompareDocuments))
         .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
         .item(
             sub(
@@ -1463,21 +1466,223 @@ pub fn dialog(s: &App) -> Option<El> {
         Dialog::ParaBorders => border_dialog(s),
         Dialog::Watermark => watermark_dialog(s),
         Dialog::ImageOptions => image_options(s),
-        Dialog::Equation => card(
-            if s.equation_target.is_some() { "Edit equation" } else { "Insert equation" },
-            560.0,
-            col()
-                .gap(12.0)
-                .w_full()
-                .child(field(&s.equation, "eq-src", r"x^2 + \frac{a}{b}", |s| &mut s.equation).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_equation(s, tx)))
-                .child(
-                    text(r"Write it as in LaTeX: x^2, a_{ij}, \frac{a}{b}, \sqrt{x}, \sqrt[3]{x}, \sum_{i=1}^{n}, \int_0^1, \left( … \right), \alpha \beta \pi, \le \ne \infty \to, \sin \log.")
-                        .font(theme::UI_SMALL)
-                        .color(theme::text_dim())
-                        .wrap(),
-                )
-                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.equation_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_equation))),
-        ),
+        Dialog::Equation => {
+            const TABS: &[(&str, &[(&str, &str)])] = &[
+                (
+                    "Structures",
+                    &[
+                        ("a/b", r"\frac{a}{b}"),
+                        ("√x", r"\sqrt{x}"),
+                        ("ⁿ√x", r"\sqrt[n]{x}"),
+                        ("xⁿ", "x^{n}"),
+                        ("xᵢ", "x_{i}"),
+                        ("Σ", r"\sum_{i=1}^{n} "),
+                        ("∫", r"\int_{a}^{b} "),
+                        ("lim", r"\lim_{x \to 0} "),
+                        ("( )", r"\left( x \right)"),
+                        ("[2×2]", r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}"),
+                    ],
+                ),
+                (
+                    "Greek",
+                    &[
+                        ("α", r"\alpha "), ("β", r"\beta "), ("γ", r"\gamma "), ("δ", r"\delta "),
+                        ("ε", r"\epsilon "), ("θ", r"\theta "), ("λ", r"\lambda "), ("μ", r"\mu "),
+                        ("π", r"\pi "), ("σ", r"\sigma "), ("φ", r"\phi "), ("ω", r"\omega "),
+                        ("Δ", r"\Delta "), ("Σ", r"\Sigma "), ("Ω", r"\Omega "),
+                    ],
+                ),
+                (
+                    "Operators",
+                    &[
+                        ("±", r"\pm "), ("×", r"\times "), ("÷", r"\div "), ("·", r"\cdot "),
+                        ("≠", r"\ne "), ("≤", r"\le "), ("≥", r"\ge "), ("≈", r"\approx "),
+                        ("∞", r"\infty "), ("∂", r"\partial "), ("∇", r"\nabla "), ("∈", r"\in "),
+                        ("→", r"\to "), ("⇒", r"\Rightarrow "), ("∀", r"\forall "),
+                    ],
+                ),
+            ];
+            let tab_idx = s.equation_tab.min(TABS.len() - 1);
+            let mut tabs_row = row().gap(4.0).w_full();
+            for (ti, (label, _)) in TABS.iter().enumerate() {
+                let on = ti == tab_idx;
+                tabs_row = tabs_row.child(
+                    row()
+                        .h(26.0)
+                        .px(10.0)
+                        .center_y()
+                        .radius(13.0)
+                        .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                        .hover(theme::hover())
+                        .cursor(rune::Cursor::Pointer)
+                        .child(text(*label).font(theme::UI_SMALL).color(if on { theme::accent() } else { theme::text() }))
+                        .on_press(move |s: &mut App| s.equation_tab = ti),
+                );
+            }
+            let mut grid = col().gap(6.0).w_full();
+            for chunk in TABS[tab_idx].1.chunks(5) {
+                let mut r = row().gap(6.0).w_full();
+                for &(disp, snippet) in chunk {
+                    r = r.child(
+                        row()
+                            .grow(1.0)
+                            .h(30.0)
+                            .center()
+                            .radius(6.0)
+                            .fill(theme::toolbar())
+                            .hover(theme::hover())
+                            .cursor(rune::Cursor::Pointer)
+                            .child(text(disp).font(theme::UI_SMALL).color(theme::text()))
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                let mut next = s.equation.text.clone();
+                                next.push_str(snippet);
+                                s.equation = TextEdit::new(next);
+                                tx.focus("eq-src", false);
+                            }),
+                    );
+                }
+                grid = grid.child(r);
+            }
+            card(
+                if s.equation_target.is_some() { "Edit equation" } else { "Insert equation" },
+                560.0,
+                col()
+                    .gap(12.0)
+                    .w_full()
+                    .child(tabs_row)
+                    .child(grid)
+                    .child(field(&s.equation, "eq-src", r"x^2 + \frac{a}{b}", |s| &mut s.equation).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_equation(s, tx)))
+                    .child(
+                        text(r"LaTeX syntax supported directly or via the palette above: \frac{a}{b}, \sqrt{x}, \sum_{i=1}^{n}, \int_0^1, \alpha \pi \le \infty.")
+                            .font(theme::UI_SMALL)
+                            .color(theme::text_dim())
+                            .wrap(),
+                    )
+                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.equation_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_equation))),
+            )
+        }
+        Dialog::InsertShape => {
+            const SHAPES: &[&str] = &["Rectangle", "Rounded", "Ellipse", "Diamond", "Arrow", "Star", "Callout", "Line →"];
+            const FILLS: &[(&str, Option<Rgb>)] = &[
+                ("None", None),
+                ("Blue", Some(Rgb(0xD3E3FD))),
+                ("Green", Some(Rgb(0xCEEAD6))),
+                ("Yellow", Some(Rgb(0xFEF7E0))),
+                ("Red", Some(Rgb(0xFAD2CF))),
+                ("Gray", Some(Rgb(0xE8EAED))),
+            ];
+            let d = &s.shape_dialog;
+            let mut shape_rows = col().gap(6.0).w_full();
+            for (ri, chunk) in SHAPES.chunks(4).enumerate() {
+                let mut r = row().gap(6.0).w_full();
+                for (ci, &label) in chunk.iter().enumerate() {
+                    let idx = ri * 4 + ci;
+                    let on = d.kind == idx;
+                    r = r.child(
+                        row()
+                            .grow(1.0)
+                            .h(30.0)
+                            .center()
+                            .radius(6.0)
+                            .fill(if on { theme::active() } else { theme::toolbar() })
+                            .hover(theme::hover())
+                            .cursor(rune::Cursor::Pointer)
+                            .child(text(label).font(theme::UI_SMALL).color(if on { theme::accent() } else { theme::text() }))
+                            .on_press(move |s: &mut App| s.shape_dialog.kind = idx),
+                    );
+                }
+                shape_rows = shape_rows.child(r);
+            }
+            let mut fill_row = row().gap(6.0).center_y().w_full().child(text("Fill").font(theme::UI_SMALL).color(theme::text_dim()).w(40.0));
+            for &(name, col_opt) in FILLS {
+                let on = d.fill == col_opt;
+                fill_row = fill_row.child(
+                    row()
+                        .h(26.0)
+                        .px(8.0)
+                        .center_y()
+                        .radius(13.0)
+                        .fill(if on { theme::active() } else { theme::toolbar() })
+                        .hover(theme::hover())
+                        .cursor(rune::Cursor::Pointer)
+                        .child(text(name).font(theme::UI_SMALL).color(if on { theme::accent() } else { theme::text() }))
+                        .on_press(move |s: &mut App| s.shape_dialog.fill = col_opt),
+                );
+            }
+            card(
+                "Insert drawing",
+                480.0,
+                col()
+                    .gap(12.0)
+                    .w_full()
+                    .child(shape_rows)
+                    .child(fill_row)
+                    .child(field(&d.label, "shape-label", "Optional text inside shape…", |s| &mut s.shape_dialog.label).on_submit(cmd::apply_insert_shape))
+                    .child(
+                        row()
+                            .gap(10.0)
+                            .w_full()
+                            .center_y()
+                            .child(text("Width (in)").font(theme::UI_SMALL).color(theme::text_dim()))
+                            .child(el().w(72.0).child(field(&d.width, "shape-w", "2.5", |s| &mut s.shape_dialog.width)))
+                            .child(text("Height (in)").font(theme::UI_SMALL).color(theme::text_dim()))
+                            .child(el().w(72.0).child(field(&d.height, "shape-h", "1.2", |s| &mut s.shape_dialog.height))),
+                    )
+                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Insert", true, cmd::apply_insert_shape))),
+            )
+        }
+        Dialog::InsertChart => {
+            const CHARTS: &[&str] = &["Column", "Bar", "Line", "Pie"];
+            let d = &s.chart_dialog;
+            let mut kind_row = row().gap(6.0).w_full();
+            for (idx, &label) in CHARTS.iter().enumerate() {
+                let on = d.kind == idx;
+                kind_row = kind_row.child(
+                    row()
+                        .grow(1.0)
+                        .h(30.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(if on { theme::active() } else { theme::toolbar() })
+                        .hover(theme::hover())
+                        .cursor(rune::Cursor::Pointer)
+                        .child(text(label).font(theme::UI_SMALL).color(if on { theme::accent() } else { theme::text() }))
+                        .on_press(move |s: &mut App| s.chart_dialog.kind = idx),
+                );
+            }
+            card(
+                "Insert chart",
+                520.0,
+                col()
+                    .gap(10.0)
+                    .w_full()
+                    .child(kind_row)
+                    .child(field(&d.title, "chart-title", "Chart title", |s| &mut s.chart_dialog.title))
+                    .child(field(&d.categories, "chart-cats", "Categories (comma-separated, e.g. Q1, Q2, Q3, Q4)", |s| &mut s.chart_dialog.categories))
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(el().w(120.0).child(field(&d.series[0].0, "ch-s0n", "Series 1", |s| &mut s.chart_dialog.series[0].0)))
+                            .child(el().grow(1.0).child(field(&d.series[0].1, "ch-s0v", "12, 18, 15, 22", |s| &mut s.chart_dialog.series[0].1))),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(el().w(120.0).child(field(&d.series[1].0, "ch-s1n", "Series 2", |s| &mut s.chart_dialog.series[1].0)))
+                            .child(el().grow(1.0).child(field(&d.series[1].1, "ch-s1v", "15, 21, 19, 28", |s| &mut s.chart_dialog.series[1].1))),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(el().w(120.0).child(field(&d.series[2].0, "ch-s2n", "Series 3 (optional)", |s| &mut s.chart_dialog.series[2].0)))
+                            .child(el().grow(1.0).child(field(&d.series[2].1, "ch-s2v", "Optional values…", |s| &mut s.chart_dialog.series[2].1))),
+                    )
+                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Insert", true, cmd::apply_insert_chart))),
+            )
+        }
         Dialog::ShapeText => card(
             if s.shape_target.is_some() { "Edit shape text" } else { "Insert text box" },
             480.0,

@@ -88,6 +88,7 @@ pub enum Cmd {
     SortTable(bool),
     Shortcuts,
     ToggleSpelling,
+    CompareDocuments,
     Columns(u16),
     ToggleColumnSep,
     ColumnsOptions,
@@ -105,6 +106,8 @@ pub enum Cmd {
     /// Insert an equation, or edit the one beside the caret or selected.
     Equation,
     InsertTextBox,
+    InsertShape,
+    InsertChart,
     /// Bring back a saved version (replacing the document, unsaved) or open it as a copy.
     RestoreVersion(usize),
     OpenVersion(usize),
@@ -523,6 +526,39 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.prefs.spellcheck = !s.prefs.spellcheck;
             s.prefs.save();
         }
+        Cmd::CompareDocuments => {
+            let opts = FileDialogOptions::new()
+                .filter("Documents", &["docx", "odt", "doc", "txt", "md", "html", "htm"])
+                .filter("Word", &["docx", "doc"])
+                .filter("OpenDocument", &["odt"]);
+            tx.open_file(opts, |s: &mut App, r, tx| {
+                let Ok(Some(path)) = r else { return };
+                match std::fs::read(&path)
+                    .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
+                    .and_then(|bytes| quire_formats::open(&bytes, &path.to_string_lossy()).map_err(|e| format!("Couldn't open {}: {e}", path.display())))
+                {
+                    Ok(other) => {
+                        let author = s.prefs.author.clone();
+                        let date = crate::comments::now_iso();
+                        let diff = quire_model::compare_documents(&s.ed.doc, &other, &author, &date);
+                        let n = diff.changes().len();
+                        let base_name = s.display_name();
+                        let other_name = path.file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "Comparison".into());
+                        s.load_doc(diff, None);
+                        s.title = TextEdit::new(format!("Comparison of {base_name} and {other_name}"));
+                        s.ed.version = s.ed.version.wrapping_add(1);
+                        s.preload_images();
+                        tx.scroll_to_instant(DOC_SCROLL, 0.0, 0.0);
+                        if n == 0 {
+                            s.toast("Documents are identical");
+                        } else {
+                            s.toast(format!("Found {n} difference{} — review beside the page", if n == 1 { "" } else { "s" }));
+                        }
+                    }
+                    Err(e) => s.dialog = Some(Dialog::Error(e)),
+                }
+            });
+        }
         Cmd::Columns(n) => {
             edit_caret_section(s, |sect| {
                 sect.columns = n;
@@ -581,6 +617,32 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.shape_target = None;
             s.dialog = Some(Dialog::ShapeText);
             tx.focus("shape-text", true);
+        }
+        Cmd::InsertShape => {
+            s.shape_dialog = crate::state::ShapeDialog {
+                kind: 1,
+                label: TextEdit::new(""),
+                width: TextEdit::new("2.5"),
+                height: TextEdit::new("1.2"),
+                fill: Some(Rgb(0xD3E3FD)),
+                stroke: Some(Rgb(0x0B57D0)),
+            };
+            s.dialog = Some(Dialog::InsertShape);
+            tx.focus("shape-label", true);
+        }
+        Cmd::InsertChart => {
+            s.chart_dialog = crate::state::ChartDialog {
+                kind: 0,
+                title: TextEdit::new("Quarterly Revenue"),
+                categories: TextEdit::new("Q1, Q2, Q3, Q4"),
+                series: [
+                    (TextEdit::new("2025"), TextEdit::new("12, 18, 15, 22")),
+                    (TextEdit::new("2026"), TextEdit::new("15, 21, 19, 28")),
+                    (TextEdit::new(""), TextEdit::new("")),
+                ],
+            };
+            s.dialog = Some(Dialog::InsertChart);
+            tx.focus("chart-title", true);
         }
         Cmd::VersionHistory => match s.path.clone() {
             Some(p) => {
@@ -1718,6 +1780,45 @@ pub fn edit_shape_text(s: &mut App, pos: Pos, part_idx: usize, tx: &mut Tx) {
 }
 
 /// Applies the edited text to the target shape/text box, or inserts a new text box.
+pub fn apply_insert_shape(s: &mut App, tx: &mut Tx) {
+    const PRSTS: &[&str] = &["rect", "roundRect", "ellipse", "diamond", "rightArrow", "star5", "wedgeRoundRectCallout", "line"];
+    let d = &s.shape_dialog;
+    let prst = PRSTS.get(d.kind).copied().unwrap_or("rect");
+    let w_pt = (d.width.text.trim().parse::<f32>().unwrap_or(2.5).clamp(0.3, 8.0)) * 72.0;
+    let h_pt = (d.height.text.trim().parse::<f32>().unwrap_or(1.2).clamp(0.2, 8.0)) * 72.0;
+    let shape = quire_formats::docx::preset_shape(prst, d.label.text.trim(), w_pt, h_pt, d.fill, d.stroke, 1.0);
+    s.ed.now = s.now;
+    s.ed.insert_inline(Inline::Shape(Arc::new(shape)));
+    s.dialog = None;
+    tx.blur();
+    s.after_edit(tx);
+}
+
+pub fn apply_insert_chart(s: &mut App, tx: &mut Tx) {
+    const KINDS: &[&str] = &["col", "bar", "line", "pie"];
+    let d = &s.chart_dialog;
+    let kind = KINDS.get(d.kind).copied().unwrap_or("col");
+    let cats: Vec<String> = d.categories.text.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect();
+    let cats = if cats.is_empty() { vec!["A".into(), "B".into(), "C".into()] } else { cats };
+    let mut series: Vec<(String, Vec<f64>)> = Vec::new();
+    for (i, (name, vals)) in d.series.iter().enumerate() {
+        let nums: Vec<f64> = vals.text.split(',').filter_map(|v| v.trim().parse::<f64>().ok()).collect();
+        if !nums.is_empty() {
+            let n = name.text.trim();
+            series.push((if n.is_empty() { format!("Series {}", i + 1) } else { n.to_owned() }, nums));
+        }
+    }
+    if series.is_empty() {
+        series.push(("Series 1".into(), vec![10.0, 20.0, 15.0]));
+    }
+    let chart = quire_formats::docx::chart_drawing(kind, d.title.text.trim(), &cats, &series, 380.0, 220.0);
+    s.ed.now = s.now;
+    s.ed.insert_inline(Inline::Shape(Arc::new(chart)));
+    s.dialog = None;
+    tx.blur();
+    s.after_edit(tx);
+}
+
 pub fn apply_shape_text(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
     tx.blur();

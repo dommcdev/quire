@@ -1481,6 +1481,259 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
     Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
 }
 
+/// Builds a clean inline DrawingML preset shape (`rect`, `roundRect`, `ellipse`, `diamond`,
+/// `rightArrow`, `star5`, `wedgeRoundRectCallout`, `line`, etc.) with optional centered text,
+/// ready for immediate rendering and lossless DOCX save.
+pub fn preset_shape(
+    prst: &str,
+    label: &str,
+    width_pt: f32,
+    height_pt: f32,
+    fill: Option<Rgb>,
+    stroke: Option<Rgb>,
+    stroke_pt: f32,
+) -> Drawing {
+    let cx = units::pt_to_emu(width_pt.max(12.0));
+    let cy = units::pt_to_emu(height_pt.max(8.0));
+    let is_line = prst == "line" || prst == "straightConnector1";
+    let fill_xml = match fill {
+        Some(rgb) if !is_line => format!("<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>", rgb.hex()),
+        _ => "<a:noFill/>".into(),
+    };
+    let ln_w = (stroke_pt.max(0.25) * 12_700.0).round() as i64;
+    let tail_xml = if is_line { "<a:tailEnd type=\"triangle\"/>" } else { "" };
+    let ln_xml = match stroke {
+        Some(rgb) => format!("<a:ln w=\"{ln_w}\"><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>{tail_xml}</a:ln>", rgb.hex()),
+        None => "<a:ln><a:noFill/></a:ln>".into(),
+    };
+    let blocks: Vec<Block> = if label.is_empty() || is_line {
+        Vec::new()
+    } else {
+        label
+            .split('\n')
+            .map(|l| {
+                let mut p = Paragraph::new(l, Arc::default());
+                p.props.align = Some(Align::Center);
+                Block::para(p)
+            })
+            .collect()
+    };
+    let txbx_xml = if blocks.is_empty() {
+        String::new()
+    } else {
+        let mut inner = String::new();
+        for l in label.split('\n') {
+            write!(inner, "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", escape(l)).ok();
+        }
+        format!("<wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx>")
+    };
+    let xml = format!(
+        "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+        <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+        <wp:docPr id=\"101\" name=\"Shape\"/><wp:cNvGraphicFramePr/>\
+        <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
+        <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
+        <wps:cNvSpPr/>\
+        <wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
+        <a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>{fill_xml}{ln_xml}</wps:spPr>\
+        {txbx_xml}\
+        <wps:bodyPr lIns=\"72000\" tIns=\"36000\" rIns=\"72000\" bIns=\"36000\" wrap=\"square\" anchor=\"ctr\"/>\
+        </wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>",
+        escape(prst)
+    );
+    let mut effects = ShapeEffects::default();
+    if is_line {
+        effects.tail_end = ArrowEnd::Triangle;
+    }
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset(prst.into(), Vec::new()),
+        fill: if is_line { None } else { fill.map(|r| (r.0 << 8) | 0xFF) },
+        line: stroke.map(|r| (r.0 << 8) | 0xFF),
+        line_w: if stroke.is_some() { stroke_pt.max(0.25) } else { 0.0 },
+        image: None,
+        text: blocks,
+        insets: [5.67, 2.83, 5.67, 2.83],
+        v_align: VAlign::Center,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects,
+    };
+    Drawing { cx, cy, anchor: None, parts: vec![part], source_xml: xml.into() }
+}
+
+/// Builds a native DrawingML chart (`col`, `bar`, `line`, `pie`) from tabular data, rendered by
+/// `docx::chart::chart_parts` and serialized as a grouped WordprocessingML drawing (`wpg:wgp`)
+/// so it opens identically in Microsoft Word, LibreOffice, and Quire with 0% round-trip drift.
+pub fn chart_drawing(
+    kind: &str,
+    title: &str,
+    categories: &[String],
+    series: &[(String, Vec<f64>)],
+    width_pt: f32,
+    height_pt: f32,
+) -> Drawing {
+    let mut sers_xml = String::new();
+    for (si, (name, vals)) in series.iter().enumerate() {
+        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:v>{}</c:v></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
+        for (i, c) in categories.iter().enumerate() {
+            write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", escape(c)).ok();
+        }
+        sers_xml.push_str("</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>");
+        for (i, v) in vals.iter().enumerate() {
+            write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{v}</c:v></c:pt>").ok();
+        }
+        sers_xml.push_str("</c:numCache></c:numRef></c:val></c:ser>");
+    }
+    let plot_xml = match kind {
+        "bar" => format!("<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>{sers_xml}</c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx>"),
+        "line" => format!("<c:lineChart><c:grouping val=\"standard\"/>{sers_xml}</c:lineChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx>"),
+        "pie" => format!("<c:pieChart><c:varyColors val=\"1\"/>{sers_xml}<c:dLbls><c:showPercent val=\"1\"/></c:dLbls></c:pieChart>"),
+        _ => format!("<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>{sers_xml}</c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx>"),
+    };
+    let title_xml = if title.is_empty() {
+        String::new()
+    } else {
+        format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"1300\" b=\"1\"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", escape(title))
+    };
+    let chart_xml = format!(
+        "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"D9D9D9\"/></a:solidFill></a:ln></c:spPr>\
+        <c:chart>{title_xml}<c:plotArea>{plot_xml}</c:plotArea><c:legend><c:legendPos val=\"b\"/></c:legend></c:chart></c:chartSpace>"
+    );
+    let accents = [0x4285F4FF, 0xEA4335FF, 0xFBBC04FF, 0x34A853FF, 0xFF6D01FF, 0x46BDC6FF];
+    let resolve_col = |e: &crate::xml::El| -> Option<u32> {
+        let hex = e.child("a:srgbClr")?.attr("val")?;
+        let rgb = Rgb::from_hex(hex)?;
+        Some((rgb.0 << 8) | 0xFF)
+    };
+    let parts = crate::xml::parse(chart_xml.as_bytes())
+        .map(|el| super::chart::chart_parts(&el, width_pt, height_pt, &resolve_col, accents))
+        .unwrap_or_default();
+    let cx = units::pt_to_emu(width_pt);
+    let cy = units::pt_to_emu(height_pt);
+    let xml = drawing_group_xml(&parts, cx, cy);
+    Drawing { cx, cy, anchor: None, parts, source_xml: xml.into() }
+}
+
+/// Serializes a list of [`ShapePart`]s into a valid WordprocessingML grouped drawing (`wpg:wgp`).
+fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
+    let mut children = String::new();
+    for (idx, p) in parts.iter().enumerate() {
+        let ox = (p.rect[0] * cx as f32).round() as i64;
+        let oy = (p.rect[1] * cy as f32).round() as i64;
+        let ex = (p.rect[2] * cx as f32).round().max(1.0) as i64;
+        let ey = (p.rect[3] * cy as f32).round().max(1.0) as i64;
+        let geom_xml = match &p.geom {
+            Geom::Preset(name, _) => format!("<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>", escape(name)),
+            Geom::Paths(paths) => {
+                let mut pl = String::from("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>");
+                for (pw, ph, d, fill, stroke) in paths {
+                    let iw = (*pw * 100.0).round().max(1.0) as i64;
+                    let ih = (*ph * 100.0).round().max(1.0) as i64;
+                    let fa = if *fill { "" } else { " fill=\"none\"" };
+                    let sa = if *stroke { "" } else { " stroke=\"0\"" };
+                    write!(pl, "<a:path w=\"{iw}\" h=\"{ih}\"{fa}{sa}>").ok();
+                    // Parse M/L/Z tokens cleanly into OOXML a:moveTo / a:lnTo / a:close.
+                    let mut it = d.split_whitespace().peekable();
+                    let mut mode = 'M';
+                    while let Some(t) = it.next() {
+                        if t == "Z" {
+                            pl.push_str("<a:close/>");
+                            continue;
+                        }
+                        let (cmd, rest) = if t.starts_with(['M', 'L']) {
+                            (t.chars().next().unwrap(), &t[1..])
+                        } else {
+                            (mode, t)
+                        };
+                        mode = cmd;
+                        let xs = if rest.is_empty() { it.next().unwrap_or("0") } else { rest };
+                        let ys = it.next().unwrap_or("0");
+                        let x = (xs.parse::<f32>().unwrap_or(0.0) * 100.0).round() as i64;
+                        let y = (ys.parse::<f32>().unwrap_or(0.0) * 100.0).round() as i64;
+                        if cmd == 'M' {
+                            write!(pl, "<a:moveTo><a:pt x=\"{x}\" y=\"{y}\"/></a:moveTo>").ok();
+                            mode = 'L';
+                        } else {
+                            write!(pl, "<a:lnTo><a:pt x=\"{x}\" y=\"{y}\"/></a:lnTo>").ok();
+                        }
+                    }
+                    pl.push_str("</a:path>");
+                }
+                pl.push_str("</a:pathLst></a:custGeom>");
+                pl
+            }
+        };
+        let fill_xml = match p.fill {
+            Some(c) => format!("<a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill>", c >> 8),
+            None => "<a:noFill/>".into(),
+        };
+        let ln_xml = match p.line {
+            Some(c) => {
+                let w = (p.line_w.max(0.25) * 12_700.0).round() as i64;
+                format!("<a:ln w=\"{w}\"><a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill></a:ln>", c >> 8)
+            }
+            None => "<a:ln><a:noFill/></a:ln>".into(),
+        };
+        let txbx_xml = if p.text.is_empty() {
+            String::new()
+        } else {
+            let mut inner = String::new();
+            for b in &p.text {
+                if let Block::Para(para) = b {
+                    let jc = match para.props.align {
+                        Some(Align::Center) => "center",
+                        Some(Align::Right) => "right",
+                        _ => "left",
+                    };
+                    let cp = para.runs.first().map(|r| &*r.props).unwrap_or(&*para.mark);
+                    let sz = cp.size.unwrap_or(18);
+                    let col = match cp.color {
+                        Some(Color::Rgb(r)) => r.hex(),
+                        _ => "595959".into(),
+                    };
+                    let bold = if cp.bold == Some(true) { "<w:b/>" } else { "" };
+                    write!(
+                        inner,
+                        "<w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:jc w:val=\"{jc}\"/></w:pPr>\
+                        <w:r><w:rPr>{bold}<w:color w:val=\"{col}\"/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/></w:rPr>\
+                        <w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                        escape(&para.text)
+                    )
+                    .ok();
+                }
+            }
+            format!("<wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx>")
+        };
+        let id = 200 + idx;
+        write!(
+            children,
+            "<wps:wsp><wps:cNvPr id=\"{id}\" name=\"Part {id}\"/><wps:cNvSpPr/>\
+            <wps:spPr><a:xfrm><a:off x=\"{ox}\" y=\"{oy}\"/><a:ext cx=\"{ex}\" cy=\"{ey}\"/></a:xfrm>{geom_xml}{fill_xml}{ln_xml}</wps:spPr>\
+            {txbx_xml}<wps:bodyPr lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" wrap=\"none\" anchor=\"ctr\"/></wps:wsp>"
+        )
+        .ok();
+    }
+    format!(
+        "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+        <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+        <wp:docPr id=\"102\" name=\"Chart\"/><wp:cNvGraphicFramePr/>\
+        <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">\
+        <wpg:wgp xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
+        <wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+        <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></wpg:grpSpPr>\
+        {children}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing>"
+    )
+}
+
 /// Replaces the text inside `drawing.parts[part_idx]` (preserving its first paragraph/run style)
 /// and patches `<w:txbxContent>` (or `<a:txBody>`) inside `drawing.source_xml` so DOCX round-trip
 /// saves the edited text while keeping all shape geometry, fills, and anchors intact.

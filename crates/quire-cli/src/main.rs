@@ -74,8 +74,18 @@ fn main() {
             compat::generate_fixtures(dir);
         }
         Some("compat") => compat::run_compat(&args[1..]),
+        Some("compare") => {
+            let base = open(&args[1]);
+            let rev = open(&args[2]);
+            let diff = quire_model::compare_documents(&base, &rev, "Quire Compare", "");
+            let n = diff.changes().len();
+            let fmt = quire_formats::SaveFormat::from_name(&args[3]).unwrap_or(quire_formats::SaveFormat::Docx);
+            let bytes = quire_formats::save(&diff, fmt).expect("save compare");
+            std::fs::write(&args[3], bytes).expect("write compare");
+            eprintln!("Wrote {} tracked change{} to {}", n, if n == 1 { "" } else { "s" }, args[3]);
+        }
         Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | bench [DIR]"),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | compare BASE REV OUT.docx | bench [DIR]"),
     }
 }
 

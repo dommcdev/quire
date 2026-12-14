@@ -45,6 +45,10 @@ pub enum Dialog {
     Equation,
     /// Editing text inside a shape/text box (or inserting a new text box).
     ShapeText,
+    /// Insert > Drawing… (basic DrawingML preset shapes).
+    InsertShape,
+    /// Insert > Chart… (mini-sheet chart creator).
+    InsertChart,
     /// Colour adjustments of the selected picture (applied as they're chosen).
     ImageOptions,
     /// Native print dialog (CUPS printers, Save as PDF, page ranges, copies, duplex).
@@ -78,6 +82,28 @@ pub struct ColumnsDialog {
     pub count: u16,
     pub spacing: TextEdit,
     pub sep: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ShapeDialog {
+    /// Index into preset list (Rectangle, Rounded, Ellipse, Diamond, Arrow, Star, Callout, Line Arrow).
+    pub kind: usize,
+    pub label: TextEdit,
+    pub width: TextEdit,
+    pub height: TextEdit,
+    pub fill: Option<Rgb>,
+    pub stroke: Option<Rgb>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ChartDialog {
+    /// 0 = Column, 1 = Bar, 2 = Line, 3 = Pie.
+    pub kind: usize,
+    pub title: TextEdit,
+    /// Comma-separated category labels (e.g. `Q1, Q2, Q3, Q4`).
+    pub categories: TextEdit,
+    /// Up to 3 series `(name, comma-separated numbers)`.
+    pub series: [(TextEdit, TextEdit); 3],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -223,12 +249,15 @@ pub struct App {
     pub columns_dialog: ColumnsDialog,
     pub prefs_dialog: PrefsDialog,
     pub versions: Vec<crate::history::Version>,
-    /// The equation being typed, and the one it replaces (its object's position).
+    /// The equation being typed, active palette tab, and the one it replaces (its object's position).
     pub equation: TextEdit,
+    pub equation_tab: usize,
     pub equation_target: Option<Pos>,
     /// Text being edited for a shape/text box, and the target `(object pos, part index)` (`None` = insert new).
     pub shape_text: TextEdit,
     pub shape_target: Option<(Pos, usize)>,
+    pub shape_dialog: ShapeDialog,
+    pub chart_dialog: ChartDialog,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -264,13 +293,16 @@ pub struct App {
     pub want_media: std::cell::RefCell<Vec<Arc<str>>>,
     pub images_ready: usize,
     pub fonts: Vec<String>,
-    /// Input-method composition shown at the caret.
+    /// Input-method composition shown at the caret, plus optional cursor byte range inside it.
     pub preedit: String,
+    pub preedit_cursor: Option<(usize, usize)>,
     pub toast: Option<(String, f64)>,
     pub now: f64,
     /// Caret blink phase reset time.
     pub blink_epoch: f64,
     pub drag_anchor: Option<Pos>,
+    /// Drag-and-drop move of selected text: `(press_pos, press_xy, drop_target)`.
+    pub text_drag: Option<(Pos, (f32, f32), Option<Pos>)>,
     pub img_drag: Option<ImgDrag>,
     /// The image being cropped (its handles crop rather than resize).
     pub crop_mode: Option<Pos>,
@@ -346,9 +378,12 @@ impl App {
             prefs_dialog: Default::default(),
             versions: Vec::new(),
             equation: TextEdit::default(),
+            equation_tab: 0,
             equation_target: None,
             shape_text: TextEdit::default(),
             shape_target: None,
+            shape_dialog: ShapeDialog::default(),
+            chart_dialog: ChartDialog::default(),
             menu: None,
             dropdown: None,
             dialog: None,
@@ -375,10 +410,12 @@ impl App {
             images_ready: 0,
             fonts: Vec::new(),
             preedit: String::new(),
+            preedit_cursor: None,
             toast: None,
             now: 0.0,
             blink_epoch: 0.0,
             drag_anchor: None,
+            text_drag: None,
             img_drag: None,
             crop_mode: None,
             col_drag: None,
@@ -580,8 +617,10 @@ impl App {
         self.want_media.borrow_mut().clear();
         self.images_ready = 0;
         self.preedit.clear();
+        self.preedit_cursor = None;
         self.toast = None;
         self.drag_anchor = None;
+        self.text_drag = None;
         self.img_drag = None;
         self.crop_mode = None;
         self.col_drag = None;

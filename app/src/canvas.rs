@@ -475,17 +475,34 @@ fn page_el(app: &App, i: usize) -> El {
                 kids.push(rect(x, y, w, h, theme::selection(), k));
             }
         }
+        // Drop-target caret while dragging selected text to a new position.
+        if let Some((_, _, Some(drop_pos))) = &app.text_drag
+            && let Some((p, x, y, h)) = app.layout.caret(drop_pos, app.caret_page)
+            && p as usize == i
+        {
+            kids.push(el().absolute(x * k - 1.0, y * k).size(2.0, (h * k).max(10.0)).fill(theme::accent()));
+        }
     } else if let Some((p, x, y, h)) = app.layout.caret(&sel.focus, app.caret_page)
         && p as usize == i
     {
-        // Composition text sits at the caret, underlined.
+        // Composition text sits inline at the caret with a crisp backdrop, underline, and preedit cursor.
         let mut cx = x;
         if !app.preedit.is_empty() {
-            let size = h * 0.8;
+            let size = (h * 0.8).max(9.0);
             let st = TextStyle::new(size * k, 400.0);
+            let char_w = |s: &str| -> f32 {
+                s.chars().map(|c| if c.is_ascii() { size * 0.56 } else { size * 0.96 }).sum()
+            };
+            let full_w = char_w(&app.preedit).max(size * 0.6);
+            kids.push(rect(x - 1.0, y, full_w + 2.0, h, Color::srgba_u8(255, 255, 255, 240), k));
             kids.push(text(app.preedit.clone()).font(st).color(Color::BLACK).absolute(x * k, y * k));
-            cx += size * 0.55 * app.preedit.chars().count() as f32;
-            kids.push(rect(x, y + h, cx - x, 0.75, Color::BLACK, k));
+            kids.push(rect(x, y + h - 0.5, full_w, 1.0, theme::accent(), k));
+            let cur_byte = app
+                .preedit_cursor
+                .map(|(_, e)| e.min(app.preedit.len()))
+                .unwrap_or(app.preedit.len());
+            let prefix = app.preedit.get(..cur_byte).unwrap_or(&app.preedit);
+            cx += char_w(prefix);
         }
         let phase = ((app.now - app.blink_epoch) / 0.53) as i64;
         let visible = phase % 2 == 0 || app.now - app.blink_epoch > 10.0;
@@ -1026,6 +1043,21 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             let Some((p, pos)) = hit(s, i, d.x, d.y, want_hf) else { return };
             s.caret_page = Some(p);
             let extend = d.press_mods().shift && pos.story == s.ed.sel.anchor.story;
+            // Pressing inside an existing selection arms drag-and-drop move.
+            if d.clicks == 1
+                && !extend
+                && !d.press_mods().cmd
+                && !s.ed.sel.is_collapsed()
+                && pos.story == s.ed.sel.start().story
+                && pos >= *s.ed.sel.start()
+                && pos <= *s.ed.sel.end()
+            {
+                s.text_drag = Some((pos, (d.x, d.y), None));
+                s.goal_x = None;
+                s.blink_epoch = s.now;
+                tx.blur();
+                return;
+            }
             if want_hf && !editing_hf {
                 s.ed.move_to(pos, false);
             } else if d.clicks == 2 && !want_hf {
@@ -1097,6 +1129,20 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 s.img_drag = Some(dr);
                 return;
             }
+            if let Some((press_pos, (sx, sy), mut drop_pos)) = s.text_drag.take() {
+                let moved = (d.x - sx).hypot(d.y - sy) > 4.0 || drop_pos.is_some();
+                if moved {
+                    let in_hf = !matches!(s.ed.sel.focus.story, Story::Body);
+                    if let Some((p, pos)) = hit(s, i, d.x, d.y, in_hf)
+                        && pos.story == s.ed.sel.start().story
+                    {
+                        s.caret_page = Some(p);
+                        drop_pos = Some(pos);
+                    }
+                }
+                s.text_drag = Some((press_pos, (sx, sy), drop_pos));
+                return;
+            }
             if d.clicks >= 2 {
                 return;
             }
@@ -1116,6 +1162,19 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         }
         Phase::Up => {
             s.drag_anchor = None;
+            if let Some((press_pos, _, drop_pos)) = s.text_drag.take() {
+                if !d.cancelled() {
+                    if let Some(target) = drop_pos {
+                        if s.ed.move_selection(target) {
+                            s.after_edit(tx);
+                        }
+                    } else {
+                        s.ed.move_to(press_pos, false);
+                        s.after_move(tx);
+                    }
+                }
+                return;
+            }
             if let Some((tb, n, x)) = s.col_drag.take() {
                 if !d.cancelled() {
                     resize_column(s, &tb, n, x, tx);
