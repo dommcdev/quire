@@ -83,9 +83,9 @@ Google Docs' editor, minus the cloud:
   tracked changes LibreOffice shows.
 - **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
   colour.
-- **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
-  dictionaries; on Arch `pacman -S hunspell-en_us`), smart quotes, automatic lists, paint
-  format.
+- **Tools:** find and replace (match case, regular expressions with $1 groups in replacements),
+  word count, spell check with suggestions (system Hunspell dictionaries; on Arch `pacman -S
+  hunspell-en_us`), smart quotes, automatic lists, paint format.
 - **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; version history (a copy
   kept on every save, newest 50: restore or open a copy, Ctrl+Alt+Shift+H); save DOCX/ODT;
   download PDF/TXT/MD/HTML; print (through the system PDF viewer); rich copy/paste with other

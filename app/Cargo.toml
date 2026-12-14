@@ -13,6 +13,7 @@ quire-model.workspace = true
 quire-formats.workspace = true
 quire-layout.workspace = true
 quire-pdf.workspace = true
+regex = { version = "1.13", default-features = false, features = ["std", "unicode"] }
 
 [features]
 # Headless flags (--snap, --script, …) in release builds.

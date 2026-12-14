@@ -131,7 +131,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         s.images_ready = ready;
         changed = true;
     }
-    if (s.dialog == Some(Dialog::FindReplace) || s.find_bar) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case) {
+    if (s.dialog == Some(Dialog::FindReplace) || s.find_bar) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case || s.find.regex != s.find.searched_regex) {
         s.run_find();
         changed = true;
     }

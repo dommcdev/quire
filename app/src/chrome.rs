@@ -1187,8 +1187,20 @@ pub fn dialog(s: &App) -> Option<El> {
                                         s.run_find();
                                     }),
                             )
+                            .child(
+                                row()
+                                    .gap(6.0)
+                                    .center_y()
+                                    .child(el().size(16.0, 16.0).radius(3.0).outline(1.5, 0.0, theme::icon()).fill(if s.find.regex { theme::accent() } else { Color::TRANSPARENT }))
+                                    .child(text("Regular expressions").font(theme::UI_SMALL).color(theme::text()))
+                                    .help("Patterns like \\d+ or (\\w+)@; use $1 in the replacement")
+                                    .on_press(|s: &mut App| {
+                                        s.find.regex = !s.find.regex;
+                                        s.run_find();
+                                    }),
+                            )
                             .child(spacer())
-                            .child(text(status).font(theme::UI_SMALL).color(theme::text_dim())),
+                            .child(text(s.find.error.clone().unwrap_or(status)).font(theme::UI_SMALL).color(if s.find.error.is_some() { Color::srgb(0xD93025) } else { theme::text_dim() })),
                     )
                     .child(
                         row()

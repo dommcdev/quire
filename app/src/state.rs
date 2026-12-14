@@ -109,12 +109,17 @@ pub struct Find {
     pub query: TextEdit,
     pub replace: TextEdit,
     pub match_case: bool,
+    /// The query is a regular expression (replacements may use `$1`, `${name}`).
+    pub regex: bool,
+    /// Why the regular expression didn't compile.
+    pub error: Option<String>,
     /// Matches as (path, byte range) in the body.
     pub matches: Vec<(Path_, std::ops::Range<usize>)>,
     pub current: usize,
     /// The query `matches` were found for (poll re-runs find when the field changes).
     pub searched: String,
     pub searched_case: bool,
+    pub searched_regex: bool,
 }
 
 pub type Path_ = quire_model::Path;
@@ -639,11 +644,29 @@ impl App {
         let q = self.find.query.text.clone();
         self.find.searched = q.clone();
         self.find.searched_case = self.find.match_case;
+        self.find.searched_regex = self.find.regex;
         self.find.matches.clear();
+        self.find.error = None;
         if q.is_empty() {
             return;
         }
         let case = self.find.match_case;
+        if self.find.regex {
+            match self.find_regex() {
+                Ok(re) => {
+                    for path in self.ed.doc.para_paths(Story::Body) {
+                        let Some(p) = self.ed.doc.para(Story::Body, &path) else { continue };
+                        for m in re.find_iter(&p.text).filter(|m| !m.is_empty()) {
+                            self.find.matches.push((path.clone(), m.range()));
+                        }
+                    }
+                }
+                Err(e) => self.find.error = Some(e),
+            }
+            let caret = self.ed.sel.start().clone();
+            self.find.current = self.find.matches.iter().position(|(p, r)| Pos { story: Story::Body, path: p.clone(), offset: r.start as u32 } >= caret).unwrap_or(0);
+            return;
+        }
         let needle = if case { q.clone() } else { q.to_lowercase() };
         for path in self.ed.doc.para_paths(Story::Body) {
             let Some(p) = self.ed.doc.para(Story::Body, &path) else { continue };
@@ -667,6 +690,29 @@ impl App {
             .iter()
             .position(|(p, r)| Pos { story: Story::Body, path: p.clone(), offset: r.start as u32 } >= caret)
             .unwrap_or(0);
+    }
+
+    /// The query as a regular expression (case-insensitive unless Match case).
+    fn find_regex(&self) -> Result<regex::Regex, String> {
+        regex::RegexBuilder::new(&self.find.query.text).case_insensitive(!self.find.match_case).build().map_err(|e| e.to_string().lines().last().unwrap_or("Invalid pattern").trim().to_owned())
+    }
+
+    /// What a match is replaced with: the replacement text, with `$1`… filled in for a regular
+    /// expression.
+    fn replacement(&self, path: &Path_, r: &std::ops::Range<usize>) -> String {
+        let rep = self.find.replace.text.clone();
+        if !self.find.regex {
+            return rep;
+        }
+        let (Ok(re), Some(p)) = (self.find_regex(), self.ed.doc.para(Story::Body, path)) else { return rep };
+        match re.captures_at(&p.text, r.start).filter(|c| c.get(0).is_some_and(|m| m.range() == *r)) {
+            Some(c) => {
+                let mut out = String::new();
+                c.expand(&rep, &mut out);
+                out
+            }
+            None => rep,
+        }
     }
 
     pub fn select_match(&mut self, tx: &mut Tx) {
@@ -694,7 +740,7 @@ impl App {
             self.find_step(true, tx);
             return;
         };
-        let rep = self.find.replace.text.clone();
+        let rep = self.replacement(&path, &r);
         self.ed.sel = Selection { anchor: Pos::new(Story::Body, path.clone(), r.start), focus: Pos::new(Story::Body, path, r.end) };
         self.ed.type_text(&rep);
         self.ed.break_group();
@@ -705,19 +751,19 @@ impl App {
 
     pub fn replace_all(&mut self, tx: &mut Tx) -> usize {
         self.run_find();
-        let rep = self.find.replace.text.clone();
         let matches = std::mem::take(&mut self.find.matches);
         if matches.is_empty() {
             return 0;
         }
+        let reps: Vec<String> = matches.iter().map(|(p, r)| self.replacement(p, r)).collect();
         self.ed.checkpoint(EditKind::Other);
         // Replace from the end so earlier ranges stay valid.
-        for (path, r) in matches.iter().rev() {
+        for ((path, r), rep) in matches.iter().zip(&reps).rev() {
             let a = Pos::new(Story::Body, path.clone(), r.start);
             let b = Pos::new(Story::Body, path.clone(), r.end);
             let props = self.ed.doc.para_at(&a).map(|p| p.props_at(r.start + 1)).unwrap_or_default();
             let at = self.ed.doc.delete_range(&a, &b);
-            self.ed.doc.insert_text(&at, &rep, &props);
+            self.ed.doc.insert_text(&at, rep, &props);
         }
         self.ed.break_group();
         self.after_edit(tx);
