@@ -6,7 +6,7 @@ use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
 use quire_model::units;
 use quire_model::*;
 use rune::tok::{Family, TextStyle};
-use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::state::{App, DOC_SCROLL, PAGE_GAP};
 use crate::theme;
@@ -17,11 +17,11 @@ pub fn rgb(c: Rgb) -> Color {
 
 /// One run of text drawn with its baseline at `baseline` (page points).
 fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
-    frag_marked(s, st, x, baseline, k, &[], out);
+    frag_marked(s, st, x, 0.0, baseline, k, &[], out);
 }
 
 /// `frag` with misspelled byte ranges (relative to `s`) underlined in red waves.
-fn frag_marked(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], out: &mut Vec<El>) {
+fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], out: &mut Vec<El>) {
     if s.is_empty() || st.hidden {
         return;
     }
@@ -35,8 +35,14 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, misspelle
     }
     let base = baseline - st.shift;
     let y0 = (base - st.css_ascent) * k;
+    // Rune's `scale_xy` scales around the element's center; shift right so the scaled left edge stays at `x`.
+    let sx_shift = if (st.scale_x - 1.0).abs() > 0.005 && frag_w > 0.0 {
+        frag_w * (1.0 - 1.0 / st.scale_x) * 0.5
+    } else {
+        0.0
+    };
     let make = |dx: f32, dy: f32, col: Color| {
-        let mut el = text(s.to_owned()).font(ts.clone()).color(col).absolute((x + dx) * k, y0 + dy * k);
+        let mut el = text(s.to_owned()).font(ts.clone()).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
         if (st.scale_x - 1.0).abs() > 0.005 {
             el = el.scale_xy(st.scale_x, 1.0);
         }
@@ -124,7 +130,7 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
                 .filter(|&&(a, b)| a < fb && b > fa && typing_at.is_none_or(|c| c < a || c > b))
                 .map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa))
                 .collect();
-            frag_marked(s, st, x, baseline, k, &marks, out);
+            frag_marked(s, st, x, f.w, baseline, k, &marks, out);
             let thick = st.underline_thickness.max(0.6);
             if st.underline != Underline::None {
                 let y = baseline - st.shift - st.underline_pos;
@@ -474,9 +480,16 @@ fn page_el(app: &App, i: usize) -> El {
                 image_frame(app, &img, &b, k, &mut kids);
             }
         }
-    } else if let Some((_, drawing, b)) = shape {
+    } else if let Some((pos, drawing, b)) = shape {
         if b.page as usize == i {
-            shape_frame(app, &drawing, &b, k, &mut kids);
+            if app.inline_shape_edit
+                && let Some((ref tpos, part_idx)) = app.shape_target
+                && *tpos == pos
+            {
+                shape_inline_editor(app, &drawing, part_idx, &b, k, &mut kids);
+            } else {
+                shape_frame(app, &drawing, &b, k, &mut kids);
+            }
         }
     } else if !sel.is_collapsed() {
         for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
@@ -891,6 +904,82 @@ fn shape_frame(app: &App, d: &Drawing, b: &quire_layout::ImageBox, k: f32, kids:
     kids.push(bar.key("shape-bar"));
 }
 
+/// Direct on-canvas inline text editor mounted over a shape/text box's bounds, with a compact
+/// floating Done/Cancel bar below.
+fn shape_inline_editor(app: &App, d: &Drawing, part_idx: usize, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let blue = Color::srgb(0x1A73E8);
+    let [rx, ry, rw, rh] = d.parts.get(part_idx).map_or([0.0, 0.0, 1.0, 1.0], |p| p.rect);
+    let (px, py, pw, ph) = (b.x + rx * b.w, b.y + ry * b.h, (rw * b.w).max(60.0), (rh * b.h).max(24.0));
+    let font_pt = d
+        .parts
+        .get(part_idx)
+        .and_then(|p| p.text.iter().find_map(|bl| bl.as_para()))
+        .and_then(|p| p.runs.first().and_then(|r| r.props.size).or(p.mark.size))
+        .map(|hp| hp as f32 / 2.0)
+        .unwrap_or(11.0);
+    let ts = TextStyle::new((font_pt * k).clamp(10.0, 28.0), 400.0);
+    let box_bg = d
+        .parts
+        .get(part_idx)
+        .and_then(|p| p.fill)
+        .map(|rgba| Color::srgba_u8((rgba >> 24) as u8, (rgba >> 16) as u8, (rgba >> 8) as u8, 255))
+        .unwrap_or(Color::WHITE);
+    kids.push(
+        el().absolute(px * k, py * k)
+            .size(pw * k, ph * k)
+            .radius(4.0)
+            .fill(box_bg)
+            .outline(2.0, 0.0, blue)
+            .px(6.0)
+            .py(4.0)
+            .child(
+                text_input(&app.shape_text, ts)
+                    .key("inline-shape-edit")
+                    .w_full()
+                    .h_full()
+                    .color(Color::srgb(0x1F1F1F))
+                    .placeholder("Type text…", Color::srgb(0x747775))
+                    .on_edit(|s: &mut App| &mut s.shape_text)
+                    .on_submit(|s: &mut App, tx: &mut Tx| crate::cmd::apply_shape_text(s, tx)),
+            )
+            .key("inline-shape-box"),
+    );
+    let page = &app.layout.pages[b.page as usize];
+    let (bar_w, bar_h) = (176.0, 30.0);
+    let bx = (px * k).clamp(4.0, (page.w * k - bar_w - 4.0).max(4.0));
+    let mut by = (py + ph) * k + 6.0;
+    if by + bar_h > page.h * k - 4.0 {
+        by = (py * k - bar_h - 6.0).max(4.0);
+    }
+    let pill = |label: &'static str, primary: bool, f: fn(&mut App, &mut Tx)| {
+        row()
+            .h(22.0)
+            .px(9.0)
+            .center_y()
+            .radius(4.0)
+            .fill(if primary { theme::accent() } else { Color::TRANSPARENT })
+            .hover(if primary { Color::srgb(0x0842A0) } else { theme::hover() })
+            .cursor(Cursor::Pointer)
+            .child(text(label).font(TextStyle::new(12.0, 500.0)).color(if primary { Color::WHITE } else { theme::text() }))
+            .on_press(move |s: &mut App, tx: &mut Tx| f(s, tx))
+    };
+    kids.push(
+        row()
+            .absolute(bx, by)
+            .h(bar_h)
+            .px(6.0)
+            .gap(4.0)
+            .center_y()
+            .radius(6.0)
+            .fill(theme::panel())
+            .shadow(2.0, 8.0, Color::srgba_u8(60, 64, 67, 60))
+            .outline(1.0, 0.0, theme::border())
+            .child(pill("Cancel", false, crate::cmd::cancel_shape_edit))
+            .child(pill("Done", true, crate::cmd::apply_shape_text))
+            .key("inline-shape-bar"),
+    );
+}
+
 /// A cropped image's crop as the share of `full` (x, y, w, h) outside `kept`.
 fn crop_of(full: (f32, f32, f32, f32), kept: (f32, f32, f32, f32)) -> [f32; 4] {
     let (fx, fy, fw, fh) = full;
@@ -1194,11 +1283,15 @@ fn hit(s: &App, i: usize, x: f32, y: f32, in_hf: bool) -> Option<(u32, Pos)> {
 
 fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
     let k = s.k();
-    let page = &s.layout.pages[i];
     s.menu = None;
     s.dropdown = None;
     match d.phase {
         Phase::Down => {
+            // Clicking outside an active inline shape editor commits the text cleanly first.
+            if s.inline_shape_edit {
+                crate::cmd::apply_shape_text(s, tx);
+            }
+            let Some(page) = s.layout.pages.get(i) else { return };
             // Clicking the text hands the rail back to the caret's comment; empty drafts close.
             s.active_comment = None;
             s.active_change = None;

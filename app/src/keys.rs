@@ -17,7 +17,11 @@ fn is(c: char, ch: char) -> bool {
 /// Keys while no text field has focus. Returns true when handled.
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.focused().is_some() {
-        // A dialog or title field has the keyboard; Escape still closes dialogs.
+        // A dialog or title field has the keyboard; Escape still closes dialogs or inline editors.
+        if ev.key == Key::Escape && s.inline_shape_edit {
+            cmd::cancel_shape_edit(s, tx);
+            return true;
+        }
         if ev.key == Key::Escape && s.dialog.is_some() {
             s.dialog = None;
             tx.blur();

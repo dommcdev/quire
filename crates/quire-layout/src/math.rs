@@ -675,12 +675,13 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
+        let col_gap = size * 0.18;
         let row_gap = size * 0.25;
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
         let mut y = -axis - total / 2.0;
-        let w = col_w.iter().sum::<f32>();
+        let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
         let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
         for (r, (asc, desc)) in rows.into_iter().zip(heights) {
             let base = y + asc;
@@ -688,7 +689,7 @@ impl MathCx<'_> {
             for (i, c) in r.into_iter().enumerate() {
                 let dx = if i % 2 == 0 { col_w[i] - c.w } else { 0.0 };
                 b.add(c, x + dx, base);
-                x += col_w[i];
+                x += col_w[i] + col_gap;
             }
             y += asc + desc + row_gap;
         }

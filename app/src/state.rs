@@ -43,8 +43,6 @@ pub enum Dialog {
     VersionHistory,
     /// An equation typed in the LaTeX-like syntax (`App::equation`), new or replacing one.
     Equation,
-    /// Editing text inside a shape/text box (or inserting a new text box).
-    ShapeText,
     /// Insert > Drawing… (basic DrawingML preset shapes).
     InsertShape,
     /// Insert > Chart… (mini-sheet chart creator).
@@ -261,6 +259,8 @@ pub struct App {
     /// Text being edited for a shape/text box, and the target `(object pos, part index)` (`None` = insert new).
     pub shape_text: TextEdit,
     pub shape_target: Option<(Pos, usize)>,
+    /// When true, `shape_text` is edited directly on canvas over the target shape instead of a modal dialog.
+    pub inline_shape_edit: bool,
     pub shape_dialog: ShapeDialog,
     pub chart_dialog: ChartDialog,
     /// Position of an existing chart being edited (`None` = insert new).
@@ -391,6 +391,7 @@ impl App {
             equation_target: None,
             shape_text: TextEdit::default(),
             shape_target: None,
+            inline_shape_edit: false,
             shape_dialog: ShapeDialog::default(),
             chart_dialog: ChartDialog::default(),
             chart_target: None,
@@ -614,6 +615,7 @@ impl App {
         self.equation_target = None;
         self.shape_text = TextEdit::default();
         self.shape_target = None;
+        self.inline_shape_edit = false;
         self.menu = None;
         self.dropdown = None;
         self.dialog = None;

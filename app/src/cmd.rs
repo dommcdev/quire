@@ -648,10 +648,15 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             tx.focus("eq-src", true);
         }
         Cmd::InsertTextBox => {
+            let pos = s.ed.sel.start().clone();
+            let tb = quire_formats::docx::text_box("", 216.0, 64.0);
+            s.ed.insert_inline(Inline::Shape(Arc::new(tb)));
+            s.ed.select_object(&pos);
             s.shape_text = TextEdit::new("");
-            s.shape_target = None;
-            s.dialog = Some(Dialog::ShapeText);
-            tx.focus("shape-text", true);
+            s.shape_target = Some((pos, 0));
+            s.inline_shape_edit = true;
+            s.dialog = None;
+            tx.focus("inline-shape-edit", true);
         }
         Cmd::InsertShape => {
             s.shape_dialog = crate::state::ShapeDialog {
@@ -1892,10 +1897,20 @@ pub fn edit_shape_text(s: &mut App, pos: Pos, part_idx: usize, tx: &mut Tx) {
             _ => None,
         })
         .unwrap_or_default();
+    s.ed.select_object(&pos);
     s.shape_text = TextEdit::new(existing);
     s.shape_target = Some((pos, part_idx));
-    s.dialog = Some(Dialog::ShapeText);
-    tx.focus("shape-text", true);
+    s.inline_shape_edit = true;
+    s.dialog = None;
+    tx.focus("inline-shape-edit", true);
+}
+
+/// Cancels direct on-canvas shape text editing without modifying the shape.
+pub fn cancel_shape_edit(s: &mut App, tx: &mut Tx) {
+    s.inline_shape_edit = false;
+    s.shape_target = None;
+    s.dialog = None;
+    tx.blur();
 }
 
 /// Applies the edited text to the target shape/text box, or inserts a new text box.
@@ -1947,6 +1962,7 @@ pub fn apply_insert_chart(s: &mut App, tx: &mut Tx) {
 
 pub fn apply_shape_text(s: &mut App, tx: &mut Tx) {
     s.dialog = None;
+    s.inline_shape_edit = false;
     tx.blur();
     let txt = s.shape_text.text.clone();
     s.ed.now = s.now;
@@ -1955,6 +1971,7 @@ pub fn apply_shape_text(s: &mut App, tx: &mut Tx) {
             s.ed.update_shape(&pos, |d| {
                 quire_formats::docx::set_shape_text(d, part_idx, &txt);
             });
+            s.ed.select_object(&pos);
         }
         None => {
             let trimmed = txt.trim();

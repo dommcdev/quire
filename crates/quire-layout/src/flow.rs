@@ -1447,9 +1447,13 @@ impl<'a> Paginator<'a> {
             let first_len = ch.len_utf8();
             let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
             let mut cap_style = eng.shaper.draw_style(doc, para_style.as_deref(), &para.props_at(first_len)).0;
-            let base_lh = (cap_style.size * 1.15).max(12.0);
+            let old_size = cap_style.size.max(1.0);
+            let base_lh = (old_size * 1.15).max(12.0);
             let lines = dc.lines.clamp(2, 10) as f32;
             cap_style.size = base_lh * lines * 1.08;
+            let ratio = cap_style.size / old_size;
+            cap_style.css_ascent *= ratio;
+            cap_style.css_descent *= ratio;
             let cap_txt: Arc<str> = ch.to_string().into();
             let cap_w = eng.shaper.measure(&cap_txt, &cap_style);
             let cap_h = base_lh * lines;

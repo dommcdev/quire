@@ -60,40 +60,50 @@ Google Docs' editor, minus the cloud:
   images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX,
   ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and
-  custom geometry including callouts and clouds, theme colours, outlines, text turned with its
-  shape, vertical and unwrapped text boxes), can be inserted (Insert > Text box) or edited by
-  double-clicking them, and save back to DOCX preserving shape styling. Watermarks (Word's VML
+  custom geometry including callouts, stars, arrows, flowcharts, braces, connectors and clouds,
+  linear gradients, dashed outlines, arrow heads, drop shadows, theme colours, text turned with its
+  shape, vertical and unwrapped text boxes). Insert via Insert > Text box or Insert > Drawing; click
+  any shape to select, drag its 8 handles to resize, drag floating shapes to move, switch wrapping
+  or fill colour from its floating bar, or double-click to edit text directly inline on the page —
+  patching OOXML geometry and text in place for lossless DOCX round-trip. Watermarks (Word's VML
   ones and plain WordArt) are drawn stretched and turned as Word draws them, and curved/envelope
   WordArt presets (arches, circles, buttons, rings, waves, triangles, chevrons, inflations, fades,
   slants, cascades, cans) are laid out letter by letter along their curve or envelope; Insert >
   Watermark adds, changes or removes a text watermark (diagonal or horizontal, colour,
   transparency) that Word and LibreOffice show too.
 - **Charts:** column, bar, line, area, pie, doughnut, scatter, bubble, radar and stock
-  (high–low–close) charts (3D ones drawn flat, column-and-line combinations with a secondary
-  axis when they have one) drawn from the data cached in the document (titles, legends, axes,
-  gridlines, data labels, point colours), on screen and in PDF; the chart itself is saved as it
-  was. SmartArt diagrams are drawn from the drawing Word saves with them (shapes, colours, text)
-  and kept as they were.
+  (high–low–close) charts (including stacked/100%-stacked, log axes, Excel axis number formats,
+  trendlines, error bars, and column-and-line combos with secondary axes) drawn from cached OOXML
+  data on screen and in PDF. Insert charts via Insert > Chart, or double-click any chart to edit its
+  type, title, categories, series names and values in-app (updating both rendered parts and the
+  cached `word/charts/chartN.xml` on DOCX save). SmartArt diagrams are drawn from the drawing Word
+  saves with them (shapes, colours, text) and kept as they were.
 - **Equations:** Word (OMML) equations laid out as math: fractions, scripts, radicals, sums and
-  integrals with limits, growing brackets, functions, accents, matrices and equation arrays.
-  Insert > Equation (or Edit equation on one) takes LaTeX-like input: x^2, \frac{a}{b},
-  \sqrt{x}, \sum_{i=1}^{n}, \left( … \right), \begin{pmatrix} … \end{pmatrix}, cases, Greek
-  letters and symbols.
+  integrals with limits, vector stretchy fences, phantoms, border boxes, functions, accents,
+  matrices and `&`-aligned equation arrays. Insert > Equation (or Edit equation on one) pairs a
+  clickable Structures / Greek / Operators palette with LaTeX-like input (`x^2`, `\frac{a}{b}`,
+  `\sqrt{x}`, `\sum_{i=1}^{n}`, `\left( … \right)`, `\begin{pmatrix} … \end{pmatrix}`, `cases`).
 - **Comments:** highlighted in the text with cards beside the page; add (Ctrl+Alt+M), reply,
   edit, resolve and delete; threads and resolved state round-trip with Word.
-- **Suggesting mode:** tracked changes from Word are kept and shown in each author's colour
-  (insertions underlined, deletions struck through); switch to suggesting (Ctrl+Alt+Shift+X or
-  the mode menu) to make your own; accept or reject each from its card beside the page, or all
-  at once (Tools > Review suggested edits). Saved back to DOCX as Word revisions and to ODT as
-  tracked changes LibreOffice shows.
-- **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
-  colour.
+- **Suggesting mode & Compare:** tracked insertions, deletions, and formatting changes
+  (`w:rPrChange` / `w:pPrChange`) from Word are kept and shown in each author's colour; switch to
+  suggesting (Ctrl+Alt+Shift+X or the mode menu) to make your own; accept or reject each from its
+  card beside the page (restoring prior formatting on reject), or all at once (Tools > Review
+  suggested edits). Tools > Compare documents (and `quire-cli compare`) diffs two DOCX/ODT files
+  into native tracked changes. Saved back to DOCX as Word revisions and to ODT as tracked changes.
+- **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, mirror
+  margins & gutter (left/top), page borders, page colour, columns with separator lines, line
+  numbers, drop caps, and Google Docs–style Pageless mode (View > Pageless).
 - **Tools:** find and replace (match case, regular expressions with $1 groups in replacements),
-  word count, spell check with suggestions (system Hunspell dictionaries; on Arch `pacman -S
-  hunspell-en_us`), smart quotes, automatic lists, paint format.
-- **Files:** open DOCX/ODT/DOC/Markdown/HTML/text, recent documents; version history (a copy
-  kept on every save, newest 50: restore or open a copy, Ctrl+Alt+Shift+H); save DOCX/ODT;
-  download PDF/TXT/MD/HTML; print dialog (CUPS printers via `lpr`, page ranges, copies,
+  word count, live red-squiggly spell check with right-click suggestions & personal dictionary
+  (system Hunspell dictionaries; on Arch `pacman -S hunspell-en_us`), Tools > Preferences (smart
+  quotes, auto-capitalize, automatic lists, custom substitutions, author name), paint format,
+  inline link preview card, drag-and-drop selected text, dark mode (chrome only, keeping pages
+  paper-white), and crash-recovery autosave snapshots.
+- **Files:** open DOCX/ODT/DOC/RTF/Markdown/HTML/text, recent documents, File > New window
+  (Ctrl+Shift+N); version history (a copy kept on every save, newest 50: restore or open a copy,
+  Ctrl+Alt+Shift+H); save DOCX/ODT; download PDF/RTF/EPUB/TXT/MD/HTML; print dialog with live
+  vector page preview thumbnails (CUPS printers via `lpr`, paper size/media, page ranges, copies,
   two-sided, Save as PDF, or open in PDF viewer); rich copy/paste with other apps (HTML), paste
   from Google Docs and browsers; drag a file onto the window to open it (or an image to insert
   it). DOC files are imported and saved as DOCX, as Google Docs does.
@@ -123,10 +133,17 @@ DOCX).
 
 ## Speed
 
-Paragraphs are shaped once (Parley) and cached by revision. An edit reshapes only the paragraph
-it touched, and pagination over cached lines is a millisecond or two. Pages are virtualized.
-Measured headless on the optimized build, typing into a 59-page document with 142 tables: 3.0 ms
-per frame median, 3.9 ms p95. A 30-page DOCX opens in ~25 ms and lays out in ~25 ms.
+Paragraphs are shaped once (Parley) and cached by revision. An edit reshapes only the paragraph it
+touched, and pagination over cached lines is ~1 ms. Large documents open with a streaming XML pull
+parser, lazy ZIP decompression for untouched media/parts, and visible-first incremental layout
+(pages 1–6 laid out immediately for instant first frame, rest finished in idle ticks). Measured
+with `quire-cli bench` on the release build:
+
+- **1-page DOCX:** 0.19 ms open, 1.93 ms layout
+- **30-page DOCX:** 0.52 ms open, 3.20 ms first 6 pages, 0.17 ms cached relayout
+- **208-page DOCX:** 3.83 ms open, 3.21 ms first 6 pages (7.0 ms total vs ~12.8 ms `nvim --headless`)
+- **7.3 MB media-heavy DOCX (20 images):** 1.79 ms open (0/20 media decompressed on open)
+- **Typing in a 59-page doc with 142 tables:** 3.0 ms/frame median, 3.9 ms p95
 
 ## Layout of the code
 
@@ -147,8 +164,8 @@ For DOCX visual compatibility testing against Microsoft Word (see `tests/compat/
 renders `.word.pdf` ground truth from Word, and `quire-cli compat tests/compat` checks 0%
 round-trip pixel diff and pixel-diffs every page against Word (or `--lo` for LibreOffice).
 
-## Not yet
+## Roadmap
 
-Editing chart data (charts are drawn and kept), direct on-canvas inline editing inside text boxes
-(double-clicking opens the shape text editor), and tracked formatting changes (`w:rPrChange` /
-`w:pPrChange`). See `todo.txt` for the full roadmap.
+See [todo.txt](todo.txt) for ongoing work — notably expanding the real Microsoft Word `.word.pdf`
+ground-truth corpus (`tools/word-render.ps1`) to drive every compatibility fixture toward 0.0%
+pixel difference against Word.

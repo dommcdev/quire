@@ -267,6 +267,40 @@ fn main() {
                 s.prefs.dark_mode = true;
                 theme::set_dark(true);
             }),
+            ("shape", |s| {
+                for path in s.ed.doc.para_paths(quire_model::Story::Body) {
+                    if let Some(p) = s.ed.doc.para(quire_model::Story::Body, &path) {
+                        for ((off, _), obj) in p.text.match_indices(quire_model::OBJ).zip(p.objects.iter()) {
+                            if matches!(obj, quire_model::Inline::Shape(_)) {
+                                s.ed.select_object(&quire_model::Pos::new(quire_model::Story::Body, path, off));
+                                return;
+                            }
+                        }
+                    }
+                }
+            }),
+            ("shape-edit", |s| {
+                for path in s.ed.doc.para_paths(quire_model::Story::Body) {
+                    if let Some(p) = s.ed.doc.para(quire_model::Story::Body, &path) {
+                        for ((off, _), obj) in p.text.match_indices(quire_model::OBJ).zip(p.objects.iter()) {
+                            if let quire_model::Inline::Shape(d) = obj {
+                                let pos = quire_model::Pos::new(quire_model::Story::Body, path, off);
+                                let existing = d.parts.first().map(|part| {
+                                    part.text.iter().filter_map(|b| b.as_para().map(|p| p.plain_text())).collect::<Vec<_>>().join("\n")
+                                }).unwrap_or_default();
+                                s.ed.select_object(&pos);
+                                s.shape_text = rune::TextEdit::new(existing);
+                                s.shape_target = Some((pos, 0));
+                                s.inline_shape_edit = true;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }),
+            ("print", |s| {
+                s.dialog = Some(Dialog::Print);
+            }),
         ],
         ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
     };

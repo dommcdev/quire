@@ -60,9 +60,9 @@ Quire — Overarching TODO
 ================================================================================
 [x] Editing chart data (double-click any chart to edit type, title, series names,
     categories, and values in-app, updating rendered parts and cached DOCX chart XML).
-[x] On-canvas shape & chart selection, 8-handle resize, floating move,
-    inline/wrap switching, fill swatch recoloring, and floating bar (with
-    lossless OOXML patching), alongside shape text & chart data editing.
+[x] Direct on-canvas inline text editing inside text boxes & shapes, plus
+    on-canvas selection, 8-handle resize, floating move, inline/wrap switching,
+    fill swatch recoloring, and floating bar (with lossless OOXML patching).
 [x] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
     in DOCX: show in suggestion rail, accept/reject restoring previous formatting).
 [x] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes/text boxes,

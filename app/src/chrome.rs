@@ -741,7 +741,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     pill = pill.child(tool("t-find", &ic::SEARCH, "Find (Ctrl+F)", s.find_bar, Cmd::Find)).child(sep());
     if level < 3 {
-        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 64.0), zoom_entries, 100.0)).child(sep());
+        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 74.0), zoom_entries, 100.0)).child(sep());
     } else {
         more.push(MenuEntry::item(icon_item("Zoom in", &ic::ZOOM_IN, Cmd::ZoomIn)));
         more.push(MenuEntry::item(icon_item("Zoom out", &ic::ZOOM_OUT, Cmd::ZoomOut)));
@@ -1734,16 +1734,6 @@ pub fn dialog(s: &App) -> Option<El> {
                     .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| { s.chart_target = None; s.dialog = None; })).child(button(if s.chart_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_insert_chart))),
             )
         }
-        Dialog::ShapeText => card(
-            if s.shape_target.is_some() { "Edit shape text" } else { "Insert text box" },
-            480.0,
-            col()
-                .gap(12.0)
-                .w_full()
-                .child(field(&s.shape_text, "shape-text", "Text inside box…", |s| &mut s.shape_text).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_shape_text(s, tx)))
-                .child(text("Double-click any shape or text box on the page to edit its text.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
-                .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button(if s.shape_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_shape_text))),
-        ),
         Dialog::VersionHistory => {
             let now = crate::history::now_ms();
             let mut list = col().gap(2.0).w_full();
