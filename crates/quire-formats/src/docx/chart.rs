@@ -1,0 +1,634 @@
+//! Charts (`c:chartSpace` parts): drawn from their cached data as shapes and text — column, bar,
+//! line, area, pie, doughnut and scatter charts with titles, legends, axes and data labels. The
+//! chart part itself is saved untouched.
+
+use std::sync::Arc;
+
+use quire_model::*;
+
+use crate::xml::El;
+
+/// Resolves the colour inside a fill element (`a:solidFill` etc.) to RGBA.
+pub(super) type ColorFn<'a> = &'a dyn Fn(&El) -> Option<u32>;
+
+#[derive(Default)]
+struct Series {
+    name: String,
+    cats: Vec<String>,
+    vals: Vec<Option<f64>>,
+    xs: Vec<f64>,
+    color: Option<u32>,
+    line: Option<u32>,
+    points: Vec<(usize, u32)>,
+    labels: Vec<(usize, String)>,
+    markers: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Col,
+    Bar,
+    Line,
+    Area,
+    Pie,
+    Doughnut,
+    Scatter,
+}
+
+const GRID: u32 = 0xD9D9D9FF;
+const AXIS: u32 = 0xBFBFBFFF;
+const INK: u32 = 0x595959FF;
+
+fn val(e: &El, name: &str) -> Option<String> {
+    e.child(name).and_then(|c| c.attr("val")).map(str::to_owned)
+}
+
+/// The cached points of a `c:strRef`/`c:numRef`/literal under `e`, by index.
+fn cache(e: Option<&El>) -> Vec<(usize, String)> {
+    let Some(e) = e else { return Vec::new() };
+    let mut pts = Vec::new();
+    let mut all = Vec::new();
+    e.find_all("c:pt", &mut all);
+    for p in all {
+        let idx = p.int("idx").unwrap_or(0).max(0) as usize;
+        let v = p.child("c:v").map(|v| v.text()).unwrap_or_default();
+        pts.push((idx, v));
+    }
+    pts
+}
+
+fn dense<T: Clone + Default>(pts: Vec<(usize, T)>) -> Vec<T> {
+    let n = pts.iter().map(|(i, _)| i + 1).max().unwrap_or(0).min(10_000);
+    let mut v = vec![T::default(); n];
+    for (i, x) in pts {
+        if i < n {
+            v[i] = x;
+        }
+    }
+    v
+}
+
+fn rich_text(e: &El) -> String {
+    let mut ts = Vec::new();
+    e.find_all("a:t", &mut ts);
+    ts.iter().map(|t| t.text()).collect()
+}
+
+/// First text run size (points) and colour in rich text or text properties under `e`.
+fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, bool) {
+    let Some(e) = e else { return (size, None, false) };
+    let mut rprs = Vec::new();
+    e.find_all("a:rPr", &mut rprs);
+    e.find_all("a:defRPr", &mut rprs);
+    let r = rprs.into_iter().next();
+    let sz = r.and_then(|r| r.int("sz")).map_or(size, |v| v as f32 / 100.0);
+    let bold = r.and_then(|r| r.attr("b")).is_some_and(|v| v == "1");
+    let c = r.and_then(|r| r.child("a:solidFill")).and_then(color);
+    (sz, c, bold)
+}
+
+fn part(rect: [f32; 4], geom: Geom, fill: Option<u32>, line: Option<u32>, line_w: f32) -> ShapePart {
+    ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center }
+}
+
+/// Builds the chart's parts in a `w`×`h` point box.
+struct Canvas {
+    w: f32,
+    h: f32,
+    parts: Vec<ShapePart>,
+}
+
+impl Canvas {
+    fn frac(&self, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
+        [x / self.w, y / self.h, w / self.w, h / self.h]
+    }
+
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Option<u32>, line: Option<u32>) {
+        let r = self.frac(x, y, w.max(0.01), h.max(0.01));
+        self.parts.push(part(r, Geom::Preset("rect".into(), Vec::new()), fill, line, 0.75));
+    }
+
+    /// A path in chart points (SVG data), filled and/or stroked.
+    fn path(&mut self, d: String, fill: Option<u32>, line: Option<u32>, lw: f32) {
+        let (w, h) = (self.w, self.h);
+        self.parts.push(part([0.0, 0.0, 1.0, 1.0], Geom::Paths(vec![(w, h, d.into(), fill.is_some(), line.is_some())]), fill, line, lw));
+    }
+
+    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: u32, lw: f32) {
+        self.path(format!("M{x0} {y0} L{x1} {y1}"), None, Some(c), lw);
+    }
+
+    fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: u32, bold: bool, align: Align) {
+        if s.is_empty() {
+            return;
+        }
+        let props = CharProps {
+            size: Some((size * 2.0).round().clamp(2.0, 400.0) as u16),
+            color: Some(Color::Rgb(Rgb(color >> 8))),
+            bold: Some(bold),
+            fonts: Fonts::all("Calibri"),
+            ..Default::default()
+        };
+        let mut p = Paragraph::new(s, Arc::new(props.clone()));
+        p.mark = Arc::new(props);
+        p.props.align = Some(align);
+        p.props.space_after = Some(0);
+        p.props.space_before = Some(0);
+        p.props.line = Some(LineSpacing::Multiple(1.0));
+        let mut sp = part(self.frac(x, y, w.max(1.0), h.max(1.0)), Geom::Preset("rect".into(), Vec::new()), None, None, 0.0);
+        sp.text = vec![Block::para(p)];
+        self.parts.push(sp);
+    }
+}
+
+fn fmt_num(v: f64, step: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 && step >= 1.0 {
+        return format!("{}", v.round() as i64);
+    }
+    let dec = (-step.log10().floor()).clamp(0.0, 6.0) as usize;
+    format!("{v:.dec$}")
+}
+
+/// A "nice" axis: (min, max, step).
+fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
+    let (lo, hi) = (lo.min(0.0), hi.max(0.0));
+    let span = (hi - lo).max(1e-9);
+    let raw = span / 5.0;
+    let mag = 10f64.powf(raw.log10().floor());
+    let norm = raw / mag;
+    let step = mag * if norm <= 1.0 { 1.0 } else if norm <= 2.0 { 2.0 } else if norm <= 2.5 { 2.5 } else if norm <= 5.0 { 5.0 } else { 10.0 };
+    ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+}
+
+fn manual(e: Option<&El>) -> Option<[f32; 4]> {
+    let m = e?.child("c:layout")?.child("c:manualLayout")?;
+    let g = |n: &str| m.child(n).and_then(|c| c.attr("val")).and_then(|v| v.parse::<f32>().ok());
+    Some([g("c:x")?, g("c:y")?, g("c:w").unwrap_or(0.0), g("c:h").unwrap_or(0.0)])
+}
+
+/// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
+pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
+    let mut cv = Canvas { w, h, parts: Vec::new() };
+    let Some(chart) = cs.child("c:chart") else { return cv.parts };
+    let Some(plot) = chart.child("c:plotArea") else { return cv.parts };
+    // Chart background.
+    let bg = cs.child("c:spPr").map(|p| (p.child("a:solidFill").and_then(color), p.child("a:ln").and_then(|l| l.child("a:solidFill")).and_then(color)));
+    if let Some((fill, line)) = bg
+        && (fill.is_some() || line.is_some())
+    {
+        cv.rect(0.0, 0.0, w, h, fill, line);
+    }
+    // The first chart group we draw, and its series.
+    let group = plot.elements().find(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:pieChart" | "c:pie3DChart" | "c:doughnutChart" | "c:scatterChart"));
+    let Some(group) = group else { return cv.parts };
+    let kind = match group.name.as_str() {
+        "c:barChart" | "c:bar3DChart" => {
+            if val(group, "c:barDir").as_deref() == Some("bar") {
+                Kind::Bar
+            } else {
+                Kind::Col
+            }
+        }
+        "c:lineChart" | "c:line3DChart" => Kind::Line,
+        "c:areaChart" => Kind::Area,
+        "c:doughnutChart" => Kind::Doughnut,
+        "c:scatterChart" => Kind::Scatter,
+        _ => Kind::Pie,
+    };
+    let grouping = val(group, "c:grouping").unwrap_or_else(|| "clustered".into());
+    let vary = val(group, "c:varyColors").is_some_and(|v| v == "1") && matches!(kind, Kind::Pie | Kind::Doughnut);
+    let mut series: Vec<Series> = Vec::new();
+    for (si, s) in group.children_named("c:ser").enumerate() {
+        let mut ser = Series { markers: kind == Kind::Line || kind == Kind::Scatter, ..Default::default() };
+        ser.name = s.child("c:tx").map(|t| cache(Some(t)).into_iter().next().map(|p| p.1).unwrap_or_else(|| rich_text(t))).unwrap_or_else(|| format!("Series {}", si + 1));
+        ser.cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
+        let vals = s.child("c:val").or_else(|| s.child("c:yVal"));
+        ser.vals = dense(cache(vals).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok())).collect());
+        if kind == Kind::Scatter {
+            ser.xs = dense(cache(s.child("c:xVal")).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().unwrap_or(i as f64))).collect());
+        }
+        let accent = accents[si % 6];
+        let sp = s.child("c:spPr");
+        ser.color = sp.and_then(|p| p.child("a:solidFill")).and_then(color).or(Some(accent));
+        ser.line = sp.and_then(|p| p.child("a:ln")).and_then(|l| l.child("a:solidFill")).and_then(color);
+        if sp.and_then(|p| p.child("a:ln")).is_some_and(|l| l.child("a:noFill").is_some()) && kind == Kind::Line {
+            ser.color = None;
+        }
+        for d in s.children_named("c:dPt") {
+            let idx = d.int("c:idx").or_else(|| d.child("c:idx").and_then(|i| i.int("val"))).unwrap_or(0).max(0) as usize;
+            if let Some(c) = d.child("c:spPr").and_then(|p| p.child("a:solidFill")).and_then(color) {
+                ser.points.push((idx, c));
+            }
+        }
+        if let Some(dl) = s.child("c:dLbls") {
+            for l in dl.children_named("c:dLbl") {
+                let idx = l.child("c:idx").and_then(|i| i.int("val")).unwrap_or(0).max(0) as usize;
+                if let Some(t) = l.child("c:tx").filter(|t| t.child("c:rich").is_some()) {
+                    ser.labels.push((idx, rich_text(t)));
+                }
+            }
+        }
+        if s.child("c:marker").and_then(|m| val(m, "c:symbol")).as_deref() == Some("none") {
+            ser.markers = false;
+        }
+        series.push(ser);
+    }
+    if series.is_empty() {
+        return cv.parts;
+    }
+    let dlbls = |e: &El| -> (bool, bool) {
+        let d = e.child("c:dLbls");
+        (d.and_then(|d| val(d, "c:showVal")).is_some_and(|v| v == "1"), d.and_then(|d| val(d, "c:showPercent")).is_some_and(|v| v == "1"))
+    };
+    let (mut show_val, mut show_pct) = dlbls(group);
+    if let Some(s) = group.children_named("c:ser").next() {
+        let (a, b) = dlbls(s);
+        show_val |= a;
+        show_pct |= b;
+    }
+
+    // Title.
+    let mut top = h * 0.04;
+    if let Some(t) = chart.child("c:title") {
+        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { String::new() });
+        let (size, c, bold) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
+        let th = size * 1.4 * ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
+        // A manual layout places the title's top-left corner; otherwise it's centred at the top.
+        let (x, y, tw, align) = match manual(Some(t)) {
+            Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
+            None => (w * 0.025, h * 0.03, w * 0.95, Align::Center),
+        };
+        cv.text(&text, x, y, tw, th, size, c.unwrap_or(INK), bold || t.child("c:tx").is_none(), align);
+        if manual(Some(t)).is_none() {
+            top = y + th + h * 0.02;
+        }
+    }
+
+    // Legend.
+    let legend = chart.child("c:legend");
+    let pos = legend.and_then(|l| val(l, "c:legendPos")).unwrap_or_else(|| "r".into());
+    let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
+    let entries: Vec<(String, u32)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
+        let s = &series[0];
+        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]))).collect()
+    } else {
+        series.iter().enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
+    };
+    let (lsize, lcolor, _) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
+    let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
+    if legend.is_some() && !entries.is_empty() {
+        let row_h = lsize * 1.5;
+        let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
+        let ml = manual(legend);
+        let vertical = matches!(pos.as_str(), "r" | "l" | "tr") || ml.is_some_and(|m| m[3] > 0.0 && m[3] * h > row_h * 1.8);
+        let (lx, ly, lw) = match (ml, pos.as_str()) {
+            (Some(m), _) => (m[0] * w, m[1] * h, if m[2] > 0.0 { m[2] * w } else { longest }),
+            (None, "b") => (w * 0.05, h - row_h - h * 0.03, w * 0.9),
+            (None, "t") => (w * 0.05, top, w * 0.9),
+            (None, "l") => (w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
+            _ => (w - longest - w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
+        };
+        if vertical {
+            for (i, (name, c)) in entries.iter().enumerate() {
+                let y = ly + i as f32 * row_h;
+                cv.rect(lx, y + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
+                cv.text(name, lx + lsize * 1.1, y, (lw - lsize * 1.1).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+            }
+        } else {
+            let widths: Vec<f32> = entries.iter().map(|e| e.0.chars().count() as f32 * lsize * 0.52 + lsize * 2.2).collect();
+            let total: f32 = widths.iter().sum();
+            let mut x = lx + ((lw - total) / 2.0).max(0.0);
+            for ((name, c), ew) in entries.iter().zip(widths) {
+                cv.rect(x, ly + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
+                cv.text(name, x + lsize * 1.1, ly, ew - lsize * 1.1, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+                x += ew;
+            }
+        }
+        if ml.is_none() {
+            match pos.as_str() {
+                "b" => plot_box[3] -= row_h + h * 0.04,
+                "t" => {
+                    plot_box[1] += row_h + h * 0.02;
+                    plot_box[3] -= row_h + h * 0.02;
+                }
+                "l" => {
+                    plot_box[0] += longest + w * 0.03;
+                    plot_box[2] -= longest + w * 0.03;
+                }
+                _ => plot_box[2] -= longest + w * 0.04,
+            }
+        }
+    }
+    if let Some(m) = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0) {
+        plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
+    }
+    let [px, py, pw, ph] = plot_box;
+    let (dsize, dcolor, _) = text_style(group.child("c:dLbls").and_then(|d| d.child("c:txPr")), color, 9.0);
+
+    match kind {
+        Kind::Pie | Kind::Doughnut => {
+            let s = &series[0];
+            let total: f64 = s.vals.iter().flatten().filter(|v| **v > 0.0).sum();
+            if total <= 0.0 {
+                return cv.parts;
+            }
+            let r = pw.min(ph) / 2.0;
+            let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
+            let hole = if kind == Kind::Doughnut { val(group, "c:holeSize").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v >= 10.0).unwrap_or(50.0) / 100.0 } else { 0.0 };
+            let first = val(group, "c:firstSliceAng").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            let mut a0 = (first - 90.0).to_radians();
+            for (i, v) in s.vals.iter().enumerate() {
+                let v = v.unwrap_or(0.0).max(0.0);
+                if v <= 0.0 {
+                    continue;
+                }
+                let sweep = (v / total) as f32 * std::f32::consts::TAU;
+                let a1 = a0 + sweep;
+                let n = ((sweep / 0.05).ceil() as usize).max(2);
+                let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy + rr * a.sin());
+                let mut d = String::new();
+                for k in 0..=n {
+                    let (x, y) = pt(a0 + sweep * k as f32 / n as f32, r);
+                    d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
+                }
+                if hole > 0.0 {
+                    for k in (0..=n).rev() {
+                        let (x, y) = pt(a0 + sweep * k as f32 / n as f32, r * hole);
+                        d.push_str(&format!("L{x} {y} "));
+                    }
+                } else {
+                    d.push_str(&format!("L{cx} {cy} "));
+                }
+                d.push('Z');
+                let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(if vary { accents[i % 6] } else { s.color.unwrap_or(accents[0]) });
+                cv.path(d, Some(fill), Some(0xFFFFFFFF), 0.75);
+                // Data label at the slice's middle.
+                let custom = s.labels.iter().find(|l| l.0 == i).map(|l| l.1.clone());
+                let text = custom.or_else(|| {
+                    if show_pct {
+                        Some(format!("{:.0}%", v / total * 100.0))
+                    } else if show_val {
+                        Some(fmt_num(v, 1.0))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(t) = text {
+                    let mid = a0 + sweep / 2.0;
+                    let lr = if hole > 0.0 { r * (1.0 + hole) / 2.0 } else { r * 0.65 };
+                    let (lx, ly) = pt(mid, lr);
+                    let lw = t.chars().count() as f32 * dsize * 0.6 + dsize;
+                    let ink = dcolor.unwrap_or(if hole > 0.0 { 0x404040FF } else { 0xFFFFFFFF });
+                    cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75, lw, dsize * 1.5, dsize, ink, false, Align::Center);
+                }
+                a0 = a1;
+            }
+        }
+        Kind::Col | Kind::Bar | Kind::Line | Kind::Area | Kind::Scatter => {
+            let horizontal = kind == Kind::Bar;
+            let stacked = grouping == "stacked" || grouping == "percentStacked";
+            let percent = grouping == "percentStacked";
+            let ncat = series.iter().map(|s| s.vals.len().max(s.cats.len())).max().unwrap_or(0).max(1);
+            // Value range.
+            let (mut lo, mut hi) = (0.0f64, 0.0f64);
+            if stacked && matches!(kind, Kind::Col | Kind::Bar | Kind::Area) {
+                for i in 0..ncat {
+                    let (mut neg, mut pos) = (0.0, 0.0);
+                    let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
+                    for s in &series {
+                        let v = s.vals.get(i).copied().flatten().unwrap_or(0.0);
+                        let v = if percent { v / tot * 100.0 } else { v };
+                        if v < 0.0 { neg += v } else { pos += v }
+                    }
+                    lo = lo.min(neg);
+                    hi = hi.max(pos);
+                }
+            } else {
+                for s in &series {
+                    for v in s.vals.iter().flatten() {
+                        lo = lo.min(*v);
+                        hi = hi.max(*v);
+                    }
+                }
+            }
+            if hi <= lo {
+                hi = lo + 1.0;
+            }
+            let (vmin, vmax, step) = nice_axis(lo, hi);
+            // Axes: hidden ones, gridlines and reversed categories.
+            let val_ax = plot.child("c:valAx");
+            let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
+            let deleted = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
+            let (show_vals, show_cats) = (!deleted(val_ax), !deleted(cat_ax));
+            let grid = val_ax.is_none_or(|a| a.child("c:majorGridlines").is_some());
+            let reversed = cat_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:orientation")).is_some_and(|v| v == "maxMin");
+            // Bar charts list categories bottom-up unless reversed; others left to right.
+            let flip = horizontal != reversed;
+            // Axis label room.
+            let asize = 9.0;
+            let label_w = [vmin, vmax].iter().map(|v| fmt_num(*v, step).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize;
+            let cat_h = asize * 1.8;
+            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w).max(10.0), (ph - cat_h).max(10.0)) };
+            let vpos = |v: f64| -> f32 {
+                let t = ((v - vmin) / (vmax - vmin)) as f32;
+                if horizontal { px + t * pw } else { py + ph - t * ph }
+            };
+            // Gridlines and value labels.
+            let mut v = vmin;
+            let mut guard = 0;
+            while v <= vmax + step * 0.5 && guard < 50 {
+                let p = vpos(v);
+                let label = if percent { format!("{}%", fmt_num(v, step)) } else { fmt_num(v, step) };
+                if horizontal {
+                    if grid {
+                        cv.line(p, py, p, py + ph, GRID, 0.75);
+                    }
+                    if show_vals {
+                        cv.text(&label, p - label_w / 2.0, py + ph + asize * 0.3, label_w, asize * 1.4, asize, INK, false, Align::Center);
+                    }
+                } else {
+                    if grid {
+                        cv.line(px, p, px + pw, p, GRID, 0.75);
+                    }
+                    if show_vals {
+                        cv.text(&label, px - label_w, p - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                    }
+                }
+                v += step;
+                guard += 1;
+            }
+            // Category axis.
+            let zero = vpos(0.0f64.clamp(vmin, vmax));
+            if horizontal {
+                cv.line(zero, py, zero, py + ph, AXIS, 0.75);
+            } else {
+                cv.line(px, zero, px + pw, zero, AXIS, 0.75);
+            }
+            let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
+            let slot = if horizontal { ph } else { pw } / ncat as f32;
+            // The slot index along the category axis for category `i`.
+            let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
+            if kind != Kind::Scatter && show_cats {
+                for i in 0..ncat {
+                    let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+                    if horizontal {
+                        let y = py + slot * at(i);
+                        cv.text(&name, px - label_w - w * 0.2, y + slot / 2.0 - asize * 0.75, label_w + w * 0.2 - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                    } else {
+                        cv.text(&name, px + slot * at(i), py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
+                    }
+                }
+            }
+            match kind {
+                Kind::Col | Kind::Bar => {
+                    let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
+                    let group_w = slot / (1.0 + gap);
+                    let nser = if stacked { 1 } else { series.len().max(1) };
+                    let bw = group_w / nser as f32;
+                    for i in 0..ncat {
+                        let (mut pos_acc, mut neg_acc) = (0.0f64, 0.0f64);
+                        let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
+                        for (si, s) in series.iter().enumerate() {
+                            let Some(v) = s.vals.get(i).copied().flatten() else { continue };
+                            let v = if percent { v / tot * 100.0 } else { v };
+                            let (a, b) = if stacked {
+                                let base = if v < 0.0 { neg_acc } else { pos_acc };
+                                if v < 0.0 { neg_acc += v } else { pos_acc += v }
+                                (base, base + v)
+                            } else {
+                                (0.0, v)
+                            };
+                            let k = if flip { series.len() - 1 - si } else { si };
+                            let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { bw * k as f32 };
+                            let (p0, p1) = (vpos(a.clamp(vmin, vmax)), vpos(b.clamp(vmin, vmax)));
+                            let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).or(s.color).unwrap_or(accents[si % 6]);
+                            if horizontal {
+                                cv.rect(p0.min(p1), py + off, (p1 - p0).abs(), bw, Some(fill), s.line);
+                            } else {
+                                cv.rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), Some(fill), s.line);
+                            }
+                            if show_val {
+                                let t = fmt_num(v, 0.1);
+                                if horizontal {
+                                    cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
+                                } else {
+                                    cv.text(&t, px + off - dsize, p0.min(p1) - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                                }
+                            }
+                        }
+                    }
+                }
+                Kind::Line | Kind::Area | Kind::Scatter => {
+                    let (xmin, xmax, xstep) = if kind == Kind::Scatter {
+                        let xs: Vec<f64> = series.iter().flat_map(|s| s.xs.iter().copied()).collect();
+                        nice_axis(xs.iter().copied().fold(f64::MAX, f64::min).min(0.0), xs.iter().copied().fold(f64::MIN, f64::max).max(1.0))
+                    } else {
+                        (0.0, 1.0, 1.0)
+                    };
+                    if kind == Kind::Scatter {
+                        let mut x = xmin;
+                        let mut guard = 0;
+                        while x <= xmax + xstep * 0.5 && guard < 50 {
+                            let p = px + ((x - xmin) / (xmax - xmin)) as f32 * pw;
+                            cv.text(&fmt_num(x, xstep), p - label_w / 2.0, py + ph + asize * 0.3, label_w, asize * 1.4, asize, INK, false, Align::Center);
+                            x += xstep;
+                            guard += 1;
+                        }
+                    }
+                    let mut acc = vec![0.0f64; ncat];
+                    for (si, s) in series.iter().enumerate() {
+                        let c = s.line.or(s.color).unwrap_or(accents[si % 6]);
+                        let pts: Vec<(f32, f32)> = (0..s.vals.len())
+                            .filter_map(|i| {
+                                let v = s.vals[i]?;
+                                let v = if stacked { acc[i] + v } else { v };
+                                let x = if kind == Kind::Scatter { px + ((s.xs.get(i).copied().unwrap_or(i as f64) - xmin) / (xmax - xmin)) as f32 * pw } else { px + slot * (at(i) + 0.5) };
+                                Some((x, vpos(v.clamp(vmin, vmax))))
+                            })
+                            .collect();
+                        if stacked {
+                            for (i, v) in s.vals.iter().enumerate() {
+                                if let Some(v) = v {
+                                    acc[i] += v;
+                                }
+                            }
+                        }
+                        if pts.is_empty() {
+                            continue;
+                        }
+                        let mut d = String::new();
+                        for (k, (x, y)) in pts.iter().enumerate() {
+                            d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
+                        }
+                        if kind == Kind::Area {
+                            let (x0, x1) = (pts[0].0, pts[pts.len() - 1].0);
+                            let mut a = d.clone();
+                            a.push_str(&format!("L{x1} {zero} L{x0} {zero} Z"));
+                            let fill = s.color.unwrap_or(c);
+                            cv.path(a, Some(fill), None, 0.0);
+                        } else if s.color.is_some() || s.line.is_some() || kind == Kind::Line {
+                            cv.path(d, None, Some(c), 2.25);
+                        }
+                        if s.markers && kind != Kind::Area {
+                            let m = 2.5;
+                            for (x, y) in &pts {
+                                cv.rect(x - m, y - m, m * 2.0, m * 2.0, Some(c), None);
+                            }
+                        }
+                        if show_val {
+                            for ((x, y), v) in pts.iter().zip(s.vals.iter().flatten()) {
+                                let t = fmt_num(*v, 0.1);
+                                cv.text(&t, x - dsize * 2.0, y - dsize * 1.8, dsize * 4.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    cv.parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const C: &str = r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
+
+    fn ser(i: usize, name: &str, vals: &[f64]) -> String {
+        let pts = |f: &dyn Fn(usize) -> String| (0..vals.len()).map(|k| format!(r#"<c:pt idx="{k}"><c:v>{}</c:v></c:pt>"#, f(k))).collect::<String>();
+        format!(r#"<c:ser><c:idx val="{i}"/><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>{name}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache>{}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:val></c:ser>"#, pts(&|k| format!("Q{}", k + 1)), pts(&|k| vals[k].to_string()))
+    }
+
+    fn texts(parts: &[ShapePart]) -> Vec<String> {
+        parts.iter().flat_map(|p| p.text.iter()).filter_map(|b| b.as_para()).map(|p| p.text.to_string()).collect()
+    }
+
+    #[test]
+    fn column_and_pie_charts_draw_from_cached_values() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}{}</c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="r"/></c:legend></c:chart></c:chartSpace>"#, ser(0, "North", &[12.0, 18.0, 15.0]), ser(1, "South", &[9.0, 14.0, 20.0]));
+        let cs = crate::xml::parse(x.as_bytes()).unwrap();
+        let parts = chart_parts(&cs, 400.0, 200.0, &none, accents);
+        let t = texts(&parts);
+        for want in ["Sales", "North", "South", "Q1", "Q3", "0", "20"] {
+            assert!(t.iter().any(|s| s == want), "missing {want:?} in {t:?}");
+        }
+        // Six bars in the series colours, the taller value drawn taller.
+        let bars: Vec<&ShapePart> = parts.iter().filter(|p| p.text.is_empty() && matches!(p.geom, Geom::Preset(..)) && p.rect[2] < 0.1 && p.rect[3] > 0.05).collect();
+        assert_eq!(bars.len(), 6, "{:?}", bars.iter().map(|b| b.rect).collect::<Vec<_>>());
+        assert_eq!(bars.iter().filter(|b| b.fill == Some(accents[1])).count(), 3);
+        assert!(bars[2].rect[3] > bars[0].rect[3]);
+
+        // A pie: one slice per value, labelled with percentages.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:pieChart><c:varyColors val="1"/>{}<c:dLbls><c:showPercent val="1"/></c:dLbls></c:pieChart></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "Share", &[1.0, 1.0, 2.0]));
+        let cs = crate::xml::parse(x.as_bytes()).unwrap();
+        let parts = chart_parts(&cs, 200.0, 200.0, &none, accents);
+        let slices = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..))).count();
+        assert_eq!(slices, 3);
+        let t = texts(&parts);
+        assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+}

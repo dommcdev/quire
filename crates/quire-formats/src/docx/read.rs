@@ -1645,6 +1645,15 @@ impl Reader<'_> {
                     }
                 }
                 "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], &mut parts),
+                "c:chart" => {
+                    // Drawn from the chart part's cached data.
+                    let path = c.attr("r:id").and_then(|id| self.rel(id)).map(|r| self.pkg.resolve(&self.part, &r.target));
+                    if let Some(cs) = path.and_then(|p| self.pkg.xml(&p)) {
+                        let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
+                        let color = |e: &El| self.dml_color(e, None);
+                        parts.extend(super::chart::chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents));
+                    }
+                }
                 _ => {}
             }
         }

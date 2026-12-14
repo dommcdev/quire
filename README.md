@@ -39,16 +39,27 @@ Google Docs' editor, minus the cloud:
   before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
   `1. `, `[] `, `# `); tabs and tab stops.
 - **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,
-  delete), page and section breaks, columns, headers and footers (different first page) with
-  page numbers, footnotes, table of contents, special characters.
+  drag column borders, delete; Word table styles with header rows, banding and first/last
+  row/column formats; floating tables with text wrapped around them), page and section breaks,
+  columns, headers and footers (different first page) with page numbers, footnotes, table of
+  contents, special characters.
 - **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
   with text wrapping around them; select, drag the handles to resize, drag floating ones to move;
   alt text; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector
   drawings), from DOCX, ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and custom
   geometry, theme colours, outlines) and saved as they were.
+- **Charts:** column, bar, line, area, pie, doughnut and scatter charts drawn from the data
+  cached in the document (titles, legends, axes, gridlines, data labels, point colours), on
+  screen and in PDF; the chart itself is saved as it was.
+- **Equations:** Word (OMML) equations laid out as math: fractions, scripts, radicals, sums and
+  integrals with limits, growing brackets, functions, accents, matrices and equation arrays.
 - **Comments:** highlighted in the text with cards beside the page; add (Ctrl+Alt+M), reply,
   edit, resolve and delete; threads and resolved state round-trip with Word.
+- **Suggesting mode:** tracked changes from Word are kept and shown in each author's colour
+  (insertions underlined, deletions struck through); switch to suggesting (Ctrl+Alt+Shift+X or
+  the mode menu) to make your own; accept or reject each from its card beside the page, or all
+  at once (Tools > Review suggested edits). Saved back to DOCX as Word revisions.
 - **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, page
   colour.
 - **Tools:** find and replace, word count, spell check with suggestions (system Hunspell
@@ -105,7 +116,7 @@ Every Rune app runs headless for checks: `cargo build --release -p quire --featu
 
 ## Not yet
 
-A native print dialog (Print opens the PDF in your viewer); suggesting mode / tracked changes
-(accepted on open); version history; charts and SmartArt (preserved, not drawn); text effects
-(WordArt warps); equations (shown as text); floating tables; table column resizing; table style
-conditional formats; image cropping.
+A native print dialog (Print opens the PDF in your viewer); version history; editing charts and
+equations (they're drawn and kept, not editable); SmartArt (preserved, not drawn); 3D, stock,
+radar and combo charts (the first chart type is drawn); text effects (WordArt warps); image
+cropping; tracked formatting changes and tracked changes in ODT.
