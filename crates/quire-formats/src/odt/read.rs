@@ -83,6 +83,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
 #[derive(Clone, Default)]
 struct OdfStyle {
     family: String,
+    /// A graphic style's properties (frames: placement, wrapping, crop, colour).
+    graphic: Option<El>,
     parent: Option<String>,
     display: Option<String>,
     next: Option<String>,
@@ -156,6 +158,7 @@ impl Reader<'_> {
             outline: s.attr("style:default-outline-level").and_then(|v| v.parse::<u8>().ok()).filter(|v| *v > 0).map(|v| v - 1),
             ..Default::default()
         };
+        o.graphic = s.child("style:graphic-properties").cloned();
         if let Some(p) = s.child("style:paragraph-properties") {
             read_para_props(p, &mut o.para);
             if p.attr("fo:break-before") == Some("page") {
@@ -688,22 +691,70 @@ impl Reader<'_> {
         };
         let w = len(f, "svg:width").unwrap_or(2880);
         let h = len(f, "svg:height").unwrap_or(2160);
+        let gp = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
+        let g = |n: &str| gp.as_ref().and_then(|g| g.attr(n)).map(str::to_owned);
         let anchor = match f.attr("text:anchor-type") {
             Some("as-char") | None => None,
             Some(kind) => {
                 let x = len(f, "svg:x").unwrap_or(0);
                 let y = len(f, "svg:y").unwrap_or(0);
-                let rel = if kind == "page" { AnchorRel::Page } else { AnchorRel::Paragraph };
-                Some(Anchor { wrap: Wrap::TopBottom, x: x as i64 * 635, y: y as i64 * 635, rel_x: rel, rel_y: rel, ..Default::default() })
+                let rel = |v: Option<String>, dflt: AnchorRel| match v.as_deref() {
+                    Some("page") => AnchorRel::Page,
+                    Some("page-content" | "page-start-margin" | "page-end-margin") => AnchorRel::Margin,
+                    Some(_) => dflt,
+                    None if kind == "page" => AnchorRel::Page,
+                    None => dflt,
+                };
+                let align = |v: Option<String>| match v.as_deref() {
+                    Some("left" | "top" | "inside") => Some(PosAlign::Start),
+                    Some("center" | "middle") => Some(PosAlign::Center),
+                    Some("right" | "bottom" | "outside") => Some(PosAlign::End),
+                    _ => None,
+                };
+                let wrap = match g("style:wrap").as_deref() {
+                    Some("run-through") => Wrap::None,
+                    Some("none") | None => Wrap::TopBottom,
+                    Some(_) => Wrap::Square,
+                };
+                Some(Anchor {
+                    wrap,
+                    behind: wrap == Wrap::None && g("style:run-through").as_deref() == Some("background"),
+                    x: x as i64 * 635,
+                    y: y as i64 * 635,
+                    rel_x: rel(g("style:horizontal-rel"), AnchorRel::Column),
+                    rel_y: rel(g("style:vertical-rel"), AnchorRel::Paragraph),
+                    align_x: align(g("style:horizontal-pos")),
+                    align_y: align(g("style:vertical-pos")),
+                    ..Default::default()
+                })
             }
+        };
+        // Crop: lengths off the picture's own size (its pixels at 96 dpi).
+        let mut crop = [0.0f32; 4];
+        if let Some(clip) = g("fo:clip").and_then(|c| c.trim().strip_prefix("rect(").and_then(|c| c.strip_suffix(')')).map(str::to_owned))
+            && let Some((pw, ph)) = self.doc.media(&media).and_then(|m| crate::metafile::raster_size(&m.data))
+        {
+            let v: Vec<f32> = clip.split([',', ' ']).filter(|t| !t.is_empty()).map(|t| parse_length_twips(t).map_or(0.0, |tw| tw as f32 / 20.0)).collect();
+            if let [t, r, b, l] = v[..] {
+                let (iw, ih) = (pw as f32 * 0.75, ph as f32 * 0.75);
+                crop = [l / iw, t / ih, r / iw, b / ih].map(|c| c.clamp(-1.0, 0.99));
+            }
+        }
+        let pct = |n: &str| g(n).and_then(|v| v.trim().trim_end_matches('%').parse::<f32>().ok()).map(|v| v / 100.0);
+        let adjust = ImageAdjust {
+            transparency: pct("draw:image-opacity").map_or(0.0, |o| (1.0 - o).clamp(0.0, 1.0)),
+            bright: pct("draw:luminance").unwrap_or(if g("draw:color-mode").as_deref() == Some("watermark") { 0.7 } else { 0.0 }),
+            contrast: pct("draw:contrast").unwrap_or(if g("draw:color-mode").as_deref() == Some("watermark") { -0.7 } else { 0.0 }),
+            gray: g("draw:color-mode").as_deref() == Some("greyscale"),
+            duotone: None,
         };
         Some(Image {
             media,
             cx: w as i64 * 635,
             cy: h as i64 * 635,
             alt: f.child("svg:desc").or_else(|| f.child("svg:title")).map(|d| d.text().into()),
-            crop: [0.0; 4],
-            adjust: Default::default(),
+            crop,
+            adjust,
             anchor,
             source_xml: None,
         })

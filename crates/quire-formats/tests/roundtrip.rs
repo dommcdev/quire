@@ -515,3 +515,41 @@ fn image_adjustments_roundtrip() {
     washout.apply(&mut px, true);
     assert!(px[0] > 180 && px[3] < 200, "{px:?}");
 }
+
+/// Floating pictures keep their placement, wrapping, crop and colour adjustments through ODT.
+#[test]
+fn odt_picture_roundtrip() {
+    let mut png = Vec::new();
+    image::RgbaImage::new(400, 300).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut e = Editor::new(Document::default());
+    e.type_text("Text before. ");
+    let media = e.doc.add_media("png", "image/png", png.into());
+    e.insert_image(media, 120.0, 60.0);
+    let (pos, _) = first_image(&e.doc);
+    let adjust = ImageAdjust { transparency: 0.5, bright: 0.2, contrast: -0.3, gray: true, duotone: None };
+    e.update_image(&pos, |im| {
+        im.anchor = Some(Anchor { wrap: Wrap::Square, x: 0, y: 12_700 * 10, rel_x: AnchorRel::Margin, rel_y: AnchorRel::Paragraph, align_x: Some(PosAlign::Center), ..Default::default() });
+        im.crop = [0.1, 0.2, 0.3, 0.0];
+        im.adjust = adjust;
+    });
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Odt).unwrap();
+    let (_, img) = first_image(&quire_formats::open(&bytes, "x.odt").unwrap());
+    let a = img.anchor.expect("floating");
+    assert_eq!((a.wrap, a.rel_x, a.rel_y, a.align_x, a.align_y), (Wrap::Square, AnchorRel::Margin, AnchorRel::Paragraph, Some(PosAlign::Center), None));
+    assert!((a.y - 12_700 * 10).abs() < 2_000, "{}", a.y);
+    for (got, want) in img.crop.iter().zip([0.1, 0.2, 0.3, 0.0]) {
+        assert!((got - want).abs() < 0.01, "{:?}", img.crop);
+    }
+    assert_eq!((img.adjust.gray, (img.adjust.transparency * 100.0).round(), (img.adjust.bright * 100.0).round(), (img.adjust.contrast * 100.0).round()), (true, 50.0, 20.0, -30.0));
+    // Behind text survives as run-through in the background.
+    let mut e2 = Editor::new(quire_formats::open(&bytes, "x.odt").unwrap());
+    let (pos2, _) = first_image(&e2.doc);
+    e2.update_image(&pos2, |im| {
+        let a = im.anchor.as_mut().unwrap();
+        a.wrap = Wrap::None;
+        a.behind = true;
+    });
+    let bytes = quire_formats::save(&e2.doc, quire_formats::SaveFormat::Odt).unwrap();
+    let a = first_image(&quire_formats::open(&bytes, "x.odt").unwrap()).1.anchor.unwrap();
+    assert_eq!((a.wrap, a.behind), (Wrap::None, true));
+}

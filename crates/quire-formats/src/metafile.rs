@@ -1479,6 +1479,11 @@ pub fn rasterize(svg: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec
 }
 
 /// Decodes a raster image the image crate reads here (BMP, PNG) to straight RGBA.
+/// A raster picture's size in pixels, from its header.
+pub fn raster_size(data: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
 pub fn decode_raster(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(data).ok()?.into_rgba8();
     Some((img.width(), img.height(), img.into_raw()))

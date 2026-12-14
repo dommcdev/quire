@@ -301,6 +301,73 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// A picture's graphic style (placement, wrapping, crop, colour adjustments) and its frame's
+    /// anchoring attributes.
+    fn image_style(&mut self, img: &Image) -> (String, String) {
+        let mut gp = String::new();
+        let mut place = " text:anchor-type=\"as-char\"".to_owned();
+        if let Some(a) = &img.anchor {
+            let rel = |r: AnchorRel, horiz: bool| match r {
+                AnchorRel::Page => "page",
+                AnchorRel::Margin => "page-content",
+                _ if horiz => "paragraph",
+                _ => "paragraph",
+            };
+            let pos = |al: Option<PosAlign>, horiz: bool| match (al, horiz) {
+                (None, true) => "from-left",
+                (None, false) => "from-top",
+                (Some(PosAlign::Start), true) => "left",
+                (Some(PosAlign::Start), false) => "top",
+                (Some(PosAlign::Center), true) => "center",
+                (Some(PosAlign::Center), false) => "middle",
+                (Some(PosAlign::End), true) => "right",
+                (Some(PosAlign::End), false) => "bottom",
+            };
+            let (wrap, through) = match a.wrap {
+                Wrap::Square => ("parallel", ""),
+                Wrap::TopBottom => ("none", ""),
+                Wrap::None => ("run-through", if a.behind { " style:run-through=\"background\"" } else { " style:run-through=\"foreground\"" }),
+            };
+            write!(
+                gp,
+                " style:wrap=\"{wrap}\"{through} style:horizontal-pos=\"{}\" style:horizontal-rel=\"{}\" style:vertical-pos=\"{}\" style:vertical-rel=\"{}\"",
+                pos(a.align_x, true),
+                rel(a.rel_x, true),
+                pos(a.align_y, false),
+                rel(a.rel_y, false)
+            )
+            .ok();
+            place = format!(" text:anchor-type=\"paragraph\" svg:x=\"{}\" svg:y=\"{}\"", pt_to_odf(units::emu_to_pt(a.x)), pt_to_odf(units::emu_to_pt(a.y)));
+        }
+        // Crops are lengths off the picture's own size (its pixels at 96 dpi).
+        if img.cropped()
+            && let Some((pw, ph)) = self.doc.media(&img.media).and_then(|m| crate::metafile::raster_size(&m.data))
+        {
+            let (w, h) = (pw as f32 * 0.75, ph as f32 * 0.75);
+            let c = img.crop;
+            write!(gp, " fo:clip=\"rect({}, {}, {}, {})\"", pt_to_odf(c[1] * h), pt_to_odf(c[2] * w), pt_to_odf(c[3] * h), pt_to_odf(c[0] * w)).ok();
+        }
+        let a = &img.adjust;
+        if a.gray || a.duotone.is_some() {
+            gp.push_str(" draw:color-mode=\"greyscale\"");
+        }
+        if a.bright.abs() > 1e-4 {
+            write!(gp, " draw:luminance=\"{:.0}%\"", a.bright * 100.0).ok();
+        }
+        if a.contrast.abs() > 1e-4 {
+            write!(gp, " draw:contrast=\"{:.0}%\"", a.contrast * 100.0).ok();
+        }
+        if a.transparency > 1e-4 {
+            write!(gp, " draw:image-opacity=\"{:.0}%\"", (1.0 - a.transparency) * 100.0).ok();
+        }
+        if gp.is_empty() {
+            return (String::new(), place);
+        }
+        let name = format!("fr{}", self.frame_n);
+        write!(self.other_auto, "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties{gp}/></style:style>").ok();
+        (format!(" draw:style-name=\"{name}\""), place)
+    }
+
     fn para_style(&mut self, p: &Paragraph) -> String {
         let parent = p
             .props
@@ -502,9 +569,10 @@ impl Ctx<'_> {
                 self.pictures.insert(img.media.to_string());
                 let w = units::emu_to_pt(img.cx);
                 let h = units::emu_to_pt(img.cy);
+                let (style, place) = self.image_style(img);
                 write!(
                     out,
-                    "<draw:frame draw:name=\"Image{}\" text:anchor-type=\"as-char\" svg:width=\"{}\" svg:height=\"{}\" draw:z-index=\"{}\"><draw:image xlink:href=\"Pictures/{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
+                    "<draw:frame draw:name=\"Image{}\"{style}{place} svg:width=\"{}\" svg:height=\"{}\" draw:z-index=\"{}\"><draw:image xlink:href=\"Pictures/{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
                     self.frame_n,
                     pt_to_odf(w),
                     pt_to_odf(h),
