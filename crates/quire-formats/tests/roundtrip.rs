@@ -612,3 +612,19 @@ fn smartart_drawn_from_saved_drawing() {
     let c = para.props_at(1);
     assert_eq!((c.size, c.bold, c.color), (Some(36), Some(true), Some(Color::Rgb(Rgb(0xFFFFFF)))));
 }
+
+/// Equations typed in the editor are Office Math in DOCX and read back the same.
+#[test]
+fn typed_equation_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Euler: ");
+    e.insert_inline(Inline::Opaque(quire_formats::omml::from_latex(r"e^{i\pi} + 1 = 0").into()));
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    if let Ok(path) = std::env::var("QUIRE_DUMP_EQ") {
+        std::fs::write(path, &bytes).ok();
+    }
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    let p = back.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Opaque(x)) = p.objects.first() else { panic!("{:?}", p.objects) };
+    assert_eq!(quire_formats::omml::to_latex(x).as_deref(), Some(r"e^{i\pi} + 1 = 0"));
+}
