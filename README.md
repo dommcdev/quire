@@ -135,6 +135,5 @@ A native print dialog (Print opens the PDF in your viewer); version history; edi
 shapes and text boxes, charts and equations (they're drawn and kept, not editable); SmartArt
 (preserved, not drawn); 3D, stock, radar and combo charts (the first chart type is drawn);
 WordArt warps other than plain, arches and circles (waves, buttons… are drawn as ordinary text);
-text on both sides of a floating object in mid-column (it takes the wider side); image crops and
-colour adjustments in ODT files (DOCX and DOC ones are shown and saved); tracked formatting
-changes and tracked changes in ODT.
+text on both sides of a floating object in mid-column (it takes the wider side); duotone
+recolouring in ODT (saved as greyscale); tracked formatting changes and tracked changes in ODT.
