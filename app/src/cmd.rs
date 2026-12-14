@@ -91,6 +91,7 @@ pub enum Cmd {
     TableProperties,
     BordersShading,
     Watermark,
+    HeaderFooterOptions,
     /// Restart the caret's numbered list at 1 from its item, or join it to the list before.
     RestartNumbering,
     ContinueNumbering,
@@ -516,6 +517,13 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         }
         Cmd::ImageWrap(m) => image_wrap(s, m),
         Cmd::TableProperties => open_table_dialog(s, tx),
+        Cmd::HeaderFooterOptions => {
+            let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+            let sect = s.ed.doc.section_at(i.min(s.ed.doc.body.len().saturating_sub(1))).clone();
+            let inches = |tw: i32| TextEdit::new(format!("{:.2}", tw as f32 / 1440.0));
+            s.hf_dialog = crate::state::HfDialog { margins: [inches(sect.header_dist), inches(sect.footer_dist)], first: sect.title_page, odd_even: s.ed.doc.settings.even_and_odd_headers };
+            s.dialog = Some(Dialog::HeaderFooterOptions);
+        }
         Cmd::RestartNumbering => {
             if !s.ed.restart_numbering(1) {
                 s.toast("Put the cursor in a numbered list first.");
@@ -1307,6 +1315,49 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
         }
     }
     t.touch();
+    s.after_edit(tx);
+}
+
+/// Applies Header & footer options to the caret's section (and odd/even to the document). Odd
+/// and even pages start with an empty even header and footer when the section has none.
+pub fn apply_hf_dialog(s: &mut App, tx: &mut Tx) {
+    s.dialog = None;
+    tx.blur();
+    let d = s.hf_dialog.clone();
+    let parse = |t: &TextEdit| t.text.trim().trim_end_matches(['"', 'i', 'n']).trim().parse::<f32>().ok().filter(|v| (0.0..=5.0).contains(v)).map(|v| (v * 1440.0).round() as i32);
+    let (head, foot) = (parse(&d.margins[0]), parse(&d.margins[1]));
+    s.ed.now = s.now;
+    s.ed.checkpoint(EditKind::Other);
+    let i = s.ed.sel.focus.path.first().copied().unwrap_or(0) as usize;
+    let mut new_even: (Option<u32>, Option<u32>) = (None, None);
+    if d.odd_even && !s.ed.doc.settings.even_and_odd_headers {
+        let sect = s.ed.doc.section_at(i.min(s.ed.doc.body.len().saturating_sub(1))).clone();
+        let hfs = Arc::make_mut(&mut s.ed.doc.header_footers);
+        if sect.headers.even.is_none() && sect.headers.default.is_some() {
+            hfs.push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(Paragraph::default())] });
+            new_even.0 = Some((hfs.len() - 1) as u32);
+        }
+        if sect.footers.even.is_none() && sect.footers.default.is_some() {
+            hfs.push(HeaderFooter { kind: HfKind::Footer, blocks: vec![Block::para(Paragraph::default())] });
+            new_even.1 = Some((hfs.len() - 1) as u32);
+        }
+    }
+    crate::chrome::set_section(s, i, |sect| {
+        if let Some(h) = head {
+            sect.header_dist = h;
+        }
+        if let Some(f) = foot {
+            sect.footer_dist = f;
+        }
+        sect.title_page = d.first;
+        if new_even.0.is_some() {
+            sect.headers.even = new_even.0;
+        }
+        if new_even.1.is_some() {
+            sect.footers.even = new_even.1;
+        }
+    });
+    Arc::make_mut(&mut s.ed.doc.settings).even_and_odd_headers = d.odd_even;
     s.after_edit(tx);
 }
 

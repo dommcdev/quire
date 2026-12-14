@@ -127,7 +127,13 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(
             sub(
                 "Headers & footers",
-                vec![entry("Header", Cmd::Header), entry("Footer", Cmd::Footer), MenuEntry::item(item("Different first page", Cmd::FirstPageHeader).checked(s.ed.doc.final_section.title_page))],
+                vec![
+                    entry("Header", Cmd::Header),
+                    entry("Footer", Cmd::Footer),
+                    MenuEntry::item(item("Different first page", Cmd::FirstPageHeader).checked(s.ed.doc.final_section.title_page)),
+                    MenuEntry::Separator,
+                    entry("Header & footer options…", Cmd::HeaderFooterOptions),
+                ],
             )
             .icon(&ic::PAGE_HEADER),
         )
@@ -1346,6 +1352,35 @@ pub fn dialog(s: &App) -> Option<El> {
         Dialog::TableProps => table_dialog(s),
         Dialog::ParaBorders => border_dialog(s),
         Dialog::Watermark => watermark_dialog(s),
+        Dialog::HeaderFooterOptions => {
+            let d = &s.hf_dialog;
+            let lenses: [fn(&mut App) -> &mut TextEdit; 2] = [|s| &mut s.hf_dialog.margins[0], |s| &mut s.hf_dialog.margins[1]];
+            let mut margins = col().gap(8.0).w_full().child(text("Margins (inches)").font(theme::UI_MEDIUM).color(theme::text()));
+            for (i, (label, key)) in [("Header", "hf-head"), ("Footer", "hf-foot")].into_iter().enumerate() {
+                margins = margins.child(row().gap(12.0).center_y().child(text(label).font(theme::UI).color(theme::text()).w(70.0)).child(el().w(120.0).child(field(&d.margins[i], key, "0.5", lenses[i]).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_hf_dialog(s, tx)))));
+            }
+            let check = |label: &str, on: bool, f: fn(&mut App)| {
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .cursor(rune::Cursor::Pointer)
+                    .child(el().size(16.0, 16.0).radius(3.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }).center().children(on.then(|| text("✓").font(rune::tok::TextStyle::new(11.0, 700.0)).color(Color::WHITE))))
+                    .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
+                    .on_press(move |s: &mut App| f(s))
+            };
+            card(
+                "Header & footer options",
+                420.0,
+                col()
+                    .gap(14.0)
+                    .w_full()
+                    .child(margins)
+                    .child(text("Layout").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(check("Different first page", d.first, |s| s.hf_dialog.first = !s.hf_dialog.first))
+                    .child(check("Different odd & even", d.odd_even, |s| s.hf_dialog.odd_even = !s.hf_dialog.odd_even))
+                    .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| s.dialog = None)).child(button("Apply", true, cmd::apply_hf_dialog))),
+            )
+        }
         Dialog::Author => card(
             "Your name",
             420.0,

@@ -47,7 +47,8 @@ Google Docs' editor, minus the cloud:
   sort A→Z / Z→A by the caret's column; Table properties for column width, minimum row height, cell
   padding, border width and colour, cell vertical alignment, table alignment and indent; Word table styles with header rows, banding and first/last
   row/column formats; floating tables with text wrapped around them), page and section breaks,
-  columns, headers and footers (different first page) with page numbers, footnotes, table of
+  columns, headers and footers (different first page, different odd & even, header and footer
+  margins) with page numbers, footnotes, table of
   contents, special characters.
 - **Images:** inline and floating (in line, wrap text, break text, behind or in front of text)
   with text wrapping around them; select, drag the handles to resize, drag floating ones to move;

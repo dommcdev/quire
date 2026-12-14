@@ -313,6 +313,8 @@ fn page_el(app: &App, i: usize) -> El {
                     .shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 60))
                     .child(chip("Different first page", Some(first), |s, tx| crate::cmd::run(s, crate::cmd::Cmd::FirstPageHeader, tx)))
                     .child(el().w(1.0).h(18.0).fill(theme::divider()))
+                    .child(chip("Options", None, |s, tx| crate::cmd::run(s, crate::cmd::Cmd::HeaderFooterOptions, tx)))
+                    .child(el().w(1.0).h(18.0).fill(theme::divider()))
                     .child(chip(if is_header { "Remove header" } else { "Remove footer" }, None, |s, tx| crate::cmd::run(s, crate::cmd::Cmd::RemoveHeaderFooter, tx))),
             );
         }

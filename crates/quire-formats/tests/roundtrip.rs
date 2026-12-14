@@ -468,3 +468,16 @@ fn bookmarks_roundtrip() {
     assert!(!e.bookmarks().iter().any(|(n, _)| &**n == "bookmark1"));
     assert!(!e.doc.para(Story::Body, &[1]).unwrap().markers.iter().any(|m| matches!(m.kind, MarkerKind::BookmarkEnd { .. })));
 }
+
+/// Different odd and even headers is saved to settings.xml and read back, both ways.
+#[test]
+fn odd_even_headers_roundtrip() {
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).even_and_odd_headers = true;
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut back = quire_formats::open(&bytes, "x.docx").unwrap();
+    assert!(back.settings.even_and_odd_headers);
+    Arc::make_mut(&mut back.settings).even_and_odd_headers = false;
+    let bytes = quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap();
+    assert!(!quire_formats::open(&bytes, "x.docx").unwrap().settings.even_and_odd_headers);
+}

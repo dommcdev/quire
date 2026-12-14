@@ -39,6 +39,8 @@ pub enum Dialog {
     ParaBorders,
     /// A text watermark on every page.
     Watermark,
+    /// Header and footer margins and layout.
+    HeaderFooterOptions,
     Error(String),
 }
 
@@ -65,6 +67,15 @@ pub struct BorderDialog {
     pub color: Option<Rgb>,
     pub shading: Option<Rgb>,
     pub padding: TextEdit,
+}
+
+/// Header & footer options: the header's and footer's distance from the page edge (inches, as
+/// typed), different first page, different odd and even pages.
+#[derive(Clone, Debug, Default)]
+pub struct HfDialog {
+    pub margins: [TextEdit; 2],
+    pub first: bool,
+    pub odd_even: bool,
 }
 
 /// The watermark dialog: text, diagonal or horizontal, colour and how see-through.
@@ -137,6 +148,7 @@ pub struct App {
     pub table_dialog: TableDialog,
     pub border_dialog: BorderDialog,
     pub watermark_dialog: WatermarkDialog,
+    pub hf_dialog: HfDialog,
     /// Which menubar menu is open.
     pub menu: Option<String>,
     /// Which toolbar dropdown is open.
@@ -236,6 +248,7 @@ impl App {
             table_dialog: Default::default(),
             border_dialog: Default::default(),
             watermark_dialog: Default::default(),
+            hf_dialog: Default::default(),
             menu: None,
             dropdown: None,
             dialog: None,

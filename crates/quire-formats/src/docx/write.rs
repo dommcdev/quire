@@ -1324,6 +1324,38 @@ fn comments_ext_xml(comments: &[Comment]) -> String {
     out
 }
 
+/// Settings XML brought in line with the document: the page colour shown, odd and even headers.
+fn patch_settings(x: &str, doc: &Document) -> String {
+    let mut x = x.to_owned();
+    if doc.settings.background.is_some() && !x.contains("<w:displayBackgroundShape") {
+        let at = x.find("<w:zoom").and_then(|z| x[z..].find("/>").map(|e| z + e + 2)).or_else(|| x.find("<w:settings").and_then(|s0| x[s0..].find('>').map(|e| s0 + e + 1)));
+        if let Some(at) = at {
+            x.insert_str(at, "<w:displayBackgroundShape/>");
+        }
+    }
+    let has = x.contains("<w:evenAndOddHeaders");
+    if doc.settings.even_and_odd_headers && !has {
+        // Before the first element the schema puts after it.
+        let later = [
+            "<w:bookFold", "<w:drawingGrid", "<w:displayHorizontalDrawingGrid", "<w:displayVerticalDrawingGrid", "<w:doNotUseMarginsForDrawingGridOrigin", "<w:doNotShadeFormData", "<w:noPunctuationKerning",
+            "<w:characterSpacingControl", "<w:printTwoOnOne", "<w:strictFirstAndLastChars", "<w:noLineBreaks", "<w:savePreviewPicture", "<w:doNotValidateAgainstSchema", "<w:saveInvalidXml", "<w:ignoreMixedContent",
+            "<w:alwaysShowPlaceholderText", "<w:doNotDemarcateInvalidXml", "<w:saveXmlDataOnly", "<w:useXSLTWhenSaving", "<w:saveThroughXslt", "<w:showXMLTags", "<w:alwaysMergeEmptyNamespace", "<w:updateFields",
+            "<w:hdrShapeDefaults", "<w:footnotePr", "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema", "<w:themeFontLang", "<w:clrSchemeMapping", "<w:doNotIncludeSubdocsInStats",
+            "<w:doNotAutoCompressPictures", "<w:forceUpgrade", "<w:captions", "<w:readModeInkLockDown", "<w:smartTagType", "<sl:schemaLibrary", "<w:shapeDefaults", "<w:doNotEmbedSmartTags", "<w:decimalSymbol", "<w:listSeparator", "</w:settings>",
+        ];
+        if let Some(at) = later.iter().filter_map(|t| x.find(t)).min() {
+            x.insert_str(at, "<w:evenAndOddHeaders/>");
+        }
+    } else if !doc.settings.even_and_odd_headers && has {
+        if let Some(a) = x.find("<w:evenAndOddHeaders")
+            && let Some(e) = x[a..].find("/>")
+        {
+            x.replace_range(a..a + e + 2, "");
+        }
+    }
+    x
+}
+
 fn default_settings() -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"720\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>"
@@ -1490,24 +1522,16 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Settings: the source's verbatim, or a minimal one; a page colour needs Word told to show it.
     if let Some(r) = ctx.rels.iter().find(|r| r.ty == REL_SETTINGS).cloned() {
         let path = src.as_ref().map(|p| p.resolve(&main, &r.target)).unwrap_or_default();
-        if doc.settings.background.is_some()
-            && let Some(raw) = src.as_ref().and_then(|p| p.raw(&path))
-        {
-            let mut x = String::from_utf8_lossy(raw).into_owned();
-            if !x.contains("<w:displayBackgroundShape") {
-                let at = x.find("<w:zoom").and_then(|z| x[z..].find("/>").map(|e| z + e + 2)).or_else(|| x.find("<w:settings").and_then(|s0| x[s0..].find('>').map(|e| s0 + e + 1)));
-                if let Some(at) = at {
-                    x.insert_str(at, "<w:displayBackgroundShape/>");
-                    files.insert(path, x.into_bytes());
-                }
+        if let Some(raw) = src.as_ref().and_then(|p| p.raw(&path)) {
+            let x = String::from_utf8_lossy(raw).into_owned();
+            let patched = patch_settings(&x, doc);
+            if patched != x {
+                files.insert(path, patched.into_bytes());
             }
         }
     } else {
         let p = format!("{word_dir}/settings.xml");
-        let mut x = default_settings();
-        if doc.settings.background.is_some() {
-            x = x.replacen("<w:defaultTabStop", "<w:displayBackgroundShape/><w:defaultTabStop", 1);
-        }
+        let x = patch_settings(&default_settings(), doc);
         files.insert(p.clone(), x.into_bytes());
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
