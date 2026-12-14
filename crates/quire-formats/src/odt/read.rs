@@ -286,6 +286,23 @@ impl Reader<'_> {
                         if let Some(c) = p.child("style:columns") {
                             s.columns = c.attr("fo:column-count").and_then(|v| v.parse().ok()).unwrap_or(1u16).max(1);
                             s.column_space = len(c, "fo:column-gap").unwrap_or(720);
+                            s.column_sep = c.child("style:column-sep").is_some();
+                        }
+                        let all_b = p.attr("fo:border").and_then(border_of);
+                        let pb = Borders {
+                            top: p.attr("fo:border-top").and_then(border_of).or(all_b),
+                            bottom: p.attr("fo:border-bottom").and_then(border_of).or(all_b),
+                            left: p.attr("fo:border-left").and_then(border_of).or(all_b),
+                            right: p.attr("fo:border-right").and_then(border_of).or(all_b),
+                            ..Default::default()
+                        };
+                        if !pb.is_empty() {
+                            s.page_borders = Some(PageBorders {
+                                borders: pb,
+                                offset_from: PageBorderOffset::Text,
+                                first_page_only: false,
+                                not_first_page: false,
+                            });
                         }
                         // ODF margins don't include the header; Word's header distance is from
                         // the page edge: put the header at the top margin and push the body down.
@@ -727,14 +744,52 @@ impl Reader<'_> {
                             let p = paras.last_mut().expect("paragraph");
                             let at = p.len();
                             p.insert_object(at, Inline::Image(img), &Arc::new(base.clone()));
+                        } else if let Some(obj) = c.find("draw:object")
+                            && let Some(omml) = self.read_math_object(obj)
+                        {
+                            let p = paras.last_mut().expect("paragraph");
+                            let at = p.len();
+                            p.insert_object(at, Inline::Opaque(omml.into()), &Arc::new(base.clone()));
                         } else if let Some(tb) = c.find("draw:text-box") {
-                            // Text boxes: inline their text.
-                            for tp in tb.elements() {
-                                if tp.name == "text:p" {
-                                    self.read_inline(tp, paras, base);
-                                }
+                            let w_pt = len(c, "svg:width").map_or(216.0, |t| t as f32 / 20.0);
+                            let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
+                            let mut box_blocks = Vec::new();
+                            self.read_blocks(tb, &mut box_blocks, None);
+                            let plain: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
+                            let mut dr = crate::docx::text_box(&plain.join("\n"), w_pt, h_pt);
+                            if !box_blocks.is_empty() {
+                                dr.parts[0].text = box_blocks;
                             }
+                            let p = paras.last_mut().expect("paragraph");
+                            let at = p.len();
+                            p.insert_object(at, Inline::Shape(Arc::new(dr)), &Arc::new(base.clone()));
                         }
+                    }
+                    "draw:custom-shape" | "draw:rect" | "draw:ellipse" => {
+                        let w_pt = len(c, "svg:width").map_or(144.0, |t| t as f32 / 20.0);
+                        let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
+                        let prst = match c.name.as_str() {
+                            "draw:ellipse" => "ellipse",
+                            "draw:custom-shape" => match c.child("draw:enhanced-geometry").and_then(|g| g.attr("draw:type")) {
+                                Some("round-rectangle") => "roundRect",
+                                Some("ellipse") => "ellipse",
+                                Some("diamond") => "diamond",
+                                Some("right-arrow") => "rightArrow",
+                                Some("star5") => "star5",
+                                _ => "rect",
+                            },
+                            _ => "rect",
+                        };
+                        let gp = c.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
+                        let fill = gp.as_ref().and_then(|g| g.attr("draw:fill-color")).and_then(parse_color).or(Some(Rgb(0xD3E3FD)));
+                        let stroke = gp.as_ref().and_then(|g| g.attr("svg:stroke-color")).and_then(parse_color).or(Some(Rgb(0x5F6368)));
+                        let mut box_blocks = Vec::new();
+                        self.read_blocks(c, &mut box_blocks, None);
+                        let label: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
+                        let dr = crate::docx::preset_shape(prst, &label.join("\n"), w_pt, h_pt, fill, stroke, 1.0);
+                        let p = paras.last_mut().expect("paragraph");
+                        let at = p.len();
+                        p.insert_object(at, Inline::Shape(Arc::new(dr)), &Arc::new(base.clone()));
                     }
                     "text:soft-page-break" | "text:bookmark-end" | "office:annotation-end" | "text:sequence-decls" => {}
                     // Fields and other inline wrappers: keep their visible text.
@@ -742,6 +797,22 @@ impl Reader<'_> {
                 },
             }
         }
+    }
+
+    /// Converts an embedded ODF MathML `draw:object` (`./Object N/content.xml`) into OMML `<m:oMath>`.
+    fn read_math_object(&self, obj: &El) -> Option<String> {
+        let href = obj.attr("xlink:href")?.trim_start_matches("./").trim_end_matches('/');
+        let path = format!("{href}/content.xml");
+        let bytes = self.parts.get(&path)?;
+        let root = xml::parse(bytes).ok()?;
+        let mut inner = String::new();
+        mathml_to_omml(&root, &mut inner);
+        if inner.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">{inner}</m:oMath>"
+        ))
     }
 
     fn read_frame(&mut self, f: &El) -> Option<Image> {
@@ -1110,5 +1181,114 @@ pub(super) fn read_text_props(t: &El, c: &mut CharProps) {
     }
     if let (Some(l), Some(cc)) = (t.attr("fo:language"), t.attr("fo:country")) {
         c.lang = Some(format!("{l}-{cc}").into());
+    }
+}
+
+/// Converts Presentation MathML (used by LibreOffice ODT `Object N/content.xml`) into Office Math
+/// XML (`m:*`) so ODT equations render natively through Quire's OMML math layout engine.
+fn mathml_to_omml(e: &El, out: &mut String) {
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let children: Vec<&El> = e.elements().collect();
+    match e.local() {
+        "math" | "mrow" | "mstyle" | "mpadded" => {
+            for c in children {
+                mathml_to_omml(c, out);
+            }
+        }
+        "semantics" => {
+            if let Some(first) = children.first() {
+                mathml_to_omml(first, out);
+            }
+        }
+        "annotation" | "annotation-xml" => {}
+        "mi" | "mn" | "mo" | "mtext" => {
+            let t = e.text();
+            if !t.is_empty() {
+                let nor = if matches!(e.local(), "mtext" | "mn") || (e.local() == "mi" && t.chars().count() > 1) {
+                    "<m:rPr><m:nor/></m:rPr>"
+                } else {
+                    ""
+                };
+                out.push_str(&format!("<m:r>{nor}<m:t>{}</m:t></m:r>", esc(&t)));
+            }
+        }
+        "mfrac" if children.len() >= 2 => {
+            out.push_str("<m:f><m:num>");
+            mathml_to_omml(children[0], out);
+            out.push_str("</m:num><m:den>");
+            mathml_to_omml(children[1], out);
+            out.push_str("</m:den></m:f>");
+        }
+        "msqrt" => {
+            out.push_str("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>");
+            for c in children {
+                mathml_to_omml(c, out);
+            }
+            out.push_str("</m:e></m:rad>");
+        }
+        "mroot" if children.len() >= 2 => {
+            out.push_str("<m:rad><m:deg>");
+            mathml_to_omml(children[1], out);
+            out.push_str("</m:deg><m:e>");
+            mathml_to_omml(children[0], out);
+            out.push_str("</m:e></m:rad>");
+        }
+        "msup" if children.len() >= 2 => {
+            out.push_str("<m:sSup><m:e>");
+            mathml_to_omml(children[0], out);
+            out.push_str("</m:e><m:sup>");
+            mathml_to_omml(children[1], out);
+            out.push_str("</m:sup></m:sSup>");
+        }
+        "msub" if children.len() >= 2 => {
+            out.push_str("<m:sSub><m:e>");
+            mathml_to_omml(children[0], out);
+            out.push_str("</m:e><m:sub>");
+            mathml_to_omml(children[1], out);
+            out.push_str("</m:sub></m:sSub>");
+        }
+        "msubsup" | "munderover" if children.len() >= 3 => {
+            out.push_str("<m:sSubSup><m:e>");
+            mathml_to_omml(children[0], out);
+            out.push_str("</m:e><m:sub>");
+            mathml_to_omml(children[1], out);
+            out.push_str("</m:sub><m:sup>");
+            mathml_to_omml(children[2], out);
+            out.push_str("</m:sup></m:sSubSup>");
+        }
+        "mfenced" => {
+            let beg = esc(e.attr("open").unwrap_or("("));
+            let end = esc(e.attr("close").unwrap_or(")"));
+            out.push_str(&format!("<m:d><m:dPr><m:begChr m:val=\"{beg}\"/><m:endChr m:val=\"{end}\"/></m:dPr><m:e>"));
+            for c in children {
+                mathml_to_omml(c, out);
+            }
+            out.push_str("</m:e></m:d>");
+        }
+        "mtable" => {
+            out.push_str("<m:m>");
+            for r in children.into_iter().filter(|c| c.local() == "mtr") {
+                out.push_str("<m:mr>");
+                for d in r.elements().filter(|c| c.local() == "mtd") {
+                    out.push_str("<m:e>");
+                    for cc in d.elements() {
+                        mathml_to_omml(cc, out);
+                    }
+                    out.push_str("</m:e>");
+                }
+                out.push_str("</m:mr>");
+            }
+            out.push_str("</m:m>");
+        }
+        _ => {
+            for c in children {
+                mathml_to_omml(c, out);
+            }
+        }
     }
 }

@@ -1285,8 +1285,21 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     } else {
         sect.margin_bottom
     };
+    let mut pb_attrs = String::new();
+    if let Some(pb) = &sect.page_borders {
+        for (name, b) in [
+            ("top", &pb.borders.top),
+            ("bottom", &pb.borders.bottom),
+            ("left", &pb.borders.left),
+            ("right", &pb.borders.right),
+        ] {
+            if let Some(v) = border(b) {
+                write!(pb_attrs, " fo:border-{name}=\"{v}\"").ok();
+            }
+        }
+    }
     let mut layout = format!(
-        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\">",
+        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\"{pb_attrs}>",
         len(sect.page_w),
         len(sect.page_h),
         if sect.landscape { "landscape" } else { "portrait" },
@@ -1296,9 +1309,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         len(sect.margin_right)
     );
     if sect.columns > 1 {
+        let sep = if sect.column_sep {
+            "<style:column-sep style:width=\"0.01in\" style:color=\"#000000\"/>"
+        } else {
+            ""
+        };
         write!(
             layout,
-            "<style:columns fo:column-count=\"{}\" fo:column-gap=\"{}\"/>",
+            "<style:columns fo:column-count=\"{}\" fo:column-gap=\"{}\">{sep}</style:columns>",
             sect.columns,
             len(sect.column_space)
         )

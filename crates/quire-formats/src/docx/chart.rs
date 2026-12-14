@@ -345,7 +345,15 @@ pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<C
     for (si, s) in group.children_named("c:ser").enumerate() {
         let name = s
             .child("c:tx")
-            .map(|t| cache(Some(t)).into_iter().next().map(|p| p.1).unwrap_or_else(|| rich_text(t)))
+            .map(|t| {
+                cache(Some(t))
+                    .into_iter()
+                    .next()
+                    .map(|p| p.1)
+                    .or_else(|| t.child("c:v").map(|v| v.text()))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| rich_text(t))
+            })
             .unwrap_or_else(|| format!("Series {}", si + 1));
         let cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
         if cats.len() > categories.len() {
@@ -411,7 +419,18 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     for (si, s) in group.children_named("c:ser").enumerate() {
         let si = si + first;
         let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), ..Default::default() };
-        ser.name = s.child("c:tx").map(|t| cache(Some(t)).into_iter().next().map(|p| p.1).unwrap_or_else(|| rich_text(t))).unwrap_or_else(|| format!("Series {}", si + 1));
+        ser.name = s
+            .child("c:tx")
+            .map(|t| {
+                cache(Some(t))
+                    .into_iter()
+                    .next()
+                    .map(|p| p.1)
+                    .or_else(|| t.child("c:v").map(|v| v.text()))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| rich_text(t))
+            })
+            .unwrap_or_else(|| format!("Series {}", si + 1));
         ser.cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
         let vals = s.child("c:val").or_else(|| s.child("c:yVal"));
         ser.vals = dense(cache(vals).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok())).collect());

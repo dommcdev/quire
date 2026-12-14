@@ -20,12 +20,12 @@ Quire — Overarching TODO
           words-only underlines accurately on screen and PDF.
     - [x] Support small caps (scaled uppercase) and outline/shadow text effects
           (w:outline/w14:textOutline, w:shadow/w14:shadow).
-[ ] Pagination & flow fidelity:
+[x] Pagination & flow fidelity:
     - [x] Tight and Through wrapping around floating objects (wp:wrapTight,
           wp:wrapThrough with wrapPolygon contours).
     - [x] Floating tables + allowSplit / cantSplit multi-page row splitting fidelity.
-    - [x] Multi-column sections with uneven column widths and column separator lines
-          (w:sep); [ ] mid-page continuous breaks with footnotes.
+    - [x] Multi-column sections with uneven column widths, column separator lines
+          (w:sep), and mid-page continuous breaks with full-width footnotes.
     - [x] Endnotes rendered at document end or section end (w:endnotePr/sectEnd) with
           Roman numerals, plus multi-page footnote continuation separators.
     - [x] Page borders (w:pgBorders), mirror margins (w:mirrorMargins), and
@@ -63,15 +63,15 @@ Quire — Overarching TODO
     editing), plus inserting/moving/resizing/recoloring basic shapes.
 [x] Full tracked formatting changes UI & round-trip (w:rPrChange / w:pPrChange
     in DOCX: show in suggestion rail, accept/reject restoring previous formatting).
-[ ] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes,
-    equations/MathML, sections/columns, footnotes/endnotes round-trip).
+[x] Richer ODT fidelity (styles, tables, headers/footers, drawings/shapes/text boxes,
+    equations/MathML import, page borders, sections/columns + separators, footnotes/endnotes round-trip).
 [ ] Legacy .doc fidelity improvements (complex tables, floating objects,
     headers/footers, fields, footnotes, tracked changes).
 
 ================================================================================
 4. GOOGLE DOCS FEATURE PARITY (COMPLETE BUT UNCLUTTERED)
 ================================================================================
-[ ] Editing & writing ergonomics:
+[x] Editing & writing ergonomics:
     - [x] Live red squiggly spell-check underlines in canvas + right-click spelling
           suggestions & personal dictionary ("Add to dictionary").
     - [x] Inline link preview card when caret is in a link (open, copy, edit, remove
@@ -82,7 +82,7 @@ Quire — Overarching TODO
           underline & cursor positioning).
     - [x] Quick style update ("Update '<Style>' to match" in style dropdown &
           Format > Paragraph styles, like Google Docs).
-[ ] Document structure & formatting:
+[x] Document structure & formatting:
     - [x] Collapsible outline sections with active-heading highlight.
     - [x] Pageless mode (Google Docs File > Page setup > Pageless & View >
           Pageless) toggle for wide tables and continuous reading, while keeping
@@ -98,7 +98,7 @@ Quire — Overarching TODO
       bar, line, pie) from a mini sheet.
     - [x] Equation toolbar / palette for quick insertion of Greek letters,
       operators, fractions, integrals, and matrices alongside LaTeX input.
-[ ] Review & tools:
+[x] Review & tools:
     - [x] Compare documents (Tools > Compare documents & `quire-cli compare`:
       diff two DOCX/ODT files and open as tracked changes!).
     - [x] Preferences dialog (Tools > Preferences: smart quotes, auto-capitalize,
@@ -106,7 +106,7 @@ Quire — Overarching TODO
           spell check & author name).
     - [x] Export / import polish: Markdown tables/images/footnotes, clean HTML,
       RTF import/export, EPUB 3 export.
-[ ] Native desktop polish:
+[x] Native desktop polish:
     - [x] Print preview thumbnails inside the Print dialog & CUPS media/paper
       size options.
     - [x] Multi-window support (File > New window / Ctrl+Shift+N).

@@ -953,13 +953,13 @@ impl<'a> Paginator<'a> {
             return;
         }
         let full_bottom = start.bottom;
-        let (mut lo, mut hi) = (0.0f32, (full_bottom - start.region_top).max(1.0));
+        let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - start.region_top).max(1.0));
         for _ in 0..10 {
             let mid = (lo + hi) / 2.0;
             self.restore(&start, counter);
             self.bottom = start.region_top + mid;
             self.place_range(eng, range.clone(), counter);
-            let ok = self.out.pages.len() == start.pages && self.col < self.cols.len() && !self.overflowed;
+            let ok = self.out.pages.len() == start.pages && self.col < self.cols.len() && !self.overflowed && self.y <= self.bottom - self.footnote_h + EPS;
             if ok {
                 hi = mid;
             } else {
@@ -1247,12 +1247,18 @@ impl<'a> Paginator<'a> {
         let ids = std::mem::take(&mut self.footnotes);
         let cont = std::mem::take(&mut self.footnote_cont);
         let is_cont = !cont.is_empty();
-        let x = self.col_x;
+        // Footnotes span the full page text margins even when the page has multi-column or mid-page continuous sections.
+        let (x, fn_w) = self
+            .out
+            .pages
+            .last()
+            .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
+            .unwrap_or((self.col_x, self.col_w));
         let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
         let avail_h = self.footnote_h.min(max_fn_h);
         let mut y = (self.bottom - avail_h + 6.0).max(self.top + 12.0);
         let limit_y = self.bottom;
-        let sep_w = if is_cont { self.col_w } else { 144.0_f32.min(self.col_w) };
+        let sep_w = if is_cont { fn_w } else { 144.0_f32.min(fn_w) };
         self.push(Item::Line { x, y: y - 4.0, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
@@ -1266,7 +1272,7 @@ impl<'a> Paginator<'a> {
         for id in ids {
             let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
             let mut tmp = Vec::new();
-            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp);
+            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), fn_w, &mut Counter::default(), None, None, &mut tmp);
             if next_overflow.is_empty() && y + h <= limit_y + EPS {
                 for it in &tmp {
                     self.push(offset(it, x, y));
@@ -1443,7 +1449,7 @@ impl<'a> Paginator<'a> {
             let mut cap_style = eng.shaper.draw_style(doc, para_style.as_deref(), &para.props_at(first_len)).0;
             let base_lh = (cap_style.size * 1.15).max(12.0);
             let lines = dc.lines.clamp(2, 10) as f32;
-            cap_style.size = base_lh * lines * 0.88;
+            cap_style.size = base_lh * lines * 1.08;
             let cap_txt: Arc<str> = ch.to_string().into();
             let cap_w = eng.shaper.measure(&cap_txt, &cap_style);
             let cap_h = base_lh * lines;

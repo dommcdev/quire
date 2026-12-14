@@ -1243,3 +1243,45 @@ fn edit_chart_data_updates_cached_chart_xml() {
     assert_eq!(&*cd2.kind, "line");
     assert_eq!(cd2.series[0].1, vec![42.0, 99.0]);
 }
+
+#[test]
+fn odt_page_borders_column_sep_textbox_and_mathml() {
+    let mut doc = Document::default();
+    let s = Arc::make_mut(&mut doc.final_section);
+    s.columns = 2;
+    s.column_sep = true;
+    let b = Border::single(8, Rgb(0x114488));
+    s.page_borders = Some(PageBorders {
+        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        offset_from: PageBorderOffset::Text,
+        first_page_only: false,
+        not_first_page: false,
+    });
+    let tb = quire_formats::docx::text_box("ODT box text", 180.0, 60.0);
+    let mut p = Paragraph::new("Before ", Arc::default());
+    p.insert_object(p.len(), Inline::Shape(Arc::new(tb)), &Arc::default());
+    doc.body = vec![Block::para(p)];
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap();
+    let back = quire_formats::open(&bytes, "rich.odt").unwrap();
+    assert_eq!(back.final_section.columns, 2);
+    assert!(back.final_section.column_sep);
+    assert!(back.final_section.page_borders.is_some());
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert!(p0.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.parts[0].text[0].as_para().unwrap().plain_text() == "ODT box text")));
+
+    // MathML embedded object inside ODT converts cleanly into OMML.
+    use std::io::Write as _;
+    let mut odt_buf = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut odt_buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:text><text:p>Eq: <draw:frame><draw:object xlink:href="./Object 1"/></draw:frame></text:p></office:text></office:body></office:document-content>"#).unwrap();
+        z.start_file("Object 1/content.xml", opts).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#).unwrap();
+        z.finish().unwrap();
+    }
+    let math_doc = quire_formats::open(&odt_buf, "math.odt").unwrap();
+    let mp = math_doc.para(Story::Body, &[0]).unwrap();
+    assert!(mp.objects.iter().any(|o| matches!(o, Inline::Opaque(x) if x.contains("<m:f>") && x.contains("<m:num>"))));
+}

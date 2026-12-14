@@ -1600,7 +1600,7 @@ pub fn preset_shape(
 pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &[(String, Vec<f64>)]) -> String {
     let mut sers_xml = String::new();
     for (si, (name, vals)) in series.iter().enumerate() {
-        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:v>{}</c:v></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
+        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
         for (i, c) in categories.iter().enumerate() {
             write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", escape(c)).ok();
         }

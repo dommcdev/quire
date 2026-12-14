@@ -384,6 +384,71 @@ pub fn generate_fixtures(dir: &Path) {
         doc.body.push(Block::para(Paragraph::new("Second line on the mirrored even page.", Arc::default())));
         save_fixture(dir, "10-mirror-polygon-linenums.docx", &doc);
     }
+
+    // 11. Shapes (presets, callouts, arrows), native chart, and OMML stretchy matrices & eqArr.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        doc.body.push(Block::para(Paragraph::new("DrawingML Shapes, Charts & Equations", Arc::new(CharProps { bold: Some(true), size: Some(32), ..Default::default() }))));
+        let mut p_shapes = Paragraph::default();
+        let sh1 = quire_formats::docx::preset_shape("roundRect", "Rounded Box", 140.0, 56.0, Some(Rgb(0xD3E3FD)), Some(Rgb(0x0B57D0)), 1.25);
+        let sh2 = quire_formats::docx::preset_shape("rightArrow", "Next", 110.0, 56.0, Some(Rgb(0xCEEAD6)), Some(Rgb(0x137333)), 1.0);
+        let sh3 = quire_formats::docx::preset_shape("star5", "", 64.0, 56.0, Some(Rgb(0xFEF7E0)), Some(Rgb(0xB06000)), 1.0);
+        p_shapes.insert_object(0, Inline::Shape(Arc::new(sh1)), &Arc::default());
+        p_shapes.insert_str(p_shapes.len(), "  ", &Arc::default());
+        p_shapes.insert_object(p_shapes.len(), Inline::Shape(Arc::new(sh2)), &Arc::default());
+        p_shapes.insert_str(p_shapes.len(), "  ", &Arc::default());
+        p_shapes.insert_object(p_shapes.len(), Inline::Shape(Arc::new(sh3)), &Arc::default());
+        doc.body.push(Block::para(p_shapes));
+
+        let mut p_chart = Paragraph::default();
+        let ch = quire_formats::docx::chart_drawing(
+            "col",
+            "Quarterly Output",
+            &["Q1".into(), "Q2".into(), "Q3".into(), "Q4".into()],
+            &[("2025".into(), vec![12.0, 18.0, 15.0, 24.0]), ("2026".into(), vec![16.0, 22.0, 20.0, 29.0])],
+            380.0,
+            210.0,
+        );
+        p_chart.insert_object(0, Inline::Shape(Arc::new(ch)), &Arc::default());
+        doc.body.push(Block::para(p_chart));
+
+        let mut p_math = Paragraph::new("Matrix & aligned system: ", Arc::default());
+        let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d><m:r><m:t>  </m:t></m:r><m:eqArr><m:e><m:r><m:t>x+y&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>2x-y&amp;=5</m:t></m:r></m:e></m:eqArr></m:oMath>"#;
+        p_math.insert_object(p_math.len(), Inline::Opaque(omml.into()), &Arc::default());
+        doc.body.push(Block::para(p_math));
+        save_fixture(dir, "11-shapes-charts-math.docx", &doc);
+    }
+
+    // 12. Drop cap, horizontal character scaling, outline/shadow text, BiDi RTL, tracked format changes.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let mut dc_p = Paragraph::new(
+            &format!("Once upon a time {}", "drop caps wrapped the opening lines cleanly around an enlarged initial letter while keeping every subsequent line aligned with the left text margin. ".repeat(4)),
+            Arc::default(),
+        );
+        dc_p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+        doc.body.push(Block::para(dc_p));
+
+        let mut scaled = CharProps::default();
+        scaled.scale = Some(140);
+        scaled.shadow = Some(true);
+        scaled.size = Some(28);
+        doc.body.push(Block::para(Paragraph::new("Expanded 140% shadowed heading line", Arc::new(scaled))));
+
+        let mut outlined = CharProps::default();
+        outlined.outline = Some(true);
+        outlined.size = Some(32);
+        outlined.bold = Some(true);
+        outlined.color = Some(Color::Rgb(Rgb(0x0B57D0)));
+        doc.body.push(Block::para(Paragraph::new("OUTLINED DISPLAY TEXT", Arc::new(outlined))));
+
+        let mut rtl = Paragraph::new("שלום עולם — Right-to-left paragraph", Arc::default());
+        rtl.props.bidi = Some(true);
+        doc.body.push(Block::para(rtl));
+        save_fixture(dir, "12-dropcaps-rtl-effects.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.
