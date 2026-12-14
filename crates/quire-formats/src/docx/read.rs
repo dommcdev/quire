@@ -1261,6 +1261,7 @@ impl Reader<'_> {
             fit_text: true,
             no_wrap: false,
             text_rot: 0.0,
+            warp: None,
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], source_xml: c.to_xml().into() })
     }
@@ -1711,6 +1712,7 @@ impl Reader<'_> {
             fit_text: false,
             no_wrap: false,
             text_rot: 0.0,
+            warp: None,
         };
         if sp.local() == "pic" {
             let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
@@ -1732,7 +1734,12 @@ impl Reader<'_> {
                     _ => VAlign::Top,
                 };
                 // WordArt's plain warp stretches the text over the shape.
-                part.fit_text = b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) == Some("textPlain");
+                // WordArt warps: curved ones follow an ellipse; the rest stretch over the shape.
+                match b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) {
+                    None | Some("textNoShape") => {}
+                    Some(w @ ("textArchUp" | "textArchDown" | "textCircle" | "textArchUpPour" | "textArchDownPour" | "textCirclePour")) => part.warp = Some(w.trim_end_matches("Pour").into()),
+                    Some(_) => part.fit_text = true,
+                }
                 part.no_wrap = b.attr("wrap") == Some("none");
                 part.text_rot = match b.attr("vert") {
                     Some("vert" | "eaVert" | "mongolianVert") => 90.0,

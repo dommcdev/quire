@@ -89,7 +89,7 @@ fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, b
 }
 
 fn part(rect: [f32; 4], geom: Geom, fill: Option<u32>, line: Option<u32>, line_w: f32) -> ShapePart {
-    ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center, fit_text: false, no_wrap: false, text_rot: 0.0 }
+    ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center, fit_text: false, no_wrap: false, text_rot: 0.0, warp: None }
 }
 
 /// Builds the chart's parts in a `w`×`h` point box.

@@ -88,6 +88,9 @@ pub struct ShapePart {
     pub no_wrap: bool,
     /// The text runs turned this many degrees clockwise (vertical text: 90 or 270).
     pub text_rot: f32,
+    /// A curved WordArt warp (`textArchUp`, `textArchDown`, `textCircle`): the text follows the
+    /// ellipse in the shape.
+    pub warp: Option<Arc<str>>,
 }
 
 /// Shape geometry.

@@ -225,6 +225,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let iw = (pw - ins[0] - ins[2]).max(4.0);
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
+        if let Some(warp) = &part.warp {
+            text.extend(curved_text(eng, doc, part, warp, (px, py, pw, ph)));
+            continue;
+        }
         if part.fit_text {
             // Laid out on one line at about the shape's height (so it's drawn sharp), centred
             // on the shape, and stretched to fill it.
@@ -279,6 +283,80 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
+}
+
+/// WordArt text following the ellipse in its shape, one turned letter at a time: over the top
+/// (`textArchUp`), under the bottom (`textArchDown`) or right round (`textCircle`, from the left),
+/// its letters sized so the text fills the arc.
+fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (px, py, pw, ph): (f32, f32, f32, f32)) -> Vec<ShapeText> {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let Some(p) = part.text.iter().find_map(|b| b.as_para()) else { return Vec::new() };
+    let props = p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone());
+    let chars: Vec<char> = p.text.chars().filter(|c| *c != OBJ).collect();
+    if chars.is_empty() {
+        return Vec::new();
+    }
+    // One single-character paragraph per letter, cached under keys derived from the source's.
+    let letter = |i: usize, k: f32| {
+        let mut c = (*props).clone();
+        c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+        let mut q = Paragraph::new(&chars[i].to_string(), Arc::new(c));
+        q.props.space_before = Some(0);
+        q.props.space_after = Some(0);
+        q.props.line = Some(LineSpacing::Multiple(1.0));
+        q.rev = p.rev ^ ((i as u64 + 1) << 44) ^ ((k.to_bits() as u64) << 8) ^ (1 << 61);
+        vec![Block::para(q)]
+    };
+    // A space's line has no width (trailing space), so it's taken as a quarter em or so.
+    let size = props.size.unwrap_or(22) as f32 / 2.0;
+    let measure = |eng: &mut Engine, blocks: &[Block], i: usize, k: f32| -> (f32, f32, Vec<Item>) {
+        let mut items = Vec::new();
+        let h = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut items);
+        let w = if chars[i].is_whitespace() { size * k * 0.28 } else { items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max) };
+        (w, h, items)
+    };
+    let (rx, ry) = (pw / 2.0, ph / 2.0);
+    let (cx, cy) = (px + rx, py + ry);
+    let perimeter = PI * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).max(0.0).sqrt());
+    let circle = warp == "textCircle";
+    let base: Vec<(f32, f32)> = (0..chars.len()).map(|i| { let (w, h, _) = measure(eng, &letter(i, 1.0), i, 1.0); (w, h) }).collect();
+    let (total, height) = (base.iter().map(|b| b.0).sum::<f32>().max(1.0), base.iter().map(|b| b.1).fold(0.0f32, f32::max).max(1.0));
+    // Letters fill the arc, but stay within a quarter of the shape's depth.
+    let arc = if circle { perimeter } else { perimeter / 2.0 };
+    let k = ((arc * 0.92) / total).min(rx.min(ry) * 0.45 / height).max(0.05);
+    let gh = height * k;
+    let (ex, ey) = ((rx - gh / 2.0).max(1.0), (ry - gh / 2.0).max(1.0));
+    let mean_r = (ex + ey) / 2.0;
+    let mut out = Vec::new();
+    let mut along = 0.0f32;
+    // Measured at their final size (letter spacing doesn't scale), then spread along the arc.
+    let sized: Vec<(f32, f32, Vec<Item>)> = (0..chars.len()).map(|i| measure(eng, &letter(i, k), i, k)).collect();
+    let span: f32 = sized.iter().map(|m| m.0).sum();
+    for (w, h, items) in sized {
+        let mid = along + w / 2.0;
+        along += w;
+        let (theta, rot) = match warp {
+            // Round from the left, clockwise, the letters' tops outward.
+            "textCircle" => {
+                let t = PI + TAU * mid / span.max(1.0);
+                (t, (ey * t.cos()).atan2(-ex * t.sin()))
+            }
+            // Along the bottom, left to right, the letters' tops toward the centre.
+            "textArchDown" => {
+                let t = FRAC_PI_2 - (mid - span / 2.0) / mean_r;
+                (t, (-ey * t.cos()).atan2(ex * t.sin()))
+            }
+            _ => {
+                let t = -FRAC_PI_2 + (mid - span / 2.0) / mean_r;
+                (t, (ey * t.cos()).atan2(-ex * t.sin()))
+            }
+        };
+        let (gx, gy) = (cx + ex * theta.cos(), cy + ey * theta.sin());
+        let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
+        let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
+        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0] });
+    }
+    out
 }
 
 /// Text blocks with every font size scaled by `k` (paragraphs only; their layout cache key is

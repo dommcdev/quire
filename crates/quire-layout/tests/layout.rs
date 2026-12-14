@@ -212,3 +212,45 @@ fn paragraph_borders_pad_and_join() {
     assert_eq!(shade.len(), 2);
     assert!((shade[0].0 + shade[0].1 - shade[1].0).abs() < 0.5, "{shade:?}");
 }
+
+/// Curved WordArt is laid out a letter at a time round the shape's ellipse, each turned along
+/// it; a circle starts at the left and comes all the way round.
+#[test]
+fn wordart_follows_its_curve() {
+    let mut d = doc(&[("Anchor", None)]);
+    let text = "ROUND AND ROUND";
+    let props = Arc::new(CharProps { size: Some(36), ..Default::default() });
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: vec![Block::para(Paragraph::new(text, props))],
+        insets: [0.0; 4],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: Some("textCircle".into()),
+    };
+    let anchor = Anchor { wrap: Wrap::None, x: 12_700 * 100, y: 12_700 * 100, rel_x: AnchorRel::Page, rel_y: AnchorRel::Page, ..Default::default() };
+    let drawing = Drawing { cx: 12_700 * 200, cy: 12_700 * 200, anchor: Some(anchor), parts: vec![part], source_xml: "".into() };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let shape = l.pages[0].items.iter().find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None }).expect("shape");
+    assert_eq!(shape.len(), text.chars().count());
+    // The first letter at the left of the 200pt circle centred on (200, 200), turned upward; the
+    // last back near the left, from below.
+    let (first, last) = (&shape[0], &shape[shape.len() - 1]);
+    assert!(first.cx < 140.0 && (first.cy - 200.0).abs() < 40.0, "{} {}", first.cx, first.cy);
+    assert!((first.rot + 90.0).abs() < 30.0, "{}", first.rot);
+    assert!(last.cx < 160.0 && last.cy > 200.0, "{} {}", last.cx, last.cy);
+}
