@@ -374,16 +374,22 @@ pub enum MarkerKind {
     BookmarkEnd { id: u32 },
     CommentStart(u32),
     CommentEnd(u32),
+    /// Preserved inline XML wrapper open (`<w:sdt>…<w:sdtContent>`, `<w:customXml …>`, `<w:smartTag …>`).
+    WrapOpen { id: u32, xml: Arc<str> },
+    /// Matching close for `WrapOpen { id, .. }`.
+    WrapClose { id: u32, xml: Arc<str> },
+    /// Self-contained inline XML marker (`<w:permStart …/>`, `<w:permEnd …/>`).
+    Raw(Arc<str>),
 }
 
-/// Preserved block-level `<w:sdt>` content-control wrapper boundaries attached to blocks so
-/// users can edit content inside SDTs while saving back valid `<w:sdt><w:sdtPr>…</w:sdtPr><w:sdtContent>…</w:sdtContent></w:sdt>`.
+/// Preserved structural XML wrapper boundaries (`<w:sdt>`, `<w:customXml>`) attached to blocks,
+/// rows, or cells so users can edit inside while saving back valid nested wrappers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SdtWrap {
-    /// Opening `<w:sdt><w:sdtPr>…</w:sdtPr>[<w:sdtEndPr>…]<w:sdtContent>` prefixes emitted
-    /// immediately before this block (outermost first).
-    pub open: Vec<Arc<str>>,
-    /// Number of `</w:sdtContent></w:sdt>` closings emitted immediately after this block.
+    /// Opening wrapper XML prefixes emitted immediately before this item (outermost first), each
+    /// paired with its matching closing XML suffix (e.g. `("</w:sdtContent></w:sdt>")` or `("</w:customXml>")`).
+    pub open: Vec<(Arc<str>, Arc<str>)>,
+    /// Number of enclosing wrappers closed immediately after this item.
     pub close: u16,
 }
 
@@ -606,6 +612,8 @@ pub struct CellProps {
     pub margins: Margins,
     /// `w:cnfStyle` 12-bit conditional table-style mask (0 = unset; kept in `extra` verbatim).
     pub cnf_style: u16,
+    /// Preserved cell-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
+    pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
 }
 
@@ -647,6 +655,8 @@ pub struct RowProps {
     pub grid_before: u16,
     /// Trailing skipped grid columns (`w:gridAfter`; kept in `extra` verbatim).
     pub grid_after: u16,
+    /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
+    pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
 }
 
@@ -774,13 +784,13 @@ impl Block {
         }
     }
 
-    pub fn push_sdt_open(&mut self, open_xml: Arc<str>) {
+    pub fn push_sdt_open(&mut self, open_xml: Arc<str>, close_xml: Arc<str>) {
         let slot = match self {
             Block::Para(p) => &mut Arc::make_mut(p).sdt,
             Block::Table(t) => &mut Arc::make_mut(t).props.sdt,
         };
         let w = Arc::make_mut(slot.get_or_insert_with(|| Arc::new(SdtWrap::default())));
-        w.open.insert(0, open_xml);
+        w.open.insert(0, (open_xml, close_xml));
     }
 
     pub fn inc_sdt_close(&mut self) {
@@ -1049,6 +1059,10 @@ pub struct Comment {
     pub parent: Option<u32>,
     /// `w14:paraId` of the comment's last paragraph (how Word threads and resolves comments).
     pub para_id: Option<u32>,
+    /// `w16cid:durableId` from `word/commentsIds.xml` (modern Word 2019+/365 comment identity).
+    pub durable_id: Option<u32>,
+    /// `w16cex:dateUtc` from `word/commentsExtensible.xml`.
+    pub date_utc: Option<Arc<str>>,
 }
 
 /// Theme fonts and colours (`theme1.xml`).
@@ -1291,6 +1305,14 @@ pub struct Settings {
     pub split_pg_break_and_para_mark: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.
     pub dont_break_wrapped_tables: bool,
+    /// `w:compat/w:ulTrailSpace`: underline trailing spaces at the end of a line (default false in modern Word).
+    pub ul_trail_space: bool,
+    /// `w:compat/w:suppressSpBfAfterPgBrk`: drop `space_before` on the first paragraph after an explicit page break.
+    pub suppress_sp_bf_after_pg_brk: bool,
+    /// `w:compat/w:useSingleBorderforContiguousCells`: resolve shared borders between adjacent table cells to a single winning border.
+    pub use_single_border_for_contiguous_cells: bool,
+    /// `w:compat/w:footnoteLayoutLikeWW8`: constrain footnotes in multi-column sections to the active column width.
+    pub footnote_layout_like_ww8: bool,
 }
 
 /// Everything a source package carried that we pass through untouched.

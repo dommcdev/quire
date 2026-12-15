@@ -714,6 +714,121 @@ pub fn generate_fixtures(dir: &Path) {
         let parsed = quire_formats::open(&raw, "20-vml-shapes-textboxes.docx").expect("open vml");
         save_fixture(dir, "20-vml-shapes-textboxes.docx", &parsed);
     }
+
+    // 21. Inline images in double/1.5x spaced paragraphs + last-line fit under Multiple spacing.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let media = doc.add_media("png", "image/png", solid_png(24, 128, 56).into());
+        doc.body.push(para_with(
+            "Inline Image Proportional Line Spacing",
+            ParaProps { align: Some(Align::Center), line: Some(LineSpacing::Multiple(2.0)), space_after: Some(120), ..Default::default() },
+            CharProps { bold: Some(true), size: Some(36), underline: Some(Underline::Single), ..Default::default() },
+        ));
+        let mut p = Paragraph::new("", Arc::default());
+        p.props.align = Some(Align::Center);
+        p.props.line = Some(LineSpacing::Multiple(2.0));
+        p.mark = Arc::new(CharProps { size: Some(32), bold: Some(true), ..Default::default() });
+        p.insert_object(
+            0,
+            Inline::Image(Image {
+                media,
+                cx: units::pt_to_emu(400.0),
+                cy: units::pt_to_emu(220.0),
+                alt: Some("Hero banner".into()),
+                anchor: None,
+                crop: [0.0; 4],
+                adjust: ImageAdjust::default(),
+                source_xml: None,
+            }),
+            &p.mark.clone(),
+        );
+        p.insert_str(p.len(), "\nSubtitle Directly Below Image", &p.mark.clone());
+        doc.body.push(Block::para(p));
+        save_fixture(dir, "21-inline-image-line-spacing.docx", &doc);
+    }
+
+    // 22. Wide fixed-layout table extending into margins via negative tblInd.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        doc.body.push(para_with("Wide Fixed-Layout Table (Negative tblInd)", ParaProps { space_after: Some(160), ..Default::default() }, CharProps { bold: Some(true), size: Some(26), ..Default::default() }));
+        let mut tbl = Table::new(3, 3, 11025, Arc::default());
+        tbl.grid = vec![3885, 3180, 3960];
+        tbl.props.width = TblWidth { w: 11025, kind: WidthType::Dxa };
+        tbl.props.indent = Some(-870);
+        tbl.props.fixed_layout = true;
+        for (r, row) in tbl.rows.iter_mut().enumerate() {
+            for (c, cell) in row.cells.iter_mut().enumerate() {
+                cell.props.width = TblWidth { w: tbl.grid[c], kind: WidthType::Dxa };
+                cell.blocks = vec![Block::para(Paragraph::new(
+                    &format!("Row {} Col {}: explicit fixed-width cell content extending cleanly into margins.", r + 1, c + 1),
+                    Arc::default(),
+                ))];
+            }
+        }
+        doc.body.push(Block::Table(Arc::new(tbl)));
+        save_fixture(dir, "22-wide-fixed-table-neg-ind.docx", &doc);
+    }
+
+    // 23. Inline/row/cell SDTs, customXml, smartTag, and permStart/permEnd round-trip.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let mut p = Paragraph::new("Inline SDT and smartTag content preserved cleanly.", Arc::default());
+        p.markers.push(Marker { at: 0, kind: MarkerKind::Raw("<w:permStart w:id=\"1\" w:edGrp=\"everyone\"/>".into()) });
+        p.markers.push(Marker { at: 0, kind: MarkerKind::WrapOpen { id: 1, xml: "<w:sdt><w:sdtPr><w:tag w:val=\"InlineField\"/></w:sdtPr><w:sdtContent>".into() } });
+        p.markers.push(Marker { at: 10, kind: MarkerKind::WrapClose { id: 1, xml: "</w:sdtContent></w:sdt>".into() } });
+        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw("<w:permEnd w:id=\"1\"/>".into()) });
+        p.sdt = Some(Arc::new(SdtWrap {
+            open: vec![("<w:customXml w:uri=\"urn:test\" w:element=\"sec\">".into(), "</w:customXml>".into())],
+            close: 1,
+        }));
+        doc.body.push(Block::para(p));
+        let mut tbl = Table::new(1, 1, 5000, Arc::default());
+        tbl.rows[0].props.sdt = Some(Arc::new(SdtWrap {
+            open: vec![("<w:sdt><w:sdtPr><w:tag w:val=\"RowTag\"/></w:sdtPr><w:sdtContent>".into(), "</w:sdtContent></w:sdt>".into())],
+            close: 1,
+        }));
+        tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Wrapped row cell", Arc::default()))];
+        doc.body.push(Block::Table(Arc::new(tbl)));
+        save_fixture(dir, "23-sdt-customxml-smarttag-perm.docx", &doc);
+    }
+
+    // 24. Smooth line chart + c:dTable + explicit min/max/majorUnit.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        doc.body.push(para_with("Chart Smooth Curves, Data Table & Explicit Axis", ParaProps { space_after: Some(120), ..Default::default() }, CharProps { bold: Some(true), size: Some(26), ..Default::default() }));
+        let cats: Vec<String> = ["Q1", "Q2", "Q3", "Q4"].into_iter().map(String::from).collect();
+        let series: Vec<(String, Vec<f64>)> = vec![
+            ("Actual".into(), vec![22.0, 58.0, 44.0, 86.0]),
+            ("Budget".into(), vec![30.0, 45.0, 60.0, 75.0]),
+        ];
+        let sh = quire_formats::docx::chart_drawing("line", "Quarterly Trend", &cats, &series, 420.0, 220.0);
+        let mut p = Paragraph::default();
+        p.insert_object(0, Inline::Shape(Arc::new(sh)), &Arc::default());
+        doc.body.push(Block::para(p));
+        save_fixture(dir, "24-charts-smooth-dtable.docx", &doc);
+    }
+
+    // 25. Compat flags: trailing-space underline suppression & multi-column footnotes.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        Arc::make_mut(&mut doc.final_section).columns = 2;
+        doc.body.push(para_with("Underlined Heading:   ", ParaProps { space_after: Some(120), ..Default::default() }, CharProps { bold: Some(true), underline: Some(Underline::Single), size: Some(24), ..Default::default() }));
+        let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+        let mut p = Paragraph::new("Multi-column body text with footnote reference", Arc::default());
+        p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
+        p.insert_str(p.len(), ".", &Arc::default());
+        doc.body.push(Block::para(p));
+        let mut fp = Paragraph::default();
+        fp.insert_object(0, Inline::FootnoteRef(1), &sup);
+        fp.insert_str(fp.len(), " Footnote under two-column body.", &Arc::default());
+        Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fp)] });
+        save_fixture(dir, "25-compat-ul-multicolumn-fn.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.

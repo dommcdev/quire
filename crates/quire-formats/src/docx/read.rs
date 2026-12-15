@@ -7,7 +7,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
+use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_COMMENTS_EXTENSIBLE, REL_COMMENTS_IDS, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
 use crate::Error;
 use crate::xml::{self, El, Node};
 
@@ -16,7 +16,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1 };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -74,6 +74,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.do_not_use_html_auto_spacing = c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
             settings.split_pg_break_and_para_mark = c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
             settings.dont_break_wrapped_tables = c.child("w:dontBreakWrappedTables").is_some_and(|e| e.on());
+            settings.ul_trail_space = c.child("w:ulTrailSpace").is_some_and(|e| e.on());
+            settings.suppress_sp_bf_after_pg_brk = c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
+            settings.use_single_border_for_contiguous_cells = c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
+            settings.footnote_layout_like_ww8 = c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
             for s in c.children_named("w:compatSetting") {
                 if s.attr("w:name") == Some("compatibilityMode") {
                     settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
@@ -146,6 +150,54 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 if let Some(c) = comments.iter_mut().find(|c| c.id == cid) {
                     c.done = done;
                     c.parent = parent;
+                }
+            }
+        }
+        // Modern Word 2019+/365 comment durable IDs and UTC dates (`commentsIds.xml`, `commentsExtensible.xml`).
+        if let Some(t) = r.target_of_type(REL_COMMENTS_IDS)
+            && let Some(x) = pkg.xml(&t)
+        {
+            let by_para: std::collections::HashMap<u32, usize> = comments
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| c.para_id.map(|p| (p, i)))
+                .collect();
+            for e in x.elements().filter(|e| e.local() == "commentId") {
+                let hex = |n: &str| {
+                    e.attr(n)
+                        .or_else(|| e.attrs.iter().find(|(k, _)| k.rsplit(':').next() == Some(n)).map(|(_, v)| v.as_str()))
+                        .and_then(|v| u32::from_str_radix(v, 16).ok())
+                };
+                if let (Some(pid), Some(did)) = (hex("paraId"), hex("durableId"))
+                    && let Some(&idx) = by_para.get(&pid)
+                {
+                    comments[idx].durable_id = Some(did);
+                }
+            }
+        }
+        if let Some(t) = r.target_of_type(REL_COMMENTS_EXTENSIBLE)
+            && let Some(x) = pkg.xml(&t)
+        {
+            let by_durable: std::collections::HashMap<u32, usize> = comments
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| c.durable_id.map(|d| (d, i)))
+                .collect();
+            for e in x.elements().filter(|e| e.local() == "commentExtensible") {
+                let did = e
+                    .attrs
+                    .iter()
+                    .find(|(k, _)| k.rsplit(':').next() == Some("durableId"))
+                    .and_then(|(_, v)| u32::from_str_radix(v, 16).ok());
+                let date_utc = e
+                    .attrs
+                    .iter()
+                    .find(|(k, _)| k.rsplit(':').next() == Some("dateUtc"))
+                    .map(|(_, v)| v.as_str());
+                if let (Some(did), Some(du)) = (did, date_utc)
+                    && let Some(&idx) = by_durable.get(&did)
+                {
+                    comments[idx].date_utc = Some(du.into());
                 }
             }
         }
@@ -367,6 +419,76 @@ struct Reader<'a> {
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
     in_note: Option<u32>,
+    /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
+    next_wrap_id: u32,
+}
+
+/// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
+/// (`w:sdt`, `w:customXml`, or `w:smartTag`).
+fn wrap_xml_tags(e: &El) -> Option<(Arc<str>, Arc<str>)> {
+    let mut open = String::new();
+    match e.name.as_str() {
+        "w:sdt" => {
+            open.push_str("<w:sdt");
+            for (k, v) in &e.attrs {
+                open.push(' ');
+                open.push_str(k);
+                open.push_str("=\"");
+                open.push_str(&xml::escape(v));
+                open.push('"');
+            }
+            open.push('>');
+            if let Some(pr) = e.child("w:sdtPr") {
+                pr.write_to(&mut open);
+            }
+            if let Some(endpr) = e.child("w:sdtEndPr") {
+                endpr.write_to(&mut open);
+            }
+            open.push_str("<w:sdtContent>");
+            Some((open.into(), "</w:sdtContent></w:sdt>".into()))
+        }
+        "w:customXml" => {
+            open.push_str("<w:customXml");
+            for (k, v) in &e.attrs {
+                open.push(' ');
+                open.push_str(k);
+                open.push_str("=\"");
+                open.push_str(&xml::escape(v));
+                open.push('"');
+            }
+            open.push('>');
+            if let Some(pr) = e.child("w:customXmlPr") {
+                pr.write_to(&mut open);
+            }
+            Some((open.into(), "</w:customXml>".into()))
+        }
+        "w:smartTag" => {
+            open.push_str("<w:smartTag");
+            for (k, v) in &e.attrs {
+                open.push(' ');
+                open.push_str(k);
+                open.push_str("=\"");
+                open.push_str(&xml::escape(v));
+                open.push('"');
+            }
+            open.push('>');
+            if let Some(pr) = e.child("w:smartTagPr") {
+                pr.write_to(&mut open);
+            }
+            Some((open.into(), "</w:smartTag>".into()))
+        }
+        _ => None,
+    }
+}
+
+fn push_wrap_open(slot: &mut Option<Arc<SdtWrap>>, open: Arc<str>, close: Arc<str>) {
+    let w = Arc::make_mut(slot.get_or_insert_with(|| Arc::new(SdtWrap::default())));
+    w.open.insert(0, (open, close));
+}
+
+fn inc_wrap_close(slot: &mut Option<Arc<SdtWrap>>) {
+    let w = Arc::make_mut(slot.get_or_insert_with(|| Arc::new(SdtWrap::default())));
+    w.close = w.close.saturating_add(1);
 }
 
 /// A `w:ins`/`w:del` element's revision.
@@ -891,6 +1013,8 @@ impl Reader<'_> {
                 done: false,
                 parent: None,
                 para_id: c.children_named("w:p").last().and_then(|p| p.attr("w14:paraId")).and_then(|v| u32::from_str_radix(v, 16).ok()),
+                durable_id: None,
+                date_utc: None,
             });
         }
         out
@@ -963,28 +1087,34 @@ impl Reader<'_> {
                     out.push(Block::Table(Arc::new(t)));
                 }
             }
-            // Content controls: read editable content and preserve <w:sdtPr>/<w:sdtEndPr> wrapper.
+            // Content controls & customXml: read editable content and preserve wrapper metadata.
             "w:sdt" => {
-                if let Some(c) = e.child("w:sdtContent") {
+                if let Some(c) = e.child("w:sdtContent")
+                    && let Some((open, close)) = wrap_xml_tags(e)
+                {
                     let start = out.len();
                     self.read_blocks(c, out, fields, top);
                     if out.len() > start {
-                        let mut prefix = String::from("<w:sdt>");
-                        if let Some(pr) = e.child("w:sdtPr") {
-                            pr.write_to(&mut prefix);
-                        }
-                        if let Some(endpr) = e.child("w:sdtEndPr") {
-                            endpr.write_to(&mut prefix);
-                        }
-                        prefix.push_str("<w:sdtContent>");
-                        out[start].push_sdt_open(prefix.into());
+                        out[start].push_sdt_open(open, close);
                         if let Some(last) = out.last_mut() {
                             last.inc_sdt_close();
                         }
                     }
                 }
             }
-            "w:customXml" | "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
+            "w:customXml" => {
+                if let Some((open, close)) = wrap_xml_tags(e) {
+                    let start = out.len();
+                    self.read_blocks(e, out, fields, top);
+                    if out.len() > start {
+                        out[start].push_sdt_open(open, close);
+                        if let Some(last) = out.last_mut() {
+                            last.inc_sdt_close();
+                        }
+                    }
+                }
+            }
+            "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
             _ => {}
         }
     }
@@ -993,20 +1123,37 @@ impl Reader<'_> {
         let props = e.child("w:tblPr").map(|p| self.read_tblpr(p)).unwrap_or_default();
         let grid = e.child("w:tblGrid").map(|g| g.children_named("w:gridCol").map(|c| c.int("w:w").unwrap_or(0) as i32).collect()).unwrap_or_default();
         let mut rows = Vec::new();
-        let mut row_els = Vec::new();
-        for c in e.elements() {
-            match c.name.as_str() {
-                "w:tr" => row_els.push(c),
-                "w:sdt" | "w:customXml" => {
-                    if let Some(cont) = c.child("w:sdtContent").or(Some(c)) {
-                        row_els.extend(cont.children_named("w:tr"));
+        // Collect rows with any enclosing row-level <w:sdt>/<w:customXml> wrapper boundaries.
+        fn collect_wrapped<'a>(parent: &'a El, target: &str, out: &mut Vec<(&'a El, Option<Arc<SdtWrap>>)>) {
+            for c in parent.elements() {
+                if c.name == target {
+                    out.push((c, None));
+                } else if matches!(c.name.as_str(), "w:sdt" | "w:customXml") {
+                    let cont = if c.name == "w:sdt" {
+                        match c.child("w:sdtContent") {
+                            Some(sc) => sc,
+                            None => continue,
+                        }
+                    } else {
+                        c
+                    };
+                    let start = out.len();
+                    collect_wrapped(cont, target, out);
+                    if out.len() > start
+                        && let Some((open, close)) = wrap_xml_tags(c)
+                    {
+                        push_wrap_open(&mut out[start].1, open, close);
+                        if let Some(last) = out.last_mut() {
+                            inc_wrap_close(&mut last.1);
+                        }
                     }
                 }
-                _ => {}
             }
         }
-        for tr in row_els {
-            let mut rp = RowProps::default();
+        let mut row_els = Vec::new();
+        collect_wrapped(e, "w:tr", &mut row_els);
+        for (tr, row_sdt) in row_els {
+            let mut rp = RowProps { sdt: row_sdt, ..Default::default() };
             if let Some(trpr) = tr.child("w:trPr") {
                 for c in trpr.elements() {
                     match c.name.as_str() {
@@ -1030,19 +1177,9 @@ impl Reader<'_> {
             }
             let mut cells = Vec::new();
             let mut tc_els = Vec::new();
-            for c in tr.elements() {
-                match c.name.as_str() {
-                    "w:tc" => tc_els.push(c),
-                    "w:sdt" | "w:customXml" => {
-                        if let Some(cont) = c.child("w:sdtContent").or(Some(c)) {
-                            tc_els.extend(cont.children_named("w:tc"));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for tc in tc_els {
-                let mut cp = CellProps { grid_span: 1, ..Default::default() };
+            collect_wrapped(tr, "w:tc", &mut tc_els);
+            for (tc, cell_sdt) in tc_els {
+                let mut cp = CellProps { grid_span: 1, sdt: cell_sdt, ..Default::default() };
                 if let Some(tcpr) = tc.child("w:tcPr") {
                     for c in tcpr.elements() {
                         match c.name.as_str() {
@@ -1175,10 +1312,44 @@ impl Reader<'_> {
                     self.read_inline(e, p, fields, link, _base);
                     self.cur_rev = saved;
                 }
-                "w:smartTag" | "w:customXml" | "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
+                "w:permStart" | "w:permEnd" => {
+                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(e.to_xml().into()) });
+                }
+                "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
+                "w:smartTag" | "w:customXml" => {
+                    let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
+                    if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
+                        let id = self.next_wrap_id;
+                        self.next_wrap_id = self.next_wrap_id.wrapping_add(1);
+                        let m_idx = p.markers.len();
+                        p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapOpen { id, xml: open } });
+                        self.read_inline(e, p, fields, link, _base);
+                        if fields.depth == 0 {
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapClose { id, xml: close } });
+                        } else {
+                            p.markers.remove(m_idx);
+                        }
+                    } else {
+                        self.read_inline(e, p, fields, link, _base);
+                    }
+                }
                 "w:sdt" => {
                     if let Some(c) = e.child("w:sdtContent") {
-                        self.read_inline(c, p, fields, link, _base);
+                        let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
+                        if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
+                            let id = self.next_wrap_id;
+                            self.next_wrap_id = self.next_wrap_id.wrapping_add(1);
+                            let m_idx = p.markers.len();
+                            p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapOpen { id, xml: open } });
+                            self.read_inline(c, p, fields, link, _base);
+                            if fields.depth == 0 {
+                                p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::WrapClose { id, xml: close } });
+                            } else {
+                                p.markers.remove(m_idx);
+                            }
+                        } else {
+                            self.read_inline(c, p, fields, link, _base);
+                        }
                     }
                 }
                 "m:oMath" | "m:oMathPara" => {
@@ -1399,8 +1570,8 @@ impl Reader<'_> {
             .collect();
         let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let len = |k: &str| get(k).and_then(units::parse_length_twips).map(units::twips_to_emu);
-        let cx = len("width")?;
-        let cy = len("height")?;
+        let cx = len("width").or_else(|| c.int("w:dxaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
+        let cy = len("height").or_else(|| c.int("w:dyaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
         let anchor = (get("position") == Some("absolute")).then(|| {
             let rel = |k: &str, para: AnchorRel| match get(k) {
                 Some("page") => AnchorRel::Page,
@@ -2678,8 +2849,8 @@ impl Reader<'_> {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
                 }
-                "c:chart" => {
-                    // Drawn from the chart part's cached data.
+                "c:chart" | "cx:chart" => {
+                    // Drawn from the chart part's cached data (legacy DrawingML `c:` or Office 2016+ `cx:`).
                     let path = c.attr("r:id").and_then(|id| self.rel(id)).map(|r| self.pkg.resolve(&self.part, &r.target));
                     if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);

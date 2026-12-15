@@ -39,6 +39,7 @@ struct Series {
     points: Vec<(usize, u32)>,
     labels: Vec<(usize, String)>,
     markers: bool,
+    smooth: bool,
     /// Bubble charts: each point's size.
     sizes: Vec<f64>,
     err_bars: Option<ErrBars>,
@@ -304,7 +305,7 @@ fn fit_trendline(kind: &str, data: &[(f64, f64)], xs: &[f64]) -> Vec<(f64, f64)>
     }
 }
 
-/// A "nice" axis: (min, max, step).
+/// A "nice" axis: (min, max, step), honoring explicit OOXML `c:scaling/c:min`, `c:max`, and `c:majorUnit`.
 fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     let span = (hi - lo).max(1e-9);
@@ -313,6 +314,169 @@ fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
     let norm = raw / mag;
     let step = mag * if norm <= 1.0 { 1.0 } else if norm <= 2.0 { 2.0 } else if norm <= 2.5 { 2.5 } else if norm <= 5.0 { 5.0 } else { 10.0 };
     ((lo / step).floor() * step, (hi / step).ceil() * step, step)
+}
+
+fn axis_scale(lo: f64, hi: f64, ax: Option<&El>) -> (f64, f64, f64) {
+    let (auto_min, auto_max, auto_step) = nice_axis(lo, hi);
+    let Some(ax) = ax else { return (auto_min, auto_max, auto_step) };
+    let exp_min = ax.child("c:scaling").and_then(|s| val(s, "c:min")).and_then(|v| v.parse::<f64>().ok());
+    let exp_max = ax.child("c:scaling").and_then(|s| val(s, "c:max")).and_then(|v| v.parse::<f64>().ok());
+    let exp_unit = val(ax, "c:majorUnit").and_then(|v| v.parse::<f64>().ok()).filter(|&u| u > 0.0);
+    let vmin = exp_min.unwrap_or(auto_min);
+    let vmax = exp_max.unwrap_or(auto_max).max(vmin + 1e-9);
+    let step = exp_unit.unwrap_or_else(|| {
+        if exp_min.is_some() || exp_max.is_some() {
+            let span = (vmax - vmin).max(1e-9);
+            let raw = span / 5.0;
+            let mag = 10f64.powf(raw.log10().floor());
+            let norm = raw / mag;
+            mag * if norm <= 1.0 { 1.0 } else if norm <= 2.0 { 2.0 } else if norm <= 2.5 { 2.5 } else if norm <= 5.0 { 5.0 } else { 10.0 }
+        } else {
+            auto_step
+        }
+    });
+    (vmin, vmax, step)
+}
+
+/// Builds an SVG path through `pts`; when `smooth` is true and there are ≥3 points, emits
+/// Catmull-Rom cubic Bezier segments matching Excel/Word smooth line charts.
+fn line_path(pts: &[(f32, f32)], smooth: bool) -> String {
+    if pts.is_empty() {
+        return String::new();
+    }
+    let mut d = format!("M{} {} ", pts[0].0, pts[0].1);
+    if !smooth || pts.len() < 3 {
+        for &(x, y) in &pts[1..] {
+            d.push_str(&format!("L{x} {y} "));
+        }
+        return d;
+    }
+    let n = pts.len();
+    for i in 0..n - 1 {
+        let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = if i + 2 < n { pts[i + 2] } else { pts[n - 1] };
+        let c1x = p1.0 + (p2.0 - p0.0) / 6.0;
+        let c1y = p1.1 + (p2.1 - p0.1) / 6.0;
+        let c2x = p2.0 - (p3.0 - p1.0) / 6.0;
+        let c2y = p2.1 - (p3.1 - p1.1) / 6.0;
+        d.push_str(&format!("C{c1x} {c1y} {c2x} {c2y} {} {} ", p2.0, p2.1));
+    }
+    d
+}
+
+/// Office 2016+ ChartEx (`cx:chartSpace`) renderer: currently supports `waterfall` charts.
+fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
+    let mut cv = Canvas { w, h, parts: Vec::new() };
+    let Some(chart) = cs.child("cx:chart") else { return cv.parts };
+    let Some(plot) = chart.child("cx:plotArea").and_then(|p| p.child("cx:plotAreaRegion")) else { return cv.parts };
+    let Some(ser) = plot.child("cx:series") else { return cv.parts };
+    if ser.attr("layoutId") != Some("waterfall") {
+        return cv.parts;
+    }
+    let data_id = ser.child("cx:dataId").and_then(|d| d.attr("val")).unwrap_or("0");
+    let data = cs
+        .child("cx:chartData")
+        .and_then(|cd| cd.children_named("cx:data").find(|d| d.attr("id").unwrap_or("0") == data_id).or_else(|| cd.child("cx:data")));
+    let Some(data) = data else { return cv.parts };
+    let mut cats: Vec<String> = Vec::new();
+    let mut vals: Vec<f64> = Vec::new();
+    if let Some(sd) = data.child("cx:strDim") {
+        let mut pts = Vec::new();
+        sd.find_all("cx:pt", &mut pts);
+        let mapped: Vec<(usize, String)> = pts.into_iter().map(|p| (p.int("idx").unwrap_or(0).max(0) as usize, p.text())).collect();
+        cats = dense(mapped);
+    }
+    if let Some(nd) = data.child("cx:numDim") {
+        let mut pts = Vec::new();
+        nd.find_all("cx:pt", &mut pts);
+        let mapped: Vec<(usize, f64)> = pts.into_iter().map(|p| (p.int("idx").unwrap_or(0).max(0) as usize, p.text().trim().parse::<f64>().unwrap_or(0.0))).collect();
+        vals = dense(mapped);
+    }
+    if vals.is_empty() {
+        return cv.parts;
+    }
+    let mut subtotals: Vec<usize> = Vec::new();
+    if let Some(st) = ser.child("cx:layoutPr").and_then(|l| l.child("cx:subtotals")) {
+        for idx in st.children_named("cx:idx") {
+            if let Some(i) = idx.int("val") {
+                subtotals.push(i.max(0) as usize);
+            }
+        }
+    }
+    let mut top = h * 0.05;
+    if let Some(t) = chart.child("cx:title") {
+        let title_txt = t.child("cx:tx").map(rich_text).unwrap_or_default();
+        if !title_txt.is_empty() {
+            let (sz, c, bold, italic) = text_style(t.child("cx:tx").or(t.child("cx:txPr")), color, 14.0);
+            let th = sz * 1.4;
+            cv.styled_text(&title_txt, [w * 0.025, h * 0.03, w * 0.95, th], sz, c.unwrap_or(INK), (bold || t.child("cx:tx").is_none(), italic), Align::Center);
+            top = h * 0.03 + th + h * 0.02;
+        }
+    }
+    // Compute running-sum intervals `(start, end, is_subtotal)` for each bar.
+    let mut bars: Vec<(f64, f64, bool)> = Vec::with_capacity(vals.len());
+    let mut running = 0.0f64;
+    let (mut lo, mut hi) = (0.0f64, 0.0f64);
+    for (i, &v) in vals.iter().enumerate() {
+        let is_sub = subtotals.contains(&i);
+        let (a, b) = if is_sub {
+            let total = if v.abs() > 1e-12 { v } else { running };
+            running = total;
+            (0.0, total)
+        } else {
+            let a = running;
+            running += v;
+            (a, running)
+        };
+        lo = lo.min(a).min(b);
+        hi = hi.max(a).max(b);
+        bars.push((a, b, is_sub));
+    }
+    let (vmin, vmax, step) = nice_axis(lo, if hi <= lo { lo + 1.0 } else { hi });
+    let asize = 9.0;
+    let label_w = [vmin, vmax].iter().map(|v| fmt_num(*v, step).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 1.2;
+    let cat_h = asize * 1.8;
+    let px = w * 0.05 + label_w;
+    let py = top;
+    let pw = (w * 0.90 - label_w).max(16.0);
+    let ph = (h - top - cat_h - h * 0.05).max(16.0);
+    let vpos = |v: f64| py + ph - ((v - vmin) / (vmax - vmin)) as f32 * ph;
+    let mut v = vmin;
+    let mut guard = 0;
+    while v <= vmax + step * 0.5 && guard < 40 {
+        let y = vpos(v);
+        cv.line(px, y, px + pw, y, GRID, 0.75);
+        cv.text(&fmt_num(v, step), px - label_w, y - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+        v += step;
+        guard += 1;
+    }
+    let zero = vpos(0.0f64.clamp(vmin, vmax));
+    cv.line(px, zero, px + pw, zero, AXIS, 0.75);
+    let n = bars.len();
+    let slot = pw / n as f32;
+    let bw = slot * 0.62;
+    let mut prev_end_y: Option<(f32, f32)> = None;
+    for (i, &(a, b, is_sub)) in bars.iter().enumerate() {
+        let x = px + slot * i as f32 + (slot - bw) / 2.0;
+        let (y0, y1) = (vpos(a.clamp(vmin, vmax)), vpos(b.clamp(vmin, vmax)));
+        let fill = if is_sub {
+            accents[2]
+        } else if b >= a {
+            accents[0]
+        } else {
+            accents[1]
+        };
+        cv.rect(x, y0.min(y1), bw, (y1 - y0).abs().max(1.0), Some(fill), None);
+        if let Some((px1, py1)) = prev_end_y {
+            cv.dashed_path(format!("M{px1} {py1} L{x} {py1}"), AXIS, 0.75);
+        }
+        prev_end_y = Some((x + bw, y1));
+        let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+        cv.text(&name, px + slot * i as f32, py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
+    }
+    cv.parts
 }
 
 fn manual(e: Option<&El>) -> Option<[f32; 4]> {
@@ -382,6 +546,9 @@ pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<C
 
 /// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
 pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
+    if cs.name == "cx:chartSpace" || cs.child("cx:chart").is_some() {
+        return chartex_parts(cs, w, h, color, accents);
+    }
     let mut cv = Canvas { w, h, parts: Vec::new() };
     let Some(chart) = cs.child("c:chart") else { return cv.parts };
     let Some(plot) = chart.child("c:plotArea") else { return cv.parts };
@@ -418,7 +585,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     let mut series: Vec<Series> = Vec::new();
     for (si, s) in group.children_named("c:ser").enumerate() {
         let si = si + first;
-        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), ..Default::default() };
+        let group_smooth = group.child("c:smooth").is_some_and(|e| e.attr("val") != Some("0"))
+            || matches!(val(group, "c:scatterStyle").as_deref(), Some("smooth" | "smoothMarker"));
+        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, ..Default::default() };
         ser.name = s
             .child("c:tx")
             .map(|t| {
@@ -464,6 +633,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         }
         if s.child("c:marker").and_then(|m| val(m, "c:symbol")).as_deref() == Some("none") {
             ser.markers = false;
+        }
+        if let Some(sm) = s.child("c:smooth") {
+            ser.smooth = sm.attr("val") != Some("0");
         }
         if let Some(eb) = s.child("c:errBars") {
             let bar_type = val(eb, "c:errBarType").unwrap_or_else(|| "both".into());
@@ -687,13 +859,19 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 hi2 = hi2.max(*v);
             }
             let has_secondary = secondary.iter().any(|s| *s) && !horizontal;
-            let (vmin2, vmax2, step2) = nice_axis(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 });
             if hi <= lo {
                 hi = lo + 1.0;
             }
-            // Axes: hidden ones, gridlines, log scale, number format, and reversed categories.
-            let val_ax = plot.child("c:valAx");
+            // Axes: match primary & secondary value axes by axId when present.
+            let pri_val_id = val_axis(group);
+            let val_axes: Vec<&El> = plot.children_named("c:valAx").collect();
+            let val_ax = pri_val_id
+                .as_deref()
+                .and_then(|id| val_axes.iter().copied().find(|a| val(a, "c:axId").as_deref() == Some(id)))
+                .or_else(|| val_axes.first().copied());
+            let val_ax2 = val_axes.iter().copied().find(|&a| val_ax.is_none_or(|p| !std::ptr::eq(a, p)));
             let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
+            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
                 .and_then(|s| val(s, "c:logBase"))
@@ -718,7 +896,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 let ts: Vec<f64> = (k0..=k1.min(k0 + 20)).map(|k| base.powi(k)).collect();
                 (lo_l, hi_l, 1.0, ts)
             } else {
-                let (vmin, vmax, step) = nice_axis(lo, hi);
+                let (vmin, vmax, step) = axis_scale(lo, hi, val_ax);
                 let mut ts = Vec::new();
                 let mut v = vmin;
                 let mut guard = 0;
@@ -742,10 +920,26 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let reversed = cat_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:orientation")).is_some_and(|v| v == "maxMin");
             // Bar charts list categories bottom-up unless reversed; others left to right.
             let flip = horizontal != reversed;
-            // Axis label room.
+            // Axis label room (and optional `c:dTable` data table beneath non-horizontal/non-scatter charts).
+            let dtable = (!horizontal && kind != Kind::Scatter).then(|| plot.child("c:dTable")).flatten();
             let asize = 9.0;
-            let label_w = ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize;
-            let cat_h = asize * 1.8;
+            let dt_rows = series.len() + overlay.len();
+            let dt_row_h = asize * 1.55;
+            let dt_label_w = if dtable.is_some() {
+                series
+                    .iter()
+                    .chain(overlay.iter())
+                    .map(|s| s.name.chars().count())
+                    .max()
+                    .unwrap_or(4) as f32
+                    * asize
+                    * 0.55
+                    + asize * 2.2
+            } else {
+                0.0
+            };
+            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize).max(dt_label_w);
+            let cat_h = if dtable.is_some() { (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5 } else { asize * 1.8 };
             let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
             let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
@@ -800,7 +994,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let slot = if horizontal { ph } else { pw } / ncat as f32;
             // The slot index along the category axis for category `i`.
             let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
-            if kind != Kind::Scatter && show_cats {
+            if kind != Kind::Scatter && show_cats && dtable.is_none() {
                 for i in 0..ncat {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                     if horizontal {
@@ -959,10 +1153,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         if pts.is_empty() {
                             continue;
                         }
-                        let mut d = String::new();
-                        for (k, (x, y)) in pts.iter().enumerate() {
-                            d.push_str(&format!("{}{x} {y} ", if k == 0 { "M" } else { "L" }));
-                        }
+                        let d = line_path(&pts, s.smooth && kind != Kind::Area);
                         if stock {
                             continue;
                         }
@@ -1067,12 +1258,60 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     if pts.is_empty() {
                         continue;
                     }
-                    let d: String = pts.iter().enumerate().map(|(k, (x, y))| format!("{}{x} {y} ", if k == 0 { "M" } else { "L" })).collect();
+                    let d = line_path(&pts, s.smooth);
                     cv.path(d, None, Some(c), 2.25);
                     if s.markers {
                         for (x, y) in &pts {
                             cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
                         }
+                    }
+                }
+            }
+            // Data table (`c:dTable`) underneath the category axis.
+            if let Some(dt) = dtable {
+                let flag = |n: &str| dt.child(n).is_none_or(|e| e.attr("val") != Some("0"));
+                let show_h = flag("c:showHorzBorder");
+                let show_v = flag("c:showVertBorder");
+                let show_out = flag("c:showOutline");
+                let show_keys = flag("c:showKeys");
+                let y0 = py + ph + 2.0;
+                let total_h = (dt_rows as f32 + 1.0) * dt_row_h;
+                let x_lbl = (px - dt_label_w).max(2.0);
+                // Category header row.
+                for i in 0..ncat {
+                    let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+                    cv.text(&name, px + slot * at(i), y0, slot, dt_row_h, asize * 0.9, INK, true, Align::Center);
+                }
+                // Series rows.
+                for (ri, s) in series.iter().chain(overlay.iter()).enumerate() {
+                    let ry = y0 + (ri + 1) as f32 * dt_row_h;
+                    let sc = s.color.or(s.line).unwrap_or(accents[ri % 6]);
+                    let mut tx = x_lbl + 2.0;
+                    if show_keys {
+                        cv.rect(tx, ry + dt_row_h * 0.3, asize * 0.65, asize * 0.65, Some(sc), None);
+                        tx += asize * 0.95;
+                    }
+                    cv.text(&s.name, tx, ry, (px - tx - 2.0).max(4.0), dt_row_h, asize * 0.9, INK, false, Align::Left);
+                    for i in 0..ncat {
+                        if let Some(v) = s.vals.get(i).copied().flatten() {
+                            cv.text(&fmt_val(v), px + slot * at(i), ry, slot, dt_row_h, asize * 0.9, INK, false, Align::Center);
+                        }
+                    }
+                }
+                if show_out {
+                    cv.rect(x_lbl, y0, (px + pw) - x_lbl, total_h, None, Some(AXIS));
+                }
+                if show_h {
+                    for r in 1..=dt_rows {
+                        let ry = y0 + r as f32 * dt_row_h;
+                        cv.line(x_lbl, ry, px + pw, ry, GRID, 0.5);
+                    }
+                }
+                if show_v {
+                    cv.line(px, y0, px, y0 + total_h, GRID, 0.5);
+                    for i in 1..ncat {
+                        let vx = px + slot * i as f32;
+                        cv.line(vx, y0, vx, y0 + total_h, GRID, 0.5);
                     }
                 }
             }
@@ -1253,5 +1492,49 @@ mod tests {
         assert!(parts.iter().any(|p| p.effects.line_dash == LineDash::Dash), "should draw dashed trendline");
         let err_lines = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(INK) && (p.line_w - 0.85).abs() < 0.01).count();
         assert_eq!(err_lines, 9, "3 points * (vertical + 2 caps) = 9 error bar segments");
+    }
+
+    #[test]
+    fn smooth_dtable_explicit_axis_and_waterfall_chart() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+
+        // 1. Smooth line chart + c:dTable + explicit c:min/c:max/c:majorUnit.
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea>
+            <c:lineChart><c:grouping val="standard"/>
+            <c:ser><c:idx val="0"/><c:tx><c:v>Curve</c:v></c:tx><c:smooth val="1"/>
+            <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Jan</c:v></c:pt><c:pt idx="1"><c:v>Feb</c:v></c:pt><c:pt idx="2"><c:v>Mar</c:v></c:pt></c:strCache></c:strRef></c:cat>
+            <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>60</c:v></c:pt><c:pt idx="2"><c:v>45</c:v></c:pt></c:numCache></c:numRef></c:val>
+            </c:ser></c:lineChart>
+            <c:dTable><c:showHorzBorder val="1"/><c:showVertBorder val="1"/><c:showOutline val="1"/><c:showKeys val="1"/></c:dTable>
+            <c:catAx/><c:valAx><c:scaling><c:min val="0"/><c:max val="100"/></c:scaling><c:majorUnit val="25"/></c:valAx>
+            </c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 360.0, 220.0, &none, accents);
+        let has_bezier = parts.iter().any(|p| match &p.geom {
+            Geom::Paths(ps) => ps.iter().any(|(_, _, d, _, _)| d.contains('C')),
+            _ => false,
+        });
+        assert!(has_bezier, "smooth line series should emit cubic Bezier C path");
+        let t = texts(&parts);
+        assert!(t.contains(&"Curve".to_string()) && t.contains(&"60".to_string()), "data table should render series name & values: {t:?}");
+        assert!(t.contains(&"25".to_string()) && t.contains(&"75".to_string()) && t.contains(&"100".to_string()), "explicit min/max/majorUnit ticks: {t:?}");
+
+        // 2. Modern Office 2016+ cx:chartSpace waterfall chart.
+        let wf = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <cx:chartData><cx:data id="0">
+            <cx:strDim type="cat"><cx:lvl ptCount="4"><cx:pt idx="0">Start</cx:pt><cx:pt idx="1">Rev</cx:pt><cx:pt idx="2">Cost</cx:pt><cx:pt idx="3">Net</cx:pt></cx:lvl></cx:strDim>
+            <cx:numDim type="val"><cx:lvl ptCount="4"><cx:pt idx="0">100</cx:pt><cx:pt idx="1">50</cx:pt><cx:pt idx="2">-30</cx:pt><cx:pt idx="3">120</cx:pt></cx:lvl></cx:numDim>
+          </cx:data></cx:chartData>
+          <cx:chart><cx:title><cx:tx><cx:rich><a:p><a:r><a:t>Cash Flow</a:t></a:r></a:p></cx:rich></cx:tx></cx:title>
+            <cx:plotArea><cx:plotAreaRegion><cx:series layoutId="waterfall"><cx:dataId val="0"/><cx:layoutPr><cx:subtotals><cx:idx val="3"/></cx:subtotals></cx:layoutPr></cx:series></cx:plotAreaRegion></cx:plotArea>
+          </cx:chart>
+        </cx:chartSpace>"#;
+        let wf_parts = chart_parts(&crate::xml::parse(wf.as_bytes()).unwrap(), 360.0, 220.0, &none, accents);
+        let wt = texts(&wf_parts);
+        assert!(wt.contains(&"Cash Flow".to_string()) && wt.contains(&"Net".to_string()), "waterfall title & categories: {wt:?}");
+        assert!(wf_parts.iter().any(|p| p.fill == Some(accents[2])), "subtotal bar should use accent 2");
+        assert!(wf_parts.iter().any(|p| p.effects.line_dash == LineDash::Dash), "waterfall should draw dashed connector lines");
     }
 }

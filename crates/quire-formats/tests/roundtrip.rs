@@ -1862,3 +1862,122 @@ fn anchor_allow_overlap_and_layout_in_cell_roundtrip() {
     assert!(!a.allow_overlap, "allowOverlap=0 must round-trip");
     assert!(!a.layout_in_cell, "layoutInCell=0 must round-trip");
 }
+
+#[test]
+fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
+    use std::io::{Read as _, Write as _};
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+  <w:body>
+    <w:customXml w:uri="urn:contract" w:element="clause"><w:customXmlPr><w:attr w:name="id" w:val="C1"/></w:customXmlPr>
+      <w:p>
+        <w:permStart w:id="1" w:edGrp="everyone"/>
+        <w:sdt><w:sdtPr><w:tag w:val="InlineTag"/></w:sdtPr><w:sdtContent><w:r><w:t>Inline SDT</w:t></w:r></w:sdtContent></w:sdt>
+        <w:smartTag w:uri="urn:smart" w:element="date"><w:r><w:t> 2026-12-14</w:t></w:r></w:smartTag>
+        <w:permEnd w:id="1"/>
+        <w:commentRangeStart w:id="0"/><w:r><w:t> Note</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+      </w:p>
+    </w:customXml>
+    <w:tbl>
+      <w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+      <w:sdt><w:sdtPr><w:tag w:val="RowSdt"/></w:sdtPr><w:sdtContent>
+        <w:tr>
+          <w:sdt><w:sdtPr><w:tag w:val="CellSdt"/></w:sdtPr><w:sdtContent>
+            <w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>CellVal</w:t></w:r></w:p></w:tc>
+          </w:sdtContent></w:sdt>
+        </w:tr>
+      </w:sdtContent></w:sdt>
+    </w:tbl>
+    <w:sectPr/>
+  </w:body>
+</w:document>"#;
+    let comments_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+  <w:comment w:id="0" w:author="Alice" w:initials="A" w:date="2026-12-14T10:00:00Z">
+    <w:p w14:paraId="12345678"><w:r><w:t>Looks good</w:t></w:r></w:p>
+  </w:comment>
+</w:comments>"#;
+    let comments_ids = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w16cid:commentsIds xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid">
+  <w16cid:commentId w16cid:paraId="12345678" w16cid:durableId="7ABCDEF0"/>
+</w16cid:commentsIds>"#;
+    let comments_cex = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w16cex:commentsExtensible xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex">
+  <w16cex:commentExtensible w16cex:durableId="7ABCDEF0" w16cex:dateUtc="2026-12-14T10:00:00Z"/>
+</w16cex:commentsExtensible>"#;
+    let rels_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="{r}/comments" Target="comments.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2016/09/relationships/commentsIds" Target="commentsIds.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible" Target="commentsExtensible.xml"/>
+</Relationships>"#
+    );
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>
+  <Override PartName="/word/commentsIds.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml"/>
+  <Override PartName="/word/commentsExtensible.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml"/>
+</Types>"#;
+    let root_rels = format!(
+        r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#
+    );
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", ct.as_bytes()),
+            ("_rels/.rels", root_rels.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("word/_rels/document.xml.rels", rels_doc.as_bytes()),
+            ("word/comments.xml", comments_xml.as_bytes()),
+            ("word/commentsIds.xml", comments_ids.as_bytes()),
+            ("word/commentsExtensible.xml", comments_cex.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    let doc = quire_formats::open(&bytes, "phase2.docx").unwrap();
+    assert_eq!(doc.comments.len(), 1);
+    assert_eq!(doc.comments[0].durable_id, Some(0x7ABC_DEF0));
+    assert_eq!(doc.comments[0].date_utc.as_deref(), Some("2026-12-14T10:00:00Z"));
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+    let mut read_str = |name: &str| -> String {
+        let mut s = String::new();
+        z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    };
+    let out_doc = read_str("word/document.xml");
+    assert!(out_doc.contains("w:element=\"clause\""), "block customXml lost: {out_doc}");
+    assert!(out_doc.contains("<w:permStart"), "permStart lost: {out_doc}");
+    assert!(out_doc.contains("<w:permEnd"), "permEnd lost: {out_doc}");
+    assert!(out_doc.contains("InlineTag"), "inline SDT lost: {out_doc}");
+    assert!(out_doc.contains("w:smartTag"), "smartTag lost: {out_doc}");
+    assert!(out_doc.contains("RowSdt"), "row SDT lost: {out_doc}");
+    assert!(out_doc.contains("CellSdt"), "cell SDT lost: {out_doc}");
+
+    let out_ids = read_str("word/commentsIds.xml");
+    assert!(out_ids.contains("7ABCDEF0"), "durableId lost: {out_ids}");
+    let out_cex = read_str("word/commentsExtensible.xml");
+    assert!(out_cex.contains("2026-12-14T10:00:00Z"), "dateUtc lost: {out_cex}");
+
+    let back = quire_formats::open(&saved, "phase2_rt.docx").unwrap();
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "Inline SDT 2026-12-14 Note");
+    assert_eq!(back.comments[0].durable_id, Some(0x7ABC_DEF0));
+}

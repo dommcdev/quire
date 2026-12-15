@@ -533,6 +533,7 @@ pub(crate) fn layout_table(
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
     let mut out = Vec::with_capacity(nrows);
+    let mut prev_row_bottoms: Vec<(usize, usize, Option<Border>)> = Vec::new();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let mut items = Vec::new();
         let mut lines = Vec::new();
@@ -669,7 +670,23 @@ pub(crate) fn layout_table(
                 }
             }
             // Borders: each cell draws its top and left; the last row and column close the box.
-            let top = if c.v_merge == VMerge::Continue {
+            // Under `w:useSingleBorderforContiguousCells`, resolve shared edges between adjacent
+            // cells to a single winning border (higher style weight / width) drawn once.
+            let rank = |b: Option<Border>| -> (u8, u16) {
+                match b {
+                    Some(b) if b.style != BorderStyle::None => (
+                        match b.style {
+                            BorderStyle::Double => 3,
+                            BorderStyle::Single => 2,
+                            _ => 1,
+                        },
+                        b.size,
+                    ),
+                    _ => (0, 0),
+                }
+            };
+            let single_border = doc.settings.use_single_border_for_contiguous_cells;
+            let mut top = if c.v_merge == VMerge::Continue {
                 None
             } else {
                 c.borders.top.or(if ri == 0 {
@@ -678,16 +695,33 @@ pub(crate) fn layout_table(
                     c.borders.between.or(borders.between)
                 })
             };
-            let left = c.borders.left.or(if c.col == 0 {
+            if single_border && ri > 0 && c.v_merge != VMerge::Continue {
+                if let Some(&(_, _, ab)) = prev_row_bottoms.iter().find(|&&(col, span, _)| col <= c.col && col + span > c.col) {
+                    if rank(ab) > rank(top) {
+                        top = ab;
+                    }
+                }
+            }
+            let mut left = c.borders.left.or(if c.col == 0 {
                 borders.left
             } else {
                 c.borders.inside_v.or(borders.inside_v)
             });
+            if single_border && c.col > 0 {
+                if let Some(prev_c) = cells.iter().find(|pc| pc.col + pc.span == c.col) {
+                    if rank(prev_c.borders.right) > rank(left) {
+                        left = prev_c.borders.right;
+                    }
+                }
+            }
             let is_last_col = c.col + c.span >= ncols;
-            let right = c
-                .borders
-                .right
-                .or(if is_last_col { borders.right } else { None });
+            let right = if single_border && !is_last_col {
+                None
+            } else {
+                c.borders
+                    .right
+                    .or(if is_last_col { borders.right } else { None })
+            };
             let next_continues = ri + 1 < nrows
                 && t.rows[ri + 1]
                     .cells
@@ -700,7 +734,7 @@ pub(crate) fn layout_table(
                     .any(|(at, vm)| at == c.col && vm == VMerge::Continue);
             let bottom = if ri + 1 == nrows {
                 c.borders.bottom.or(borders.bottom)
-            } else if next_continues {
+            } else if next_continues || single_border {
                 None
             } else {
                 c.borders.bottom
@@ -749,6 +783,9 @@ pub(crate) fn layout_table(
                     style: b.style,
                 });
             }
+        }
+        if doc.settings.use_single_border_for_contiguous_cells {
+            prev_row_bottoms = cells.iter().map(|c| (c.col, c.span, c.borders.bottom)).collect();
         }
         items.extend(lines);
         out.push(RowOut {

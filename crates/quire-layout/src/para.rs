@@ -36,6 +36,7 @@ pub struct ParaGeom {
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
     pub split_pg_break_and_para_mark: bool,
+    pub ul_trail_space: bool,
     pub suppress_line_numbers: bool,
 }
 
@@ -76,6 +77,7 @@ impl ParaGeom {
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
+            ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
         }
     }
@@ -686,7 +688,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         });
         top = h;
     }
-    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders);
+    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space);
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
 }
 
@@ -792,17 +794,31 @@ fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
     w
 }
 
-fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)]) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
+fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
     let cl = &shaped.clusters;
     let mut frags = Vec::new();
     let mut objs = Vec::new();
     let mut leaders = Vec::new();
     for (li, l) in lines.iter().enumerate() {
+        let mut trim_end = l.clusters.end as usize;
+        if !ul_trail_space {
+            while trim_end > l.clusters.start as usize
+                && matches!(cl[trim_end - 1].kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)
+            {
+                trim_end -= 1;
+            }
+        }
         let mut cur: Option<Frag> = None;
         for k in l.clusters.clone() {
             let k = k as usize;
             let c = &cl[k];
             let style_hidden = shaped.styles[c.style as usize].hidden;
+            // Word hides underline on trailing spaces at line end unless `w:ulTrailSpace` is enabled.
+            let skip_trail_ul = !ul_trail_space
+                && k >= trim_end
+                && c.kind == Kind::Space
+                && shaped.styles[c.style as usize].underline != Underline::None
+                && shaped.styles[c.style as usize].highlight.is_none();
             let breaks_frag = match c.kind {
                 Kind::Text => false,
                 // A stretched (justified) space ends its fragment so the next word starts at its x.
@@ -850,7 +866,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if let Kind::Object(o) = c.kind {
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
-            if style_hidden || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
+            if style_hidden || skip_trail_ul || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }

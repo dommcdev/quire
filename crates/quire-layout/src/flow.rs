@@ -855,6 +855,8 @@ struct Paginator<'a> {
     at_top: bool,
     /// The page began at an explicit break (keeps space before).
     explicit_top: bool,
+    /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
+    after_pg_brk: bool,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -889,6 +891,7 @@ struct Checkpoint {
     y: f32,
     at_top: bool,
     explicit_top: bool,
+    after_pg_brk: bool,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -941,6 +944,7 @@ impl<'a> Paginator<'a> {
             self.y = self.region_top;
             self.at_top = true;
             self.explicit_top = explicit;
+            self.after_pg_brk = false;
             self.prev = None;
             self.pending_after = 0.0;
         } else {
@@ -970,6 +974,7 @@ impl<'a> Paginator<'a> {
             y: self.y,
             at_top: self.at_top,
             explicit_top: self.explicit_top,
+            after_pg_brk: self.after_pg_brk,
             prev: self.prev.clone(),
             pending_after: self.pending_after,
             footnote_h: self.footnote_h,
@@ -1000,6 +1005,7 @@ impl<'a> Paginator<'a> {
         self.y = c.y;
         self.at_top = c.at_top;
         self.explicit_top = c.explicit_top;
+        self.after_pg_brk = c.after_pg_brk;
         self.prev = c.prev.clone();
         self.pending_after = c.pending_after;
         self.footnote_h = c.footnote_h;
@@ -1092,6 +1098,7 @@ impl<'a> Paginator<'a> {
             self.max_y = 36.0;
             self.at_top = true;
             self.explicit_top = explicit;
+            self.after_pg_brk = false;
             self.pending_after = 0.0;
             self.prev = None;
             self.footnote_h = 0.0;
@@ -1204,6 +1211,7 @@ impl<'a> Paginator<'a> {
         self.max_y = top;
         self.at_top = true;
         self.explicit_top = explicit;
+        self.after_pg_brk = false;
         self.pending_after = 0.0;
         self.prev = None;
         self.footnote_h = 0.0;
@@ -1340,13 +1348,16 @@ impl<'a> Paginator<'a> {
         let ids = std::mem::take(&mut self.footnotes);
         let cont = std::mem::take(&mut self.footnote_cont);
         let is_cont = !cont.is_empty();
-        // Footnotes span the full page text margins even when the page has multi-column or mid-page continuous sections.
-        let (x, fn_w) = self
-            .out
-            .pages
-            .last()
-            .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
-            .unwrap_or((self.col_x, self.col_w));
+        // Footnotes span the full page text margins in modern Word, or stay within the column under `w:footnoteLayoutLikeWW8`.
+        let (x, fn_w) = if self.doc.settings.footnote_layout_like_ww8 {
+            (self.col_x, self.col_w)
+        } else {
+            self.out
+                .pages
+                .last()
+                .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
+                .unwrap_or((self.col_x, self.col_w))
+        };
         let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
         let avail_h = self.footnote_h.min(max_fn_h);
         let mut y = (self.bottom - avail_h + 6.0).max(self.top + 12.0);
@@ -1586,12 +1597,17 @@ impl<'a> Paginator<'a> {
         let g = pl.geom.clone();
         if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
             self.new_page(eng, true);
+            self.after_pg_brk = true;
         }
         let n0 = pl.lines.len();
         let gap = |s: &Self| -> f32 {
             if s.at_top {
-                // Space before is dropped at the top of a page the text flowed onto (or always under suppressTopSpacing).
-                if s.explicit_top && !doc.settings.suppress_top_spacing { pl.geom.before } else { 0.0 }
+                // Space before is dropped at the top of a page the text flowed onto, under
+                // `suppressTopSpacing`, or after an explicit page break under `suppressSpBfAfterPgBrk`.
+                let drop = !s.explicit_top
+                    || doc.settings.suppress_top_spacing
+                    || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
+                if drop { 0.0 } else { pl.geom.before }
             } else {
                 gap_before(s.prev.as_ref(), &pl)
             }
@@ -1762,6 +1778,7 @@ impl<'a> Paginator<'a> {
                 let n = pl.lines.len();
                 if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() {
                     self.new_page(eng, true);
+                    self.after_pg_brk = true;
                     self.prev = None;
                     return;
                 }
@@ -1775,6 +1792,7 @@ impl<'a> Paginator<'a> {
             let col_break = self.pageless_w.is_none() && end > 0 && pl.lines[end - 1].column_break_after;
             if page_break {
                 self.new_page(eng, true);
+                self.after_pg_brk = true;
             } else {
                 self.advance(eng, col_break);
             }
@@ -2107,6 +2125,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         y: 0.0,
         at_top: true,
         explicit_top: true,
+        after_pg_brk: false,
         prev: None,
         pending_after: 0.0,
         footnote_h: 0.0,

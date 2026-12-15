@@ -317,6 +317,8 @@ impl Editor {
             done: false,
             parent: None,
             para_id: None,
+            durable_id: None,
+            date_utc: None,
         });
         Some(id)
     }
@@ -334,6 +336,8 @@ impl Editor {
             done: false,
             parent: Some(parent),
             para_id: None,
+            durable_id: None,
+            date_utc: None,
         });
         id
     }

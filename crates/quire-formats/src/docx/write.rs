@@ -632,12 +632,12 @@ fn tblpr_xml(t: &TableProps) -> String {
 }
 
 fn write_blocks(ctx: &mut Ctx, blocks: &[Block], media_prefix: &str, top: bool, out: &mut String) {
-    let mut sdt_depth = 0usize;
+    let mut close_stack: Vec<&str> = Vec::new();
     for b in blocks {
         if let Some(w) = b.sdt() {
-            for open in &w.open {
+            for (open, close) in &w.open {
                 out.push_str(open);
-                sdt_depth += 1;
+                close_stack.push(close);
             }
         }
         match b {
@@ -645,16 +645,16 @@ fn write_blocks(ctx: &mut Ctx, blocks: &[Block], media_prefix: &str, top: bool, 
             Block::Table(t) => write_table(ctx, t, media_prefix, out),
         }
         if let Some(w) = b.sdt() {
-            let n = (w.close as usize).min(sdt_depth);
+            let n = (w.close as usize).min(close_stack.len());
             for _ in 0..n {
-                out.push_str("</w:sdtContent></w:sdt>");
-                sdt_depth -= 1;
+                if let Some(c) = close_stack.pop() {
+                    out.push_str(c);
+                }
             }
         }
     }
-    while sdt_depth > 0 {
-        out.push_str("</w:sdtContent></w:sdt>");
-        sdt_depth -= 1;
+    while let Some(c) = close_stack.pop() {
+        out.push_str(c);
     }
 }
 
@@ -666,7 +666,14 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
         write!(out, "<w:gridCol w:w=\"{g}\"/>").ok();
     }
     out.push_str("</w:tblGrid>");
+    let mut row_close: Vec<&str> = Vec::new();
     for row in &t.rows {
+        if let Some(w) = row.props.sdt.as_deref() {
+            for (open, close) in &w.open {
+                out.push_str(open);
+                row_close.push(close);
+            }
+        }
         out.push_str("<w:tr>");
         let mut k: Vec<(&'static str, String)> = Vec::new();
         if row.props.cant_split {
@@ -685,7 +692,14 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
         }
         let extra = row.props.extra.as_deref().map(|e| strip_known(e, &k));
         ordered("w:trPr", k, extra.as_deref(), TRPR_ORDER, out);
+        let mut cell_close: Vec<&str> = Vec::new();
         for cell in &row.cells {
+            if let Some(w) = cell.props.sdt.as_deref() {
+                for (open, close) in &w.open {
+                    out.push_str(open);
+                    cell_close.push(close);
+                }
+            }
             out.push_str("<w:tc>");
             let c = &cell.props;
             let mut k: Vec<(&'static str, String)> = vec![("w:tcW", width_xml("w:tcW", c.width))];
@@ -739,8 +753,30 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                 out.push_str("<w:p/>");
             }
             out.push_str("</w:tc>");
+            if let Some(w) = cell.props.sdt.as_deref() {
+                let n = (w.close as usize).min(cell_close.len());
+                for _ in 0..n {
+                    if let Some(cl) = cell_close.pop() {
+                        out.push_str(cl);
+                    }
+                }
+            }
+        }
+        while let Some(cl) = cell_close.pop() {
+            out.push_str(cl);
         }
         out.push_str("</w:tr>");
+        if let Some(w) = row.props.sdt.as_deref() {
+            let n = (w.close as usize).min(row_close.len());
+            for _ in 0..n {
+                if let Some(cl) = row_close.pop() {
+                    out.push_str(cl);
+                }
+            }
+        }
+    }
+    while let Some(cl) = row_close.pop() {
+        out.push_str(cl);
     }
     out.push_str("</w:tbl>");
 }
@@ -1099,7 +1135,7 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
         // VML: the picture's relationship and crop, and its size in the shape's style.
         if e.name == "v:imagedata" {
             for (k, v) in &mut e.attrs {
-                if k == "r:id" {
+                if matches!(k.as_str(), "r:id" | "o:relid" | "r:pict") {
                     *v = rid.to_owned();
                 }
             }
@@ -1211,6 +1247,30 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     let mut marker_i = 0usize;
     let mut markers: Vec<&Marker> = p.markers.iter().collect();
     markers.sort_by_key(|m| m.at);
+    // Validate inline wrapper markers (`WrapOpen`/`WrapClose`) so only properly nested pairs emit.
+    let mut valid_wrap = vec![false; markers.len()];
+    {
+        let mut stack: Vec<(u32, usize)> = Vec::new();
+        for (idx, m) in markers.iter().enumerate() {
+            match &m.kind {
+                MarkerKind::WrapOpen { id, .. } => stack.push((*id, idx)),
+                MarkerKind::WrapClose { id, .. } => {
+                    if let Some(pos) = stack.iter().rposition(|&(sid, _)| sid == *id) {
+                        let (_, open_idx) = stack[pos];
+                        if pos + 1 == stack.len() {
+                            stack.pop();
+                            valid_wrap[open_idx] = true;
+                            valid_wrap[idx] = true;
+                        } else {
+                            // Crossed boundary after an edit; drop enclosing unclosed opens up to `pos`.
+                            stack.truncate(pos);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let mut open_link: Option<Arc<str>> = None;
     let close_link = |open: &mut Option<Arc<str>>, out: &mut String| {
         if open.take().is_some() {
@@ -1225,6 +1285,31 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             IN_DEL.with(|d| d.set(false));
         }
     };
+    let emit_marker = |idx: usize, m: &Marker, valid_wrap: &[bool], p: &Paragraph, out: &mut String| {
+        match &m.kind {
+            MarkerKind::BookmarkStart { id, name } => {
+                write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", escape(name)).ok();
+            }
+            MarkerKind::BookmarkEnd { id } => {
+                write!(out, "<w:bookmarkEnd w:id=\"{id}\"/>").ok();
+            }
+            MarkerKind::CommentStart(id) => {
+                write!(out, "<w:commentRangeStart w:id=\"{id}\"/>").ok();
+            }
+            MarkerKind::CommentEnd(id) => {
+                write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
+                if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
+                    write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
+                }
+            }
+            MarkerKind::WrapOpen { xml, .. } | MarkerKind::WrapClose { xml, .. } => {
+                if valid_wrap[idx] {
+                    out.push_str(xml);
+                }
+            }
+            MarkerKind::Raw(xml) => out.push_str(xml),
+        }
+    };
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
         // Markers at `a`.
@@ -1232,23 +1317,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             let m = markers[marker_i];
             close_rev(&mut open_rev, out);
             close_link(&mut open_link, out);
-            match &m.kind {
-                MarkerKind::BookmarkStart { id, name } => {
-                    write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", escape(name)).ok();
-                }
-                MarkerKind::BookmarkEnd { id } => {
-                    write!(out, "<w:bookmarkEnd w:id=\"{id}\"/>").ok();
-                }
-                MarkerKind::CommentStart(id) => {
-                    write!(out, "<w:commentRangeStart w:id=\"{id}\"/>").ok();
-                }
-                MarkerKind::CommentEnd(id) => {
-                    write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
-                    if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
-                        write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
-                    }
-                }
-            }
+            emit_marker(marker_i, m, &valid_wrap, p, out);
             marker_i += 1;
         }
         if a >= b {
@@ -1348,23 +1417,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
     close_link(&mut open_link, out);
     while marker_i < markers.len() {
         let m = markers[marker_i];
-        match &m.kind {
-            MarkerKind::BookmarkStart { id, name } => {
-                write!(out, "<w:bookmarkStart w:id=\"{id}\" w:name=\"{}\"/>", escape(name)).ok();
-            }
-            MarkerKind::BookmarkEnd { id } => {
-                write!(out, "<w:bookmarkEnd w:id=\"{id}\"/>").ok();
-            }
-            MarkerKind::CommentStart(id) => {
-                write!(out, "<w:commentRangeStart w:id=\"{id}\"/>").ok();
-            }
-            MarkerKind::CommentEnd(id) => {
-                write!(out, "<w:commentRangeEnd w:id=\"{id}\"/>").ok();
-                if !p.objects.iter().any(|o| matches!(o, Inline::CommentRef(r) if r == id)) {
-                    write!(out, "<w:r><w:commentReference w:id=\"{id}\"/></w:r>").ok();
-                }
-            }
-        }
+        emit_marker(marker_i, m, &valid_wrap, p, out);
         marker_i += 1;
     }
     out.push_str("</w:p>");
@@ -2371,6 +2424,34 @@ fn comments_xml(ctx: &mut Ctx, comments: &[Comment]) -> String {
     out
 }
 
+fn comment_durable_id(c: &Comment) -> u32 {
+    c.durable_id.unwrap_or((0x2000_0000 + c.id) ^ 0x5A3C_1E79) & 0x7FFF_FFFF
+}
+
+/// `commentsIds.xml`: stable `w16cid:durableId` mapped from each comment's `paraId`.
+fn comments_ids_xml(comments: &[Comment]) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w16cid:commentsIds xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:w16cid=\"http://schemas.microsoft.com/office/word/2016/wordml/cid\" mc:Ignorable=\"w16cid\">");
+    for c in comments {
+        write!(out, "<w16cid:commentId w16cid:paraId=\"{:08X}\" w16cid:durableId=\"{:08X}\"/>", comment_para_id(c), comment_durable_id(c)).ok();
+    }
+    out.push_str("</w16cid:commentsIds>");
+    out
+}
+
+/// `commentsExtensible.xml`: `w16cex:dateUtc` metadata keyed by `durableId`.
+fn comments_extensible_xml(comments: &[Comment]) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w16cex:commentsExtensible xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:w16cex=\"http://schemas.microsoft.com/office/word/2018/wordml/cex\" mc:Ignorable=\"w16cex\">");
+    for c in comments {
+        write!(out, "<w16cex:commentExtensible w16cex:durableId=\"{:08X}\"", comment_durable_id(c)).ok();
+        if let Some(d) = c.date_utc.as_deref().or(c.date.as_deref()) {
+            write!(out, " w16cex:dateUtc=\"{}\"", escape(d)).ok();
+        }
+        out.push_str("/>");
+    }
+    out.push_str("</w16cex:commentsExtensible>");
+    out
+}
+
 /// `commentsExtended.xml`: replies' parents and resolved state.
 fn comments_ext_xml(comments: &[Comment]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w15:commentsEx xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\" mc:Ignorable=\"w15\">");
@@ -2713,6 +2794,19 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         files.insert(ext_path.clone(), comments_ext_xml(&doc.comments).into_bytes());
         ctx.add_rel(REL_COMMENTS_EXT, &ext_target, false);
         content_overrides.insert(format!("/{ext_path}"), "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml".into());
+        // Synchronize modern Word 2019+/365 `commentsIds.xml` and `commentsExtensible.xml` when present or populated.
+        if let Some(ids_target) = ctx.rels.iter().find(|r| r.ty == REL_COMMENTS_IDS).map(|r| r.target.clone()).or_else(|| doc.comments.iter().any(|c| c.durable_id.is_some()).then(|| "commentsIds.xml".into())) {
+            let ids_path = format!("{word_dir}/{ids_target}");
+            files.insert(ids_path.clone(), comments_ids_xml(&doc.comments).into_bytes());
+            ctx.add_rel(REL_COMMENTS_IDS, &ids_target, false);
+            content_overrides.insert(format!("/{ids_path}"), "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml".into());
+        }
+        if let Some(cex_target) = ctx.rels.iter().find(|r| r.ty == REL_COMMENTS_EXTENSIBLE).map(|r| r.target.clone()).or_else(|| doc.comments.iter().any(|c| c.date_utc.is_some()).then(|| "commentsExtensible.xml".into())) {
+            let cex_path = format!("{word_dir}/{cex_target}");
+            files.insert(cex_path.clone(), comments_extensible_xml(&doc.comments).into_bytes());
+            ctx.add_rel(REL_COMMENTS_EXTENSIBLE, &cex_target, false);
+            content_overrides.insert(format!("/{cex_path}"), "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml".into());
+        }
     }
     // Settings: the source's verbatim, or a minimal one; a page colour needs Word told to show it.
     if let Some(r) = ctx.rels.iter().find(|r| r.ty == REL_SETTINGS).cloned() {

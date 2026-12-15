@@ -1624,3 +1624,125 @@ fn fixed_table_wider_than_column_and_builtin_heading_outline() {
     let resolved = sheet.resolve_para(&props, &Numbering::default());
     assert_eq!(resolved.outline_level, Some(0));
 }
+
+#[test]
+fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
+    let mut eng = Engine::new();
+
+    // 1. Trailing spaces at line end are not underlined unless w:ulTrailSpace is enabled.
+    let ul = Arc::new(CharProps { underline: Some(Underline::Single), ..Default::default() });
+    let mut d_ul = Document::default();
+    d_ul.body = vec![Block::para(Paragraph::new("Hello   ", ul.clone()))];
+    let l_default = eng.layout(&d_ul);
+    let mut d_ul_on = d_ul.clone();
+    Arc::make_mut(&mut d_ul_on.settings).ul_trail_space = true;
+    d_ul_on.styles_rev = next_rev();
+    let l_on = eng.layout(&d_ul_on);
+    let frag_w = |l: &DocLayout| -> f32 {
+        l.pages[0]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Para(pp) => Some(pp.layout.frags.iter().map(|f| f.w).sum::<f32>()),
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    assert!(
+        frag_w(&l_on) > frag_w(&l_default) + 3.0,
+        "ulTrailSpace=true should include trailing space width in underlined frag: on={} off={}",
+        frag_w(&l_on),
+        frag_w(&l_default)
+    );
+
+    // 2. w:suppressSpBfAfterPgBrk drops space_before after an explicit page break.
+    let mut d_sb = Document::default();
+    let mut p2 = Paragraph::new("Top of page 2", Arc::default());
+    p2.props.space_before = Some(720); // 36pt
+    d_sb.body = vec![
+        Block::para(Paragraph::new(&format!("Page 1{PAGE_BREAK}"), Arc::default())),
+        Block::para(p2),
+    ];
+    let l_keep = eng.layout(&d_sb);
+    let mut d_drop = d_sb.clone();
+    Arc::make_mut(&mut d_drop.settings).suppress_sp_bf_after_pg_brk = true;
+    d_drop.styles_rev = next_rev();
+    let l_drop = eng.layout(&d_drop);
+    let p2_y = |l: &DocLayout| {
+        l.pages[1]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp.oy),
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    assert!(
+        p2_y(&l_keep) - p2_y(&l_drop) > 30.0,
+        "suppressSpBfAfterPgBrk should drop 36pt space_before: keep={} drop={}",
+        p2_y(&l_keep),
+        p2_y(&l_drop)
+    );
+
+    // 3. w:useSingleBorderforContiguousCells deduplicates shared interior cell borders.
+    let mut d_tb = Document::default();
+    let mut t = Table::new(1, 2, 6000, Arc::default());
+    t.rows[0].cells[0].props.borders.right = Some(Border::single(12, Rgb::BLACK));
+    t.rows[0].cells[1].props.borders.left = Some(Border::single(4, Rgb::BLACK));
+    d_tb.body = vec![Block::Table(Arc::new(t))];
+    let l_dup = eng.layout(&d_tb);
+    let mut d_single = d_tb.clone();
+    Arc::make_mut(&mut d_single.settings).use_single_border_for_contiguous_cells = true;
+    d_single.styles_rev = next_rev();
+    let l_single = eng.layout(&d_single);
+    let v_lines = |l: &DocLayout| {
+        l.pages[0]
+            .items
+            .iter()
+            .filter(|it| matches!(it, Item::Line { w, h, .. } if *h > *w))
+            .count()
+    };
+    assert!(
+        v_lines(&l_single) < v_lines(&l_dup),
+        "useSingleBorderforContiguousCells should draw shared interior border once: single={} dup={}",
+        v_lines(&l_single),
+        v_lines(&l_dup)
+    );
+
+    // 4. w:footnoteLayoutLikeWW8 constrains footnotes in multi-column layout to the active column.
+    let mut d_fn = Document::default();
+    Arc::make_mut(&mut d_fn.final_section).columns = 2;
+    let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let mut p = Paragraph::new("Col text", Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
+    d_fn.body = vec![Block::para(p)];
+    Arc::make_mut(&mut d_fn.footnotes).push(Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Footnote body", Arc::default()))],
+    });
+    let l_mod = eng.layout(&d_fn);
+    let mut d_ww8 = d_fn.clone();
+    Arc::make_mut(&mut d_ww8.settings).footnote_layout_like_ww8 = true;
+    d_ww8.styles_rev = next_rev();
+    let l_ww8 = eng.layout(&d_ww8);
+    let fn_w = |l: &DocLayout| {
+        l.pages[0]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Para(pp) if pp.story == Story::Footnote(1) => Some(pp.layout.width),
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    assert!(
+        fn_w(&l_ww8) < fn_w(&l_mod) * 0.6,
+        "footnoteLayoutLikeWW8 should constrain footnote width to single column: ww8={} modern={}",
+        fn_w(&l_ww8),
+        fn_w(&l_mod)
+    );
+}
