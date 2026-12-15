@@ -2369,6 +2369,19 @@ fn hide_mark_empty_cells_add_no_row_height() {
         let l = eng.layout(&d);
         l.tables[0].bottom - l.tables[0].top
     };
+    // Row alignment (`w:trPr/w:jc`) centres a narrow table that has no table-level `w:jc`.
+    let mut d = Document::default();
+    let mut t = Table::new(1, 2, 2000, Arc::default());
+    t.rows[0].props.align = Some(Align::Center);
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = eng.layout(&d);
+    let e = &l.tables[0].edges;
+    let (x0, x1) = (e[0], *e.last().unwrap());
+    assert!(
+        ((x0 + x1) / 2.0 - 306.0).abs() < 1.0,
+        "row-centred table: {x0}..{x1}"
+    );
+
     let normal = table_h(false, false, &mut eng);
     let hidden = table_h(true, false, &mut eng);
     let with_text = table_h(true, true, &mut eng);

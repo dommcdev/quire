@@ -658,6 +658,8 @@ pub struct RowProps {
     pub grid_before: u16,
     /// Trailing skipped grid columns (`w:gridAfter`; kept in `extra` verbatim).
     pub grid_after: u16,
+    /// Row alignment (`w:trPr/w:jc`; kept in `extra` verbatim).
+    pub align: Option<Align>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,

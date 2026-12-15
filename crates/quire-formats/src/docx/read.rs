@@ -1176,6 +1176,7 @@ impl Reader<'_> {
                         "w:cnfStyle" => rp.cnf_style = read_cnf_style(c),
                         "w:gridBefore" => rp.grid_before = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
+                        "w:jc" => rp.align = c.val().map(Align::parse_ooxml),
                         _ => {}
                     }
                 }

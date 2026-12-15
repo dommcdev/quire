@@ -380,7 +380,9 @@ pub(crate) fn layout_table(
     for i in 0..ncols {
         col_x[i + 1] = col_x[i] + grid[i];
     }
-    let x = match t.props.align {
+    // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
+    // over the table's.
+    let x = match t.rows.first().and_then(|r| r.props.align).or(t.props.align) {
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
         Some(Align::Right) => (avail - width).max(0.0),
         _ => t.props.indent.map_or(0.0, pt),
