@@ -53,12 +53,18 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             if let Some(st) = fp.child("w:numStart").and_then(|e| e.int("w:val")) {
                 settings.footnote_start = st.max(1) as u32;
             }
+            if let Some(r) = fp.child("w:numRestart").and_then(|e| e.val()) {
+                settings.footnote_restart = parse_note_restart(r);
+            }
         }
         if let Some(ep) = x.child("w:endnotePr") {
             settings.endnotes_at_section_end = ep.child("w:pos").and_then(|p| p.val()) == Some("sectEnd");
             settings.endnote_fmt = ep.child("w:numFmt").and_then(|e| e.val()).map(NumFormat::parse);
             if let Some(st) = ep.child("w:numStart").and_then(|e| e.int("w:val")) {
                 settings.endnote_start = st.max(1) as u32;
+            }
+            if let Some(r) = ep.child("w:numRestart").and_then(|e| e.val()) {
+                settings.endnote_restart = parse_note_restart(r);
             }
         }
         if let Some(c) = x.child("w:compat") {
@@ -697,7 +703,7 @@ impl Reader<'_> {
         let mut sect = None;
         const KNOWN: &[&str] = &[
             "w:pStyle", "w:jc", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
-            "w:widowControl", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
+            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
         ];
         for e in ppr.elements() {
             match e.name.as_str() {
@@ -735,6 +741,7 @@ impl Reader<'_> {
                 "w:keepLines" => p.keep_lines = Some(e.on()),
                 "w:pageBreakBefore" => p.page_break_before = Some(e.on()),
                 "w:widowControl" => p.widow_control = Some(e.on()),
+                "w:suppressLineNumbers" => p.suppress_line_numbers = Some(e.on()),
                 "w:numPr" => {
                     let id = e.child("w:numId").and_then(|n| n.int("w:val"));
                     let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);
@@ -821,7 +828,7 @@ impl Reader<'_> {
                 }
             }
         }
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
         s
     }
@@ -1838,6 +1845,12 @@ impl Reader<'_> {
             };
         }
         s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+        if let Some(fp) = e.child("w:footnotePr") {
+            s.footnote_pr = Some(read_note_props(fp));
+        }
+        if let Some(ep) = e.child("w:endnotePr") {
+            s.endnote_pr = Some(read_note_props(ep));
+        }
         if let Some(pn) = e.child("w:pgNumType") {
             s.page_num_start = pn.int("w:start").map(|v| v.max(0) as u32);
             s.page_num_format = match pn.attr("w:fmt") {
@@ -2438,6 +2451,23 @@ fn read_cnf_style(e: &El) -> u16 {
         }
     }
     mask
+}
+
+fn parse_note_restart(v: &str) -> NoteRestart {
+    match v {
+        "eachSect" => NoteRestart::EachSect,
+        "eachPage" => NoteRestart::EachPage,
+        _ => NoteRestart::Continuous,
+    }
+}
+
+fn read_note_props(e: &El) -> NoteProps {
+    NoteProps {
+        pos: e.child("w:pos").and_then(|c| c.val()).map(Into::into),
+        fmt: e.child("w:numFmt").and_then(|c| c.val()).map(NumFormat::parse),
+        start: e.child("w:numStart").and_then(|c| c.int("w:val")).map(|v| v.max(1) as u32),
+        restart: e.child("w:numRestart").and_then(|c| c.val()).map(parse_note_restart),
+    }
 }
 
 /// Whether a drawing is a watermark Word's Watermark dialog made (or this one).

@@ -123,6 +123,9 @@ pub struct ShapeInput<'a> {
     pub doc: &'a Document,
     /// Text for `FieldKind::Page`/`NumPages` (headers and footers lay out per page).
     pub page_text: Option<(&'a str, &'a str)>,
+    /// Precomputed footnote/endnote labels honoring section overrides & `numRestart`.
+    pub fn_labels: &'a rustc_hash::FxHashMap<u32, Arc<str>>,
+    pub en_labels: &'a rustc_hash::FxHashMap<u32, Arc<str>>,
 }
 
 pub struct Shaper {
@@ -332,34 +335,43 @@ impl Shaper {
                     }
                 }
                 Inline::FootnoteRef(id) => {
-                    let idx = doc
-                        .footnotes
-                        .iter()
-                        .position(|n| n.id == *id)
-                        .map_or(*id as usize, |i| i + 1);
-                    let start = doc.settings.footnote_start.max(1);
-                    let n = start.saturating_add(idx as u32).saturating_sub(1);
-                    let text = match &doc.settings.footnote_fmt {
-                        Some(fmt) => fmt.format(n),
-                        None => n.to_string(),
+                    let text: Arc<str> = if let Some(lbl) = input.fn_labels.get(id) {
+                        lbl.clone()
+                    } else {
+                        let idx = doc
+                            .footnotes
+                            .iter()
+                            .position(|n| n.id == *id)
+                            .map_or(*id as usize, |i| i + 1);
+                        let start = doc.settings.footnote_start.max(1);
+                        let n = start.saturating_add(idx as u32).saturating_sub(1);
+                        match &doc.settings.footnote_fmt {
+                            Some(fmt) => fmt.format(n).into(),
+                            None => n.to_string().into(),
+                        }
                     };
                     ObjBox::Text {
-                        text: text.into(),
+                        text,
                         style: style_at,
                         w: 0.0,
                     }
                 }
                 Inline::EndnoteRef(id) => {
-                    let idx = doc
-                        .endnotes
-                        .iter()
-                        .position(|n| n.id == *id)
-                        .map_or(*id as usize, |i| i + 1);
-                    let start = doc.settings.endnote_start.max(1);
-                    let n = start.saturating_add(idx as u32).saturating_sub(1);
-                    let fmt = doc.settings.endnote_fmt.as_ref().unwrap_or(&numbering::NumFormat::LowerRoman);
+                    let text: Arc<str> = if let Some(lbl) = input.en_labels.get(id) {
+                        lbl.clone()
+                    } else {
+                        let idx = doc
+                            .endnotes
+                            .iter()
+                            .position(|n| n.id == *id)
+                            .map_or(*id as usize, |i| i + 1);
+                        let start = doc.settings.endnote_start.max(1);
+                        let n = start.saturating_add(idx as u32).saturating_sub(1);
+                        let fmt = doc.settings.endnote_fmt.as_ref().unwrap_or(&numbering::NumFormat::LowerRoman);
+                        fmt.format(n).into()
+                    };
                     ObjBox::Text {
-                        text: fmt.format(n).into(),
+                        text,
                         style: style_at,
                         w: 0.0,
                     }

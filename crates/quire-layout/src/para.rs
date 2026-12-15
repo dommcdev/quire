@@ -32,6 +32,7 @@ pub struct ParaGeom {
     pub outline_level: Option<u8>,
     pub bidi: bool,
     pub expand_shift_return: bool,
+    pub suppress_line_numbers: bool,
 }
 
 impl ParaGeom {
@@ -68,6 +69,7 @@ impl ParaGeom {
             outline_level: p.outline_level,
             bidi,
             expand_shift_return: !do_not_expand_shift_return,
+            suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
         }
     }
 }

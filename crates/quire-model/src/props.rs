@@ -546,6 +546,8 @@ pub struct ParaProps {
     pub keep_lines: Option<bool>,
     pub page_break_before: Option<bool>,
     pub widow_control: Option<bool>,
+    /// Suppress margin line numbering on this paragraph (`w:suppressLineNumbers`).
+    pub suppress_line_numbers: Option<bool>,
     /// `Some(None)` explicitly removes an inherited list (`w:numId w:val="0"`).
     pub numbering: Option<Option<NumRef>>,
     /// Tab stops set at this level; `Clear` entries remove inherited ones.
@@ -583,6 +585,7 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
+            suppress_line_numbers,
             numbering,
             borders,
             shading,

@@ -999,6 +999,7 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
                 | "w:keepLines"
                 | "w:pageBreakBefore"
                 | "w:widowControl"
+                | "w:suppressLineNumbers"
                 | "w:numPr"
                 | "w:tabs"
                 | "w:pBdr"
@@ -1059,12 +1060,17 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
                 | "w:tblLayout"
                 | "w:shd"
                 | "w:tblLook"
+                | "w:tblStyleRowBandSize"
+                | "w:tblStyleColBandSize"
                 | "w:tblpPr"
         ),
         Some("w:tblCellMar" | "w:tcMar") => {
             matches!(name, "w:top" | "w:left" | "w:start" | "w:bottom" | "w:right" | "w:end")
         }
-        Some("w:trPr") => matches!(name, "w:trHeight" | "w:tblHeader" | "w:cantSplit"),
+        Some("w:trPr") => matches!(
+            name,
+            "w:trHeight" | "w:tblHeader" | "w:cantSplit" | "w:cnfStyle" | "w:gridBefore" | "w:gridAfter"
+        ),
         Some("w:tcPr") => matches!(
             name,
             "w:tcW"
@@ -1075,6 +1081,7 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
                 | "w:vAlign"
                 | "w:textDirection"
                 | "w:tcMar"
+                | "w:cnfStyle"
         ),
         Some("w:sectPr") => matches!(
             name,
@@ -1088,6 +1095,8 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
                 | "w:cols"
                 | "w:pgBorders"
                 | "w:lnNumType"
+                | "w:footnotePr"
+                | "w:endnotePr"
         ),
         Some("w:cols") => name == "w:col",
         Some("w:settings") => matches!(
@@ -1110,7 +1119,7 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
                 | "w:displayBackgroundShape"
         ),
         Some("w:footnotePr" | "w:endnotePr") => {
-            matches!(name, "w:pos" | "w:numFmt" | "w:numStart" | "w:footnote" | "w:endnote")
+            matches!(name, "w:pos" | "w:numFmt" | "w:numStart" | "w:numRestart" | "w:footnote" | "w:endnote")
         }
         Some("w:compat") => matches!(
             name,

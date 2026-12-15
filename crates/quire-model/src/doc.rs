@@ -872,6 +872,24 @@ impl Default for LineNumbers {
     }
 }
 
+/// Footnote/endnote numbering restart rule (`w:numRestart`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NoteRestart {
+    #[default]
+    Continuous,
+    EachSect,
+    EachPage,
+}
+
+/// Section-level override for `w:footnotePr` / `w:endnotePr`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoteProps {
+    pub pos: Option<Arc<str>>,
+    pub fmt: Option<crate::numbering::NumFormat>,
+    pub start: Option<u32>,
+    pub restart: Option<NoteRestart>,
+}
+
 /// Page setup for a section (`w:sectPr`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -902,6 +920,10 @@ pub struct Section {
     pub page_borders: Option<PageBorders>,
     /// Margin line numbering (`w:lnNumType`).
     pub line_numbers: Option<LineNumbers>,
+    /// Section-level footnote properties (`w:sectPr/w:footnotePr`).
+    pub footnote_pr: Option<NoteProps>,
+    /// Section-level endnote properties (`w:sectPr/w:endnotePr`).
+    pub endnote_pr: Option<NoteProps>,
     /// Unmodelled `w:sectPr` children preserved verbatim.
     pub extra: Extra,
 }
@@ -932,6 +954,8 @@ impl Default for Section {
             page_num_format: NumberFormatKind::Decimal,
             page_borders: None,
             line_numbers: None,
+            footnote_pr: None,
+            endnote_pr: None,
             extra: None,
         }
     }
@@ -1246,6 +1270,10 @@ pub struct Settings {
     pub footnote_start: u32,
     /// Starting number for endnotes (`w:endnotePr/w:numStart`; 0 means default 1).
     pub endnote_start: u32,
+    /// Footnote numbering restart mode (`w:footnotePr/w:numRestart`).
+    pub footnote_restart: NoteRestart,
+    /// Endnote numbering restart mode (`w:endnotePr/w:numRestart`).
+    pub endnote_restart: NoteRestart,
     /// `w:compat/w:suppressTopSpacing`: drop space before at the top of every page (even explicit breaks).
     pub suppress_top_spacing: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.

@@ -464,6 +464,7 @@ struct ShapeKey {
     rev: u64,
     styles: u64,
     page_text: u64,
+    note_labels: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -479,6 +480,9 @@ pub struct Engine {
     pub shaper: Shaper,
     shaped: FxHashMap<ShapeKey, (Arc<Shaped>, u32)>,
     broken: FxHashMap<BreakKey, (Arc<ParaLayout>, u32)>,
+    fn_labels: FxHashMap<u32, Arc<str>>,
+    en_labels: FxHashMap<u32, Arc<str>>,
+    note_labels_hash: u64,
     generation: u32,
     /// Paragraphs (re)shaped during the last layout, for profiling.
     pub last_shaped: usize,
@@ -492,13 +496,25 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { shaper: Shaper::new(), shaped: FxHashMap::default(), broken: FxHashMap::default(), generation: 0, last_shaped: 0 }
+        Engine {
+            shaper: Shaper::new(),
+            shaped: FxHashMap::default(),
+            broken: FxHashMap::default(),
+            fn_labels: FxHashMap::default(),
+            en_labels: FxHashMap::default(),
+            note_labels_hash: 0,
+            generation: 0,
+            last_shaped: 0,
+        }
     }
 
     /// Drops cached paragraph layouts while keeping the initialized font system warm.
     pub fn clear_cache(&mut self) {
         self.shaped.clear();
         self.broken.clear();
+        self.fn_labels.clear();
+        self.en_labels.clear();
+        self.note_labels_hash = 0;
         self.generation = 0;
         self.last_shaped = 0;
     }
@@ -530,9 +546,15 @@ impl Engine {
             (a, b).hash(&mut h);
             h.finish() | 1
         });
-        // Only paragraphs with fields depend on the page.
+        // Only paragraphs with fields depend on the page; only note-ref paragraphs depend on note labels.
         let has_fields = page_text.is_some() && para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
-        let skey = ShapeKey { rev: para.rev, styles: doc.styles_rev, page_text: if has_fields { page_hash } else { 0 } };
+        let has_notes = para.objects.iter().any(|o| matches!(o, Inline::FootnoteRef(_) | Inline::EndnoteRef(_)));
+        let skey = ShapeKey {
+            rev: para.rev,
+            styles: doc.styles_rev,
+            page_text: if has_fields { page_hash } else { 0 },
+            note_labels: if has_notes { self.note_labels_hash } else { 0 },
+        };
         let generation = self.generation;
         let shaped = match self.shaped.get_mut(&skey) {
             Some((s, g)) => {
@@ -547,6 +569,8 @@ impl Engine {
                     para_style: para_style.as_deref(),
                     doc,
                     page_text: if has_fields { page_text } else { None },
+                    fn_labels: &self.fn_labels,
+                    en_labels: &self.en_labels,
                 }));
                 self.shaped.insert(skey, (s.clone(), generation));
                 s
@@ -609,7 +633,14 @@ impl Engine {
         }
         self.generation += 1;
         self.last_shaped = 0;
-        let out = flow::layout_document(self, doc, pageless_w, max_pages);
+        let has_each_page = self.prepare_note_labels(doc);
+        let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
+        if has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() {
+            if self.apply_each_page_footnotes(doc, &out) {
+                self.generation += 1;
+                out = flow::layout_document(self, doc, pageless_w, max_pages);
+            }
+        }
         // Only prune caches on full layouts so incremental passes never evict later pages.
         if max_pages.is_none() {
             let keep = self.generation.saturating_sub(2);
@@ -617,5 +648,149 @@ impl Engine {
             self.broken.retain(|_, (_, g)| *g >= keep);
         }
         out
+    }
+
+    /// Computes footnote & endnote labels honoring document settings and section-level
+    /// `<w:sectPr><w:footnotePr>` / `<w:endnotePr>` overrides (`numFmt`, `numStart`, `numRestart`).
+    /// Returns `true` if any section uses `NoteRestart::EachPage` for footnotes.
+    fn prepare_note_labels(&mut self, doc: &Document) -> bool {
+        self.fn_labels.clear();
+        self.en_labels.clear();
+        if doc.footnotes.is_empty() && doc.endnotes.is_empty() {
+            self.note_labels_hash = 0;
+            return false;
+        }
+        // Split body into sections (same grouping as flow::layout_document).
+        let mut sections: Vec<(&[Block], &Section)> = Vec::new();
+        let mut start = 0;
+        for (i, b) in doc.body.iter().enumerate() {
+            if let Block::Para(p) = b
+                && let Some(s) = &p.section
+            {
+                sections.push((&doc.body[start..=i], s));
+                start = i + 1;
+            }
+        }
+        sections.push((&doc.body[start..], &doc.final_section));
+
+        let mut fn_n = doc.settings.footnote_start.max(1);
+        let mut en_n = doc.settings.endnote_start.max(1);
+        let mut any_each_page = doc.settings.footnote_restart == NoteRestart::EachPage;
+
+        fn collect_refs(blocks: &[Block], fns: &mut Vec<u32>, ens: &mut Vec<u32>) {
+            for b in blocks {
+                match b {
+                    Block::Para(p) => {
+                        for o in &p.objects {
+                            match o {
+                                Inline::FootnoteRef(id) => fns.push(*id),
+                                Inline::EndnoteRef(id) => ens.push(*id),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Block::Table(t) => {
+                        for r in &t.rows {
+                            for c in &r.cells {
+                                collect_refs(&c.blocks, fns, ens);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (si, (blocks, sect)) in sections.iter().enumerate() {
+            let fn_restart = sect.footnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(doc.settings.footnote_restart);
+            let en_restart = sect.endnote_pr.as_ref().and_then(|p| p.restart).unwrap_or(doc.settings.endnote_restart);
+            if fn_restart == NoteRestart::EachPage {
+                any_each_page = true;
+            }
+            let fn_start = sect.footnote_pr.as_ref().and_then(|p| p.start).unwrap_or(doc.settings.footnote_start.max(1)).max(1);
+            let en_start = sect.endnote_pr.as_ref().and_then(|p| p.start).unwrap_or(doc.settings.endnote_start.max(1)).max(1);
+            if si == 0 || fn_restart == NoteRestart::EachSect || sect.footnote_pr.as_ref().and_then(|p| p.start).is_some() {
+                fn_n = fn_start;
+            }
+            if si == 0 || en_restart == NoteRestart::EachSect || sect.endnote_pr.as_ref().and_then(|p| p.start).is_some() {
+                en_n = en_start;
+            }
+            let fn_fmt = sect.footnote_pr.as_ref().and_then(|p| p.fmt.as_ref()).or(doc.settings.footnote_fmt.as_ref());
+            let en_fmt = sect.endnote_pr.as_ref().and_then(|p| p.fmt.as_ref()).or(doc.settings.endnote_fmt.as_ref());
+
+            let (mut fns, mut ens) = (Vec::new(), Vec::new());
+            collect_refs(blocks, &mut fns, &mut ens);
+            for id in fns {
+                if !self.fn_labels.contains_key(&id) {
+                    let lbl: Arc<str> = match fn_fmt {
+                        Some(f) => f.format(fn_n).into(),
+                        None => fn_n.to_string().into(),
+                    };
+                    self.fn_labels.insert(id, lbl);
+                    fn_n = fn_n.saturating_add(1);
+                }
+            }
+            for id in ens {
+                if !self.en_labels.contains_key(&id) {
+                    let fmt = en_fmt.unwrap_or(&numbering::NumFormat::LowerRoman);
+                    self.en_labels.insert(id, fmt.format(en_n).into());
+                    en_n = en_n.saturating_add(1);
+                }
+            }
+        }
+        self.rehash_note_labels();
+        any_each_page
+    }
+
+    fn apply_each_page_footnotes(&mut self, doc: &Document, layout: &DocLayout) -> bool {
+        let mut changed = false;
+        let default_start = doc.settings.footnote_start.max(1);
+        for page in &layout.pages {
+            let mut seen: Vec<u32> = Vec::new();
+            for it in &page.items {
+                if let Item::Para(pp) = it
+                    && let Story::Footnote(id) = pp.story
+                    && !seen.contains(&id)
+                {
+                    seen.push(id);
+                }
+            }
+            if seen.is_empty() {
+                continue;
+            }
+            // Restart numbering on each page using the document/section format.
+            let mut n = default_start;
+            for id in seen {
+                let lbl: Arc<str> = match &doc.settings.footnote_fmt {
+                    Some(f) => f.format(n).into(),
+                    None => n.to_string().into(),
+                };
+                if self.fn_labels.get(&id).is_none_or(|cur| cur != &lbl) {
+                    self.fn_labels.insert(id, lbl);
+                    changed = true;
+                }
+                n = n.saturating_add(1);
+            }
+        }
+        if changed {
+            self.rehash_note_labels();
+        }
+        changed
+    }
+
+    fn rehash_note_labels(&mut self) {
+        let mut h = FxHasher::default();
+        let mut fns: Vec<_> = self.fn_labels.iter().collect();
+        fns.sort_by_key(|(k, _)| **k);
+        for (k, v) in fns {
+            k.hash(&mut h);
+            v.hash(&mut h);
+        }
+        let mut ens: Vec<_> = self.en_labels.iter().collect();
+        ens.sort_by_key(|(k, _)| **k);
+        for (k, v) in ens {
+            k.hash(&mut h);
+            v.hash(&mut h);
+        }
+        self.note_labels_hash = h.finish() | 1;
     }
 }

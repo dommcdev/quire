@@ -1612,7 +1612,9 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 self.push(Item::Para(ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy }));
-                if let Some(ln) = self.sect.line_numbers {
+                if let Some(ln) = self.sect.line_numbers
+                    && !pl.geom.suppress_line_numbers
+                {
                     let count_by = ln.count_by.max(1) as u32;
                     let dist = ln.distance.map(units::twips_to_pt).unwrap_or_else(|| if self.cols.len() > 1 { 9.36 } else { 18.0 });
                     let mut ln_style = None;

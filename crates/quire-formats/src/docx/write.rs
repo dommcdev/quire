@@ -310,6 +310,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         ));
     }
     onoff("w:widowControl", p.widow_control, &mut k);
+    onoff("w:suppressLineNumbers", p.suppress_line_numbers, &mut k);
     match p.numbering {
         Some(Some(nr)) => k.push(("w:numPr", format!("<w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{}\"/></w:numPr>", nr.level, nr.num_id))),
         Some(None) => k.push(("w:numPr", "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"0\"/></w:numPr>".into())),
@@ -506,6 +507,12 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         }
         t.push_str("</w:pgBorders>");
         k.push(("w:pgBorders", t));
+    }
+    if let Some(fp) = &s.footnote_pr {
+        k.push(("w:footnotePr", note_props_xml("w:footnotePr", fp)));
+    }
+    if let Some(ep) = &s.endnote_pr {
+        k.push(("w:endnotePr", note_props_xml("w:endnotePr", ep)));
     }
     if let Some(ln) = s.line_numbers {
         let mut t = format!("<w:lnNumType w:countBy=\"{}\"", ln.count_by.max(1));
@@ -2360,6 +2367,32 @@ fn comments_ext_xml(comments: &[Comment]) -> String {
     out
 }
 
+fn note_restart_val(r: NoteRestart) -> &'static str {
+    match r {
+        NoteRestart::Continuous => "continuous",
+        NoteRestart::EachSect => "eachSect",
+        NoteRestart::EachPage => "eachPage",
+    }
+}
+
+fn note_props_xml(tag: &str, np: &NoteProps) -> String {
+    let mut s = format!("<{tag}>");
+    if let Some(pos) = &np.pos {
+        write!(s, "<w:pos w:val=\"{}\"/>", escape(pos)).ok();
+    }
+    if let Some(fmt) = &np.fmt {
+        write!(s, "<w:numFmt w:val=\"{}\"/>", escape(fmt.as_ooxml())).ok();
+    }
+    if let Some(st) = np.start {
+        write!(s, "<w:numStart w:val=\"{st}\"/>").ok();
+    }
+    if let Some(r) = np.restart {
+        write!(s, "<w:numRestart w:val=\"{}\"/>", note_restart_val(r)).ok();
+    }
+    write!(s, "</{tag}>").ok();
+    s
+}
+
 /// Settings XML brought in line with the document: the page colour shown, odd and even headers.
 fn patch_settings(x: &str, doc: &Document) -> String {
     let mut x = x.to_owned();
@@ -2429,7 +2462,9 @@ fn patch_settings(x: &str, doc: &Document) -> String {
         "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema",
         "<w:themeFontLang", "<w:clrSchemeMapping", "<w:shapeDefaults", "<w:decimalSymbol", "</w:settings>",
     ];
-    let has_ftn_pr = doc.settings.footnote_fmt.is_some() || doc.settings.footnote_start > 1;
+    let has_ftn_pr = doc.settings.footnote_fmt.is_some()
+        || doc.settings.footnote_start > 1
+        || doc.settings.footnote_restart != NoteRestart::Continuous;
     if has_ftn_pr && !x.contains("<w:footnotePr") {
         let mut s = String::from("<w:footnotePr>");
         if let Some(fmt) = &doc.settings.footnote_fmt {
@@ -2437,6 +2472,9 @@ fn patch_settings(x: &str, doc: &Document) -> String {
         }
         if doc.settings.footnote_start > 1 {
             write!(s, "<w:numStart w:val=\"{}\"/>", doc.settings.footnote_start).ok();
+        }
+        if doc.settings.footnote_restart != NoteRestart::Continuous {
+            write!(s, "<w:numRestart w:val=\"{}\"/>", note_restart_val(doc.settings.footnote_restart)).ok();
         }
         s.push_str("</w:footnotePr>");
         if let Some(at) = after_ftn.iter().filter_map(|t| x.find(t)).min() {
@@ -2446,7 +2484,8 @@ fn patch_settings(x: &str, doc: &Document) -> String {
     let after_edn = &after_ftn[1..];
     let has_edn_pr = doc.settings.endnotes_at_section_end
         || doc.settings.endnote_fmt.is_some()
-        || doc.settings.endnote_start > 1;
+        || doc.settings.endnote_start > 1
+        || doc.settings.endnote_restart != NoteRestart::Continuous;
     if has_edn_pr && !x.contains("<w:endnotePr") {
         let mut s = String::from("<w:endnotePr>");
         if doc.settings.endnotes_at_section_end {
@@ -2457,6 +2496,9 @@ fn patch_settings(x: &str, doc: &Document) -> String {
         }
         if doc.settings.endnote_start > 1 {
             write!(s, "<w:numStart w:val=\"{}\"/>", doc.settings.endnote_start).ok();
+        }
+        if doc.settings.endnote_restart != NoteRestart::Continuous {
+            write!(s, "<w:numRestart w:val=\"{}\"/>", note_restart_val(doc.settings.endnote_restart)).ok();
         }
         s.push_str("</w:endnotePr>");
         if let Some(at) = after_edn.iter().filter_map(|t| x.find(t)).min() {

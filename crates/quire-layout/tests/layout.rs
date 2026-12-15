@@ -1057,3 +1057,81 @@ fn table_autofit_and_cnf_style_layout() {
         .count();
     assert_eq!(header_rects, 4, "both rows marked with cnfStyle firstRow should receive FirstRow shading");
 }
+
+#[test]
+fn suppress_line_numbers_and_footnote_restarts() {
+    // 1. suppressLineNumbers skips numbering on that paragraph while numbering neighbors.
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.final_section).line_numbers = Some(LineNumbers {
+        count_by: 1,
+        start: 1,
+        distance: None,
+        restart: LineNumberRestart::Continuous,
+    });
+    let p0 = Paragraph::new("Line one", Arc::default());
+    let mut p1 = Paragraph::new("Suppressed line", Arc::default());
+    p1.props.suppress_line_numbers = Some(true);
+    let p2 = Paragraph::new("Line two", Arc::default());
+    d.body = vec![Block::para(p0), Block::para(p1), Block::para(p2)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let labels: Vec<&str> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Label { text, .. } => Some(&**text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, vec!["1", "2"]);
+
+    // 2. Footnote EachSect restart + section-level numFmt override.
+    let mut d2 = Document::default();
+    Arc::make_mut(&mut d2.settings).footnote_restart = NoteRestart::EachSect;
+    let mut s1 = Section::default();
+    s1.footnote_pr = Some(NoteProps {
+        fmt: Some(quire_model::numbering::NumFormat::Decimal),
+        start: Some(1),
+        restart: Some(NoteRestart::EachSect),
+        pos: None,
+    });
+    let mut s2 = Section::default();
+    s2.footnote_pr = Some(NoteProps {
+        fmt: Some(quire_model::numbering::NumFormat::LowerLetter),
+        start: Some(1),
+        restart: Some(NoteRestart::EachSect),
+        pos: None,
+    });
+    d2.final_section = Arc::new(s2);
+    let mut a = Paragraph::new("First section note", Arc::default());
+    a.insert_object(a.len(), Inline::FootnoteRef(1), &Arc::default());
+    a.section = Some(Arc::new(s1));
+    let mut b = Paragraph::new("Second section note", Arc::default());
+    b.insert_object(b.len(), Inline::FootnoteRef(2), &Arc::default());
+    d2.body = vec![Block::para(a), Block::para(b)];
+    let mut fn1 = Paragraph::new("Note one", Arc::default());
+    fn1.insert_object(0, Inline::FootnoteRef(1), &Arc::default());
+    let mut fn2 = Paragraph::new("Note two", Arc::default());
+    fn2.insert_object(0, Inline::FootnoteRef(2), &Arc::default());
+    d2.footnotes = Arc::new(vec![
+        Note { id: 1, blocks: vec![Block::para(fn1)] },
+        Note { id: 2, blocks: vec![Block::para(fn2)] },
+    ]);
+    let l2 = e.layout(&d2);
+    assert_eq!(l2.pages.len(), 2);
+    let fn_texts: Vec<String> = l2
+        .pages
+        .iter()
+        .flat_map(|pg| pg.items.iter())
+        .filter_map(|it| match it {
+            Item::Para(pp) if matches!(pp.story, Story::Footnote(_)) => {
+                pp.layout.shaped.objects.first().and_then(|o| match o {
+                    quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fn_texts, vec!["1", "a"]);
+}

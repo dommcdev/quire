@@ -1713,3 +1713,42 @@ fn block_sdt_preserves_sdtpr_through_edit_and_roundtrip() {
     assert!(doc2.body[1].sdt().is_some());
     assert!(doc2.body[2].sdt().is_none());
 }
+
+#[test]
+fn section_footnote_pr_restart_and_suppress_line_numbers_roundtrip() {
+    let mut doc = Document::default();
+    {
+        let st = Arc::make_mut(&mut doc.settings);
+        st.footnote_restart = NoteRestart::EachPage;
+        st.endnote_restart = NoteRestart::EachSect;
+    }
+    let mut p = Paragraph::new("Heading without line number", Arc::default());
+    p.props.suppress_line_numbers = Some(true);
+    let mut s1 = Section::default();
+    s1.footnote_pr = Some(NoteProps {
+        pos: Some("beneathText".into()),
+        fmt: Some(quire_model::numbering::NumFormat::LowerLetter),
+        start: Some(2),
+        restart: Some(NoteRestart::EachSect),
+    });
+    p.section = Some(Arc::new(s1));
+    doc.body = vec![Block::para(p), Block::para(Paragraph::new("Body", Arc::default()))];
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+
+    let back = quire_formats::open(&saved, "sect_fn.docx").unwrap();
+    assert_eq!(back.settings.footnote_restart, NoteRestart::EachPage);
+    assert_eq!(back.settings.endnote_restart, NoteRestart::EachSect);
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p0.props.suppress_line_numbers, Some(true));
+    let fp = p0.section.as_ref().unwrap().footnote_pr.as_ref().unwrap();
+    assert_eq!(fp.pos.as_deref(), Some("beneathText"));
+    assert_eq!(fp.fmt, Some(quire_model::numbering::NumFormat::LowerLetter));
+    assert_eq!(fp.start, Some(2));
+    assert_eq!(fp.restart, Some(NoteRestart::EachSect));
+}
