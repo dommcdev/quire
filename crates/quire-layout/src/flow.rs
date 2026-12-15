@@ -1953,6 +1953,12 @@ impl<'a> Paginator<'a> {
                     end -= 1;
                 }
             }
+            // Word 2013+ doesn't end a page inside a hyphenated word: that line moves on too.
+            if end < n && !doc.settings.allow_hyphenation_at_track_bottom && (doc.settings.compat_mode == 0 || doc.settings.compat_mode >= 15) {
+                if end > start + 1 && pl.lines[end - 1].hyphen {
+                    end -= 1;
+                }
+            }
             if end > start {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;

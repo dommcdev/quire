@@ -2371,6 +2371,40 @@ fn auto_hyphenation_zone_limit_and_soft_hyphens() {
 }
 
 #[test]
+fn page_does_not_end_in_a_hyphenated_word() {
+    // Word 2013+: when the last line on a page ends in an automatic hyphen, that line moves to
+    // the next page (unless `allowHyphenationAtTrackBottom`).
+    let words = "Internationalization considerations notwithstanding extraordinarily comprehensive documentation ".repeat(60);
+    let mut d = doc(&[(words.as_str(), None)]);
+    single(&mut d, "Calibri", 22);
+    let s = Arc::make_mut(&mut d.settings);
+    s.auto_hyphenation = true;
+    s.consecutive_hyphen_limit = 1;
+    let mut e = Engine::new();
+    for width in (2400..4800).step_by(80) {
+        Arc::make_mut(&mut d.final_section).page_w = 2880 + width;
+        d.styles_rev = next_rev();
+        let l = e.layout(&d);
+        for (pi, page) in l.pages.iter().enumerate() {
+            for it in &page.items {
+                if let Item::Para(pp) = it
+                    && pi + 1 < l.pages.len()
+                    && pp.lines.end < pp.layout.lines.len() as u32
+                {
+                    assert!(
+                        !pp.layout.lines[pp.lines.end as usize - 1].hyphen,
+                        "page {pi} ends in a hyphen at width {width}: lines {:?} of {}, hyphens {:?}",
+                        pp.lines,
+                        pp.layout.lines.len(),
+                        pp.layout.lines.iter().enumerate().filter(|(_, l)| l.hyphen).map(|(i, _)| i).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn doc_grid_lines_snap_body_line_heights() {
     // `w:docGrid w:type="lines" w:linePitch="360"` (18pt): a Calibri 11 single line (13.43pt)
     // takes one 18pt pitch with its text centred; 1.5 spacing scales the pitch; a 28pt line takes

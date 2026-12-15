@@ -85,8 +85,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.footnote_layout_like_ww8 = c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
             settings.tab_over_margin = c.child("w:tabOverMargin").is_some_and(|e| e.on());
             for s in c.children_named("w:compatSetting") {
-                if s.attr("w:name") == Some("compatibilityMode") {
-                    settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
+                match s.attr("w:name") {
+                    Some("compatibilityMode") => settings.compat_mode = s.int("w:val").unwrap_or(15) as u8,
+                    Some("allowHyphenationAtTrackBottom") => settings.allow_hyphenation_at_track_bottom = s.int("w:val").unwrap_or(0) != 0,
+                    _ => {}
                 }
             }
         }
