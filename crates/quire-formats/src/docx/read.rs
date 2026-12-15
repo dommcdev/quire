@@ -182,18 +182,24 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
 
 /// Merges Word's canonical 2-paragraph drop cap (`<w:p>` with 1-char `w:framePr w:dropCap`
 /// immediately followed by a body `<w:p>`) into a single Quire paragraph with `props.drop_cap`.
+/// Unmerged multi-char framed drop caps (e.g. whole-word drop caps) keep their original
+/// `<w:framePr>` verbatim in `props.extra` rather than being split on save.
 fn merge_word_drop_caps(blocks: &mut Vec<Block>) {
     let mut i = 0;
-    while i + 1 < blocks.len() {
-        let can_merge = match (&blocks[i], &blocks[i + 1]) {
-            (Block::Para(p1), Block::Para(p2)) => {
-                p1.props.drop_cap.is_some()
-                    && p1.text.chars().count() == 1
-                    && p1.objects.is_empty()
-                    && p1.section.is_none()
-                    && p2.props.drop_cap.is_none()
+    while i < blocks.len() {
+        let can_merge = if i + 1 < blocks.len() {
+            match (&blocks[i], &blocks[i + 1]) {
+                (Block::Para(p1), Block::Para(p2)) => {
+                    p1.props.drop_cap.is_some()
+                        && p1.text.chars().count() == 1
+                        && p1.objects.is_empty()
+                        && p1.section.is_none()
+                        && p2.props.drop_cap.is_none()
+                }
+                _ => false,
             }
-            _ => false,
+        } else {
+            false
         };
         if can_merge {
             let cap_block = blocks.remove(i);
@@ -205,6 +211,11 @@ fn merge_word_drop_caps(blocks: &mut Vec<Block>) {
                 p2_mut.normalize_runs();
                 p2_mut.touch();
             }
+        } else if let Block::Para(p) = &mut blocks[i]
+            && p.props.drop_cap.is_some()
+            && p.props.extra.as_deref().is_some_and(|x| x.contains("w:framePr"))
+        {
+            Arc::make_mut(p).props.drop_cap = None;
         }
         i += 1;
     }
@@ -663,7 +674,7 @@ impl Reader<'_> {
             style,
             size: e.int("w:sz").unwrap_or(4).clamp(0, 96) as u16,
             space: e.int("w:space").unwrap_or(0).clamp(0, 31) as u16,
-            color: self.color(&El { attrs: vec![("w:val".into(), e.attr("w:color").unwrap_or("auto").into())], ..El::new("x") }).unwrap_or(Color::Auto),
+            color: self.color(&El { name: "x".into(), attrs: vec![("w:val".into(), e.attr("w:color").unwrap_or("auto").into())], children: Vec::new() }).unwrap_or(Color::Auto),
         })
     }
 

@@ -142,11 +142,26 @@ pub struct El {
     pub children: Vec<Node>,
 }
 
+impl Drop for El {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(node) = stack.pop() {
+            if let Node::El(mut el) = node {
+                stack.append(&mut el.children);
+            }
+        }
+    }
+}
+
 impl El {
     pub fn new(name: &str) -> El {
         El {
             name: name.to_owned(),
-            ..Default::default()
+            attrs: Vec::new(),
+            children: Vec::new(),
         }
     }
 
@@ -407,6 +422,10 @@ fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>, depth: usize) -> Result<El,
     })
 }
 
+/// Maximum XML element nesting depth accepted by `parse` / `stream_document_body`
+/// (guards against stack overflow on pathological/fuzzed deeply nested XML).
+pub const MAX_XML_DEPTH: usize = 512;
+
 /// Parses an XML document into its root element.
 pub fn parse(bytes: &[u8]) -> Result<El, XmlError> {
     let mut r = Reader::from_reader(bytes);
@@ -423,6 +442,9 @@ pub fn parse(bytes: &[u8]) -> Result<El, XmlError> {
         match ev {
             Event::Start(e) => {
                 depth += 1;
+                if depth > MAX_XML_DEPTH {
+                    return Err(XmlError("XML nesting depth limit exceeded".into()));
+                }
                 let el = start_el(&e, &mut scopes, depth)?;
                 stack.push(el);
             }
@@ -509,6 +531,9 @@ pub fn stream_document_body(
         match ev {
             Event::Start(e) => {
                 depth += 1;
+                if depth > MAX_XML_DEPTH {
+                    return Err(XmlError("XML nesting depth limit exceeded".into()));
+                }
                 let el = start_el(&e, &mut scopes, depth)?;
                 if !stack.is_empty() {
                     stack.push(el);

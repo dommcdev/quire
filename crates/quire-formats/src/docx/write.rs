@@ -754,22 +754,19 @@ fn write_text_run(rpr: &str, text: &str, out: &mut String) {
     if text.is_empty() {
         return;
     }
-    if IN_DEL.with(|d| d.get()) {
-        out.push_str("<w:r>");
-        out.push_str(rpr);
-        out.push_str("<w:delText xml:space=\"preserve\">");
-        xml::escape_into(out, &text.replace([LINE_BREAK, PAGE_BREAK, COLUMN_BREAK, '\t'], " "), false);
-        out.push_str("</w:delText></w:r>");
-        return;
-    }
+    let text_tag = if IN_DEL.with(|d| d.get()) { "w:delText" } else { "w:t" };
     out.push_str("<w:r>");
     out.push_str(rpr);
     let mut buf = String::new();
     let flush = |buf: &mut String, out: &mut String| {
         if !buf.is_empty() {
-            out.push_str("<w:t xml:space=\"preserve\">");
+            out.push('<');
+            out.push_str(text_tag);
+            out.push_str(" xml:space=\"preserve\">");
             xml::escape_into(out, buf, false);
-            out.push_str("</w:t>");
+            out.push_str("</");
+            out.push_str(text_tag);
+            out.push('>');
             buf.clear();
         }
     };
@@ -2349,8 +2346,23 @@ fn comments_ext_xml(comments: &[Comment]) -> String {
 fn patch_settings(x: &str, doc: &Document) -> String {
     let mut x = x.to_owned();
     if doc.settings.background.is_some() && !x.contains("<w:displayBackgroundShape") {
-        let at = x.find("<w:zoom").and_then(|z| x[z..].find("/>").map(|e| z + e + 2)).or_else(|| x.find("<w:settings").and_then(|s0| x[s0..].find('>').map(|e| s0 + e + 1)));
-        if let Some(at) = at {
+        let after_display_bg = [
+            "<w:printPostScriptOverText", "<w:printFractionalCharacterWidth", "<w:printFormsData",
+            "<w:embedTrueTypeFonts", "<w:embedSystemFonts", "<w:saveSubsetFonts", "<w:saveFormsData",
+            "<w:mirrorMargins", "<w:alignBordersAndEdges", "<w:bordersDoNotSurroundHeader",
+            "<w:bordersDoNotSurroundFooter", "<w:gutterAtTop", "<w:hideSpellingErrors",
+            "<w:hideGrammaticalErrors", "<w:activeWritingStyle", "<w:proofState", "<w:formsDesign",
+            "<w:attachedTemplate", "<w:linkStyles", "<w:stylePaneFormatFilter", "<w:stylePaneSortMethod",
+            "<w:documentType", "<w:mailMerge", "<w:revisionView", "<w:trackRevisions",
+            "<w:doNotTrackMoves", "<w:doNotTrackFormatting", "<w:documentProtection",
+            "<w:autoFormatOverride", "<w:styleLockTheme", "<w:styleLockQFSet", "<w:defaultTabStop",
+            "<w:autoHyphenation", "<w:consecutiveHyphenLimit", "<w:hyphenationZone",
+            "<w:doNotHyphenateCaps", "<w:evenAndOddHeaders", "<w:characterSpacingControl",
+            "<w:hdrShapeDefaults", "<w:footnotePr", "<w:endnotePr", "<w:compat", "<w:docVars",
+            "<w:rsids", "<m:mathPr", "<w:themeFontLang", "<w:clrSchemeMapping", "<w:shapeDefaults",
+            "</w:settings>",
+        ];
+        if let Some(at) = after_display_bg.iter().filter_map(|t| x.find(t)).min() {
             x.insert_str(at, "<w:displayBackgroundShape/>");
         }
     }
@@ -2458,7 +2470,9 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let mut content_overrides: BTreeMap<String, String> = BTreeMap::new();
 
     // Document relationships: keep the source's, minus what we regenerate.
-    let regenerated = [REL_STYLES, REL_NUMBERING, REL_HEADER, REL_FOOTER, REL_FOOTNOTES, REL_ENDNOTES, REL_COMMENTS, REL_HYPERLINK];
+    // Keep REL_HYPERLINK so preserved DrawingML (<a:hlinkClick>, <a1611:picAttrSrcUrl>) and
+    // shape textbox (<w:hyperlink>) r:id references stay valid; add_rel deduplicates matching links.
+    let regenerated = [REL_STYLES, REL_NUMBERING, REL_HEADER, REL_FOOTER, REL_FOOTNOTES, REL_ENDNOTES, REL_COMMENTS];
     let mut ctx = Ctx {
         doc,
         rels: src.as_ref().map(|p| p.rels_of(&main)).unwrap_or_default().into_iter().filter(|r| !regenerated.contains(&r.ty.as_str())).collect(),
@@ -2511,7 +2525,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         // Each header part has its own relationships (images, links).
         let mut sub = Ctx {
             doc,
-            rels: src.as_ref().map(|p| p.rels_of(&path)).unwrap_or_default().into_iter().filter(|r| r.ty != REL_HYPERLINK).collect(),
+            rels: src.as_ref().map(|p| p.rels_of(&path)).unwrap_or_default(),
             next_rel: 0,
             media_rids: BTreeMap::new(),
             used_media: HashSet::new(),
@@ -2590,8 +2604,29 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     if !doc.comments.is_empty() {
         let p = format!("{word_dir}/comments.xml");
-        let mut sub = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
+        let mut sub = Ctx {
+            doc,
+            rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(),
+            next_rel: 0,
+            media_rids: BTreeMap::new(),
+            used_media: HashSet::new(),
+            hf_rids: Vec::new(),
+            drawing_id: 900_000,
+            in_note: false,
+        };
+        if let Some(sp) = &src {
+            for r in sub.rels.clone() {
+                if r.ty == REL_IMAGE && !r.external {
+                    let rp = sp.resolve(&p, &r.target);
+                    sub.media_rids.insert(rp.rsplit('/').next().unwrap_or(&rp).to_owned(), r.id.clone());
+                }
+            }
+        }
         files.insert(p.clone(), comments_xml(&mut sub, &doc.comments).into_bytes());
+        if !sub.rels.is_empty() {
+            files.insert(Package::rels_path(&p), rels_xml(&sub.rels).into_bytes());
+        }
+        ctx.used_media.extend(sub.used_media);
         ctx.add_rel(REL_COMMENTS, "comments.xml", false);
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());
         // Threads and resolved state; an existing part (any name) is replaced.
