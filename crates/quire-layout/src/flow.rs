@@ -179,7 +179,12 @@ pub(crate) struct TextFrame {
 }
 
 impl TextFrame {
-    fn of(doc: &Document, para: &Paragraph) -> Option<TextFrame> {
+    /// The frame `para` is in. `styles_have_frames`: whether any paragraph style sets one (so
+    /// paragraphs without a direct `w:framePr` can skip resolving their style).
+    fn of(doc: &Document, para: &Paragraph, styles_have_frames: bool) -> Option<TextFrame> {
+        if !styles_have_frames && !para.props.extra.as_deref().is_some_and(|x| x.contains("<w:framePr")) {
+            return None;
+        }
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let x = props.extra.as_deref()?;
         let at = x.find("<w:framePr")?;
@@ -920,6 +925,8 @@ struct Paginator<'a> {
     carry: Option<Prev>,
     /// The section after the one being placed starts continuously (on the same page).
     next_continuous: bool,
+    /// Some paragraph style sets a text frame (`w:framePr`).
+    styles_have_frames: bool,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
     prev: Option<Prev>,
@@ -1110,10 +1117,10 @@ impl<'a> Paginator<'a> {
             // Consecutive paragraphs with the same `w:framePr` form one positioned text frame.
             if self.pageless_w.is_none()
                 && let Block::Para(para) = &doc.body[i]
-                && let Some(tf) = TextFrame::of(doc, para)
+                && let Some(tf) = TextFrame::of(doc, para, self.styles_have_frames)
             {
                 let mut j = i + 1;
-                while j < range.end && matches!(&doc.body[j], Block::Para(q) if TextFrame::of(doc, q).is_some_and(|f| f.raw == tf.raw)) {
+                while j < range.end && matches!(&doc.body[j], Block::Para(q) if TextFrame::of(doc, q, self.styles_have_frames).is_some_and(|f| f.raw == tf.raw)) {
                     j += 1;
                 }
                 self.place_frame(eng, i..j, &tf, counter);
@@ -2398,6 +2405,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         explicit_top: true,
         carry: None,
         next_continuous: false,
+        styles_have_frames: doc.styles.styles.iter().any(|s| s.para.extra.as_deref().is_some_and(|x| x.contains("<w:framePr"))),
         after_pg_brk: false,
         prev: None,
         pending_after: 0.0,
