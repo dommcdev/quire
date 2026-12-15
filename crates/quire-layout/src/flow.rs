@@ -1915,10 +1915,19 @@ impl<'a> Paginator<'a> {
             return;
         }
         let mut header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
+        // Word ignores header rows altogether past ten of them.
+        if header_rows.len() > 10 {
+            header_rows.clear();
+        }
         // Header rows that leave no room for a body row on a page aren't repeated (Word and
         // LibreOffice drop the repeat rather than lay out pages of nothing but headers).
         let header_h: f32 = header_rows.iter().map(|&i| tl.rows[i].height).sum();
         let first_body_h = tl.rows.get(header_rows.len()).map_or(0.0, |r| r.height);
+        // Word doesn't break inside a table's header rows where it starts: when they don't fit
+        // in what's left of the page, the table moves to the next page.
+        if !header_rows.is_empty() && !self.at_top && self.pageless_w.is_none() && self.y + header_h > self.bottom + EPS {
+            self.new_page(eng, false);
+        }
         if !header_rows.is_empty() && header_h + first_body_h > self.bottom - self.top + EPS {
             header_rows.clear();
         }

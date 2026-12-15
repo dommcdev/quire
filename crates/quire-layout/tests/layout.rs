@@ -2634,6 +2634,31 @@ fn table_page_break_before_and_oversized_header_rows() {
     d.body = vec![Block::Table(Arc::new(t))];
     let l = e.layout(&d);
     assert!(l.pages.len() <= 3, "{} pages", l.pages.len());
+
+    // Header rows that don't fit below the text above move the table to the next page; more
+    // than ten header rows are ignored (the table starts right away).
+    let header_table = |rows: usize| {
+        let mut t = Table::new(rows, 1, 9000, Arc::default());
+        for r in t.rows.iter_mut() {
+            r.props.header = true;
+            r.props.height = Some((1200, HeightRule::Exact));
+        }
+        let mut d = Document::default();
+        let mut p = Paragraph::new("Some text", Arc::default());
+        p.props.space_after = Some(10_000);
+        d.body = vec![Block::para(p), Block::Table(Arc::new(t))];
+        d
+    };
+    let l = e.layout(&header_table(8));
+    assert_eq!(
+        l.tables[0].page, 1,
+        "8 header rows (480pt) don't fit under the text"
+    );
+    let l = e.layout(&header_table(12));
+    assert_eq!(
+        l.tables[0].page, 0,
+        "more than 10 header rows aren't header rows"
+    );
 }
 
 #[test]
