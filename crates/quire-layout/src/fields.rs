@@ -1,0 +1,1341 @@
+//! Microsoft Word field evaluation engine (`w:fldSimple` and complex `begin`/`separate`/`end`
+//! fields): `PAGE`, `NUMPAGES`, `SECTION`, `SECTIONPAGES`, `STYLEREF`, `PAGEREF`, `REF`, `SEQ`,
+//! `TITLE`, `AUTHOR`, `SUBJECT`, `KEYWORDS`, `COMMENTS`, `DOCPROPERTY`, `NUMWORDS`, `NUMCHARS`,
+//! `IF`, `= <formula>`, `DATE`/`TIME`/`CREATEDATE`/`SAVEDATE`, `FILENAME`, plus Word `\*`, `\#`,
+//! and `\@` switches.
+//!
+//! Designed for zero overhead on documents without fields: [`FieldState::prepare`] short-circuits
+//! immediately when no story contains any [`Inline::Field`].
+
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use quire_model::*;
+use rustc_hash::{FxHashMap, FxHasher};
+
+/// Per-page context passed when laying out headers, footers, or updating fields.
+#[derive(Clone, Copy, Debug)]
+pub struct PageInfo<'a> {
+    pub page: &'a str,
+    pub num_pages: &'a str,
+    pub page_num: u32,
+    pub total_pages: u32,
+    pub section: u32,
+    pub section_pages: u32,
+    pub page_idx: usize,
+}
+
+impl<'a> PageInfo<'a> {
+    pub fn hash_value(&self) -> u64 {
+        let mut h = FxHasher::default();
+        self.page.hash(&mut h);
+        self.num_pages.hash(&mut h);
+        self.section.hash(&mut h);
+        self.section_pages.hash(&mut h);
+        self.page_idx.hash(&mut h);
+        h.finish() | 1
+    }
+}
+
+/// Precomputed document-level state for evaluating Word fields during layout.
+#[derive(Default)]
+pub struct FieldState {
+    pub active: bool,
+    pub has_styleref: bool,
+    pub has_pageref: bool,
+    pub hash: u64,
+    /// Bookmark name (lowercased) -> plain text inside bookmark range.
+    pub bookmarks: FxHashMap<String, String>,
+    /// Bookmark name (lowercased) -> 1-based rendered page number.
+    pub bookmark_pages: FxHashMap<String, u32>,
+    /// `(para.rev, obj_idx)` -> sequence number (`None` if hidden with `\h`).
+    pub seq_values: FxHashMap<(u64, u16), Option<u32>>,
+    /// Core & custom document properties (lowercased key -> value).
+    pub doc_props: FxHashMap<String, String>,
+    pub num_words: usize,
+    pub num_chars: usize,
+    /// Per rendered page (0-based): lowercased style id/name -> `(first_on_page, last_on_page)`.
+    pub page_stylerefs: Vec<FxHashMap<String, (String, String)>>,
+}
+
+impl FieldState {
+    pub fn clear(&mut self) {
+        self.active = false;
+        self.has_styleref = false;
+        self.has_pageref = false;
+        self.hash = 0;
+        self.bookmarks.clear();
+        self.bookmark_pages.clear();
+        self.seq_values.clear();
+        self.doc_props.clear();
+        self.num_words = 0;
+        self.num_chars = 0;
+        self.page_stylerefs.clear();
+    }
+
+    /// Scans the document once to populate field evaluation state. Does virtually no work when
+    /// the document contains no fields.
+    pub fn prepare(&mut self, doc: &Document) {
+        self.clear();
+        let mut need_bookmarks = false;
+        let mut need_seq = false;
+        let mut need_props = false;
+        let mut need_counts = false;
+
+        fn scan_blocks(
+            blocks: &[Block],
+            active: &mut bool,
+            has_styleref: &mut bool,
+            has_pageref: &mut bool,
+            need_bookmarks: &mut bool,
+            need_seq: &mut bool,
+            need_props: &mut bool,
+            need_counts: &mut bool,
+        ) {
+            for b in blocks {
+                match b {
+                    Block::Para(p) => {
+                        for o in &p.objects {
+                            if let Inline::Field(f) = o {
+                                *active = true;
+                                let cmd = field_cmd(&f.instr);
+                                match cmd.as_str() {
+                                    "STYLEREF" => *has_styleref = true,
+                                    "PAGEREF" => *has_pageref = true,
+                                    "REF" => *need_bookmarks = true,
+                                    "SEQ" => *need_seq = true,
+                                    "TITLE" | "AUTHOR" | "SUBJECT" | "KEYWORDS" | "COMMENTS"
+                                    | "DOCPROPERTY" | "CREATEDATE" | "SAVEDATE" | "FILENAME" => *need_props = true,
+                                    "NUMWORDS" | "NUMCHARS" => *need_counts = true,
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    Block::Table(t) => {
+                        for r in &t.rows {
+                            for c in &r.cells {
+                                scan_blocks(&c.blocks, active, has_styleref, has_pageref, need_bookmarks, need_seq, need_props, need_counts);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for story in doc.stories() {
+            if let Some(blocks) = doc.story(story) {
+                scan_blocks(
+                    blocks,
+                    &mut self.active,
+                    &mut self.has_styleref,
+                    &mut self.has_pageref,
+                    &mut need_bookmarks,
+                    &mut need_seq,
+                    &mut need_props,
+                    &mut need_counts,
+                );
+            }
+        }
+        if !self.active {
+            return;
+        }
+
+        if need_props {
+            self.load_doc_props(doc);
+        }
+        if need_bookmarks || need_seq || need_counts {
+            let mut open_bm: Vec<(u32, String, String)> = Vec::new();
+            let mut seq_counters: FxHashMap<String, u32> = FxHashMap::default();
+            self.walk_body(&doc.body, need_bookmarks, need_seq, need_counts, &mut open_bm, &mut seq_counters);
+            for (_, name, text) in open_bm {
+                if !text.is_empty() {
+                    self.bookmarks.entry(name.to_ascii_lowercase()).or_insert(text);
+                }
+            }
+        }
+        self.rehash();
+    }
+
+    /// Populates rendered-page lookups (`STYLEREF`, `PAGEREF`) after body pagination finishes
+    /// and before headers/footers are stamped.
+    pub fn finish_pages(&mut self, doc: &Document, pages: &[crate::Page]) {
+        if !self.active || (!self.has_styleref && !self.has_pageref) {
+            return;
+        }
+        self.bookmark_pages.clear();
+        self.page_stylerefs.clear();
+        if self.has_styleref {
+            self.page_stylerefs.resize_with(pages.len(), FxHashMap::default);
+        }
+        for (pi, page) in pages.iter().enumerate() {
+            for it in &page.items {
+                let crate::Item::Para(pp) = it else { continue };
+                if pp.story != Story::Body {
+                    continue;
+                }
+                let Some(para) = doc.para(pp.story, &pp.path) else { continue };
+                if self.has_pageref {
+                    for m in &para.markers {
+                        if let MarkerKind::BookmarkStart { name, .. } = &m.kind {
+                            self.bookmark_pages.entry(name.to_ascii_lowercase()).or_insert(page.number);
+                        }
+                    }
+                }
+                if self.has_styleref && let Some(sid) = doc.styles.para_style_id(&para.props) {
+                    let text = para.plain_text().trim().to_owned();
+                    if !text.is_empty() {
+                        let map = &mut self.page_stylerefs[pi];
+                        let keys = style_keys(doc, sid);
+                        for k in keys {
+                            map.entry(k)
+                                .and_modify(|e| e.1 = text.clone())
+                                .or_insert_with(|| (text.clone(), text.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        self.rehash();
+    }
+
+    fn rehash(&mut self) {
+        let mut h = FxHasher::default();
+        self.num_words.hash(&mut h);
+        self.num_chars.hash(&mut h);
+        self.bookmarks.len().hash(&mut h);
+        self.bookmark_pages.len().hash(&mut h);
+        self.seq_values.len().hash(&mut h);
+        self.doc_props.len().hash(&mut h);
+        self.page_stylerefs.len().hash(&mut h);
+        for (k, v) in &self.doc_props {
+            k.hash(&mut h);
+            v.hash(&mut h);
+        }
+        self.hash = h.finish() | 1;
+    }
+
+    fn load_doc_props(&mut self, doc: &Document) {
+        if let Some(t) = &doc.title {
+            self.doc_props.insert("title".into(), t.to_string());
+        }
+        if let Some(part) = doc.preserved.parts.iter().find(|p| &*p.path == "docProps/core.xml")
+            && let Ok(xml) = std::str::from_utf8(part.data.bytes())
+        {
+            for (tag, key) in [
+                ("dc:title", "title"),
+                ("dc:creator", "author"),
+                ("dc:subject", "subject"),
+                ("cp:keywords", "keywords"),
+                ("dc:description", "comments"),
+                ("cp:lastModifiedBy", "lastsavedby"),
+                ("dcterms:created", "createdate"),
+                ("dcterms:modified", "savedate"),
+            ] {
+                if let Some(val) = extract_xml_text(xml, tag)
+                    && !val.is_empty()
+                {
+                    self.doc_props.insert(key.into(), val);
+                }
+            }
+        }
+        if let Some(part) = doc.preserved.parts.iter().find(|p| &*p.path == "docProps/custom.xml")
+            && let Ok(xml) = std::str::from_utf8(part.data.bytes())
+        {
+            parse_custom_props(xml, &mut self.doc_props);
+        }
+    }
+
+    fn walk_body(
+        &mut self,
+        blocks: &[Block],
+        need_bookmarks: bool,
+        need_seq: bool,
+        need_counts: bool,
+        open_bm: &mut Vec<(u32, String, String)>,
+        seq_counters: &mut FxHashMap<String, u32>,
+    ) {
+        for b in blocks {
+            match b {
+                Block::Para(p) => {
+                    if need_counts {
+                        let plain = p.plain_text();
+                        self.num_words += plain.split_whitespace().count();
+                        self.num_chars += plain.chars().filter(|c| !c.is_whitespace()).count();
+                    }
+                    if need_bookmarks && (!p.markers.is_empty() || !open_bm.is_empty()) {
+                        let mut events: Vec<(usize, &MarkerKind)> = p.markers.iter().map(|m| (m.at as usize, &m.kind)).collect();
+                        events.sort_by_key(|(at, _)| *at);
+                        let mut prev = 0usize;
+                        for (at, kind) in events {
+                            let at = at.min(p.text.len());
+                            if at > prev && !open_bm.is_empty() {
+                                let chunk: String = p.text[prev..at].chars().filter(|&c| c != OBJ).collect();
+                                for (_, _, buf) in open_bm.iter_mut() {
+                                    buf.push_str(&chunk);
+                                }
+                            }
+                            prev = at;
+                            match kind {
+                                MarkerKind::BookmarkStart { id, name } => {
+                                    open_bm.push((*id, name.to_string(), String::new()));
+                                }
+                                MarkerKind::BookmarkEnd { id } => {
+                                    if let Some(pos) = open_bm.iter().position(|(bid, _, _)| bid == id) {
+                                        let (_, name, text) = open_bm.remove(pos);
+                                        self.bookmarks.insert(name.to_ascii_lowercase(), text);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if prev < p.text.len() && !open_bm.is_empty() {
+                            let chunk: String = p.text[prev..].chars().filter(|&c| c != OBJ).collect();
+                            for (_, _, buf) in open_bm.iter_mut() {
+                                buf.push_str(&chunk);
+                            }
+                        }
+                    }
+                    if need_seq {
+                        for (oi, o) in p.objects.iter().enumerate() {
+                            let Inline::Field(f) = o else { continue };
+                            if field_cmd(&f.instr) == "SEQ" {
+                                let val = eval_seq_step(&f.instr, seq_counters);
+                                self.seq_values.insert((p.rev, oi as u16), val);
+                            }
+                        }
+                    }
+                }
+                Block::Table(t) => {
+                    for r in &t.rows {
+                        for c in &r.cells {
+                            self.walk_body(&c.blocks, need_bookmarks, need_seq, need_counts, open_bm, seq_counters);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Evaluates `field` to its display text.
+///
+/// - Page-dependent fields (`PAGE`, `NUMPAGES`, `SECTION`, `SECTIONPAGES`, `STYLEREF`) always
+///   evaluate live when `page` is supplied.
+/// - Other fields evaluate live when `force` is true or `field.result` is empty, preserving Word's
+///   saved cached result otherwise.
+pub fn eval_field(
+    field: &Field,
+    para_rev: u64,
+    obj_idx: u16,
+    state: &FieldState,
+    page: Option<&PageInfo>,
+    force: bool,
+) -> Arc<str> {
+    let instr = field.instr.trim();
+    if instr.is_empty() {
+        return match (&field.kind, page) {
+            (FieldKind::Page, Some(p)) => p.page.into(),
+            (FieldKind::NumPages, Some(p)) => p.num_pages.into(),
+            _ => field.result.clone(),
+        };
+    }
+
+    let parsed = parse_instr(instr);
+    let cmd = parsed.cmd.as_str();
+
+    // 1. Always-live page-dependent fields.
+    if let Some(p) = page {
+        match cmd {
+            "PAGE" => {
+                let raw = if let Some(sw) = &parsed.format_switch {
+                    format_number_switch(p.page_num, sw).unwrap_or_else(|| p.page.to_owned())
+                } else {
+                    p.page.to_owned()
+                };
+                return apply_case_switch(raw, parsed.format_switch.as_deref()).into();
+            }
+            "NUMPAGES" => {
+                let raw = if let Some(sw) = &parsed.format_switch {
+                    format_number_switch(p.total_pages, sw).unwrap_or_else(|| p.num_pages.to_owned())
+                } else {
+                    p.num_pages.to_owned()
+                };
+                return apply_case_switch(raw, parsed.format_switch.as_deref()).into();
+            }
+            "SECTION" => {
+                let raw = parsed
+                    .format_switch
+                    .as_deref()
+                    .and_then(|sw| format_number_switch(p.section, sw))
+                    .unwrap_or_else(|| p.section.to_string());
+                return apply_case_switch(raw, parsed.format_switch.as_deref()).into();
+            }
+            "SECTIONPAGES" => {
+                let raw = parsed
+                    .format_switch
+                    .as_deref()
+                    .and_then(|sw| format_number_switch(p.section_pages, sw))
+                    .unwrap_or_else(|| p.section_pages.to_string());
+                return apply_case_switch(raw, parsed.format_switch.as_deref()).into();
+            }
+            "STYLEREF" => {
+                if let Some(style_arg) = parsed.args.first() {
+                    let last = parsed.has_flag('l');
+                    if let Some(found) = lookup_styleref(state, p.page_idx, style_arg, last) {
+                        return apply_case_switch(found, parsed.format_switch.as_deref()).into();
+                    }
+                }
+                return field.result.clone();
+            }
+            _ => {}
+        }
+    } else if field.kind == FieldKind::Page || field.kind == FieldKind::NumPages {
+        return field.result.clone();
+    }
+
+    // 2. Document / expression / metadata fields: preserve Word's saved result unless empty or forced.
+    if !force && !field.result.is_empty() {
+        return field.result.clone();
+    }
+
+    let computed: Option<String> = match cmd {
+        "=" => {
+            let expr = strip_switches(instr.strip_prefix('=').unwrap_or("").trim());
+            eval_formula(&expr).map(|v| {
+                if let Some(pic) = &parsed.num_pic {
+                    format_num_picture(v, pic)
+                } else {
+                    format_plain_number(v)
+                }
+            })
+        }
+        "IF" => eval_if(&parsed.args),
+        "REF" => parsed.args.first().and_then(|bm| state.bookmarks.get(&bm.to_ascii_lowercase()).cloned()),
+        "PAGEREF" => parsed.args.first().and_then(|bm| {
+            let pnum = *state.bookmark_pages.get(&bm.to_ascii_lowercase())?;
+            let mut s = parsed
+                .format_switch
+                .as_deref()
+                .and_then(|sw| format_number_switch(pnum, sw))
+                .unwrap_or_else(|| pnum.to_string());
+            if parsed.has_flag('p') && let Some(cur) = page {
+                if pnum < cur.page_num {
+                    s = "above".into();
+                } else if pnum > cur.page_num {
+                    s = "below".into();
+                }
+            }
+            Some(s)
+        }),
+        "SEQ" => match state.seq_values.get(&(para_rev, obj_idx)) {
+            Some(Some(n)) => Some(
+                parsed
+                    .format_switch
+                    .as_deref()
+                    .and_then(|sw| format_number_switch(*n, sw))
+                    .unwrap_or_else(|| n.to_string()),
+            ),
+            Some(None) => Some(String::new()),
+            None => None,
+        },
+        "TITLE" => state.doc_props.get("title").cloned(),
+        "AUTHOR" => state.doc_props.get("author").cloned(),
+        "SUBJECT" => state.doc_props.get("subject").cloned(),
+        "KEYWORDS" => state.doc_props.get("keywords").cloned(),
+        "COMMENTS" => state.doc_props.get("comments").cloned(),
+        "FILENAME" => state.doc_props.get("title").cloned(),
+        "DOCPROPERTY" => parsed.args.first().and_then(|k| state.doc_props.get(&k.to_ascii_lowercase()).cloned()),
+        "NUMWORDS" => Some(format_int_with_switches(state.num_words as u32, &parsed)),
+        "NUMCHARS" => Some(format_int_with_switches(state.num_chars as u32, &parsed)),
+        "CREATEDATE" => state.doc_props.get("createdate").map(|iso| format_iso_date(iso, parsed.date_pic.as_deref())),
+        "SAVEDATE" => state.doc_props.get("savedate").map(|iso| format_iso_date(iso, parsed.date_pic.as_deref())),
+        "DATE" | "TIME" => {
+            let default_pic = if cmd == "TIME" { "h:mm AM/PM" } else { "M/d/yyyy" };
+            let pic = parsed.date_pic.as_deref().unwrap_or(default_pic);
+            Some(format_now_utc(pic))
+        }
+        _ => None,
+    };
+
+    match computed {
+        Some(s) => apply_case_switch(s, parsed.format_switch.as_deref()).into(),
+        None => field.result.clone(),
+    }
+}
+
+fn style_keys(doc: &Document, sid: &str) -> Vec<String> {
+    let mut keys = vec![sid.to_ascii_lowercase()];
+    if let Some(st) = doc.styles.get(sid) {
+        let nm = st.name.to_ascii_lowercase();
+        if !keys.contains(&nm) {
+            keys.push(nm);
+        }
+    }
+    // Word allows numeric shorthand `STYLEREF 1` for Heading 1.
+    if let Some(n) = sid.strip_prefix("Heading").or_else(|| sid.strip_prefix("heading"))
+        && n.trim().chars().all(|c| c.is_ascii_digit())
+    {
+        keys.push(n.trim().to_owned());
+    }
+    keys
+}
+
+fn lookup_styleref(state: &FieldState, page_idx: usize, style_arg: &str, last_on_page: bool) -> Option<String> {
+    let key = style_arg.trim().to_ascii_lowercase();
+    if state.page_stylerefs.is_empty() {
+        return None;
+    }
+    // 1. Current page (first or last occurrence depending on \l).
+    if let Some(m) = state.page_stylerefs.get(page_idx)
+        && let Some((first, last)) = m.get(&key)
+    {
+        return Some(if last_on_page { last.clone() } else { first.clone() });
+    }
+    // 2. Search backwards for nearest preceding page with the style (takes its last occurrence).
+    for pi in (0..page_idx.min(state.page_stylerefs.len())).rev() {
+        if let Some((_, last)) = state.page_stylerefs[pi].get(&key) {
+            return Some(last.clone());
+        }
+    }
+    // 3. Search forwards if none occurred yet.
+    for pi in (page_idx + 1)..state.page_stylerefs.len() {
+        if let Some((first, _)) = state.page_stylerefs[pi].get(&key) {
+            return Some(first.clone());
+        }
+    }
+    None
+}
+
+fn field_cmd(instr: &str) -> String {
+    let s = instr.trim_start();
+    if s.starts_with('=') {
+        return "=".into();
+    }
+    s.split_whitespace().next().unwrap_or("").to_ascii_uppercase()
+}
+
+struct ParsedInstr {
+    cmd: String,
+    args: Vec<String>,
+    flags: Vec<(char, Option<String>)>,
+    format_switch: Option<String>,
+    num_pic: Option<String>,
+    date_pic: Option<String>,
+}
+
+impl ParsedInstr {
+    fn has_flag(&self, ch: char) -> bool {
+        self.flags.iter().any(|(c, _)| c.eq_ignore_ascii_case(&ch))
+    }
+
+    fn flag_val(&self, ch: char) -> Option<&str> {
+        self.flags.iter().find(|(c, _)| c.eq_ignore_ascii_case(&ch)).and_then(|(_, v)| v.as_deref())
+    }
+}
+
+fn tokenize_instr(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = s.chars().peekable();
+    let mut in_quotes = false;
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '\\' && chars.peek() == Some(&'"') {
+                cur.push(chars.next().unwrap());
+            } else if c == '"' {
+                in_quotes = false;
+                out.push(std::mem::take(&mut cur));
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            in_quotes = true;
+        } else if c.is_whitespace() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn parse_instr(instr: &str) -> ParsedInstr {
+    let s = instr.trim();
+    if s.starts_with('=') {
+        let mut p = ParsedInstr {
+            cmd: "=".into(),
+            args: Vec::new(),
+            flags: Vec::new(),
+            format_switch: None,
+            num_pic: None,
+            date_pic: None,
+        };
+        let toks = tokenize_instr(s);
+        let mut i = 0;
+        while i < toks.len() {
+            if toks[i] == "\\#" && i + 1 < toks.len() {
+                p.num_pic = Some(toks[i + 1].clone());
+                i += 2;
+            } else if toks[i] == "\\*" && i + 1 < toks.len() {
+                let sw = toks[i + 1].clone();
+                if !sw.eq_ignore_ascii_case("MERGEFORMAT") && !sw.eq_ignore_ascii_case("CHARFORMAT") {
+                    p.format_switch = Some(sw);
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        return p;
+    }
+
+    let toks = tokenize_instr(s);
+    let cmd = toks.first().map(|t| t.to_ascii_uppercase()).unwrap_or_default();
+    let mut args = Vec::new();
+    let mut flags = Vec::new();
+    let mut format_switch = None;
+    let mut num_pic = None;
+    let mut date_pic = None;
+
+    let mut i = 1;
+    while i < toks.len() {
+        let t = &toks[i];
+        if let Some(rest) = t.strip_prefix('\\')
+            && rest.len() == 1
+        {
+            let ch = rest.chars().next().unwrap();
+            match ch {
+                '*' if i + 1 < toks.len() => {
+                    let sw = toks[i + 1].clone();
+                    if !sw.eq_ignore_ascii_case("MERGEFORMAT") && !sw.eq_ignore_ascii_case("CHARFORMAT") {
+                        format_switch = Some(sw);
+                    }
+                    i += 2;
+                }
+                '#' if i + 1 < toks.len() => {
+                    num_pic = Some(toks[i + 1].clone());
+                    i += 2;
+                }
+                '@' if i + 1 < toks.len() => {
+                    date_pic = Some(toks[i + 1].clone());
+                    i += 2;
+                }
+                'r' | 'R' | 's' | 'S' if i + 1 < toks.len() && !toks[i + 1].starts_with('\\') => {
+                    flags.push((ch, Some(toks[i + 1].clone())));
+                    i += 2;
+                }
+                _ => {
+                    flags.push((ch, None));
+                    i += 1;
+                }
+            }
+        } else {
+            args.push(t.clone());
+            i += 1;
+        }
+    }
+
+    ParsedInstr { cmd, args, flags, format_switch, num_pic, date_pic }
+}
+
+fn eval_seq_step(instr: &str, counters: &mut FxHashMap<String, u32>) -> Option<u32> {
+    let p = parse_instr(instr);
+    let id = p.args.first()?.to_ascii_lowercase();
+    let val = if let Some(r) = p.flag_val('r').and_then(|s| s.parse::<u32>().ok()) {
+        counters.insert(id, r);
+        r
+    } else if p.has_flag('c') {
+        *counters.get(&id).unwrap_or(&0)
+    } else {
+        let e = counters.entry(id).or_insert(0);
+        *e += 1;
+        *e
+    };
+    if p.has_flag('h') { None } else { Some(val) }
+}
+
+fn format_int_with_switches(n: u32, p: &ParsedInstr) -> String {
+    if let Some(pic) = &p.num_pic {
+        return format_num_picture(n as f64, pic);
+    }
+    if let Some(sw) = &p.format_switch
+        && let Some(s) = format_number_switch(n, sw)
+    {
+        return s;
+    }
+    n.to_string()
+}
+
+fn format_number_switch(n: u32, sw: &str) -> Option<String> {
+    use quire_model::numbering::NumFormat;
+    match sw.to_ascii_lowercase().as_str() {
+        "arabic" => Some(n.to_string()),
+        "roman" => Some(
+            (if sw.chars().all(|c| c.is_ascii_uppercase()) { NumFormat::UpperRoman } else { NumFormat::LowerRoman }).format(n),
+        ),
+        "alphabetic" => Some(
+            (if sw.chars().all(|c| c.is_ascii_uppercase()) { NumFormat::UpperLetter } else { NumFormat::LowerLetter }).format(n),
+        ),
+        "ordinal" => Some(format_ordinal(n)),
+        "cardtext" => Some(cardinal_text(n)),
+        "ordtext" => Some(ordinal_text(n)),
+        _ => None,
+    }
+}
+
+fn apply_case_switch(s: String, sw: Option<&str>) -> String {
+    let Some(sw) = sw else { return s };
+    match sw.to_ascii_lowercase().as_str() {
+        "upper" => s.to_uppercase(),
+        "lower" => s.to_lowercase(),
+        "firstcap" => {
+            let mut chars = s.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                None => s,
+            }
+        }
+        "caps" => {
+            let mut out = String::with_capacity(s.len());
+            let mut start = true;
+            for c in s.chars() {
+                if c.is_whitespace() || c == '-' {
+                    out.push(c);
+                    start = true;
+                } else if start {
+                    for u in c.to_uppercase() {
+                        out.push(u);
+                    }
+                    start = false;
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        _ => s,
+    }
+}
+
+fn format_ordinal(n: u32) -> String {
+    let suffix = match (n % 100, n % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+fn cardinal_text(n: u32) -> String {
+    const ONES: &[&str] = &[
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    ];
+    const TENS: &[&str] = &["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    if n < 20 {
+        return ONES[n as usize].into();
+    }
+    if n < 100 {
+        let t = TENS[(n / 10) as usize];
+        let o = n % 10;
+        return if o == 0 { t.into() } else { format!("{t}-{}", ONES[o as usize]) };
+    }
+    if n < 1000 {
+        let h = format!("{} hundred", ONES[(n / 100) as usize]);
+        let r = n % 100;
+        return if r == 0 { h } else { format!("{h} {}", cardinal_text(r)) };
+    }
+    if n < 1_000_000 {
+        let th = format!("{} thousand", cardinal_text(n / 1000));
+        let r = n % 1000;
+        return if r == 0 { th } else { format!("{th} {}", cardinal_text(r)) };
+    }
+    n.to_string()
+}
+
+fn ordinal_text(n: u32) -> String {
+    let c = cardinal_text(n);
+    if let Some(prefix) = c.strip_suffix("one") {
+        format!("{prefix}first")
+    } else if let Some(prefix) = c.strip_suffix("two") {
+        format!("{prefix}second")
+    } else if let Some(prefix) = c.strip_suffix("three") {
+        format!("{prefix}third")
+    } else if let Some(prefix) = c.strip_suffix("five") {
+        format!("{prefix}fifth")
+    } else if let Some(prefix) = c.strip_suffix("eight") {
+        format!("{prefix}eighth")
+    } else if let Some(prefix) = c.strip_suffix("nine") {
+        format!("{prefix}ninth")
+    } else if let Some(prefix) = c.strip_suffix("twelve") {
+        format!("{prefix}twelfth")
+    } else if let Some(prefix) = c.strip_suffix('y') {
+        format!("{prefix}ieth")
+    } else {
+        format!("{c}th")
+    }
+}
+
+fn eval_if(args: &[String]) -> Option<String> {
+    if args.len() < 4 {
+        return None;
+    }
+    let lhs = &args[0];
+    let op = args[1].as_str();
+    let rhs = &args[2];
+    let t_branch = &args[3];
+    let f_branch = args.get(4).map(String::as_str).unwrap_or("");
+    let cond = if let (Ok(a), Ok(b)) = (lhs.parse::<f64>(), rhs.parse::<f64>()) {
+        match op {
+            "=" | "==" => (a - b).abs() < 1e-9,
+            "<>" | "!=" => (a - b).abs() >= 1e-9,
+            "<" => a < b,
+            "<=" => a <= b,
+            ">" => a > b,
+            ">=" => a >= b,
+            _ => return None,
+        }
+    } else {
+        match op {
+            "=" | "==" => glob_match(rhs, lhs),
+            "<>" | "!=" => !glob_match(rhs, lhs),
+            "<" => lhs < rhs,
+            "<=" => lhs <= rhs,
+            ">" => lhs > rhs,
+            ">=" => lhs >= rhs,
+            _ => return None,
+        }
+    };
+    Some(if cond { t_branch.clone() } else { f_branch.to_owned() })
+}
+
+fn glob_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn strip_switches(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_q = false;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_q = !in_q;
+            out.push('"');
+            i += 1;
+        } else if !in_q && bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'#' | b'*' | b'@') {
+            break;
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// Evaluates a Word `= <expr>` arithmetic/function formula.
+pub fn eval_formula(expr: &str) -> Option<f64> {
+    let mut p = FormulaParser { s: expr.as_bytes(), i: 0 };
+    let v = p.parse_cmp()?;
+    p.ws();
+    if p.i == p.s.len() && v.is_finite() { Some(v) } else { None }
+}
+
+struct FormulaParser<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl<'a> FormulaParser<'a> {
+    fn ws(&mut self) {
+        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.s.get(self.i).copied()
+    }
+
+    fn parse_cmp(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_add()?;
+        self.ws();
+        if self.i < self.s.len() {
+            let op = if self.s[self.i..].starts_with(b"<>") || self.s[self.i..].starts_with(b"!=") {
+                self.i += 2;
+                Some("<>")
+            } else if self.s[self.i..].starts_with(b"<=") {
+                self.i += 2;
+                Some("<=")
+            } else if self.s[self.i..].starts_with(b">=") {
+                self.i += 2;
+                Some(">=")
+            } else if self.s[self.i..].starts_with(b"==") {
+                self.i += 2;
+                Some("=")
+            } else if matches!(self.peek(), Some(b'=' | b'<' | b'>')) {
+                let c = self.s[self.i];
+                self.i += 1;
+                Some(match c {
+                    b'=' => "=",
+                    b'<' => "<",
+                    _ => ">",
+                })
+            } else {
+                None
+            };
+            if let Some(op) = op {
+                let rhs = self.parse_add()?;
+                lhs = match op {
+                    "=" => ((lhs - rhs).abs() < 1e-9) as u8 as f64,
+                    "<>" => ((lhs - rhs).abs() >= 1e-9) as u8 as f64,
+                    "<" => (lhs < rhs) as u8 as f64,
+                    "<=" => (lhs <= rhs) as u8 as f64,
+                    ">" => (lhs > rhs) as u8 as f64,
+                    ">=" => (lhs >= rhs) as u8 as f64,
+                    _ => 0.0,
+                };
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_add(&mut self) -> Option<f64> {
+        let mut v = self.parse_mul()?;
+        loop {
+            self.ws();
+            match self.peek() {
+                Some(b'+') => {
+                    self.i += 1;
+                    v += self.parse_mul()?;
+                }
+                Some(b'-') => {
+                    self.i += 1;
+                    v -= self.parse_mul()?;
+                }
+                _ => break,
+            }
+        }
+        Some(v)
+    }
+
+    fn parse_mul(&mut self) -> Option<f64> {
+        let mut v = self.parse_pow()?;
+        loop {
+            self.ws();
+            match self.peek() {
+                Some(b'*') => {
+                    self.i += 1;
+                    v *= self.parse_pow()?;
+                }
+                Some(b'/') => {
+                    self.i += 1;
+                    let d = self.parse_pow()?;
+                    if d == 0.0 {
+                        return None;
+                    }
+                    v /= d;
+                }
+                _ => break,
+            }
+        }
+        Some(v)
+    }
+
+    fn parse_pow(&mut self) -> Option<f64> {
+        let mut v = self.parse_unary()?;
+        self.ws();
+        if self.peek() == Some(b'^') {
+            self.i += 1;
+            let e = self.parse_pow()?;
+            v = v.powf(e);
+        }
+        Some(v)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        self.ws();
+        match self.peek() {
+            Some(b'-') => {
+                self.i += 1;
+                Some(-self.parse_unary()?)
+            }
+            Some(b'+') => {
+                self.i += 1;
+                self.parse_unary()
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        self.ws();
+        if self.peek() == Some(b'(') {
+            self.i += 1;
+            let v = self.parse_cmp()?;
+            self.ws();
+            if self.peek() == Some(b')') {
+                self.i += 1;
+            }
+            return Some(v);
+        }
+        if self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            let start = self.i;
+            while self.i < self.s.len() && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_') {
+                self.i += 1;
+            }
+            let name = std::str::from_utf8(&self.s[start..self.i]).ok()?.to_ascii_uppercase();
+            self.ws();
+            if self.peek() == Some(b'(') {
+                self.i += 1;
+                let mut args = Vec::new();
+                self.ws();
+                if self.peek() != Some(b')') {
+                    loop {
+                        args.push(self.parse_cmp()?);
+                        self.ws();
+                        if matches!(self.peek(), Some(b',' | b';')) {
+                            self.i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if self.peek() == Some(b')') {
+                    self.i += 1;
+                }
+                return eval_func(&name, &args);
+            }
+            return match name.as_str() {
+                "TRUE" => Some(1.0),
+                "FALSE" => Some(0.0),
+                _ => None,
+            };
+        }
+        let start = self.i;
+        let mut saw_digit = false;
+        let mut saw_dot = false;
+        while self.i < self.s.len() {
+            let b = self.s[self.i];
+            if b.is_ascii_digit() {
+                saw_digit = true;
+                self.i += 1;
+            } else if b == b'.' && !saw_dot {
+                saw_dot = true;
+                self.i += 1;
+            } else {
+                break;
+            }
+        }
+        if !saw_digit {
+            return None;
+        }
+        let mut val: f64 = std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()?;
+        if self.peek() == Some(b'%') {
+            self.i += 1;
+            val /= 100.0;
+        }
+        Some(val)
+    }
+}
+
+fn eval_func(name: &str, args: &[f64]) -> Option<f64> {
+    match name {
+        "SUM" => Some(args.iter().sum()),
+        "AVERAGE" if !args.is_empty() => Some(args.iter().sum::<f64>() / args.len() as f64),
+        "MIN" => args.iter().copied().reduce(f64::min),
+        "MAX" => args.iter().copied().reduce(f64::max),
+        "COUNT" => Some(args.len() as f64),
+        "PRODUCT" => Some(args.iter().product()),
+        "ABS" if args.len() == 1 => Some(args[0].abs()),
+        "INT" if args.len() == 1 => Some(args[0].floor()),
+        "SIGN" if args.len() == 1 => Some(if args[0] > 0.0 { 1.0 } else if args[0] < 0.0 { -1.0 } else { 0.0 }),
+        "ROUND" if !args.is_empty() => {
+            let digits = args.get(1).copied().unwrap_or(0.0) as i32;
+            let f = 10f64.powi(digits);
+            Some((args[0] * f).round() / f)
+        }
+        "MOD" if args.len() == 2 && args[1] != 0.0 => Some(args[0] % args[1]),
+        "IF" if args.len() >= 2 => Some(if args[0] != 0.0 { args[1] } else { args.get(2).copied().unwrap_or(0.0) }),
+        "AND" => Some(args.iter().all(|&x| x != 0.0) as u8 as f64),
+        "OR" => Some(args.iter().any(|&x| x != 0.0) as u8 as f64),
+        "NOT" if args.len() == 1 => Some((args[0] == 0.0) as u8 as f64),
+        "DEFINED" => Some(1.0),
+        _ => None,
+    }
+}
+
+fn format_plain_number(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{v:.6}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+/// Formats a number using a Word `\#` numeric picture (e.g. `#,##0.00`, `$#,##0.00`, `0%`).
+fn format_num_picture(v: f64, pic: &str) -> String {
+    // Word supports `positive;negative;zero` sections separated by `;`.
+    let parts: Vec<&str> = pic.split(';').collect();
+    let (fmt, val, neg_prefix) = if v < 0.0 {
+        if let Some(neg) = parts.get(1) {
+            (*neg, -v, "")
+        } else {
+            (parts[0], -v, "-")
+        }
+    } else if v == 0.0 && parts.len() >= 3 {
+        (parts[2], 0.0, "")
+    } else {
+        (parts[0], v, "")
+    };
+
+    let is_pct = fmt.contains('%');
+    let scaled = if is_pct { val * 100.0 } else { val };
+    let grouping = fmt.contains(',');
+
+    // Split into prefix literal, numeric pattern, suffix literal.
+    let first_num = fmt.find(['0', '#', '.']);
+    let last_num = fmt.rfind(['0', '#', '.']);
+    let (Some(a), Some(b)) = (first_num, last_num) else {
+        return fmt.to_owned();
+    };
+    let prefix = &fmt[..a];
+    let core = &fmt[a..=b];
+    let suffix = &fmt[b + 1..];
+
+    let decimals = core.split_once('.').map_or(0usize, |(_, f)| f.chars().filter(|&c| c == '0' || c == '#').count());
+    let fixed_dec = core.split_once('.').map_or(0usize, |(_, f)| f.chars().filter(|&c| c == '0').count());
+
+    let formatted = format!("{scaled:.decimals$}");
+    let (int_part, frac_part) = formatted.split_once('.').unwrap_or((&formatted, ""));
+    let grouped_int = if grouping { add_thousands_sep(int_part) } else { int_part.to_owned() };
+    let trimmed_frac = if decimals > fixed_dec {
+        let mut f = frac_part;
+        while f.len() > fixed_dec && f.ends_with('0') {
+            f = &f[..f.len() - 1];
+        }
+        f
+    } else {
+        frac_part
+    };
+
+    if trimmed_frac.is_empty() {
+        format!("{neg_prefix}{prefix}{grouped_int}{suffix}")
+    } else {
+        format!("{neg_prefix}{prefix}{grouped_int}.{trimmed_frac}{suffix}")
+    }
+}
+
+fn add_thousands_sep(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn format_iso_date(iso: &str, pic: Option<&str>) -> String {
+    // ISO 8601: `YYYY-MM-DDTHH:MM:SSZ`
+    let (date_s, time_s) = iso.split_once('T').unwrap_or((iso, ""));
+    let d: Vec<u32> = date_s.split('-').filter_map(|p| p.parse().ok()).collect();
+    if d.len() < 3 {
+        return iso.to_owned();
+    }
+    let t: Vec<u32> = time_s.trim_end_matches('Z').split(':').filter_map(|p| p.parse().ok()).collect();
+    let (y, mo, day) = (d[0] as i32, d[1], d[2]);
+    let (h, mi, s) = (t.first().copied().unwrap_or(0), t.get(1).copied().unwrap_or(0), t.get(2).copied().unwrap_or(0));
+    format_date_picture(y, mo, day, h, mi, s, pic.unwrap_or("M/d/yyyy"))
+}
+
+fn format_now_utc(pic: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = (secs % 86_400) as u32;
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let (y, mo, day) = civil_from_days(days);
+    format_date_picture(y, mo, day, h, mi, s, pic)
+}
+
+/// Howard Hinnant's civil date from Unix day count.
+fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as i32, m, d)
+}
+
+fn format_date_picture(y: i32, mo: u32, day: u32, h: u32, mi: u32, s: u32, pic: &str) -> String {
+    const MONTHS: &[&str] = &[
+        "", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    ];
+    let mut out = String::new();
+    let bytes = pic.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\'' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'\'' {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        let rest = &pic[i..];
+        if rest.starts_with("yyyy") || rest.starts_with("YYYY") {
+            out.push_str(&format!("{y:04}"));
+            i += 4;
+        } else if rest.starts_with("yy") || rest.starts_with("YY") {
+            out.push_str(&format!("{:02}", y.rem_euclid(100)));
+            i += 2;
+        } else if rest.starts_with("MMMM") {
+            out.push_str(MONTHS.get(mo as usize).copied().unwrap_or(""));
+            i += 4;
+        } else if rest.starts_with("MMM") {
+            let m = MONTHS.get(mo as usize).copied().unwrap_or("");
+            out.push_str(&m[..m.len().min(3)]);
+            i += 3;
+        } else if rest.starts_with("MM") {
+            out.push_str(&format!("{mo:02}"));
+            i += 2;
+        } else if rest.starts_with('M') {
+            out.push_str(&mo.to_string());
+            i += 1;
+        } else if rest.starts_with("dd") {
+            out.push_str(&format!("{day:02}"));
+            i += 2;
+        } else if rest.starts_with('d') {
+            out.push_str(&day.to_string());
+            i += 1;
+        } else if rest.starts_with("HH") {
+            out.push_str(&format!("{h:02}"));
+            i += 2;
+        } else if rest.starts_with('H') {
+            out.push_str(&h.to_string());
+            i += 1;
+        } else if rest.starts_with("hh") {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            out.push_str(&format!("{h12:02}"));
+            i += 2;
+        } else if rest.starts_with('h') {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            out.push_str(&h12.to_string());
+            i += 1;
+        } else if rest.starts_with("mm") {
+            out.push_str(&format!("{mi:02}"));
+            i += 2;
+        } else if rest.starts_with('m') {
+            out.push_str(&mi.to_string());
+            i += 1;
+        } else if rest.starts_with("ss") {
+            out.push_str(&format!("{s:02}"));
+            i += 2;
+        } else if rest.starts_with("AM/PM") || rest.starts_with("am/pm") {
+            let pm = h >= 12;
+            out.push_str(if rest.starts_with("AM") { if pm { "PM" } else { "AM" } } else if pm { "pm" } else { "am" });
+            i += 5;
+        } else {
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn extract_xml_text(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}");
+    let start = xml.find(&open)?;
+    let after = &xml[start + open.len()..];
+    let gt = after.find('>')?;
+    if after[..gt].ends_with('/') {
+        return None;
+    }
+    let body = &after[gt + 1..];
+    let close = format!("</{tag}>");
+    let end = body.find(&close)?;
+    Some(unescape_basic(body[..end].trim()))
+}
+
+fn parse_custom_props(xml: &str, out: &mut FxHashMap<String, String>) {
+    let mut rest = xml;
+    while let Some(pos) = rest.find("<property ") {
+        rest = &rest[pos + 10..];
+        let Some(end) = rest.find("</property>") else { break };
+        let chunk = &rest[..end];
+        rest = &rest[end + 11..];
+        if let Some(n_pos) = chunk.find("name=\"") {
+            let n_rest = &chunk[n_pos + 6..];
+            if let Some(n_end) = n_rest.find('"') {
+                let name = unescape_basic(&n_rest[..n_end]).to_ascii_lowercase();
+                if let Some(v_start) = chunk.find("<vt:") {
+                    let v_rest = &chunk[v_start..];
+                    if let Some(gt) = v_rest.find('>') {
+                        let inner = &v_rest[gt + 1..];
+                        if let Some(lt) = inner.find("</vt:") {
+                            out.insert(name, unescape_basic(inner[..lt].trim()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn unescape_basic(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}

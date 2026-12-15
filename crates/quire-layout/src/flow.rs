@@ -669,7 +669,7 @@ pub(crate) fn layout_unpaged(
     prefix: &Path,
     width: f32,
     counter: &mut Counter,
-    page_text: Option<(&str, &str)>,
+    page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
@@ -684,7 +684,7 @@ pub(crate) fn layout_unpaged(
         match b {
             Block::Para(p) => {
                 let label = label_for(eng, doc, p, counter);
-                let pl = eng.para_layout(doc, p, width, label, page_text);
+                let pl = eng.para_layout(doc, p, width, label, page_info);
                 let gap = if i == 0 { pl.geom.before } else { gap_before(prev.as_ref(), &pl) };
                 y += gap;
                 let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
@@ -705,7 +705,7 @@ pub(crate) fn layout_unpaged(
             Block::Table(t) => {
                 y += pending_after;
                 pending_after = 0.0;
-                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_text);
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info);
                 let _ = fr;
                 for row in &tl.rows {
                     for it in &row.items {
@@ -1052,7 +1052,8 @@ impl<'a> Paginator<'a> {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
-            layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(("1", "1")), None, &mut tmp)
+            let probe_info = crate::fields::PageInfo { page: "1", num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
+            layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp)
         };
         let hh = hf_h(eng, header);
         let fh = hf_h(eng, footer);
@@ -1886,12 +1887,29 @@ impl<'a> Paginator<'a> {
                 }
             }
         }
-        let total = self.out.pages.len().to_string();
         let doc = self.doc;
+        eng.field_state.finish_pages(doc, &self.out.pages);
+        let total_pages = self.out.pages.len() as u32;
+        let total = total_pages.to_string();
+        let mut sect_counts: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
+        for p in &self.out.pages {
+            *sect_counts.entry(p.section).or_insert(0) += 1;
+        }
+        let sections = doc.sections();
         for pi in 0..self.out.pages.len() {
             let page = &self.out.pages[pi];
-            let (number, header, footer) = (page.number.to_string(), page.header, page.footer);
-            let sect = doc.sections().get(page.section as usize).map(|s| s.1.clone()).unwrap_or_else(|| doc.final_section.clone());
+            let (page_num, page_sect, header, footer) = (page.number, page.section, page.header, page.footer);
+            let number = page_num.to_string();
+            let pinfo = crate::fields::PageInfo {
+                page: &number,
+                num_pages: &total,
+                page_num,
+                total_pages,
+                section: page_sect + 1,
+                section_pages: sect_counts.get(&page_sect).copied().unwrap_or(1),
+                page_idx: pi,
+            };
+            let sect = sections.get(page_sect as usize).map(|s| s.1.clone()).unwrap_or_else(|| doc.final_section.clone());
             let pt = units::twips_to_pt;
             let x = page.margin_left;
             let w = (page.w - page.margin_left - page.margin_right).max(1.0);
@@ -1902,7 +1920,7 @@ impl<'a> Paginator<'a> {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
                 let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist) };
-                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
+                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
             if let Some(i) = footer
@@ -1912,11 +1930,11 @@ impl<'a> Paginator<'a> {
                 let page = &self.out.pages[pi];
                 let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0 };
                 // The footer's top depends on its height: measure, then place.
-                let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
+                let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
                 fr.oy = top;
                 tmp.clear();
-                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some((&number, &total)), Some(&fr), &mut tmp);
+                layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, top)));
             }
             for (k, it) in hf_items.iter().enumerate() {

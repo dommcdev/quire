@@ -121,8 +121,10 @@ pub struct ShapeInput<'a> {
     pub para: &'a Paragraph,
     pub para_style: Option<&'a str>,
     pub doc: &'a Document,
-    /// Text for `FieldKind::Page`/`NumPages` (headers and footers lay out per page).
-    pub page_text: Option<(&'a str, &'a str)>,
+    /// Per-page field context (`PAGE`, `NUMPAGES`, `SECTION`, `SECTIONPAGES`, `STYLEREF`).
+    pub page_info: Option<&'a crate::fields::PageInfo<'a>>,
+    /// Precomputed document field context (`REF`, `PAGEREF`, `SEQ`, `DOCPROPERTY`, `NUMWORDS`, etc.).
+    pub field_state: &'a crate::fields::FieldState,
     /// Precomputed footnote/endnote labels honoring section overrides & `numRestart`.
     pub fn_labels: &'a rustc_hash::FxHashMap<u32, Arc<str>>,
     pub en_labels: &'a rustc_hash::FxHashMap<u32, Arc<str>>,
@@ -323,11 +325,7 @@ impl Shaper {
                     floating: d.anchor.is_some(),
                 },
                 Inline::Field(f) => {
-                    let t: Arc<str> = match (&f.kind, input.page_text) {
-                        (FieldKind::Page, Some((p, _))) => p.into(),
-                        (FieldKind::NumPages, Some((_, n))) => n.into(),
-                        _ => f.result.clone(),
-                    };
+                    let t = crate::fields::eval_field(f, para.rev, k as u16, input.field_state, input.page_info, false);
                     ObjBox::Text {
                         text: t,
                         style: style_at,

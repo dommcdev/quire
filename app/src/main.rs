@@ -222,18 +222,23 @@ fn main() {
         let mut prefs = prefs::Prefs::load();
         let mut err = None;
         let mut s = if let Some(path) = &file {
-            match std::fs::read(path)
-                .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
-                .and_then(|bytes| quire_formats::open(&bytes, &path.to_string_lossy()).map_err(|e| format!("Couldn't open {}: {e}", path.display())))
-            {
+            // Overlap fontconfig/Engine initialization with reading & parsing the document.
+            let (engine, opened) = std::thread::scope(|sc| {
+                let eng = sc.spawn(quire_layout::Engine::new);
+                let res = std::fs::read(path)
+                    .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
+                    .and_then(|bytes| quire_formats::open(&bytes, &path.to_string_lossy()).map_err(|e| format!("Couldn't open {}: {e}", path.display())));
+                (eng.join().expect("engine init"), res)
+            });
+            match opened {
                 Ok(doc) => {
                     prefs.add_recent(path);
                     prefs.save();
-                    App::with_document(doc, Some(path.clone()))
+                    App::with_document_and_engine(doc, Some(path.clone()), engine)
                 }
                 Err(e) => {
                     err = Some(e);
-                    App::default()
+                    App::with_document_and_engine(quire_model::Document::default(), None, engine)
                 }
             }
         } else {

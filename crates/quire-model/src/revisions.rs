@@ -25,39 +25,83 @@ impl Document {
     /// Every tracked change, in document order. Runs (and paragraph marks) sharing an id form
     /// one change.
     pub fn changes(&self) -> Vec<Change> {
+        fn walk_blocks(
+            story: Story,
+            blocks: &[Block],
+            stack: &mut Path,
+            out: &mut Vec<Change>,
+        ) {
+            for (i, b) in blocks.iter().enumerate() {
+                match b {
+                    Block::Para(p) => {
+                        let has_rev = p.mark.rev.is_some()
+                            || p.props.format_change.is_some()
+                            || p.runs.iter().any(|r| r.props.rev.is_some() || r.props.format_change.is_some());
+                        if !has_rev {
+                            continue;
+                        }
+                        stack.push(i as u32);
+                        let path = stack.clone();
+                        let mut add = |rev: &Revision, a: usize, b: usize, text: &str| {
+                            let start = Pos { story, path: path.clone(), offset: a as u32 };
+                            let end = Pos { story, path: path.clone(), offset: b as u32 };
+                            if let Some(c) = out.iter_mut().rev().find(|c| c.id == rev.id && c.kind == rev.kind) {
+                                c.end = end;
+                                c.text.push_str(text);
+                            } else {
+                                out.push(Change {
+                                    id: rev.id,
+                                    kind: rev.kind,
+                                    author: rev.author.clone(),
+                                    date: rev.date.clone(),
+                                    start,
+                                    end,
+                                    text: text.to_owned(),
+                                });
+                            }
+                        };
+                        for (ri, r) in p.runs.iter().enumerate() {
+                            if let Some(rev) = &r.props.rev {
+                                let rr = p.run_range(ri);
+                                let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
+                                add(rev, rr.start, rr.end, &t);
+                            }
+                            if let Some(fc) = &r.props.format_change {
+                                let rr = p.run_range(ri);
+                                let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
+                                add(&fc.rev, rr.start, rr.end, &t);
+                            }
+                        }
+                        if let Some(fc) = &p.props.format_change {
+                            let t: String = p.plain_text().chars().take(60).collect();
+                            add(&fc.rev, 0, p.len(), &t);
+                        }
+                        if let Some(rev) = &p.mark.rev {
+                            add(rev, p.len(), p.len(), "¶");
+                        }
+                        stack.pop();
+                    }
+                    Block::Table(t) => {
+                        stack.push(i as u32);
+                        for (ri, row) in t.rows.iter().enumerate() {
+                            for (ci, cell) in row.cells.iter().enumerate() {
+                                stack.push(ri as u32);
+                                stack.push(ci as u32);
+                                walk_blocks(story, &cell.blocks, stack, out);
+                                stack.pop();
+                                stack.pop();
+                            }
+                        }
+                        stack.pop();
+                    }
+                }
+            }
+        }
         let mut out: Vec<Change> = Vec::new();
+        let mut stack = Path::new();
         for story in self.stories() {
-            for path in self.para_paths(story) {
-                let Some(p) = self.para(story, &path) else { continue };
-                let mut add = |rev: &Revision, a: usize, b: usize, text: &str| {
-                    let start = Pos { story, path: path.clone(), offset: a as u32 };
-                    let end = Pos { story, path: path.clone(), offset: b as u32 };
-                    if let Some(c) = out.iter_mut().rev().find(|c| c.id == rev.id && c.kind == rev.kind) {
-                        c.end = end;
-                        c.text.push_str(text);
-                    } else {
-                        out.push(Change { id: rev.id, kind: rev.kind, author: rev.author.clone(), date: rev.date.clone(), start, end, text: text.to_owned() });
-                    }
-                };
-                for (i, r) in p.runs.iter().enumerate() {
-                    if let Some(rev) = &r.props.rev {
-                        let rr = p.run_range(i);
-                        let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
-                        add(rev, rr.start, rr.end, &t);
-                    }
-                    if let Some(fc) = &r.props.format_change {
-                        let rr = p.run_range(i);
-                        let t: String = p.text[rr.clone()].chars().filter(|&c| c != OBJ).collect();
-                        add(&fc.rev, rr.start, rr.end, &t);
-                    }
-                }
-                if let Some(fc) = &p.props.format_change {
-                    let t: String = p.plain_text().chars().take(60).collect();
-                    add(&fc.rev, 0, p.len(), &t);
-                }
-                if let Some(rev) = &p.mark.rev {
-                    add(rev, p.len(), p.len(), "¶");
-                }
+            if let Some(blocks) = self.story(story) {
+                walk_blocks(story, blocks, &mut stack, &mut out);
             }
         }
         out

@@ -357,6 +357,10 @@ impl Default for App {
 
 impl App {
     pub fn with_document(doc: Document, path: Option<PathBuf>) -> App {
+        Self::with_document_and_engine(doc, path, Engine::new())
+    }
+
+    pub fn with_document_and_engine(doc: Document, path: Option<PathBuf>, engine: Engine) -> App {
         let title = doc
             .title
             .as_deref()
@@ -366,7 +370,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut app = App {
             ed: Editor::new(doc),
-            engine: Engine::new(),
+            engine,
             layout: Arc::default(),
             page_tops: Vec::new(),
             content_h: 0.0,
@@ -489,6 +493,10 @@ impl App {
     fn finish_relayout(&mut self) {
         self.comment_ranges = crate::comments::ranges(&self.ed.doc);
         self.changes = self.ed.doc.changes();
+        self.recompute_page_tops();
+    }
+
+    fn recompute_page_tops(&mut self) {
         let k = self.k();
         let gap = if self.pageless { 0.0 } else { PAGE_GAP };
         let mut y = gap;
@@ -507,7 +515,11 @@ impl App {
 
     pub fn set_zoom(&mut self, z: f32) {
         self.zoom = z.clamp(0.25, 4.0);
-        self.relayout();
+        if self.pageless {
+            self.relayout();
+        } else {
+            self.recompute_page_tops();
+        }
     }
 
     pub fn fit_width_zoom(&self) -> f32 {

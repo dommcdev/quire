@@ -71,6 +71,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on())
                 || c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
             settings.do_not_expand_shift_return = c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
+            settings.do_not_use_html_auto_spacing = c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
+            settings.split_pg_break_and_para_mark = c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
+            settings.dont_break_wrapped_tables = c.child("w:dontBreakWrappedTables").is_some_and(|e| e.on());
             for s in c.children_named("w:compatSetting") {
                 if s.attr("w:name") == Some("compatibilityMode") {
                     settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
@@ -1891,7 +1894,7 @@ fn field_kind(instr: &str) -> FieldKind {
     let first = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
     match first.as_str() {
         "PAGE" => FieldKind::Page,
-        "NUMPAGES" | "SECTIONPAGES" => FieldKind::NumPages,
+        "NUMPAGES" => FieldKind::NumPages,
         _ => FieldKind::Other,
     }
 }
@@ -2151,9 +2154,17 @@ impl Reader<'_> {
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
         let Some(p) = sp_pr else { return Geom::Preset("rect".into(), Vec::new()) };
         if let Some(g) = p.child("a:prstGeom") {
-            let adj: Vec<i64> = g
+            let adj: Vec<(Arc<str>, i64)> = g
                 .find("a:avLst")
-                .map(|l| l.children_named("a:gd").filter_map(|gd| gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())).collect())
+                .map(|l| {
+                    l.children_named("a:gd")
+                        .filter_map(|gd| {
+                            let name = gd.attr("name").unwrap_or("");
+                            let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
+                            Some((Arc::from(name), val))
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adj);
         }

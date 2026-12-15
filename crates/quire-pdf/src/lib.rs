@@ -410,13 +410,13 @@ impl Ctx<'_> {
                 }
             }
             for c in contours {
-                if c.fill && c.closed {
+                if c.fill && c.points.len() >= 3 {
                     if let Some(grad) = &part.effects.gradient {
                         for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                            draw_poly(s, &strip, true, Some(col), None);
+                            draw_poly(s, &strip, true, Some(c.fill_mod.apply(col)), None);
                         }
                     } else if let Some(f) = part.fill {
-                        draw_poly(s, &c.points, true, Some(f), None);
+                        draw_poly(s, &c.points, true, Some(c.fill_mod.apply(f)), None);
                     }
                 }
                 if c.stroke

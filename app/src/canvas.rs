@@ -306,13 +306,13 @@ fn drawing_els(app: &App, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, o
             }
         }
         for c in contours {
-            if c.fill && c.closed {
+            if c.fill && c.points.len() >= 3 {
                 if let Some(grad) = &part.effects.gradient {
                     for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                        sh = sh.fill(strip, rgba(col));
+                        sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
                     }
                 } else if let Some(f) = part.fill {
-                    sh = sh.fill(c.points.clone(), rgba(f));
+                    sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
                 }
             }
             if c.stroke

@@ -212,7 +212,7 @@ pub(crate) fn layout_table(
     path: &Path,
     avail: f32,
     counter: &mut Counter,
-    page_text: Option<(&str, &str)>,
+    page_info: Option<&crate::fields::PageInfo>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
     let (conds, style) = t.props.style.as_deref().map(|s| doc.styles.table_style(s)).unwrap_or_default();
@@ -291,7 +291,7 @@ pub(crate) fn layout_table(
                         let pad = ml + mr + 2.0;
                         for b in &cell.blocks {
                             if let Block::Para(p) = b {
-                                let pl = eng.para_layout(doc, p, 20_000.0, None, page_text);
+                                let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
                                 let mut line_w = 0.0f32;
                                 let mut best_line = 0.0f32;
                                 let mut word_w = 0.0f32;
@@ -435,7 +435,7 @@ pub(crate) fn layout_table(
                         Some(h) => h,
                         None => {
                             let mut probe = Vec::new();
-                            layout_unpaged(eng, doc, blocks, story, &prefix, 20_000.0, counter, page_text, None, &mut probe);
+                            layout_unpaged(eng, doc, blocks, story, &prefix, 20_000.0, counter, page_info, None, &mut probe);
                             probe
                                 .iter()
                                 .filter_map(|it| match it {
@@ -447,7 +447,7 @@ pub(crate) fn layout_table(
                                 + 2.0
                         }
                     };
-                    content_h = layout_unpaged(eng, doc, blocks, story, &prefix, avail_len, counter, page_text, None, &mut items);
+                    content_h = layout_unpaged(eng, doc, blocks, story, &prefix, avail_len, counter, page_info, None, &mut items);
                     row_h = row_h.max(avail_len + mt + mb);
                 } else {
                     content_h = layout_unpaged(
@@ -458,7 +458,7 @@ pub(crate) fn layout_table(
                         &prefix,
                         (cw - ml - mr).max(4.0),
                         counter,
-                        page_text,
+                        page_info,
                         None,
                         &mut items,
                     );

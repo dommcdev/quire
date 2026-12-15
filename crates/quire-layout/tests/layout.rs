@@ -1135,3 +1135,206 @@ fn suppress_line_numbers_and_footnote_restarts() {
         .collect();
     assert_eq!(fn_texts, vec!["1", "a"]);
 }
+
+#[test]
+fn all_187_ecma376_preset_shapes_evaluate_cleanly() {
+    use quire_layout::geom::{FillMod, part_contours, preset_names};
+
+    let names: Vec<&str> = preset_names().collect();
+    assert_eq!(names.len(), 187, "ECMA-376 defines exactly 187 preset shapes");
+
+    for name in &names {
+        let p = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset((*name).into(), Vec::new()),
+            fill: Some(0x4472C4FF),
+            line: Some(0x2F528FFF),
+            line_w: 1.0,
+            image: None,
+            text: Vec::new(),
+            insets: [0.0; 4],
+            v_align: VAlign::Top,
+            fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
+            warp: None,
+            effects: ShapeEffects::default(),
+        };
+        let cs = part_contours(&p, 120.0, 80.0);
+        assert!(!cs.is_empty(), "preset {name} produced no contours");
+        for c in &cs {
+            assert!(c.points.len() >= 2, "preset {name} contour too short");
+            for pt in &c.points {
+                assert!(pt[0].is_finite() && pt[1].is_finite(), "preset {name} non-finite pt {pt:?}");
+                assert!(pt[0] > -500.0 && pt[0] < 620.0 && pt[1] > -500.0 && pt[1] < 580.0, "preset {name} wild pt {pt:?}");
+            }
+        }
+    }
+
+    // 3D shaded preset (`cube`) must produce distinct LightenLess / DarkenLess faces.
+    let cube = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("cube".into(), vec![("adj".into(), 30_000)]),
+        fill: Some(0x4472C4FF),
+        line: Some(0x2F528FFF),
+        line_w: 1.0,
+        image: None,
+        text: Vec::new(),
+        insets: [0.0; 4],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let cube_cs = part_contours(&cube, 100.0, 100.0);
+    assert!(cube_cs.iter().any(|c| c.fill && c.fill_mod == FillMod::LightenLess));
+    assert!(cube_cs.iter().any(|c| c.fill && c.fill_mod == FillMod::DarkenLess));
+
+    // Named avLst override (`adj2` on rightArrow without overriding `adj1`) changes head length.
+    let arrow = |adj: Vec<(Arc<str>, i64)>| {
+        let p = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset("rightArrow".into(), adj),
+            fill: Some(0x4472C4FF),
+            line: None,
+            line_w: 1.0,
+            image: None,
+            text: Vec::new(),
+            insets: [0.0; 4],
+            v_align: VAlign::Top,
+            fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
+            warp: None,
+            effects: ShapeEffects::default(),
+        };
+        part_contours(&p, 100.0, 40.0)
+    };
+    let a_def = arrow(Vec::new());
+    let a_mod = arrow(vec![("adj2".into(), 100_000)]);
+    assert_ne!(a_def[0].points, a_mod[0].points);
+}
+
+#[test]
+fn word_field_evaluation_engine() {
+    let mut d = Document::default();
+    d.title = Some("Quarterly Report".into());
+
+    // Header using STYLEREF "Heading 1", SECTION, and SECTIONPAGES.
+    let mut hp = Paragraph::new("", Arc::default());
+    hp.insert_object(0, Inline::Field(Field { kind: FieldKind::Other, instr: "STYLEREF \"Heading 1\" \\* Upper".into(), result: "".into() }), &Arc::default());
+    hp.insert_str(hp.len(), " | S", &Arc::default());
+    hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Other, instr: "SECTION".into(), result: "".into() }), &Arc::default());
+    hp.insert_str(hp.len(), "/", &Arc::default());
+    hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Other, instr: "SECTIONPAGES \\* ROMAN".into(), result: "".into() }), &Arc::default());
+    Arc::make_mut(&mut d.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hp)] });
+    Arc::make_mut(&mut d.final_section).headers.default = Some(0);
+
+    // Heading 1 with a bookmark on page 1.
+    let mut h1 = Paragraph::new("Introduction", Arc::default());
+    h1.props.style = Some("Heading1".into());
+    h1.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 1, name: "IntroBm".into() } });
+    h1.markers.push(Marker { at: h1.len() as u32, kind: MarkerKind::BookmarkEnd { id: 1 } });
+
+    // Body paragraph testing REF, PAGEREF, SEQ, TITLE, IF, = formula with \#, and NUMWORDS.
+    let mut body_p = Paragraph::new("", Arc::default());
+    let flds = [
+        "REF IntroBm",
+        "PAGEREF IntroBm",
+        "SEQ Fig",
+        "SEQ Fig",
+        "TITLE",
+        "IF 10 > 2 \"Pass\" \"Fail\"",
+        "= SUM(1000, 234.5) \\# \"$#,##0.00\"",
+        "NUMWORDS",
+    ];
+    for instr in flds {
+        body_p.insert_object(body_p.len(), Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: "".into() }), &Arc::default());
+    }
+    d.body = vec![Block::para(h1), Block::para(body_p)];
+
+    let mut eng = Engine::new();
+    let l = eng.layout(&d);
+    assert_eq!(l.pages.len(), 1);
+
+    // Verify header evaluated STYLEREF, SECTION, SECTIONPAGES.
+    let hf_objs: Vec<String> = l.pages[0]
+        .hf_items
+        .iter()
+        .filter_map(|it| match it { Item::Para(pp) => Some(pp), _ => None })
+        .flat_map(|pp| pp.layout.shaped.objects.iter())
+        .filter_map(|o| match o { quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()), _ => None })
+        .collect();
+    assert_eq!(hf_objs, vec!["INTRODUCTION", "1", "I"]);
+
+    // Verify body fields evaluated cleanly.
+    let body_objs: Vec<String> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it { Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp), _ => None })
+        .flat_map(|pp| pp.layout.shaped.objects.iter())
+        .filter_map(|o| match o { quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()), _ => None })
+        .collect();
+    assert_eq!(
+        body_objs,
+        vec!["Introduction", "1", "1", "2", "Quarterly Report", "Pass", "$1,234.50", "1"]
+    );
+}
+
+#[test]
+fn word_justify_compression_and_html_auto_spacing_compat() {
+    // 1. Word 2013+ (compat_mode 15) compresses inter-word spaces up to 20% to pull a slightly
+    // overflowing word onto a justified line; legacy compat_mode 14 wraps it earlier.
+    let text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+    let mut d15 = Document::default();
+    Arc::make_mut(&mut d15.settings).compat_mode = 15;
+    let mut p15 = Paragraph::new(text, Arc::default());
+    p15.props.align = Some(Align::Justify);
+    d15.body = vec![Block::para(p15)];
+
+    let mut d14 = d15.clone();
+    Arc::make_mut(&mut d14.settings).compat_mode = 14;
+
+    // Pick a narrow column width where a line slightly overflows by ~2–4 pt so 20% space compression triggers.
+    let mut found_diff = false;
+    let mut eng = Engine::new();
+    for width_twips in (2400..4400).step_by(40) {
+        Arc::make_mut(&mut d15.final_section).page_w = width_twips + 2880;
+        Arc::make_mut(&mut d14.final_section).page_w = width_twips + 2880;
+        d15.styles_rev = next_rev();
+        d14.styles_rev = next_rev();
+        let l15 = eng.layout(&d15);
+        let l14 = eng.layout(&d14);
+        let pp15 = l15.pages[0].items.iter().find_map(|i| match i { Item::Para(p) => Some(p), _ => None }).unwrap();
+        let pp14 = l14.pages[0].items.iter().find_map(|i| match i { Item::Para(p) => Some(p), _ => None }).unwrap();
+        // Compressed lines must still stay within column width.
+        for line in &pp15.layout.lines {
+            assert!(line.right <= pp15.layout.width + 0.5, "justified line overflowed column");
+        }
+        if pp15.layout.lines[0].bytes.end > pp14.layout.lines[0].bytes.end {
+            found_diff = true;
+            break;
+        }
+    }
+    assert!(found_diff, "expected compat_mode 15 justification compression to fit more text on line 1 than compat_mode 14");
+
+    // 2. doNotUseHTMLParagraphAutoSpacing switches auto spacing from 14pt to 5pt.
+    let mut pa = ParaProps::default();
+    pa.before_auto = Some(true);
+    pa.after_auto = Some(true);
+    let g_html = ParaGeom::from_props_settings(&pa, &Settings { do_not_use_html_auto_spacing: false, ..Default::default() });
+    let g_word = ParaGeom::from_props_settings(&pa, &Settings { do_not_use_html_auto_spacing: true, ..Default::default() });
+    assert_eq!((g_html.before, g_html.after), (14.0, 14.0));
+    assert_eq!((g_word.before, g_word.after), (5.0, 5.0));
+}

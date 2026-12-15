@@ -295,15 +295,28 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
     );
     let os2 = f.os2().ok();
     let use_typo = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & (1 << 7) != 0);
-    // Word: ascent/descent from the Windows metrics (typo metrics when the font asks for them);
-    // the line is the larger of that and hhea's ascent + descent + line gap, the difference going
-    // above the text.
-    let (base_asc, base_desc) = match &os2 {
-        Some(o) if use_typo => (o.s_typo_ascender() as f32, -(o.s_typo_descender() as f32)),
-        Some(o) if o.us_win_ascent() > 0 || o.us_win_descent() > 0 => (o.us_win_ascent() as f32, o.us_win_descent() as f32),
-        _ => (h_asc, h_desc),
+    // Word ([MS-OI29500]): when OS/2 fsSelection bit 7 (USE_TYPO_METRICS) is set, use
+    // sTypoAscender + (-sTypoDescender) + sTypoLineGap; otherwise use usWinAscent + usWinDescent
+    // (taking the larger of that and hhea's ascent + descent + line gap), placing external leading
+    // above the baseline.
+    let (base_asc, base_desc, typo_gap) = match &os2 {
+        Some(o) if use_typo => (
+            o.s_typo_ascender() as f32,
+            -(o.s_typo_descender() as f32),
+            o.s_typo_line_gap().max(0) as f32,
+        ),
+        Some(o) if o.us_win_ascent() > 0 || o.us_win_descent() > 0 => (
+            o.us_win_ascent() as f32,
+            o.us_win_descent() as f32,
+            0.0,
+        ),
+        _ => (h_asc, h_desc, h_gap.max(0.0)),
     };
-    let total = (h_asc + h_desc + h_gap).max(base_asc + base_desc);
+    let total = if use_typo {
+        base_asc + base_desc + typo_gap
+    } else {
+        (h_asc + h_desc + h_gap.max(0.0)).max(base_asc + base_desc)
+    };
     let (css_asc, css_desc) = match &os2 {
         Some(o) if use_typo => (o.s_typo_ascender() as f32, -(o.s_typo_descender() as f32)),
         _ => (h_asc, h_desc),

@@ -1800,7 +1800,18 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
         let ex = (p.rect[2] * cx as f32).round().max(1.0) as i64;
         let ey = (p.rect[3] * cy as f32).round().max(1.0) as i64;
         let geom_xml = match &p.geom {
-            Geom::Preset(name, _) => format!("<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>", escape(name)),
+            Geom::Preset(name, adj) => {
+                if adj.is_empty() {
+                    format!("<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>", escape(name))
+                } else {
+                    let mut s = format!("<a:prstGeom prst=\"{}\"><a:avLst>", escape(name));
+                    for (k, v) in adj {
+                        write!(s, "<a:gd name=\"{}\" fmla=\"val {v}\"/>", escape(k)).ok();
+                    }
+                    s.push_str("</a:avLst></a:prstGeom>");
+                    s
+                }
+            }
             Geom::Paths(paths) => {
                 let mut pl = String::from("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>");
                 for (pw, ph, d, fill, stroke) in paths {

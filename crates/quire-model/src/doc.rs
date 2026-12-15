@@ -165,8 +165,8 @@ pub struct ShapeShadow {
 /// Shape geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Geom {
-    /// A preset shape (`a:prstGeom`) with its adjust values (100000 = the full dimension).
-    Preset(Arc<str>, Vec<i64>),
+    /// A preset shape (`a:prstGeom`) with its named adjust values (`a:avLst`, e.g. `("adj1", 50000)`).
+    Preset(Arc<str>, Vec<(Arc<str>, i64)>),
     /// Custom paths: (path width, height, SVG path data, filled, stroked) each.
     Paths(Vec<(f32, f32, Arc<str>, bool, bool)>),
 }
@@ -1278,6 +1278,12 @@ pub struct Settings {
     pub suppress_top_spacing: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.
     pub do_not_expand_shift_return: bool,
+    /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: use 5pt (100 twips) instead of 14pt for auto paragraph spacing.
+    pub do_not_use_html_auto_spacing: bool,
+    /// `w:compat/w:splitPgBreakAndParaMark`: split explicit page break from trailing paragraph mark.
+    pub split_pg_break_and_para_mark: bool,
+    /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.
+    pub dont_break_wrapped_tables: bool,
 }
 
 /// Everything a source package carried that we pass through untouched.

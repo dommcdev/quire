@@ -32,15 +32,18 @@ pub struct ParaGeom {
     pub outline_level: Option<u8>,
     pub bidi: bool,
     pub expand_shift_return: bool,
+    /// Word 2013+ (`compatibilityMode >= 15`) compresses inter-word spaces by up to 20% to pull
+    /// an overflowing word onto a justified line instead of wrapping early.
+    pub compress_justify: bool,
     pub suppress_line_numbers: bool,
 }
 
 impl ParaGeom {
     pub fn from_props(p: &ParaProps, default_tab: units::Twips) -> ParaGeom {
-        Self::from_props_with(p, default_tab, false)
+        Self::from_props_settings(p, &Settings { default_tab, compat_mode: 15, ..Default::default() })
     }
 
-    pub fn from_props_with(p: &ParaProps, default_tab: units::Twips, do_not_expand_shift_return: bool) -> ParaGeom {
+    pub fn from_props_settings(p: &ParaProps, settings: &Settings) -> ParaGeom {
         use units::twips_to_pt as pt;
         let bidi = p.bidi.unwrap_or(false);
         let (left, right) = if bidi {
@@ -48,13 +51,14 @@ impl ParaGeom {
         } else {
             (pt(p.indent_left.unwrap_or(0)), pt(p.indent_right.unwrap_or(0)))
         };
+        let auto_sp = if settings.do_not_use_html_auto_spacing { 5.0 } else { 14.0 };
         ParaGeom {
             align: p.align.unwrap_or(if bidi { Align::Right } else { Align::Left }),
             left,
             right,
             first: pt(p.indent_first.unwrap_or(0)),
-            before: if p.before_auto == Some(true) { 14.0 } else { pt(p.space_before.unwrap_or(0)) },
-            after: if p.after_auto == Some(true) { 14.0 } else { pt(p.space_after.unwrap_or(0)) },
+            before: if p.before_auto == Some(true) { auto_sp } else { pt(p.space_before.unwrap_or(0)) },
+            after: if p.after_auto == Some(true) { auto_sp } else { pt(p.space_after.unwrap_or(0)) },
             line: p.line.unwrap_or(LineSpacing::Multiple(1.0)),
             contextual: p.contextual_spacing.unwrap_or(false),
             keep_next: p.keep_next.unwrap_or(false),
@@ -62,13 +66,14 @@ impl ParaGeom {
             page_break_before: p.page_break_before.unwrap_or(false),
             widow_control: p.widow_control.unwrap_or(true),
             tabs: p.tabs.clone().unwrap_or_else(|| Arc::from([])),
-            default_tab: pt(if default_tab > 0 { default_tab } else { 720 }),
+            default_tab: pt(if settings.default_tab > 0 { settings.default_tab } else { 720 }),
             borders: p.borders.unwrap_or_default(),
             shading: p.shading,
             style: p.style.clone(),
             outline_level: p.outline_level,
             bidi,
-            expand_shift_return: !do_not_expand_shift_return,
+            expand_shift_return: !settings.do_not_expand_shift_return,
+            compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
         }
     }
@@ -401,6 +406,61 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 }
                 let adv = advs[j];
                 if x + adv > right_edge + EPS {
+                    // Word 2013+ justification space compression: if shrinking inter-word spaces
+                    // after the last tab by at most 20% allows the current word to fit, keep it
+                    // on this line rather than wrapping early.
+                    if geom.align == Align::Justify
+                        && geom.compress_justify
+                        && !has_more_segs
+                        && j > seg_start
+                        && last_break.is_some_and(|b| b > seg_start)
+                    {
+                        let mut wend = j;
+                        let mut rem_w = 0.0f32;
+                        while wend < n {
+                            if wend > j && cl[wend].break_before {
+                                break;
+                            }
+                            if matches!(
+                                cl[wend].kind,
+                                Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak
+                            ) {
+                                break;
+                            }
+                            rem_w += advs[wend];
+                            wend += 1;
+                        }
+                        let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
+                        let space_w: f32 = (after_tab..j)
+                            .filter(|&k| cl[k].kind == Kind::Space)
+                            .map(|k| advs[k])
+                            .sum();
+                        let overflow = (x + rem_w) - right_edge;
+                        let mut end = wend;
+                        while end < n && cl[end].kind == Kind::Space {
+                            end += 1;
+                        }
+                        let ends_with_shift_ret = end < n && cl[end].kind == Kind::LineBreak && geom.expand_shift_return;
+                        let more_lines_follow = (end < n && !matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)) || ends_with_shift_ret;
+                        if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.20 + EPS {
+                            for k in j..wend {
+                                xs[k] = x;
+                                x += advs[k];
+                            }
+                            for k in wend..end {
+                                xs[k] = x;
+                                x += advs[k];
+                            }
+                            if ends_with_shift_ret {
+                                xs[end] = x;
+                                advs[end] = 0.0;
+                                end += 1;
+                                mandatory = true;
+                            }
+                            seg_end = end;
+                            break;
+                        }
+                    }
                     if j > seg_start {
                         seg_end = match last_break {
                             Some(b) if b > seg_start => b,
@@ -461,8 +521,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 && geom.expand_shift_return
                 && range.end > range.start
                 && cl[range.end - 1].kind == Kind::LineBreak;
-            if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free > 0.0 {
-                // Spaces after the last tab stretch; spaces before it stay put.
+            if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
+                // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
                 if spaces > 0 {
@@ -471,11 +531,13 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     for k in after_tab..s_end {
                         xs[k] += add;
                         if cl[k].kind == Kind::Space && k < content_end {
-                            advs[k] += per;
-                            add += per;
+                            let new_adv = (advs[k] + per).max(0.0);
+                            let delta = new_adv - advs[k];
+                            advs[k] = new_adv;
+                            add += delta;
                         }
                     }
-                    seg_right += free;
+                    seg_right += add;
                 }
             } else if shift != 0.0 {
                 for k in s_start..s_end {

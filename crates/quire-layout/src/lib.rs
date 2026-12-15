@@ -3,11 +3,13 @@
 //! uses for carets and hit testing. Paragraph layouts are cached by revision, so an edit
 //! reshapes only the paragraph it touched.
 
+pub mod fields;
 pub mod fonts;
 mod flow;
 pub mod geom;
 pub mod math;
 pub mod para;
+mod presets;
 pub mod shape;
 mod table;
 
@@ -463,8 +465,9 @@ impl DocLayout {
 struct ShapeKey {
     rev: u64,
     styles: u64,
-    page_text: u64,
+    page_info: u64,
     note_labels: u64,
+    field_state: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -483,6 +486,7 @@ pub struct Engine {
     fn_labels: FxHashMap<u32, Arc<str>>,
     en_labels: FxHashMap<u32, Arc<str>>,
     note_labels_hash: u64,
+    pub(crate) field_state: fields::FieldState,
     generation: u32,
     /// Paragraphs (re)shaped during the last layout, for profiling.
     pub last_shaped: usize,
@@ -503,6 +507,7 @@ impl Engine {
             fn_labels: FxHashMap::default(),
             en_labels: FxHashMap::default(),
             note_labels_hash: 0,
+            field_state: fields::FieldState::default(),
             generation: 0,
             last_shaped: 0,
         }
@@ -515,6 +520,7 @@ impl Engine {
         self.fn_labels.clear();
         self.en_labels.clear();
         self.note_labels_hash = 0;
+        self.field_state.clear();
         self.generation = 0;
         self.last_shaped = 0;
     }
@@ -526,9 +532,9 @@ impl Engine {
         para: &Paragraph,
         width: f32,
         label: Option<Label>,
-        page_text: Option<(&str, &str)>,
+        page_info: Option<&fields::PageInfo>,
     ) -> Arc<ParaLayout> {
-        self.para_layout_wrapped(doc, para, width, label, page_text, &[])
+        self.para_layout_wrapped(doc, para, width, label, page_info, &[])
     }
 
     /// `para_layout` with text wrapping around floating objects (`bands`, paragraph-relative).
@@ -538,22 +544,23 @@ impl Engine {
         para: &Paragraph,
         width: f32,
         label: Option<Label>,
-        page_text: Option<(&str, &str)>,
+        page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
     ) -> Arc<ParaLayout> {
-        let page_hash = page_text.map_or(0, |(a, b)| {
-            let mut h = FxHasher::default();
-            (a, b).hash(&mut h);
-            h.finish() | 1
-        });
-        // Only paragraphs with fields depend on the page; only note-ref paragraphs depend on note labels.
-        let has_fields = page_text.is_some() && para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
+        // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
+        let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
+        let page_hash = if has_any_field {
+            page_info.map_or(0, fields::PageInfo::hash_value)
+        } else {
+            0
+        };
         let has_notes = para.objects.iter().any(|o| matches!(o, Inline::FootnoteRef(_) | Inline::EndnoteRef(_)));
         let skey = ShapeKey {
             rev: para.rev,
             styles: doc.styles_rev,
-            page_text: if has_fields { page_hash } else { 0 },
+            page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
+            field_state: if has_any_field { self.field_state.hash } else { 0 },
         };
         let generation = self.generation;
         let shaped = match self.shaped.get_mut(&skey) {
@@ -568,7 +575,8 @@ impl Engine {
                     para,
                     para_style: para_style.as_deref(),
                     doc,
-                    page_text: if has_fields { page_text } else { None },
+                    page_info: if has_any_field { page_info } else { None },
+                    field_state: &self.field_state,
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
                 }));
@@ -597,7 +605,7 @@ impl Engine {
             return l.clone();
         }
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
-        let geom = ParaGeom::from_props_with(&props, doc.settings.default_tab, doc.settings.do_not_expand_shift_return);
+        let geom = ParaGeom::from_props_settings(&props, &doc.settings);
         let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l
@@ -634,12 +642,13 @@ impl Engine {
         self.generation += 1;
         self.last_shaped = 0;
         let has_each_page = self.prepare_note_labels(doc);
+        self.field_state.prepare(doc);
         let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
-        if has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() {
-            if self.apply_each_page_footnotes(doc, &out) {
-                self.generation += 1;
-                out = flow::layout_document(self, doc, pageless_w, max_pages);
-            }
+        let need_pageref_pass = self.field_state.has_pageref && !self.field_state.bookmark_pages.is_empty() && pageless_w.is_none();
+        let need_fn_pass = has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() && self.apply_each_page_footnotes(doc, &out);
+        if need_pageref_pass || need_fn_pass {
+            self.generation += 1;
+            out = flow::layout_document(self, doc, pageless_w, max_pages);
         }
         // Only prune caches on full layouts so incremental passes never evict later pages.
         if max_pages.is_none() {
