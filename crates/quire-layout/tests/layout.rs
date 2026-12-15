@@ -555,12 +555,18 @@ fn tab_leaders_fill_tab_gaps() {
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    let Item::Para(pp) = &l.pages[0].items[0] else {
+        panic!("expected para")
+    };
     assert_eq!(pp.layout.leaders.len(), 1);
     let ld = &pp.layout.leaders[0];
     assert_eq!(ld.leader, TabLeader::Dot);
     assert!(ld.text.chars().all(|c| c == '.'));
-    assert!(ld.text.len() > 20, "expected many dots, got {}", ld.text.len());
+    assert!(
+        ld.text.len() > 20,
+        "expected many dots, got {}",
+        ld.text.len()
+    );
     assert!(ld.x > 30.0 && ld.x + ld.w < 360.0);
 }
 
@@ -576,7 +582,9 @@ fn underline_words_splits_on_spaces() {
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    let Item::Para(pp) = &l.pages[0].items[0] else {
+        panic!("expected para")
+    };
     let f = &pp.layout.frags[0];
     let st = &pp.layout.shaped.styles[f.style as usize];
     assert_eq!(st.underline, Underline::Words);
@@ -596,19 +604,32 @@ fn endnotes_render_at_document_end_with_roman_marks() {
     }
     let mut note_p = Paragraph::new(" Endnote body.", Arc::default());
     note_p.insert_object(0, Inline::EndnoteRef(1), &Arc::default());
-    Arc::make_mut(&mut d.endnotes).push(Note { id: 1, blocks: vec![Block::para(note_p)] });
+    Arc::make_mut(&mut d.endnotes).push(Note {
+        id: 1,
+        blocks: vec![Block::para(note_p)],
+    });
 
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let body_p = l.pages[0].items.iter().find_map(|i| match i {
-        Item::Para(pp) if pp.story == Story::Body => Some(pp),
-        _ => None,
-    }).expect("body para");
-    assert!(matches!(body_p.layout.shaped.objects.first(), Some(ObjBox::Text { text, .. }) if &**text == "i"));
-    let endnote_p = l.pages[0].items.iter().find_map(|i| match i {
-        Item::Para(pp) if pp.story == Story::Endnote(1) => Some(pp),
-        _ => None,
-    }).expect("endnote para rendered");
+    let body_p = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Para(pp) if pp.story == Story::Body => Some(pp),
+            _ => None,
+        })
+        .expect("body para");
+    assert!(
+        matches!(body_p.layout.shaped.objects.first(), Some(ObjBox::Text { text, .. }) if &**text == "i")
+    );
+    let endnote_p = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Para(pp) if pp.story == Story::Endnote(1) => Some(pp),
+            _ => None,
+        })
+        .expect("endnote para rendered");
     assert!(endnote_p.top() > body_p.bottom());
     assert!(l.index.contains_key(&(Story::Endnote(1), vec![0].into())));
 }
@@ -620,25 +641,47 @@ fn page_borders_and_column_separators_draw() {
     s.columns = 2;
     s.column_space = 720;
     s.column_sep = true;
-    let b = Border { style: BorderStyle::Single, size: 8, space: 24, color: Color::Rgb(Rgb(0x224466)) };
+    let b = Border {
+        style: BorderStyle::Single,
+        size: 8,
+        space: 24,
+        color: Color::Rgb(Rgb(0x224466)),
+    };
     s.page_borders = Some(PageBorders {
-        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        borders: Borders {
+            top: Some(b),
+            bottom: Some(b),
+            left: Some(b),
+            right: Some(b),
+            ..Default::default()
+        },
         offset_from: PageBorderOffset::Page,
         first_page_only: false,
         not_first_page: false,
     });
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let lines: Vec<_> = l.pages[0].items.iter().filter(|i| matches!(i, Item::Line { .. })).collect();
+    let lines: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Line { .. }))
+        .collect();
     // 4 page border edges + 1 vertical column separator line.
-    assert_eq!(lines.len(), 5, "expected 4 page borders + 1 column sep, got {lines:?}");
+    assert_eq!(
+        lines.len(),
+        5,
+        "expected 4 page borders + 1 column sep, got {lines:?}"
+    );
     let sep = lines.iter().find(|i| matches!(i, Item::Line { w, h, color, .. } if *w < 1.0 && *h > 10.0 && *color == Rgb::BLACK));
     assert!(sep.is_some(), "missing vertical column separator");
 }
 
 #[test]
 fn mirror_margins_and_gutter_swap_on_even_pages() {
-    let mut d = doc(&[("Page one.", None), (&format!("{PAGE_BREAK}Page two."), None)]);
+    let mut d = doc(&[
+        ("Page one.", None),
+        (&format!("{PAGE_BREAK}Page two."), None),
+    ]);
     let s = Arc::make_mut(&mut d.final_section);
     s.margin_left = 1440; // 72pt
     s.margin_right = 720; // 36pt
@@ -649,22 +692,52 @@ fn mirror_margins_and_gutter_swap_on_even_pages() {
     let mut e = Engine::new();
     let l = e.layout(&d);
     assert_eq!(l.pages.len(), 2);
-    assert!((l.pages[0].margin_left - 90.0).abs() < 0.1, "p1 ml={}", l.pages[0].margin_left);
-    assert!((l.pages[0].margin_right - 36.0).abs() < 0.1, "p1 mr={}", l.pages[0].margin_right);
-    assert!((l.pages[1].margin_left - 36.0).abs() < 0.1, "p2 ml={}", l.pages[1].margin_left);
-    assert!((l.pages[1].margin_right - 90.0).abs() < 0.1, "p2 mr={}", l.pages[1].margin_right);
+    assert!(
+        (l.pages[0].margin_left - 90.0).abs() < 0.1,
+        "p1 ml={}",
+        l.pages[0].margin_left
+    );
+    assert!(
+        (l.pages[0].margin_right - 36.0).abs() < 0.1,
+        "p1 mr={}",
+        l.pages[0].margin_right
+    );
+    assert!(
+        (l.pages[1].margin_left - 36.0).abs() < 0.1,
+        "p2 ml={}",
+        l.pages[1].margin_left
+    );
+    assert!(
+        (l.pages[1].margin_right - 90.0).abs() < 0.1,
+        "p2 mr={}",
+        l.pages[1].margin_right
+    );
 
     Arc::make_mut(&mut d.settings).gutter_at_top = true;
     let l2 = e.layout(&d);
-    assert!((l2.pages[0].margin_top - 90.0).abs() < 0.1, "top gutter mt={}", l2.pages[0].margin_top);
-    assert!((l2.pages[0].margin_left - 72.0).abs() < 0.1, "top gutter ml={}", l2.pages[0].margin_left);
+    assert!(
+        (l2.pages[0].margin_top - 90.0).abs() < 0.1,
+        "top gutter mt={}",
+        l2.pages[0].margin_top
+    );
+    assert!(
+        (l2.pages[0].margin_left - 72.0).abs() < 0.1,
+        "top gutter ml={}",
+        l2.pages[0].margin_left
+    );
 }
 
 #[test]
 fn tight_and_through_polygon_wrapping() {
     let text = "word ".repeat(140);
     // Diamond contour anchored on the left: narrow at top/bottom, widest in the middle.
-    let diamond = vec![(10800, 0), (21600, 10800), (10800, 21600), (0, 10800), (10800, 0)];
+    let diamond = vec![
+        (10800, 0),
+        (21600, 10800),
+        (10800, 21600),
+        (0, 10800),
+        (10800, 0),
+    ];
     let mut d = doc(&[(&text, None)]);
     let img = Image {
         media: "word/media/diamond.png".into(),
@@ -694,15 +767,32 @@ fn tight_and_through_polygon_wrapping() {
     }
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
     let first_x = pp.layout.lines[0].left;
     let mid_x = pp.layout.lines[3].left;
-    assert!(mid_x > first_x + 20.0, "middle of diamond should push text further right than tip: first={first_x}, mid={mid_x}");
+    assert!(
+        mid_x > first_x + 20.0,
+        "middle of diamond should push text further right than tip: first={first_x}, mid={mid_x}"
+    );
 
     // Concave U-shape with Wrap::Through allows text fragments to enter the interior pocket.
     let u_shape = vec![
-        (0, 0), (4000, 0), (4000, 16000), (17600, 16000), (17600, 0), (21600, 0),
-        (21600, 21600), (0, 21600), (0, 0),
+        (0, 0),
+        (4000, 0),
+        (4000, 16000),
+        (17600, 16000),
+        (17600, 0),
+        (21600, 0),
+        (21600, 21600),
+        (0, 21600),
+        (0, 0),
     ];
     let mut d2 = doc(&[(&text, None)]);
     let img2 = Image {
@@ -732,9 +822,23 @@ fn tight_and_through_polygon_wrapping() {
         Arc::make_mut(p).insert_object(0, Inline::Image(img2), &Arc::default());
     }
     let l2 = e.layout(&d2);
-    let Item::Para(pp2) = l2.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
-    let in_pocket = pp2.layout.frags.iter().any(|f| f.line <= 2 && f.x > 45.0 && f.x + f.w < 215.0);
-    assert!(in_pocket, "expected text to flow inside the U-shape pocket under Wrap::Through");
+    let Item::Para(pp2) = l2.pages[0]
+        .items
+        .iter()
+        .find(|i| matches!(i, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let in_pocket = pp2
+        .layout
+        .frags
+        .iter()
+        .any(|f| f.line <= 2 && f.x > 45.0 && f.x + f.w < 215.0);
+    assert!(
+        in_pocket,
+        "expected text to flow inside the U-shape pocket under Wrap::Through"
+    );
 }
 
 #[test]
@@ -762,7 +866,10 @@ fn line_numbers_emit_margin_labels_with_restart_modes() {
             .iter()
             .filter_map(|it| match it {
                 Item::Label { x, text, .. } => {
-                    assert!(*x < l.pages[pi].margin_left, "line number should sit in left margin");
+                    assert!(
+                        *x < l.pages[pi].margin_left,
+                        "line number should sit in left margin"
+                    );
                     Some(text.to_string())
                 }
                 _ => None,
@@ -775,14 +882,22 @@ fn line_numbers_emit_margin_labels_with_restart_modes() {
 
 #[test]
 fn pageless_layout_keeps_single_continuous_page() {
-    let mut d = doc(&[("First page.", None), (&format!("{PAGE_BREAK}Second page."), None), (&format!("{PAGE_BREAK}Third page."), None)]);
+    let mut d = doc(&[
+        ("First page.", None),
+        (&format!("{PAGE_BREAK}Second page."), None),
+        (&format!("{PAGE_BREAK}Third page."), None),
+    ]);
     let mut e = Engine::new();
     let paged = e.layout(&d);
     assert_eq!(paged.pages.len(), 3);
     let pageless = e.layout_pageless(&d, 720.0);
     assert_eq!(pageless.pages.len(), 1);
     assert!((pageless.pages[0].w - 720.0).abs() < 0.1);
-    let para_count = pageless.pages[0].items.iter().filter(|i| matches!(i, Item::Para(_))).count();
+    let para_count = pageless.pages[0]
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Para(_)))
+        .count();
     assert_eq!(para_count, 3);
     let _ = &mut d;
 }
@@ -796,11 +911,22 @@ fn layout_upto_stops_early_and_warms_cache_for_full_layout() {
     let d = doc(&refs);
     let mut e = Engine::new();
     let partial = e.layout_upto(&d, 2);
-    assert!(!partial.complete, "should stop early when more than 2 pages exist");
-    assert!(partial.pages.len() <= 3, "got {} pages", partial.pages.len());
+    assert!(
+        !partial.complete,
+        "should stop early when more than 2 pages exist"
+    );
+    assert!(
+        partial.pages.len() <= 3,
+        "got {} pages",
+        partial.pages.len()
+    );
     let full = e.layout(&d);
     assert!(full.complete);
-    assert!(full.pages.len() > 3, "full layout should have >3 pages, got {}", full.pages.len());
+    assert!(
+        full.pages.len() > 3,
+        "full layout should have >3 pages, got {}",
+        full.pages.len()
+    );
     // Cache should be warm so relayout shapes 0 paragraphs.
     let _ = e.layout(&d);
     assert_eq!(e.last_shaped, 0);
@@ -810,15 +936,38 @@ fn layout_upto_stops_early_and_warms_cache_for_full_layout() {
 fn drawingml_gradients_dashes_arrows_and_presets() {
     use quire_layout::geom::{arrow_heads, dash_polyline, gradient_strips, part_contours};
     let rect = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 50.0], [0.0, 50.0]];
-    let grad = LinearGradient { angle: 0.0, stops: vec![(0.0, 0xFF0000FF), (1.0, 0x0000FFFF)] };
+    let grad = LinearGradient {
+        angle: 0.0,
+        stops: vec![(0.0, 0xFF0000FF), (1.0, 0x0000FFFF)],
+    };
     let strips = gradient_strips(&rect, &grad, 10);
     assert_eq!(strips.len(), 10);
     assert_ne!(strips[0].1, strips[9].1);
     let segs = dash_polyline(&[[0.0, 0.0], [100.0, 0.0]], false, LineDash::Dash, 2.0);
-    assert!(segs.len() >= 5, "expected dashed segments, got {}", segs.len());
-    let heads = arrow_heads(&[[0.0, 0.0], [100.0, 0.0]], 2.0, ArrowEnd::Diamond, ArrowEnd::Triangle);
+    assert!(
+        segs.len() >= 5,
+        "expected dashed segments, got {}",
+        segs.len()
+    );
+    let heads = arrow_heads(
+        &[[0.0, 0.0], [100.0, 0.0]],
+        2.0,
+        ArrowEnd::Diamond,
+        ArrowEnd::Triangle,
+    );
     assert_eq!(heads.len(), 2);
-    for prst in ["leftRightArrow", "star12", "flowChartDocument", "leftBrace", "blockArc", "heart", "ribbon", "wave", "bentConnector3", "curvedConnector3"] {
+    for prst in [
+        "leftRightArrow",
+        "star12",
+        "flowChartDocument",
+        "leftBrace",
+        "blockArc",
+        "heart",
+        "ribbon",
+        "wave",
+        "bentConnector3",
+        "curvedConnector3",
+    ] {
         let p = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: 0.0,
@@ -839,7 +988,10 @@ fn drawingml_gradients_dashes_arrows_and_presets() {
             effects: ShapeEffects::default(),
         };
         let cs = part_contours(&p, 100.0, 60.0);
-        assert!(!cs.is_empty() && cs[0].points.len() >= 3, "preset {prst} produced empty contour");
+        assert!(
+            !cs.is_empty() && cs[0].points.len() >= 3,
+            "preset {prst} produced empty contour"
+        );
     }
 }
 
@@ -866,7 +1018,10 @@ fn typography_scale_and_omml_fences_phant_eqarr() {
         })
         .collect();
     assert_eq!(widths.len(), 2);
-    assert!((widths[1] / widths[0] - 2.0).abs() < 0.05, "200% scale should double width: {widths:?}");
+    assert!(
+        (widths[1] / widths[0] - 2.0).abs() < 0.05,
+        "200% scale should double width: {widths:?}"
+    );
 
     // OMML stretchy fence around tall matrix + zeroWid phantom + aligned eqArr.
     let mut d2 = Document::default();
@@ -880,19 +1035,34 @@ fn typography_scale_and_omml_fences_phant_eqarr() {
     p.insert_object(0, Inline::Opaque(omml.into()), &Arc::default());
     d2.body = vec![Block::para(p)];
     let l2 = e.layout(&d2);
-    let Item::Para(pp) = &l2.pages[0].items[0] else { panic!("expected para") };
-    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else { panic!("expected math") };
-    assert!(parts.iter().any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))), "tall matrix should use stretchy vector brackets");
+    let Item::Para(pp) = &l2.pages[0].items[0] else {
+        panic!("expected para")
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("expected math")
+    };
+    assert!(
+        parts
+            .iter()
+            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))),
+        "tall matrix should use stretchy vector brackets"
+    );
 }
 
 #[test]
 fn drop_cap_emits_label_and_wraps_first_lines() {
     let mut d = Document::default();
     let mut p = Paragraph::new(
-        &format!("Once upon a time {}", "the quick brown fox jumped over the lazy dog again and again. ".repeat(6)),
+        &format!(
+            "Once upon a time {}",
+            "the quick brown fox jumped over the lazy dog again and again. ".repeat(6)
+        ),
         Arc::default(),
     );
-    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    p.props.drop_cap = Some(DropCap {
+        kind: DropCapKind::Drop,
+        lines: 3,
+    });
     d.body = vec![Block::para(p)];
     let mut e = Engine::new();
     let l = e.layout(&d);
@@ -903,8 +1073,19 @@ fn drop_cap_emits_label_and_wraps_first_lines() {
     let (txt, sz) = label.expect("drop cap label should be emitted");
     assert_eq!(txt, "O");
     assert!(sz > 24.0, "drop cap should be enlarged, got {sz}");
-    let pp = l.pages[0].items.iter().find_map(|it| match it { Item::Para(pp) => Some(pp), _ => None }).unwrap();
-    assert!(pp.layout.lines[0].left > 10.0, "first line should wrap right of drop cap: {}", pp.layout.lines[0].left);
+    let pp = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Para(pp) => Some(pp),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        pp.layout.lines[0].left > 10.0,
+        "first line should wrap right of drop cap: {}",
+        pp.layout.lines[0].left
+    );
 }
 
 #[test]
@@ -914,16 +1095,29 @@ fn tall_table_row_splits_unless_cant_split() {
         let mut t = Table::new(1, 1, 9360, Arc::default());
         t.rows[0].props.cant_split = cant_split;
         t.rows[0].cells[0].blocks = (0..70)
-            .map(|i| Block::para(Paragraph::new(&format!("Row line {i} filling more than one page height."), Arc::default())))
+            .map(|i| {
+                Block::para(Paragraph::new(
+                    &format!("Row line {i} filling more than one page height."),
+                    Arc::default(),
+                ))
+            })
             .collect();
         d.body = vec![Block::Table(Arc::new(t))];
         d
     };
     let mut e = Engine::new();
     let split = e.layout(&make_tbl(false));
-    assert!(split.pages.len() >= 2, "allowSplit tall row should split across pages, got {}", split.pages.len());
+    assert!(
+        split.pages.len() >= 2,
+        "allowSplit tall row should split across pages, got {}",
+        split.pages.len()
+    );
     let atomic = e.layout(&make_tbl(true));
-    assert_eq!(atomic.pages.len(), 1, "cantSplit row stays atomic on one page");
+    assert_eq!(
+        atomic.pages.len(),
+        1,
+        "cantSplit row stays atomic on one page"
+    );
 }
 
 #[test]
@@ -935,13 +1129,25 @@ fn section_end_endnotes_and_multipage_footnote_continuation() {
     p0.section = Some(Arc::new(Section::default()));
     let p1 = Paragraph::new("Section two text", Arc::default());
     d.body = vec![Block::para(p0), Block::para(p1)];
-    d.endnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("Section 1 endnote", Arc::default()))] }]);
+    d.endnotes = Arc::new(vec![Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new(
+            "Section 1 endnote",
+            Arc::default(),
+        ))],
+    }]);
     let mut e = Engine::new();
     let l = e.layout(&d);
     assert_eq!(l.pages.len(), 2);
     // Endnote 1 should land on page 0 (end of section 1), NOT page 1.
-    let on_p0 = l.pages[0].items.iter().any(|it| matches!(it, Item::Para(pp) if pp.story == Story::Endnote(1)));
-    assert!(on_p0, "section-end endnote should render at end of section 1");
+    let on_p0 = l.pages[0]
+        .items
+        .iter()
+        .any(|it| matches!(it, Item::Para(pp) if pp.story == Story::Endnote(1)));
+    assert!(
+        on_p0,
+        "section-end endnote should render at end of section 1"
+    );
 }
 
 #[test]
@@ -953,10 +1159,16 @@ fn bidi_rtl_defaults_right_aligned_and_swaps_indents() {
     d.body = vec![Block::para(p)];
     let mut e = Engine::new();
     let l = e.layout(&d);
-    let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected para") };
+    let Item::Para(pp) = &l.pages[0].items[0] else {
+        panic!("expected para")
+    };
     assert_eq!(pp.layout.geom.align, Align::Right);
     assert!((pp.layout.geom.right - 36.0).abs() < 0.1);
-    assert!(pp.layout.lines[0].left > 200.0, "RTL paragraph should align near right margin: {}", pp.layout.lines[0].left);
+    assert!(
+        pp.layout.lines[0].left > 200.0,
+        "RTL paragraph should align near right margin: {}",
+        pp.layout.lines[0].left
+    );
 }
 
 #[test]
@@ -973,7 +1185,8 @@ fn table_diagonal_borders_emit_line_shapes() {
         .iter()
         .filter_map(|it| match it {
             Item::Shape { drawing, .. }
-                if drawing.parts.len() == 1 && matches!(&drawing.parts[0].geom, Geom::Preset(p, _) if &**p == "line") =>
+                if drawing.parts.len() == 1
+                    && matches!(&drawing.parts[0].geom, Geom::Preset(p, _) if &**p == "line") =>
             {
                 Some(drawing.parts[0].flip_v)
             }
@@ -988,9 +1201,11 @@ fn table_vertical_text_direction_emits_rotated_shape_text() {
     let mut d = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());
     tbl.rows[0].cells[0].props.text_dir = TextDirection::TbRl;
-    tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Top to Bottom", Arc::default()))];
+    tbl.rows[0].cells[0].blocks =
+        vec![Block::para(Paragraph::new("Top to Bottom", Arc::default()))];
     tbl.rows[0].cells[1].props.text_dir = TextDirection::BtLr;
-    tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Bottom to Top", Arc::default()))];
+    tbl.rows[0].cells[1].blocks =
+        vec![Block::para(Paragraph::new("Bottom to Top", Arc::default()))];
     d.body = vec![Block::Table(Arc::new(tbl))];
     let mut e = Engine::new();
     let l = e.layout(&d);
@@ -1013,10 +1228,16 @@ fn table_autofit_and_cnf_style_layout() {
     let mut tbl = Table::new(2, 2, 0, Arc::default());
     tbl.grid.clear();
     tbl.props.fixed_layout = false;
-    tbl.props.width = TblWidth { w: 5000, kind: WidthType::Pct };
+    tbl.props.width = TblWidth {
+        w: 5000,
+        kind: WidthType::Pct,
+    };
     for r in &mut tbl.rows {
         for c in &mut r.cells {
-            c.props.width = TblWidth { w: 0, kind: WidthType::Auto };
+            c.props.width = TblWidth {
+                w: 0,
+                kind: WidthType::Auto,
+            };
         }
     }
     tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("ID", Arc::default()))];
@@ -1039,7 +1260,11 @@ fn table_autofit_and_cnf_style_layout() {
     });
     let mut styles = d.styles.styles.clone();
     styles.push(ts);
-    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    d.styles = Arc::new(StyleSheet::new(
+        d.styles.default_chars.clone(),
+        d.styles.default_para.clone(),
+        styles,
+    ));
     d.styles_rev += 1;
     tbl.props.style = Some("GridBlue".into());
     tbl.props.look = Some(r#"<w:tblLook w:val="04A0" w:firstRow="1"/>"#.into());
@@ -1052,13 +1277,19 @@ fn table_autofit_and_cnf_style_layout() {
     let tb = &l.tables[0];
     let w0 = tb.edges[1] - tb.edges[0];
     let w1 = tb.edges[2] - tb.edges[1];
-    assert!(w1 > w0 * 3.0, "autofit should give long col much more width than short col: w0={w0}, w1={w1}");
+    assert!(
+        w1 > w0 * 3.0,
+        "autofit should give long col much more width than short col: w0={w0}, w1={w1}"
+    );
     let header_rects = l.pages[0]
         .items
         .iter()
         .filter(|it| matches!(it, Item::Rect { color, .. } if *color == Rgb(0x112233)))
         .count();
-    assert_eq!(header_rects, 4, "both rows marked with cnfStyle firstRow should receive FirstRow shading");
+    assert_eq!(
+        header_rects, 4,
+        "both rows marked with cnfStyle firstRow should receive FirstRow shading"
+    );
 }
 
 #[test]
@@ -1117,8 +1348,14 @@ fn suppress_line_numbers_and_footnote_restarts() {
     let mut fn2 = Paragraph::new("Note two", Arc::default());
     fn2.insert_object(0, Inline::FootnoteRef(2), &Arc::default());
     d2.footnotes = Arc::new(vec![
-        Note { id: 1, blocks: vec![Block::para(fn1)] },
-        Note { id: 2, blocks: vec![Block::para(fn2)] },
+        Note {
+            id: 1,
+            blocks: vec![Block::para(fn1)],
+        },
+        Note {
+            id: 2,
+            blocks: vec![Block::para(fn2)],
+        },
     ]);
     let l2 = e.layout(&d2);
     assert_eq!(l2.pages.len(), 2);
@@ -1141,10 +1378,14 @@ fn suppress_line_numbers_and_footnote_restarts() {
 
 #[test]
 fn all_187_ecma376_preset_shapes_evaluate_cleanly() {
-    use quire_layout::geom::{FillMod, part_contours, preset_names};
+    use quire_layout::geom::{part_contours, preset_names, FillMod};
 
     let names: Vec<&str> = preset_names().collect();
-    assert_eq!(names.len(), 187, "ECMA-376 defines exactly 187 preset shapes");
+    assert_eq!(
+        names.len(),
+        187,
+        "ECMA-376 defines exactly 187 preset shapes"
+    );
 
     for name in &names {
         let p = ShapePart {
@@ -1171,8 +1412,14 @@ fn all_187_ecma376_preset_shapes_evaluate_cleanly() {
         for c in &cs {
             assert!(c.points.len() >= 2, "preset {name} contour too short");
             for pt in &c.points {
-                assert!(pt[0].is_finite() && pt[1].is_finite(), "preset {name} non-finite pt {pt:?}");
-                assert!(pt[0] > -500.0 && pt[0] < 620.0 && pt[1] > -500.0 && pt[1] < 580.0, "preset {name} wild pt {pt:?}");
+                assert!(
+                    pt[0].is_finite() && pt[1].is_finite(),
+                    "preset {name} non-finite pt {pt:?}"
+                );
+                assert!(
+                    pt[0] > -500.0 && pt[0] < 620.0 && pt[1] > -500.0 && pt[1] < 580.0,
+                    "preset {name} wild pt {pt:?}"
+                );
             }
         }
     }
@@ -1198,8 +1445,12 @@ fn all_187_ecma376_preset_shapes_evaluate_cleanly() {
         effects: ShapeEffects::default(),
     };
     let cube_cs = part_contours(&cube, 100.0, 100.0);
-    assert!(cube_cs.iter().any(|c| c.fill && c.fill_mod == FillMod::LightenLess));
-    assert!(cube_cs.iter().any(|c| c.fill && c.fill_mod == FillMod::DarkenLess));
+    assert!(cube_cs
+        .iter()
+        .any(|c| c.fill && c.fill_mod == FillMod::LightenLess));
+    assert!(cube_cs
+        .iter()
+        .any(|c| c.fill && c.fill_mod == FillMod::DarkenLess));
 
     // Named avLst override (`adj2` on rightArrow without overriding `adj1`) changes head length.
     let arrow = |adj: Vec<(Arc<str>, i64)>| {
@@ -1236,19 +1487,55 @@ fn word_field_evaluation_engine() {
 
     // Header using STYLEREF "Heading 1", SECTION, and SECTIONPAGES.
     let mut hp = Paragraph::new("", Arc::default());
-    hp.insert_object(0, Inline::Field(Field { kind: FieldKind::Other, instr: "STYLEREF \"Heading 1\" \\* Upper".into(), result: "".into() }), &Arc::default());
+    hp.insert_object(
+        0,
+        Inline::Field(Field {
+            kind: FieldKind::Other,
+            instr: "STYLEREF \"Heading 1\" \\* Upper".into(),
+            result: "".into(),
+        }),
+        &Arc::default(),
+    );
     hp.insert_str(hp.len(), " | S", &Arc::default());
-    hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Other, instr: "SECTION".into(), result: "".into() }), &Arc::default());
+    hp.insert_object(
+        hp.len(),
+        Inline::Field(Field {
+            kind: FieldKind::Other,
+            instr: "SECTION".into(),
+            result: "".into(),
+        }),
+        &Arc::default(),
+    );
     hp.insert_str(hp.len(), "/", &Arc::default());
-    hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Other, instr: "SECTIONPAGES \\* ROMAN".into(), result: "".into() }), &Arc::default());
-    Arc::make_mut(&mut d.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hp)] });
+    hp.insert_object(
+        hp.len(),
+        Inline::Field(Field {
+            kind: FieldKind::Other,
+            instr: "SECTIONPAGES \\* ROMAN".into(),
+            result: "".into(),
+        }),
+        &Arc::default(),
+    );
+    Arc::make_mut(&mut d.header_footers).push(HeaderFooter {
+        kind: HfKind::Header,
+        blocks: vec![Block::para(hp)],
+    });
     Arc::make_mut(&mut d.final_section).headers.default = Some(0);
 
     // Heading 1 with a bookmark on page 1.
     let mut h1 = Paragraph::new("Introduction", Arc::default());
     h1.props.style = Some("Heading1".into());
-    h1.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 1, name: "IntroBm".into() } });
-    h1.markers.push(Marker { at: h1.len() as u32, kind: MarkerKind::BookmarkEnd { id: 1 } });
+    h1.markers.push(Marker {
+        at: 0,
+        kind: MarkerKind::BookmarkStart {
+            id: 1,
+            name: "IntroBm".into(),
+        },
+    });
+    h1.markers.push(Marker {
+        at: h1.len() as u32,
+        kind: MarkerKind::BookmarkEnd { id: 1 },
+    });
 
     // Body paragraph testing REF, PAGEREF, SEQ, TITLE, IF, = formula with \#, and NUMWORDS.
     let mut body_p = Paragraph::new("", Arc::default());
@@ -1263,7 +1550,15 @@ fn word_field_evaluation_engine() {
         "NUMWORDS",
     ];
     for instr in flds {
-        body_p.insert_object(body_p.len(), Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: "".into() }), &Arc::default());
+        body_p.insert_object(
+            body_p.len(),
+            Inline::Field(Field {
+                kind: FieldKind::Other,
+                instr: instr.into(),
+                result: "".into(),
+            }),
+            &Arc::default(),
+        );
     }
     d.body = vec![Block::para(h1), Block::para(body_p)];
 
@@ -1275,9 +1570,15 @@ fn word_field_evaluation_engine() {
     let hf_objs: Vec<String> = l.pages[0]
         .hf_items
         .iter()
-        .filter_map(|it| match it { Item::Para(pp) => Some(pp), _ => None })
+        .filter_map(|it| match it {
+            Item::Para(pp) => Some(pp),
+            _ => None,
+        })
         .flat_map(|pp| pp.layout.shaped.objects.iter())
-        .filter_map(|o| match o { quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()), _ => None })
+        .filter_map(|o| match o {
+            quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
         .collect();
     assert_eq!(hf_objs, vec!["INTRODUCTION", "1", "I"]);
 
@@ -1285,13 +1586,28 @@ fn word_field_evaluation_engine() {
     let body_objs: Vec<String> = l.pages[0]
         .items
         .iter()
-        .filter_map(|it| match it { Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp), _ => None })
+        .filter_map(|it| match it {
+            Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp),
+            _ => None,
+        })
         .flat_map(|pp| pp.layout.shaped.objects.iter())
-        .filter_map(|o| match o { quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()), _ => None })
+        .filter_map(|o| match o {
+            quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()),
+            _ => None,
+        })
         .collect();
     assert_eq!(
         body_objs,
-        vec!["Introduction", "1", "1", "2", "Quarterly Report", "Pass", "$1,234.50", "1"]
+        vec![
+            "Introduction",
+            "1",
+            "1",
+            "2",
+            "Quarterly Report",
+            "Pass",
+            "$1,234.50",
+            "1"
+        ]
     );
 }
 
@@ -1319,11 +1635,28 @@ fn word_justify_compression_and_html_auto_spacing_compat() {
         d14.styles_rev = next_rev();
         let l15 = eng.layout(&d15);
         let l14 = eng.layout(&d14);
-        let pp15 = l15.pages[0].items.iter().find_map(|i| match i { Item::Para(p) => Some(p), _ => None }).unwrap();
-        let pp14 = l14.pages[0].items.iter().find_map(|i| match i { Item::Para(p) => Some(p), _ => None }).unwrap();
+        let pp15 = l15.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Para(p) => Some(p),
+                _ => None,
+            })
+            .unwrap();
+        let pp14 = l14.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Para(p) => Some(p),
+                _ => None,
+            })
+            .unwrap();
         // Compressed lines must still stay within column width.
         for line in &pp15.layout.lines {
-            assert!(line.right <= pp15.layout.width + 0.5, "justified line overflowed column");
+            assert!(
+                line.right <= pp15.layout.width + 0.5,
+                "justified line overflowed column"
+            );
         }
         if pp15.layout.lines[0].bytes.end > pp14.layout.lines[0].bytes.end {
             found_diff = true;
@@ -1336,8 +1669,20 @@ fn word_justify_compression_and_html_auto_spacing_compat() {
     let mut pa = ParaProps::default();
     pa.before_auto = Some(true);
     pa.after_auto = Some(true);
-    let g_html = ParaGeom::from_props_settings(&pa, &Settings { do_not_use_html_auto_spacing: false, ..Default::default() });
-    let g_word = ParaGeom::from_props_settings(&pa, &Settings { do_not_use_html_auto_spacing: true, ..Default::default() });
+    let g_html = ParaGeom::from_props_settings(
+        &pa,
+        &Settings {
+            do_not_use_html_auto_spacing: false,
+            ..Default::default()
+        },
+    );
+    let g_word = ParaGeom::from_props_settings(
+        &pa,
+        &Settings {
+            do_not_use_html_auto_spacing: true,
+            ..Default::default()
+        },
+    );
     assert_eq!((g_html.before, g_html.after), (14.0, 14.0));
     assert_eq!((g_word.before, g_word.after), (5.0, 5.0));
 }
@@ -1383,7 +1728,10 @@ fn float_allow_overlap_and_layout_in_cell() {
         })
         .collect();
     assert_eq!(ys_no.len(), 2);
-    assert!(ys_no[1] >= ys_no[0] + 40.0, "allow_overlap=false should push second float below first: {ys_no:?}");
+    assert!(
+        ys_no[1] >= ys_no[0] + 40.0,
+        "allow_overlap=false should push second float below first: {ys_no:?}"
+    );
 
     let mut d_yes = Document::default();
     let mut p_yes = Paragraph::new("Text next to overlapping floats.", Arc::default());
@@ -1400,13 +1748,19 @@ fn float_allow_overlap_and_layout_in_cell() {
         })
         .collect();
     assert_eq!(ys_yes.len(), 2);
-    assert!((ys_yes[1] - ys_yes[0]).abs() < 0.1, "allow_overlap=true should keep same y: {ys_yes:?}");
+    assert!(
+        (ys_yes[1] - ys_yes[0]).abs() < 0.1,
+        "allow_overlap=true should keep same y: {ys_yes:?}"
+    );
 
     // 2. Float anchored inside a table cell with layout_in_cell=true aligns to the cell box
     // (not the full page width) and wraps text inside the cell.
     let mut dt = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());
-    let mut cp = Paragraph::new("Cell text that wraps around a right-aligned float inside the first cell of the table.", Arc::default());
+    let mut cp = Paragraph::new(
+        "Cell text that wraps around a right-aligned float inside the first cell of the table.",
+        Arc::default(),
+    );
     cp.insert_object(
         0,
         Inline::Image(Image {
@@ -1441,7 +1795,10 @@ fn float_allow_overlap_and_layout_in_cell() {
         .expect("cell float image");
     // Column 0 spans 72..306pt (width 234pt); with layout_in_cell=true, right-aligned 50pt float
     // must land inside column 0 (~250pt), NOT near the page right edge (562pt).
-    assert!(img_x < 310.0, "layout_in_cell=true float escaped table cell: x={img_x}");
+    assert!(
+        img_x < 310.0,
+        "layout_in_cell=true float escaped table cell: x={img_x}"
+    );
 }
 
 #[test]
@@ -1451,7 +1808,10 @@ fn compat_split_pg_break_and_dont_break_wrapped_tables() {
     // 1. w:splitPgBreakAndParaMark emits a trailing empty paragraph-mark line on page 2.
     let mut d_modern = Document::default();
     d_modern.body = vec![
-        Block::para(Paragraph::new(&format!("Page one{PAGE_BREAK}"), Arc::default())),
+        Block::para(Paragraph::new(
+            &format!("Page one{PAGE_BREAK}"),
+            Arc::default(),
+        )),
         Block::para(Paragraph::new("Top of page two", Arc::default())),
     ];
     let mut d_legacy = d_modern.clone();
@@ -1485,11 +1845,16 @@ fn compat_split_pg_break_and_dont_break_wrapped_tables() {
         let mut d = Document::default();
         Arc::make_mut(&mut d.settings).dont_break_wrapped_tables = dont_break;
         // Fill most of page 1 first.
-        d.body = (0..32).map(|i| Block::para(Paragraph::new(&format!("Filler line {i}"), Arc::default()))).collect();
+        d.body = (0..32)
+            .map(|i| Block::para(Paragraph::new(&format!("Filler line {i}"), Arc::default())))
+            .collect();
         let mut t = Table::new(8, 2, 4000, Arc::default());
         for (ri, r) in t.rows.iter_mut().enumerate() {
             r.props.height = Some((720, HeightRule::Exact));
-            r.cells[0].blocks = vec![Block::para(Paragraph::new(&format!("Row {ri}"), Arc::default()))];
+            r.cells[0].blocks = vec![Block::para(Paragraph::new(
+                &format!("Row {ri}"),
+                Arc::default(),
+            ))];
         }
         t.props.float = Some(TableFloat {
             h_anchor: AnchorRel::Column,
@@ -1505,10 +1870,19 @@ fn compat_split_pg_break_and_dont_break_wrapped_tables() {
     };
     let l_split = eng.layout(&make_float_doc(false));
     let l_whole = eng.layout(&make_float_doc(true));
-    let pages_split: std::collections::BTreeSet<u32> = l_split.tables.iter().map(|t| t.page).collect();
-    let pages_whole: std::collections::BTreeSet<u32> = l_whole.tables.iter().map(|t| t.page).collect();
-    assert!(pages_split.len() >= 2, "expected floating table to split when dontBreakWrappedTables=false: {pages_split:?}");
-    assert_eq!(pages_whole.len(), 1, "expected floating table to stay intact when dontBreakWrappedTables=true: {pages_whole:?}");
+    let pages_split: std::collections::BTreeSet<u32> =
+        l_split.tables.iter().map(|t| t.page).collect();
+    let pages_whole: std::collections::BTreeSet<u32> =
+        l_whole.tables.iter().map(|t| t.page).collect();
+    assert!(
+        pages_split.len() >= 2,
+        "expected floating table to split when dontBreakWrappedTables=false: {pages_split:?}"
+    );
+    assert_eq!(
+        pages_whole.len(),
+        1,
+        "expected floating table to stay intact when dontBreakWrappedTables=true: {pages_whole:?}"
+    );
 }
 
 #[test]
@@ -1520,7 +1894,10 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
     let mut d = Document::default();
     let mut p = Paragraph::new("", Arc::default());
     p.props.line = Some(LineSpacing::Multiple(2.0));
-    p.mark = Arc::new(CharProps { size: Some(32), ..Default::default() });
+    p.mark = Arc::new(CharProps {
+        size: Some(32),
+        ..Default::default()
+    });
     let img_h_pt = 263.0f32;
     let img = Image {
         media: "word/media/test.png".into(),
@@ -1538,7 +1915,10 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
     let l = eng.layout(&d);
     assert_eq!(l.pages.len(), 1);
     let lb = first_line(&l);
-    assert!((lb.baseline - img_h_pt).abs() < 0.5, "baseline should sit at image bottom: {lb:?}");
+    assert!(
+        (lb.baseline - img_h_pt).abs() < 0.5,
+        "baseline should sit at image bottom: {lb:?}"
+    );
     assert!(
         lb.height > img_h_pt + 10.0 && lb.height < img_h_pt + 30.0,
         "double-spaced inline image should add ~1x text leading (~18pt), not 2x image height: {lb:?}"
@@ -1569,7 +1949,10 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
     let lp = eng.layout(&d_fit);
     let one = first_line(&lp);
     let nat = one.fit_height();
-    assert!(one.height > nat + 3.0, "expected 1.5x line height > natural: {one:?}");
+    assert!(
+        one.height > nat + 3.0,
+        "expected 1.5x line height > natural: {one:?}"
+    );
     let body_h_pt = 2.0 * one.height + nat + 1.0; // fits 3 lines by fit_height, not by full height
     let s = Arc::make_mut(&mut d_fit.final_section);
     s.margin_top = 720;
@@ -1585,7 +1968,11 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
         })
         .collect();
     let lf = eng.layout(&d_fit);
-    assert_eq!(lf.pages.len(), 1, "3rd line whose natural height fits should not spill to page 2");
+    assert_eq!(
+        lf.pages.len(),
+        1,
+        "3rd line whose natural height fits should not spill to page 2"
+    );
 }
 
 #[test]
@@ -1597,7 +1984,10 @@ fn fixed_table_wider_than_column_and_builtin_heading_outline() {
     let mut d = Document::default();
     let mut t = Table::new(1, 3, 3000, Arc::default());
     t.grid = vec![3885, 3180, 3960]; // 11025 twips = 551.25 pt (> 468 pt column)
-    t.props.width = TblWidth { w: 11025, kind: WidthType::Dxa };
+    t.props.width = TblWidth {
+        w: 11025,
+        kind: WidthType::Dxa,
+    };
     t.props.indent = Some(-870);
     t.props.fixed_layout = true;
     d.body = vec![Block::Table(Arc::new(t))];
@@ -1620,7 +2010,10 @@ fn fixed_table_wider_than_column_and_builtin_heading_outline() {
     let mut st = Style::para("Heading1", "heading 1");
     st.para.outline_level = None;
     let sheet = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![st]);
-    let props = ParaProps { style: Some("Heading1".into()), ..Default::default() };
+    let props = ParaProps {
+        style: Some("Heading1".into()),
+        ..Default::default()
+    };
     let resolved = sheet.resolve_para(&props, &Numbering::default());
     assert_eq!(resolved.outline_level, Some(0));
 }
@@ -1630,7 +2023,10 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
     let mut eng = Engine::new();
 
     // 1. Trailing spaces at line end are not underlined unless w:ulTrailSpace is enabled.
-    let ul = Arc::new(CharProps { underline: Some(Underline::Single), ..Default::default() });
+    let ul = Arc::new(CharProps {
+        underline: Some(Underline::Single),
+        ..Default::default()
+    });
     let mut d_ul = Document::default();
     d_ul.body = vec![Block::para(Paragraph::new("Hello   ", ul.clone()))];
     let l_default = eng.layout(&d_ul);
@@ -1661,7 +2057,10 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
     let mut p2 = Paragraph::new("Top of page 2", Arc::default());
     p2.props.space_before = Some(720); // 36pt
     d_sb.body = vec![
-        Block::para(Paragraph::new(&format!("Page 1{PAGE_BREAK}"), Arc::default())),
+        Block::para(Paragraph::new(
+            &format!("Page 1{PAGE_BREAK}"),
+            Arc::default(),
+        )),
         Block::para(p2),
     ];
     let l_keep = eng.layout(&d_sb);
@@ -1715,7 +2114,10 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
     // 4. w:footnoteLayoutLikeWW8 constrains footnotes in multi-column layout to the active column.
     let mut d_fn = Document::default();
     Arc::make_mut(&mut d_fn.final_section).columns = 2;
-    let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let sup = Arc::new(CharProps {
+        vert_align: Some(VertAlign::Super),
+        ..Default::default()
+    });
     let mut p = Paragraph::new("Col text", Arc::default());
     p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
     d_fn.body = vec![Block::para(p)];
@@ -1748,7 +2150,14 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
 }
 
 fn para_layouts(l: &DocLayout) -> Vec<Arc<ParaLayout>> {
-    l.pages.iter().flat_map(|p| p.items.iter()).filter_map(|i| match i { Item::Para(p) => Some(p.layout.clone()), _ => None }).collect()
+    l.pages
+        .iter()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|i| match i {
+            Item::Para(p) => Some(p.layout.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -1771,7 +2180,12 @@ fn auto_hyphenation_zone_limit_and_soft_hyphens() {
         let l = e.layout(d);
         let pl = para_layouts(&l).remove(0);
         for line in &pl.lines {
-            assert!(line.right <= pl.width + 0.5, "line overflows: {} > {}", line.right, pl.width);
+            assert!(
+                line.right <= pl.width + 0.5,
+                "line overflows: {} > {}",
+                line.right,
+                pl.width
+            );
         }
         let n = pl.lines.iter().filter(|l| l.hyphen).count();
         assert_eq!(n, pl.leaders.iter().filter(|ld| &*ld.text == "-").count());
@@ -1816,13 +2230,17 @@ fn doc_grid_lines_snap_body_line_heights() {
     // two pitches; `w:snapToGrid="0"` and table cells keep natural heights.
     let mut d = doc(&[("one", None), ("two", None), ("big", None), ("free", None)]);
     single(&mut d, "Calibri", 22);
-    Arc::make_mut(&mut d.final_section).extra = Some(r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#.into());
+    Arc::make_mut(&mut d.final_section).extra =
+        Some(r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#.into());
     if let Block::Para(p) = &mut d.body[1] {
         Arc::make_mut(p).props.line = Some(LineSpacing::Multiple(1.5));
     }
     if let Block::Para(p) = &mut d.body[2] {
         let p = Arc::make_mut(p);
-        let props = Arc::new(CharProps { size: Some(48), ..Default::default() });
+        let props = Arc::new(CharProps {
+            size: Some(48),
+            ..Default::default()
+        });
         p.runs[0].props = props;
     }
     if let Block::Para(p) = &mut d.body[3] {
@@ -1850,7 +2268,10 @@ fn ligature_glyphs_keep_all_text_for_pdf_extraction() {
     // covered by some glyph's text range, or PDF copy/search loses letters ("after" → "afer").
     let mut e = Engine::new();
     let d = Document::default();
-    let props = CharProps { fonts: Fonts::all("Calibri"), ..Default::default() };
+    let props = CharProps {
+        fonts: Fonts::all("Calibri"),
+        ..Default::default()
+    };
     let (st, _) = e.shaper.draw_style(&d, None, &props);
     let text = "Left after office fifty flow";
     let mut covered = vec![false; text.len()];
@@ -1859,7 +2280,16 @@ fn ligature_glyphs_keep_all_text_for_pdf_extraction() {
             covered[r].iter_mut().for_each(|c| *c = true);
         }
     }
-    assert!(covered.iter().all(|&c| c), "uncovered bytes: {:?}", covered.iter().enumerate().filter(|(_, c)| !**c).map(|(i, _)| &text[i..i + 1]).collect::<Vec<_>>());
+    assert!(
+        covered.iter().all(|&c| c),
+        "uncovered bytes: {:?}",
+        covered
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !**c)
+            .map(|(i, _)| &text[i..i + 1])
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -1868,7 +2298,12 @@ fn positional_tabs_align_to_margins_and_indents() {
     // ends at the right margin, regardless of tab stops; relativeTo="indent" uses the indents.
     let mut d = doc(&[("", None)]);
     single(&mut d, "Calibri", 22);
-    let ptab = |align: &str, rel: &str| Inline::Opaque(format!(r#"<w:ptab w:relativeTo="{rel}" w:alignment="{align}" w:leader="none"/>"#).into());
+    let ptab = |align: &str, rel: &str| {
+        Inline::Opaque(
+            format!(r#"<w:ptab w:relativeTo="{rel}" w:alignment="{align}" w:leader="none"/>"#)
+                .into(),
+        )
+    };
     if let Block::Para(p) = &mut d.body[0] {
         let p = Arc::make_mut(p);
         p.insert_str(0, "Left", &Arc::default());
@@ -1887,7 +2322,10 @@ fn positional_tabs_align_to_margins_and_indents() {
         (f.x, f.x + f.w)
     };
     let (m0, m1) = x_of("Mid");
-    assert!(((m0 + m1) / 2.0 - w / 2.0).abs() < 0.5, "mid {m0}..{m1} in {w}");
+    assert!(
+        ((m0 + m1) / 2.0 - w / 2.0).abs() < 0.5,
+        "mid {m0}..{m1} in {w}"
+    );
     assert!((x_of("Right").1 - w).abs() < 0.5);
     assert_eq!(pl.lines.len(), 1);
 
@@ -1903,5 +2341,43 @@ fn positional_tabs_align_to_margins_and_indents() {
     let pl = para_layouts(&l).remove(0);
     let at = pl.shaped.text.find("Right").unwrap() as u32;
     let f = pl.frags.iter().find(|f| f.bytes.start == at).unwrap();
-    assert!((f.x + f.w - (pl.width - 72.0)).abs() < 0.5, "{} vs {}", f.x + f.w, pl.width - 72.0);
+    assert!(
+        (f.x + f.w - (pl.width - 72.0)).abs() < 0.5,
+        "{} vs {}",
+        f.x + f.w,
+        pl.width - 72.0
+    );
+}
+
+#[test]
+fn hide_mark_empty_cells_add_no_row_height() {
+    // A row of empty `w:hideMark` cells collapses to its explicit height (Word spacer rows),
+    // while a cell with text still sizes its row.
+    let mut eng = Engine::new();
+    let table_h = |hide: bool, text: bool, eng: &mut Engine| {
+        let mut d = Document::default();
+        let mut t = Table::new(2, 2, 4000, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Header", Arc::default()))];
+        t.rows[1].props.height = Some((60, HeightRule::AtLeast));
+        for c in &mut t.rows[1].cells {
+            c.props.hide_mark = hide;
+        }
+        if text {
+            t.rows[1].cells[1].blocks = vec![Block::para(Paragraph::new("x", Arc::default()))];
+        }
+        d.body = vec![Block::Table(Arc::new(t))];
+        let l = eng.layout(&d);
+        l.tables[0].bottom - l.tables[0].top
+    };
+    let normal = table_h(false, false, &mut eng);
+    let hidden = table_h(true, false, &mut eng);
+    let with_text = table_h(true, true, &mut eng);
+    assert!(
+        normal - hidden > 8.0,
+        "hideMark row should collapse: {normal} vs {hidden}"
+    );
+    assert!(
+        (with_text - normal).abs() < 0.5,
+        "a cell with text keeps the row height: {with_text} vs {normal}"
+    );
 }

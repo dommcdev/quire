@@ -1214,6 +1214,7 @@ impl Reader<'_> {
                             }
                             "w:tcMar" => cp.margins = read_margins(c),
                             "w:cnfStyle" => cp.cnf_style = read_cnf_style(c),
+                            "w:hideMark" => cp.hide_mark = c.on(),
                             _ => {}
                         }
                     }

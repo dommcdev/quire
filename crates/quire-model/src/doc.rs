@@ -612,6 +612,9 @@ pub struct CellProps {
     pub margins: Margins,
     /// `w:cnfStyle` 12-bit conditional table-style mask (0 = unset; kept in `extra` verbatim).
     pub cnf_style: u16,
+    /// `w:hideMark`: an empty cell's paragraph mark doesn't count toward the row height
+    /// (kept in `extra` verbatim).
+    pub hide_mark: bool,
     /// Preserved cell-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,

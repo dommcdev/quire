@@ -468,6 +468,12 @@ pub(crate) fn layout_table(
                         .iter()
                         .map(|it| offset(it, col_x[col] + ml, mt))
                         .collect();
+                    // `w:hideMark`: an empty cell's paragraph mark adds no height to the row.
+                    let hidden_mark = cell.props.hide_mark
+                        && cell.blocks.iter().all(|b| matches!(b, Block::Para(p) if p.text.is_empty()));
+                    if hidden_mark {
+                        content_h = 0.0;
+                    }
                     row_h = row_h.max(content_h + mt + mb);
                 }
             }
