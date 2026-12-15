@@ -671,6 +671,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     continue;
                 }
                 Kind::Tab => continue,
+                // Floating (anchored) objects sit outside the line.
+                Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })) => continue,
                 _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind

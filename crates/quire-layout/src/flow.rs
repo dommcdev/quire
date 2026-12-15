@@ -861,6 +861,8 @@ struct Paginator<'a> {
     /// Spacing left by the paragraphs before an explicit page/section break: Word subtracts its
     /// space after from the space before of the first paragraph on the new page.
     carry: Option<Prev>,
+    /// The section after the one being placed starts continuously (on the same page).
+    next_continuous: bool,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
     prev: Option<Prev>,
@@ -1045,13 +1047,18 @@ impl<'a> Paginator<'a> {
                 Block::Para(para)
                     if para.text.is_empty()
                         && para.section.is_some()
-                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_))) || (self.at_top && self.after_pg_brk)) =>
+                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_))) || (self.at_top && self.after_pg_brk) || self.next_continuous) =>
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
+                    let g = &pl.geom;
                     if self.at_top {
-                        let g = &pl.geom;
                         let after = self.carry.as_ref().map_or(0.0, |c| c.after).max(g.after);
                         self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders });
+                    } else {
+                        // Its space after only consolidates with the next paragraph's space before.
+                        let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders });
+                        self.pending_after = self.pending_after.max(g.after);
                     }
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
@@ -1353,11 +1360,16 @@ impl<'a> Paginator<'a> {
         if continuous {
             // The new column set starts below everything placed so far on this page, after the
             // previous paragraph's space after.
-            if !self.at_top {
-                self.y += self.pending_after;
+            // Between single-column sections the spacing consolidates across the break (the next
+            // paragraph's space before against this one's space after) like any two paragraphs.
+            let single = self.cols.len() <= 1 && sect.columns <= 1 && sect.column_widths.is_empty();
+            if !single {
+                if !self.at_top {
+                    self.y += self.pending_after;
+                }
+                self.pending_after = 0.0;
+                self.prev = None;
             }
-            self.pending_after = 0.0;
-            self.prev = None;
             self.max_y = self.max_y.max(self.y);
             self.y = self.max_y;
             self.region_top = self.y;
@@ -2218,6 +2230,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         at_top: true,
         explicit_top: true,
         carry: None,
+        next_continuous: false,
         after_pg_brk: false,
         prev: None,
         pending_after: 0.0,
@@ -2244,6 +2257,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         }
         p.begin_section(eng, si as u32, sect);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
+        let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
+        p.next_continuous = next_continuous && one_col(sect) && sections.get(si + 1).is_some_and(|(_, n)| one_col(n));
         if p.cols.len() > 1 && next_continuous {
             p.place_balanced(eng, range.clone(), &mut counter);
         } else {

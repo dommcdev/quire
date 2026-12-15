@@ -2514,6 +2514,74 @@ fn space_after_before_a_break_consolidates_with_next_pages_space_before() {
 }
 
 #[test]
+fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
+    // "A" (20pt after) / empty paragraph ending a section (100pt after) / continuous section with
+    // "B" (20pt before): the break's paragraph takes no height and B sits max(after, before) =
+    // 100pt below A, not A's 20 + the mark's line + 100 + 20.
+    let mut a = Paragraph::new("A", Arc::default());
+    a.props.space_after = Some(400);
+    let mut mark = Paragraph::default();
+    mark.props.space_after = Some(2000);
+    mark.section = Some(Arc::new(Section::default()));
+    let mut b = Paragraph::new("B", Arc::default());
+    b.props.space_before = Some(400);
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.final_section).start = SectionStart::Continuous;
+    d.body = vec![Block::para(a), Block::para(mark), Block::para(b)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let ps: Vec<&ParaPlace> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    let a_bottom = ps[0].line_top(0) + ps[0].layout.lines[0].height;
+    let b_top = ps[2].line_top(0);
+    assert!(
+        (b_top - a_bottom - 100.0).abs() < 0.1,
+        "{}",
+        b_top - a_bottom
+    );
+}
+
+#[test]
+fn floating_objects_do_not_size_lines() {
+    // A 2pt space plus an anchored shape: the line is a 2pt line, not the shape run's font size.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Calibri", 22);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let tiny = Arc::new(CharProps {
+            size: Some(4),
+            ..Default::default()
+        });
+        p.mark = tiny.clone();
+        p.insert_str(0, " ", &tiny);
+        let img = Inline::Image(Image {
+            media: "word/media/box.png".into(),
+            cx: units::pt_to_emu(72.0),
+            cy: units::pt_to_emu(72.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::None,
+                ..Default::default()
+            }),
+            source_xml: None,
+        });
+        p.insert_object(p.len(), img, &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    assert!(pl.lines[0].height < 4.0, "{}", pl.lines[0].height);
+}
+
+#[test]
 fn spaces_do_not_size_lines_with_text() {
     // 72pt spaces between 11pt words: the line stays an 11pt line (Word ignores whitespace size).
     let mut d = doc(&[("", None)]);
