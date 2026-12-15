@@ -177,6 +177,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
             k.push(("w:u", format!("<w:u w:val=\"{}\"/>", u.as_ooxml())));
         }
     }
+    if let Some(b) = &c.border {
+        k.push(("w:bdr", border_xml("w:bdr", b)));
+    }
     if let Some(s) = shd {
         k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
     }

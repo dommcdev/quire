@@ -152,6 +152,53 @@ pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f
     out
 }
 
+/// Character border boxes (`w:bdr`) on line `li`: runs of adjacent fragments with the same
+/// border merge into one box. Each is `(x, w, top, bottom, border)` with `x` column-relative and
+/// `top`/`bottom` relative to the baseline (negative = above).
+pub fn char_border_boxes(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32, Border)> {
+    let sh = &pl.shaped;
+    let mut out: Vec<(f32, f32, f32, f32, Border)> = Vec::new();
+    let mut last_end: Option<u32> = None;
+    for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+        let st = &sh.styles[f.style as usize];
+        let Some(b) = st.border else {
+            last_end = None;
+            continue;
+        };
+        let pad = (b.space as f32).min(31.0);
+        let (top, bottom) = (-(st.css_ascent + st.shift), st.css_descent - st.shift);
+        match out.last_mut() {
+            Some(o) if o.4 == b && last_end.is_some_and(|e| e >= f.bytes.start) => {
+                o.1 = f.x + f.w + pad - o.0;
+                o.2 = o.2.min(top);
+                o.3 = o.3.max(bottom);
+            }
+            _ => out.push((f.x - pad, f.w + 2.0 * pad, top, bottom, b)),
+        }
+        last_end = Some(f.bytes.end);
+    }
+    out
+}
+
+/// The four edges of each character border box on line `li` as `(x, y, w, h, colour, style)`
+/// rectangles, `x` column-relative and `y` relative to the baseline, for renderers to dash/fill.
+pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32, Rgb, BorderStyle)> {
+    let mut out = Vec::new();
+    for (x, w, top, bottom, b) in char_border_boxes(pl, li) {
+        let t = b.width_pt();
+        let c = match b.color {
+            Color::Rgb(c) => c,
+            _ => Rgb::BLACK,
+        };
+        let (y0, y1) = (top - t, bottom);
+        out.push((x - t, y0, w + 2.0 * t, t, c, b.style));
+        out.push((x - t, y1, w + 2.0 * t, t, c, b.style));
+        out.push((x - t, y0, t, y1 - y0 + t, c, b.style));
+        out.push((x + w, y0, t, y1 - y0 + t, c, b.style));
+    }
+    out
+}
+
 /// Column-relative `(x, w)` underline spans for `frag`: a single span normally, or one span per
 /// non-whitespace word for `Underline::Words`.
 pub fn underline_spans(pl: &ParaLayout, f: &Frag, style: Underline) -> Vec<(f32, f32)> {

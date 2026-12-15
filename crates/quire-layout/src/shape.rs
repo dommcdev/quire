@@ -41,6 +41,8 @@ pub struct DrawStyle {
     pub underline_thickness: f32,
     /// Glyph advances in points for tab leaders `[Dot, Hyphen, Underscore, MiddleDot]`.
     pub leader_adv: [f32; 4],
+    /// Character border (`w:bdr`) boxed around the text.
+    pub border: Option<Border>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +263,7 @@ impl Shaper {
             underline_pos: -size * 0.1,
             underline_thickness: size * 0.06,
             leader_adv: [size * 0.28, size * 0.33, size * 0.55, size * 0.28],
+            border: c.border.filter(|b| b.style != BorderStyle::None),
         };
         (style, full)
     }

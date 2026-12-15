@@ -1209,7 +1209,13 @@ pub fn run_compat(args: &[String]) {
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let bytes = fs::read(path).expect("read docx");
         let t0 = Instant::now();
-        let doc = quire_formats::open(&bytes, &path.to_string_lossy()).expect("open");
+        let doc = match quire_formats::open(&bytes, &path.to_string_lossy()) {
+            Ok(d) => d,
+            Err(e) => {
+                println!("{stem:<32} OPEN ERROR: {e}");
+                continue;
+            }
+        };
         let open_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         eng.clear_cache();

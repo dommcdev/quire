@@ -179,6 +179,11 @@ impl Ctx<'_> {
             {
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
             }
+            for (x, y, w, h, c, style) in quire_layout::char_border_edges(&pl, li) {
+                for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
+                    fill_rect(s, x, y, w, h, c);
+                }
+            }
             for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
                 let st = sh.styles[ld.style as usize].clone();
                 let t = ld.text.to_string();

@@ -866,18 +866,34 @@ fn underline_styles_and_colors_roundtrip() {
     let mut doc = Document::default();
     doc.body.clear();
     let cases = [
-        ("Double red", Underline::Double, Some(Color::Rgb(Rgb(0xCC0000)))),
-        ("Wave blue", Underline::Wave, Some(Color::Rgb(Rgb(0x1155CC)))),
-        ("Words only", Underline::Words, Some(Color::Rgb(Rgb(0x228833)))),
+        (
+            "Double red",
+            Underline::Double,
+            Some(Color::Rgb(Rgb(0xCC0000))),
+        ),
+        (
+            "Wave blue",
+            Underline::Wave,
+            Some(Color::Rgb(Rgb(0x1155CC))),
+        ),
+        (
+            "Words only",
+            Underline::Words,
+            Some(Color::Rgb(Rgb(0x228833))),
+        ),
         ("Thick auto", Underline::Thick, None),
     ];
     for (text, u, col) in cases {
         let mut c = CharProps::default();
         c.underline = Some(u);
         c.underline_color = col;
-        doc.body.push(Block::para(Paragraph::new(text, Arc::new(c))));
+        doc.body
+            .push(Block::para(Paragraph::new(text, Arc::new(c))));
     }
-    for (fmt, name) in [(quire_formats::SaveFormat::Docx, "u.docx"), (quire_formats::SaveFormat::Odt, "u.odt")] {
+    for (fmt, name) in [
+        (quire_formats::SaveFormat::Docx, "u.docx"),
+        (quire_formats::SaveFormat::Odt, "u.odt"),
+    ] {
         let bytes = quire_formats::save(&doc, fmt).unwrap();
         let back = quire_formats::open(&bytes, name).unwrap();
         for (i, (_, u, col)) in cases.iter().enumerate() {
@@ -885,7 +901,11 @@ fn underline_styles_and_colors_roundtrip() {
             let r = &p.runs[0].props;
             assert_eq!(r.underline, Some(*u), "{name} para {i}");
             if let Some(Color::Rgb(rgb)) = col {
-                assert_eq!(r.underline_color, Some(Color::Rgb(*rgb)), "{name} para {i} color");
+                assert_eq!(
+                    r.underline_color,
+                    Some(Color::Rgb(*rgb)),
+                    "{name} para {i} color"
+                );
             }
         }
     }
@@ -898,9 +918,20 @@ fn page_borders_and_column_separator_roundtrip() {
     s.columns = 2;
     s.column_space = 720;
     s.column_sep = true;
-    let b = Border { style: BorderStyle::Double, size: 12, space: 24, color: Color::Rgb(Rgb(0x336699)) };
+    let b = Border {
+        style: BorderStyle::Double,
+        size: 12,
+        space: 24,
+        color: Color::Rgb(Rgb(0x336699)),
+    };
     s.page_borders = Some(PageBorders {
-        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        borders: Borders {
+            top: Some(b),
+            bottom: Some(b),
+            left: Some(b),
+            right: Some(b),
+            ..Default::default()
+        },
         offset_from: PageBorderOffset::Page,
         first_page_only: true,
         not_first_page: false,
@@ -923,8 +954,8 @@ fn embedded_odttf_font_deobfuscation() {
     let doc = Document::default();
     let guid = "{11223344-5566-7788-99AA-BBCCDDEEFF00}";
     let key: [u8; 16] = [
-        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
-        0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00,
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+        0x00,
     ];
     // Synthetic SFNT header (\x00\x01\x00\x00 ...) obfuscated per OOXML §17.8.1.
     let mut plain = vec![0u8, 1, 0, 0, 0, 12, 0, 128, 0, 3, 0, 64];
@@ -993,7 +1024,10 @@ fn mirror_margins_gutter_top_and_line_numbers_roundtrip() {
     assert!(back.settings.mirror_margins);
     assert!(back.settings.gutter_at_top);
     assert_eq!(back.final_section.gutter, 360);
-    let ln = back.final_section.line_numbers.expect("line numbers preserved");
+    let ln = back
+        .final_section
+        .line_numbers
+        .expect("line numbers preserved");
     assert_eq!(ln.count_by, 5);
     assert_eq!(ln.start, 10);
     assert_eq!(ln.distance, Some(240));
@@ -1010,7 +1044,13 @@ fn tight_and_through_wrap_polygon_roundtrip() {
         0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
     let media = doc.add_media("png", "image/png", png.into());
-    let poly = vec![(10800, 0), (21600, 10800), (10800, 21600), (0, 10800), (10800, 0)];
+    let poly = vec![
+        (10800, 0),
+        (21600, 10800),
+        (10800, 21600),
+        (0, 10800),
+        (10800, 0),
+    ];
     let mut p = Paragraph::new("Wrapped text around polygon.", Arc::default());
     p.insert_object(
         0,
@@ -1044,12 +1084,17 @@ fn tight_and_through_wrap_polygon_roundtrip() {
 fn lazy_zip_media_not_inflated_on_open() {
     let payload: Vec<u8> = (0..16_384).map(|i| (i * 37 % 251) as u8).collect();
     let mut e = Editor::new(Document::default());
-    let media = e.doc.add_media("bin", "application/octet-stream", payload.clone().into());
+    let media = e
+        .doc
+        .add_media("bin", "application/octet-stream", payload.clone().into());
     e.insert_image(media, 40.0, 40.0);
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let opened = quire_formats::open(&bytes, "lazy.docx").unwrap();
     assert_eq!(opened.media.len(), 1);
-    assert!(!opened.media[0].data.is_loaded(), "media should stay compressed until first read");
+    assert!(
+        !opened.media[0].data.is_loaded(),
+        "media should stay compressed until first read"
+    );
     assert_eq!(opened.media[0].data.bytes(), payload.as_slice());
     assert!(opened.media[0].data.is_loaded());
 }
@@ -1076,7 +1121,15 @@ fn typography_scale_kern_outline_shadow_roundtrip() {
 #[test]
 fn inserted_shape_and_chart_roundtrip() {
     let mut e = Editor::new(Document::default());
-    let sh = quire_formats::docx::preset_shape("roundRect", "Callout Box", 180.0, 80.0, Some(Rgb(0xD3E3FD)), Some(Rgb(0x0B57D0)), 1.0);
+    let sh = quire_formats::docx::preset_shape(
+        "roundRect",
+        "Callout Box",
+        180.0,
+        80.0,
+        Some(Rgb(0xD3E3FD)),
+        Some(Rgb(0x0B57D0)),
+        1.0,
+    );
     e.insert_inline(Inline::Shape(Arc::new(sh)));
     e.enter();
     let ch = quire_formats::docx::chart_drawing(
@@ -1091,22 +1144,39 @@ fn inserted_shape_and_chart_roundtrip() {
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "shapes_chart.docx").unwrap();
     let p0 = back.para(Story::Body, &[0]).unwrap();
-    let Some(Inline::Shape(d0)) = p0.objects.first() else { panic!("shape missing") };
-    assert_eq!(d0.parts[0].text[0].as_para().unwrap().plain_text(), "Callout Box");
+    let Some(Inline::Shape(d0)) = p0.objects.first() else {
+        panic!("shape missing")
+    };
+    assert_eq!(
+        d0.parts[0].text[0].as_para().unwrap().plain_text(),
+        "Callout Box"
+    );
     let p1 = back.para(Story::Body, &[1]).unwrap();
-    let Some(Inline::Shape(d1)) = p1.objects.first() else { panic!("chart missing") };
-    assert!(d1.parts.len() >= 5, "grouped chart should preserve parts, got {}", d1.parts.len());
+    let Some(Inline::Shape(d1)) = p1.objects.first() else {
+        panic!("chart missing")
+    };
+    assert!(
+        d1.parts.len() >= 5,
+        "grouped chart should preserve parts, got {}",
+        d1.parts.len()
+    );
 }
 
 #[test]
 fn rtf_roundtrip_formatting_unicode_and_tables() {
     let mut e = Editor::new(Document::default());
     e.type_text("Hello Café ");
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 5),
+    };
     e.toggle_bold();
     e.set_color(Some(Rgb(0xCC2200)));
     e.set_align(Align::Center);
-    e.move_to(Pos::body(&[0], e.doc.para(Story::Body, &[0]).unwrap().len()), false);
+    e.move_to(
+        Pos::body(&[0], e.doc.para(Story::Body, &[0]).unwrap().len()),
+        false,
+    );
     e.enter();
     e.insert_table(2, 2);
     e.type_text("A1");
@@ -1118,7 +1188,10 @@ fn rtf_roundtrip_formatting_unicode_and_tables() {
     assert_eq!(p0.props.align, Some(Align::Center));
     assert_eq!(p0.runs[0].props.bold, Some(true));
     assert_eq!(p0.runs[0].props.color, Some(Color::Rgb(Rgb(0xCC2200))));
-    assert!(back.body.iter().any(|b| matches!(b, Block::Table(t) if t.rows.len() == 2)));
+    assert!(back
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Table(t) if t.rows.len() == 2)));
 }
 
 #[test]
@@ -1137,24 +1210,44 @@ fn epub_export_valid_package() {
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Epub).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     assert_eq!(zip.name_for_index(0), Some("mimetype"));
-    assert_eq!(zip.by_index(0).unwrap().compression(), zip::CompressionMethod::Stored);
+    assert_eq!(
+        zip.by_index(0).unwrap().compression(),
+        zip::CompressionMethod::Stored
+    );
     let mut nav = String::new();
     std::io::Read::read_to_string(&mut zip.by_name("OEBPS/nav.xhtml").unwrap(), &mut nav).unwrap();
-    assert!(nav.contains("Chapter One"), "nav should contain heading: {nav}");
+    assert!(
+        nav.contains("Chapter One"),
+        "nav should contain heading: {nav}"
+    );
     let mut content = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("OEBPS/content.xhtml").unwrap(), &mut content).unwrap();
-    assert!(content.contains("Footnote body"), "content should include footnotes: {content}");
+    std::io::Read::read_to_string(
+        &mut zip.by_name("OEBPS/content.xhtml").unwrap(),
+        &mut content,
+    )
+    .unwrap();
+    assert!(
+        content.contains("Footnote body"),
+        "content should include footnotes: {content}"
+    );
 }
 
 #[test]
 fn markdown_tables_and_footnotes_roundtrip() {
     let md = "# Title\n\nIntro with note[^1].\n\n| Name | Score |\n| --- | --- |\n| Alice | 95 |\n| Bob | 88 |\n\n[^1]: Footnote explanation.\n";
     let doc = quire_formats::open(md.as_bytes(), "doc.md").unwrap();
-    assert!(doc.body.iter().any(|b| matches!(b, Block::Table(t) if t.rows.len() == 3)));
+    assert!(doc
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Table(t) if t.rows.len() == 3)));
     assert_eq!(doc.footnotes.len(), 1);
-    let out = String::from_utf8(quire_formats::save(&doc, quire_formats::SaveFormat::Md).unwrap()).unwrap();
+    let out = String::from_utf8(quire_formats::save(&doc, quire_formats::SaveFormat::Md).unwrap())
+        .unwrap();
     assert!(out.contains("| Alice | 95 |"), "{out}");
-    assert!(out.contains("[^1]") && out.contains("[^1]: Footnote explanation."), "{out}");
+    assert!(
+        out.contains("[^1]") && out.contains("[^1]: Footnote explanation."),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1162,7 +1255,10 @@ fn tracked_format_changes_roundtrip_and_accept_reject() {
     let mut e = Editor::new(Document::default());
     e.type_text("Important clause");
     e.suggesting = Some(("Editor".into(), "2026-12-14T14:15:00Z".into()));
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 9) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 9),
+    };
     e.toggle_bold();
     e.set_align(Align::Center);
     assert!(e.doc.changes().iter().any(|c| c.kind == RevKind::Format));
@@ -1196,11 +1292,20 @@ fn tracked_format_changes_roundtrip_and_accept_reject() {
 fn drop_cap_roundtrip() {
     let mut doc = Document::default();
     let mut p = Paragraph::new("Once upon a time in a quiet valley.", Arc::default());
-    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    p.props.drop_cap = Some(DropCap {
+        kind: DropCapKind::Drop,
+        lines: 3,
+    });
     doc.body = vec![Block::para(p)];
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "dc.docx").unwrap();
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().props.drop_cap, Some(DropCap { kind: DropCapKind::Drop, lines: 3 }));
+    assert_eq!(
+        back.para(Story::Body, &[0]).unwrap().props.drop_cap,
+        Some(DropCap {
+            kind: DropCapKind::Drop,
+            lines: 3
+        })
+    );
 }
 
 #[test]
@@ -1219,14 +1324,17 @@ fn edit_chart_data_updates_cached_chart_xml() {
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
         for (name, body) in &files {
-            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             z.write_all(body.as_bytes()).unwrap();
         }
         z.finish().unwrap();
     }
     let mut doc = quire_formats::open(&bytes, "chart.docx").unwrap();
     let p = doc.para_mut(Story::Body, &[0]).unwrap();
-    let Some(Inline::Shape(d)) = p.objects.first_mut() else { panic!("no chart") };
+    let Some(Inline::Shape(d)) = p.objects.first_mut() else {
+        panic!("no chart")
+    };
     assert_eq!(d.chart_data.as_ref().unwrap().title, "Old Title");
     quire_formats::docx::update_chart_drawing(
         Arc::make_mut(d),
@@ -1237,7 +1345,9 @@ fn edit_chart_data_updates_cached_chart_xml() {
     );
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let reopened = quire_formats::open(&saved, "chart.docx").unwrap();
-    let Some(Inline::Shape(d2)) = reopened.para(Story::Body, &[0]).unwrap().objects.first() else { panic!("no chart after save") };
+    let Some(Inline::Shape(d2)) = reopened.para(Story::Body, &[0]).unwrap().objects.first() else {
+        panic!("no chart after save")
+    };
     let cd2 = d2.chart_data.as_ref().unwrap();
     assert_eq!(cd2.title, "Updated Title");
     assert_eq!(&*cd2.kind, "line");
@@ -1252,7 +1362,13 @@ fn odt_page_borders_column_sep_textbox_and_mathml() {
     s.column_sep = true;
     let b = Border::single(8, Rgb(0x114488));
     s.page_borders = Some(PageBorders {
-        borders: Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), ..Default::default() },
+        borders: Borders {
+            top: Some(b),
+            bottom: Some(b),
+            left: Some(b),
+            right: Some(b),
+            ..Default::default()
+        },
         offset_from: PageBorderOffset::Text,
         first_page_only: false,
         not_first_page: false,
@@ -1283,7 +1399,10 @@ fn odt_page_borders_column_sep_textbox_and_mathml() {
     }
     let math_doc = quire_formats::open(&odt_buf, "math.odt").unwrap();
     let mp = math_doc.para(Story::Body, &[0]).unwrap();
-    assert!(mp.objects.iter().any(|o| matches!(o, Inline::Opaque(x) if x.contains("<m:f>") && x.contains("<m:num>"))));
+    assert!(mp
+        .objects
+        .iter()
+        .any(|o| matches!(o, Inline::Opaque(x) if x.contains("<m:f>") && x.contains("<m:num>"))));
 }
 
 #[test]
@@ -1317,7 +1436,9 @@ fn shape_resize_recolor_and_wrap_roundtrip() {
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "shape-edit.docx").unwrap();
     let p = back.para(Story::Body, &[0]).unwrap();
-    let Some(Inline::Shape(d)) = p.objects.first() else { panic!("expected shape") };
+    let Some(Inline::Shape(d)) = p.objects.first() else {
+        panic!("expected shape")
+    };
     assert!((units::emu_to_pt(d.cx) - 240.0).abs() < 0.5);
     assert!((units::emu_to_pt(d.cy) - 96.0).abs() < 0.5);
     let a = d.anchor.as_ref().expect("shape should be anchored");
@@ -1331,16 +1452,25 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());
     tbl.rows[0].cells[0].props.diag_down = Some(Border::single(8, Rgb(0x1A73E8)));
-    tbl.rows[0].cells[1].props.diag_up = Some(Border { style: BorderStyle::Dashed, size: 6, space: 0, color: Color::Rgb(Rgb(0xD93025)) });
+    tbl.rows[0].cells[1].props.diag_up = Some(Border {
+        style: BorderStyle::Dashed,
+        size: 6,
+        space: 0,
+        color: Color::Rgb(Rgb(0xD93025)),
+    });
     let mut dc = Paragraph::new("Once upon a time there was a drop cap.", Arc::default());
-    dc.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    dc.props.drop_cap = Some(DropCap {
+        kind: DropCapKind::Drop,
+        lines: 3,
+    });
     doc.body = vec![Block::para(dc), Block::Table(Arc::new(tbl))];
 
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     // Verify saved document.xml uses Word's canonical 2-paragraph drop cap format.
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut doc_xml = String::new();
-    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut doc_xml).unwrap();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut doc_xml)
+        .unwrap();
     assert!(doc_xml.contains("<w:framePr w:dropCap=\"drop\""));
     assert!(doc_xml.contains(">O</w:t>"));
     assert!(doc_xml.contains("nce upon a time"));
@@ -1350,10 +1480,24 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
     let back = quire_formats::open(&bytes, "diag-dc.docx").unwrap();
     let p0 = back.para(Story::Body, &[0]).unwrap();
     assert_eq!(p0.plain_text(), "Once upon a time there was a drop cap.");
-    assert_eq!(p0.props.drop_cap, Some(DropCap { kind: DropCapKind::Drop, lines: 3 }));
-    let Block::Table(t) = &back.body[1] else { panic!("expected table") };
-    assert_eq!(t.rows[0].cells[0].props.diag_down.unwrap().color, Color::Rgb(Rgb(0x1A73E8)));
-    assert_eq!(t.rows[0].cells[1].props.diag_up.unwrap().style, BorderStyle::Dashed);
+    assert_eq!(
+        p0.props.drop_cap,
+        Some(DropCap {
+            kind: DropCapKind::Drop,
+            lines: 3
+        })
+    );
+    let Block::Table(t) = &back.body[1] else {
+        panic!("expected table")
+    };
+    assert_eq!(
+        t.rows[0].cells[0].props.diag_down.unwrap().color,
+        Color::Rgb(Rgb(0x1A73E8))
+    );
+    assert_eq!(
+        t.rows[0].cells[1].props.diag_up.unwrap().style,
+        BorderStyle::Dashed
+    );
 }
 
 #[test]
@@ -1368,7 +1512,9 @@ fn table_cell_text_direction_roundtrip() {
 
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "vtext.docx").unwrap();
-    let Block::Table(t) = &back.body[0] else { panic!("expected table") };
+    let Block::Table(t) = &back.body[0] else {
+        panic!("expected table")
+    };
     assert_eq!(t.rows[0].cells[0].props.text_dir, TextDirection::TbRl);
     assert_eq!(t.rows[0].cells[1].props.text_dir, TextDirection::BtLr);
 }
@@ -1383,7 +1529,10 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     st.endnote_start = 3;
     st.endnotes_at_section_end = true;
 
-    let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+    let sup = Arc::new(CharProps {
+        vert_align: Some(VertAlign::Super),
+        ..Default::default()
+    });
     let mut p = Paragraph::new("Body text", Arc::default());
     p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
     p.insert_str(p.len(), " and more", &Arc::default());
@@ -1393,18 +1542,30 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     let mut fn_p = Paragraph::default();
     fn_p.insert_object(0, Inline::FootnoteRef(1), &sup);
     fn_p.insert_str(fn_p.len(), " First footnote.", &Arc::default());
-    Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fn_p)] });
+    Arc::make_mut(&mut doc.footnotes).push(Note {
+        id: 1,
+        blocks: vec![Block::para(fn_p)],
+    });
 
     let mut en_p = Paragraph::default();
     en_p.insert_object(0, Inline::EndnoteRef(1), &sup);
     en_p.insert_str(en_p.len(), " First endnote.", &Arc::default());
-    Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(en_p)] });
+    Arc::make_mut(&mut doc.endnotes).push(Note {
+        id: 1,
+        blocks: vec![Block::para(en_p)],
+    });
 
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "notes-fmt.docx").unwrap();
-    assert_eq!(back.settings.footnote_fmt, Some(quire_model::numbering::NumFormat::Chicago));
+    assert_eq!(
+        back.settings.footnote_fmt,
+        Some(quire_model::numbering::NumFormat::Chicago)
+    );
     assert_eq!(back.settings.footnote_start, 2);
-    assert_eq!(back.settings.endnote_fmt, Some(quire_model::numbering::NumFormat::UpperLetter));
+    assert_eq!(
+        back.settings.endnote_fmt,
+        Some(quire_model::numbering::NumFormat::UpperLetter)
+    );
     assert_eq!(back.settings.endnote_start, 3);
     assert!(back.settings.endnotes_at_section_end);
     assert!(
@@ -1468,21 +1629,31 @@ fn numbering_extra_order_style_link_and_lvl_pstyle() {
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
         for (name, body) in &files {
-            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             z.write_all(body.as_bytes()).unwrap();
         }
         z.finish().unwrap();
     }
     let doc = quire_formats::open(&bytes, "num-link.docx").unwrap();
     // numId=5 -> abstractNumId=1 -> numStyleLink="CustomListStyle" -> abstractNumId=0 -> level 0 (UpperRoman)
-    let lvl = doc.numbering.level(5, 0).expect("numStyleLink should resolve to styleLink levels");
+    let lvl = doc
+        .numbering
+        .level(5, 0)
+        .expect("numStyleLink should resolve to styleLink levels");
     assert_eq!(lvl.format, quire_model::numbering::NumFormat::UpperRoman);
     assert_eq!(lvl.p_style.as_deref(), Some("ChapterHeading"));
 
     // Paragraph with style "ChapterHeading" inherits numbering from w:lvl/w:pStyle even without direct numPr.
     let p = doc.para(Story::Body, &[0]).unwrap();
     let resolved = doc.styles.resolve_para(&p.props, &doc.numbering);
-    assert_eq!(resolved.numbering, Some(Some(NumRef { num_id: 5, level: 0 })));
+    assert_eq!(
+        resolved.numbering,
+        Some(Some(NumRef {
+            num_id: 5,
+            level: 0
+        }))
+    );
 
     // Round-trip save must emit w:numPicBullet before abstractNum and w:numIdMacAtCleanup after w:num.
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
@@ -1490,7 +1661,10 @@ fn numbering_extra_order_style_link_and_lvl_pstyle() {
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 }
 
 #[test]
@@ -1545,17 +1719,29 @@ fn alternate_content_prefers_supported_choice_over_vml_fallback() {
     let doc = quire_formats::open(&bytes, "alt.docx").unwrap();
     let p = doc.para(Story::Body, &[0]).unwrap();
     let Some(Inline::Shape(sh)) = p.objects.first() else {
-        panic!("expected DrawingML Shape from mc:Choice, got {:?}", p.objects);
+        panic!(
+            "expected DrawingML Shape from mc:Choice, got {:?}",
+            p.objects
+        );
     };
-    assert_eq!(sh.parts[0].text[0].as_para().unwrap().plain_text(), "Choice Text");
-    assert!(sh.source_xml.contains("mc:Fallback"), "must preserve full AlternateContent XML");
+    assert_eq!(
+        sh.parts[0].text[0].as_para().unwrap().plain_text(),
+        "Choice Text"
+    );
+    assert!(
+        sh.source_xml.contains("mc:Fallback"),
+        "must preserve full AlternateContent XML"
+    );
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let errs: Vec<_> = quire_formats::docx::validate(&saved)
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 }
 
 #[test]
@@ -1647,11 +1833,17 @@ fn tracked_del_tabs_whole_word_drop_cap_drawing_hlink_and_comment_rels() {
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 
     let doc2 = quire_formats::open(&saved, "combo_rt.docx").unwrap();
     assert_eq!(doc1.plain_text(), doc2.plain_text());
-    assert_eq!(doc1.para_paths(Story::Body).len(), doc2.para_paths(Story::Body).len());
+    assert_eq!(
+        doc1.para_paths(Story::Body).len(),
+        doc2.para_paths(Story::Body).len()
+    );
     assert!(doc2.plain_text().contains("\tDeleted after tab"));
 }
 
@@ -1698,11 +1890,15 @@ fn block_sdt_preserves_sdtpr_through_edit_and_roundtrip() {
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
     let mut saved_xml = String::new();
-    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut saved_xml).unwrap();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut saved_xml)
+        .unwrap();
     assert!(saved_xml.contains("<w:sdt><w:sdtPr><w:alias w:val=\"ContractTitle\"/><w:tag w:val=\"title-tag\"/><w:id w:val=\"12345\"/></w:sdtPr><w:sdtContent>"));
     assert!(saved_xml.contains("Amended Master Services Agreement"));
     assert!(saved_xml.contains("</w:sdtContent></w:sdt><w:p>"));
@@ -1732,14 +1928,20 @@ fn section_footnote_pr_restart_and_suppress_line_numbers_roundtrip() {
         restart: Some(NoteRestart::EachSect),
     });
     p.section = Some(Arc::new(s1));
-    doc.body = vec![Block::para(p), Block::para(Paragraph::new("Body", Arc::default()))];
+    doc.body = vec![
+        Block::para(p),
+        Block::para(Paragraph::new("Body", Arc::default())),
+    ];
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let errs: Vec<_> = quire_formats::docx::validate(&saved)
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 
     let back = quire_formats::open(&saved, "sect_fn.docx").unwrap();
     assert_eq!(back.settings.footnote_restart, NoteRestart::EachPage);
@@ -1802,17 +2004,28 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
     let p = doc.para(Story::Body, &[0]).unwrap();
     assert_eq!(p.objects.len(), 3);
     // 1. RoundRect with textbox
-    let Inline::Shape(s0) = &p.objects[0] else { panic!("expected Shape for v:roundrect") };
-    assert!(matches!(&s0.parts[0].geom, Geom::Preset(n, avs) if &**n == "roundRect" && avs.iter().any(|(k, v)| &**k == "adj" && *v == 25_000)));
-    assert_eq!(s0.parts[0].text[0].as_para().unwrap().plain_text(), "Hello VML Box");
+    let Inline::Shape(s0) = &p.objects[0] else {
+        panic!("expected Shape for v:roundrect")
+    };
+    assert!(
+        matches!(&s0.parts[0].geom, Geom::Preset(n, avs) if &**n == "roundRect" && avs.iter().any(|(k, v)| &**k == "adj" && *v == 25_000))
+    );
+    assert_eq!(
+        s0.parts[0].text[0].as_para().unwrap().plain_text(),
+        "Hello VML Box"
+    );
     assert_eq!(s0.parts[0].v_align, VAlign::Center);
     // 2. Line with dash and arrow
-    let Inline::Shape(s1) = &p.objects[1] else { panic!("expected Shape for v:line") };
+    let Inline::Shape(s1) = &p.objects[1] else {
+        panic!("expected Shape for v:line")
+    };
     assert!(matches!(&s1.parts[0].geom, Geom::Preset(n, _) if &**n == "line"));
     assert_eq!(s1.parts[0].effects.line_dash, LineDash::Dash);
     assert_eq!(s1.parts[0].effects.tail_end, ArrowEnd::Triangle);
     // 3. Group with 2 child shapes
-    let Inline::Shape(s2) = &p.objects[2] else { panic!("expected Shape for v:group") };
+    let Inline::Shape(s2) = &p.objects[2] else {
+        panic!("expected Shape for v:group")
+    };
     assert_eq!(s2.parts.len(), 2);
     assert!(matches!(&s2.parts[0].geom, Geom::Preset(n, _) if &**n == "rect"));
     assert!(matches!(&s2.parts[1].geom, Geom::Preset(n, _) if &**n == "ellipse"));
@@ -1823,7 +2036,10 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
     let back = quire_formats::open(&saved, "vml_rt.docx").unwrap();
     let p_back = back.para(Story::Body, &[0]).unwrap();
     assert_eq!(p_back.objects.len(), 3);
@@ -1833,7 +2049,11 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
 #[test]
 fn anchor_allow_overlap_and_layout_in_cell_roundtrip() {
     let mut doc = Document::default();
-    let media = doc.add_media("png", "image/png", vec![137, 80, 78, 71, 13, 10, 26, 10].into());
+    let media = doc.add_media(
+        "png",
+        "image/png",
+        vec![137, 80, 78, 71, 13, 10, 26, 10].into(),
+    );
     let mut p = Paragraph::new("Anchored float", Arc::default());
     p.insert_object(
         0,
@@ -1857,7 +2077,9 @@ fn anchor_allow_overlap_and_layout_in_cell_roundtrip() {
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&saved, "anchor_flags.docx").unwrap();
     let p0 = back.para(Story::Body, &[0]).unwrap();
-    let Inline::Image(img) = &p0.objects[0] else { panic!("expected image") };
+    let Inline::Image(img) = &p0.objects[0] else {
+        panic!("expected image")
+    };
     let a = img.anchor.as_ref().expect("anchor");
     assert!(!a.allow_overlap, "allowOverlap=0 must round-trip");
     assert!(!a.layout_in_cell, "layoutInCell=0 must round-trip");
@@ -1948,14 +2170,20 @@ fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
     let doc = quire_formats::open(&bytes, "phase2.docx").unwrap();
     assert_eq!(doc.comments.len(), 1);
     assert_eq!(doc.comments[0].durable_id, Some(0x7ABC_DEF0));
-    assert_eq!(doc.comments[0].date_utc.as_deref(), Some("2026-12-14T10:00:00Z"));
+    assert_eq!(
+        doc.comments[0].date_utc.as_deref(),
+        Some("2026-12-14T10:00:00Z")
+    );
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let errs: Vec<_> = quire_formats::docx::validate(&saved)
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
 
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
     let mut read_str = |name: &str| -> String {
@@ -1964,8 +2192,14 @@ fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
         s
     };
     let out_doc = read_str("word/document.xml");
-    assert!(out_doc.contains("w:element=\"clause\""), "block customXml lost: {out_doc}");
-    assert!(out_doc.contains("<w:permStart"), "permStart lost: {out_doc}");
+    assert!(
+        out_doc.contains("w:element=\"clause\""),
+        "block customXml lost: {out_doc}"
+    );
+    assert!(
+        out_doc.contains("<w:permStart"),
+        "permStart lost: {out_doc}"
+    );
     assert!(out_doc.contains("<w:permEnd"), "permEnd lost: {out_doc}");
     assert!(out_doc.contains("InlineTag"), "inline SDT lost: {out_doc}");
     assert!(out_doc.contains("w:smartTag"), "smartTag lost: {out_doc}");
@@ -1975,10 +2209,16 @@ fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
     let out_ids = read_str("word/commentsIds.xml");
     assert!(out_ids.contains("7ABCDEF0"), "durableId lost: {out_ids}");
     let out_cex = read_str("word/commentsExtensible.xml");
-    assert!(out_cex.contains("2026-12-14T10:00:00Z"), "dateUtc lost: {out_cex}");
+    assert!(
+        out_cex.contains("2026-12-14T10:00:00Z"),
+        "dateUtc lost: {out_cex}"
+    );
 
     let back = quire_formats::open(&saved, "phase2_rt.docx").unwrap();
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "Inline SDT 2026-12-14 Note");
+    assert_eq!(
+        back.para(Story::Body, &[0]).unwrap().plain_text(),
+        "Inline SDT 2026-12-14 Note"
+    );
     assert_eq!(back.comments[0].durable_id, Some(0x7ABC_DEF0));
 }
 
@@ -1988,25 +2228,76 @@ fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
     Arc::make_mut(&mut doc.settings).auto_hyphenation = true;
     let mut p = Paragraph::new("Hyphenation suppressed", Arc::default());
     p.props.suppress_auto_hyphens = Some(true);
-    doc.body = vec![Block::para(p), Block::para(Paragraph::new("soft\u{AD}hyphen", Arc::default()))];
+    doc.body = vec![
+        Block::para(p),
+        Block::para(Paragraph::new("soft\u{AD}hyphen", Arc::default())),
+    ];
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let errs: Vec<_> = quire_formats::docx::validate(&saved)
         .into_iter()
         .filter(|i| i.severity == quire_formats::docx::Severity::Error)
         .collect();
-    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    assert!(
+        errs.is_empty(),
+        "expected 0 validation errors, got: {errs:?}"
+    );
     let back = quire_formats::open(&saved, "hyph.docx").unwrap();
     assert!(back.settings.auto_hyphenation);
     assert_eq!(back.settings.hyphenation_zone, None);
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().props.suppress_auto_hyphens, Some(true));
-    assert_eq!(&*back.para(Story::Body, &[1]).unwrap().text, "soft\u{AD}hyphen");
+    assert_eq!(
+        back.para(Story::Body, &[0])
+            .unwrap()
+            .props
+            .suppress_auto_hyphens,
+        Some(true)
+    );
+    assert_eq!(
+        &*back.para(Story::Body, &[1]).unwrap().text,
+        "soft\u{AD}hyphen"
+    );
 
     // Turning it off removes the setting.
     let mut off = back.clone();
     Arc::make_mut(&mut off.settings).auto_hyphenation = false;
     let saved = quire_formats::save(&off, quire_formats::SaveFormat::Docx).unwrap();
-    assert!(!quire_formats::open(&saved, "hyph.docx").unwrap().settings.auto_hyphenation);
+    assert!(
+        !quire_formats::open(&saved, "hyph.docx")
+            .unwrap()
+            .settings
+            .auto_hyphenation
+    );
+}
+
+#[test]
+fn char_border_roundtrips() {
+    let b = Border {
+        style: BorderStyle::Dashed,
+        size: 6,
+        space: 1,
+        color: Color::Rgb(Rgb(0x112233)),
+    };
+    let mut doc = Document::default();
+    let mut p = Paragraph::new("x ", Arc::default());
+    p.insert_str(
+        p.len(),
+        "boxed",
+        &Arc::new(CharProps {
+            border: Some(b),
+            bold: Some(true),
+            ..Default::default()
+        }),
+    );
+    doc.body = vec![Block::para(p)];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "{errs:?}");
+    let back = quire_formats::open(&saved, "bdr.docx").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p0.runs.last().unwrap().props.border, Some(b));
 }
 
 #[test]
@@ -2020,5 +2311,9 @@ fn positional_tab_roundtrips_verbatim() {
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&saved, "ptab.docx").unwrap();
     let p0 = back.para(Story::Body, &[0]).unwrap();
-    assert!(matches!(p0.objects.first(), Some(Inline::Opaque(x)) if &**x == ptab), "{:?}", p0.objects);
+    assert!(
+        matches!(p0.objects.first(), Some(Inline::Opaque(x)) if &**x == ptab),
+        "{:?}",
+        p0.objects
+    );
 }

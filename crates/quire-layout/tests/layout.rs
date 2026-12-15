@@ -2350,6 +2350,58 @@ fn positional_tabs_align_to_margins_and_indents() {
 }
 
 #[test]
+fn char_borders_box_adjacent_runs_together() {
+    // Two adjacent runs with the same `w:bdr` share one box; a different border starts another.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Calibri", 22);
+    let b = Border::single(4, Rgb(0xFF0000));
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        p.insert_str(0, "plain ", &Arc::default());
+        p.insert_str(
+            p.len(),
+            "boxed ",
+            &Arc::new(CharProps {
+                border: Some(b),
+                ..Default::default()
+            }),
+        );
+        p.insert_str(
+            p.len(),
+            "bold",
+            &Arc::new(CharProps {
+                border: Some(b),
+                bold: Some(true),
+                ..Default::default()
+            }),
+        );
+        p.insert_str(
+            p.len(),
+            " other",
+            &Arc::new(CharProps {
+                border: Some(Border::single(12, Rgb(0x0000FF))),
+                ..Default::default()
+            }),
+        );
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    let boxes = char_border_boxes(&pl, 0);
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    let at = |s: &str| {
+        pl.frags
+            .iter()
+            .find(|f| f.bytes.start == pl.shaped.text.find(s).unwrap() as u32)
+            .unwrap()
+            .x
+    };
+    assert!((boxes[0].0 - at("boxed")).abs() < 0.5);
+    assert!(boxes[0].2 < 0.0 && boxes[0].3 > 0.0);
+    assert_eq!(char_border_edges(&pl, 0).len(), 8);
+}
+
+#[test]
 fn hide_mark_empty_cells_add_no_row_height() {
     // A row of empty `w:hideMark` cells collapses to its explicit height (Word spacer rows),
     // while a cell with text still sizes its row.

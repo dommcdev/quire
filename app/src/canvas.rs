@@ -116,6 +116,11 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             let st = &sh.styles[ld.style as usize];
             frag(&ld.text, st, pp.x + ld.x, baseline, k, out);
         }
+        for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
+            for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
+                out.push(rect(x, y, w, h, rgb(c), k));
+            }
+        }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;

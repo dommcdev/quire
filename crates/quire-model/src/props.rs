@@ -271,6 +271,8 @@ pub struct CharProps {
     pub highlight: Option<Highlight>,
     /// Run shading fill (`w:shd/@fill`), drawn like a highlight.
     pub shading: Option<Rgb>,
+    /// Character border (`w:bdr`): a box around the run's text.
+    pub border: Option<Border>,
     /// Letter spacing in twips (`w:spacing`).
     pub spacing: Option<Twips>,
     /// Horizontal character scaling percentage (`w:w`, 100 = normal).
@@ -347,6 +349,7 @@ impl CharProps {
             vert_align,
             color,
             highlight,
+            border,
             shading,
             spacing,
             scale,

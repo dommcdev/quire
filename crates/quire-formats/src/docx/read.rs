@@ -786,6 +786,7 @@ impl Reader<'_> {
                 "w:shd" => {
                     c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
                 }
+                "w:bdr" => c.border = self.border(e),
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
                 "w:w" => c.scale = e.int("w:val").map(|v| v.clamp(1, 600) as u16),
                 "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),
