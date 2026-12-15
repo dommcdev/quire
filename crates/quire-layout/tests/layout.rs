@@ -2471,6 +2471,49 @@ fn page_break_before_next_page_section_break_does_not_add_blank_page() {
 }
 
 #[test]
+fn space_after_before_a_break_consolidates_with_next_pages_space_before() {
+    // "A" (50pt after) ends a next-page section; "B" (60pt before) starts the next page 10pt down.
+    let mut a = Paragraph::new("A", Arc::default());
+    a.props.space_after = Some(1000);
+    a.section = Some(Arc::new(Section::default()));
+    let mut b = Paragraph::new("B", Arc::default());
+    b.props.space_before = Some(1200);
+    let mut d = Document::default();
+    d.body = vec![Block::para(a.clone()), Block::para(b.clone())];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = &l.pages[1]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        (pl.line_top(0) - (72.0 + 10.0)).abs() < 0.1,
+        "{}",
+        pl.line_top(0)
+    );
+    // Contextual spacing between identical styles: no space before at all.
+    a.props.contextual_spacing = Some(true);
+    b.props.contextual_spacing = Some(true);
+    a.touch();
+    b.touch();
+    d.body = vec![Block::para(a), Block::para(b)];
+    let l = e.layout(&d);
+    let pl = &l.pages[1]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert!((pl.line_top(0) - 72.0).abs() < 0.1, "{}", pl.line_top(0));
+}
+
+#[test]
 fn table_page_break_before_and_oversized_header_rows() {
     let mut e = Engine::new();
     // `pageBreakBefore` on the first cell paragraph moves the table to a new page.

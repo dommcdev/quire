@@ -858,6 +858,9 @@ struct Paginator<'a> {
     at_top: bool,
     /// The page began at an explicit break (keeps space before).
     explicit_top: bool,
+    /// Spacing left by the paragraphs before an explicit page/section break: Word subtracts its
+    /// space after from the space before of the first paragraph on the new page.
+    carry: Option<Prev>,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
     prev: Option<Prev>,
@@ -1045,12 +1048,25 @@ impl<'a> Paginator<'a> {
                         && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_))) || (self.at_top && self.after_pg_brk)) =>
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
+                    if self.at_top {
+                        let g = &pl.geom;
+                        let after = self.carry.as_ref().map_or(0.0, |c| c.after).max(g.after);
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders });
+                    }
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
                     self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
                 }
-                Block::Para(para) => self.place_para(eng, para, path, counter, doc.body.get(i + 1)),
-                Block::Table(t) => self.place_table(eng, t, path, counter),
+                Block::Para(para) => {
+                    self.place_para(eng, para, path, counter, doc.body.get(i + 1));
+                    if !self.at_top {
+                        self.carry = None;
+                    }
+                }
+                Block::Table(t) => {
+                    self.carry = None;
+                    self.place_table(eng, t, path, counter);
+                }
             }
         }
     }
@@ -1115,6 +1131,7 @@ impl<'a> Paginator<'a> {
             self.at_top = true;
             self.explicit_top = explicit;
             self.after_pg_brk = false;
+            self.carry = None;
             self.pending_after = 0.0;
             self.prev = None;
             self.footnote_h = 0.0;
@@ -1228,6 +1245,15 @@ impl<'a> Paginator<'a> {
         self.at_top = true;
         self.explicit_top = explicit;
         self.after_pg_brk = false;
+        let pending = self.pending_after;
+        self.carry = if explicit {
+            self.prev.take().map(|mut p| {
+                p.after = p.after.max(pending);
+                p
+            })
+        } else {
+            None
+        };
         self.pending_after = 0.0;
         self.prev = None;
         self.footnote_h = 0.0;
@@ -1642,7 +1668,20 @@ impl<'a> Paginator<'a> {
                 let drop = !s.explicit_top
                     || doc.settings.suppress_top_spacing
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
-                if drop { 0.0 } else { pl.geom.before }
+                if drop {
+                    0.0
+                } else if let Some(c) = &s.carry {
+                    // Consolidated with the space after left before the break.
+                    let same = c.style == pl.geom.style;
+                    if pl.geom.contextual && same {
+                        0.0
+                    } else {
+                        let after = if c.contextual && same { 0.0 } else { c.after };
+                        (pl.geom.before - after).max(0.0)
+                    }
+                } else {
+                    pl.geom.before
+                }
             } else {
                 gap_before(s.prev.as_ref(), &pl)
             }
@@ -2178,6 +2217,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         y: 0.0,
         at_top: true,
         explicit_top: true,
+        carry: None,
         after_pg_brk: false,
         prev: None,
         pending_after: 0.0,
