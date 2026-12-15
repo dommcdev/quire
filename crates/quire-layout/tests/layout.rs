@@ -137,6 +137,47 @@ fn tables_and_lists_lay_out() {
 }
 
 #[test]
+fn text_frames_float_and_text_wraps_around_them() {
+    // A 1"-wide frame right-aligned in the margins with 0.5" of horizontal space: it sits at
+    // the right margin, takes no space in the flow, and the next paragraph wraps beside it.
+    let mut framed = Paragraph::new("A right aligned frame", Arc::default());
+    framed.props.extra = Some(r#"<w:framePr w:w="1440" w:hSpace="720" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="1"/>"#.into());
+    let body = "The wrapping space from the frame keeps this text clear of it. ".repeat(6);
+    let mut d = Document::default();
+    d.body = vec![
+        Block::para(framed),
+        Block::para(Paragraph::new(&body, Arc::default())),
+    ];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let ps: Vec<&ParaPlace> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    let (frame, text) = (ps[0], ps[1]);
+    assert!(
+        (frame.x - (612.0 - 72.0 - 72.0)).abs() < 0.5,
+        "frame x {}",
+        frame.x
+    );
+    assert!(
+        (text.line_top(0) - 72.0).abs() < 0.5,
+        "text starts at the top: {}",
+        text.line_top(0)
+    );
+    let first = &text.layout.lines[0];
+    assert!(
+        text.x + first.right <= 612.0 - 72.0 - 72.0 - 36.0 + 0.5,
+        "first line ends before the frame and its spacing: {}",
+        text.x + first.right
+    );
+}
+
+#[test]
 fn column_break_starts_the_next_column() {
     let mut d = doc(&[("left", None)]);
     Arc::make_mut(&mut d.final_section).columns = 2;

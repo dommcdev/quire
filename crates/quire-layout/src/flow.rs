@@ -160,6 +160,63 @@ pub(crate) struct Excl {
     side: WrapSide,
 }
 
+/// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
+/// paragraph's `extra` and read here. Lengths in points.
+pub(crate) struct TextFrame {
+    raw: String,
+    w: f32,
+    h: f32,
+    h_rule: HeightRule,
+    x: f32,
+    y: f32,
+    x_align: String,
+    y_align: String,
+    h_anchor: String,
+    v_anchor: String,
+    wrap: String,
+    h_space: f32,
+    v_space: f32,
+}
+
+impl TextFrame {
+    fn of(doc: &Document, para: &Paragraph) -> Option<TextFrame> {
+        let props = doc.styles.resolve_para(&para.props, &doc.numbering);
+        let x = props.extra.as_deref()?;
+        let at = x.find("<w:framePr")?;
+        let raw = &x[at..at + x[at..].find('>')? + 1];
+        if raw.contains("w:dropCap") {
+            return None;
+        }
+        let attr = |name: &str| -> Option<&str> {
+            let i = raw.find(&format!(" {name}=\""))? + name.len() + 3;
+            Some(&raw[i..i + raw[i..].find('"')?])
+        };
+        let tw = |name: &str| attr(name).and_then(|v| v.parse::<i32>().ok()).map_or(0.0, units::twips_to_pt);
+        let s = |name: &str| attr(name).unwrap_or("").to_owned();
+        Some(TextFrame {
+            raw: raw.to_owned(),
+            w: tw("w:w"),
+            h: tw("w:h"),
+            h_rule: match attr("w:hRule") {
+                Some("exact") => HeightRule::Exact,
+                Some("atLeast") => HeightRule::AtLeast,
+                Some("auto") => HeightRule::Auto,
+                _ if attr("w:h").is_some() => HeightRule::AtLeast,
+                _ => HeightRule::Auto,
+            },
+            x: tw("w:x"),
+            y: tw("w:y"),
+            x_align: s("w:xAlign"),
+            y_align: s("w:yAlign"),
+            h_anchor: attr("w:hAnchor").unwrap_or("page").to_owned(),
+            v_anchor: attr("w:vAnchor").unwrap_or("page").to_owned(),
+            wrap: attr("w:wrap").unwrap_or("around").to_owned(),
+            h_space: tw("w:hSpace"),
+            v_space: tw("w:vSpace"),
+        })
+    }
+}
+
 /// Bounding box of an already-placed floating object on the current page/cell, used to enforce
 /// `wp:anchor/@allowOverlap="0"`.
 #[derive(Clone, Copy, Debug)]
@@ -1042,12 +1099,26 @@ impl<'a> Paginator<'a> {
 
     fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let doc = self.doc;
-        for i in range {
+        let mut i = range.start;
+        while i < range.end {
             if let Some(lim) = self.max_pages
                 && self.out.pages.len() > lim
             {
                 self.stopped_early = true;
                 break;
+            }
+            // Consecutive paragraphs with the same `w:framePr` form one positioned text frame.
+            if self.pageless_w.is_none()
+                && let Block::Para(para) = &doc.body[i]
+                && let Some(tf) = TextFrame::of(doc, para)
+            {
+                let mut j = i + 1;
+                while j < range.end && matches!(&doc.body[j], Block::Para(q) if TextFrame::of(doc, q).is_some_and(|f| f.raw == tf.raw)) {
+                    j += 1;
+                }
+                self.place_frame(eng, i..j, &tf, counter);
+                i = j;
+                continue;
             }
             let path: Path = [i as u32].into_iter().collect();
             match &doc.body[i] {
@@ -1088,7 +1159,66 @@ impl<'a> Paginator<'a> {
                     self.place_table(eng, t, path, counter);
                 }
             }
+            i += 1;
         }
+    }
+
+    /// Places the text frame made of body paragraphs `range` (see [`TextFrame`]): laid out at the
+    /// frame's width, positioned against its anchors, with body text wrapping around it. It takes
+    /// no space in the flow itself.
+    fn place_frame(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, tf: &TextFrame, counter: &mut Counter) {
+        let doc = self.doc;
+        let fr = self.frame();
+        let width = if tf.w > 0.0 { tf.w } else { self.col_w };
+        let mut items = Vec::new();
+        let content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items);
+        let h = match tf.h_rule {
+            HeightRule::Exact if tf.h > 0.0 => tf.h,
+            HeightRule::AtLeast => tf.h.max(content_h),
+            _ => content_h,
+        };
+        let (lo, hi) = match tf.h_anchor.as_str() {
+            "margin" => (fr.ml, fr.w - fr.mr),
+            "text" => (self.col_x, self.col_x + self.col_w),
+            _ => (0.0, fr.w),
+        };
+        let x = match tf.x_align.as_str() {
+            "center" => lo + (hi - lo - width) / 2.0,
+            "right" | "outside" => hi - width,
+            "left" | "inside" => lo,
+            _ => lo + tf.x,
+        };
+        let (vlo, vhi) = match tf.v_anchor.as_str() {
+            "margin" => (fr.mt, fr.h - fr.mb),
+            "text" => (self.y, self.y),
+            _ => (0.0, fr.h),
+        };
+        let y = match tf.y_align.as_str() {
+            "center" => vlo + (vhi - vlo - h) / 2.0,
+            "bottom" | "outside" => vhi - h,
+            "top" | "inside" => vlo,
+            "inline" => self.y,
+            _ => vlo + tf.y,
+        };
+        for mut it in items {
+            match &mut it {
+                Item::Para(pp) => pp.path[0] += range.start as u32,
+                Item::Image { src: Some(s), .. } | Item::Shape { src: Some(s), .. } => s.path[0] += range.start as u32,
+                _ => {}
+            }
+            self.push(offset(&it, x, y));
+        }
+        if tf.wrap != "none" {
+            self.excl.push(Excl {
+                x0: x - tf.h_space,
+                y0: y - tf.v_space,
+                x1: x + width + tf.h_space,
+                y1: y + h + tf.v_space,
+                full: tf.wrap == "notBeside",
+                side: WrapSide::BothSides,
+            });
+        }
+        self.at_top = false;
     }
 
     /// Places a multi-column section that ends at a continuous break with its columns balanced:
