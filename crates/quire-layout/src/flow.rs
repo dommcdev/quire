@@ -1840,6 +1840,16 @@ impl<'a> Paginator<'a> {
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let doc = self.doc;
+        // "Page break before" on the first paragraph of the first cell starts the table on a new page.
+        if t.props.float.is_none()
+            && !self.at_top
+            && self.pageless_w.is_none()
+            && let Some(Block::Para(p)) = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.blocks.first())
+            && doc.styles.resolve_para(&p.props, &doc.numbering).page_break_before == Some(true)
+        {
+            self.new_page(eng, true);
+            self.after_pg_brk = true;
+        }
         if !self.at_top {
             self.y += self.pending_after;
         }
@@ -1852,7 +1862,14 @@ impl<'a> Paginator<'a> {
             self.place_floating_table(eng, &tl, f, path, grid_scale);
             return;
         }
-        let header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
+        let mut header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
+        // Header rows that leave no room for a body row on a page aren't repeated (Word and
+        // LibreOffice drop the repeat rather than lay out pages of nothing but headers).
+        let header_h: f32 = header_rows.iter().map(|&i| tl.rows[i].height).sum();
+        let first_body_h = tl.rows.get(header_rows.len()).map_or(0.0, |r| r.height);
+        if !header_rows.is_empty() && header_h + first_body_h > self.bottom - self.top + EPS {
+            header_rows.clear();
+        }
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {

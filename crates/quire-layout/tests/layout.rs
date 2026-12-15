@@ -2394,6 +2394,36 @@ fn page_break_before_next_page_section_break_does_not_add_blank_page() {
 }
 
 #[test]
+fn table_page_break_before_and_oversized_header_rows() {
+    let mut e = Engine::new();
+    // `pageBreakBefore` on the first cell paragraph moves the table to a new page.
+    let mut t = Table::new(1, 1, 9000, Arc::default());
+    let mut p = Paragraph::new("cell", Arc::default());
+    p.props.page_break_before = Some(true);
+    t.rows[0].cells[0].blocks = vec![Block::para(p)];
+    let mut d = Document::default();
+    d.body = vec![
+        Block::para(Paragraph::new("before", Arc::default())),
+        Block::Table(Arc::new(t)),
+    ];
+    let l = e.layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    assert_eq!(l.tables[0].page, 1);
+
+    // Header rows taking almost a whole page aren't repeated: 3 tall header rows + 6 rows
+    // fit on 3 pages, not one page per body row.
+    let mut t = Table::new(9, 1, 9000, Arc::default());
+    for (i, r) in t.rows.iter_mut().enumerate() {
+        r.props.header = i < 3;
+        r.props.height = Some((if i < 3 { 4000 } else { 3000 }, HeightRule::Exact));
+    }
+    let mut d = Document::default();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = e.layout(&d);
+    assert!(l.pages.len() <= 3, "{} pages", l.pages.len());
+}
+
+#[test]
 fn char_borders_box_adjacent_runs_together() {
     // Two adjacent runs with the same `w:bdr` share one box; a different border starts another.
     let mut d = doc(&[("", None)]);
