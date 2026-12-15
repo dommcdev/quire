@@ -88,7 +88,8 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     chars.merge_from(&level.chars);
     let (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
     let width = eng.shaper.measure(&text, &style);
-    let (ascent, descent) = eng.shaper.mark_metrics(&style);
+    // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
+    let (ascent, descent) = if text.is_empty() { (0.0, 0.0) } else { eng.shaper.mark_metrics(&style) };
     Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 

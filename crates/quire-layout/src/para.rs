@@ -369,7 +369,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     };
                     label_place = Some((lb.clone(), lx));
                     sx = lx + lb.width;
-                    match lb.suffix {
+                    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
+                    let suffix = if lb.text.is_empty() { numbering::Suffix::Nothing } else { lb.suffix };
+                    match suffix {
                         numbering::Suffix::Tab => {
                             sx = next_tab(&geom, sx, Some(geom.left), right_edge).0;
                         }
@@ -393,6 +395,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             let mut seg_end = n;
             let mut j = i;
             let has_more_segs = si + 1 < spans.len();
+            // The right edge text may reach: past it only via a tab stop beyond the margin.
+            let mut eff_right = right_edge;
             while j < n {
                 let c = &cl[j];
                 if j > seg_start && c.break_before {
@@ -435,6 +439,11 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                             _ => stop,
                         };
                         let adv = (target - x).max(0.0);
+                        // Text aligned to a right/center/decimal stop past the right margin may
+                        // extend out to that stop (Word) instead of wrapping.
+                        if align != TabAlign::Left && stop > eff_right {
+                            eff_right = stop;
+                        }
                         xs[j] = x;
                         advs[j] = adv;
                         if leader != TabLeader::None {
@@ -457,7 +466,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     _ => {}
                 }
                 let adv = advs[j];
-                if x + adv > right_edge + EPS {
+                if x + adv > eff_right + EPS {
                     // Word 2013+ justification space compression: if shrinking inter-word spaces
                     // after the last tab by at most 20% allows the current word to fit, keep it
                     // on this line rather than wrapping early.
@@ -550,7 +559,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 seg_end = n;
             }
             if seg_end > seg_start || spans.len() == 1 {
-                seg_ranges.push((seg_start, seg_end, seg_start_x, right_edge));
+                seg_ranges.push((seg_start, seg_end, seg_start_x, eff_right));
             }
             i = seg_end;
             if i >= n || mandatory {

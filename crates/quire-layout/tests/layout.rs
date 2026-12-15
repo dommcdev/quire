@@ -137,6 +137,59 @@ fn tables_and_lists_lay_out() {
 }
 
 #[test]
+fn empty_list_label_has_no_tab_or_height() {
+    // `w:lvlText w:val=""` in a tall symbol font: no label tab before the text, no extra height.
+    let mut e = Editor::new(doc(&[("item", None)]));
+    e.move_to(Pos::body(&[0], 0), false);
+    e.toggle_list(ListKind::Bullet);
+    let mut d = e.doc.clone();
+    single(&mut d, "Calibri", 22);
+    let n = Arc::make_mut(&mut d.numbering);
+    for a in &mut n.abstracts {
+        for l in &mut a.levels {
+            l.text = "".into();
+            l.chars.size = Some(72);
+        }
+    }
+    let mut eng = Engine::new();
+    let l = eng.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    assert!(pl.label.is_some());
+    assert!(
+        (pl.lines[0].height - 13.43).abs() < 0.1,
+        "{}",
+        pl.lines[0].height
+    );
+    assert!(
+        (pl.lines[0].left - pl.geom.left - pl.geom.first).abs() < 0.5,
+        "text starts at the indent: {}",
+        pl.lines[0].left
+    );
+}
+
+#[test]
+fn right_tab_past_margin_does_not_wrap() {
+    // A right tab stop beyond the right margin: the text ends at the stop on the same line.
+    let mut d = doc(&[("Title\t8/31/14 10:26 AM", None)]);
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop {
+            pos: 9720,
+            align: TabAlign::Right,
+            leader: TabLeader::None,
+        }]));
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    assert_eq!(pl.lines.len(), 1);
+    assert!(
+        (pl.lines[0].right - 486.0).abs() < 0.5,
+        "{}",
+        pl.lines[0].right
+    );
+}
+
+#[test]
 fn hanging_indent_first_line() {
     // Left 0.5", hanging 0.25": the first line starts at 0.25", the rest at 0.5".
     let words = "word ".repeat(80);

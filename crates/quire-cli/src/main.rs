@@ -66,7 +66,8 @@ fn dump(path: &str) {
             p.margin_left,
             p.margin_right
         );
-        for it in &p.items {
+        let hf = std::env::var_os("QUIRE_DUMP_HF").is_some();
+        for it in p.items.iter().chain(p.hf_items.iter().filter(|_| hf)) {
             match it {
                 Item::Para(pp) => {
                     let pl = &pp.layout;
@@ -76,6 +77,11 @@ fn dump(path: &str) {
                     let bytes = if a < b { pl.lines[a].bytes.start as usize..pl.lines[b - 1].bytes.end as usize } else { 0..0 };
                     let text: String = pl.shaped.text.get(bytes).unwrap_or("").chars().filter(|c| !c.is_control() && *c != OBJ).take(50).collect();
                     println!("  para {:?} {:?} lines {a}..{b}/{} y {y0:.1}..{y1:.1} x {:.1} {text:?}", pp.story, pp.path, pl.lines.len(), pp.x);
+                    if std::env::var_os("QUIRE_DUMP_LINES").is_some() {
+                        for l in &pl.lines[a..b] {
+                            println!("    line h {:.2} base {:.2} asc {:.2} desc {:.2}", l.height, l.baseline, l.ascent, l.descent);
+                        }
+                    }
                 }
                 Item::Image { x, y, w, h, .. } => println!("  image {x:.1},{y:.1} {w:.1}x{h:.1}"),
                 Item::Shape { x, y, w, h, .. } => println!("  shape {x:.1},{y:.1} {w:.1}x{h:.1}"),
