@@ -141,6 +141,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 "Break",
                 vec![
                     entry("Page break", Cmd::PageBreak),
+                    entry("Column break", Cmd::ColumnBreak),
                     entry("Section break (next page)", Cmd::SectionBreak(true)),
                     entry("Section break (continuous)", Cmd::SectionBreak(false)),
                 ],
@@ -2351,6 +2352,7 @@ pub fn dialog(s: &App) -> Option<El> {
                 ("Clear formatting", "Ctrl+\\"),
                 ("Link", "Ctrl+K"),
                 ("Page break", "Ctrl+Enter"),
+                ("Column break", "Ctrl+Shift+Enter"),
                 ("Line break", "Shift+Enter"),
                 ("Footnote", "Ctrl+Alt+F"),
                 ("Endnote", "Ctrl+Alt+D"),

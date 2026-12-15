@@ -121,6 +121,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 type_with_autoformat(s, t);
             }
         }
+        Key::Enter if word && m.shift => cmd::run(s, Cmd::ColumnBreak, tx),
         Key::Enter if word => cmd::run(s, Cmd::PageBreak, tx),
         Key::Enter if m.shift => s.ed.line_break(),
         Key::Enter => s.ed.enter(),

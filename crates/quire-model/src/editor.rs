@@ -703,10 +703,19 @@ impl Editor {
     }
 
     pub fn page_break(&mut self) {
+        self.insert_break(PAGE_BREAK);
+    }
+
+    /// Ends the column here: the text after it starts at the top of the next column.
+    pub fn column_break(&mut self) {
+        self.insert_break(COLUMN_BREAK);
+    }
+
+    fn insert_break(&mut self, brk: char) {
         self.checkpoint(EditKind::Other);
         let p = self.delete_selection();
         let props = self.caret_props();
-        let p = self.doc.insert_text(&p, &PAGE_BREAK.to_string(), &props);
+        let p = self.doc.insert_text(&p, &brk.to_string(), &props);
         let p = self.doc.split_paragraph(&p, false);
         self.sel = Selection::caret(p);
     }

@@ -137,6 +137,35 @@ fn tables_and_lists_lay_out() {
 }
 
 #[test]
+fn column_break_starts_the_next_column() {
+    let mut d = doc(&[("left", None)]);
+    Arc::make_mut(&mut d.final_section).columns = 2;
+    let mut e = Editor::new(d);
+    e.move_to(Pos::body(&[0], 4), false);
+    e.column_break();
+    e.type_text("right");
+    let mut eng = Engine::new();
+    let l = eng.layout(&e.doc);
+    assert_eq!(l.pages.len(), 1);
+    let ps: Vec<&ParaPlace> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ps.len(), 2);
+    assert!(
+        ps[1].x > ps[0].x + 100.0,
+        "second paragraph in column 2: {} vs {}",
+        ps[1].x,
+        ps[0].x
+    );
+    assert!((ps[1].line_top(0) - ps[0].line_top(0)).abs() < 0.5);
+}
+
+#[test]
 fn empty_list_label_has_no_tab_or_height() {
     // `w:lvlText w:val=""` in a tall symbol font: no label tab before the text, no extra height.
     let mut e = Editor::new(doc(&[("item", None)]));
