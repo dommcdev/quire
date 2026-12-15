@@ -2350,6 +2350,28 @@ fn positional_tabs_align_to_margins_and_indents() {
 }
 
 #[test]
+fn page_break_before_next_page_section_break_does_not_add_blank_page() {
+    // "A<page break>" ends section 1 (next-page break): section 2's "B" goes on page 2, not 3.
+    let mut a = Paragraph::new(&format!("A{PAGE_BREAK}"), Arc::default());
+    a.section = Some(Arc::new(Section::default()));
+    let mut d = Document::default();
+    d.body = vec![
+        Block::para(a),
+        Block::para(Paragraph::new("B", Arc::default())),
+    ];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    // A page break in the middle of a section still makes its own page.
+    let mut d2 = Document::default();
+    d2.body = vec![
+        Block::para(Paragraph::new(&format!("A{PAGE_BREAK}"), Arc::default())),
+        Block::para(Paragraph::new("B", Arc::default())),
+    ];
+    assert_eq!(e.layout(&d2).pages.len(), 2);
+}
+
+#[test]
 fn char_borders_box_adjacent_runs_together() {
     // Two adjacent runs with the same `w:bdr` share one box; a different border starts another.
     let mut d = doc(&[("", None)]);

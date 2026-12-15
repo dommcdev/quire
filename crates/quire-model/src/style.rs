@@ -181,9 +181,10 @@ impl StyleSheet {
         }
     }
 
-    /// The default style of a kind (`w:default="1"`).
+    /// The default style of a kind (`w:default="1"`); when several claim it, the last one wins
+    /// (ECMA-376 §17.7.4.17).
     pub fn default_of(&self, kind: StyleKind) -> Option<&Style> {
-        self.styles.iter().find(|s| s.kind == kind && s.is_default)
+        self.styles.iter().rfind(|s| s.kind == kind && s.is_default)
     }
 
     /// Looks a style up by display name ("heading 1", "Title"), case-insensitively.

@@ -1273,6 +1273,15 @@ impl<'a> Paginator<'a> {
         let continuous = (sect.start == SectionStart::Continuous || self.pageless_w.is_some()) && !self.out.pages.is_empty();
         if continuous {
             self.finish_column_seps();
+        } else if self.at_top
+            && self.after_pg_brk
+            && self.out.pages.len() > 1
+            && self.out.pages.last().is_some_and(|p| p.items.is_empty())
+        {
+            // A page break ending the section's last paragraph and the next-page section break
+            // both just start the next page: they don't stack into a blank page.
+            self.out.pages.pop();
+            self.next_number -= 1;
         }
         self.sect = sect.clone();
         self.grid = if self.pageless_w.is_some() { 0.0 } else { sect.line_grid_pitch().map_or(0.0, units::twips_to_pt) };

@@ -137,14 +137,23 @@ fn lists_toggle_and_continue() {
 #[test]
 fn lists_restart_and_continue_numbering() {
     let mut e = Editor::new(doc_with(&["a", "b", "c"]));
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[2], 0) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[2], 0),
+    };
     e.toggle_list(ListKind::Numbered);
     let labels = |e: &Editor| -> Vec<String> {
         let mut c = crate::numbering::Counter::default();
         (0..3u32)
             .map(|i| {
                 let p = e.doc.para(Story::Body, &[i]).unwrap();
-                let nr = e.doc.styles.resolve_para(&p.props, &e.doc.numbering).numbering.flatten().unwrap();
+                let nr = e
+                    .doc
+                    .styles
+                    .resolve_para(&p.props, &e.doc.numbering)
+                    .numbering
+                    .flatten()
+                    .unwrap();
                 c.next(&e.doc.numbering, nr).unwrap()
             })
             .collect()
@@ -172,6 +181,19 @@ fn style_resolution() {
         .resolve_char(Some("Heading1"), &CharProps::default());
     assert_eq!(c.size, Some(40));
     assert_eq!(c.fonts.ascii, Some(FontRef::Name("Arial".into())));
+}
+
+#[test]
+fn last_default_style_wins() {
+    // Two paragraph styles marked `w:default="1"`: Word uses the last one.
+    let mut d = Document::default();
+    let st = Arc::make_mut(&mut d.styles);
+    let normal = st.styles.iter().position(|s| &*s.id == "Normal").unwrap();
+    let title = st.styles.iter().position(|s| &*s.id == "Title").unwrap();
+    assert!(normal < title);
+    st.styles[normal].is_default = true;
+    st.styles[title].is_default = true;
+    assert_eq!(d.styles.para_style_id(&ParaProps::default()), Some("Title"));
 }
 
 #[test]
@@ -232,27 +254,46 @@ fn merge_and_unmerge_cells() {
     assert_eq!(t.rows[0].cells[0].props.grid_span, 2);
     assert_eq!(t.rows[0].cells[0].props.v_merge, VMerge::Restart);
     assert_eq!(t.rows[1].cells[0].props.v_merge, VMerge::Continue);
-    let text: Vec<String> = t.rows[0].cells[0].blocks.iter().filter_map(|b| b.as_para()).map(|p| p.text.clone()).collect();
+    let text: Vec<String> = t.rows[0].cells[0]
+        .blocks
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| p.text.clone())
+        .collect();
     assert_eq!(text, ["00", "01", "10", "11"]);
     assert_eq!(t.rows[2].cells.len(), 3);
     d.unmerge_cell(Story::Body, &[0], 0, 0);
     let t = d.table(Story::Body, &[0]).unwrap();
     assert_eq!(t.rows[0].cells.len(), 3);
     assert_eq!(t.rows[1].cells.len(), 3);
-    assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| c.props.v_merge == VMerge::None && c.span() == 1)));
+    assert!(t.rows.iter().all(|r| r
+        .cells
+        .iter()
+        .all(|c| c.props.v_merge == VMerge::None && c.span() == 1)));
 }
 
 #[test]
 fn comments_add_reply_resolve_delete() {
     let mut e = Editor::new(doc_with(&["Hello world"]));
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 5) };
-    let id = e.add_comment("Ann", "A", "2026-01-01T00:00:00Z", "Check this").unwrap();
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 5),
+    };
+    let id = e
+        .add_comment("Ann", "A", "2026-01-01T00:00:00Z", "Check this")
+        .unwrap();
     let r = e.reply_comment(id, "Bob", "B", "2026-01-02T00:00:00Z", "Done");
     assert_eq!(e.doc.comments.len(), 2);
     assert_eq!(e.doc.comments[1].parent, Some(id));
     let p = e.doc.para(Story::Body, &[0]).unwrap();
-    assert!(p.markers.iter().any(|m| m.kind == MarkerKind::CommentStart(id) && m.at == 0));
-    assert!(p.markers.iter().any(|m| m.kind == MarkerKind::CommentEnd(id) && m.at == 5));
+    assert!(p
+        .markers
+        .iter()
+        .any(|m| m.kind == MarkerKind::CommentStart(id) && m.at == 0));
+    assert!(p
+        .markers
+        .iter()
+        .any(|m| m.kind == MarkerKind::CommentEnd(id) && m.at == 5));
     e.resolve_comment(id, true);
     assert!(e.doc.comments.iter().all(|c| c.done));
     e.delete_comment(id);
@@ -269,18 +310,27 @@ fn suggesting_insert_delete_accept_reject() {
     e.move_to(Pos::body(&[0], 5), false);
     e.type_text(" big");
     // Strike "world" (a suggested deletion), then backspace over our own insertion's last char.
-    e.sel = Selection { anchor: Pos::body(&[0], 10), focus: Pos::body(&[0], 15) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 10),
+        focus: Pos::body(&[0], 15),
+    };
     e.backspace(false);
     let p = e.doc.para(Story::Body, &[0]).unwrap();
     assert_eq!(p.text, "Hello big world");
     let ch = e.doc.changes();
     assert_eq!(ch.len(), 2);
     assert_eq!((ch[0].kind, ch[0].text.as_str()), (RevKind::Insert, " big"));
-    assert_eq!((ch[1].kind, ch[1].text.as_str()), (RevKind::Delete, "world"));
+    assert_eq!(
+        (ch[1].kind, ch[1].text.as_str()),
+        (RevKind::Delete, "world")
+    );
     // Deleting inside our own insertion really deletes.
     e.move_to(Pos::body(&[0], 9), false);
     e.backspace(false);
-    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "Hello bi world");
+    assert_eq!(
+        e.doc.para(Story::Body, &[0]).unwrap().text,
+        "Hello bi world"
+    );
     // Accept the insertion, reject the deletion.
     let (ins, del) = (ch[0].id, ch[1].id);
     e.resolve_changes(Some(ins), true);
@@ -294,9 +344,15 @@ fn suggesting_insert_delete_accept_reject() {
     assert_eq!(e.doc.body.len(), 2);
     e.resolve_changes(None, false);
     assert_eq!(e.doc.body.len(), 1);
-    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "Hello bi world");
+    assert_eq!(
+        e.doc.para(Story::Body, &[0]).unwrap().text,
+        "Hello bi world"
+    );
     // Accepting a deletion removes the text.
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 6) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 6),
+    };
     e.delete_forward(false);
     e.resolve_changes(None, true);
     assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "bi world");
@@ -319,16 +375,31 @@ fn adjacent_suggested_deletions_merge() {
 fn drag_drop_move_selection_and_undo() {
     let mut e = Editor::new(doc_with(&["alpha beta gamma"]));
     // Drag "alpha " forward to the end.
-    e.sel = Selection { anchor: Pos::body(&[0], 0), focus: Pos::body(&[0], 6) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 0),
+        focus: Pos::body(&[0], 6),
+    };
     assert!(e.move_selection(Pos::body(&[0], 16)));
-    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "beta gammaalpha ");
+    assert_eq!(
+        e.doc.para(Story::Body, &[0]).unwrap().text,
+        "beta gammaalpha "
+    );
     // Single undo restores the original text.
     assert!(e.undo());
-    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "alpha beta gamma");
+    assert_eq!(
+        e.doc.para(Story::Body, &[0]).unwrap().text,
+        "alpha beta gamma"
+    );
     // Drag "gamma" backward to the start.
-    e.sel = Selection { anchor: Pos::body(&[0], 11), focus: Pos::body(&[0], 16) };
+    e.sel = Selection {
+        anchor: Pos::body(&[0], 11),
+        focus: Pos::body(&[0], 16),
+    };
     assert!(e.move_selection(Pos::body(&[0], 0)));
-    assert_eq!(e.doc.para(Story::Body, &[0]).unwrap().text, "gammaalpha beta ");
+    assert_eq!(
+        e.doc.para(Story::Body, &[0]).unwrap().text,
+        "gammaalpha beta "
+    );
 }
 
 #[test]
@@ -338,11 +409,28 @@ fn toggle_property_xor_in_char_style() {
     let mut emph = Style::para("Emphasis", "Emphasis");
     emph.kind = StyleKind::Character;
     emph.chars.italic = Some(true);
-    let ss = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![quote, emph]);
+    let ss = StyleSheet::new(
+        CharProps::default(),
+        ParaProps::default(),
+        vec![quote, emph],
+    );
     // Italic character style inside italic paragraph style toggles off (upright).
-    let r = ss.resolve_char(Some("Quote"), &CharProps { style: Some("Emphasis".into()), ..Default::default() });
+    let r = ss.resolve_char(
+        Some("Quote"),
+        &CharProps {
+            style: Some("Emphasis".into()),
+            ..Default::default()
+        },
+    );
     assert_eq!(r.italic, Some(false));
     // Direct formatting still overrides explicitly.
-    let r2 = ss.resolve_char(Some("Quote"), &CharProps { style: Some("Emphasis".into()), italic: Some(true), ..Default::default() });
+    let r2 = ss.resolve_char(
+        Some("Quote"),
+        &CharProps {
+            style: Some("Emphasis".into()),
+            italic: Some(true),
+            ..Default::default()
+        },
+    );
     assert_eq!(r2.italic, Some(true));
 }

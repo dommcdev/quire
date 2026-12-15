@@ -1,6 +1,7 @@
 //! `quire-cli info FILE…` — open, lay out and summarize documents.
 //! `quire-cli convert IN OUT` — open IN and save OUT (format from extension).
 //! `quire-cli text FILE` — print plain text.
+//! `quire-cli dump FILE` — print each page's laid-out body items (for layout debugging).
 //! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
 //! `quire-cli compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]` — pixel-diff compatibility harness.
 //! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]` — OOXML corpus audit & validator.
@@ -47,6 +48,46 @@ fn info(path: &str) {
     );
 }
 
+/// Prints each page's body items: paragraphs (path, lines, y range, first text), tables, images
+/// and shapes, to see where layout puts things.
+fn dump(path: &str) {
+    let doc = open(path);
+    let mut eng = Engine::new();
+    let l = eng.layout(&doc);
+    for (pi, p) in l.pages.iter().enumerate() {
+        println!(
+            "page {} ({}x{}pt, section {}, margins t{} b{} l{} r{})",
+            pi + 1,
+            p.w,
+            p.h,
+            p.section,
+            p.margin_top,
+            p.margin_bottom,
+            p.margin_left,
+            p.margin_right
+        );
+        for it in &p.items {
+            match it {
+                Item::Para(pp) => {
+                    let pl = &pp.layout;
+                    let (a, b) = (pp.lines.start as usize, pp.lines.end as usize);
+                    let y0 = if a < b { pp.line_top(a) } else { pp.oy };
+                    let y1 = if a < b { pp.line_top(b - 1) + pl.lines[b - 1].height } else { pp.oy };
+                    let bytes = if a < b { pl.lines[a].bytes.start as usize..pl.lines[b - 1].bytes.end as usize } else { 0..0 };
+                    let text: String = pl.shaped.text.get(bytes).unwrap_or("").chars().filter(|c| !c.is_control() && *c != OBJ).take(50).collect();
+                    println!("  para {:?} {:?} lines {a}..{b}/{} y {y0:.1}..{y1:.1} x {:.1} {text:?}", pp.story, pp.path, pl.lines.len(), pp.x);
+                }
+                Item::Image { x, y, w, h, .. } => println!("  image {x:.1},{y:.1} {w:.1}x{h:.1}"),
+                Item::Shape { x, y, w, h, .. } => println!("  shape {x:.1},{y:.1} {w:.1}x{h:.1}"),
+                Item::Rect { .. } | Item::Line { .. } | Item::Label { .. } => {}
+            }
+        }
+        for t in l.tables.iter().filter(|t| t.page as usize == pi) {
+            println!("  table {:?} y {:.1}..{:.1} x {:.1}..{:.1}", t.path, t.top, t.bottom, t.edges.first().unwrap_or(&0.0), t.edges.last().unwrap_or(&0.0));
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -58,6 +99,7 @@ fn main() {
             std::fs::write(&args[2], bytes).expect("write");
         }
         Some("text") => print!("{}", open(&args[1]).plain_text()),
+        Some("dump") => dump(&args[1]),
         Some("metafile") => {
             let b = std::fs::read(&args[1]).expect("read");
             let svg = quire_formats::metafile::to_svg(&b).expect("not a metafile");
@@ -108,7 +150,7 @@ fn main() {
             eprintln!("Wrote {} tracked change{} to {}", n, if n == 1 { "" } else { "s" }, args[3]);
         }
         Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | dump FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
     }
 }
 
