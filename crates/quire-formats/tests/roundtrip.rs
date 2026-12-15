@@ -2451,3 +2451,37 @@ fn page_color_shows_only_with_display_background_shape() {
         assert_eq!(back.settings.page_color().is_none(), hide);
     }
 }
+
+#[test]
+fn anchor_position_inside_alternate_content_uses_fallback_offset() {
+    // `wp:positionH` wrapped in mc:AlternateContent (wp14:pctPosHOffset choice, posOffset
+    // fallback), as Word 2010+ writes relative positions.
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><mc:AlternateContent><mc:Choice Requires="wp14"><wp:positionH relativeFrom="page"><wp14:pctPosHOffset>91000</wp14:pctPosHOffset></wp:positionH></mc:Choice><mc:Fallback><wp:positionH relativeFrom="page"><wp:posOffset>7072630</wp:posOffset></wp:positionH></mc:Fallback></mc:AlternateContent><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="409575" cy="409575"/><wp:wrapNone/><wp:docPr id="1" name="Picture 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="409575" cy="409575"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p><w:sectPr/></w:body></w:document>"#;
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    let back = quire_formats::open(&bytes, "pos.docx").unwrap();
+    let p = back.para(Story::Body, &[0]).unwrap();
+    let a = p.objects.iter().find_map(|o| match o {
+        Inline::Image(img) => img.anchor.clone(),
+        Inline::Shape(d) => d.anchor.clone(),
+        _ => None,
+    });
+    let a = a.expect("anchored object");
+    assert_eq!(a.rel_x, AnchorRel::Page);
+    assert_eq!(a.x, 7072630);
+}

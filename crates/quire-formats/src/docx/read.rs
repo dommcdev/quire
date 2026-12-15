@@ -2232,7 +2232,12 @@ impl Reader<'_> {
     fn read_anchor(&self, container: &El) -> Option<Anchor> {
         Some({
             let pos = |name: &str| -> (AnchorRel, i64, Option<PosAlign>) {
-                let Some(p) = container.child(name) else { return (AnchorRel::Column, 0, None) };
+                // Word 2010+ may wrap the position in `mc:AlternateContent` (a `wp14:pctPos*Offset`
+                // choice with an absolute `wp:posOffset` fallback): use the fallback.
+                let alt = || {
+                    container.children_named("mc:AlternateContent").find_map(|ac| ac.child("mc:Fallback").and_then(|f| f.child(name)))
+                };
+                let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
                     Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
