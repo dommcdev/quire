@@ -3,7 +3,10 @@
 //! `quire-cli text FILE` — print plain text.
 //! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
 //! `quire-cli compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]` — pixel-diff compatibility harness.
+//! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]` — OOXML corpus audit & validator.
+//! `quire-cli validate FILE…` — validate OOXML package & ECMA-376 element order.
 //! `quire-cli bench [DIR]` — benchmark open + visible-first + full layout across 1p, 30p, 200p, and media-heavy docs.
+mod audit;
 mod compat;
 
 use std::path::Path;
@@ -74,6 +77,26 @@ fn main() {
             compat::generate_fixtures(dir);
         }
         Some("compat") => compat::run_compat(&args[1..]),
+        Some("audit") => audit::run_audit(&args[1..]),
+        Some("validate") => {
+            let mut had_err = false;
+            for p in &args[1..] {
+                let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+                let issues = quire_formats::docx::validate(&bytes);
+                let errs = issues.iter().filter(|i| i.severity == quire_formats::docx::Severity::Error).count();
+                let warns = issues.len() - errs;
+                println!("{p}: {errs} error(s), {warns} warning(s)");
+                for i in &issues {
+                    println!("  {i}");
+                }
+                if errs > 0 {
+                    had_err = true;
+                }
+            }
+            if had_err {
+                std::process::exit(1);
+            }
+        }
         Some("compare") => {
             let base = open(&args[1]);
             let rev = open(&args[2]);
@@ -85,7 +108,7 @@ fn main() {
             eprintln!("Wrote {} tracked change{} to {}", n, if n == 1 { "" } else { "s" }, args[3]);
         }
         Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | compare BASE REV OUT.docx | bench [DIR]"),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
     }
 }
 

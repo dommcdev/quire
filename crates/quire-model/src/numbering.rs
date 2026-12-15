@@ -138,6 +138,8 @@ pub struct Level {
     /// Restart after this (1-based) level; `Some(0)` never restarts.
     pub restart: Option<u8>,
     pub is_legal: bool,
+    /// Paragraph style linked to this numbering level (`w:lvl/w:pStyle`).
+    pub p_style: Option<Arc<str>>,
     pub para: ParaProps,
     pub chars: CharProps,
     pub source_xml: Option<Arc<str>>,
@@ -154,6 +156,7 @@ impl Level {
             suffix: Suffix::Tab,
             restart: None,
             is_legal: false,
+            p_style: None,
             para: ParaProps { indent_left: Some(left), indent_first: Some(-hanging), ..Default::default() },
             chars: CharProps::default(),
             source_xml: None,
@@ -166,6 +169,10 @@ pub struct AbstractNum {
     pub id: i32,
     pub levels: Vec<Level>,
     pub multi_level_type: Option<Arc<str>>,
+    /// Numbering style ID defined by this abstract numbering (`w:styleLink`).
+    pub style_link: Option<Arc<str>>,
+    /// Numbering style ID referenced by this abstract numbering (`w:numStyleLink`).
+    pub num_style_link: Option<Arc<str>>,
     pub source_xml: Option<Arc<str>>,
 }
 
@@ -208,6 +215,48 @@ impl Numbering {
         self.abstracts.iter().find(|a| a.id == id)
     }
 
+    /// Resolves `w:numStyleLink` indirection to the target `w:abstractNum` with matching
+    /// `w:styleLink` (ECMA-376 §17.9.22 / §17.9.27).
+    pub fn resolved_abstract(&self, id: i32) -> Option<&AbstractNum> {
+        let mut cur = self.abstract_num(id)?;
+        for _ in 0..4 {
+            if !cur.levels.is_empty() {
+                return Some(cur);
+            }
+            let Some(link) = cur.num_style_link.as_deref() else {
+                return Some(cur);
+            };
+            let Some(next) = self.abstracts.iter().find(|a| a.style_link.as_deref() == Some(link)) else {
+                return Some(cur);
+            };
+            if next.id == cur.id {
+                return Some(cur);
+            }
+            cur = next;
+        }
+        Some(cur)
+    }
+
+    /// Finds the numbering instance & level linked to paragraph style `style_id` via
+    /// `<w:lvl><w:pStyle w:val="..."/>` (ECMA-376 §17.9.23).
+    pub fn by_para_style(&self, style_id: &str) -> Option<NumRef> {
+        for num in &self.nums {
+            for o in &num.overrides {
+                if let Some(l) = &o.level
+                    && l.p_style.as_deref() == Some(style_id)
+                {
+                    return Some(NumRef { num_id: num.id, level: l.ilvl });
+                }
+            }
+            if let Some(a) = self.resolved_abstract(num.abstract_id)
+                && let Some(l) = a.levels.iter().find(|l| l.p_style.as_deref() == Some(style_id))
+            {
+                return Some(NumRef { num_id: num.id, level: l.ilvl });
+            }
+        }
+        None
+    }
+
     /// The effective level definition for `num_id`/`ilvl`, overrides applied.
     pub fn level(&self, num_id: i32, ilvl: u8) -> Option<&Level> {
         let num = self.num(num_id)?;
@@ -216,7 +265,7 @@ impl Numbering {
         {
             return Some(l);
         }
-        self.abstract_num(num.abstract_id)?.levels.iter().find(|l| l.ilvl == ilvl)
+        self.resolved_abstract(num.abstract_id)?.levels.iter().find(|l| l.ilvl == ilvl)
     }
 
     pub fn start_override(&self, num_id: i32, ilvl: u8) -> Option<u32> {
@@ -290,7 +339,7 @@ impl Numbering {
     /// Adds a list with the given levels and returns its `numId`.
     pub fn add_levels(&mut self, levels: Vec<Level>) -> i32 {
         let aid = self.abstracts.iter().map(|a| a.id).max().map_or(0, |m| m + 1);
-        self.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: Some("hybridMultilevel".into()), source_xml: None });
+        self.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: Some("hybridMultilevel".into()), style_link: None, num_style_link: None, source_xml: None });
         let nid = self.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
         self.nums.push(Num { id: nid, abstract_id: aid, overrides: Vec::new() });
         nid
@@ -340,6 +389,8 @@ impl Numbering {
             id: aid,
             levels,
             multi_level_type: Some("hybridMultilevel".into()),
+            style_link: None,
+            num_style_link: None,
             source_xml: None,
         });
         let nid = self.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);

@@ -7,6 +7,7 @@
 
 mod chart;
 mod read;
+pub mod validate;
 mod write;
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use std::collections::HashMap;
 use quire_model::{Blob, Document, PreservedPart};
 
 pub use read::{is_watermark, read, watermark};
+pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{
     chart_drawing, patch_shape_geometry, preset_shape, set_shape_text, text_box,
     update_chart_drawing, write,

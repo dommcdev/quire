@@ -222,8 +222,20 @@ impl StyleSheet {
                 out.merge_from(&s.para);
             }
         }
-        // The list a paragraph is in (direct beats style) contributes its level's indents.
-        let num = direct.numbering.or(out.numbering);
+        // The list a paragraph is in (direct beats style, which falls back to w:lvl/w:pStyle)
+        // contributes its level's indents.
+        let mut num = direct.numbering.or(out.numbering);
+        if num.is_none()
+            && let Some(id) = self.para_style_id(direct)
+        {
+            for s in self.chain(id).into_iter().rev() {
+                if let Some(nr) = numbering.by_para_style(&s.id) {
+                    num = Some(Some(nr));
+                    out.numbering = num;
+                    break;
+                }
+            }
+        }
         if let Some(Some(nr)) = num
             && let Some(lvl) = numbering.level(nr.num_id, nr.level)
         {

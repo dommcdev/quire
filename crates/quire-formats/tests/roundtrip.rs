@@ -1407,4 +1407,153 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     assert_eq!(back.settings.endnote_fmt, Some(quire_model::numbering::NumFormat::UpperLetter));
     assert_eq!(back.settings.endnote_start, 3);
     assert!(back.settings.endnotes_at_section_end);
+    assert!(
+        quire_formats::docx::validate(&bytes)
+            .iter()
+            .all(|i| i.severity != quire_formats::docx::Severity::Error),
+        "saved notes-fmt.docx should pass OOXML validation"
+    );
+}
+
+#[test]
+fn numbering_extra_order_style_link_and_lvl_pstyle() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let numbering_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="{w}" xmlns:r="{r}">
+  <w:numPicBullet w:numPicBulletId="0"><w:pict/></w:numPicBullet>
+  <w:abstractNum w:abstractNumId="0">
+    <w:styleLink w:val="CustomListStyle"/>
+    <w:lvl w:ilvl="0">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="upperRoman"/>
+      <w:pStyle w:val="ChapterHeading"/>
+      <w:lvlText w:val="%1."/>
+      <w:lvlJc w:val="left"/>
+    </w:lvl>
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="1">
+    <w:numStyleLink w:val="CustomListStyle"/>
+  </w:abstractNum>
+  <w:num w:numId="5"><w:abstractNumId w:val="1"/></w:num>
+  <w:numIdMacAtCleanup w:val="5"/>
+</w:numbering>"#
+    );
+    let styles_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="{w}">
+  <w:style w:type="paragraph" w:styleId="ChapterHeading"><w:name w:val="Chapter Heading"/></w:style>
+</w:styles>"#
+    );
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="{w}">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="ChapterHeading"/></w:pPr><w:r><w:t>First chapter</w:t></w:r></w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"#
+    );
+    let files = [
+        ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/_rels/document.xml.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/numbering" Target="numbering.xml"/><Relationship Id="rId2" Type="{r}/styles" Target="styles.xml"/></Relationships>"#)),
+        ("word/document.xml", doc_xml),
+        ("word/numbering.xml", numbering_xml),
+        ("word/styles.xml", styles_xml),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "num-link.docx").unwrap();
+    // numId=5 -> abstractNumId=1 -> numStyleLink="CustomListStyle" -> abstractNumId=0 -> level 0 (UpperRoman)
+    let lvl = doc.numbering.level(5, 0).expect("numStyleLink should resolve to styleLink levels");
+    assert_eq!(lvl.format, quire_model::numbering::NumFormat::UpperRoman);
+    assert_eq!(lvl.p_style.as_deref(), Some("ChapterHeading"));
+
+    // Paragraph with style "ChapterHeading" inherits numbering from w:lvl/w:pStyle even without direct numPr.
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let resolved = doc.styles.resolve_para(&p.props, &doc.numbering);
+    assert_eq!(resolved.numbering, Some(Some(NumRef { num_id: 5, level: 0 })));
+
+    // Round-trip save must emit w:numPicBullet before abstractNum and w:numIdMacAtCleanup after w:num.
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+}
+
+#[test]
+fn alternate_content_prefers_supported_choice_over_vml_fallback() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
+        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0,
+        0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{r}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>
+    <w:p><w:r><mc:AlternateContent>
+      <mc:Choice Requires="wps">
+        <w:drawing><wp:inline><wp:extent cx="1828800" cy="914400"/><wp:docPr id="1" name="Box1"/>
+          <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+            <wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="EEEEEE"/></a:solidFill></wps:spPr>
+              <wps:txbx><w:txbxContent><w:p><w:r><w:t>Choice Text</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+              <wps:bodyPr/>
+            </wps:wsp>
+          </a:graphicData></a:graphic>
+        </wp:inline></w:drawing>
+      </mc:Choice>
+      <mc:Fallback>
+        <w:pict><v:shape style="width:100pt;height:50pt"><v:imagedata r:id="rImg"/></v:shape></w:pict>
+      </mc:Fallback>
+    </mc:AlternateContent></w:r></w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"#
+    );
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#).as_bytes()),
+            ("word/_rels/document.xml.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rImg" Type="{r}/image" Target="media/image1.png"/></Relationships>"#).as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+            ("word/media/image1.png", png.as_slice()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "alt.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Some(Inline::Shape(sh)) = p.objects.first() else {
+        panic!("expected DrawingML Shape from mc:Choice, got {:?}", p.objects);
+    };
+    assert_eq!(sh.parts[0].text[0].as_para().unwrap().plain_text(), "Choice Text");
+    assert!(sh.source_xml.contains("mc:Fallback"), "must preserve full AlternateContent XML");
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
 }

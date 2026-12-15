@@ -554,7 +554,7 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
             }
             levels.push(lv);
         }
-        num.abstracts.push(AbstractNum { id: i as i32, levels, multi_level_type: None, source_xml: None });
+        num.abstracts.push(AbstractNum { id: i as i32, levels, multi_level_type: None, style_link: None, num_style_link: None, source_xml: None });
         let _ = lsid;
     }
     let lf = table.get(fc_lfo as usize..(fc_lfo + lcb_lfo) as usize).unwrap_or(&[]);

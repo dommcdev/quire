@@ -428,7 +428,7 @@ impl Reader<'_> {
         if levels.is_empty() {
             return None;
         }
-        numbering.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: None, source_xml: None });
+        numbering.abstracts.push(AbstractNum { id: aid, levels, multi_level_type: None, style_link: None, num_style_link: None, source_xml: None });
         let nid = numbering.nums.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
         numbering.nums.push(Num { id: nid, abstract_id: aid, overrides: Vec::new() });
         self.list_ids.insert(name.to_owned(), nid);

@@ -496,6 +496,8 @@ impl Reader<'_> {
                         id,
                         levels,
                         multi_level_type: e.child("w:multiLevelType").and_then(|m| m.val()).map(Into::into),
+                        style_link: e.child("w:styleLink").and_then(|m| m.val()).map(Into::into),
+                        num_style_link: e.child("w:numStyleLink").and_then(|m| m.val()).map(Into::into),
                         source_xml: Some(e.to_xml().into()),
                     });
                 }
@@ -549,6 +551,7 @@ impl Reader<'_> {
             _ => Suffix::Tab,
         };
         lv.restart = l.child("w:lvlRestart").and_then(|e| e.int("w:val")).map(|v| v as u8);
+        lv.p_style = l.child("w:pStyle").and_then(|e| e.val()).map(Into::into);
         lv.is_legal = l.child("w:isLgl").is_some_and(|e| e.on());
         if let Some(p) = l.child("w:pPr") {
             lv.para = self.read_ppr(p).0;
@@ -1251,21 +1254,57 @@ impl Reader<'_> {
                         p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
                     }
                 }
-                "w:pict" | "w:object" | "mc:AlternateContent" => {
-                    // Prefer a DrawingML picture inside AlternateContent, else a VML one.
-                    let img = c.find("w:drawing").and_then(|d| self.read_drawing(d));
-                    let at = p.len();
-                    match img {
-                        Some(mut img) if c.name == "mc:AlternateContent" => {
-                            img.source_xml = Some(c.to_xml().into());
-                            p.insert_object(at, Inline::Image(img), &props);
+                "mc:AlternateContent" => {
+                    // ECMA-376 Part 3 §10.2.1: pick the first mc:Choice whose Required prefixes
+                    // we understand, otherwise mc:Fallback; always preserve the full
+                    // mc:AlternateContent XML on the resulting object for lossless round-trip.
+                    let chosen = c
+                        .children_named("mc:Choice")
+                        .find(|ch| {
+                            ch.attr("Requires").is_some_and(|req| {
+                                req.split_whitespace().all(|tok| {
+                                    matches!(
+                                        tok,
+                                        "wps" | "wpg" | "wpc" | "w14" | "wp14" | "a14" | "w" | "a" | "wp" | "pic" | "m" | "c"
+                                    )
+                                })
+                            })
+                        });
+                    let fallback = c.child("mc:Fallback");
+                    let mut read_branch = |branch: &El| -> Option<Inline> {
+                        if let Some(d) = branch.find("w:drawing") {
+                            if let Some(mut img) = self.read_drawing(d) {
+                                img.source_xml = Some(c.to_xml().into());
+                                return Some(Inline::Image(img));
+                            }
+                            if let Some(sh) = self.read_shape_drawing(d, c) {
+                                return Some(Inline::Shape(Arc::new(sh)));
+                            }
                         }
-                        _ => match self.read_vml_picture(c) {
-                            Some(img) => p.insert_object(at, Inline::Image(img), &props),
-                            None => match c.find("w:drawing").and_then(|d| self.read_shape_drawing(d, c)).or_else(|| Self::read_vml_textpath(c)) {
-                                Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
-                                None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
-                            },
+                        if let Some(mut img) = self.read_vml_picture(branch) {
+                            img.source_xml = Some(c.to_xml().into());
+                            return Some(Inline::Image(img));
+                        }
+                        if let Some(mut sh) = Self::read_vml_textpath(branch) {
+                            sh.source_xml = c.to_xml().into();
+                            return Some(Inline::Shape(Arc::new(sh)));
+                        }
+                        None
+                    };
+                    let obj = chosen
+                        .and_then(&mut read_branch)
+                        .or_else(|| fallback.and_then(&mut read_branch))
+                        .unwrap_or_else(|| Inline::Opaque(c.to_xml().into()));
+                    let at = p.len();
+                    p.insert_object(at, obj, &props);
+                }
+                "w:pict" | "w:object" => {
+                    let at = p.len();
+                    match self.read_vml_picture(c) {
+                        Some(img) => p.insert_object(at, Inline::Image(img), &props),
+                        None => match Self::read_vml_textpath(c) {
+                            Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
+                            None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
                         },
                     }
                 }

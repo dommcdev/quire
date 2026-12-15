@@ -29,12 +29,12 @@ const RPR_ORDER: &[&str] = &[
     "w:smallCaps", "w:strike", "w:dstrike", "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:noProof", "w:snapToGrid",
     "w:vanish", "w:webHidden", "w:color", "w:spacing", "w:w", "w:kern", "w:position", "w:sz", "w:szCs", "w:highlight",
     "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang",
-    "w:eastAsianLayout", "w:specVanish", "w:oMath", "w:rPrChange",
+    "w:eastAsianLayout", "w:specVanish", "w:oMath", "w14:*", "w:rPrChange",
 ];
 const SECT_ORDER: &[&str] = &[
     "w:headerReference", "w:footerReference", "w:footnotePr", "w:endnotePr", "w:type", "w:pgSz", "w:pgMar", "w:paperSrc",
     "w:pgBorders", "w:lnNumType", "w:pgNumType", "w:cols", "w:formProt", "w:vAlign", "w:noEndnote", "w:titlePg",
-    "w:textDirection", "w:bidi", "w:rtlGutter", "w:docGrid", "w:printerSettings", "w:sectPrChange",
+    "w:textDirection", "w:bidi", "w:rtlGutter", "w:docGrid", "w:printerSettings", "w:footnoteColumns", "w:sectPrChange",
 ];
 const TBLPR_ORDER: &[&str] = &[
     "w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual", "w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW",
@@ -76,7 +76,15 @@ fn ordered(tag: &str, known: Vec<(&'static str, String)>, extra: Option<&str>, o
 }
 
 fn rank(order: &[&str], name: &str) -> usize {
-    order.iter().position(|n| *n == name).unwrap_or(order.len())
+    if let Some(pos) = order.iter().position(|n| *n == name) {
+        return pos;
+    }
+    if name.starts_with("w14:")
+        && let Some(pos) = order.iter().position(|n| *n == "w14:*")
+    {
+        return pos;
+    }
+    order.len()
 }
 
 fn onoff(name: &'static str, v: Option<bool>, out: &mut Vec<(&'static str, String)>) {
@@ -1409,6 +1417,9 @@ fn level_xml(l: &Level) -> String {
     if let Some(r) = l.restart {
         write!(out, "<w:lvlRestart w:val=\"{r}\"/>").ok();
     }
+    if let Some(ps) = &l.p_style {
+        write!(out, "<w:pStyle w:val=\"{}\"/>", escape(ps)).ok();
+    }
     if l.is_legal {
         out.push_str("<w:isLgl/>");
     }
@@ -1427,11 +1438,27 @@ fn level_xml(l: &Level) -> String {
 
 fn numbering_xml(n: &Numbering) -> String {
     let mut out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:numbering xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>", extra_decls(&["w", "r"]));
+    // ECMA-376 CT_Numbering sequence: numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?.
+    let mut leading_extra = String::new();
+    let mut trailing_extra = String::new();
     if let Some(x) = &n.extra_xml {
-        // numPicBullet must come first; anything else unknown goes at the end in Word's order,
-        // which these leftovers already follow.
-        out.push_str(x);
+        let wrapped = format!(
+            "<x xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>{x}</x>",
+            extra_decls(&["w", "r"])
+        );
+        if let Ok(root) = xml::parse(wrapped.as_bytes()) {
+            for e in root.elements() {
+                if e.name == "w:numPicBullet" {
+                    e.write_to(&mut leading_extra);
+                } else {
+                    e.write_to(&mut trailing_extra);
+                }
+            }
+        } else {
+            leading_extra.push_str(x);
+        }
     }
+    out.push_str(&leading_extra);
     for a in &n.abstracts {
         if let Some(x) = &a.source_xml {
             out.push_str(x);
@@ -1440,6 +1467,12 @@ fn numbering_xml(n: &Numbering) -> String {
         write!(out, "<w:abstractNum w:abstractNumId=\"{}\">", a.id).ok();
         if let Some(m) = &a.multi_level_type {
             write!(out, "<w:multiLevelType w:val=\"{}\"/>", escape(m)).ok();
+        }
+        if let Some(sl) = &a.style_link {
+            write!(out, "<w:styleLink w:val=\"{}\"/>", escape(sl)).ok();
+        }
+        if let Some(nsl) = &a.num_style_link {
+            write!(out, "<w:numStyleLink w:val=\"{}\"/>", escape(nsl)).ok();
         }
         for l in &a.levels {
             out.push_str(&level_xml(l));
@@ -1460,6 +1493,7 @@ fn numbering_xml(n: &Numbering) -> String {
         }
         out.push_str("</w:num>");
     }
+    out.push_str(&trailing_extra);
     out.push_str("</w:numbering>");
     out
 }
@@ -2331,7 +2365,11 @@ fn patch_settings(x: &str, doc: &Document) -> String {
             if let Some(a) = x.find(&open)
                 && let Some(e) = x[a..].find("/>")
             {
-                x.replace_range(a..a + e + 2, "");
+                let snippet = &x[a..a + e + 2];
+                // Keep explicit false tags untouched so unmodified settings.xml stays byte-identical.
+                if !snippet.contains("=\"0\"") && !snippet.contains("=\"false\"") {
+                    x.replace_range(a..a + e + 2, "");
+                }
             }
         }
     };
@@ -2349,7 +2387,9 @@ fn patch_settings(x: &str, doc: &Document) -> String {
         "<w:showEnvelope", "<w:summaryLength", "<w:clickAndTypeStyle", "<w:defaultTableStyle", "<w:evenAndOddHeaders", "<w:characterSpacingControl", "<w:compat", "</w:settings>",
     ];
     let after_gutter_top = [
-        "<w:embedSystemFonts", "<w:embedTrueTypeFonts", "<w:saveSubsetFonts", "<w:doNotTrackMoves", "<w:defaultTabStop", "<w:evenAndOddHeaders", "<w:characterSpacingControl", "<w:compat", "</w:settings>",
+        "<w:hideSpellingErrors", "<w:hideGrammaticalErrors", "<w:activeWritingStyle", "<w:proofState", "<w:formsDesign", "<w:attachedTemplate", "<w:linkStyles", "<w:stylePaneFormatFilter",
+        "<w:stylePaneSortMethod", "<w:documentType", "<w:mailMerge", "<w:revisionView", "<w:trackRevisions", "<w:doNotTrackMoves", "<w:doNotTrackFormatting", "<w:documentProtection",
+        "<w:autoFormatOverride", "<w:styleLockTheme", "<w:styleLockQFSet", "<w:defaultTabStop", "<w:evenAndOddHeaders", "<w:characterSpacingControl", "<w:compat", "</w:settings>",
     ];
     toggle_setting(&mut x, "w:mirrorMargins", doc.settings.mirror_margins, &after_mirror);
     toggle_setting(&mut x, "w:gutterAtTop", doc.settings.gutter_at_top, &after_gutter_top);
