@@ -817,7 +817,12 @@ pub(crate) fn layout_unpaged(
             Block::Para(p) => {
                 let label = label_for(eng, doc, p, counter);
                 let mut pl = eng.para_layout(doc, p, width, label.clone(), page_info);
-                let gap = if i == 0 { pl.geom.before } else { gap_before(prev.as_ref(), &pl) };
+                let gap = if i == 0 {
+                    // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
+                    if pl.geom.before_auto && in_cell { 0.0 } else { pl.geom.before }
+                } else {
+                    gap_before(prev.as_ref(), &pl)
+                };
                 y += gap;
                 let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
                 y += join.top_pad;
@@ -848,7 +853,8 @@ pub(crate) fn layout_unpaged(
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
                 y += pl.height + join.bottom_pad;
-                pending_after = pl.geom.after;
+                // ...and auto spacing after its last one.
+                pending_after = if pl.geom.after_auto && in_cell && i + 1 == blocks.len() { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders });
             }
             Block::Table(t) => {
@@ -1835,7 +1841,7 @@ impl<'a> Paginator<'a> {
                 let drop = !s.explicit_top
                     || doc.settings.suppress_top_spacing
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
-                if drop {
+                if drop || (pl.geom.before_auto && path.as_slice() == [0]) {
                     0.0
                 } else if let Some(c) = &s.carry {
                     // Consolidated with the space after left before the break.

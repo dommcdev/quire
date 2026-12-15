@@ -2755,6 +2755,23 @@ fn floating_objects_do_not_size_lines() {
 }
 
 #[test]
+fn html_auto_spacing_dropped_at_document_and_cell_start() {
+    // `w:beforeAutospacing` (14pt) does nothing on the document's first paragraph or a cell's.
+    let mut p = Paragraph::new("first", Arc::default());
+    p.props.before_auto = Some(true);
+    let mut t = Table::new(1, 1, 4000, Arc::default());
+    t.rows[0].cells[0].blocks = vec![Block::para(p.clone())];
+    let mut d = Document::default();
+    d.body = vec![Block::para(p), Block::Table(Arc::new(t))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let ps: Vec<&ParaPlace> = l.pages[0].items.iter().filter_map(|i| match i { Item::Para(p) => Some(p), _ => None }).collect();
+    assert!((ps[0].line_top(0) - 72.0).abs() < 0.1, "{}", ps[0].line_top(0));
+    let tb = &l.tables[0];
+    assert!((ps[1].line_top(0) - tb.top).abs() < 0.1, "cell paragraph at the cell top: {} vs {}", ps[1].line_top(0), tb.top);
+}
+
+#[test]
 fn non_html_spacing_adds_after_and_before() {
     // 20pt after + 30pt before: 30pt apart normally (larger wins), 50pt with
     // `w:doNotUseHTMLParagraphAutoSpacing`.
