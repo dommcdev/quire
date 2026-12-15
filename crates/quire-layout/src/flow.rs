@@ -1782,14 +1782,18 @@ impl<'a> Paginator<'a> {
                 pl = self.wrap_para(eng, para, &path, &base, label.clone(), &mut floats);
             }
             let n = pl.lines.len();
+            // A paragraph continuing at the top of a new page drops the space its first line kept
+            // to clear floats on the previous page.
+            let skip_gap = if start > 0 && start < n && self.at_top { pl.lines[start].gap } else { 0.0 };
             // Fit as many lines as the page holds.
             let mut end = start;
             let mut yy = self.y;
             let mut notes_h = 0.0;
             let mut notes: Vec<u32> = Vec::new();
             while end < n {
-                let h = pl.lines[end].height;
-                let fit_h = pl.lines[end].fit_height();
+                let lift = if end == start { skip_gap } else { 0.0 };
+                let h = pl.lines[end].height - lift;
+                let fit_h = pl.lines[end].fit_height() - lift;
                 let ids = Self::line_footnotes(&pl, para, end);
                 let mut extra = 0.0;
                 for id in &ids {
@@ -1820,7 +1824,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             if end > start {
-                let oy = self.y - pl.lines[start].top;
+                let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
                 para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &join, &mut decor);

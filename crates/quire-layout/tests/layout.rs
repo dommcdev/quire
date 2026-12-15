@@ -2589,6 +2589,63 @@ fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
 }
 
 #[test]
+fn line_gap_below_float_is_recorded_and_dropped_on_a_new_page() {
+    // A top-and-bottom float 30pt below the paragraph top pushes the second line below it; that
+    // push is the line's `gap`. A float taller than what's left of the page sends that line to
+    // the next page, where it starts at the top margin instead of keeping the gap.
+    let img = Inline::Image(Image {
+        media: "word/media/box.png".into(),
+        cx: units::pt_to_emu(100.0),
+        cy: units::pt_to_emu(500.0),
+        alt: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        anchor: Some(Anchor {
+            wrap: Wrap::TopBottom,
+            y: units::pt_to_emu(16.0),
+            rel_y: AnchorRel::Paragraph,
+            ..Default::default()
+        }),
+        source_xml: None,
+    });
+    let words = "word ".repeat(200);
+    let mut p = Paragraph::new(&words, Arc::default());
+    p.insert_object(0, img, &Arc::default());
+    let mut d = Document::default();
+    d.body = vec![
+        Block::para(Paragraph::new("intro", Arc::default())),
+        Block::para(p),
+    ];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pp: Vec<&ParaPlace> = l
+        .pages
+        .iter()
+        .flat_map(|pg| pg.items.iter())
+        .filter_map(|i| match i {
+            Item::Para(p) if p.path == vec![1u32].into_iter().collect::<Path>() => Some(p),
+            _ => None,
+        })
+        .collect();
+    let pl = &pp[0].layout;
+    let pushed = pl
+        .lines
+        .iter()
+        .position(|ln| ln.gap > 100.0)
+        .expect("a line pushed below the float");
+    // On whichever page that line lands, its text starts near the top margin, not 500pt down.
+    let place = pp
+        .iter()
+        .find(|p| p.lines.contains(&(pushed as u32)))
+        .unwrap();
+    let text_top = place.line_top(pushed) + pl.lines[pushed].gap;
+    assert!(
+        text_top < 72.0 + 30.0 || place.lines.start as usize != pushed,
+        "text at {text_top}"
+    );
+}
+
+#[test]
 fn floating_objects_do_not_size_lines() {
     // A 2pt space plus an anchored shape: the line is a 2pt line, not the shape run's font size.
     let mut d = doc(&[("", None)]);

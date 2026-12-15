@@ -131,6 +131,9 @@ pub struct LineBox {
     pub column_break_after: bool,
     /// The line ends inside a hyphenated word: a hyphen is drawn after its last cluster.
     pub hyphen: bool,
+    /// Space above the line (included in `height` and `baseline`) that pushes it below floating
+    /// objects; dropped when the line starts a new page, away from those objects.
+    pub gap: f32,
 }
 
 impl LineBox {
@@ -725,6 +728,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             page_break_after,
             column_break_after,
             hyphen: hyph,
+            gap,
         });
         top += height;
         first = false;
@@ -750,6 +754,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     page_break_after: false,
                     column_break_after: false,
                     hyphen: false,
+                    gap: 0.0,
                 });
                 top += h;
             }
@@ -790,6 +795,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             page_break_after: false,
             column_break_after: false,
             hyphen: false,
+            gap: 0.0,
         });
         top = h;
     }
