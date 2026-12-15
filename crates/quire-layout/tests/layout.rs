@@ -2487,6 +2487,18 @@ fn page_break_before_next_page_section_break_does_not_add_blank_page() {
     ];
     assert_eq!(e.layout(&d3).pages.len(), 2);
 
+    // A page filled with text, then an empty section-break paragraph that doesn't fit: no page
+    // of its own for it.
+    let mut full = Paragraph::new("x", Arc::default());
+    full.props.space_before = Some(12_700);
+    let mut d5 = Document::default();
+    d5.body = vec![
+        Block::para(full),
+        Block::para(mark.clone()),
+        Block::para(Paragraph::new("B", Arc::default())),
+    ];
+    assert_eq!(e.layout(&d5).pages.len(), 2);
+
     // A full-page table followed by an empty section-break paragraph: the mark doesn't spill.
     let mut t = Table::new(1, 1, 9000, Arc::default());
     t.rows[0].props.height = Some((12960, HeightRule::Exact));

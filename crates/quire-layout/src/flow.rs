@@ -1030,6 +1030,16 @@ impl<'a> Paginator<'a> {
         *counter = c.counter.clone();
     }
 
+    /// An empty section-break paragraph that wouldn't fit at the bottom of the page: Word doesn't
+    /// give it a page of its own.
+    fn mark_overflows(&self, eng: &mut Engine, para: &Paragraph) -> bool {
+        if self.at_top || self.pageless_w.is_some() {
+            return false;
+        }
+        let pl = eng.para_layout(self.doc, para, self.col_w, None, None);
+        self.y + gap_before(self.prev.as_ref(), &pl) + pl.height > self.bottom + EPS
+    }
+
     fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let doc = self.doc;
         for i in range {
@@ -1047,7 +1057,10 @@ impl<'a> Paginator<'a> {
                 Block::Para(para)
                     if para.text.is_empty()
                         && para.section.is_some()
-                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_))) || (self.at_top && self.after_pg_brk) || self.next_continuous) =>
+                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_)))
+                            || (self.at_top && self.after_pg_brk)
+                            || self.next_continuous
+                            || self.mark_overflows(eng, para)) =>
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
