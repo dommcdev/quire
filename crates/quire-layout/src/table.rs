@@ -3,7 +3,7 @@
 
 use quire_model::*;
 
-use crate::flow::{layout_unpaged, offset};
+use crate::flow::{Frame, layout_unpaged, offset};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -213,6 +213,7 @@ pub(crate) fn layout_table(
     avail: f32,
     counter: &mut Counter,
     page_info: Option<&crate::fields::PageInfo>,
+    page_frame: Option<&Frame>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
     let (conds, style) = t.props.style.as_deref().map(|s| doc.styles.table_style(s)).unwrap_or_default();
@@ -459,7 +460,7 @@ pub(crate) fn layout_table(
                         (cw - ml - mr).max(4.0),
                         counter,
                         page_info,
-                        None,
+                        page_frame,
                         &mut items,
                     );
                     items = items

@@ -231,6 +231,7 @@ pub fn generate_fixtures(dir: &Path) {
                     align_y: None,
                     dist: [0, 0, units::pt_to_emu(8.0), units::pt_to_emu(8.0)],
                     wrap_polygon: None,
+                    ..Default::default()
                 }),
                 source_xml: None,
             }),
@@ -372,6 +373,7 @@ pub fn generate_fixtures(dir: &Path) {
                     align_y: None,
                     dist: [0, 0, 0, units::pt_to_emu(8.0)],
                     wrap_polygon: Some(diamond),
+                    ..Default::default()
                 }),
                 source_xml: None,
             }),
@@ -496,6 +498,221 @@ pub fn generate_fixtures(dir: &Path) {
         Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
 
         save_fixture(dir, "13-advanced-tables-notes.docx", &doc);
+    }
+
+    // 14. Word 2013+ justification space compression & HTML auto-spacing compat flag.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let st = Arc::make_mut(&mut doc.settings);
+        st.compat_mode = 15;
+        st.do_not_use_html_auto_spacing = true;
+        let justified = "Microsoft Word 2013 and newer compress inter-word spaces by up to twenty percent on justified lines to pull a slightly overflowing word onto the line instead of wrapping prematurely across paragraphs and multi-column layouts. ".repeat(3);
+        doc.body.push(para_with(
+            &justified,
+            ParaProps { align: Some(Align::Justify), before_auto: Some(true), after_auto: Some(true), ..Default::default() },
+            CharProps { fonts: Fonts::all("Calibri"), size: Some(22), ..Default::default() },
+        ));
+        doc.body.push(para_with(
+            "Second paragraph verifying 5pt auto-spacing under w:doNotUseHTMLParagraphAutoSpacing.",
+            ParaProps { before_auto: Some(true), after_auto: Some(true), ..Default::default() },
+            CharProps::default(),
+        ));
+        save_fixture(dir, "14-justify-compression.docx", &doc);
+    }
+
+    // 15. Word field engine: STYLEREF, SECTIONPAGES, PAGEREF, SEQ, IF, and formula (=).
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let mut hdr = Paragraph::new("Chapter: ", Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" STYLEREF "Heading 1" "#.into(), result: "".into() }), &Arc::default());
+        hdr.insert_str(hdr.len(), "  |  Page ", &Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Page, instr: " PAGE ".into(), result: "".into() }), &Arc::default());
+        hdr.insert_str(hdr.len(), " of ", &Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SECTIONPAGES ".into(), result: "".into() }), &Arc::default());
+        let hid = doc.header_footers.len() as u32;
+        Arc::make_mut(&mut doc.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hdr)] });
+        Arc::make_mut(&mut doc.final_section).headers.default = Some(hid);
+
+        doc.body.push(para_with(
+            "Introduction to Fields",
+            ParaProps { style: Some("Heading1".into()), ..Default::default() },
+            CharProps::default(),
+        ));
+        let mut p1 = Paragraph::new("Figure ", Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SEQ Figure \\* ROMAN ".into(), result: "".into() }), &Arc::default());
+        p1.insert_str(p1.len(), " — Computed sum: ", &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r##" =SUM(10, 20, 12) \# "#,##0.00" "##.into(), result: "".into() }), &Arc::default());
+        p1.insert_str(p1.len(), " — Conditional: ", &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" IF 5 > 3 "PASS" "FAIL" "#.into(), result: "".into() }), &Arc::default());
+        p1.insert_str(p1.len(), " — Target on page ", &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " PAGEREF target_bm ".into(), result: "".into() }), &Arc::default());
+        doc.body.push(Block::para(p1));
+
+        let mut p2 = Paragraph::new("Target bookmark paragraph on page 2.", Arc::default());
+        p2.props.page_break_before = Some(true);
+        p2.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 1, name: "target_bm".into() } });
+        p2.markers.push(Marker { at: p2.len() as u32, kind: MarkerKind::BookmarkEnd { id: 1 } });
+        doc.body.push(Block::para(p2));
+        save_fixture(dir, "15-fields-styleref-pageref.docx", &doc);
+    }
+
+    // 16. ECMA-376 preset shapes with 3D FillMod shading & geometry variety.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        doc.body.push(para_with("ECMA-376 Preset Shapes & 3D FillMod Shading", ParaProps { space_after: Some(120), ..Default::default() }, CharProps { bold: Some(true), size: Some(28), ..Default::default() }));
+        let mut p = Paragraph::default();
+        for (preset, label, fill, stroke) in [
+            ("cube", "Cube", Rgb(0x4285F4), Rgb(0x1A56C4)),
+            ("can", "Can", Rgb(0x34A853), Rgb(0x137333)),
+            ("bevel", "Bevel", Rgb(0xFBBC04), Rgb(0xB06000)),
+            ("smileyFace", "", Rgb(0xFDE293), Rgb(0xB06000)),
+            ("wedgeRoundRectCallout", "Callout", Rgb(0xE8F0FE), Rgb(0x1A73E8)),
+        ] {
+            let sh = quire_formats::docx::preset_shape(preset, label, 82.0, 62.0, Some(fill), Some(stroke), 1.0);
+            p.insert_object(p.len(), Inline::Shape(Arc::new(sh)), &Arc::default());
+            p.insert_str(p.len(), " ", &Arc::default());
+        }
+        doc.body.push(Block::para(p));
+        save_fixture(dir, "16-preset-shapes-3d.docx", &doc);
+    }
+
+    // 17. Table autofit solver, w:gridBefore offset, and conditional styling.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let mut tbl = Table::new(4, 3, 9360, Arc::default());
+        tbl.props.fixed_layout = false;
+        tbl.props.width = TblWidth { w: 5000, kind: WidthType::Pct };
+        tbl.rows[0].props.header = true;
+        tbl.rows[0].props.cnf_style = 0x0001; // firstRow
+        tbl.rows[2].props.grid_before = 1;
+        tbl.rows[2].cells.pop();
+        for (ci, txt) in ["Short", "Medium Column Header", "Much wider description column that autofits cleanly"].into_iter().enumerate() {
+            tbl.rows[0].cells[ci].props.shading = Some(Rgb(0x1A73E8));
+            tbl.rows[0].cells[ci].blocks = vec![para_with(txt, ParaProps::default(), CharProps { bold: Some(true), color: Some(Color::Rgb(Rgb::WHITE)), ..Default::default() })];
+        }
+        for r in 1..4 {
+            let row_shade = if r % 2 == 1 { Some(Rgb(0xF1F3F4)) } else { None };
+            for (c, cell) in tbl.rows[r].cells.iter_mut().enumerate() {
+                cell.props.shading = row_shade;
+                cell.blocks = vec![para_with(&format!("Row {r} Col {c} autofit data"), ParaProps::default(), CharProps::default())];
+            }
+        }
+        doc.body.push(Block::Table(Arc::new(tbl)));
+        save_fixture(dir, "17-table-cnfstyle-autofit.docx", &doc);
+    }
+
+    // 18. Section-level footnote numbering restarts (eachPage / eachSect) & suppressLineNumbers.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let mut s1 = (*doc.final_section).clone();
+        s1.line_numbers = Some(LineNumbers { start: 1, count_by: 1, distance: Some(360), restart: LineNumberRestart::NewPage });
+        s1.footnote_pr = Some(NoteProps { fmt: Some(quire_model::numbering::NumFormat::Decimal), start: Some(1), restart: Some(NoteRestart::EachPage), pos: None });
+        let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
+        let mut p1 = Paragraph::new("Numbered line one with page-restarted footnote", Arc::default());
+        p1.insert_object(p1.len(), Inline::FootnoteRef(1), &sup);
+        p1.insert_str(p1.len(), ".", &Arc::default());
+        doc.body.push(Block::para(p1));
+        doc.body.push(para_with("This line suppresses line numbers.", ParaProps { suppress_line_numbers: Some(true), ..Default::default() }, CharProps::default()));
+        let mut p3 = Paragraph::new("Page two restarts footnote at 1", Arc::default());
+        p3.props.page_break_before = Some(true);
+        p3.insert_object(p3.len(), Inline::FootnoteRef(2), &sup);
+        p3.insert_str(p3.len(), ".", &Arc::default());
+        doc.body.push(Block::para(p3));
+        for (id, text) in [(1u32, " Footnote on page 1 (labeled 1)."), (2u32, " Footnote on page 2 (restarted at 1).")] {
+            let mut fp = Paragraph::default();
+            fp.insert_object(0, Inline::FootnoteRef(id), &sup);
+            fp.insert_str(fp.len(), text, &Arc::default());
+            Arc::make_mut(&mut doc.footnotes).push(Note { id, blocks: vec![Block::para(fp)] });
+        }
+        doc.final_section = Arc::new(s1);
+        save_fixture(dir, "18-footnotes-sect-restart.docx", &doc);
+    }
+
+    // 19. Float allowOverlap="0" collision avoidance & layoutInCell inside table cells.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        let m1 = doc.add_media("png", "image/png", solid_png(26, 115, 232).into());
+        let m2 = doc.add_media("png", "image/png", solid_png(234, 67, 53).into());
+        let mut p = Paragraph::new(&"Two floating boxes at the same coordinates with allowOverlap=false must stack vertically without overlapping. ".repeat(4), Arc::default());
+        for (media, alt) in [(m1.clone(), "First float"), (m2.clone(), "Second non-overlapping float")] {
+            p.insert_object(
+                0,
+                Inline::Image(Image {
+                    media,
+                    cx: units::pt_to_emu(90.0),
+                    cy: units::pt_to_emu(45.0),
+                    alt: Some(alt.into()),
+                    crop: [0.0; 4],
+                    adjust: ImageAdjust::default(),
+                    anchor: Some(Anchor {
+                        wrap: Wrap::Square,
+                        x: 0,
+                        y: 0,
+                        rel_x: AnchorRel::Column,
+                        rel_y: AnchorRel::Paragraph,
+                        allow_overlap: false,
+                        layout_in_cell: true,
+                        ..Default::default()
+                    }),
+                    source_xml: None,
+                }),
+                &Arc::default(),
+            );
+        }
+        doc.body.push(Block::para(p));
+        let mut tbl = Table::new(1, 2, 9360, Arc::default());
+        let mut cp = Paragraph::new(&"Cell text wrapping around a layoutInCell float inside the table cell.".repeat(2), Arc::default());
+        cp.insert_object(
+            0,
+            Inline::Image(Image {
+                media: m1,
+                cx: units::pt_to_emu(54.0),
+                cy: units::pt_to_emu(36.0),
+                alt: Some("Cell float".into()),
+                crop: [0.0; 4],
+                adjust: ImageAdjust::default(),
+                anchor: Some(Anchor {
+                    wrap: Wrap::Square,
+                    align_x: Some(PosAlign::End),
+                    rel_x: AnchorRel::Column,
+                    rel_y: AnchorRel::Paragraph,
+                    layout_in_cell: true,
+                    ..Default::default()
+                }),
+                source_xml: None,
+            }),
+            &Arc::default(),
+        );
+        tbl.rows[0].cells[0].blocks = vec![Block::para(cp)];
+        tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Adjacent cell remains unaffected.", Arc::default()))];
+        doc.body.push(Block::Table(Arc::new(tbl)));
+        save_fixture(dir, "19-float-overlap-incell.docx", &doc);
+    }
+
+    // 20. Legacy VML shapes, lines, and textboxes (`w:pict`) rendering & lossless round-trip.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        doc.body.push(para_with("Legacy VML Shapes & Textboxes", ParaProps { space_after: Some(120), ..Default::default() }, CharProps { bold: Some(true), size: Some(28), ..Default::default() }));
+        let vml_box = r##"<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><v:roundrect style="width:180pt;height:54pt" arcsize="0.2" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt"><v:textbox style="v-text-anchor:middle"><w:txbxContent><w:p><w:r><w:t>VML Rounded Textbox</w:t></w:r></w:p></w:txbxContent></v:textbox></v:roundrect></w:pict>"##;
+        let vml_oval = r##"<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><v:oval style="width:72pt;height:48pt" fillcolor="#ceead6" strokecolor="#137333" strokeweight="1.25pt"/></w:pict>"##;
+        let vml_line = r##"<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><v:line from="0pt,12pt" to="140pt,12pt" strokecolor="#d93025" strokeweight="2pt"><v:stroke dashstyle="dash" endarrow="block"/></v:line></w:pict>"##;
+        let mut p = Paragraph::default();
+        for xml in [vml_box, vml_oval, vml_line] {
+            p.insert_object(p.len(), Inline::Opaque(xml.into()), &Arc::default());
+            p.insert_str(p.len(), "  ", &Arc::default());
+        }
+        doc.body.push(Block::para(p));
+        // Re-save through open->save so the saved fixture parses cleanly with native VML Shapes.
+        let raw = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).expect("save vml");
+        let parsed = quire_formats::open(&raw, "20-vml-shapes-textboxes.docx").expect("open vml");
+        save_fixture(dir, "20-vml-shapes-textboxes.docx", &parsed);
     }
 }
 
@@ -634,6 +851,121 @@ struct PdfDiff {
     pages_b: usize,
     max_diff_pct: f64,
     avg_rmse: f64,
+    structural: Option<StructuralDiff>,
+}
+
+struct PdfLineBox {
+    text: String,
+    x_min: f64,
+    x_max: f64,
+    y_max: f64,
+}
+
+struct StructuralDiff {
+    line_match_pct: f64,
+    med_dy_pt: f64,
+    max_dy_pt: f64,
+    med_dw_pt: f64,
+    total_lines: usize,
+}
+
+fn attr_f64(tag: &str, name: &str) -> Option<f64> {
+    let needle = format!("{name}=\"");
+    let i = tag.find(&needle)? + needle.len();
+    let rest = &tag[i..];
+    let end = rest.find('"')?;
+    rest[..end].parse::<f64>().ok()
+}
+
+fn decode_xml_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+/// Extracts per-page text lines and bounding boxes using `pdftotext -bbox-layout`.
+fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
+    let out = Command::new("pdftotext").args(["-bbox-layout"]).arg(pdf).arg("-").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let html = String::from_utf8_lossy(&out.stdout);
+    let mut pages: Vec<Vec<PdfLineBox>> = Vec::new();
+    let mut cur_page: Option<Vec<PdfLineBox>> = None;
+    let mut cur_line: Option<(f64, f64, f64, Vec<String>)> = None;
+    for raw in html.lines() {
+        let l = raw.trim();
+        if l.starts_with("<page ") {
+            cur_page = Some(Vec::new());
+        } else if l.starts_with("</page>") {
+            if let Some(p) = cur_page.take() {
+                pages.push(p);
+            }
+        } else if l.starts_with("<line ") {
+            let x0 = attr_f64(l, "xMin").unwrap_or(0.0);
+            let x1 = attr_f64(l, "xMax").unwrap_or(0.0);
+            let y1 = attr_f64(l, "yMax").unwrap_or(0.0);
+            cur_line = Some((x0, x1, y1, Vec::new()));
+        } else if l.starts_with("</line>") {
+            if let (Some(pg), Some((x_min, x_max, y_max, words))) = (cur_page.as_mut(), cur_line.take()) {
+                let text = words.join(" ");
+                if !text.is_empty() {
+                    pg.push(PdfLineBox { text, x_min, x_max, y_max });
+                }
+            }
+        } else if l.starts_with("<word ")
+            && let Some((_, _, _, words)) = cur_line.as_mut()
+            && let Some(gt) = l.find('>')
+            && let Some(lt) = l[gt + 1..].find("</word>")
+        {
+            let w = decode_xml_entities(&l[gt + 1..gt + 1 + lt]);
+            if !w.trim().is_empty() {
+                words.push(w);
+            }
+        }
+    }
+    Some(pages)
+}
+
+fn diff_pdf_structure(pdf_a: &Path, pdf_b: &Path) -> Option<StructuralDiff> {
+    let pa = extract_pdf_lines(pdf_a)?;
+    let pb = extract_pdf_lines(pdf_b)?;
+    let pages = pa.len().max(pb.len());
+    let mut total = 0usize;
+    let mut matched = 0usize;
+    let mut dys: Vec<f64> = Vec::new();
+    let mut dws: Vec<f64> = Vec::new();
+    for pi in 0..pages {
+        let la = pa.get(pi).map(Vec::as_slice).unwrap_or(&[]);
+        let lb = pb.get(pi).map(Vec::as_slice).unwrap_or(&[]);
+        let n = la.len().max(lb.len());
+        total += n;
+        for li in 0..la.len().min(lb.len()) {
+            if la[li].text == lb[li].text {
+                matched += 1;
+                dys.push((la[li].y_max - lb[li].y_max).abs());
+                let wa = la[li].x_max - la[li].x_min;
+                let wb = lb[li].x_max - lb[li].x_min;
+                dws.push((wa - wb).abs());
+            }
+        }
+    }
+    dys.sort_by(|a, b| a.total_cmp(b));
+    dws.sort_by(|a, b| a.total_cmp(b));
+    let med = |v: &[f64]| if v.is_empty() { 0.0 } else { v[v.len() / 2] };
+    let max_dy = dys.last().copied().unwrap_or(0.0);
+    let pct = if total == 0 { 100.0 } else { matched as f64 * 100.0 / total as f64 };
+    Some(StructuralDiff { line_match_pct: pct, med_dy_pt: med(&dys), max_dy_pt: max_dy, med_dw_pt: med(&dws), total_lines: total })
+}
+
+fn format_structural(s: Option<&StructuralDiff>) -> String {
+    match s {
+        Some(st) if st.total_lines > 0 => format!(" | lines {:.1}%, dy med/max {:.2}/{:.2}pt, dw {:.2}pt", st.line_match_pct, st.med_dy_pt, st.max_dy_pt, st.med_dw_pt),
+        _ => String::new(),
+    }
 }
 
 fn compare_pdfs(pdf_a: &Path, pdf_b: &Path, work: &Path, tag: &str, dpi: u32, diff_out: Option<&Path>) -> Result<PdfDiff, String> {
@@ -666,7 +998,8 @@ fn compare_pdfs(pdf_a: &Path, pdf_b: &Path, work: &Path, tag: &str, dpi: u32, di
             }
         }
     }
-    Ok(PdfDiff { pages_a: pa.len(), pages_b: pb.len(), max_diff_pct: max_diff, avg_rmse: rmse_sum / n.max(1) as f64 })
+    let structural = diff_pdf_structure(pdf_a, pdf_b);
+    Ok(PdfDiff { pages_a: pa.len(), pages_b: pb.len(), max_diff_pct: max_diff, avg_rmse: rmse_sum / n.max(1) as f64, structural })
 }
 
 /// Runs compatibility checks on every `.docx` in `dir`.
@@ -757,7 +1090,7 @@ pub fn run_compat(args: &[String]) {
         let word_ref = path.with_extension("word.pdf");
         let ref_str = if word_ref.exists() {
             let d = compare_pdfs(&pdf_orig, &word_ref, &work, &format!("{stem}.word"), dpi, diff_out.as_deref()).expect("diff word");
-            format!("Word: {}p/{}p, {:.3}% diff (RMSE {:.2})", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse)
+            format!("Word: {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()))
         } else if use_lo {
             let lo_ok = Command::new("libreoffice")
                 .args(["--headless", "--convert-to", "pdf", "--outdir"])
@@ -768,7 +1101,7 @@ pub fn run_compat(args: &[String]) {
             let lo_pdf = work.join(format!("{stem}.pdf"));
             if lo_ok && lo_pdf.exists() {
                 let d = compare_pdfs(&pdf_orig, &lo_pdf, &work, &format!("{stem}.lo"), dpi, diff_out.as_deref()).expect("diff lo");
-                format!("LO:   {}p/{}p, {:.3}% diff (RMSE {:.2})", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse)
+                format!("LO:   {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()))
             } else {
                 "LO convert failed".into()
             }

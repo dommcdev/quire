@@ -278,6 +278,11 @@ pub struct Anchor {
     /// Contour polygon in Word's 0..=21600 coordinate space for `Wrap::Tight` and `Wrap::Through`
     /// (`wp:wrapPolygon`).
     pub wrap_polygon: Option<Vec<(i32, i32)>>,
+    /// Whether this floating object may overlap other floating objects (`wp:anchor/@allowOverlap`).
+    pub allow_overlap: bool,
+    /// Whether a floating object anchored inside a table cell is positioned relative to the cell
+    /// (`wp:anchor/@layoutInCell`).
+    pub layout_in_cell: bool,
 }
 
 impl Default for Anchor {
@@ -294,6 +299,8 @@ impl Default for Anchor {
             align_y: None,
             dist: [0, 0, 114_300, 114_300],
             wrap_polygon: None,
+            allow_overlap: true,
+            layout_in_cell: true,
         }
     }
 }

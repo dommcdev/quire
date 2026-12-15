@@ -402,6 +402,7 @@ fn floating_wrap_both_sides_mid_column() {
                 align_y: None,
                 dist: [0, 0, units::pt_to_emu(6.0), units::pt_to_emu(6.0)],
                 wrap_polygon: None,
+                ..Default::default()
             }),
             source_xml: None,
         };
@@ -684,6 +685,7 @@ fn tight_and_through_polygon_wrapping() {
             align_y: None,
             dist: [0, 0, 0, units::pt_to_emu(6.0)],
             wrap_polygon: Some(diamond),
+            ..Default::default()
         }),
         source_xml: None,
     };
@@ -722,6 +724,7 @@ fn tight_and_through_polygon_wrapping() {
             align_y: None,
             dist: [0, 0, 0, 0],
             wrap_polygon: Some(u_shape),
+            ..Default::default()
         }),
         source_xml: None,
     };
@@ -1337,4 +1340,173 @@ fn word_justify_compression_and_html_auto_spacing_compat() {
     let g_word = ParaGeom::from_props_settings(&pa, &Settings { do_not_use_html_auto_spacing: true, ..Default::default() });
     assert_eq!((g_html.before, g_html.after), (14.0, 14.0));
     assert_eq!((g_word.before, g_word.after), (5.0, 5.0));
+}
+
+#[test]
+fn float_allow_overlap_and_layout_in_cell() {
+    // 1. Two floats at the same coordinates with allow_overlap == false must stack vertically.
+    let make_img = |allow_overlap: bool| {
+        Inline::Image(Image {
+            media: "word/media/box.png".into(),
+            cx: units::pt_to_emu(80.0),
+            cy: units::pt_to_emu(40.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::Square,
+                x: 0,
+                y: 0,
+                rel_x: AnchorRel::Column,
+                rel_y: AnchorRel::Paragraph,
+                allow_overlap,
+                layout_in_cell: true,
+                ..Default::default()
+            }),
+            source_xml: None,
+        })
+    };
+    let mut d_no = Document::default();
+    let mut p_no = Paragraph::new("Text next to stacked floats.", Arc::default());
+    p_no.insert_object(0, make_img(false), &Arc::default());
+    p_no.insert_object(0, make_img(false), &Arc::default());
+    d_no.body = vec![Block::para(p_no)];
+
+    let mut eng = Engine::new();
+    let l_no = eng.layout(&d_no);
+    let ys_no: Vec<f32> = l_no.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Image { y, .. } => Some(*y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ys_no.len(), 2);
+    assert!(ys_no[1] >= ys_no[0] + 40.0, "allow_overlap=false should push second float below first: {ys_no:?}");
+
+    let mut d_yes = Document::default();
+    let mut p_yes = Paragraph::new("Text next to overlapping floats.", Arc::default());
+    p_yes.insert_object(0, make_img(true), &Arc::default());
+    p_yes.insert_object(0, make_img(true), &Arc::default());
+    d_yes.body = vec![Block::para(p_yes)];
+    let l_yes = eng.layout(&d_yes);
+    let ys_yes: Vec<f32> = l_yes.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Image { y, .. } => Some(*y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ys_yes.len(), 2);
+    assert!((ys_yes[1] - ys_yes[0]).abs() < 0.1, "allow_overlap=true should keep same y: {ys_yes:?}");
+
+    // 2. Float anchored inside a table cell with layout_in_cell=true aligns to the cell box
+    // (not the full page width) and wraps text inside the cell.
+    let mut dt = Document::default();
+    let mut tbl = Table::new(1, 2, 9360, Arc::default());
+    let mut cp = Paragraph::new("Cell text that wraps around a right-aligned float inside the first cell of the table.", Arc::default());
+    cp.insert_object(
+        0,
+        Inline::Image(Image {
+            media: "word/media/cell.png".into(),
+            cx: units::pt_to_emu(50.0),
+            cy: units::pt_to_emu(30.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::Square,
+                align_x: Some(PosAlign::End),
+                rel_x: AnchorRel::Page,
+                rel_y: AnchorRel::Paragraph,
+                layout_in_cell: true,
+                ..Default::default()
+            }),
+            source_xml: None,
+        }),
+        &Arc::default(),
+    );
+    tbl.rows[0].cells[0].blocks = vec![Block::para(cp)];
+    dt.body = vec![Block::Table(Arc::new(tbl))];
+    let lt = eng.layout(&dt);
+    let img_x = lt.pages[0]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Image { x, .. } => Some(*x),
+            _ => None,
+        })
+        .expect("cell float image");
+    // Column 0 spans 72..306pt (width 234pt); with layout_in_cell=true, right-aligned 50pt float
+    // must land inside column 0 (~250pt), NOT near the page right edge (562pt).
+    assert!(img_x < 310.0, "layout_in_cell=true float escaped table cell: x={img_x}");
+}
+
+#[test]
+fn compat_split_pg_break_and_dont_break_wrapped_tables() {
+    let mut eng = Engine::new();
+
+    // 1. w:splitPgBreakAndParaMark emits a trailing empty paragraph-mark line on page 2.
+    let mut d_modern = Document::default();
+    d_modern.body = vec![
+        Block::para(Paragraph::new(&format!("Page one{PAGE_BREAK}"), Arc::default())),
+        Block::para(Paragraph::new("Top of page two", Arc::default())),
+    ];
+    let mut d_legacy = d_modern.clone();
+    Arc::make_mut(&mut d_legacy.settings).split_pg_break_and_para_mark = true;
+    d_legacy.styles_rev = next_rev();
+
+    let lm = eng.layout(&d_modern);
+    let ll = eng.layout(&d_legacy);
+    assert_eq!(lm.pages.len(), 2);
+    assert_eq!(ll.pages.len(), 2);
+    let para2_y = |l: &DocLayout| {
+        l.pages[1]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp.oy),
+                _ => None,
+            })
+            .next()
+            .unwrap()
+    };
+    assert!(
+        para2_y(&ll) > para2_y(&lm) + 8.0,
+        "splitPgBreakAndParaMark should push next paragraph down by an empty line: legacy={} modern={}",
+        para2_y(&ll),
+        para2_y(&lm)
+    );
+
+    // 2. w:dontBreakWrappedTables keeps a tall floating table intact vs splitting rows across pages.
+    let make_float_doc = |dont_break: bool| {
+        let mut d = Document::default();
+        Arc::make_mut(&mut d.settings).dont_break_wrapped_tables = dont_break;
+        // Fill most of page 1 first.
+        d.body = (0..32).map(|i| Block::para(Paragraph::new(&format!("Filler line {i}"), Arc::default()))).collect();
+        let mut t = Table::new(8, 2, 4000, Arc::default());
+        for (ri, r) in t.rows.iter_mut().enumerate() {
+            r.props.height = Some((720, HeightRule::Exact));
+            r.cells[0].blocks = vec![Block::para(Paragraph::new(&format!("Row {ri}"), Arc::default()))];
+        }
+        t.props.float = Some(TableFloat {
+            h_anchor: AnchorRel::Column,
+            v_anchor: AnchorRel::Paragraph,
+            x: 0,
+            y: 0,
+            x_align: None,
+            y_align: None,
+            dist: [0; 4],
+        });
+        d.body.push(Block::Table(Arc::new(t)));
+        d
+    };
+    let l_split = eng.layout(&make_float_doc(false));
+    let l_whole = eng.layout(&make_float_doc(true));
+    let pages_split: std::collections::BTreeSet<u32> = l_split.tables.iter().map(|t| t.page).collect();
+    let pages_whole: std::collections::BTreeSet<u32> = l_whole.tables.iter().map(|t| t.page).collect();
+    assert!(pages_split.len() >= 2, "expected floating table to split when dontBreakWrappedTables=false: {pages_split:?}");
+    assert_eq!(pages_whole.len(), 1, "expected floating table to stay intact when dontBreakWrappedTables=true: {pages_whole:?}");
 }

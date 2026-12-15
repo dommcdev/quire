@@ -1331,6 +1331,10 @@ impl Reader<'_> {
                             sh.source_xml = c.to_xml().into();
                             return Some(Inline::Shape(Arc::new(sh)));
                         }
+                        if let Some(mut sh) = self.read_vml_shape(branch) {
+                            sh.source_xml = c.to_xml().into();
+                            return Some(Inline::Shape(Arc::new(sh)));
+                        }
                         None
                     };
                     let obj = chosen
@@ -1344,7 +1348,7 @@ impl Reader<'_> {
                     let at = p.len();
                     match self.read_vml_picture(c) {
                         Some(img) => p.insert_object(at, Inline::Image(img), &props),
-                        None => match Self::read_vml_textpath(c) {
+                        None => match Self::read_vml_textpath(c).or_else(|| self.read_vml_shape(c)) {
                             Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
                             None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
                         },
@@ -1425,6 +1429,8 @@ impl Reader<'_> {
                 y: len("margin-top").or(len("top")).unwrap_or(0),
                 rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
                 rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
+                allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+                layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 ..Default::default()
             }
         });
@@ -1516,6 +1522,8 @@ impl Reader<'_> {
             align_y: align("mso-position-vertical"),
             dist: [0; 4],
             wrap_polygon: None,
+            allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+            layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
         };
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
@@ -1537,6 +1545,334 @@ impl Reader<'_> {
             effects: ShapeEffects::default(),
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, source_xml: c.to_xml().into() })
+    }
+
+    /// Legacy VML shapes, lines, groups, and text boxes (`v:rect`, `v:roundrect`, `v:oval`,
+    /// `v:line`, `v:shape`, `v:group` inside `w:pict`). Kept verbatim in `source_xml` for lossless
+    /// round-trip while rendering geometry, fill/stroke/dash/arrows, and `v:textbox/w:txbxContent`.
+    fn read_vml_shape(&mut self, c: &El) -> Option<Drawing> {
+        let parse_css = |s: Option<&str>| -> Vec<(String, String)> {
+            s.unwrap_or("")
+                .split(';')
+                .filter_map(|kv| kv.split_once(':'))
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+                .collect()
+        };
+        fn css_get<'a>(style: &'a [(String, String)], k: &str) -> Option<&'a str> {
+            style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+        }
+        let css_emu = |style: &[(String, String)], k: &str| {
+            css_get(style, k).and_then(units::parse_length_twips).map(units::twips_to_emu)
+        };
+        let parse_frac = |v: &str| -> Option<f32> {
+            let v = v.trim();
+            if let Some(n) = v.strip_suffix('f') {
+                n.parse::<f32>().ok().map(|n| n / 65536.0)
+            } else if let Some(n) = v.strip_suffix('%') {
+                n.parse::<f32>().ok().map(|n| n / 100.0)
+            } else {
+                v.parse::<f32>().ok()
+            }
+        };
+        let parse_rot = |style: &[(String, String)]| -> f32 {
+            css_get(style, "rotation")
+                .and_then(|r| match r.strip_suffix("fd") {
+                    Some(n) => n.trim().parse::<f32>().ok().map(|v| v / 65536.0),
+                    None => r.trim().parse::<f32>().ok(),
+                })
+                .unwrap_or(0.0)
+        };
+        let parse_vml_anchor = |el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64| -> Option<Anchor> {
+            if css_get(style, "position") != Some("absolute") {
+                return None;
+            }
+            let wrap_el = el.find("w10:wrap");
+            let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+                Some("page") => AnchorRel::Page,
+                Some("margin") => AnchorRel::Margin,
+                Some("column") => AnchorRel::Column,
+                Some("text" | "line" | "paragraph") => AnchorRel::Paragraph,
+                _ => fallback,
+            };
+            let align = |k: &str| match css_get(style, k) {
+                Some("center") => Some(PosAlign::Center),
+                Some("left" | "top") => Some(PosAlign::Start),
+                Some("right" | "bottom") => Some(PosAlign::End),
+                _ => None,
+            };
+            let wrap = match wrap_el.and_then(|w| w.attr("type")) {
+                Some("topAndBottom") => Wrap::TopBottom,
+                Some("tight") => Wrap::Tight,
+                Some("through") => Wrap::Through,
+                Some("square") => Wrap::Square,
+                _ => Wrap::None,
+            };
+            let wrap_side = match wrap_el.and_then(|w| w.attr("side")) {
+                Some("left") => WrapSide::Left,
+                Some("right") => WrapSide::Right,
+                Some("largest") => WrapSide::Largest,
+                _ => WrapSide::BothSides,
+            };
+            let dist = [
+                css_emu(style, "mso-wrap-distance-top").unwrap_or(0),
+                css_emu(style, "mso-wrap-distance-bottom").unwrap_or(0),
+                css_emu(style, "mso-wrap-distance-left").unwrap_or(114_300),
+                css_emu(style, "mso-wrap-distance-right").unwrap_or(114_300),
+            ];
+            Some(Anchor {
+                wrap,
+                wrap_side,
+                behind: css_get(style, "z-index").is_some_and(|z| z.starts_with('-')),
+                x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
+                y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
+                rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
+                rel_y: rel("mso-position-vertical-relative", "anchory", AnchorRel::Paragraph),
+                align_x: align("mso-position-horizontal"),
+                align_y: align("mso-position-vertical"),
+                dist,
+                wrap_polygon: None,
+                allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+                layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+            })
+        };
+        let spt_preset = |spt: i64| -> &'static str {
+            match spt {
+                2 => "roundRect",
+                3 => "ellipse",
+                4 => "diamond",
+                5 => "triangle",
+                6 => "rtTriangle",
+                7 => "parallelogram",
+                8 => "trapezoid",
+                9 => "hexagon",
+                10 => "octagon",
+                11 => "plus",
+                12 => "star5",
+                13 => "rightArrow",
+                16 => "cube",
+                20 | 32..=39 => "line",
+                61 => "wedgeRectCallout",
+                62 => "wedgeRoundRectCallout",
+                63 => "wedgeEllipseCallout",
+                66 => "leftArrow",
+                67 => "downArrow",
+                68 => "upArrow",
+                _ => "rect",
+            }
+        };
+        let parse_arrow = |v: Option<&str>| -> ArrowEnd {
+            match v.unwrap_or("").to_ascii_lowercase().as_str() {
+                "block" | "classic" => ArrowEnd::Triangle,
+                "open" => ArrowEnd::Open,
+                "diamond" => ArrowEnd::Diamond,
+                "oval" => ArrowEnd::Oval,
+                _ => ArrowEnd::None,
+            }
+        };
+        let parse_dash = |v: Option<&str>| -> LineDash {
+            match v.unwrap_or("").to_ascii_lowercase().as_str() {
+                "dot" | "shortdot" => LineDash::Dot,
+                "dash" | "shortdash" => LineDash::Dash,
+                "dashdot" | "shortdashdot" => LineDash::DashDot,
+                "longdash" => LineDash::LongDash,
+                "longdashdot" | "longdashdotdot" => LineDash::LongDashDot,
+                _ => LineDash::Solid,
+            }
+        };
+        let parse_pair_emu = |s: &str| -> Option<(i64, i64)> {
+            let (a, b) = s.split_once(',')?;
+            Some((
+                units::twips_to_emu(units::parse_length_twips(a.trim())?),
+                units::twips_to_emu(units::parse_length_twips(b.trim())?),
+            ))
+        };
+        let parse_pair_f32 = |s: &str| -> Option<(f32, f32)> {
+            let (a, b) = s.split_once(',')?;
+            Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
+        };
+
+        // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], flip_h: bool, flip_v: bool| -> ShapePart {
+            let style = parse_css(el.attr("style"));
+            let rot = parse_rot(&style);
+            let css_flip = css_get(&style, "flip").unwrap_or("");
+            let flip_h = flip_h || css_flip.contains('x');
+            let flip_v = flip_v || css_flip.contains('y');
+            let is_line = el.name == "v:line";
+
+            let geom = match el.name.as_str() {
+                "v:rect" => Geom::Preset("rect".into(), Vec::new()),
+                "v:oval" => Geom::Preset("ellipse".into(), Vec::new()),
+                "v:line" => Geom::Preset("line".into(), Vec::new()),
+                "v:roundrect" => {
+                    let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.16667).clamp(0.0, 0.5);
+                    Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
+                }
+                _ => {
+                    let spt = el.int("o:spt").or_else(|| {
+                        let ty = el.attr("type")?.trim_start_matches('#');
+                        c.elements()
+                            .find(|ch| ch.name == "v:shapetype" && ch.attr("id") == Some(ty))
+                            .and_then(|st| st.int("o:spt"))
+                    });
+                    Geom::Preset(spt_preset(spt.unwrap_or(1)).into(), Vec::new())
+                }
+            };
+
+            let fill_el = el.child("v:fill");
+            let filled = !is_line
+                && !el.attr("filled").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+                && !fill_el.and_then(|f| f.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
+            let fill = if filled {
+                let rgb = fill_el
+                    .and_then(|f| f.attr("color"))
+                    .or_else(|| el.attr("fillcolor"))
+                    .and_then(vml_color)
+                    .unwrap_or(0xFFFFFF);
+                let alpha = (fill_el.and_then(|f| f.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
+                Some((rgb << 8) | alpha)
+            } else {
+                None
+            };
+
+            let stroke_el = el.child("v:stroke");
+            let stroked = !el.attr("stroked").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+                && !stroke_el.and_then(|s| s.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
+            let line = if stroked {
+                let rgb = stroke_el
+                    .and_then(|s| s.attr("color"))
+                    .or_else(|| el.attr("strokecolor"))
+                    .and_then(vml_color)
+                    .unwrap_or(0x000000);
+                let alpha = (stroke_el.and_then(|s| s.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
+                Some((rgb << 8) | alpha)
+            } else {
+                None
+            };
+            let line_w = if stroked {
+                stroke_el
+                    .and_then(|s| s.attr("weight"))
+                    .or_else(|| el.attr("strokeweight"))
+                    .and_then(units::parse_length_twips)
+                    .map(units::twips_to_pt)
+                    .unwrap_or(0.75)
+            } else {
+                0.0
+            };
+
+            let effects = ShapeEffects {
+                gradient: None,
+                line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
+                head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
+                tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
+                shadow: None,
+            };
+
+            let mut text = Vec::new();
+            let mut insets = [7.2, 3.6, 7.2, 3.6];
+            let mut v_align = VAlign::Top;
+            if let Some(tb) = el.child("v:textbox") {
+                if let Some(ins) = tb.attr("inset") {
+                    let vals: Vec<f32> = ins.split(',').filter_map(|s| units::parse_length_twips(s.trim()).map(units::twips_to_pt)).collect();
+                    if vals.len() == 4 {
+                        insets = [vals[0], vals[1], vals[2], vals[3]];
+                    }
+                }
+                let tb_style = parse_css(tb.attr("style"));
+                if let Some(va) = css_get(&tb_style, "v-text-anchor") {
+                    v_align = match va {
+                        "middle" => VAlign::Center,
+                        "bottom" => VAlign::Bottom,
+                        _ => VAlign::Top,
+                    };
+                }
+                if let Some(content) = tb.child("w:txbxContent") {
+                    let mut fs = FieldState::default();
+                    this.read_blocks(content, &mut text, &mut fs, false);
+                }
+            }
+
+            ShapePart {
+                rect,
+                rot,
+                flip_h,
+                flip_v,
+                geom,
+                fill,
+                line,
+                line_w,
+                image: None,
+                text,
+                insets,
+                v_align,
+                fit_text: false,
+                no_wrap: false,
+                text_rot: 0.0,
+                warp: None,
+                effects,
+            }
+        };
+
+        // 1. VML group (`v:group`) containing multiple child shapes.
+        if let Some(grp) = c.elements().find(|ch| ch.name == "v:group") {
+            let style = parse_css(grp.attr("style"));
+            let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
+            if cx <= 0 || cy <= 0 {
+                return None;
+            }
+            let (ox, oy) = grp.attr("coordorigin").and_then(parse_pair_f32).unwrap_or((0.0, 0.0));
+            let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
+            let (sw, sh) = (sw.max(1.0), sh.max(1.0));
+            let mut parts = Vec::new();
+            for ch in grp.elements() {
+                if !matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
+                    continue;
+                }
+                if ch.name == "v:line" {
+                    let (x1, y1) = ch.attr("from").and_then(parse_pair_f32).unwrap_or((ox, oy));
+                    let (x2, y2) = ch.attr("to").and_then(parse_pair_f32).unwrap_or((ox + sw, oy));
+                    let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
+                    parts.push(build_part(self, ch, r, x2 < x1, y2 < y1));
+                } else {
+                    let cstyle = parse_css(ch.attr("style"));
+                    let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
+                    let lx = fnum("left").unwrap_or(ox);
+                    let ty = fnum("top").unwrap_or(oy);
+                    let w = fnum("width").unwrap_or(sw);
+                    let h = fnum("height").unwrap_or(sh);
+                    let r = [(lx - ox) / sw, (ty - oy) / sh, (w / sw).max(0.002), (h / sh).max(0.002)];
+                    parts.push(build_part(self, ch, r, false, false));
+                }
+            }
+            if parts.is_empty() {
+                return None;
+            }
+            let anchor = parse_vml_anchor(grp, &style, 0, 0);
+            return Some(Drawing { cx, cy, anchor, parts, chart_data: None, source_xml: c.to_xml().into() });
+        }
+
+        // 2. Standalone VML shape (`v:rect`, `v:roundrect`, `v:oval`, `v:line`, `v:shape`).
+        let shape = c
+            .elements()
+            .find(|ch| matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape"))?;
+        let style = parse_css(shape.attr("style"));
+        let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
+            let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
+            let (x2, y2) = shape.attr("to").and_then(parse_pair_emu)?;
+            let w = (x2 - x1).abs().max(12_700);
+            let h = (y2 - y1).abs().max(12_700);
+            (w, h, x1.min(x2), y1.min(y2), x2 < x1, y2 < y1)
+        } else {
+            let cx = css_emu(&style, "width")?;
+            let cy = css_emu(&style, "height")?;
+            if cx <= 0 || cy <= 0 {
+                return None;
+            }
+            (cx, cy, 0, 0, false, false)
+        };
+        let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
+        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], flip_h, flip_v);
+        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, source_xml: c.to_xml().into() })
     }
 
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
@@ -1729,7 +2065,9 @@ impl Reader<'_> {
                 (wrap, side, poly)
             };
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon }
+            let allow_overlap = !container.attr("allowOverlap").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+            let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell }
         })
     }
 
@@ -2372,8 +2710,9 @@ fn vml_color(v: &str) -> Option<u32> {
         };
     }
     Some(match v.as_str() {
-        "black" => 0x000000,
-        "white" => 0xFFFFFF,
+        "black" | "windowtext" => 0x000000,
+        "white" | "window" => 0xFFFFFF,
+        "infobackground" => 0xFFFFE1,
         "silver" => 0xC0C0C0,
         "gray" | "grey" => 0x808080,
         "red" => 0xFF0000,

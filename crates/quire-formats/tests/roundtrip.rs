@@ -1752,3 +1752,113 @@ fn section_footnote_pr_restart_and_suppress_line_numbers_roundtrip() {
     assert_eq!(fp.start, Some(2));
     assert_eq!(fp.restart, Some(NoteRestart::EachSect));
 }
+
+#[test]
+fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:w10="urn:schemas-microsoft-com:office:word">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:roundrect style="width:160pt;height:48pt" arcsize="0.25" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt">
+          <v:textbox style="v-text-anchor:middle"><w:txbxContent><w:p><w:r><w:t>Hello VML Box</w:t></w:r></w:p></w:txbxContent></v:textbox>
+        </v:roundrect>
+      </w:pict></w:r>
+      <w:r><w:pict>
+        <v:line from="0pt,10pt" to="120pt,10pt" strokecolor="#d93025" strokeweight="2pt">
+          <v:stroke dashstyle="dash" endarrow="block"/>
+        </v:line>
+      </w:pict></w:r>
+      <w:r><w:pict>
+        <v:group style="width:100pt;height:50pt" coordorigin="0,0" coordsize="100,50">
+          <v:rect style="left:0;top:0;width:45;height:50" fillcolor="red"/>
+          <v:oval style="left:55;top:0;width:45;height:50" fillcolor="blue"/>
+        </v:group>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#).as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "vml.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.objects.len(), 3);
+    // 1. RoundRect with textbox
+    let Inline::Shape(s0) = &p.objects[0] else { panic!("expected Shape for v:roundrect") };
+    assert!(matches!(&s0.parts[0].geom, Geom::Preset(n, avs) if &**n == "roundRect" && avs.iter().any(|(k, v)| &**k == "adj" && *v == 25_000)));
+    assert_eq!(s0.parts[0].text[0].as_para().unwrap().plain_text(), "Hello VML Box");
+    assert_eq!(s0.parts[0].v_align, VAlign::Center);
+    // 2. Line with dash and arrow
+    let Inline::Shape(s1) = &p.objects[1] else { panic!("expected Shape for v:line") };
+    assert!(matches!(&s1.parts[0].geom, Geom::Preset(n, _) if &**n == "line"));
+    assert_eq!(s1.parts[0].effects.line_dash, LineDash::Dash);
+    assert_eq!(s1.parts[0].effects.tail_end, ArrowEnd::Triangle);
+    // 3. Group with 2 child shapes
+    let Inline::Shape(s2) = &p.objects[2] else { panic!("expected Shape for v:group") };
+    assert_eq!(s2.parts.len(), 2);
+    assert!(matches!(&s2.parts[0].geom, Geom::Preset(n, _) if &**n == "rect"));
+    assert!(matches!(&s2.parts[1].geom, Geom::Preset(n, _) if &**n == "ellipse"));
+
+    // Round-trip: 0 validation errors and identical re-parsed shapes.
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    let back = quire_formats::open(&saved, "vml_rt.docx").unwrap();
+    let p_back = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p_back.objects.len(), 3);
+    assert!(p_back.objects.iter().all(|o| matches!(o, Inline::Shape(_))));
+}
+
+#[test]
+fn anchor_allow_overlap_and_layout_in_cell_roundtrip() {
+    let mut doc = Document::default();
+    let media = doc.add_media("png", "image/png", vec![137, 80, 78, 71, 13, 10, 26, 10].into());
+    let mut p = Paragraph::new("Anchored float", Arc::default());
+    p.insert_object(
+        0,
+        Inline::Image(Image {
+            media,
+            cx: units::pt_to_emu(72.0),
+            cy: units::pt_to_emu(36.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                allow_overlap: false,
+                layout_in_cell: false,
+                ..Default::default()
+            }),
+            source_xml: None,
+        }),
+        &Arc::default(),
+    );
+    doc.body = vec![Block::para(p)];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "anchor_flags.docx").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    let Inline::Image(img) = &p0.objects[0] else { panic!("expected image") };
+    let a = img.anchor.as_ref().expect("anchor");
+    assert!(!a.allow_overlap, "allowOverlap=0 must round-trip");
+    assert!(!a.layout_in_cell, "layoutInCell=0 must round-trip");
+}

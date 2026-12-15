@@ -861,13 +861,15 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         format!("<wp:{tag} relativeFrom=\"{}\">{inner}</wp:{tag}>", rel(r, horiz))
     };
     format!(
-        "<w:drawing><wp:anchor distT=\"{}\" distB=\"{}\" distL=\"{}\" distR=\"{}\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"{}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>{}{}{graphic}</wp:anchor></w:drawing>",
+        "<w:drawing><wp:anchor distT=\"{}\" distB=\"{}\" distL=\"{}\" distR=\"{}\" simplePos=\"0\" relativeHeight=\"{}\" behindDoc=\"{}\" locked=\"0\" layoutInCell=\"{}\" allowOverlap=\"{}\"><wp:simplePos x=\"0\" y=\"0\"/>{}{}{graphic}</wp:anchor></w:drawing>",
         a.dist[0],
         a.dist[1],
         a.dist[2],
         a.dist[3],
         251_659_264 + id,
         if a.behind { 1 } else { 0 },
+        if a.layout_in_cell { 1 } else { 0 },
+        if a.allow_overlap { 1 } else { 0 },
         pos("positionH", a.rel_x, a.x, a.align_x, true),
         pos("positionV", a.rel_y, a.y, a.align_y, false),
     )
@@ -919,11 +921,16 @@ fn wrap_xml(a: &Anchor) -> String {
 
 /// Brings an imported `wp:anchor` in line with the model: position, wrapping, behind text.
 fn patch_anchor(e: &mut El, a: &Anchor) {
-    let behind = if a.behind { "1" } else { "0" };
-    match e.attrs.iter_mut().find(|(k, _)| k == "behindDoc") {
-        Some((_, v)) => *v = behind.into(),
-        None => e.attrs.push(("behindDoc".into(), behind.into())),
-    }
+    let set_bool_attr = |el: &mut El, key: &str, val: bool| {
+        let s = if val { "1" } else { "0" };
+        match el.attrs.iter_mut().find(|(k, _)| k == key) {
+            Some((_, v)) => *v = s.into(),
+            None => el.attrs.push((key.into(), s.into())),
+        }
+    };
+    set_bool_attr(e, "behindDoc", a.behind);
+    set_bool_attr(e, "layoutInCell", a.layout_in_cell);
+    set_bool_attr(e, "allowOverlap", a.allow_overlap);
     let rel_of = |v: Option<&str>, horiz: bool| match v {
         Some("page") => AnchorRel::Page,
         Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
@@ -2122,8 +2129,8 @@ fn patch_drawing_tree(el: &mut El, d: &Drawing, old_ext: &mut Option<(i64, i64)>
                 ("relativeHeight".into(), "251658240".into()),
                 ("behindDoc".into(), if a.behind { "1" } else { "0" }.into()),
                 ("locked".into(), "0".into()),
-                ("layoutInCell".into(), "1".into()),
-                ("allowOverlap".into(), "1".into()),
+                ("layoutInCell".into(), if a.layout_in_cell { "1" } else { "0" }.into()),
+                ("allowOverlap".into(), if a.allow_overlap { "1" } else { "0" }.into()),
             ];
             let mut sp = El::new("wp:simplePos");
             sp.attrs.push(("x".into(), "0".into()));

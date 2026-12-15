@@ -35,6 +35,7 @@ pub struct ParaGeom {
     /// Word 2013+ (`compatibilityMode >= 15`) compresses inter-word spaces by up to 20% to pull
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
+    pub split_pg_break_and_para_mark: bool,
     pub suppress_line_numbers: bool,
 }
 
@@ -74,6 +75,7 @@ impl ParaGeom {
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
+            split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
         }
     }
@@ -604,8 +606,12 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         first = false;
         i = range.end.max(line_start + usize::from(range.is_empty() && line_start < n));
         if i >= n {
-            // A paragraph ending in a hard line break gets one more (empty) line.
-            if mandatory && i == n && cl.last().is_some_and(|c| c.kind == Kind::LineBreak) {
+            // A paragraph ending in a hard line break (or a page break under legacy
+            // `w:splitPgBreakAndParaMark`) gets one more trailing empty line for the paragraph mark.
+            if mandatory
+                && i == n
+                && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak))
+            {
                 let (h, b) = empty_line(&shaped, &geom);
                 lines.push(LineBox {
                     clusters: n as u32..n as u32,
