@@ -71,7 +71,7 @@ pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
         before = 0.0;
     }
     let after = if prev.contextual && same { 0.0 } else { prev.after };
-    after.max(before)
+    if g.cumulative_spacing { after + before } else { after.max(before) }
 }
 
 /// The list label for a paragraph, advancing the counter.

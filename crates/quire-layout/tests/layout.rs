@@ -2680,6 +2680,35 @@ fn floating_objects_do_not_size_lines() {
 }
 
 #[test]
+fn non_html_spacing_adds_after_and_before() {
+    // 20pt after + 30pt before: 30pt apart normally (larger wins), 50pt with
+    // `w:doNotUseHTMLParagraphAutoSpacing`.
+    let mut a = Paragraph::new("A", Arc::default());
+    a.props.space_after = Some(400);
+    let mut b = Paragraph::new("B", Arc::default());
+    b.props.space_before = Some(600);
+    let mut d = Document::default();
+    d.body = vec![Block::para(a), Block::para(b)];
+    let mut e = Engine::new();
+    let gap = |e: &mut Engine, d: &Document| {
+        let l = e.layout(d);
+        let ps: Vec<&ParaPlace> = l.pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Para(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        ps[1].line_top(0) - (ps[0].line_top(0) + ps[0].layout.lines[0].height)
+    };
+    assert!((gap(&mut e, &d) - 30.0).abs() < 0.1);
+    Arc::make_mut(&mut d.settings).do_not_use_html_auto_spacing = true;
+    d.styles_rev = next_rev();
+    assert!((gap(&mut e, &d) - 50.0).abs() < 0.1);
+}
+
+#[test]
 fn spaces_do_not_size_lines_with_text() {
     // 72pt spaces between 11pt words: the line stays an 11pt line (Word ignores whitespace size).
     let mut d = doc(&[("", None)]);

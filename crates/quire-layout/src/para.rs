@@ -46,6 +46,9 @@ pub struct ParaGeom {
     /// Tab stops past the right margin are honoured (`w:tabOverMargin`, or Word before 2013);
     /// otherwise a tab with no stop left on the line wraps to the next line.
     pub tab_over_margin: bool,
+    /// `w:doNotUseHTMLParagraphAutoSpacing`: space after and the next paragraph's space before
+    /// add up instead of the larger one winning.
+    pub cumulative_spacing: bool,
     /// Document line grid pitch in points (`w:docGrid`); 0 = no grid. Set by the paginator for
     /// body paragraphs that snap to it.
     pub grid: f32,
@@ -93,6 +96,7 @@ impl ParaGeom {
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
             hyph_limit: settings.consecutive_hyphen_limit,
             tab_over_margin: settings.tab_over_margin || (settings.compat_mode != 0 && settings.compat_mode < 15),
+            cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
         }
     }
