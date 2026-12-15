@@ -2270,6 +2270,32 @@ fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
 }
 
 #[test]
+fn out_of_range_default_tab_stop_is_unset() {
+    // Word stores w:defaultTabStop in 16 bits: 65536 reads as 0, i.e. the default half inch.
+    let settings = r#"<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:defaultTabStop w:val="65536"/></w:settings>"#;
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/settings.xml" {
+            data = settings.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    let back = quire_formats::open(&bytes, "tab.docx").unwrap();
+    assert_eq!(back.settings.default_tab, 0);
+}
+
+#[test]
 fn unequal_columns_keep_default_space() {
     let mut doc = Document::default();
     let s = Arc::make_mut(&mut doc.final_section);

@@ -43,7 +43,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         && let Some(x) = pkg.xml(&t)
     {
         if let Some(e) = x.child("w:defaultTabStop") {
-            settings.default_tab = e.int("w:val").unwrap_or(720) as i32;
+            // Word keeps this in 16 bits: 65536 means 0 (unset), as does anything out of range.
+            settings.default_tab = e.int("w:val").filter(|v| (1..=31680).contains(v)).unwrap_or(0) as i32;
         }
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
