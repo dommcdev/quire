@@ -2404,3 +2404,33 @@ fn missing_default_font_size_is_ten_points() {
     let c = back.styles.resolve_char(Some("Normal"), &CharProps::default());
     assert_eq!(c.size, Some(20));
 }
+
+#[test]
+fn body_level_break_joins_the_next_paragraph() {
+    // `<w:br>` directly in `w:body` (invalid, but Word reads it as the first thing in the next
+    // paragraph): an empty paragraph after it holds the page break; before a table, the table
+    // starts a new page.
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>One</w:t></w:r></w:p><w:br w:type="page"/><w:p><w:r><w:t/></w:r></w:p><w:br w:type="page"/><w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/><w:sectPr/></w:body></w:document>"#;
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    let back = quire_formats::open(&bytes, "br.docx").unwrap();
+    assert_eq!(&*back.para(Story::Body, &[1]).unwrap().text, &PAGE_BREAK.to_string());
+    let Block::Table(t) = &back.body[2] else { panic!("table") };
+    let Block::Para(cell) = &t.rows[0].cells[0].blocks[0] else { panic!("cell para") };
+    assert_eq!(cell.props.page_break_before, Some(true));
+}

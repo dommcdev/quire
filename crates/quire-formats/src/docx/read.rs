@@ -16,7 +16,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1 };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -427,6 +427,9 @@ struct Reader<'a> {
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
     in_note: Option<u32>,
+    /// A `w:br` found between blocks (invalid, but Word reads it as the first thing in the next
+    /// paragraph), waiting for that paragraph.
+    pending_break: Option<char>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
 }
@@ -1094,13 +1097,31 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
-                let p = self.read_para(e, fields, top);
+                let mut p = self.read_para(e, fields, top);
+                if let Some(ch) = self.pending_break.take() {
+                    let props = p.runs.first().map(|r| r.props.clone()).unwrap_or_default();
+                    p.insert_str(0, &ch.to_string(), &props);
+                }
                 out.push(Block::para(p));
             }
             "w:tbl" => {
-                if let Some(t) = self.read_table(e, fields) {
+                let brk = self.pending_break.take();
+                if let Some(mut t) = self.read_table(e, fields) {
+                    // A page break before a table starts the table on a new page.
+                    if brk == Some(PAGE_BREAK)
+                        && let Some(Block::Para(p)) = t.rows.first_mut().and_then(|r| r.cells.first_mut()).and_then(|c| c.blocks.first_mut())
+                    {
+                        Arc::make_mut(p).props.page_break_before = Some(true);
+                    }
                     out.push(Block::Table(Arc::new(t)));
                 }
+            }
+            "w:br" => {
+                self.pending_break = Some(match e.attr("w:type") {
+                    Some("page") => PAGE_BREAK,
+                    Some("column") => COLUMN_BREAK,
+                    _ => LINE_BREAK,
+                });
             }
             // Content controls & customXml: read editable content and preserve wrapper metadata.
             "w:sdt" => {
