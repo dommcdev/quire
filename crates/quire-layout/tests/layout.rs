@@ -1510,3 +1510,117 @@ fn compat_split_pg_break_and_dont_break_wrapped_tables() {
     assert!(pages_split.len() >= 2, "expected floating table to split when dontBreakWrappedTables=false: {pages_split:?}");
     assert_eq!(pages_whole.len(), 1, "expected floating table to stay intact when dontBreakWrappedTables=true: {pages_whole:?}");
 }
+
+#[test]
+fn inline_image_proportional_line_spacing_and_last_line_fit() {
+    let mut eng = Engine::new();
+
+    // 1. Inline image in a double-spaced (Multiple(2.0)) paragraph must not double the image height:
+    // only the text's proportional extra leading is added below the image.
+    let mut d = Document::default();
+    let mut p = Paragraph::new("", Arc::default());
+    p.props.line = Some(LineSpacing::Multiple(2.0));
+    p.mark = Arc::new(CharProps { size: Some(32), ..Default::default() });
+    let img_h_pt = 263.0f32;
+    let img = Image {
+        media: "word/media/test.png".into(),
+        cx: units::pt_to_emu(468.0),
+        cy: units::pt_to_emu(img_h_pt),
+        alt: None,
+        anchor: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        source_xml: None,
+    };
+    p.insert_object(0, Inline::Image(img), &p.mark.clone());
+    d.body = vec![Block::para(p)];
+
+    let l = eng.layout(&d);
+    assert_eq!(l.pages.len(), 1);
+    let lb = first_line(&l);
+    assert!((lb.baseline - img_h_pt).abs() < 0.5, "baseline should sit at image bottom: {lb:?}");
+    assert!(
+        lb.height > img_h_pt + 10.0 && lb.height < img_h_pt + 30.0,
+        "double-spaced inline image should add ~1x text leading (~18pt), not 2x image height: {lb:?}"
+    );
+
+    // 2. Proportional spacing < 1.0 still expands to hold the inline image without clipping.
+    let mut d_tight = d.clone();
+    if let Block::Para(p) = &mut d_tight.body[0] {
+        let p = Arc::make_mut(p);
+        p.props.line = Some(LineSpacing::Multiple(0.8));
+        p.touch();
+    }
+    let lt = eng.layout(&d_tight);
+    let lbt = first_line(&lt);
+    assert!(
+        (lbt.height - img_h_pt).abs() < 0.5,
+        "Multiple(0.8) on an inline image should not clip below image height: {lbt:?}"
+    );
+
+    // 3. Last line on a page with Multiple(1.5): fits if its natural (ascent+descent) height fits
+    // within the bottom margin, even when trailing below-line leading extends past it.
+    let mut d_fit = Document::default();
+    // Measure one 1.5x line first to pick an exact page height where line 3's natural height fits
+    // but its full 1.5x height exceeds the bottom margin.
+    let mut probe = Paragraph::new("Line text", Arc::default());
+    probe.props.line = Some(LineSpacing::Multiple(1.5));
+    d_fit.body = vec![Block::para(probe)];
+    let lp = eng.layout(&d_fit);
+    let one = first_line(&lp);
+    let nat = one.fit_height();
+    assert!(one.height > nat + 3.0, "expected 1.5x line height > natural: {one:?}");
+    let body_h_pt = 2.0 * one.height + nat + 1.0; // fits 3 lines by fit_height, not by full height
+    let s = Arc::make_mut(&mut d_fit.final_section);
+    s.margin_top = 720;
+    s.margin_bottom = 720;
+    s.page_h = 1440 + (body_h_pt * 20.0).round() as i32;
+    d_fit.body = (0..3)
+        .map(|i| {
+            let mut p = Paragraph::new(&format!("Line {i}"), Arc::default());
+            p.props.line = Some(LineSpacing::Multiple(1.5));
+            p.props.space_before = Some(0);
+            p.props.space_after = Some(0);
+            Block::para(p)
+        })
+        .collect();
+    let lf = eng.layout(&d_fit);
+    assert_eq!(lf.pages.len(), 1, "3rd line whose natural height fits should not spill to page 2");
+}
+
+#[test]
+fn fixed_table_wider_than_column_and_builtin_heading_outline() {
+    let mut eng = Engine::new();
+
+    // 1. Fixed-layout table wider than column width with negative tblInd must keep its explicit
+    // dxa widths rather than shrinking to the column width.
+    let mut d = Document::default();
+    let mut t = Table::new(1, 3, 3000, Arc::default());
+    t.grid = vec![3885, 3180, 3960]; // 11025 twips = 551.25 pt (> 468 pt column)
+    t.props.width = TblWidth { w: 11025, kind: WidthType::Dxa };
+    t.props.indent = Some(-870);
+    t.props.fixed_layout = true;
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = eng.layout(&d);
+    assert_eq!(l.tables.len(), 1);
+    let tb = &l.tables[0];
+    let x0 = *tb.edges.first().unwrap();
+    let x1 = *tb.edges.last().unwrap();
+    let width = x1 - x0;
+    assert!(
+        (width - units::twips_to_pt(11025)).abs() < 1.0,
+        "fixed table wider than column should keep 551.25pt width, got {width}"
+    );
+    assert!(
+        (x0 - (72.0 - units::twips_to_pt(870))).abs() < 1.0,
+        "negative tblInd should shift table into left margin, got x0={x0}"
+    );
+
+    // 2. Built-in Heading1 style without explicit w:outlineLvl still resolves outline_level=Some(0).
+    let mut st = Style::para("Heading1", "heading 1");
+    st.para.outline_level = None;
+    let sheet = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![st]);
+    let props = ParaProps { style: Some("Heading1".into()), ..Default::default() };
+    let resolved = sheet.resolve_para(&props, &Numbering::default());
+    assert_eq!(resolved.outline_level, Some(0));
+}

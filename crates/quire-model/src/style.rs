@@ -220,6 +220,11 @@ impl StyleSheet {
         if let Some(id) = self.para_style_id(direct) {
             for s in self.chain(id) {
                 out.merge_from(&s.para);
+                if s.para.outline_level.is_none()
+                    && let Some(lvl) = Self::builtin_heading_outline(&s.name, &s.id)
+                {
+                    out.outline_level = Some(lvl);
+                }
             }
         }
         // The list a paragraph is in (direct beats style, which falls back to w:lvl/w:pStyle)
@@ -248,7 +253,18 @@ impl StyleSheet {
         out
     }
 
-    /// Resolved character properties of a run in a paragraph with `para_style`.
+    /// Infers Word's built-in outline level (0..=8) for Heading 1..9 styles when `w:outlineLvl` is
+/// omitted (e.g. Google Docs DOCX exports).
+fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
+    let parse = |s: &str, prefix: &str| -> Option<u8> {
+        let rest = s.get(..prefix.len())?.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])?;
+        let n: u8 = rest.parse().ok()?;
+        (1..=9).contains(&n).then_some(n - 1)
+    };
+    parse(name, "heading ").or_else(|| parse(id, "Heading"))
+}
+
+/// Resolved character properties of a run in a paragraph with `para_style`.
     pub fn resolve_char(&self, para_style: Option<&str>, direct: &CharProps) -> CharProps {
         let mut out = self.default_chars.clone();
         if let Some(id) = para_style {

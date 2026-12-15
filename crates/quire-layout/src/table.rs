@@ -366,7 +366,8 @@ pub(crate) fn layout_table(
     };
     let total: f32 = grid.iter().sum();
     let target = table_target.unwrap_or(total);
-    let scale = if target > avail + 0.5 {
+    let allow_overflow = t.props.fixed_layout || (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0);
+    let scale = if !allow_overflow && target > avail + 0.5 {
         avail / target
     } else {
         1.0

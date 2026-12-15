@@ -1599,18 +1599,24 @@ impl<'a> Paginator<'a> {
         // Keep rules decide whether to start on the next page.
         if !self.at_top {
             let before = gap(self);
+            let lines_need = |ls: &[crate::LineBox]| -> f32 {
+                match ls.split_last() {
+                    Some((last, init)) => init.iter().map(|l| l.height).sum::<f32>() + last.fit_height(),
+                    None => 0.0,
+                }
+            };
             let mut need = before
                 + if g.keep_lines {
-                    pl.height
+                    lines_need(&pl.lines)
                 } else {
                     let k = if g.widow_control { n0.min(2) } else { 1 };
-                    pl.lines[..k].iter().map(|l| l.height).sum()
+                    lines_need(&pl.lines[..k])
                 };
             if g.keep_next
                 && let Some(Block::Para(np)) = next
             {
                 let nl = eng.para_layout(doc, np, self.col_w, None, None);
-                need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, |l| l.height);
+                need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
             }
             let page_h = self.bottom - self.top;
             if self.y + need > self.bottom + EPS && need <= page_h + EPS {
@@ -1663,6 +1669,7 @@ impl<'a> Paginator<'a> {
             let mut notes: Vec<u32> = Vec::new();
             while end < n {
                 let h = pl.lines[end].height;
+                let fit_h = pl.lines[end].fit_height();
                 let ids = Self::line_footnotes(&pl, para, end);
                 let mut extra = 0.0;
                 for id in &ids {
@@ -1671,7 +1678,7 @@ impl<'a> Paginator<'a> {
                 if !ids.is_empty() && self.footnotes.is_empty() && notes.is_empty() {
                     extra += 12.0;
                 }
-                let fits = yy + h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
+                let fits = yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
                 if !fits && !(end == start && self.at_top) {
                     break;
                 }

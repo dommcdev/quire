@@ -114,6 +114,15 @@ pub struct LineBox {
     pub column_break_after: bool,
 }
 
+impl LineBox {
+    /// Height needed for this line to fit as the last line on a page/column: excludes trailing
+    /// below-line proportional (`Multiple(m > 1)`) leading, which Word does not require to fit
+    /// inside the bottom margin.
+    pub fn fit_height(&self) -> f32 {
+        (self.baseline + self.descent).min(self.height)
+    }
+}
+
 /// A run of same-styled clusters drawn as one text element.
 #[derive(Clone, Debug)]
 pub struct Frag {
@@ -558,8 +567,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             }
         }
         // Height.
-        let mut asc = lbl_asc;
-        let mut desc = lbl_desc;
+        let mut text_asc = lbl_asc;
+        let mut text_desc = lbl_desc;
+        let mut obj_h = 0.0f32;
         for k in range.clone() {
             let c = &cl[k];
             if shaped.styles[c.style as usize].hidden {
@@ -568,17 +578,26 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             if let Kind::Object(o) = c.kind
                 && let Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) = shaped.objects.get(o as usize)
             {
-                asc = asc.max(*h);
+                obj_h = obj_h.max(*h);
                 continue;
             }
-            asc = asc.max(c.ascent);
-            desc = desc.max(c.descent);
+            text_asc = text_asc.max(c.ascent);
+            text_desc = text_desc.max(c.descent);
         }
+        let mut asc = text_asc.max(obj_h);
+        let mut desc = text_desc;
         if asc == 0.0 && desc == 0.0 {
             asc = shaped.mark_ascent;
             desc = shaped.mark_descent;
+            text_asc = asc;
+            text_desc = desc;
         }
-        let (height, baseline) = line_height(&geom, asc, desc);
+        let text_nat = if text_asc > 0.0 || text_desc > 0.0 {
+            text_asc + text_desc
+        } else {
+            shaped.mark_ascent + shaped.mark_descent
+        };
+        let (height, baseline) = line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat);
         last_h = height;
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
@@ -675,11 +694,28 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
 /// Multiple: the scaled extra goes below the text. At least: extra above. Exact: extra above, and
 /// a shortfall trims descent first, then ascent (clipping).
 fn line_height(geom: &ParaGeom, asc: f32, desc: f32) -> (f32, f32) {
+    line_height_with_obj(geom, asc, desc, false, asc + desc)
+}
+
+fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, text_nat: f32) -> (f32, f32) {
     let natural = asc + desc;
     match geom.line {
         LineSpacing::Multiple(m) => {
-            let h = natural * m.max(0.06);
-            (h, asc + (h - natural).min(0.0))
+            let m = m.max(0.06);
+            if tall_obj {
+                // Word does not multiply an inline image/shape's height by proportional line
+                // spacing: for m >= 1 only the text's proportional leading is added below;
+                // for m < 1 the line still expands to fit the inline object without clipping.
+                let h = if m >= 1.0 {
+                    natural + text_nat * (m - 1.0)
+                } else {
+                    (text_nat * m).max(natural)
+                };
+                (h, asc)
+            } else {
+                let h = natural * m;
+                (h, asc + (h - natural).min(0.0))
+            }
         }
         LineSpacing::Exact(t) => {
             let h = units::twips_to_pt(t).max(1.0);
