@@ -327,6 +327,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .item(icon_item("Compare documents…", &ic::ARTICLE, Cmd::CompareDocuments))
         .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
+        .item(item("Automatic hyphenation", Cmd::ToggleHyphenation).checked(s.ed.doc.settings.auto_hyphenation))
         .item(
             sub(
                 "Line numbers",

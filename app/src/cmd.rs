@@ -40,6 +40,7 @@ pub enum Cmd {
     InsertHr,
     PageBreak,
     ColumnBreak,
+    ToggleHyphenation,
     SectionBreak(bool),
     Footnote,
     Endnote,
@@ -478,6 +479,14 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::InsertHr => s.ed.insert_horizontal_rule(),
         Cmd::PageBreak => s.ed.page_break(),
         Cmd::ColumnBreak => s.ed.column_break(),
+        Cmd::ToggleHyphenation => {
+            // A document setting (`w:autoHyphenation`), undoable like any edit.
+            s.ed.checkpoint(EditKind::Other);
+            let on = !s.ed.doc.settings.auto_hyphenation;
+            Arc::make_mut(&mut s.ed.doc.settings).auto_hyphenation = on;
+            s.ed.doc.styles_changed();
+            s.after_edit(tx);
+        }
         Cmd::SectionBreak(next_page) => section_break(s, next_page),
         Cmd::Footnote => footnote(s),
         Cmd::Endnote => endnote(s),
