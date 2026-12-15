@@ -2506,7 +2506,7 @@ fn note_props_xml(tag: &str, np: &NoteProps) -> String {
 /// Settings XML brought in line with the document: the page colour shown, odd and even headers.
 fn patch_settings(x: &str, doc: &Document) -> String {
     let mut x = x.to_owned();
-    if doc.settings.background.is_some() && !x.contains("<w:displayBackgroundShape") {
+    if doc.settings.page_color().is_some() && !x.contains("<w:displayBackgroundShape") {
         let after_display_bg = [
             "<w:printPostScriptOverText", "<w:printFractionalCharacterWidth", "<w:printFormsData",
             "<w:embedTrueTypeFonts", "<w:embedSystemFonts", "<w:saveSubsetFonts", "<w:saveFormsData",

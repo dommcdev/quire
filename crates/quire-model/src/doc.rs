@@ -1297,6 +1297,13 @@ pub enum SourceFormat {
     Md,
 }
 
+impl Settings {
+    /// The page colour as displayed (none when the document doesn't show it).
+    pub fn page_color(&self) -> Option<Rgb> {
+        self.background.filter(|_| !self.hide_background)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// `w:defaultTabStop` (twips).
@@ -1308,6 +1315,8 @@ pub struct Settings {
     pub gutter_at_top: bool,
     /// Page colour (`w:background`).
     pub background: Option<Rgb>,
+    /// The page colour is set but not shown (no `w:displayBackgroundShape`), as Word does.
+    pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
     pub compat_mode: u8,
     /// `w:endnotePr/w:pos w:val="sectEnd"`: place endnotes at each section end instead of doc end.

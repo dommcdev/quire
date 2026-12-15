@@ -2434,3 +2434,20 @@ fn body_level_break_joins_the_next_paragraph() {
     let Block::Para(cell) = &t.rows[0].cells[0].blocks[0] else { panic!("cell para") };
     assert_eq!(cell.props.page_break_before, Some(true));
 }
+
+#[test]
+fn page_color_shows_only_with_display_background_shape() {
+    // A page colour set but hidden (no w:displayBackgroundShape) stays hidden through a save;
+    // a shown one keeps showing.
+    for hide in [true, false] {
+        let mut doc = Document::default();
+        let st = Arc::make_mut(&mut doc.settings);
+        st.background = Some(Rgb(0xFFFFF8));
+        st.hide_background = hide;
+        doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+        let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+        let back = quire_formats::open(&saved, "bg.docx").unwrap();
+        assert_eq!(back.settings.background, Some(Rgb(0xFFFFF8)));
+        assert_eq!(back.settings.page_color().is_none(), hide);
+    }
+}

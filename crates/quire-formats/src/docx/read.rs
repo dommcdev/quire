@@ -39,9 +39,12 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         doc.numbering = Arc::new(r.read_numbering(&x));
     }
     let mut settings = Settings { default_tab: 720, compat_mode: 15, ..Default::default() };
+    // Word only shows the page colour with `w:displayBackgroundShape`.
+    let mut display_background = false;
     if let Some(t) = r.target_of_type(REL_SETTINGS)
         && let Some(x) = pkg.xml(&t)
     {
+        display_background = x.child("w:displayBackgroundShape").is_some_and(|e| e.on());
         if let Some(e) = x.child("w:defaultTabStop") {
             // Word keeps this in 16 bits: 65536 means 0 (unset), as does anything out of range.
             settings.default_tab = e.int("w:val").filter(|v| (1..=31680).contains(v)).unwrap_or(0) as i32;
@@ -104,6 +107,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
                 settings.background = Some(c);
+                settings.hide_background = !display_background;
             }
         },
         |el| {

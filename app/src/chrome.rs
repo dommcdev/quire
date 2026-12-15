@@ -2897,8 +2897,10 @@ fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     s.pageless = s.setup_pageless;
     s.dialog = None;
     s.ed.checkpoint(EditKind::Other);
-    if s.ed.doc.settings.background != color {
-        std::sync::Arc::make_mut(&mut s.ed.doc.settings).background = color;
+    if s.ed.doc.settings.page_color() != color {
+        let st = std::sync::Arc::make_mut(&mut s.ed.doc.settings);
+        st.background = color;
+        st.hide_background = false;
         s.ed.doc.styles_changed();
     }
     let apply = |sect: &mut Section| {

@@ -241,7 +241,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             let short = sect.page_w.min(sect.page_h);
             let long = sect.page_w.max(sect.page_h);
             s.setup_paper = crate::chrome::PAPERS.iter().position(|(_, w, h)| (w - short).abs() < 60 && (h - long).abs() < 60).unwrap_or(usize::MAX);
-            s.setup_color = s.ed.doc.settings.background;
+            s.setup_color = s.ed.doc.settings.page_color();
             s.setup_pageless = s.pageless;
             s.dialog = Some(Dialog::PageSetup);
         }

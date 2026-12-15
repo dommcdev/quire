@@ -390,7 +390,7 @@ fn page_el(app: &App, i: usize) -> El {
     let page: &Page = &app.layout.pages[i];
     let mut kids: Vec<El> = Vec::with_capacity(256);
     let in_hf = matches!(app.ed.sel.focus.story, Story::HeaderFooter(_));
-    if let Some(bg) = app.ed.doc.settings.background {
+    if let Some(bg) = app.ed.doc.settings.page_color() {
         kids.push(rect(0.0, 0.0, page.w, page.h, rgb(bg), k));
     }
     draw_items(app, &page.hf_items, k, &mut kids, !in_hf);
@@ -638,7 +638,7 @@ fn page_el(app: &App, i: usize) -> El {
         .instant_changes()
         .instant_entrances()
         .size(page.w * k, page.h * k)
-        .fill(app.ed.doc.settings.background.map(rgb).unwrap_or(Color::WHITE))
+        .fill(app.ed.doc.settings.page_color().map(rgb).unwrap_or(Color::WHITE))
         .clip_soft(0.0)
         .cursor(if app.paint_format.is_some() { Cursor::Copy } else { Cursor::Text })
         .children(kids);
@@ -1631,7 +1631,7 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
         )
         .virtual_row_heights(move |s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + gap));
     let canvas_bg = if s.pageless {
-        s.ed.doc.settings.background.map(rgb).unwrap_or(Color::WHITE)
+        s.ed.doc.settings.page_color().map(rgb).unwrap_or(Color::WHITE)
     } else {
         theme::bg()
     };
