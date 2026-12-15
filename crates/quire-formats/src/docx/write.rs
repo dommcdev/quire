@@ -350,6 +350,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
             k.push(("w:tabs", s));
         }
     }
+    onoff("w:suppressAutoHyphens", p.suppress_auto_hyphens, &mut k);
     onoff("w:bidi", p.bidi, &mut k);
     if p.space_before.is_some() || p.space_after.is_some() || p.line.is_some() || p.before_auto.is_some() || p.after_auto.is_some() {
         let mut s = String::from("<w:spacing");
@@ -2556,6 +2557,7 @@ fn patch_settings(x: &str, doc: &Document) -> String {
     toggle_setting(&mut x, "w:mirrorMargins", doc.settings.mirror_margins, &after_mirror);
     toggle_setting(&mut x, "w:gutterAtTop", doc.settings.gutter_at_top, &after_gutter_top);
     toggle_setting(&mut x, "w:evenAndOddHeaders", doc.settings.even_and_odd_headers, &after_even_odd);
+    toggle_setting(&mut x, "w:autoHyphenation", doc.settings.auto_hyphenation, &after_mirror[21..]);
     // Footnote & endnote document properties (ECMA-376 CT_Settings: footnotePr, endnotePr, compat).
     let after_ftn = [
         "<w:endnotePr", "<w:compat", "<w:docVars", "<w:rsids", "<m:mathPr", "<w:attachedSchema",

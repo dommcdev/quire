@@ -55,6 +55,10 @@ pub enum Kind {
     Object(u16),
 }
 
+pub const HYPH_SOFT: u8 = 1;
+pub const HYPH_AUTO: u8 = 2;
+const SOFT_HYPHEN: char = '\u{00AD}';
+
 #[derive(Clone, Copy, Debug)]
 pub struct Cluster {
     pub start: u32,
@@ -64,6 +68,9 @@ pub struct Cluster {
     pub kind: Kind,
     /// A line may break before this cluster.
     pub break_before: bool,
+    /// Breaking before this cluster hyphenates a word (a hyphen is drawn at the line end):
+    /// [`HYPH_SOFT`] after a soft hyphen, [`HYPH_AUTO`] at an automatic hyphenation point.
+    pub hyphen: u8,
     /// Word-compatible ascent/descent in points (shift applied).
     pub ascent: f32,
     pub descent: f32,
@@ -134,7 +141,8 @@ pub struct Shaper {
     pub fonts: FontSystem,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
-    metric_cache: rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32, [f32; 4])>,
+    metric_cache:
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32, [f32; 4])>,
 }
 
 impl Default for Shaper {
@@ -202,11 +210,24 @@ impl Shaper {
         let (color, underline, underline_color, strike) = match &c.rev {
             Some(r) => (
                 author_color(&r.author),
-                if r.kind == RevKind::Insert { Underline::Single } else { c.underline.unwrap_or_default() },
-                if r.kind == RevKind::Insert { None } else { underline_color },
+                if r.kind == RevKind::Insert {
+                    Underline::Single
+                } else {
+                    c.underline.unwrap_or_default()
+                },
+                if r.kind == RevKind::Insert {
+                    None
+                } else {
+                    underline_color
+                },
                 r.kind == RevKind::Delete || c.strike.unwrap_or(false),
             ),
-            None => (color, c.underline.unwrap_or_default(), underline_color, c.strike.unwrap_or(false)),
+            None => (
+                color,
+                c.underline.unwrap_or_default(),
+                underline_color,
+                c.strike.unwrap_or(false),
+            ),
         };
         let style = DrawStyle {
             family,
@@ -325,7 +346,14 @@ impl Shaper {
                     floating: d.anchor.is_some(),
                 },
                 Inline::Field(f) => {
-                    let t = crate::fields::eval_field(f, para.rev, k as u16, input.field_state, input.page_info, false);
+                    let t = crate::fields::eval_field(
+                        f,
+                        para.rev,
+                        k as u16,
+                        input.field_state,
+                        input.page_info,
+                        false,
+                    );
                     ObjBox::Text {
                         text: t,
                         style: style_at,
@@ -365,7 +393,11 @@ impl Shaper {
                             .map_or(*id as usize, |i| i + 1);
                         let start = doc.settings.endnote_start.max(1);
                         let n = start.saturating_add(idx as u32).saturating_sub(1);
-                        let fmt = doc.settings.endnote_fmt.as_ref().unwrap_or(&numbering::NumFormat::LowerRoman);
+                        let fmt = doc
+                            .settings
+                            .endnote_fmt
+                            .as_ref()
+                            .unwrap_or(&numbering::NumFormat::LowerRoman);
                         fmt.format(n).into()
                     };
                     ObjBox::Text {
@@ -377,7 +409,12 @@ impl Shaper {
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
                     match crate::math::layout(self, xml, &base) {
-                        Some(b) => ObjBox::Math { w: b.w, asc: b.asc, desc: b.desc, parts: Arc::new(b.parts) },
+                        Some(b) => ObjBox::Math {
+                            w: b.w,
+                            asc: b.asc,
+                            desc: b.desc,
+                            parts: Arc::new(b.parts),
+                        },
                         None => {
                             // Unreadable: show its text in italic math type.
                             let mut st = base;
@@ -390,7 +427,11 @@ impl Shaper {
                                     (styles.len() - 1) as u16
                                 }
                             };
-                            ObjBox::Text { text: math_text(xml).into(), style: idx, w: 0.0 }
+                            ObjBox::Text {
+                                text: math_text(xml).into(),
+                                style: idx,
+                                w: 0.0,
+                            }
                         }
                     }
                 }
@@ -457,7 +498,11 @@ impl Shaper {
                         };
                         let hidden = st.hidden;
                         let shift = st.shift;
-                        let adv = if hidden { 0.0 } else { cl.advance() * st.scale_x };
+                        let adv = if hidden || ch == SOFT_HYPHEN {
+                            0.0
+                        } else {
+                            cl.advance() * st.scale_x
+                        };
                         clusters.push(Cluster {
                             start: r.start as u32,
                             end: r.end as u32,
@@ -465,6 +510,7 @@ impl Shaper {
                             style,
                             kind,
                             break_before: false,
+                            hyphen: 0,
                             ascent: wm.ascent * size + shift.max(0.0),
                             descent: wm.descent * size - shift.min(0.0),
                         });
@@ -477,7 +523,8 @@ impl Shaper {
         for c in &mut clusters {
             if let Kind::Object(k) = c.kind {
                 match objects.get(k as usize) {
-                    Some(ObjBox::Image { w, h, floating, .. }) | Some(ObjBox::Shape { w, h, floating }) => {
+                    Some(ObjBox::Image { w, h, floating, .. })
+                    | Some(ObjBox::Shape { w, h, floating }) => {
                         if *floating {
                             c.adv = 0.0;
                         } else {
@@ -502,6 +549,32 @@ impl Shaper {
             }
         }
         mark_breaks(&text, &mut clusters);
+        if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
+            let auto = doc.settings.auto_hyphenation
+                && !doc
+                    .styles
+                    .resolve_para(&para.props, &doc.numbering)
+                    .suppress_auto_hyphens
+                    .unwrap_or(false);
+            let langs: Vec<(std::ops::Range<usize>, Option<hypher::Lang>)> = if auto {
+                para.runs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, run)| {
+                        let c = doc.styles.resolve_char(input.para_style, &run.props);
+                        (para.run_range(i), hyph_lang(c.lang.as_deref()))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            mark_hyphens(
+                &text,
+                &mut clusters,
+                &langs,
+                doc.settings.do_not_hyphenate_caps,
+            );
+        }
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mark_ascent, mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         for st in &mut styles {
@@ -615,7 +688,12 @@ impl Shaper {
         push_style(&mut b, st);
         b.build_into(&mut self.layout, PROBE);
         self.layout.break_all_lines(None);
-        let mut leader_adv = [st.size * 0.28, st.size * 0.33, st.size * 0.55, st.size * 0.28];
+        let mut leader_adv = [
+            st.size * 0.28,
+            st.size * 0.33,
+            st.size * 0.55,
+            st.size * 0.28,
+        ];
         let mut m = (
             st.size * 0.9,
             st.size * 0.22,
@@ -690,8 +768,12 @@ fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
 
 /// A colour for an author's suggestions and comments.
 pub fn author_color(name: &str) -> Rgb {
-    const C: [u32; 8] = [0x188038, 0x1A73E8, 0xA142F4, 0xE37400, 0x007B83, 0xD01884, 0x9334E6, 0xB06000];
-    let h = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    const C: [u32; 8] = [
+        0x188038, 0x1A73E8, 0xA142F4, 0xE37400, 0x007B83, 0xD01884, 0x9334E6, 0xB06000,
+    ];
+    let h = name
+        .bytes()
+        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
     Rgb(C[h as usize % C.len()])
 }
 
@@ -784,6 +866,69 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
     }
 }
 
+/// The hyphenation patterns for a `w:lang` tag (`en-US` → English), defaulting to English.
+fn hyph_lang(tag: Option<&str>) -> Option<hypher::Lang> {
+    let tag = tag.unwrap_or("en");
+    let b = tag.as_bytes();
+    if b.len() < 2 {
+        return Some(hypher::Lang::English);
+    }
+    // Languages Word can't hyphenate here (CJK, Arabic, ...) have no patterns: leave them alone.
+    hypher::Lang::from_iso([b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()])
+}
+
+/// Marks hyphenation points: after each soft hyphen (always honoured), and, for runs with a
+/// language in `langs`, Liang pattern hyphenation points inside words of letters.
+fn mark_hyphens(text: &str, clusters: &mut [Cluster], langs: &[(std::ops::Range<usize>, Option<hypher::Lang>)], skip_caps: bool) {
+    let idx_of = |clusters: &[Cluster], off: usize| clusters.binary_search_by_key(&(off as u32), |c| c.start).ok();
+    for (i, ch) in text.char_indices() {
+        if ch == SOFT_HYPHEN
+            && let Some(k) = idx_of(clusters, i + ch.len_utf8())
+            && clusters[k].kind == Kind::Text
+        {
+            clusters[k].break_before = true;
+            clusters[k].hyphen = HYPH_SOFT;
+        }
+    }
+    for (range, lang) in langs {
+        let Some(lang) = *lang else { continue };
+        let seg = &text[range.clone()];
+        let mut words = seg.char_indices().peekable();
+        while let Some((ws, c)) = words.next() {
+            if !c.is_alphabetic() {
+                continue;
+            }
+            let mut we = ws + c.len_utf8();
+            while let Some(&(i, c)) = words.peek() {
+                if !(c.is_alphabetic() || c == SOFT_HYPHEN) {
+                    break;
+                }
+                we = i + c.len_utf8();
+                words.next();
+            }
+            let word = &seg[ws..we];
+            // Words with manual soft hyphens, too short, or all caps (`w:doNotHyphenateCaps`) stay whole.
+            if word.contains(SOFT_HYPHEN) || word.chars().count() < 5 || (skip_caps && !word.chars().any(char::is_lowercase)) {
+                continue;
+            }
+            let mut off = range.start + ws;
+            let mut syllables = hypher::hyphenate(word, lang).peekable();
+            while let Some(s) = syllables.next() {
+                off += s.len();
+                if syllables.peek().is_some()
+                    && let Some(k) = idx_of(clusters, off)
+                    && k > 0
+                    && clusters[k].kind == Kind::Text
+                    && clusters[k - 1].kind == Kind::Text
+                {
+                    clusters[k].break_before = true;
+                    clusters[k].hyphen = HYPH_AUTO;
+                }
+            }
+        }
+    }
+}
+
 /// A shaped run of glyphs in one font (see [`Shaper::glyph_runs`]).
 pub struct GlyphRunOut {
     pub font: parley::FontData,
@@ -796,7 +941,16 @@ pub struct GlyphRunOut {
 
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
 /// other scripts), as Word and browsers fall back.
-const FALLBACK: &[&str] = &["DejaVu Sans", "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Sans CJK SC", "Carlito"];
+const FALLBACK: &[&str] = &[
+    "DejaVu Sans",
+    "Noto Sans",
+    "Noto Sans Math",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Color Emoji",
+    "Noto Sans CJK SC",
+    "Carlito",
+];
 
 fn family_stack(primary: &'static str) -> FontFamily<'static> {
     let mut v = Vec::with_capacity(FALLBACK.len() + 1);

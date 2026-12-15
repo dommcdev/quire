@@ -1746,3 +1746,65 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
         fn_w(&l_mod)
     );
 }
+
+fn para_layouts(l: &DocLayout) -> Vec<Arc<ParaLayout>> {
+    l.pages.iter().flat_map(|p| p.items.iter()).filter_map(|i| match i { Item::Para(p) => Some(p.layout.clone()), _ => None }).collect()
+}
+
+#[test]
+fn auto_hyphenation_zone_limit_and_soft_hyphens() {
+    let text = "Internationalization considerations notwithstanding, extraordinarily comprehensive documentation characteristically accompanies institutionalized telecommunications infrastructure.";
+    let mk = |auto: bool, zone: i32, suppress: bool| {
+        let mut d = doc(&[(text, None)]);
+        single(&mut d, "Calibri", 22);
+        let s = Arc::make_mut(&mut d.settings);
+        s.auto_hyphenation = auto;
+        s.hyphenation_zone = Some(zone);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.suppress_auto_hyphens = suppress.then_some(true);
+        }
+        Arc::make_mut(&mut d.final_section).page_w = 2880 + 2600;
+        d
+    };
+    let mut e = Engine::new();
+    let hyph_lines = |e: &mut Engine, d: &Document| {
+        let l = e.layout(d);
+        let pl = para_layouts(&l).remove(0);
+        for line in &pl.lines {
+            assert!(line.right <= pl.width + 0.5, "line overflows: {} > {}", line.right, pl.width);
+        }
+        let n = pl.lines.iter().filter(|l| l.hyphen).count();
+        assert_eq!(n, pl.leaders.iter().filter(|ld| &*ld.text == "-").count());
+        (n, pl.lines.len())
+    };
+    let (off, off_lines) = hyph_lines(&mut e, &mk(false, 360, false));
+    assert_eq!(off, 0);
+    let (on, on_lines) = hyph_lines(&mut e, &mk(true, 360, false));
+    assert!(on > 0, "expected automatic hyphens");
+    assert!(on_lines <= off_lines);
+    // `w:suppressAutoHyphens` and a zone wider than the column turn it off.
+    assert_eq!(hyph_lines(&mut e, &mk(true, 360, true)).0, 0);
+    assert_eq!(hyph_lines(&mut e, &mk(true, 2600, false)).0, 0);
+
+    // A soft hyphen breaks with a visible hyphen even without automatic hyphenation, and takes no
+    // space when the word isn't broken there.
+    let mut d = doc(&[("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm supercalifragi\u{AD}listicexpialidocious", None)]);
+    single(&mut d, "Calibri", 22);
+    let wide = e.layout(&d);
+    let pl = para_layouts(&wide).remove(0);
+    assert_eq!(pl.lines.len(), 1);
+    assert!(pl.leaders.is_empty());
+    for w in [3000, 3400, 3800, 4200] {
+        Arc::make_mut(&mut d.final_section).page_w = 2880 + w;
+        d.styles_rev = next_rev();
+        let l = e.layout(&d);
+        let pl = para_layouts(&l).remove(0);
+        if let Some(li) = pl.lines.iter().position(|l| l.hyphen) {
+            let b = &pl.lines[li].bytes;
+            let t = &pl.shaped.text[b.start as usize..b.end as usize];
+            assert!(t.ends_with("supercalifragi\u{AD}"), "{t:?}");
+            return;
+        }
+    }
+    panic!("soft hyphen never used");
+}

@@ -142,11 +142,12 @@ To verify exact visual & pagination layout against real Microsoft Word without a
 - [x] **Exact Word Line-Height Math (`[MS-OI29500]`):** OS/2 `USE_TYPO_METRICS` (`sTypoAscender` + `-sTypoDescender` + `sTypoLineGap`) vs `usWinAscent`/`usWinDescent` + `hhea` leading.
 - [x] **Word Justification Space Compression:** Word 2013+ (`compatibilityMode >= 15`) compresses inter-word spaces by up to 20% to pull a slightly overflowing word onto a justified line instead of wrapping early, while legacy `compatibilityMode <= 14` preserves non-compressing wrap behavior.
 - [x] **Core `<w:compat>` & `compatibilityMode` Matrix:** `[MS-OI29500]` layout flags implemented and tested: `contextualSpacing`, `suppressTopSpacing`, `suppressSpBfAfterPgBrk`, `doNotExpandShiftReturn`, `doNotUseHTMLParagraphAutoSpacing`, `splitPgBreakAndParaMark`, `dontBreakWrappedTables`, `ulTrailSpace`, `useSingleBorderforContiguousCells`, `footnoteLayoutLikeWW8`, and `compatibilityMode`.
+- [x] **Automatic & Manual Hyphenation:** `w:autoHyphenation` via Liang patterns (`hypher`, per-run `w:lang`), Word's `w:hyphenationZone` (default 360 twips; explicit 0 honoured), `w:consecutiveHyphenLimit`, `w:doNotHyphenateCaps`, paragraph `w:suppressAutoHyphens`, and `w:softHyphen` breaks drawing a visible hyphen only at line ends (hyphen width counted against the margin and justification).
 - [x] **Continuous Multi-Column Section Balancing:** balanced column height convergence before continuous section breaks (`flow.rs:place_balanced`) + multi-page footnote continuation.
 
 ### Phase 5 — Real-Word Ground-Truth Proof & Benchmarks
 - [x] **Structural PDF Diff in `quire-cli compat`:** compare both raster pixels and extracted PDF text bounding boxes (`pdftotext -bbox-layout`) — reporting exact page count match, per-line break parity %, median/max baseline Y drift (pt), and horizontal line-width drift (pt).
-- [ ] **100+ Isolated Word Micro-Fixtures:** one Word rule per fixture, covering every subtle `[MS-OI29500]` behavior (25/100+ fixtures built and verified at 0.000% RT pixel diff).
+- [ ] **100+ Isolated Word Micro-Fixtures:** one Word rule per fixture, covering every subtle `[MS-OI29500]` behavior (26/100+ fixtures built and verified at 0.000% RT pixel diff).
 - [x] **Tier 2 Corpus Gate (LibreOffice 1,543 OOXML files + Apache POI + Open-XML-SDK + Pandoc + Mammoth + python-docx = 1,868 files):** **100.0% pass rate** (zero panics, zero PDF failures, zero new schema errors, zero text or page-count RT drift across all 1,847 valid/unencrypted `.docx` files).
 - [ ] **Published Compatibility Scorecard:** side-by-side results on paired real-Word `.docx`/`.pdf` benchmarks comparing Quire against LibreOffice and OnlyOffice.
 

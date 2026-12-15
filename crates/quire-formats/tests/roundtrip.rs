@@ -1981,3 +1981,30 @@ fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
     assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "Inline SDT 2026-12-14 Note");
     assert_eq!(back.comments[0].durable_id, Some(0x7ABC_DEF0));
 }
+
+#[test]
+fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.settings).auto_hyphenation = true;
+    let mut p = Paragraph::new("Hyphenation suppressed", Arc::default());
+    p.props.suppress_auto_hyphens = Some(true);
+    doc.body = vec![Block::para(p), Block::para(Paragraph::new("soft\u{AD}hyphen", Arc::default()))];
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+    let back = quire_formats::open(&saved, "hyph.docx").unwrap();
+    assert!(back.settings.auto_hyphenation);
+    assert_eq!(back.settings.hyphenation_zone, None);
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().props.suppress_auto_hyphens, Some(true));
+    assert_eq!(&*back.para(Story::Body, &[1]).unwrap().text, "soft\u{AD}hyphen");
+
+    // Turning it off removes the setting.
+    let mut off = back.clone();
+    Arc::make_mut(&mut off.settings).auto_hyphenation = false;
+    let saved = quire_formats::save(&off, quire_formats::SaveFormat::Docx).unwrap();
+    assert!(!quire_formats::open(&saved, "hyph.docx").unwrap().settings.auto_hyphenation);
+}

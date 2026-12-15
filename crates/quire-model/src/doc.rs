@@ -1313,6 +1313,15 @@ pub struct Settings {
     pub use_single_border_for_contiguous_cells: bool,
     /// `w:compat/w:footnoteLayoutLikeWW8`: constrain footnotes in multi-column sections to the active column width.
     pub footnote_layout_like_ww8: bool,
+    /// `w:autoHyphenation`: hyphenate words automatically at line ends.
+    pub auto_hyphenation: bool,
+    /// `w:hyphenationZone` (twips; `None` = Word's default 360): only hyphenate when the gap left
+    /// by wrapping the whole word would be wider than this.
+    pub hyphenation_zone: Option<Twips>,
+    /// `w:consecutiveHyphenLimit`: max successive lines ending in an automatic hyphen (0 = no limit).
+    pub consecutive_hyphen_limit: u16,
+    /// `w:doNotHyphenateCaps`: never hyphenate words in all capitals.
+    pub do_not_hyphenate_caps: bool,
 }
 
 /// Everything a source package carried that we pass through untouched.

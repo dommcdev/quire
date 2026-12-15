@@ -313,7 +313,7 @@ pub(crate) fn layout_table(
                                             word_w = 0.0;
                                         }
                                         _ => {
-                                            if cl.break_before {
+                                            if cl.break_before && cl.hyphen == 0 {
                                                 best_word = best_word.max(word_w);
                                                 word_w = 0.0;
                                             }

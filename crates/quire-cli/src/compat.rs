@@ -829,6 +829,25 @@ pub fn generate_fixtures(dir: &Path) {
         Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fp)] });
         save_fixture(dir, "25-compat-ul-multicolumn-fn.docx", &doc);
     }
+
+    // 26. Automatic hyphenation (`w:autoHyphenation`, `w:hyphenationZone`, `w:consecutiveHyphenLimit`),
+    // a `w:suppressAutoHyphens` paragraph, and soft hyphens, in narrow justified columns.
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        {
+            let s = Arc::make_mut(&mut doc.settings);
+            s.auto_hyphenation = true;
+            s.consecutive_hyphen_limit = 2;
+        }
+        Arc::make_mut(&mut doc.final_section).columns = 3;
+        let text = "Internationalization considerations notwithstanding, extraordinarily comprehensive documentation characteristically accompanies institutionalized telecommunications infrastructure and interdisciplinary collaboration.";
+        let just = ParaProps { align: Some(Align::Justify), space_after: Some(160), ..Default::default() };
+        doc.body.push(para_with(text, just.clone(), CharProps::default()));
+        doc.body.push(para_with(text, ParaProps { suppress_auto_hyphens: Some(true), ..just.clone() }, CharProps::default()));
+        doc.body.push(para_with("Manual soft hyphens: super\u{AD}cali\u{AD}fragi\u{AD}listic\u{AD}expi\u{AD}ali\u{AD}docious and anti\u{AD}dis\u{AD}establish\u{AD}ment\u{AD}arian\u{AD}ism.", ParaProps { align: Some(Align::Left), ..Default::default() }, CharProps::default()));
+        save_fixture(dir, "26-auto-hyphenation.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.

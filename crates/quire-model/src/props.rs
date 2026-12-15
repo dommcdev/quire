@@ -333,8 +333,33 @@ impl CharProps {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f.clone(); } )* };
         }
         take!(
-            style, size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden,
-            vert_align, color, highlight, shading, spacing, scale, kern, outline, shadow, rtl, position, link, lang, rev, format_change, extra
+            style,
+            size,
+            bold,
+            italic,
+            underline,
+            underline_color,
+            strike,
+            dstrike,
+            caps,
+            small_caps,
+            hidden,
+            vert_align,
+            color,
+            highlight,
+            shading,
+            spacing,
+            scale,
+            kern,
+            outline,
+            shadow,
+            rtl,
+            position,
+            link,
+            lang,
+            rev,
+            format_change,
+            extra
         );
         self.fonts.merge_from(&o.fonts);
     }
@@ -548,6 +573,8 @@ pub struct ParaProps {
     pub widow_control: Option<bool>,
     /// Suppress margin line numbering on this paragraph (`w:suppressLineNumbers`).
     pub suppress_line_numbers: Option<bool>,
+    /// Exclude this paragraph from automatic hyphenation (`w:suppressAutoHyphens`).
+    pub suppress_auto_hyphens: Option<bool>,
     /// `Some(None)` explicitly removes an inherited list (`w:numId w:val="0"`).
     pub numbering: Option<Option<NumRef>>,
     /// Tab stops set at this level; `Clear` entries remove inherited ones.
@@ -586,6 +613,7 @@ impl ParaProps {
             page_break_before,
             widow_control,
             suppress_line_numbers,
+            suppress_auto_hyphens,
             numbering,
             borders,
             shading,

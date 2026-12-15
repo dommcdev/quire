@@ -48,6 +48,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
+        settings.auto_hyphenation = x.child("w:autoHyphenation").is_some_and(|e| e.on());
+        settings.hyphenation_zone = x.child("w:hyphenationZone").and_then(|e| e.int("w:val")).map(|v| v.max(0) as i32);
+        settings.consecutive_hyphen_limit = x.child("w:consecutiveHyphenLimit").and_then(|e| e.int("w:val")).unwrap_or(0).clamp(0, 255) as u16;
+        settings.do_not_hyphenate_caps = x.child("w:doNotHyphenateCaps").is_some_and(|e| e.on());
         if let Some(fp) = x.child("w:footnotePr") {
             settings.footnote_fmt = fp.child("w:numFmt").and_then(|e| e.val()).map(NumFormat::parse);
             if let Some(st) = fp.child("w:numStart").and_then(|e| e.int("w:val")) {
@@ -867,6 +871,7 @@ impl Reader<'_> {
                 "w:pageBreakBefore" => p.page_break_before = Some(e.on()),
                 "w:widowControl" => p.widow_control = Some(e.on()),
                 "w:suppressLineNumbers" => p.suppress_line_numbers = Some(e.on()),
+                "w:suppressAutoHyphens" => p.suppress_auto_hyphens = Some(e.on()),
                 "w:numPr" => {
                     let id = e.child("w:numId").and_then(|n| n.int("w:val"));
                     let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);

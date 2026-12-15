@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::shape::{Kind, ObjBox, Shaped};
+use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Shaped};
 
 /// Paragraph properties resolved to points.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +38,11 @@ pub struct ParaGeom {
     pub split_pg_break_and_para_mark: bool,
     pub ul_trail_space: bool,
     pub suppress_line_numbers: bool,
+    /// `w:hyphenationZone` in points: automatic hyphenation only when wrapping the whole word
+    /// would leave a wider gap.
+    pub hyph_zone: f32,
+    /// `w:consecutiveHyphenLimit` (0 = unlimited).
+    pub hyph_limit: u16,
 }
 
 impl ParaGeom {
@@ -79,6 +84,8 @@ impl ParaGeom {
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
             ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
+            hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
+            hyph_limit: settings.consecutive_hyphen_limit,
         }
     }
 }
@@ -114,6 +121,8 @@ pub struct LineBox {
     pub right: f32,
     pub page_break_after: bool,
     pub column_break_after: bool,
+    /// The line ends inside a hyphenated word: a hyphen is drawn after its last cluster.
+    pub hyphen: bool,
 }
 
 impl LineBox {
@@ -326,6 +335,10 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     let mut first = true;
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
+    // Width of the hyphen drawn when breaking before cluster `k`.
+    let hyph_w = |k: usize| shaped.styles[cl[k.saturating_sub(1)].style as usize].leader_adv[1];
+    // Successive lines ended by an automatic hyphen (`w:consecutiveHyphenLimit`).
+    let mut consec_hyph = 0u16;
     loop {
         // Wrapping: this line's usable horizontal spans, and space to skip to clear objects.
         let lo = geom.left.min(geom.left + geom.first);
@@ -370,13 +383,22 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             let seg_start = i;
             let seg_start_x = x;
             let mut last_break: Option<usize> = None;
+            // The last break between words (not a hyphenation point).
+            let mut last_plain: Option<usize> = None;
+            let auto_hyph_ok = geom.hyph_limit == 0 || consec_hyph < geom.hyph_limit;
             let mut seg_end = n;
             let mut j = i;
             let has_more_segs = si + 1 < spans.len();
             while j < n {
                 let c = &cl[j];
                 if j > seg_start && c.break_before {
-                    last_break = Some(j);
+                    if c.hyphen == 0 {
+                        last_break = Some(j);
+                        last_plain = Some(j);
+                    } else if (c.hyphen == HYPH_SOFT || auto_hyph_ok) && x + hyph_w(j) <= right_edge + EPS {
+                        // A hyphenation point: usable only if the hyphen itself still fits.
+                        last_break = Some(j);
+                    }
                 }
                 match c.kind {
                     Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
@@ -431,7 +453,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         let mut wend = j;
                         let mut rem_w = 0.0f32;
                         while wend < n {
-                            if wend > j && cl[wend].break_before {
+                            if wend > j && cl[wend].break_before && cl[wend].hyphen == 0 {
                                 break;
                             }
                             if matches!(
@@ -475,6 +497,21 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         }
                     }
                     if j > seg_start {
+                        // Word's hyphenation zone: an automatic hyphen is only used if wrapping
+                        // the whole word would leave more than `hyph_zone` empty at the line end.
+                        if let Some(b) = last_break
+                            && cl[b].hyphen == HYPH_AUTO
+                            && let Some(p) = last_plain.filter(|&p| p > seg_start)
+                        {
+                            let mut e = p;
+                            while e > seg_start && cl[e - 1].kind == Kind::Space {
+                                e -= 1;
+                            }
+                            let end_x = if e > seg_start { xs[e - 1] + advs[e - 1] } else { seg_start_x };
+                            if right_edge - end_x <= geom.hyph_zone + EPS {
+                                last_break = Some(p);
+                            }
+                        }
                         seg_end = match last_break {
                             Some(b) if b > seg_start => b,
                             // If a whole word didn't fit and another segment follows (or we already
@@ -512,6 +549,12 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         }
         let range = line_start..i.max(line_start);
         let is_last = range.end >= n;
+        let hyph = !mandatory && !is_last && range.end > range.start && cl[range.end].hyphen != 0;
+        if hyph && cl[range.end].hyphen == HYPH_AUTO {
+            consec_hyph += 1;
+        } else {
+            consec_hyph = 0;
+        }
         // Alignment (per segment when split across a floating object).
         let mut right = first_start_x;
         let last_nonempty = seg_ranges.iter().rposition(|&(a, b, _, _)| b > a);
@@ -523,6 +566,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 content_end -= 1;
             }
             let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] } else { s_x0 };
+            if hyph && idx + 1 == seg_ranges.len() {
+                seg_right += hyph_w(range.end);
+            }
             let free = s_right_edge - seg_right;
             let shift = match geom.align {
                 Align::Center => free / 2.0,
@@ -622,6 +668,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             right,
             page_break_after,
             column_break_after,
+            hyphen: hyph,
         });
         top += height;
         first = false;
@@ -646,6 +693,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     right: geom.left,
                     page_break_after: false,
                     column_break_after: false,
+                    hyphen: false,
                 });
                 top += h;
             }
@@ -685,6 +733,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             right: lx,
             page_break_after: false,
             column_break_after: false,
+            hyphen: false,
         });
         top = h;
     }
@@ -808,6 +857,18 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 trim_end -= 1;
             }
         }
+        if l.hyphen && l.clusters.end > l.clusters.start {
+            let k = l.clusters.end as usize - 1;
+            let style = cl[k].style;
+            leaders.push(TabLeaderPlace {
+                line: li as u32,
+                x: xs[k] + advs[k],
+                w: shaped.styles[style as usize].leader_adv[1],
+                style,
+                leader: TabLeader::Hyphen,
+                text: Arc::from("-"),
+            });
+        }
         let mut cur: Option<Frag> = None;
         for k in l.clusters.clone() {
             let k = k as usize;
@@ -866,7 +927,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if let Kind::Object(o) = c.kind {
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
-            if style_hidden || skip_trail_ul || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
+            // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
+            let soft_hyphen = shaped.text[c.start as usize..].starts_with('\u{00AD}');
+            if style_hidden || skip_trail_ul || soft_hyphen || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }
