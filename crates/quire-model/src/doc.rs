@@ -946,6 +946,10 @@ pub struct Section {
     pub footnote_pr: Option<NoteProps>,
     /// Section-level endnote properties (`w:sectPr/w:endnotePr`).
     pub endnote_pr: Option<NoteProps>,
+    /// Negative `w:pgMar/@w:top` / `@w:bottom` (stored as magnitudes above): the margin is
+    /// exact, so a header/footer taller than it overlaps the body instead of pushing it.
+    pub exact_top: bool,
+    pub exact_bottom: bool,
     /// Unmodelled `w:sectPr` children preserved verbatim.
     pub extra: Extra,
 }
@@ -996,6 +1000,8 @@ impl Default for Section {
             line_numbers: None,
             footnote_pr: None,
             endnote_pr: None,
+            exact_top: false,
+            exact_bottom: false,
             extra: None,
         }
     }

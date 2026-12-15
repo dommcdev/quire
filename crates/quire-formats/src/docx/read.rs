@@ -2317,8 +2317,10 @@ impl Reader<'_> {
         if let Some(m) = e.child("w:pgMar") {
             let g = |n: &str, d: i32| m.int(n).map_or(d, |v| v as i32);
             s.margin_top = g("w:top", 1440).abs();
+            s.exact_top = g("w:top", 1440) < 0;
             s.margin_right = g("w:right", 1440);
             s.margin_bottom = g("w:bottom", 1440).abs();
+            s.exact_bottom = g("w:bottom", 1440) < 0;
             s.margin_left = g("w:left", 1440);
             s.header_dist = g("w:header", 720);
             s.footer_dist = g("w:footer", 720);

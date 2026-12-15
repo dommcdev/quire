@@ -464,7 +464,13 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         "w:pgMar",
         format!(
             "<w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{}\"/>",
-            s.margin_top, s.margin_right, s.margin_bottom, s.margin_left, s.header_dist, s.footer_dist, s.gutter
+            if s.exact_top { -s.margin_top } else { s.margin_top },
+            s.margin_right,
+            if s.exact_bottom { -s.margin_bottom } else { s.margin_bottom },
+            s.margin_left,
+            s.header_dist,
+            s.footer_dist,
+            s.gutter
         ),
     ));
     if s.page_num_start.is_some() || s.page_num_format != NumberFormatKind::Decimal {

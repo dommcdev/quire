@@ -2270,6 +2270,24 @@ fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
 }
 
 #[test]
+fn negative_page_margins_roundtrip_as_exact() {
+    let mut doc = Document::default();
+    let s = Arc::make_mut(&mut doc.final_section);
+    s.margin_top = 1440;
+    s.exact_top = true;
+    s.margin_bottom = 950;
+    s.exact_bottom = true;
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "neg.docx").unwrap();
+    let b = &back.final_section;
+    assert_eq!(
+        (b.margin_top, b.exact_top, b.margin_bottom, b.exact_bottom),
+        (1440, true, 950, true)
+    );
+}
+
+#[test]
 fn out_of_range_default_tab_stop_is_unset() {
     // Word stores w:defaultTabStop in 16 bits: 65536 reads as 0, i.e. the default half inch.
     let settings = r#"<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:defaultTabStop w:val="65536"/></w:settings>"#;
