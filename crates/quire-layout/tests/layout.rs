@@ -1808,3 +1808,38 @@ fn auto_hyphenation_zone_limit_and_soft_hyphens() {
     }
     panic!("soft hyphen never used");
 }
+
+#[test]
+fn doc_grid_lines_snap_body_line_heights() {
+    // `w:docGrid w:type="lines" w:linePitch="360"` (18pt): a Calibri 11 single line (13.43pt)
+    // takes one 18pt pitch with its text centred; 1.5 spacing scales the pitch; a 28pt line takes
+    // two pitches; `w:snapToGrid="0"` and table cells keep natural heights.
+    let mut d = doc(&[("one", None), ("two", None), ("big", None), ("free", None)]);
+    single(&mut d, "Calibri", 22);
+    Arc::make_mut(&mut d.final_section).extra = Some(r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#.into());
+    if let Block::Para(p) = &mut d.body[1] {
+        Arc::make_mut(p).props.line = Some(LineSpacing::Multiple(1.5));
+    }
+    if let Block::Para(p) = &mut d.body[2] {
+        let p = Arc::make_mut(p);
+        let props = Arc::new(CharProps { size: Some(48), ..Default::default() });
+        p.runs[0].props = props;
+    }
+    if let Block::Para(p) = &mut d.body[3] {
+        Arc::make_mut(p).props.snap_to_grid = Some(false);
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pls = para_layouts(&l);
+    let h: Vec<f32> = pls.iter().map(|p| p.lines[0].height).collect();
+    assert!((h[0] - 18.0).abs() < 0.01, "{h:?}");
+    assert!((h[1] - 27.0).abs() < 0.01, "{h:?}");
+    assert!((h[2] - 36.0).abs() < 0.01, "{h:?}");
+    assert!((h[3] - 13.43).abs() < 0.06, "{h:?}");
+    let ln = &pls[0].lines[0];
+    assert!((ln.baseline - (ln.ascent + (18.0 - ln.ascent - ln.descent) / 2.0)).abs() < 0.01);
+    // Without a line grid type, the pitch is ignored.
+    Arc::make_mut(&mut d.final_section).extra = Some(r#"<w:docGrid w:linePitch="360"/>"#.into());
+    let l = e.layout(&d);
+    assert!((para_layouts(&l)[0].lines[0].height - 13.43).abs() < 0.06);
+}

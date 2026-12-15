@@ -848,6 +848,26 @@ pub fn generate_fixtures(dir: &Path) {
         doc.body.push(para_with("Manual soft hyphens: super\u{AD}cali\u{AD}fragi\u{AD}listic\u{AD}expi\u{AD}ali\u{AD}docious and anti\u{AD}dis\u{AD}establish\u{AD}ment\u{AD}arian\u{AD}ism.", ParaProps { align: Some(Align::Left), ..Default::default() }, CharProps::default()));
         save_fixture(dir, "26-auto-hyphenation.docx", &doc);
     }
+
+    // 27. Line grid (`w:docGrid w:type="lines" w:linePitch="312"`): single, 1.5x, large-font,
+    // exact-spaced and `w:snapToGrid="0"` paragraphs, plus a table (cells ignore the grid).
+    {
+        let mut doc = Document::default();
+        doc.body.clear();
+        Arc::make_mut(&mut doc.final_section).extra = Some(r#"<w:docGrid w:type="lines" w:linePitch="312"/>"#.into());
+        let body = "Lines on a document grid take whole multiples of the line pitch, with the text centred vertically in the grid cell. ".repeat(2);
+        doc.body.push(para_with(&body, ParaProps::default(), CharProps::default()));
+        doc.body.push(para_with(&body, ParaProps { line: Some(LineSpacing::Multiple(1.5)), ..Default::default() }, CharProps::default()));
+        doc.body.push(para_with("Large 20pt heading on the grid", ParaProps::default(), CharProps { size: Some(40), ..Default::default() }));
+        doc.body.push(para_with(&body, ParaProps { line: Some(LineSpacing::Exact(300)), ..Default::default() }, CharProps::default()));
+        doc.body.push(para_with(&body, ParaProps { snap_to_grid: Some(false), ..Default::default() }, CharProps::default()));
+        let mut t = Table::new(1, 2, 9360, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Cell text ignores", Arc::default()))];
+        t.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("the line grid", Arc::default()))];
+        doc.body.push(Block::Table(Arc::new(t)));
+        doc.body.push(para_with("After the table.", ParaProps::default(), CharProps::default()));
+        save_fixture(dir, "27-doc-grid-lines.docx", &doc);
+    }
 }
 
 /// Minimal binary PPM (`P6`) image.

@@ -840,6 +840,8 @@ struct Paginator<'a> {
     doc: &'a Document,
     out: DocLayout,
     sect: Arc<Section>,
+    /// The section's line grid pitch in points (`w:docGrid`), 0 when it has none.
+    grid: f32,
     section_index: u32,
     headers: HfRefs,
     footers: HfRefs,
@@ -1257,7 +1259,7 @@ impl<'a> Paginator<'a> {
             if bands.is_empty() {
                 return pl;
             }
-            let next = eng.para_layout_wrapped(self.doc, para, cw, label.clone(), None, &bands);
+            let next = eng.para_layout_grid(self.doc, para, cw, label.clone(), None, &bands, self.grid);
             let grew = next.height > pl.height + 0.5;
             pl = next;
             if !grew {
@@ -1273,6 +1275,7 @@ impl<'a> Paginator<'a> {
             self.finish_column_seps();
         }
         self.sect = sect.clone();
+        self.grid = if self.pageless_w.is_some() { 0.0 } else { sect.line_grid_pitch().map_or(0.0, units::twips_to_pt) };
         self.section_index = i;
         // Missing header/footer kinds inherit from the previous section ("link to previous").
         let inherit = |cur: &mut HfRefs, new: &HfRefs| {
@@ -1592,7 +1595,7 @@ impl<'a> Paginator<'a> {
         }
         let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_for(eng, doc, para, counter);
-        let base = eng.para_layout(doc, para, self.col_w, label.clone(), None);
+        let base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
         let mut pl = base.clone();
         let g = pl.geom.clone();
         if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
@@ -1631,7 +1634,7 @@ impl<'a> Paginator<'a> {
             if g.keep_next
                 && let Some(Block::Para(np)) = next
             {
-                let nl = eng.para_layout(doc, np, self.col_w, None, None);
+                let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
                 need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
             }
             let page_h = self.bottom - self.top;
@@ -2113,6 +2116,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         doc,
         out: DocLayout::default(),
         sect: doc.final_section.clone(),
+        grid: 0.0,
         section_index: 0,
         headers: HfRefs::default(),
         footers: HfRefs::default(),

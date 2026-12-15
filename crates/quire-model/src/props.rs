@@ -575,6 +575,8 @@ pub struct ParaProps {
     pub suppress_line_numbers: Option<bool>,
     /// Exclude this paragraph from automatic hyphenation (`w:suppressAutoHyphens`).
     pub suppress_auto_hyphens: Option<bool>,
+    /// Snap lines to the section's document grid (`w:snapToGrid`, default on).
+    pub snap_to_grid: Option<bool>,
     /// `Some(None)` explicitly removes an inherited list (`w:numId w:val="0"`).
     pub numbering: Option<Option<NumRef>>,
     /// Tab stops set at this level; `Clear` entries remove inherited ones.
@@ -614,6 +616,7 @@ impl ParaProps {
             widow_control,
             suppress_line_numbers,
             suppress_auto_hyphens,
+            snap_to_grid,
             numbering,
             borders,
             shading,

@@ -476,6 +476,7 @@ struct BreakKey {
     width: u32,
     label: u64,
     bands: u64,
+    grid: u32,
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
@@ -547,6 +548,22 @@ impl Engine {
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
     ) -> Arc<ParaLayout> {
+        self.para_layout_grid(doc, para, width, label, page_info, bands, 0.0)
+    }
+
+    /// `para_layout_wrapped` on a section's document grid: `grid` is the line pitch in points
+    /// (`w:docGrid w:linePitch`, 0 = no line grid) that body lines snap to.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn para_layout_grid(
+        &mut self,
+        doc: &Document,
+        para: &Paragraph,
+        width: f32,
+        label: Option<Label>,
+        page_info: Option<&fields::PageInfo>,
+        bands: &[para::Band],
+        grid: f32,
+    ) -> Arc<ParaLayout> {
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
         let page_hash = if has_any_field {
@@ -599,13 +616,16 @@ impl Engine {
             }
             h.finish() | 1
         };
-        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash, bands: bands_hash };
+        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash, bands: bands_hash, grid: grid.to_bits() };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
             return l.clone();
         }
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
-        let geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        if props.snap_to_grid != Some(false) {
+            geom.grid = grid;
+        }
         let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l

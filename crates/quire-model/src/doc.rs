@@ -945,6 +945,24 @@ pub struct Section {
     pub extra: Extra,
 }
 
+impl Section {
+    /// Line pitch (twips) of the section's line grid: `w:docGrid` with `w:type` `lines`,
+    /// `linesAndChars` or `snapToChars` (kept verbatim in `extra`). `None` without a line grid.
+    pub fn line_grid_pitch(&self) -> Option<Twips> {
+        let x = self.extra.as_deref()?;
+        let at = x.find("<w:docGrid")?;
+        let tag = &x[at..at + x[at..].find('>')?];
+        let attr = |name: &str| {
+            let i = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            Some(&tag[i..i + tag[i..].find('"')?])
+        };
+        if !matches!(attr("w:type")?, "lines" | "linesAndChars" | "snapToChars") {
+            return None;
+        }
+        attr("w:linePitch")?.parse::<Twips>().ok().filter(|&p| p > 0)
+    }
+}
+
 impl Default for Section {
     /// US Letter with 1" margins (Google Docs' default).
     fn default() -> Self {

@@ -43,6 +43,9 @@ pub struct ParaGeom {
     pub hyph_zone: f32,
     /// `w:consecutiveHyphenLimit` (0 = unlimited).
     pub hyph_limit: u16,
+    /// Document line grid pitch in points (`w:docGrid`); 0 = no grid. Set by the paginator for
+    /// body paragraphs that snap to it.
+    pub grid: f32,
 }
 
 impl ParaGeom {
@@ -86,6 +89,7 @@ impl ParaGeom {
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
             hyph_limit: settings.consecutive_hyphen_limit,
+            grid: 0.0,
         }
     }
 }
@@ -750,6 +754,29 @@ fn line_height(geom: &ParaGeom, asc: f32, desc: f32) -> (f32, f32) {
 
 fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, text_nat: f32) -> (f32, f32) {
     let natural = asc + desc;
+    if geom.grid > 0.0 {
+        // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
+        // its text needs, with the text centred vertically; proportional spacing then scales the
+        // pitch (extra below), exact spacing replaces it, and "at least" is a floor (an at-least
+        // of 0 turns the grid's extra space off).
+        let p = geom.grid;
+        let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
+        match geom.line {
+            LineSpacing::Exact(t) => h = units::twips_to_pt(t).max(1.0),
+            LineSpacing::AtLeast(t) => {
+                if t == 0 {
+                    h = natural;
+                }
+                h = h.max(units::twips_to_pt(t));
+            }
+            LineSpacing::Multiple(_) => {}
+        }
+        let baseline = if tall_obj { asc } else { asc + (h - natural) / 2.0 };
+        if let LineSpacing::Multiple(m) = geom.line {
+            h *= m.max(1.0);
+        }
+        return (h, baseline);
+    }
     match geom.line {
         LineSpacing::Multiple(m) => {
             let m = m.max(0.06);

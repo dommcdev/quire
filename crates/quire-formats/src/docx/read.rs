@@ -872,6 +872,7 @@ impl Reader<'_> {
                 "w:widowControl" => p.widow_control = Some(e.on()),
                 "w:suppressLineNumbers" => p.suppress_line_numbers = Some(e.on()),
                 "w:suppressAutoHyphens" => p.suppress_auto_hyphens = Some(e.on()),
+                "w:snapToGrid" => p.snap_to_grid = Some(e.on()),
                 "w:numPr" => {
                     let id = e.child("w:numId").and_then(|n| n.int("w:val"));
                     let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);
