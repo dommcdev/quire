@@ -2369,6 +2369,28 @@ fn page_break_before_next_page_section_break_does_not_add_blank_page() {
         Block::para(Paragraph::new("B", Arc::default())),
     ];
     assert_eq!(e.layout(&d2).pages.len(), 2);
+
+    // A page break paragraph, then an empty paragraph holding the section break: still 2 pages.
+    let mut mark = Paragraph::default();
+    mark.section = Some(Arc::new(Section::default()));
+    let mut d3 = Document::default();
+    d3.body = vec![
+        Block::para(Paragraph::new(&format!("A{PAGE_BREAK}"), Arc::default())),
+        Block::para(mark.clone()),
+        Block::para(Paragraph::new("B", Arc::default())),
+    ];
+    assert_eq!(e.layout(&d3).pages.len(), 2);
+
+    // A full-page table followed by an empty section-break paragraph: the mark doesn't spill.
+    let mut t = Table::new(1, 1, 9000, Arc::default());
+    t.rows[0].props.height = Some((12960, HeightRule::Exact));
+    let mut d4 = Document::default();
+    d4.body = vec![
+        Block::Table(Arc::new(t)),
+        Block::para(mark),
+        Block::para(Paragraph::new("B", Arc::default())),
+    ];
+    assert_eq!(e.layout(&d4).pages.len(), 2);
 }
 
 #[test]

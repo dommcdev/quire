@@ -1035,6 +1035,19 @@ impl<'a> Paginator<'a> {
             }
             let path: Path = [i as u32].into_iter().collect();
             match &doc.body[i] {
+                // Word shows a section break right after a table on the table's end, and one on a
+                // page a page break just started, with that page break: its empty paragraph takes
+                // no height (and can't make a page of its own).
+                Block::Para(para)
+                    if para.text.is_empty()
+                        && para.section.is_some()
+                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_))) || (self.at_top && self.after_pg_brk)) =>
+                {
+                    let pl = eng.para_layout(doc, para, self.col_w, None, None);
+                    let lines = 0..pl.lines.len() as u32;
+                    let (x, oy) = (self.col_x, self.y);
+                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
+                }
                 Block::Para(para) => self.place_para(eng, para, path, counter, doc.body.get(i + 1)),
                 Block::Table(t) => self.place_table(eng, t, path, counter),
             }
@@ -1271,16 +1284,18 @@ impl<'a> Paginator<'a> {
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
         let continuous = (sect.start == SectionStart::Continuous || self.pageless_w.is_some()) && !self.out.pages.is_empty();
+        // Empty section-mark paragraphs from a page dropped below, re-placed on the next page.
+        let mut carried = Vec::new();
         if continuous {
             self.finish_column_seps();
         } else if self.at_top
             && self.after_pg_brk
             && self.out.pages.len() > 1
-            && self.out.pages.last().is_some_and(|p| p.items.is_empty())
+            && self.out.pages.last().is_some_and(|p| p.items.iter().all(|it| matches!(it, Item::Para(pp) if pp.layout.shaped.text.is_empty())))
         {
             // A page break ending the section's last paragraph and the next-page section break
             // both just start the next page: they don't stack into a blank page.
-            self.out.pages.pop();
+            carried = self.out.pages.pop().map(|p| p.items).unwrap_or_default();
             self.next_number -= 1;
         }
         self.sect = sect.clone();
@@ -1330,6 +1345,13 @@ impl<'a> Paginator<'a> {
             }
         }
         self.new_page(eng, true);
+        for mut it in carried {
+            if let Item::Para(pp) = &mut it {
+                pp.oy = self.y;
+                pp.x = self.col_x;
+            }
+            self.push(it);
+        }
     }
 
     fn footnote_height(&mut self, eng: &mut Engine, id: u32) -> f32 {

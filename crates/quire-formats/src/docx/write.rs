@@ -537,7 +537,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
     }
     let sep = if s.column_sep { " w:sep=\"1\"" } else { "" };
     if !s.column_widths.is_empty() {
-        let mut t = format!("<w:cols w:num=\"{}\" w:equalWidth=\"0\"{sep}>", s.column_widths.len());
+        let mut t = format!("<w:cols w:num=\"{}\" w:space=\"{}\" w:equalWidth=\"0\"{sep}>", s.column_widths.len(), s.column_space);
         for (i, &(w, sp)) in s.column_widths.iter().enumerate() {
             if i + 1 < s.column_widths.len() {
                 write!(t, "<w:col w:w=\"{w}\" w:space=\"{sp}\"/>").ok();

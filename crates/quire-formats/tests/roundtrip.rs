@@ -2270,6 +2270,23 @@ fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
 }
 
 #[test]
+fn unequal_columns_keep_default_space() {
+    let mut doc = Document::default();
+    let s = Arc::make_mut(&mut doc.final_section);
+    s.columns = 2;
+    s.column_space = 708;
+    s.column_widths = vec![(1444, 1618), (6100, 0)];
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "cols.docx").unwrap();
+    assert_eq!(back.final_section.column_space, 708);
+    assert_eq!(
+        back.final_section.column_widths,
+        doc.final_section.column_widths
+    );
+}
+
+#[test]
 fn char_border_roundtrips() {
     let b = Border {
         style: BorderStyle::Dashed,
