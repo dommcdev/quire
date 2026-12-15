@@ -43,6 +43,9 @@ pub struct ParaGeom {
     pub hyph_zone: f32,
     /// `w:consecutiveHyphenLimit` (0 = unlimited).
     pub hyph_limit: u16,
+    /// Tab stops past the right margin are honoured (`w:tabOverMargin`, or Word before 2013);
+    /// otherwise a tab with no stop left on the line wraps to the next line.
+    pub tab_over_margin: bool,
     /// Document line grid pitch in points (`w:docGrid`); 0 = no grid. Set by the paginator for
     /// body paragraphs that snap to it.
     pub grid: f32,
@@ -89,6 +92,7 @@ impl ParaGeom {
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
             hyph_limit: settings.consecutive_hyphen_limit,
+            tab_over_margin: settings.tab_over_margin || (settings.compat_mode != 0 && settings.compat_mode < 15),
             grid: 0.0,
         }
     }
@@ -438,10 +442,16 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                             TabAlign::Decimal => stop - seg,
                             _ => stop,
                         };
+                        // Word 2013+: a tab starting at the right margin with no stop left on the
+                        // line wraps (and takes the next line's first stop).
+                        if !geom.tab_over_margin && c.kind == Kind::Tab && j > seg_start && x >= right_edge - EPS && stop <= x + EPS {
+                            seg_end = j;
+                            break;
+                        }
                         let adv = (target - x).max(0.0);
                         // Text aligned to a right/center/decimal stop past the right margin may
-                        // extend out to that stop (Word) instead of wrapping.
-                        if align != TabAlign::Left && stop > eff_right {
+                        // extend out to that stop (`w:tabOverMargin`) instead of wrapping.
+                        if geom.tab_over_margin && align != TabAlign::Left && stop > eff_right {
                             eff_right = stop;
                         }
                         xs[j] = x;

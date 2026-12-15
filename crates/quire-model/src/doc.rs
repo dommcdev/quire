@@ -1336,6 +1336,9 @@ pub struct Settings {
     pub use_single_border_for_contiguous_cells: bool,
     /// `w:compat/w:footnoteLayoutLikeWW8`: constrain footnotes in multi-column sections to the active column width.
     pub footnote_layout_like_ww8: bool,
+    /// `w:compat/w:tabOverMargin`: text may run past the right margin to a tab stop beyond it
+    /// (always so before Word 2013, `compatibilityMode < 15`).
+    pub tab_over_margin: bool,
     /// `w:autoHyphenation`: hyphenate words automatically at line ends.
     pub auto_hyphenation: bool,
     /// `w:hyphenationZone` (twips; `None` = Word's default 360): only hyphenate when the gap left

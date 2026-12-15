@@ -169,7 +169,8 @@ fn empty_list_label_has_no_tab_or_height() {
 
 #[test]
 fn right_tab_past_margin_does_not_wrap() {
-    // A right tab stop beyond the right margin: the text ends at the stop on the same line.
+    // Before Word 2013 (`compatibilityMode` 14): a right tab stop beyond the right margin puts
+    // the text's end at the stop on the same line.
     let mut d = doc(&[("Title\t8/31/14 10:26 AM", None)]);
     if let Block::Para(p) = &mut d.body[0] {
         Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop {
@@ -178,7 +179,30 @@ fn right_tab_past_margin_does_not_wrap() {
             leader: TabLeader::None,
         }]));
     }
+    Arc::make_mut(&mut d.settings).compat_mode = 14;
     let mut e = Engine::new();
+    // Word 2013+: a left tab starting at the right margin with no stop left wraps, taking the
+    // next line's first stop; each such tab fills a line of its own.
+    let mut d15 = doc(&[("Some words here\t\t\tend", None)]);
+    if let Block::Para(p) = &mut d15.body[0] {
+        Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop {
+            pos: 9360,
+            align: TabAlign::Left,
+            leader: TabLeader::Underscore,
+        }]));
+    }
+    Arc::make_mut(&mut d15.settings).compat_mode = 15;
+    let l = e.layout(&d15);
+    assert_eq!(
+        para_layouts(&l)[0].lines.len(),
+        4,
+        "one line per tab past the first, then the text"
+    );
+    Arc::make_mut(&mut d15.settings).tab_over_margin = true;
+    d15.styles_rev = next_rev();
+    let l = e.layout(&d15);
+    assert!(para_layouts(&l)[0].lines.len() < 4);
+
     let l = e.layout(&d);
     let pl = para_layouts(&l).remove(0);
     assert_eq!(pl.lines.len(), 1);
