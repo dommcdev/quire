@@ -560,6 +560,10 @@ impl Reader<'_> {
                 default_para = self.read_ppr(ppr).0;
             }
         }
+        // Text with no size anywhere in the style chain is 10pt (ECMA-376 §17.3.2.38).
+        if default_chars.size.is_none() {
+            default_chars.size = Some(20);
+        }
         let mut styles = Vec::new();
         for s in x.children_named("w:style") {
             let kind = match s.attr("w:type") {
