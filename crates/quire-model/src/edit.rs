@@ -106,11 +106,21 @@ impl Paragraph {
     /// Splits off bytes `at..` into a new paragraph with the same properties. The section break
     /// (the paragraph mark carrying it) moves to the second half.
     pub fn split_off(&mut self, at: usize) -> Paragraph {
+        let tail_sdt = self.sdt.as_mut().and_then(|s| {
+            let close = s.close;
+            if close == 0 {
+                return None;
+            }
+            let sm = Arc::make_mut(s);
+            sm.close = 0;
+            Some(Arc::new(SdtWrap { open: Vec::new(), close }))
+        });
         let mut tail = Paragraph {
             text: self.text[at..].to_string(),
             props: self.props.clone(),
             mark: self.mark.clone(),
             section: self.section.take(),
+            sdt: tail_sdt,
             ..Default::default()
         };
         let first_obj = self.text[..at].matches(OBJ).count();

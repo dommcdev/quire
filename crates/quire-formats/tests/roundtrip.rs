@@ -1654,3 +1654,62 @@ fn tracked_del_tabs_whole_word_drop_cap_drawing_hlink_and_comment_rels() {
     assert_eq!(doc1.para_paths(Story::Body).len(), doc2.para_paths(Story::Body).len());
     assert!(doc2.plain_text().contains("\tDeleted after tab"));
 }
+
+#[test]
+fn block_sdt_preserves_sdtpr_through_edit_and_roundtrip() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+  <w:body>
+    <w:sdt>
+      <w:sdtPr><w:alias w:val="ContractTitle"/><w:tag w:val="title-tag"/><w:id w:val="12345"/></w:sdtPr>
+      <w:sdtContent>
+        <w:p><w:r><w:t>Master Services Agreement</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Effective 2026</w:t></w:r></w:p>
+      </w:sdtContent>
+    </w:sdt>
+    <w:p><w:r><w:t>Outside control</w:t></w:r></w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"#;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#).as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let mut doc = quire_formats::open(&bytes, "sdt.docx").unwrap();
+    assert_eq!(doc.para_paths(Story::Body).len(), 3);
+    // Simulate editing the first paragraph inside the SDT.
+    if let Block::Para(p) = &mut doc.body[0] {
+        Arc::make_mut(p).insert_str(0, "Amended ", &Arc::default());
+    }
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let errs: Vec<_> = quire_formats::docx::validate(&saved)
+        .into_iter()
+        .filter(|i| i.severity == quire_formats::docx::Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "expected 0 validation errors, got: {errs:?}");
+
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+    let mut saved_xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut saved_xml).unwrap();
+    assert!(saved_xml.contains("<w:sdt><w:sdtPr><w:alias w:val=\"ContractTitle\"/><w:tag w:val=\"title-tag\"/><w:id w:val=\"12345\"/></w:sdtPr><w:sdtContent>"));
+    assert!(saved_xml.contains("Amended Master Services Agreement"));
+    assert!(saved_xml.contains("</w:sdtContent></w:sdt><w:p>"));
+
+    let doc2 = quire_formats::open(&saved, "sdt_rt.docx").unwrap();
+    assert_eq!(doc.plain_text(), doc2.plain_text());
+    assert!(doc2.body[0].sdt().is_some());
+    assert!(doc2.body[1].sdt().is_some());
+    assert!(doc2.body[2].sdt().is_none());
+}

@@ -210,6 +210,7 @@ fn diff_para(base: &Paragraph, revised: &Paragraph, rev_id: &mut u32, author: &A
         mark: base.mark.clone(),
         markers: base.markers.clone(),
         section: base.section.clone(),
+        sdt: base.sdt.clone(),
         rev: next_rev(),
     };
 

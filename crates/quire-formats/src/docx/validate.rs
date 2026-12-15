@@ -960,6 +960,8 @@ fn is_handled_tag(parent: Option<&str>, name: &str) -> bool {
             | "w:moveFrom"
             | "w:moveTo"
             | "w:sdt"
+            | "w:sdtPr"
+            | "w:sdtEndPr"
             | "w:sdtContent"
             | "w:customXml"
             | "w:smartTag"

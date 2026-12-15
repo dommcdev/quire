@@ -62,6 +62,26 @@ pub const NAMESPACES: &[(&str, &str)] = &[
         "http://schemas.microsoft.com/office/word/2015/wordml/symex",
     ),
     (
+        "w16",
+        "http://schemas.microsoft.com/office/word/2018/wordml",
+    ),
+    (
+        "w16cid",
+        "http://schemas.microsoft.com/office/word/2016/wordml/cid",
+    ),
+    (
+        "w16cex",
+        "http://schemas.microsoft.com/office/word/2018/wordml/cex",
+    ),
+    (
+        "w16sdtdh",
+        "http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash",
+    ),
+    (
+        "w16du",
+        "http://schemas.microsoft.com/office/word/2023/wordml/word16du",
+    ),
+    (
         "wp14",
         "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing",
     ),

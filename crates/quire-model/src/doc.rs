@@ -369,6 +369,17 @@ pub enum MarkerKind {
     CommentEnd(u32),
 }
 
+/// Preserved block-level `<w:sdt>` content-control wrapper boundaries attached to blocks so
+/// users can edit content inside SDTs while saving back valid `<w:sdt><w:sdtPr>…</w:sdtPr><w:sdtContent>…</w:sdtContent></w:sdt>`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SdtWrap {
+    /// Opening `<w:sdt><w:sdtPr>…</w:sdtPr>[<w:sdtEndPr>…]<w:sdtContent>` prefixes emitted
+    /// immediately before this block (outermost first).
+    pub open: Vec<Arc<str>>,
+    /// Number of `</w:sdtContent></w:sdt>` closings emitted immediately after this block.
+    pub close: u16,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paragraph {
     pub text: String,
@@ -383,6 +394,8 @@ pub struct Paragraph {
     pub markers: Vec<Marker>,
     /// A section ends after this paragraph (`w:pPr/w:sectPr`); only on top-level body paragraphs.
     pub section: Option<Arc<Section>>,
+    /// Preserved block-level `<w:sdt>` content-control boundaries around this paragraph.
+    pub sdt: Option<Arc<SdtWrap>>,
     /// Bumped on every change; layout caches key on it.
     pub rev: u64,
 }
@@ -397,6 +410,7 @@ impl Default for Paragraph {
             objects: Vec::new(),
             markers: Vec::new(),
             section: None,
+            sdt: None,
             rev: next_rev(),
         }
     }
@@ -583,6 +597,8 @@ pub struct CellProps {
     pub v_align: VAlign,
     pub text_dir: TextDirection,
     pub margins: Margins,
+    /// `w:cnfStyle` 12-bit conditional table-style mask (0 = unset; kept in `extra` verbatim).
+    pub cnf_style: u16,
     pub extra: Extra,
 }
 
@@ -618,6 +634,12 @@ pub struct RowProps {
     pub height: Option<(Twips, HeightRule)>,
     pub header: bool,
     pub cant_split: bool,
+    /// `w:cnfStyle` 12-bit conditional table-style mask (0 = unset; kept in `extra` verbatim).
+    pub cnf_style: u16,
+    /// Leading skipped grid columns (`w:gridBefore`; kept in `extra` verbatim).
+    pub grid_before: u16,
+    /// Trailing skipped grid columns (`w:gridAfter`; kept in `extra` verbatim).
+    pub grid_after: u16,
     pub extra: Extra,
 }
 
@@ -639,8 +661,14 @@ pub struct TableProps {
     pub shading: Option<Rgb>,
     /// `w:tblLook` flags kept for round-trip and conditional formatting.
     pub look: Option<Arc<str>>,
+    /// `w:tblStyleRowBandSize` (0 = default 1; kept in `extra` verbatim).
+    pub row_band_size: u8,
+    /// `w:tblStyleColBandSize` (0 = default 1; kept in `extra` verbatim).
+    pub col_band_size: u8,
     /// Floating placement (`w:tblpPr`; kept verbatim in `extra` for saving).
     pub float: Option<TableFloat>,
+    /// Preserved block-level `<w:sdt>` content-control boundaries around this table.
+    pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
 }
 
@@ -700,7 +728,7 @@ impl Table {
 
     /// The grid column each cell of row `r` starts at.
     pub fn cell_cols(&self, r: usize) -> Vec<usize> {
-        let mut col = 0;
+        let mut col = self.rows[r].props.grid_before as usize;
         self.rows[r]
             .cells
             .iter()
@@ -730,6 +758,31 @@ pub enum Block {
 impl Block {
     pub fn para(p: Paragraph) -> Block {
         Block::Para(Arc::new(p))
+    }
+
+    pub fn sdt(&self) -> Option<&SdtWrap> {
+        match self {
+            Block::Para(p) => p.sdt.as_deref(),
+            Block::Table(t) => t.props.sdt.as_deref(),
+        }
+    }
+
+    pub fn push_sdt_open(&mut self, open_xml: Arc<str>) {
+        let slot = match self {
+            Block::Para(p) => &mut Arc::make_mut(p).sdt,
+            Block::Table(t) => &mut Arc::make_mut(t).props.sdt,
+        };
+        let w = Arc::make_mut(slot.get_or_insert_with(|| Arc::new(SdtWrap::default())));
+        w.open.insert(0, open_xml);
+    }
+
+    pub fn inc_sdt_close(&mut self) {
+        let slot = match self {
+            Block::Para(p) => &mut Arc::make_mut(p).sdt,
+            Block::Table(t) => &mut Arc::make_mut(t).props.sdt,
+        };
+        let w = Arc::make_mut(slot.get_or_insert_with(|| Arc::new(SdtWrap::default())));
+        w.close = w.close.saturating_add(1);
     }
 
     pub fn as_para(&self) -> Option<&Paragraph> {

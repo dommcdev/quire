@@ -45,72 +45,103 @@ impl Look {
         // Word's default look: first row, first column, banded rows.
         let mut l = Look { first_row: true, last_row: false, first_col: true, last_col: false, h_band: true, v_band: false };
         let Some(x) = t.props.look.as_deref() else { return l };
+        if let Some(i) = x.find("w:val=\"") {
+            let v = u32::from_str_radix(x[i + 7..].split('"').next().unwrap_or("0"), 16).unwrap_or(0x04A0);
+            l = Look {
+                first_row: v & 0x20 != 0,
+                last_row: v & 0x40 != 0,
+                first_col: v & 0x80 != 0,
+                last_col: v & 0x100 != 0,
+                h_band: v & 0x200 == 0,
+                v_band: v & 0x400 == 0,
+            };
+        }
+        // Per [MS-OI29500], named attributes override corresponding bits in w:val independently.
         let attr = |n: &str| -> Option<bool> {
             let i = x.find(&format!("w:{n}=\""))? + n.len() + 4;
             Some(matches!(x[i..].chars().next(), Some('1' | 't')))
         };
-        if let Some(v) = attr("firstRow") {
-            l.first_row = v;
-            l.last_row = attr("lastRow").unwrap_or(false);
-            l.first_col = attr("firstColumn").unwrap_or(false);
-            l.last_col = attr("lastColumn").unwrap_or(false);
-            l.h_band = !attr("noHBand").unwrap_or(false);
-            l.v_band = !attr("noVBand").unwrap_or(true);
-        } else if let Some(i) = x.find("w:val=\"") {
-            let v = u32::from_str_radix(x[i + 7..].split('"').next().unwrap_or("0"), 16).unwrap_or(0x04A0);
-            l = Look { first_row: v & 0x20 != 0, last_row: v & 0x40 != 0, first_col: v & 0x80 != 0, last_col: v & 0x100 != 0, h_band: v & 0x200 == 0, v_band: v & 0x400 == 0 };
-        }
+        if let Some(v) = attr("firstRow") { l.first_row = v; }
+        if let Some(v) = attr("lastRow") { l.last_row = v; }
+        if let Some(v) = attr("firstColumn") { l.first_col = v; }
+        if let Some(v) = attr("lastColumn") { l.last_col = v; }
+        if let Some(v) = attr("noHBand") { l.h_band = !v; }
+        if let Some(v) = attr("noVBand") { l.v_band = !v; }
         l
     }
 }
 
 /// The table style's formatting merged for a cell, and a key for it (to cache styled copies
-/// of the cell's paragraphs).
-fn cell_cond(conds: &[TableCond], look: &Look, ri: usize, nrows: usize, col: usize, span: usize, ncols: usize) -> (TableCond, u64) {
+/// of the cell's paragraphs). Follows ECMA-376 §17.7.6.6 precedence:
+/// wholeTable -> band1/2Vert -> band1/2Horz -> first/lastCol -> first/lastRow -> corner cells.
+#[allow(clippy::too_many_arguments)]
+fn cell_cond(
+    conds: &[TableCond],
+    look: &Look,
+    cnf_mask: u16,
+    row_band_size: usize,
+    col_band_size: usize,
+    ri: usize,
+    nrows: usize,
+    col: usize,
+    span: usize,
+    ncols: usize,
+) -> (TableCond, u64) {
     let mut out = TableCond::default();
     if conds.is_empty() {
         return (out, 0);
     }
-    let first_row = look.first_row && ri == 0;
-    let last_row = look.last_row && ri + 1 == nrows && nrows > 1;
-    let first_col = look.first_col && col == 0;
-    let last_col = look.last_col && col + span >= ncols && ncols > 1;
     let mut kinds = vec![CondKind::WholeTable];
-    if look.v_band {
-        let c = col as i64 - look.first_col as i64;
-        if c >= 0 {
-            kinds.push(if c % 2 == 0 { CondKind::Band1Vert } else { CondKind::Band2Vert });
+    if cnf_mask != 0 {
+        // Explicit Word w:cnfStyle bitmask on row/cell, gated by w:tblLook.
+        let bit = |b: u16| (cnf_mask & (1 << b)) != 0;
+        let first_row = look.first_row && bit(0);
+        let last_row = look.last_row && bit(1);
+        let first_col = look.first_col && bit(2);
+        let last_col = look.last_col && bit(3);
+        if look.v_band {
+            if bit(4) { kinds.push(CondKind::Band1Vert); }
+            if bit(5) { kinds.push(CondKind::Band2Vert); }
         }
-    }
-    if look.h_band {
-        let r = ri as i64 - look.first_row as i64;
-        if r >= 0 {
-            kinds.push(if r % 2 == 0 { CondKind::Band1Horz } else { CondKind::Band2Horz });
+        if look.h_band {
+            if bit(6) { kinds.push(CondKind::Band1Horz); }
+            if bit(7) { kinds.push(CondKind::Band2Horz); }
         }
-    }
-    if first_col {
-        kinds.push(CondKind::FirstCol);
-    }
-    if last_col {
-        kinds.push(CondKind::LastCol);
-    }
-    if first_row {
-        kinds.push(CondKind::FirstRow);
-    }
-    if last_row {
-        kinds.push(CondKind::LastRow);
-    }
-    if first_row && last_col {
-        kinds.push(CondKind::NeCell);
-    }
-    if first_row && first_col {
-        kinds.push(CondKind::NwCell);
-    }
-    if last_row && last_col {
-        kinds.push(CondKind::SeCell);
-    }
-    if last_row && first_col {
-        kinds.push(CondKind::SwCell);
+        if first_col { kinds.push(CondKind::FirstCol); }
+        if last_col { kinds.push(CondKind::LastCol); }
+        if first_row { kinds.push(CondKind::FirstRow); }
+        if last_row { kinds.push(CondKind::LastRow); }
+        if (first_row && last_col) || (look.first_row && look.last_col && bit(8)) { kinds.push(CondKind::NeCell); }
+        if (first_row && first_col) || (look.first_row && look.first_col && bit(9)) { kinds.push(CondKind::NwCell); }
+        if (last_row && last_col) || (look.last_row && look.last_col && bit(10)) { kinds.push(CondKind::SeCell); }
+        if (last_row && first_col) || (look.last_row && look.first_col && bit(11)) { kinds.push(CondKind::SwCell); }
+    } else {
+        let first_row = look.first_row && ri == 0;
+        let last_row = look.last_row && ri + 1 == nrows && nrows > 1;
+        let first_col = look.first_col && col == 0;
+        let last_col = look.last_col && col + span >= ncols && ncols > 1;
+        let rb = row_band_size.max(1) as i64;
+        let cb = col_band_size.max(1) as i64;
+        if look.v_band && !first_col && !last_col {
+            let c = col as i64 - look.first_col as i64;
+            if c >= 0 {
+                kinds.push(if (c / cb) % 2 == 0 { CondKind::Band1Vert } else { CondKind::Band2Vert });
+            }
+        }
+        if look.h_band && !first_row && !last_row {
+            let r = ri as i64 - look.first_row as i64;
+            if r >= 0 {
+                kinds.push(if (r / rb) % 2 == 0 { CondKind::Band1Horz } else { CondKind::Band2Horz });
+            }
+        }
+        if first_col { kinds.push(CondKind::FirstCol); }
+        if last_col { kinds.push(CondKind::LastCol); }
+        if first_row { kinds.push(CondKind::FirstRow); }
+        if last_row { kinds.push(CondKind::LastRow); }
+        if first_row && last_col { kinds.push(CondKind::NeCell); }
+        if first_row && first_col { kinds.push(CondKind::NwCell); }
+        if last_row && last_col { kinds.push(CondKind::SeCell); }
+        if last_row && first_col { kinds.push(CondKind::SwCell); }
     }
     let mut key = 0u64;
     for k in &kinds {
@@ -122,7 +153,14 @@ fn cell_cond(conds: &[TableCond], look: &Look, ri: usize, nrows: usize, col: usi
                 out.shading = c.shading;
             }
             let b = &c.borders;
-            for (dst, src) in [(&mut out.borders.top, b.top), (&mut out.borders.left, b.left), (&mut out.borders.bottom, b.bottom), (&mut out.borders.right, b.right)] {
+            for (dst, src) in [
+                (&mut out.borders.top, b.top),
+                (&mut out.borders.left, b.left),
+                (&mut out.borders.bottom, b.bottom),
+                (&mut out.borders.right, b.right),
+                (&mut out.borders.between, b.between),
+                (&mut out.borders.inside_v, b.inside_v),
+            ] {
                 if src.is_some() {
                     *dst = src;
                 }
@@ -194,33 +232,139 @@ pub(crate) fn layout_table(
             pt(m.right.or(sm.right).unwrap_or(108)),
         )
     };
-    // Grid columns: from tblGrid, else from the first row's cell widths, else equal.
+    let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
+    let col_band_size = (if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(1, |s| s.col_band_size) }).max(1) as usize;
+    // Grid columns: account for gridBefore + cells + gridAfter per row.
     let ncols = t
         .rows
         .iter()
-        .map(|r| r.cells.iter().map(|c| c.span()).sum::<usize>())
+        .map(|r| r.props.grid_before as usize + r.cells.iter().map(|c| c.span()).sum::<usize>() + r.props.grid_after as usize)
         .max()
         .unwrap_or(1)
         .max(1);
-    let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
-    if grid.len() != ncols || grid.iter().any(|&g| g <= 0.0) {
-        let first: Vec<f32> = t
-            .rows
-            .first()
-            .map(|r| r.cells.iter().map(|c| pt(c.props.width.w)).collect())
-            .unwrap_or_default();
-        if first.len() == ncols && first.iter().all(|&w| w > 0.0) {
-            grid = first;
-        } else {
-            grid = vec![avail / ncols as f32; ncols];
-        }
-    }
-    let total: f32 = grid.iter().sum();
-    // Percentage-width tables take that share of the column.
-    let target = match t.props.width.kind {
-        WidthType::Pct if t.props.width.w > 0 => avail * (t.props.width.w as f32 / 5000.0),
-        _ => total,
+    let table_target = match t.props.width.kind {
+        WidthType::Pct if t.props.width.w > 0 => Some(avail * (t.props.width.w as f32 / 5000.0)),
+        WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
+        _ => None,
     };
+    let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
+    let mut grid: Vec<f32> = if explicit_grid {
+        t.grid.iter().map(|&g| pt(g)).collect()
+    } else {
+        // Reconcile per-column hints from cell tcW (dxa or pct) across all rows.
+        let mut hints = vec![0.0f32; ncols];
+        let base_w = table_target.unwrap_or(avail);
+        for row in &t.rows {
+            let mut col = row.props.grid_before as usize;
+            for cell in &row.cells {
+                let span = cell.span().min(ncols.saturating_sub(col)).max(1);
+                let w = match cell.props.width.kind {
+                    WidthType::Dxa if cell.props.width.w > 0 => pt(cell.props.width.w),
+                    WidthType::Pct if cell.props.width.w > 0 => base_w * (cell.props.width.w as f32 / 5000.0),
+                    _ => 0.0,
+                };
+                if w > 0.0 {
+                    let per = w / span as f32;
+                    for slot in &mut hints[col..(col + span).min(ncols)] {
+                        if *slot <= 0.0 {
+                            *slot = per;
+                        }
+                    }
+                }
+                col += span;
+            }
+        }
+        if hints.iter().all(|&w| w > 0.0) {
+            hints
+        } else if !t.props.fixed_layout {
+            // Word tblLayout="autofit" solver: probe min-word and preferred single-line widths.
+            let cap = table_target.unwrap_or(avail).min(avail).max(16.0);
+            let mut min_w = vec![12.0f32; ncols];
+            let mut pref_w = vec![12.0f32; ncols];
+            for row in &t.rows {
+                let mut col = row.props.grid_before as usize;
+                for cell in &row.cells {
+                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
+                    if span == 1 && col < ncols {
+                        let ml = cell.props.margins.left.map_or(margins.1, pt);
+                        let mr = cell.props.margins.right.map_or(margins.3, pt);
+                        let pad = ml + mr + 2.0;
+                        for b in &cell.blocks {
+                            if let Block::Para(p) = b {
+                                let pl = eng.para_layout(doc, p, 20_000.0, None, page_text);
+                                let mut line_w = 0.0f32;
+                                let mut best_line = 0.0f32;
+                                let mut word_w = 0.0f32;
+                                let mut best_word = 0.0f32;
+                                for cl in &pl.shaped.clusters {
+                                    match cl.kind {
+                                        crate::shape::Kind::LineBreak
+                                        | crate::shape::Kind::PageBreak
+                                        | crate::shape::Kind::ColumnBreak => {
+                                            best_line = best_line.max(line_w);
+                                            best_word = best_word.max(word_w);
+                                            line_w = 0.0;
+                                            word_w = 0.0;
+                                        }
+                                        crate::shape::Kind::Space | crate::shape::Kind::Tab => {
+                                            line_w += cl.adv;
+                                            best_word = best_word.max(word_w);
+                                            word_w = 0.0;
+                                        }
+                                        _ => {
+                                            if cl.break_before {
+                                                best_word = best_word.max(word_w);
+                                                word_w = 0.0;
+                                            }
+                                            line_w += cl.adv;
+                                            word_w += cl.adv;
+                                        }
+                                    }
+                                }
+                                best_line = best_line.max(line_w);
+                                best_word = best_word.max(word_w);
+                                pref_w[col] = pref_w[col].max(best_line + pad);
+                                min_w[col] = min_w[col].max(best_word + pad);
+                            }
+                        }
+                    }
+                    col += span;
+                }
+            }
+            // Merge explicit cell width hints where specified.
+            for i in 0..ncols {
+                if hints[i] > 0.0 {
+                    pref_w[i] = hints[i];
+                    min_w[i] = min_w[i].min(hints[i]);
+                }
+                pref_w[i] = pref_w[i].max(min_w[i]);
+            }
+            let sum_min: f32 = min_w.iter().sum();
+            let sum_pref: f32 = pref_w.iter().sum();
+            if sum_pref <= cap {
+                if let Some(tw) = table_target {
+                    let s = tw.min(avail) / sum_pref.max(1.0);
+                    pref_w.iter().map(|&w| w * s).collect()
+                } else {
+                    pref_w
+                }
+            } else if sum_min >= cap {
+                let s = cap / sum_min.max(1.0);
+                min_w.iter().map(|&w| w * s).collect()
+            } else {
+                let extra = cap - sum_min;
+                let span_sum = (sum_pref - sum_min).max(1.0);
+                (0..ncols).map(|i| min_w[i] + (pref_w[i] - min_w[i]) * (extra / span_sum)).collect()
+            }
+        } else {
+            let known_sum: f32 = hints.iter().sum();
+            let missing = hints.iter().filter(|&&w| w <= 0.0).count();
+            let fill = ((table_target.unwrap_or(avail) - known_sum).max(16.0) / missing.max(1) as f32).max(16.0);
+            hints.into_iter().map(|w| if w > 0.0 { w } else { fill }).collect()
+        }
+    };
+    let total: f32 = grid.iter().sum();
+    let target = table_target.unwrap_or(total);
     let scale = if target > avail + 0.5 {
         avail / target
     } else {
@@ -260,7 +404,7 @@ pub(crate) fn layout_table(
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
         let mut cells = Vec::new();
-        let mut col = 0;
+        let mut col = row.props.grid_before as usize;
         let mut row_h: f32 = 0.0;
         for (ci, cell) in row.cells.iter().enumerate() {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
@@ -275,7 +419,8 @@ pub(crate) fn layout_table(
             let mut items = Vec::new();
             let mut content_h = 0.0;
             // The table style's formatting for this cell's part of the table.
-            let (cond, salt) = cell_cond(&conds, &look, ri, t.rows.len(), col, span, ncols);
+            let cnf = row.props.cnf_style | cell.props.cnf_style;
+            let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
             let styled = styled_blocks(&cell.blocks, &cond, salt);
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             if cell.props.v_merge != VMerge::Continue {
@@ -338,8 +483,8 @@ pub(crate) fn layout_table(
                     left: cell.props.borders.left.or(cond.borders.left),
                     bottom: cell.props.borders.bottom.or(cond.borders.bottom),
                     right: cell.props.borders.right.or(cond.borders.right),
-                    between: cell.props.borders.between,
-                    inside_v: cell.props.borders.inside_v,
+                    between: cell.props.borders.between.or(cond.borders.between),
+                    inside_v: cell.props.borders.inside_v.or(cond.borders.inside_v),
                 },
                 diag_down: cell.props.diag_down,
                 diag_up: cell.props.diag_up,
@@ -398,7 +543,7 @@ pub(crate) fn layout_table(
                     && t.rows[k]
                         .cells
                         .iter()
-                        .scan(0usize, |acc, cc| {
+                        .scan(t.rows[k].props.grid_before as usize, |acc, cc| {
                             let at = *acc;
                             *acc += cc.span();
                             Some((at, cc.props.v_merge))
@@ -528,13 +673,13 @@ pub(crate) fn layout_table(
                 c.borders.top.or(if ri == 0 {
                     borders.top
                 } else {
-                    borders.between
+                    c.borders.between.or(borders.between)
                 })
             };
             let left = c.borders.left.or(if c.col == 0 {
                 borders.left
             } else {
-                borders.inside_v
+                c.borders.inside_v.or(borders.inside_v)
             });
             let is_last_col = c.col + c.span >= ncols;
             let right = c
@@ -545,7 +690,7 @@ pub(crate) fn layout_table(
                 && t.rows[ri + 1]
                     .cells
                     .iter()
-                    .scan(0usize, |acc, cc| {
+                    .scan(t.rows[ri + 1].props.grid_before as usize, |acc, cc| {
                         let at = *acc;
                         *acc += cc.span();
                         Some((at, cc.props.v_merge))

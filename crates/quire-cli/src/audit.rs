@@ -1,6 +1,6 @@
-//! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]`
+//! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout] [--pdf]`
 //!
-//! Scans one or more `.docx` files or directories, tests open → layout → save → validate → reopen,
+//! Scans one or more `.docx` files or directories, tests open → layout → [pdf] → save → validate → reopen → layout,
 //! reports every crash/validation error/round-trip regression, and ranks unhandled OOXML tags and
 //! special package parts by real-world frequency.
 
@@ -19,6 +19,7 @@ pub fn run_audit(args: &[String]) {
     let mut top_n: usize = 30;
     let mut show_issues = false;
     let mut run_layout = true;
+    let mut run_pdf = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -31,13 +32,14 @@ pub fn run_audit(args: &[String]) {
             }
             "--show-issues" => show_issues = true,
             "--no-layout" => run_layout = false,
+            "--pdf" => run_pdf = true,
             p => paths.push(PathBuf::from(p)),
         }
         i += 1;
     }
 
     if paths.is_empty() {
-        eprintln!("usage: quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]");
+        eprintln!("usage: quire-cli audit PATH… [--top N] [--show-issues] [--no-layout] [--pdf]");
         std::process::exit(2);
     }
 
@@ -57,9 +59,11 @@ pub fn run_audit(args: &[String]) {
     let mut total = 0usize;
     let mut open_ok = 0usize;
     let mut layout_ok = 0usize;
+    let mut pdf_ok = 0usize;
     let mut save_ok = 0usize;
     let mut reopen_ok = 0usize;
     let mut text_exact = 0usize;
+    let mut pages_exact = 0usize;
     let mut valid_save_clean = 0usize;
     let mut no_new_save_errors = 0usize;
     let mut source_clean = 0usize;
@@ -123,12 +127,25 @@ pub fn run_audit(args: &[String]) {
             }
         };
 
-        // 4. Layout
+        // 4. Layout (+ optional PDF export)
+        let mut pages1: Option<usize> = None;
         if run_layout {
             eng.clear_cache();
             let layout_res = catch_unwind(AssertUnwindSafe(|| eng.layout(&doc)));
             match layout_res {
-                Ok(_) => layout_ok += 1,
+                Ok(lay) => {
+                    layout_ok += 1;
+                    pages1 = Some(lay.pages.len());
+                    if run_pdf {
+                        let pdf_res = catch_unwind(AssertUnwindSafe(|| quire_pdf::export(&doc, &lay, &mut eng)));
+                        match pdf_res {
+                            Ok(Ok(b)) if b.starts_with(b"%PDF-") => pdf_ok += 1,
+                            Ok(Ok(_)) => failures.push(format!("{label}: PDF INVALID HEADER")),
+                            Ok(Err(e)) => failures.push(format!("{label}: PDF ERROR: {e}")),
+                            Err(_) => failures.push(format!("{label}: PDF PANIC")),
+                        }
+                    }
+                }
                 Err(_) => {
                     failures.push(format!("{label}: LAYOUT PANIC"));
                 }
@@ -226,6 +243,19 @@ pub fn run_audit(args: &[String]) {
                         tbl2
                     ));
                 }
+                if let Some(pg1) = pages1 {
+                    eng.clear_cache();
+                    if let Ok(lay2) = catch_unwind(AssertUnwindSafe(|| eng.layout(&doc2))) {
+                        let pg2 = lay2.pages.len();
+                        if pg1 == pg2 {
+                            pages_exact += 1;
+                        } else if show_issues || detailed_issues.len() < 40 {
+                            detailed_issues.push(format!("{label}: RT PAGE DRIFT pages={pg1}→{pg2}"));
+                        }
+                    } else {
+                        failures.push(format!("{label}: REOPEN LAYOUT PANIC"));
+                    }
+                }
             }
             Ok(Err(e)) => {
                 failures.push(format!("{label}: REOPEN ERROR: {e}"));
@@ -243,10 +273,16 @@ pub fn run_audit(args: &[String]) {
     println!("  Open OK:             {open_ok:>4}/{total} ({:.1}%)", pct(open_ok, total));
     if run_layout {
         println!("  Layout OK:           {layout_ok:>4}/{open_ok} ({:.1}%)", pct(layout_ok, open_ok));
+        if run_pdf {
+            println!("  PDF export OK:       {pdf_ok:>4}/{layout_ok} ({:.1}%)", pct(pdf_ok, layout_ok));
+        }
     }
     println!("  Save OK:             {save_ok:>4}/{open_ok} ({:.1}%)", pct(save_ok, open_ok));
     println!("  Re-open OK:          {reopen_ok:>4}/{save_ok} ({:.1}%)", pct(reopen_ok, save_ok));
     println!("  RT text+struct 100%: {text_exact:>4}/{reopen_ok} ({:.1}%)", pct(text_exact, reopen_ok));
+    if run_layout {
+        println!("  RT page-count 100%:  {pages_exact:>4}/{reopen_ok} ({:.1}%)", pct(pages_exact, reopen_ok));
+    }
     println!(
         "  Zero NEW errors:     {no_new_save_errors:>4}/{save_ok} ({:.1}%)  [strict clean: {valid_save_clean}/{save_ok}, src clean: {source_clean}/{total}]",
         pct(no_new_save_errors, save_ok)

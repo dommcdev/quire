@@ -900,6 +900,8 @@ impl Reader<'_> {
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
                 "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
                 "w:tblLook" => t.look = Some(c.to_xml().into()),
+                "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
+                "w:tblStyleColBandSize" => t.col_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblpPr" => {
                     let anchor = |n: &str, text: AnchorRel| match c.attr(n) {
                         Some("page") => AnchorRel::Page,
@@ -951,10 +953,25 @@ impl Reader<'_> {
                     out.push(Block::Table(Arc::new(t)));
                 }
             }
-            // Content controls and custom XML: keep their content.
+            // Content controls: read editable content and preserve <w:sdtPr>/<w:sdtEndPr> wrapper.
             "w:sdt" => {
                 if let Some(c) = e.child("w:sdtContent") {
+                    let start = out.len();
                     self.read_blocks(c, out, fields, top);
+                    if out.len() > start {
+                        let mut prefix = String::from("<w:sdt>");
+                        if let Some(pr) = e.child("w:sdtPr") {
+                            pr.write_to(&mut prefix);
+                        }
+                        if let Some(endpr) = e.child("w:sdtEndPr") {
+                            endpr.write_to(&mut prefix);
+                        }
+                        prefix.push_str("<w:sdtContent>");
+                        out[start].push_sdt_open(prefix.into());
+                        if let Some(last) = out.last_mut() {
+                            last.inc_sdt_close();
+                        }
+                    }
                 }
             }
             "w:customXml" | "w:ins" | "w:moveTo" => self.read_blocks(e, out, fields, top),
@@ -993,6 +1010,9 @@ impl Reader<'_> {
                         }
                         "w:tblHeader" => rp.header = c.on(),
                         "w:cantSplit" => rp.cant_split = c.on(),
+                        "w:cnfStyle" => rp.cnf_style = read_cnf_style(c),
+                        "w:gridBefore" => rp.grid_before = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
+                        "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         _ => {}
                     }
                 }
@@ -1040,6 +1060,7 @@ impl Reader<'_> {
                                 }
                             }
                             "w:tcMar" => cp.margins = read_margins(c),
+                            "w:cnfStyle" => cp.cnf_style = read_cnf_style(c),
                             _ => {}
                         }
                     }
@@ -2378,6 +2399,45 @@ pub fn watermark(text: &str, font: &str, color: u32, opacity: f32, diagonal: boo
     let root = crate::xml::parse(format!("<x{}>{pict}</x>", crate::xml::all_ooxml_decls()).as_bytes()).ok()?;
     let el = root.child("w:pict")?;
     Reader::read_vml_textpath(el)
+}
+
+/// Parses `w:cnfStyle` into a 12-bit mask (ECMA-376 §17.4.8):
+/// bit 0=firstRow, 1=lastRow, 2=firstColumn, 3=lastColumn, 4=oddVBand, 5=evenVBand,
+/// 6=oddHBand, 7=evenHBand, 8=firstRowLastColumn (NE), 9=firstRowFirstColumn (NW),
+/// 10=lastRowLastColumn (SE), 11=lastRowFirstColumn (SW).
+fn read_cnf_style(e: &El) -> u16 {
+    let mut mask = 0u16;
+    if let Some(v) = e.val() {
+        for (i, b) in v.bytes().take(12).enumerate() {
+            if b == b'1' {
+                mask |= 1 << i;
+            }
+        }
+    }
+    const ATTRS: &[(&str, u16)] = &[
+        ("w:firstRow", 1 << 0),
+        ("w:lastRow", 1 << 1),
+        ("w:firstColumn", 1 << 2),
+        ("w:lastColumn", 1 << 3),
+        ("w:oddVBand", 1 << 4),
+        ("w:evenVBand", 1 << 5),
+        ("w:oddHBand", 1 << 6),
+        ("w:evenHBand", 1 << 7),
+        ("w:firstRowLastColumn", 1 << 8),
+        ("w:firstRowFirstColumn", 1 << 9),
+        ("w:lastRowLastColumn", 1 << 10),
+        ("w:lastRowFirstColumn", 1 << 11),
+    ];
+    for &(name, bit) in ATTRS {
+        if let Some(v) = e.attr(name) {
+            if matches!(v, "0" | "false" | "off") {
+                mask &= !bit;
+            } else {
+                mask |= bit;
+            }
+        }
+    }
+    mask
 }
 
 /// Whether a drawing is a watermark Word's Watermark dialog made (or this one).

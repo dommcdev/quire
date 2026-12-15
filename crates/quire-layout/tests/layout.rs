@@ -1001,3 +1001,59 @@ fn table_vertical_text_direction_emits_rotated_shape_text() {
         .collect();
     assert_eq!(rots, vec![90.0, 270.0]);
 }
+
+#[test]
+fn table_autofit_and_cnf_style_layout() {
+    let mut d = Document::default();
+    // 1. Autofit table (fixed_layout = false, empty grid, auto cells):
+    //    col 0 has short label "ID", col 1 has a long description -> col 1 must be much wider than col 0.
+    let mut tbl = Table::new(2, 2, 0, Arc::default());
+    tbl.grid.clear();
+    tbl.props.fixed_layout = false;
+    tbl.props.width = TblWidth { w: 5000, kind: WidthType::Pct };
+    for r in &mut tbl.rows {
+        for c in &mut r.cells {
+            c.props.width = TblWidth { w: 0, kind: WidthType::Auto };
+        }
+    }
+    tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("ID", Arc::default()))];
+    tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new(
+        "A much longer description column that should claim most of the available table width under Word autofit",
+        Arc::default(),
+    ))];
+    tbl.rows[1].cells[0].blocks = vec![Block::para(Paragraph::new("1", Arc::default()))];
+    tbl.rows[1].cells[1].blocks = vec![Block::para(Paragraph::new("Short row", Arc::default()))];
+
+    // 2. Conditional table style with explicit w:cnfStyle on row 1 marking it as firstRow (bit 0)
+    //    plus gridBefore=1 on row 2.
+    let mut ts = Style::para("GridBlue", "Grid Blue");
+    ts.kind = StyleKind::Table;
+    ts.table = Some(TableProps::default());
+    ts.table_cond.push(TableCond {
+        kind: Some(CondKind::FirstRow),
+        shading: Some(Rgb(0x112233)),
+        ..Default::default()
+    });
+    let mut styles = d.styles.styles.clone();
+    styles.push(ts);
+    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    d.styles_rev += 1;
+    tbl.props.style = Some("GridBlue".into());
+    tbl.props.look = Some(r#"<w:tblLook w:val="04A0" w:firstRow="1"/>"#.into());
+    tbl.rows[0].props.cnf_style = 1 << 0; // firstRow
+    tbl.rows[1].props.cnf_style = 1 << 0; // second header row marked via cnfStyle!
+
+    d.body = vec![Block::Table(Arc::new(tbl))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let tb = &l.tables[0];
+    let w0 = tb.edges[1] - tb.edges[0];
+    let w1 = tb.edges[2] - tb.edges[1];
+    assert!(w1 > w0 * 3.0, "autofit should give long col much more width than short col: w0={w0}, w1={w1}");
+    let header_rects = l.pages[0]
+        .items
+        .iter()
+        .filter(|it| matches!(it, Item::Rect { color, .. } if *color == Rgb(0x112233)))
+        .count();
+    assert_eq!(header_rects, 4, "both rows marked with cnfStyle firstRow should receive FirstRow shading");
+}

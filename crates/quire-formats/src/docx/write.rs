@@ -625,11 +625,29 @@ fn tblpr_xml(t: &TableProps) -> String {
 }
 
 fn write_blocks(ctx: &mut Ctx, blocks: &[Block], media_prefix: &str, top: bool, out: &mut String) {
+    let mut sdt_depth = 0usize;
     for b in blocks {
+        if let Some(w) = b.sdt() {
+            for open in &w.open {
+                out.push_str(open);
+                sdt_depth += 1;
+            }
+        }
         match b {
             Block::Para(p) => write_para(ctx, p, media_prefix, top, out),
             Block::Table(t) => write_table(ctx, t, media_prefix, out),
         }
+        if let Some(w) = b.sdt() {
+            let n = (w.close as usize).min(sdt_depth);
+            for _ in 0..n {
+                out.push_str("</w:sdtContent></w:sdt>");
+                sdt_depth -= 1;
+            }
+        }
+    }
+    while sdt_depth > 0 {
+        out.push_str("</w:sdtContent></w:sdt>");
+        sdt_depth -= 1;
     }
 }
 
