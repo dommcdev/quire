@@ -2008,3 +2008,17 @@ fn hyphenation_settings_and_suppress_auto_hyphens_roundtrip() {
     let saved = quire_formats::save(&off, quire_formats::SaveFormat::Docx).unwrap();
     assert!(!quire_formats::open(&saved, "hyph.docx").unwrap().settings.auto_hyphenation);
 }
+
+#[test]
+fn positional_tab_roundtrips_verbatim() {
+    let ptab = r#"<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="dot"/>"#;
+    let mut doc = Document::default();
+    let mut p = Paragraph::new("Title", Arc::default());
+    p.insert_object(p.len(), Inline::Opaque(ptab.into()), &Arc::default());
+    p.insert_str(p.len(), "7", &Arc::default());
+    doc.body = vec![Block::para(p)];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "ptab.docx").unwrap();
+    let p0 = back.para(Story::Body, &[0]).unwrap();
+    assert!(matches!(p0.objects.first(), Some(Inline::Opaque(x)) if &**x == ptab), "{:?}", p0.objects);
+}

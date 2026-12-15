@@ -412,8 +412,21 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         mandatory = true;
                         break;
                     }
-                    Kind::Tab => {
-                        let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
+                    _ if c.kind == Kind::Tab || is_ptab(&shaped, c) => {
+                        let (stop, align, leader) = match c.kind {
+                            Kind::Object(o) => {
+                                let Some(&ObjBox::PTab { align, leader, indent }) = shaped.objects.get(o as usize) else { unreachable!() };
+                                // Positional tabs align to the margins (or indents), ignoring tab stops.
+                                let (l, r) = if indent { (geom.left, width - geom.right) } else { (0.0, width) };
+                                let stop = match align {
+                                    TabAlign::Center => (l + r) / 2.0,
+                                    TabAlign::Right => r,
+                                    _ => l,
+                                };
+                                (stop, align, leader)
+                            }
+                            _ => next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge),
+                        };
                         let seg = segment_width(&shaped, j + 1, align);
                         let target = match align {
                             TabAlign::Right => stop - seg,
@@ -851,6 +864,11 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     (p, TabAlign::Left, TabLeader::None)
 }
 
+/// Whether `c` is a positional tab (`w:ptab`).
+fn is_ptab(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
+    matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::PTab { .. })))
+}
+
 /// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs).
 fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
     if align == TabAlign::Left {
@@ -860,6 +878,7 @@ fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
     for c in &shaped.clusters[from..] {
         match c.kind {
             Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => break,
+            _ if is_ptab(shaped, c) => break,
             _ => {}
         }
         if align == TabAlign::Decimal && shaped.text[c.start as usize..].starts_with(['.', ',']) {
@@ -913,7 +932,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 Kind::Space => advs[k] > c.adv + 0.01,
                 _ => true,
             };
-            if c.kind == Kind::Tab
+            if (c.kind == Kind::Tab || is_ptab(shaped, c))
                 && !style_hidden
                 && let Some(&(_, leader)) = tab_leaders.iter().rfind(|&&(idx, _)| idx == k)
                 && leader != TabLeader::None

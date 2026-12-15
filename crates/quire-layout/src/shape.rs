@@ -107,6 +107,14 @@ pub enum ObjBox {
         style: u16,
         w: f32,
     },
+    /// A positional tab (`w:ptab`): jumps to an absolute alignment point of the margins
+    /// (or indents), ignoring tab stops.
+    PTab {
+        align: TabAlign,
+        leader: TabLeader,
+        /// `w:relativeTo="indent"` (else the margins).
+        indent: bool,
+    },
     Empty,
 }
 
@@ -435,6 +443,7 @@ impl Shaper {
                         }
                     }
                 }
+                Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
                 _ => ObjBox::Empty,
             });
         }
@@ -616,9 +625,19 @@ impl Shaper {
                 let mut glyphs = Vec::new();
                 for cl in run.visual_clusters() {
                     let r = cl.text_range();
+                    let before = glyphs.len();
                     for g in cl.glyphs() {
                         glyphs.push((g.id, x + g.x, g.y, g.advance, r.clone()));
                         x += g.advance;
+                    }
+                    // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
+                    // fold its text into the ligature glyph so PDF text extraction keeps it.
+                    if glyphs.len() == before
+                        && let Some(last) = glyphs.last_mut()
+                    {
+                        let lr: &mut std::ops::Range<usize> = &mut last.4;
+                        lr.start = lr.start.min(r.start);
+                        lr.end = lr.end.max(r.end);
                     }
                 }
                 out.push(GlyphRunOut {
@@ -863,6 +882,29 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
             k += 1;
         }
         c.break_before = k < opps.len() && opps[k] == c.start as usize;
+    }
+}
+
+/// Reads a `<w:ptab w:alignment=".." w:relativeTo=".." w:leader=".."/>` element.
+fn ptab_box(xml: &str) -> ObjBox {
+    let attr = |name: &str| {
+        let i = xml.find(&format!("{name}=\""))? + name.len() + 2;
+        Some(&xml[i..i + xml[i..].find('"')?])
+    };
+    ObjBox::PTab {
+        align: match attr("w:alignment") {
+            Some("center") => TabAlign::Center,
+            Some("right") => TabAlign::Right,
+            _ => TabAlign::Left,
+        },
+        leader: match attr("w:leader") {
+            Some("dot") => TabLeader::Dot,
+            Some("hyphen") => TabLeader::Hyphen,
+            Some("underscore") => TabLeader::Underscore,
+            Some("middleDot") => TabLeader::MiddleDot,
+            _ => TabLeader::None,
+        },
+        indent: attr("w:relativeTo") == Some("indent"),
     }
 }
 

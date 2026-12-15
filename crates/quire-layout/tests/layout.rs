@@ -1843,3 +1843,65 @@ fn doc_grid_lines_snap_body_line_heights() {
     let l = e.layout(&d);
     assert!((para_layouts(&l)[0].lines[0].height - 13.43).abs() < 0.06);
 }
+
+#[test]
+fn ligature_glyphs_keep_all_text_for_pdf_extraction() {
+    // Carlito (Calibri) forms "ft"/"fi"/"ffi" ligatures: every byte of the text must still be
+    // covered by some glyph's text range, or PDF copy/search loses letters ("after" → "afer").
+    let mut e = Engine::new();
+    let d = Document::default();
+    let props = CharProps { fonts: Fonts::all("Calibri"), ..Default::default() };
+    let (st, _) = e.shaper.draw_style(&d, None, &props);
+    let text = "Left after office fifty flow";
+    let mut covered = vec![false; text.len()];
+    for run in e.shaper.glyph_runs(text, &st) {
+        for (_, _, _, _, r) in run.glyphs {
+            covered[r].iter_mut().for_each(|c| *c = true);
+        }
+    }
+    assert!(covered.iter().all(|&c| c), "uncovered bytes: {:?}", covered.iter().enumerate().filter(|(_, c)| !**c).map(|(i, _)| &text[i..i + 1]).collect::<Vec<_>>());
+}
+
+#[test]
+fn positional_tabs_align_to_margins_and_indents() {
+    // "L<ptab center>Mid<ptab right>R": the middle text is centred on the column and the last
+    // ends at the right margin, regardless of tab stops; relativeTo="indent" uses the indents.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Calibri", 22);
+    let ptab = |align: &str, rel: &str| Inline::Opaque(format!(r#"<w:ptab w:relativeTo="{rel}" w:alignment="{align}" w:leader="none"/>"#).into());
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        p.insert_str(0, "Left", &Arc::default());
+        p.insert_object(p.len(), ptab("center", "margin"), &Arc::default());
+        p.insert_str(p.len(), "Mid", &Arc::default());
+        p.insert_object(p.len(), ptab("right", "margin"), &Arc::default());
+        p.insert_str(p.len(), "Right", &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    let w = pl.width;
+    let x_of = |s: &str| {
+        let at = pl.shaped.text.find(s).unwrap() as u32;
+        let f = pl.frags.iter().find(|f| f.bytes.start == at).unwrap();
+        (f.x, f.x + f.w)
+    };
+    let (m0, m1) = x_of("Mid");
+    assert!(((m0 + m1) / 2.0 - w / 2.0).abs() < 0.5, "mid {m0}..{m1} in {w}");
+    assert!((x_of("Right").1 - w).abs() < 0.5);
+    assert_eq!(pl.lines.len(), 1);
+
+    // Relative to a 1" right indent.
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        p.props.indent_right = Some(1440);
+        let k = p.objects.len() - 1;
+        p.objects[k] = ptab("right", "indent");
+        p.touch();
+    }
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    let at = pl.shaped.text.find("Right").unwrap() as u32;
+    let f = pl.frags.iter().find(|f| f.bytes.start == at).unwrap();
+    assert!((f.x + f.w - (pl.width - 72.0)).abs() < 0.5, "{} vs {}", f.x + f.w, pl.width - 72.0);
+}

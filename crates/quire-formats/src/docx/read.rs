@@ -1441,7 +1441,13 @@ impl Reader<'_> {
             };
             match c.name.as_str() {
                 "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
-                "w:tab" | "w:ptab" => push_text(p, "\t", fields),
+                "w:tab" => push_text(p, "\t", fields),
+                // Positional tabs keep their XML (alignment, base, leader); layout reads it.
+                "w:ptab" if !collect => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                }
+                "w:ptab" => push_text(p, "\t", fields),
                 "w:br" => {
                     let ch = match c.attr("w:type") {
                         Some("page") => PAGE_BREAK,

@@ -718,6 +718,7 @@ impl Ctx<'_> {
                     .unwrap_or_default();
                 out.push_str(&escape(&t));
             }
+            Inline::Opaque(x) if x.starts_with("<w:ptab") => out.push_str("<text:tab/>"),
             Inline::Opaque(_) => {}
             Inline::Shape(sh) => {
                 // Export text boxes as ODF draw:frame / draw:text-box.
