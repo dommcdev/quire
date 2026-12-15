@@ -654,10 +654,24 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         let mut text_asc = lbl_asc;
         let mut text_desc = lbl_desc;
         let mut obj_h = 0.0f32;
+        // Word: spaces and tabs don't size a line that has anything else on it; a line of only
+        // whitespace takes its largest space (tabs never count), except a paragraph's last line,
+        // which takes the paragraph mark's size.
+        let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
+        let mut has_content = false;
         for k in range.clone() {
             let c = &cl[k];
             if shaped.styles[c.style as usize].hidden {
                 continue;
+            }
+            match c.kind {
+                Kind::Space => {
+                    ws_asc = ws_asc.max(c.ascent);
+                    ws_desc = ws_desc.max(c.descent);
+                    continue;
+                }
+                Kind::Tab => continue,
+                _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind
                 && let Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) = shaped.objects.get(o as usize)
@@ -667,6 +681,10 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
             }
             text_asc = text_asc.max(c.ascent);
             text_desc = text_desc.max(c.descent);
+        }
+        if !has_content && !is_last {
+            text_asc = text_asc.max(ws_asc);
+            text_desc = text_desc.max(ws_desc);
         }
         let mut asc = text_asc.max(obj_h);
         let mut desc = text_desc;

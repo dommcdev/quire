@@ -2514,6 +2514,31 @@ fn space_after_before_a_break_consolidates_with_next_pages_space_before() {
 }
 
 #[test]
+fn spaces_do_not_size_lines_with_text() {
+    // 72pt spaces between 11pt words: the line stays an 11pt line (Word ignores whitespace size).
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Calibri", 22);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let big = Arc::new(CharProps {
+            size: Some(144),
+            ..Default::default()
+        });
+        p.insert_str(0, "the", &Arc::default());
+        p.insert_str(p.len(), "   ", &big);
+        p.insert_str(p.len(), "last", &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    assert!(
+        (pl.lines[0].height - 13.43).abs() < 0.1,
+        "{}",
+        pl.lines[0].height
+    );
+}
+
+#[test]
 fn table_page_break_before_and_oversized_header_rows() {
     let mut e = Engine::new();
     // `pageBreakBefore` on the first cell paragraph moves the table to a new page.
