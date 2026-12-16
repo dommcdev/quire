@@ -177,13 +177,14 @@ Quire — Overarching TODO
     - [x] Paragraph style menu shows real previews (sizes, weights, colours from the styles).
     - [x] Menus measured against live Docs: icons and check marks share one 18 pt column 12 pt
           in, so every label starts 38 pt in (Rune's own check column pushed icon rows over);
-          6 pt above the first row and below the last; Docs' icons on rows that lacked them.
+          6 pt above the first row and below the last (not in submenus, so their first row
+          lines up with the row that opened them); Docs' icons on rows that lacked them.
     - [x] Menu structure as Docs: View > Mode, "Show print layout"; Insert > Symbols, Page
           elements (contents, header, footer, watermark, page numbers, notes), Comment last;
           Format > Text > Small caps (Alt+Shift+K); Line spacing > Add page break before.
     - [x] Alt+Shift+5 / Alt+Shift+K never fired (Rune only sends Key::Command with Ctrl).
-    - [ ] Submenus open 6 pt low (their top padding; Rune's placement has no cross-axis offset).
-    - [ ] Menus are ~40 pt narrower than Docs' (Rune's fixed 6 pt row end padding).
+    - Not a clone where Rune differs, as long as it's good: menus are narrower than Docs'
+      (Rune's fixed row padding), fine; a looser end gap after shortcuts in Edit/Help would help.
     - Keep going through dialogs and popups (link card, comment box, find bar) against Docs.
 [x] Untitled document: Save did nothing. Cause: the Rune inspector socket (turned on for every
     window for MCP) makes Rune keep file dialogs virtual. Now only `quire mcp`-launched windows

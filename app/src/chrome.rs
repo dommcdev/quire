@@ -95,7 +95,8 @@ pub fn sync_open_subs(s: &App) {
 fn with_sub(item: MenuItem, key: &str, entries: Vec<MenuEntry>) -> MenuItem {
     let open = OPEN_SUBS.with(|o| o.borrow().contains(key));
     let key = key.to_owned();
-    item.submenu(padded(entries), open).on_submenu(move |s: &mut App, open: bool| {
+    // No padding here, so a submenu's first row lines up with the row that opened it.
+    item.submenu(entries, open).on_submenu(move |s: &mut App, open: bool| {
         if open {
             s.open_subs.insert(key.clone());
         } else {

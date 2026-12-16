@@ -5261,7 +5261,7 @@ dependencies = [
 
 [[package]]
 name = "quire"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "harper-core",
@@ -5277,7 +5277,7 @@ dependencies = [
 
 [[package]]
 name = "quire-cli"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "quire-formats",
  "quire-layout",
@@ -5287,7 +5287,7 @@ dependencies = [
 
 [[package]]
 name = "quire-formats"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "cfb",
  "encoding_rs",
@@ -5302,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "quire-layout"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "fontique",
  "hypher",
@@ -5318,7 +5318,7 @@ dependencies = [
 
 [[package]]
 name = "quire-model"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "rustc-hash 2.1.4",
  "smallvec",
@@ -5327,7 +5327,7 @@ dependencies = [
 
 [[package]]
 name = "quire-pdf"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "krilla",
  "parley",
