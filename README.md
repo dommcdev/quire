@@ -9,7 +9,12 @@ from 2018 on):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh
-# … | QUIRE_DEFAULT=1 sh   also makes it the default app for .docx/.odt/.doc
+```
+
+To also make it the default app for .docx/.odt/.doc, pipe into `QUIRE_DEFAULT=1 sh` instead:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | QUIRE_DEFAULT=1 sh
 ```
 
 CI publishes a `nightly` build of every push to `main` (and a release per `v*` tag), after
