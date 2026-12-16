@@ -78,21 +78,88 @@ fn pick(light: u32, dark: u32) -> Color {
     Color::srgb(if is_dark() { dark } else { light })
 }
 
-pub fn bg() -> Color { pick(0xF9FBFD, 0x1B1D20) }
-pub fn toolbar() -> Color { pick(0xEDF2FA, 0x24272B) }
-pub fn hover() -> Color { pick(0xDDE3EA, 0x32363C) }
-pub fn active() -> Color { pick(0xD3E3FD, 0x1E3A5F) }
+// Google Docs' Material 3 tokens (measured from Docs), and a dark counterpart in the same
+// roles (Google's dark surfaces: Gmail, Gemini).
+pub fn bg() -> Color { pick(0xF8FAFD, 0x131314) }
+/// The toolbar pill (surface-container).
+pub fn toolbar() -> Color { pick(0xF0F4F9, 0x1E1F20) }
+/// Hover on chrome controls: on-surface-variant at 8%.
+pub fn hover() -> Color { if is_dark() { Color::srgba_u8(227, 227, 227, 20) } else { Color::srgba_u8(68, 71, 70, 20) } }
+/// Pressed / open controls: 10–12%.
+pub fn pressed() -> Color { if is_dark() { Color::srgba_u8(227, 227, 227, 31) } else { Color::srgba_u8(68, 71, 70, 26) } }
+/// Toggled-on controls and selected chips (secondary-container).
+pub fn active() -> Color { pick(0xD3E3FD, 0x004A77) }
+/// Ink on `active` (on-secondary-container).
+pub fn on_active() -> Color { pick(0x041E49, 0xC2E7FF) }
 pub fn icon() -> Color { pick(0x444746, 0xC4C7C5) }
 pub fn text() -> Color { pick(0x1F1F1F, 0xE3E3E3) }
-pub fn text_dim() -> Color { pick(0x5F6368, 0x9AA0A6) }
-pub fn divider() -> Color { pick(0xC7C7C7, 0x3C4043) }
-pub fn accent() -> Color { pick(0x0B57D0, 0x8AB4F8) }
-pub fn on_accent() -> Color { pick(0xFFFFFF, 0x111317) }
+/// Secondary text (on-surface-variant).
+pub fn text_dim() -> Color { pick(0x444746, 0xC4C7C5) }
+/// Separators (outline-variant).
+pub fn divider() -> Color { pick(0xC4C7C5, 0x444746) }
+pub fn accent() -> Color { pick(0x0B57D0, 0xA8C7FA) }
+pub fn on_accent() -> Color { pick(0xFFFFFF, 0x062E6F) }
 /// Drawn on the document page: black on paper, light on dark pages.
 pub fn caret() -> Color { if dark_pages() { Color::srgb(0xE3E3E3) } else { Color::srgb(0x000000) } }
 pub fn selection() -> Color { Color::srgba_u8(26, 115, 232, 64) }
-pub fn panel() -> Color { pick(0xFFFFFF, 0x202226) }
-pub fn border() -> Color { pick(0xDADCE0, 0x3C4043) }
+/// Menus, dialogs, cards.
+pub fn panel() -> Color { pick(0xFFFFFF, 0x282A2C) }
+/// Quiet borders around panels and swatches (outline-variant).
+pub fn border() -> Color { pick(0xC4C7C5, 0x444746) }
+/// Text field and chip outlines (outline).
+pub fn outline() -> Color { pick(0x747775, 0x8E918F) }
+/// The page's edge in Pages mode.
+pub fn page_edge() -> Color { pick(0xC4C7C5, 0x444746) }
+/// The outline's guide line.
+pub fn track() -> Color { pick(0xDDE3EA, 0x3C4043) }
+/// Docs' tonal button (Share): light blue with dark blue ink.
+pub fn tonal() -> Color { pick(0xC2E7FF, 0x004A77) }
+pub fn tonal_hover() -> Color { pick(0xB3DCF6, 0x0B5C8F) }
+pub fn on_tonal() -> Color { pick(0x001D35, 0xC2E7FF) }
+/// Suggesting mode's green.
+pub fn suggest() -> Color { pick(0x137333, 0x81C995) }
+/// Behind modal dialogs.
+pub fn scrim() -> Color { Color::srgba_u8(0, 0, 0, if is_dark() { 130 } else { 82 }) }
+
+/// Rune Kit tuned to Docs' menus: white panels with a soft shadow, 4 pt corners, 32 pt rows with
+/// the check mark in the icon column, 14 pt labels.
+pub fn kit(dark: bool) -> rune_kit::Kit {
+    use rune_kit::{MenuCheckPlacement, MenuMetrics, PopupRowMetrics};
+    let mut k = rune_kit::Kit::neutral(dark);
+    let c = |l: u32, d: u32| Color::srgb(if dark { d } else { l });
+    k.c.layer_01 = c(0xFFFFFF, 0x282A2C);
+    k.c.surface_raised = k.c.layer_01;
+    k.c.hover = if dark { Color::srgba_u8(227, 227, 227, 26) } else { Color::srgba_u8(31, 31, 31, 26) };
+    k.c.surface_raised_hover = k.c.hover;
+    k.c.pressed = if dark { Color::srgba_u8(227, 227, 227, 36) } else { Color::srgba_u8(31, 31, 31, 36) };
+    k.c.text_base = c(0x1F1F1F, 0xE3E3E3);
+    k.c.text_strong = k.c.text_base;
+    k.c.text_muted = c(0x444746, 0xC4C7C5);
+    k.c.text_faint = c(0x444746, 0xC4C7C5);
+    k.c.text_weak = c(0x444746, 0xC4C7C5);
+    k.c.icon_base = c(0x444746, 0xC4C7C5);
+    k.c.std_icon = k.c.icon_base;
+    k.c.border_base = c(0xC4C7C5, 0x444746);
+    k.c.border_muted = k.c.border_base;
+    k.radius.sm = 4.0;
+    k.radius.md = 4.0;
+    k.ty.ui_compact = TextStyle::new(14.0, 400.0).lh(20.0);
+    k.ty.small = TextStyle::new(13.0, 400.0);
+    k.ty.small_medium = TextStyle::new(14.0, 500.0).lh(20.0);
+    k.elevation.floating = vec![rune::Shadow { y: 2.0, blur: 6.0, spread: 2.0, color: Color::srgba_u8(0, 0, 0, if dark { 90 } else { 38 }), ..Default::default() }];
+    k.metrics.popup_row = Some(PopupRowMetrics { height: 32.0, radius: 0.0, selected_fill: None });
+    k.metrics.menu = Some(MenuMetrics {
+        padding: 0.0,
+        separator_above: 8.0,
+        separator_below: 8.0,
+        border_width: 0.0,
+        fill: Some(k.c.layer_01),
+        check_placement: MenuCheckPlacement::Leading,
+        check_color: Some(k.c.icon_base),
+        ..MenuMetrics::kit(&k)
+    });
+    k
+}
 
 pub const UI: TextStyle = TextStyle::new(14.0, 400.0);
 pub const UI_SMALL: TextStyle = TextStyle::new(13.0, 400.0);

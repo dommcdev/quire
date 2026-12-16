@@ -89,10 +89,7 @@ fn change_card(_s: &App, c: &Change, active: bool, today: &str) -> El {
         let rgb = quire_layout::author_color(&c.author).0;
         Color::srgb(rgb)
     };
-    let mut card = col().w(CARD_W).padding(12.0).gap(8.0).radius(10.0).fill(if active { Color::WHITE } else { Color::srgb(0xF8FAFD) }).outline(if active { 0.0 } else { 1.0 }, 0.0, theme::border());
-    if active {
-        card = card.shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70));
-    }
+    let card = card_surface(active).gap(8.0);
     card.child(
         row()
             .w_full()
@@ -234,11 +231,11 @@ fn pill(label: &'static str, primary: bool, enabled: bool, f: impl Fn(&mut App, 
         .px(14.0)
         .center()
         .radius(16.0)
-        .fill(if primary && enabled { theme::accent() } else if primary { Color::srgb(0xE3E3E3) } else { Color::TRANSPARENT })
-        .child(text(label).font(theme::UI_MEDIUM).color(if primary && enabled { Color::WHITE } else if primary { Color::srgb(0x9AA0A6) } else { theme::accent() }))
+        .fill(if primary && enabled { theme::accent() } else if primary { theme::pressed() } else { Color::TRANSPARENT })
+        .child(text(label).font(theme::UI_MEDIUM).color(if primary && enabled { theme::on_accent() } else if primary { theme::text_dim() } else { theme::accent() }))
         .role("button")
         .label(label);
-    if enabled { b.hover(if primary { Color::srgb(0x0842A0) } else { theme::hover() }).on_press(f) } else { b }
+    if enabled { b.hover(if primary { Color::srgba_u8(255, 255, 255, 30) } else { theme::hover() }).on_press(f) } else { b }
 }
 
 /// The text box for a new comment, reply or edit.
@@ -266,8 +263,10 @@ fn draft_box(s: &App, d: &Draft) -> El {
                 .px(10.0)
                 .py(8.0)
                 .radius(18.0)
-                .outline(1.0, 0.0, Color::srgb(0x747775))
-                .fill(Color::WHITE)
+                .outline(1.0, 0.0, theme::outline())
+                .focus_ring(2.0, -1.0, theme::accent())
+                .focus_ring_always()
+                .fill(theme::panel())
                 .placeholder(placeholder, theme::text_dim())
                 .color(theme::text())
                 .on_edit(|s: &mut App| &mut s.comment_draft.as_mut().expect("draft").edit),
@@ -316,13 +315,17 @@ pub fn initials_of(name: &str) -> String {
     name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase()
 }
 
+/// A comment or suggestion card: Docs' resting tint with 12 pt corners, raised and white while
+/// it's the one in use.
+fn card_surface(active: bool) -> El {
+    let c = col().w(CARD_W).padding(16.0).radius(12.0).fill(if active { theme::panel() } else { theme::toolbar() });
+    if active { c.shadow(4.0, 12.0, Color::srgba_u8(0, 0, 0, if theme::is_dark() { 110 } else { 40 })) } else { c }
+}
+
 /// One thread's card.
 fn card(s: &App, root: &Comment, active: bool, today: &str) -> El {
     let id = root.id;
-    let mut c = col().w(CARD_W).padding(12.0).gap(10.0).radius(10.0).fill(if active { Color::WHITE } else { Color::srgb(0xF8FAFD) }).outline(if active { 0.0 } else { 1.0 }, 0.0, theme::border());
-    if active {
-        c = c.shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70));
-    }
+    let mut c = card_surface(active).gap(10.0);
     let thread: Vec<&Comment> = std::iter::once(root).chain(s.ed.doc.comments.iter().filter(|x| x.parent == Some(id))).collect();
     for (n, cm) in thread.iter().enumerate() {
         let cid = cm.id;
@@ -442,7 +445,7 @@ pub fn rail(s: &App, i: usize, page_h: f32) -> Vec<El> {
         && let Some((pg, _, y, _)) = s.layout.caret(a, None)
         && pg as usize == i
     {
-        let mut c = col().w(CARD_W).padding(12.0).gap(10.0).radius(10.0).fill(Color::WHITE).shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70));
+        let mut c = card_surface(true).gap(10.0);
         c = c.child(row().gap(8.0).center_y().child(avatar(&s.prefs.author)).child(text(s.prefs.author.clone()).font(theme::UI_MEDIUM).color(theme::text())));
         c = c.child(draft_box(s, d));
         items.push((y * k, 150.0, true, c.on_press(|_: &mut App| {})));

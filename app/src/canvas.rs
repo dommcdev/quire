@@ -653,7 +653,8 @@ fn page_el(app: &App, i: usize) -> El {
         .cursor(if app.paint_format.is_some() { Cursor::Copy } else { Cursor::Text })
         .children(kids);
     if !app.pageless {
-        e = e.shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38)).outline(1.0, 0.0, if theme::dark_pages() { Color::srgb(0x3C4043) } else { Color::srgb(0xE0E3E7) });
+        // Docs draws the page with a hairline edge and no shadow.
+        e = e.outline(1.0, 0.0, theme::page_edge());
     }
     e
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))

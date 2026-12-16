@@ -22,6 +22,8 @@ pub struct Prefs {
     /// Automatic text substitutions `(replace, with)`.
     pub substitutions: Vec<(String, String)>,
     pub recent: Vec<PathBuf>,
+    /// Custom colours picked, newest first.
+    pub custom_colors: Vec<u32>,
 }
 
 pub fn default_substitutions() -> Vec<(String, String)> {
@@ -87,6 +89,7 @@ impl Default for Prefs {
             author: default_author(),
             substitutions: default_substitutions(),
             recent: Vec::new(),
+            custom_colors: Vec::new(),
         }
     }
 }
@@ -135,6 +138,7 @@ impl Prefs {
                     }
                 }
                 "recent" => p.recent.push(PathBuf::from(v)),
+                "custom_colors" => p.custom_colors = v.split(',').filter_map(|c| u32::from_str_radix(c.trim(), 16).ok()).collect(),
                 _ => {}
             }
         }
@@ -167,6 +171,9 @@ impl Prefs {
             if !a.is_empty() && !a.contains(['\n', '\t']) && !rep.contains('\n') {
                 s.push_str(&format!("sub={a}\t{rep}\n"));
             }
+        }
+        if !self.custom_colors.is_empty() {
+            s.push_str(&format!("custom_colors={}\n", self.custom_colors.iter().map(|c| format!("{c:06X}")).collect::<Vec<_>>().join(",")));
         }
         for r in &self.recent {
             s.push_str(&format!("recent={}\n", r.display()));

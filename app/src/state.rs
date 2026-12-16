@@ -11,7 +11,7 @@ use rune::{Image, ImageCache, TextEdit, Tx};
 /// Points (1/72") to logical pixels at 100% zoom: documents use print sizes, screens 96 dpi.
 pub const PT_TO_PX: f32 = 96.0 / 72.0;
 /// Gap between pages, in logical pixels.
-pub const PAGE_GAP: f32 = 12.0;
+pub const PAGE_GAP: f32 = 16.0;
 pub const DOC_SCROLL: &str = "doc-scroll";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,8 @@ pub enum Dialog {
     PageNumbers,
     /// Tools > Spelling and grammar check, on `App::spell_word`.
     Spelling,
+    /// A custom colour (hex) for text, highlight or a cell, typed in `link_edit`.
+    CustomColor(crate::chrome::Pick),
     Error(String),
 }
 

@@ -3,6 +3,7 @@
 use quire_model::numbering::ListKind;
 use quire_model::*;
 use rune::text::Icon;
+use rune::tok::TextStyle;
 use rune::{Color, El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem, Menubar, MenubarMenu};
 
@@ -222,7 +223,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::TEXT_FORMAT),
         )
-        .item(sub("Paragraph styles", styles.into_iter().chain([MenuEntry::Separator, entry("Borders and shading…", Cmd::BordersShading)]).collect()).icon(&ic::TITLE))
+        .item(sub("Paragraph styles", styles).icon(&ic::TITLE))
         .item(
             sub(
                 "Align & indent",
@@ -273,6 +274,19 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::FORMAT_LIST_BULLETED),
         )
+        .item(sub("Drop cap", {
+            let cur = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| p.props.drop_cap);
+            vec![
+                MenuEntry::item(item("None", Cmd::DropCap(None)).checked(cur.is_none())),
+                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
+                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
+            ]
+        }).icon(&ic::FORMAT_SIZE))
+        .separator()
+        .item(icon_item("Headers & footers", &ic::PAGE_HEADER, Cmd::HeaderFooterOptions))
+        .item(icon_item("Page numbers", &ic::NUMBERS, Cmd::PageNumberOptions))
+        .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).checked(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).checked(landscape(s)))]).icon(&ic::ARTICLE))
+        .item(icon_item(if s.pageless { "Switch to Pages format" } else { "Switch to Pageless format" }, &ic::DESCRIPTION, Cmd::TogglePageless))
         .separator()
         .item(
             sub(
@@ -286,7 +300,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
                     entry("Split cell", Cmd::SplitCell),
-                    MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(Pick::Cell))], false)),
+                    MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(s, Pick::Cell))], false)),
                     entry("Distribute columns", Cmd::DistributeColumns),
                     entry(&pin_label(s), Cmd::PinHeaderRows),
                     entry("Sort table A → Z", Cmd::SortTable(true)),
@@ -298,7 +312,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Delete table", Cmd::DeleteTable),
                 ],
             )
-            .icon(&ic::TABLE),
+            .icon(&ic::TABLE)
+            .disabled(!in_table),
         )
         .item(
             sub(
@@ -310,20 +325,12 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .chain([MenuEntry::Separator, entry("Image options…", Cmd::ImageOptions), entry("Replace image…", Cmd::ReplaceImage), entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
                     .collect(),
             )
-            .icon(&ic::IMAGE),
+            .icon(&ic::IMAGE)
+            .disabled(s.ed.selected_image().is_none()),
         )
-        .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).checked(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).checked(landscape(s)))]).icon(&ic::ARTICLE))
-        .item(sub("Drop cap", {
-            let cur = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| p.props.drop_cap);
-            vec![
-                MenuEntry::item(item("None", Cmd::DropCap(None)).checked(cur.is_none())),
-                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
-                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
-            ]
-        }))
+        .item(icon_item("Borders & shading…", &ic::BORDER_ALL, Cmd::BordersShading))
         .separator()
         .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"));
-    let _ = in_table;
     let tools = Menu::new("m-tools")
         .item(
             sub(
@@ -392,14 +399,28 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             s.menu = open.map(str::to_owned);
             s.dropdown = None;
         })
-        .menu(MenubarMenu::new("File", file))
-        .menu(MenubarMenu::new("Edit", edit))
-        .menu(MenubarMenu::new("View", view))
-        .menu(MenubarMenu::new("Insert", insert))
-        .menu(MenubarMenu::new("Format", format))
-        .menu(MenubarMenu::new("Tools", tools))
-        .menu(MenubarMenu::new("Help", help))
+        .menu(MenubarMenu::new("File", file).trigger(menu_trigger(s, "File", "m-file")))
+        .menu(MenubarMenu::new("Edit", edit).trigger(menu_trigger(s, "Edit", "m-edit")))
+        .menu(MenubarMenu::new("View", view).trigger(menu_trigger(s, "View", "m-view")))
+        .menu(MenubarMenu::new("Insert", insert).trigger(menu_trigger(s, "Insert", "m-insert")))
+        .menu(MenubarMenu::new("Format", format).trigger(menu_trigger(s, "Format", "m-format")))
+        .menu(MenubarMenu::new("Tools", tools).trigger(menu_trigger(s, "Tools", "m-tools")))
+        .menu(MenubarMenu::new("Help", help).trigger(menu_trigger(s, "Help", "m-help")))
         .build(k, layer)
+}
+
+/// A menu bar title as Docs draws it: 14 pt text in a 24 pt box, 7 pt either side, grey when
+/// hovered or open.
+fn menu_trigger(s: &App, label: &'static str, key: &str) -> El {
+    let open = s.menu.as_deref() == Some(key);
+    row()
+        .h(24.0)
+        .px(7.0)
+        .center_y()
+        .radius(4.0)
+        .fill(if open { theme::pressed() } else { Color::TRANSPARENT })
+        .hover(theme::pressed())
+        .child(text(label).font(TextStyle::new(14.0, 400.0)).color(theme::text()))
 }
 
 fn landscape(s: &App) -> bool {
@@ -424,8 +445,8 @@ fn table_grid(s: &App) -> El {
                 el().key(format!("tg-{r}-{c}"))
                     .size(18.0, 18.0)
                     .radius(2.0)
-                    .fill(if on { Color::srgb(0xD3E3FD) } else { Color::WHITE })
-                    .outline(1.0, 0.0, if on { Color::srgb(0x1A73E8) } else { Color::srgb(0xC4C7C5) })
+                    .fill(if on { theme::active() } else { theme::panel() })
+                    .outline(1.0, 0.0, if on { theme::accent() } else { theme::border() })
                     .on_hover(move |s: &mut App| s.table_hover = (r, c))
                     .on_press(move |s: &mut App, tx: &mut Tx| {
                         s.table_hover = (0, 0);
@@ -504,6 +525,7 @@ pub fn header(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w(title_w)
         .h(28.0)
         .px(6.0)
+        .align_y(rune::Align::Center)
         .radius(4.0)
         .hover(theme::hover())
         .color(theme::text())
@@ -511,7 +533,7 @@ pub fn header(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_submit(|_: &mut App, tx: &mut Tx| tx.blur());
     let ext = s.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_ascii_uppercase());
     let badge = ext.filter(|e| e != "DOCX" || true).map(|e| {
-        row().h(20.0).px(6.0).center().radius(4.0).outline(1.0, 0.0, Color::srgb(0x747775)).child(text(format!(".{e}")).font(rune::tok::TextStyle::new(11.0, 500.0)).color(theme::text_dim())).help("File format")
+        row().h(20.0).px(6.0).center().radius(4.0).outline(1.0, 0.0, theme::outline()).child(text(format!(".{e}")).font(rune::tok::TextStyle::new(11.0, 500.0)).color(theme::text_dim())).help("File format")
     });
     let (status_icon, status) = if s.ed.is_dirty() {
         (&ic::EDIT, "Unsaved changes")
@@ -533,10 +555,10 @@ pub fn header(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(8.0)
         .center_y()
         .radius(20.0)
-        .fill(Color::srgb(0xC2E7FF))
-        .hover(Color::srgb(0xB3DCF6))
-        .child(icon(&ic::SAVE, 20.0).color(Color::srgb(0x001D35)))
-        .child(text("Save").font(theme::UI_MEDIUM).color(Color::srgb(0x001D35)))
+        .fill(theme::tonal())
+        .hover(theme::tonal_hover())
+        .child(icon(&ic::SAVE, 20.0).color(theme::on_tonal()))
+        .child(text("Save").font(theme::UI_MEDIUM).color(theme::on_tonal()))
         .role("button")
         .label("Save")
         .help("Save (Ctrl+S)")
@@ -563,12 +585,12 @@ pub fn header(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 fn tool(key: &'static str, i: &'static Icon, label: &'static str, active: bool, c: Cmd) -> El {
     row()
         .key(key)
-        .size(28.0, 28.0)
+        .size(30.0, 30.0)
         .center()
         .radius(4.0)
         .fill(if active { theme::active() } else { Color::TRANSPARENT })
-        .hover(theme::hover())
-        .child(icon(i, 20.0).color(theme::icon()))
+        .hover(if active { theme::active() } else { theme::hover() })
+        .child(icon(i, 20.0).color(if active { theme::on_active() } else { theme::icon() }))
         .help(label)
         .label(label)
         .role("button")
@@ -576,7 +598,7 @@ fn tool(key: &'static str, i: &'static Icon, label: &'static str, active: bool, 
 }
 
 fn sep() -> El {
-    el().w(1.0).h(20.0).mx(4.0).fill(theme::divider())
+    el().w(1.0).h(20.0).mx(3.0).fill(theme::divider())
 }
 
 /// A toolbar dropdown: `trigger` toggles a menu of `entries`.
@@ -600,17 +622,19 @@ fn dropdown(s: &App, k: &Kit, layer: &mut Vec<El>, key: &'static str, trigger: E
     m.build(k, layer)
 }
 
+/// A toolbar picker (zoom, style, font): its value at 14 pt medium, then a drop-down arrow.
 fn label_button(label: String, w: f32) -> El {
     row()
-        .h(28.0)
+        .h(30.0)
         .w(w)
-        .px(6.0)
+        .pl(8.0)
+        .pr(2.0)
         .center_y()
         .radius(4.0)
         .hover(theme::hover())
-        .child(text(label).font(theme::UI_SMALL).color(theme::text()).truncate())
+        .child(text(label).font(theme::UI_MEDIUM).color(theme::text_dim()).truncate())
         .child(spacer())
-        .child(icon(&ic::ARROW_DROP_DOWN, 18.0).color(theme::icon()))
+        .child(icon(&ic::ARROW_DROP_DOWN, 20.0).color(theme::icon()))
 }
 
 const PALETTE: &[u32] = &[
@@ -618,11 +642,12 @@ const PALETTE: &[u32] = &[
     0x00FF00, 0x00FFFF, 0x4A86E8, 0x0000FF, 0x9900FF, 0xFF00FF, 0xE6B8AF, 0xF4CCCC, 0xFCE5CD, 0xFFF2CC, 0xD9EAD3, 0xD0E0E3, 0xC9DAF8, 0xCFE2F3,
     0xD9D2E9, 0xEAD1DC, 0xDD7E6B, 0xEA9999, 0xF9CB9C, 0xFFE599, 0xB6D7A8, 0xA2C4C9, 0xA4C2F4, 0x9FC5E8, 0xB4A7D6, 0xD5A6BD, 0xCC4125, 0xE06666,
     0xF6B26B, 0xFFD966, 0x93C47D, 0x76A5AF, 0x6D9EEB, 0x6FA8DC, 0x8E7CC3, 0xC27BA0, 0xA61C00, 0xCC0000, 0xE69138, 0xF1C232, 0x6AA84F, 0x45818E,
-    0x3C78D8, 0x3D85C6, 0x674EA7, 0xA64D79,
+    0x3C78D8, 0x3D85C6, 0x674EA7, 0xA64D79, 0x85200C, 0x990000, 0xB45F06, 0xBF9000, 0x38761D, 0x134F5C, 0x1155CC, 0x0B5394, 0x351C75, 0x741B47,
+    0x5B0F00, 0x660000, 0x783F04, 0x7F6000, 0x274E13, 0x0C343D, 0x1C4587, 0x073763, 0x20124D, 0x4C1130,
 ];
 
 /// What a colour palette sets.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
     Text,
     Highlight,
@@ -637,8 +662,22 @@ fn pick_cmd(p: Pick, c: Option<Rgb>) -> Cmd {
     }
 }
 
-fn palette(pick: Pick) -> El {
-    let mut grid = col().gap(2.0).padding(8.0);
+/// A colour swatch: a 20 pt circle, ringed when it's near white.
+fn swatch(c: u32, on_press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    let light = (c >> 16 & 255) + (c >> 8 & 255) + (c & 255) > 690;
+    el().size(20.0, 20.0)
+        .radius(10.0)
+        .fill(Color::srgb(c))
+        .outline(if light { 1.0 } else { 0.0 }, 0.0, theme::border())
+        .hover(Color::srgba_u8(0, 0, 0, 40))
+        .help(format!("#{c:06X}"))
+        .on_press(on_press)
+}
+
+/// Docs' colour menu: reset, the 10 × 8 palette, and custom colours (recent ones, and "+" for a
+/// new one by its hex code).
+fn palette(s: &App, pick: Pick) -> El {
+    let mut grid = col().gap(2.0).padding(10.0);
     let none_label = if pick == Pick::Text { "Reset" } else { "None" };
     grid = grid.child(
         row()
@@ -653,19 +692,35 @@ fn palette(pick: Pick) -> El {
     for chunk in PALETTE.chunks(10) {
         let mut r = row().gap(2.0);
         for &c in chunk {
-            r = r.child(
-                el().size(20.0, 20.0)
-                    .radius(10.0)
-                    .fill(Color::srgb(c))
-                    .outline(1.0, 0.0, Color::srgb(0xDADCE0))
-                    .hover(Color::srgba_u8(0, 0, 0, 40))
-                    .help(format!("#{c:06X}"))
-                    .on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, pick_cmd(pick, Some(Rgb(c))), tx)),
-            );
+            r = r.child(swatch(c, move |s: &mut App, tx: &mut Tx| cmd::run(s, pick_cmd(pick, Some(Rgb(c))), tx)));
         }
         grid = grid.child(r);
     }
-    grid
+    let mut custom = row().gap(2.0).center_y();
+    for &c in s.prefs.custom_colors.iter().take(9) {
+        custom = custom.child(swatch(c, move |s: &mut App, tx: &mut Tx| cmd::run(s, pick_cmd(pick, Some(Rgb(c))), tx)));
+    }
+    custom = custom.child(
+        row()
+            .key(format!("custom-color-{pick:?}"))
+            .size(20.0, 20.0)
+            .center()
+            .radius(10.0)
+            .outline(1.0, 0.0, theme::outline())
+            .hover(theme::hover())
+            .child(icon(&ic::ADD, 14.0).color(theme::icon()))
+            .help("Custom colour")
+            .label("Custom colour")
+            .role("button")
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.menu = None;
+                s.dropdown = None;
+                s.link_edit = TextEdit::new("#");
+                s.dialog = Some(Dialog::CustomColor(pick));
+                tx.focus("custom-hex", true);
+            }),
+    );
+    grid.child(text("CUSTOM").font(TextStyle::new(11.0, 500.0)).color(theme::text_dim()).mt(6.0)).child(custom)
 }
 
 /// Google Docs' toolbar: a rounded pill of tools.
@@ -727,11 +782,11 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Align::Right => &ic::FORMAT_ALIGN_RIGHT,
         Align::Justify => &ic::FORMAT_ALIGN_JUSTIFY,
     };
-    let icon_btn = |i: &'static Icon, label: &'static str| row().size(28.0, 28.0).center().radius(4.0).hover(theme::hover()).child(icon(i, 20.0).color(theme::icon())).help(label).label(label);
+    let icon_btn = |i: &'static Icon, label: &'static str| row().size(30.0, 30.0).center().radius(4.0).hover(theme::hover()).child(icon(i, 20.0).color(theme::icon())).help(label).label(label);
     let color_btn = |i: &'static Icon, label: &'static str, bar: Color| {
-        col().size(28.0, 28.0).center().radius(4.0).hover(theme::hover()).help(label).label(label)
+        col().size(30.0, 30.0).center().radius(4.0).hover(theme::hover()).help(label).label(label)
             .child(icon(i, 18.0).color(theme::icon()))
-            .child(el().w(16.0).h(3.0).mt(-2.0).fill(bar))
+            .child(el().w(18.0).h(4.0).mt(-1.0).fill(bar))
     };
     let text_color = match caret.color {
         Some(Color_::Rgb(c)) => Color::srgb(c.0),
@@ -741,17 +796,17 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Some(Highlight::Rgb(c)) => Color::srgb(c.0),
         _ => Color::TRANSPARENT,
     };
-    let caret_btn = |label: &'static str| row().size(14.0, 28.0).center().radius(4.0).hover(theme::hover()).child(icon(&ic::ARROW_DROP_DOWN, 16.0).color(theme::icon())).help(label).label(label);
+    let caret_btn = |label: &'static str| row().size(12.0, 30.0).center().radius(4.0).hover(theme::hover()).child(icon(&ic::ARROW_DROP_DOWN, 16.0).color(theme::icon())).help(label).label(label);
     let bullet_menu = vec![MenuEntry::Custom(list_presets(ListKind::Bullet))];
     let number_menu = vec![MenuEntry::Custom(list_presets(ListKind::Numbered))];
     // Narrow windows drop the less used groups into an overflow menu: level 0 shows everything,
     // each further level moves another group there.
     let win_w = s.scroll.get()[2] + if s.prefs.show_outline { 240.0 } else { 0.0 };
-    let level = if win_w >= 1270.0 {
+    let level = if win_w >= 1340.0 {
         0
-    } else if win_w >= 1140.0 {
+    } else if win_w >= 1200.0 {
         1
-    } else if win_w >= 960.0 {
+    } else if win_w >= 1010.0 {
         2
     } else {
         3
@@ -762,7 +817,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .h(40.0)
         .px(8.0)
-        .gap(1.0)
+        .gap(2.0)
         .center_y()
         .radius(20.0)
         .fill(theme::toolbar())
@@ -779,16 +834,16 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     pill = pill.child(tool("t-find", &ic::SEARCH, "Find (Ctrl+F)", s.find_bar, Cmd::Find)).child(sep());
     if level < 3 {
-        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 74.0), zoom_entries, 100.0)).child(sep());
+        pill = pill.child(dropdown(s, k, layer, "dd-zoom", label_button(format!("{}%", (s.zoom * 100.0).round()), 76.0), zoom_entries, 100.0)).child(sep());
     } else {
         more.push(MenuEntry::item(icon_item("Zoom in", &ic::ZOOM_IN, Cmd::ZoomIn)));
         more.push(MenuEntry::item(icon_item("Zoom out", &ic::ZOOM_OUT, Cmd::ZoomOut)));
     }
     let small = level >= 2;
     pill = pill
-        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, if small { 92.0 } else { 108.0 }), style_entries, 200.0))
+        .child(dropdown(s, k, layer, "dd-style", label_button(style_name, if small { 100.0 } else { 122.0 }), style_entries, 240.0))
         .child(sep())
-        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), if small { 86.0 } else { 100.0 }), font_entries, 220.0))
+        .child(dropdown(s, k, layer, "dd-font", label_button(font.clone(), if small { 86.0 } else { 104.0 }), font_entries, 240.0))
         .child(sep())
         .child(tool("t-size-down", &ic::REMOVE, "Decrease font size (Ctrl+Shift+,)", false, Cmd::SizeDown))
         .child(dropdown(
@@ -796,7 +851,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             k,
             layer,
             "dd-size",
-            row().h(26.0).w(36.0).center().radius(4.0).outline(1.0, 0.0, Color::srgb(0x747775)).child(text(fmt_size(size)).font(theme::UI_SMALL).color(theme::text())),
+            row().h(24.0).w(34.0).mx(2.0).center().radius(4.0).outline(1.0, 0.0, theme::outline()).hover(theme::hover()).child(text(fmt_size(size)).font(theme::UI_MEDIUM).color(theme::text())),
             size_entries,
             70.0,
         ))
@@ -805,9 +860,9 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(tool("t-bold", &ic::FORMAT_BOLD, "Bold (Ctrl+B)", caret.bold == Some(true), Cmd::Bold))
         .child(tool("t-italic", &ic::FORMAT_ITALIC, "Italic (Ctrl+I)", caret.italic == Some(true), Cmd::Italic))
         .child(tool("t-underline", &ic::FORMAT_UNDERLINED, "Underline (Ctrl+U)", caret.underline.is_some_and(|u| u != Underline::None), Cmd::Underline))
-        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT, "Text color", text_color), vec![MenuEntry::Custom(palette(Pick::Text))], 240.0));
+        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT, "Text color", text_color), vec![MenuEntry::Custom(palette(s, Pick::Text))], 240.0));
     if level < 3 {
-        pill = pill.child(dropdown(s, k, layer, "dd-highlight", color_btn(&ic::INK_HIGHLIGHTER, "Highlight color", hl_color), vec![MenuEntry::Custom(palette(Pick::Highlight))], 240.0));
+        pill = pill.child(dropdown(s, k, layer, "dd-highlight", color_btn(&ic::INK_HIGHLIGHTER, "Highlight color", hl_color), vec![MenuEntry::Custom(palette(s, Pick::Highlight))], 240.0));
     }
     pill = pill.child(sep());
     if level < 2 {
@@ -859,10 +914,10 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(6.0)
         .center_y()
         .radius(16.0)
-        .fill(if suggesting { Color::srgb(0xCEEAD6) } else { Color::TRANSPARENT })
+        .fill(if suggesting { Color::srgba_u8(52, 168, 83, 50) } else { Color::TRANSPARENT })
         .hover(theme::hover())
-        .child(icon(if suggesting { &ic::RATE_REVIEW } else { &ic::EDIT }, 18.0).color(if suggesting { Color::srgb(0x137333) } else { theme::icon() }))
-        .children((win_w >= 1400.0).then(|| text(if suggesting { "Suggesting" } else { "Editing" }).font(theme::UI_MEDIUM).color(if suggesting { Color::srgb(0x137333) } else { theme::text() })))
+        .child(icon(if suggesting { &ic::RATE_REVIEW } else { &ic::EDIT }, 18.0).color(if suggesting { theme::suggest() } else { theme::icon() }))
+        .children((win_w >= 1400.0).then(|| text(if suggesting { "Suggesting" } else { "Editing" }).font(theme::UI_MEDIUM).color(if suggesting { theme::suggest() } else { theme::text() })))
         .child(icon(&ic::ARROW_DROP_DOWN, 18.0).color(theme::icon()))
         .help("Editing mode")
         .label("Editing mode");
@@ -877,7 +932,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         false,
         Cmd::ToggleChrome,
     ));
-    row().w_full().px(12.0).pt(if s.show_chrome { 0.0 } else { 8.0 }).pb(6.0).fill(theme::bg()).child(pill.clip_soft(0.0))
+    row().w_full().px(16.0).pt(if s.show_chrome { 4.0 } else { 8.0 }).pb(8.0).fill(theme::bg()).child(pill.clip_soft(0.0))
 }
 
 /// The list style picker: a grid of previews, Google Docs' bullet and numbering menus.
@@ -925,7 +980,7 @@ fn fmt_size(p: f32) -> String {
 
 /// The document outline: headings, click to go there.
 pub fn outline(s: &App) -> El {
-    let mut list = col().gap(2.0).w_full();
+    let mut list = col().w_full();
     // Collect headings first so we know which ones have children (collapsible) and which section the caret is inside.
     let mut headings: Vec<(usize, u8, String)> = Vec::new();
     for (i, b) in s.ed.doc.body.iter().enumerate() {
@@ -970,23 +1025,27 @@ pub fn outline(s: &App) -> El {
         } else {
             el().size(18.0, 18.0)
         };
+        // Docs' outline: a guide line down the left, blue beside the heading the caret is under.
         list = list.child(
             row()
                 .w_full()
-                .h(28.0)
-                .pl(4.0 + level as f32 * 10.0)
-                .pr(8.0)
-                .gap(2.0)
+                .h(36.0)
                 .center_y()
-                .radius(14.0)
-                .fill(if current { theme::active() } else { Color::TRANSPARENT })
-                .hover(theme::hover())
-                .child(chev)
+                .child(el().w(2.0).h(if current { 16.0 } else { 36.0 }).fill(if current { theme::accent() } else { theme::track() }))
                 .child(
-                    text(label.clone())
-                        .font(if level == 0 { theme::UI_MEDIUM } else { theme::UI_SMALL })
-                        .color(if current { theme::accent() } else { theme::text() })
-                        .truncate(),
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(32.0)
+                        .ml(6.0)
+                        .pl(level as f32 * 12.0)
+                        .pr(8.0)
+                        .gap(2.0)
+                        .center_y()
+                        .radius(4.0)
+                        .hover(theme::hover())
+                        .child(chev)
+                        .child(text(label.clone()).font(theme::UI).color(if current { theme::accent() } else { theme::text_dim() }).truncate()),
                 )
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     let p = Pos::body(&[i as u32], 0);
@@ -1003,7 +1062,7 @@ pub fn outline(s: &App) -> El {
         );
     }
     if headings.is_empty() {
-        list = list.child(text("Headings you add to the document will appear here.").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
+        list = list.child(text("Headings you add to the document will appear here.").font(TextStyle::new(13.0, 400.0).lh(16.0)).color(theme::text_dim()).wrap());
     }
     col()
         .w(240.0)
@@ -1028,9 +1087,8 @@ pub fn outline(s: &App) -> El {
                         .help("Hide the outline")
                         .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleOutline, tx)),
                 )
-                .child(text("Outline").font(rune::tok::TextStyle::new(15.0, 500.0)).color(theme::text())),
+                .child(text("Outline").font(theme::UI_MEDIUM).color(theme::text_dim())),
         )
-        .child(el().w_full().h(1.0).fill(theme::border()))
         .child(col().w_full().scroll(rune::ScrollSpec::default()).grow(1.0).min_h(0.0).child(list))
 }
 
@@ -1052,31 +1110,30 @@ pub fn ruler(s: &App) -> El {
     let Some(page) = s.layout.pages.get(pi).or(s.layout.pages.first()) else { return el() };
     let w = page.w * k;
     let blue = theme::accent();
-    let mut r = el().key("ruler").w(w).h(24.0).fill(theme::panel()).outline(1.0, 0.0, theme::border());
-    // Margins shaded.
+    const H: f32 = 20.0;
+    let mut r = el().key("ruler").w(w).h(H);
     let (ml, mr) = match s.ruler_drag {
         Some((RulerMark::MarginLeft, x)) => (x, page.margin_right),
         Some((RulerMark::MarginRight, x)) => (page.margin_left, page.w - x),
         _ => (page.margin_left, page.margin_right),
     };
-    let margin_fill = if theme::is_dark() { Color::srgb(0x2D3138) } else { Color::srgb(0xE8EAED) };
-    r = r.child(el().absolute(0.0, 0.0).size(ml * k, 24.0).fill(margin_fill));
-    r = r.child(el().absolute(w - mr * k, 0.0).size(mr * k, 24.0).fill(margin_fill));
-    // Ticks every eighth of an inch, half-inch marks taller, numbers every inch from the margin.
+    // Ticks every eighth of an inch, half inches taller, numbers every inch from the margin; as
+    // in Docs the margins show only in the ticks' tone (darker outside the text).
     let left = ml;
     let step = 9.0;
     let mut t = -((left / step).floor()) * step;
-    while left + t <= page.w {
+    while left + t <= page.w + 0.01 {
         let x = (left + t) * k;
         let inch = (t / 72.0).round();
         let is_inch = (t - inch * 72.0).abs() < 0.1;
+        let in_margin = left + t < ml - 0.1 || left + t > page.w - mr + 0.1;
         if is_inch && inch != 0.0 {
-            r = r.child(text(format!("{}", (inch as i32).abs())).font(rune::tok::TextStyle::new(10.0, 400.0)).color(theme::text_dim()).absolute(x - 3.0, 5.0));
-        } else if !is_inch {
+            let label = format!("{}", (inch as i32).abs());
+            r = r.child(text(label).font(TextStyle::new(11.0, 400.0)).color(theme::text_dim()).absolute(x - 3.0, 1.0));
+        } else if !is_inch || inch == 0.0 {
             let half = (t / 36.0 - (t / 36.0).round()).abs() < 0.01;
-            let quarter = (t / 18.0 - (t / 18.0).round()).abs() < 0.01;
-            let h = if half { 7.0 } else if quarter { 4.0 } else { 2.0 };
-            r = r.child(el().absolute(x, 24.0 - h - 4.0).size(1.0, h).fill(Color::srgb(0xA8ABB0)));
+            let h = if half { 8.0 } else { 4.0 };
+            r = r.child(el().absolute(x, H - h - 1.0).size(1.0, h).fill(if in_margin { theme::outline() } else { theme::divider() }));
         }
         t += step;
     }
@@ -1096,17 +1153,21 @@ pub fn ruler(s: &App) -> El {
             Some((RulerMark::Right, x)) => rx = x,
             _ => {}
         }
-        r = r.child(el().absolute(fx * k - 6.0, 1.0).size(12.0, 4.0).fill(blue).radius(1.0).help("First line indent").cursor(rune::Cursor::ResizeEw));
-        r = r.child(icon(&ic::ARROW_DROP_DOWN, 22.0).color(blue).absolute(lx * k - 11.0, 6.0).help("Left indent"));
-        r = r.child(icon(&ic::ARROW_DROP_DOWN, 22.0).color(blue).absolute(rx * k - 11.0, 6.0).help("Right indent"));
+        r = r.child(el().absolute(fx * k - 6.0, 0.0).size(12.0, 4.0).fill(blue).radius(1.0).help("First line indent").cursor(rune::Cursor::ResizeEw));
+        r = r.child(icon(&ic::ARROW_DROP_DOWN, 24.0).color(blue).absolute(lx * k - 12.0, -3.0).help("Left indent"));
+        r = r.child(icon(&ic::ARROW_DROP_DOWN, 24.0).color(blue).absolute(rx * k - 12.0, -3.0).help("Right indent"));
     }
     if let Some((_, x)) = s.ruler_drag {
-        r = r.child(el().absolute(x * k, 0.0).size(1.0, 24.0).fill(blue));
+        r = r.child(el().absolute(x * k, 0.0).size(1.0, H).fill(blue));
     }
     let r = r.cursor(rune::Cursor::Default).on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| ruler_drag(s, pi, d, tx));
     // Over the page: the same origin the pages use (pages narrower than the widest center).
     let widest = s.layout.pages.iter().map(|p| p.w).fold(0.0, f32::max) * k;
-    row().w_full().h(28.0).pb(4.0).pl(s.page_origin() + (widest - w) / 2.0).fill(theme::bg()).child(r)
+    col()
+        .w_full()
+        .fill(theme::bg())
+        .child(row().w_full().h(H).pl(s.page_origin() + (widest - w) / 2.0).child(r))
+        .child(el().w_full().h(1.0).fill(theme::divider()))
 }
 
 fn ruler_drag(s: &mut App, pi: usize, d: &mut rune::Drag, tx: &mut Tx) {
@@ -1125,7 +1186,7 @@ fn ruler_drag(s: &mut App, pi: usize, d: &mut rune::Drag, tx: &mut Tx) {
             };
             if let Some((_, pp, _)) = s.layout.locate(&s.ed.sel.focus, s.caret_page) {
                 let g = &pp.layout.geom;
-                if d.y < 9.0 {
+                if d.y < 5.0 {
                     consider(RulerMark::First, pp.x + g.left + g.first, &mut best);
                 } else {
                     consider(RulerMark::Left, pp.x + g.left, &mut best);
@@ -1238,8 +1299,8 @@ pub fn find_bar(s: &App) -> Option<El> {
             .gap(4.0)
             .center_y()
             .radius(8.0)
-            .fill(Color::WHITE)
-            .shadow(2.0, 10.0, Color::srgba_u8(60, 64, 67, 70))
+            .fill(theme::panel())
+            .shadow(2.0, 10.0, Color::srgba_u8(0, 0, 0, if theme::is_dark() { 110 } else { 40 }))
             .child(input)
             .child(text(status).font(theme::UI_SMALL).color(theme::text_dim()).w(60.0))
             .child(el().w(1.0).h(24.0).fill(theme::divider()))
@@ -1296,15 +1357,16 @@ pub fn outline_button() -> El {
         .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleOutline, tx))
 }
 
+/// A dialog button: a filled pill (primary) or blue text (secondary), 40 pt tall.
 fn button(label: &str, primary: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     row()
-        .h(36.0)
-        .px(20.0)
+        .h(40.0)
+        .px(if primary { 24.0 } else { 12.0 })
         .center()
-        .radius(18.0)
+        .radius(20.0)
         .fill(if primary { theme::accent() } else { Color::TRANSPARENT })
-        .outline(if primary { 0.0 } else { 1.0 }, 0.0, theme::border())
         .hover(if primary { Color::srgba_u8(255, 255, 255, 30) } else { theme::hover() })
+        .focus_ring(2.0, 2.0, theme::accent())
         .child(text(label.to_owned()).font(theme::UI_MEDIUM).color(if primary { theme::on_accent() } else { theme::accent() }))
         .role("button")
         .label(label.to_owned())
@@ -1318,29 +1380,34 @@ fn button(label: &str, primary: bool, f: impl Fn(&mut App, &mut Tx) + 'static) -
         })
 }
 
+/// An outlined text field (Material 3: 40 pt, 4 pt corners, a blue edge while typing).
 fn field(edit: &TextEdit, key: &'static str, placeholder: &str, lens: fn(&mut App) -> &mut TextEdit) -> El {
     text_input(edit, theme::UI)
         .key(key)
         .single_line()
         .w_full()
-        .h(36.0)
-        .px(10.0)
+        .h(40.0)
+        .px(14.0)
+        .align_y(rune::Align::Center)
         .radius(4.0)
-        .outline(1.0, 0.0, Color::srgb(0x747775))
+        .outline(1.0, 0.0, theme::outline())
+        .focus_ring(2.0, -1.0, theme::accent())
+        .focus_ring_always()
         .placeholder(placeholder.to_owned(), theme::text_dim())
         .color(theme::text())
         .on_edit(lens)
 }
 
+/// A Material 3 dialog surface: 28 pt corners, a 24 pt title, 24 pt padding.
 fn card(title: &str, w: f32, body: El) -> El {
     col()
         .w(w)
         .padding(24.0)
         .gap(16.0)
-        .radius(16.0)
+        .radius(28.0)
         .fill(theme::panel())
-        .shadow(4.0, 24.0, Color::srgba_u8(0, 0, 0, 60))
-        .child(text(title.to_owned()).font(rune::tok::TextStyle::new(22.0, 400.0)).color(theme::text()))
+        .shadow(4.0, 24.0, Color::srgba_u8(0, 0, 0, if theme::is_dark() { 110 } else { 50 }))
+        .child(text(title.to_owned()).font(TextStyle::new(24.0, 400.0).lh(32.0)).color(theme::text()))
         .child(body)
         .on_press(|_: &mut App| {})
 }
@@ -1447,13 +1514,7 @@ pub fn dialog(s: &App) -> Option<El> {
                             .center_y()
                             .cursor(rune::Cursor::Pointer)
                             .child(
-                                row()
-                                    .size(16.0, 16.0)
-                                    .center()
-                                    .radius(3.0)
-                                    .fill(if show_chip { theme::accent() } else { Color::TRANSPARENT })
-                                    .outline(1.5, 0.0, if show_chip { theme::accent() } else { theme::icon() })
-                                    .children(show_chip.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
+                                checkbox(show_chip),
                             )
                             .child(text("Display word count while typing").font(theme::UI).color(theme::text()))
                             .on_press(|s: &mut App, tx: &mut Tx| cmd::run(s, Cmd::ToggleWordCountChip, tx)),
@@ -1568,7 +1629,7 @@ pub fn dialog(s: &App) -> Option<El> {
             }
             card(
                 "Insert special characters",
-                560.0,
+                640.0,
                 col().gap(14.0).w_full().child(tabs).child(grid).child(row().w_full().child(spacer()).child(button("Done", true, |s, _| s.dialog = None))),
             )
         }
@@ -1861,7 +1922,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .gap(8.0)
                     .center_y()
                     .cursor(rune::Cursor::Pointer)
-                    .child(el().size(16.0, 16.0).radius(3.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }).center().children(on.then(|| text("✓").font(rune::tok::TextStyle::new(11.0, 700.0)).color(Color::WHITE))))
+                    .child(checkbox(on))
                     .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
                     .on_press(move |s: &mut App| f(s))
             };
@@ -1885,14 +1946,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .gap(8.0)
                     .center_y()
                     .cursor(rune::Cursor::Pointer)
-                    .child(
-                        el().size(16.0, 16.0)
-                            .radius(3.0)
-                            .outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() })
-                            .fill(if on { theme::accent() } else { Color::TRANSPARENT })
-                            .center()
-                            .children(on.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
-                    )
+                    .child(checkbox(on))
                     .child(text(label).font(theme::UI).color(theme::text()))
                     .on_press(move |s: &mut App| f(s))
             };
@@ -2174,14 +2228,7 @@ pub fn dialog(s: &App) -> Option<El> {
                             .gap(8.0)
                             .center_y()
                             .cursor(rune::Cursor::Pointer)
-                            .child(
-                                el().size(16.0, 16.0)
-                                    .radius(3.0)
-                                    .outline(1.5, 0.0, if d.sep { theme::accent() } else { theme::icon() })
-                                    .fill(if d.sep { theme::accent() } else { Color::TRANSPARENT })
-                                    .center()
-                                    .children(d.sep.then(|| rune::icon(&ic::CHECK, 12.0).color(Color::WHITE))),
-                            )
+                            .child(checkbox(d.sep))
                             .child(text("Line between columns").font(theme::UI).color(theme::text()))
                             .on_press(|s: &mut App| s.columns_dialog.sep = !s.columns_dialog.sep),
                     )
@@ -2192,6 +2239,33 @@ pub fn dialog(s: &App) -> Option<El> {
                             .child(spacer())
                             .child(button("Cancel", false, |s, _| s.dialog = None))
                             .child(button("Apply", true, |s, _| cmd::apply_columns(s))),
+                    ),
+            )
+        }
+        Dialog::CustomColor(pick) => {
+            let pick = *pick;
+            let parsed = crate::agent_cmds::parse_color(&s.link_edit.text).ok();
+            card(
+                "Custom colour",
+                340.0,
+                col()
+                    .gap(16.0)
+                    .w_full()
+                    .child(
+                        row()
+                            .gap(12.0)
+                            .center_y()
+                            .w_full()
+                            .child(el().size(40.0, 40.0).radius(20.0).fill(parsed.map_or(Color::TRANSPARENT, |c| Color::srgb(c.0))).outline(1.0, 0.0, theme::border()))
+                            .child(el().grow(1.0).child(field(&s.link_edit, "custom-hex", "#RRGGBB", |s| &mut s.link_edit).on_submit(move |s: &mut App, tx: &mut Tx| apply_custom_color(s, pick, tx)))),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .child(spacer())
+                            .child(button("Cancel", false, |s, _| s.dialog = None))
+                            .child(button("OK", true, move |s, tx| apply_custom_color(s, pick, tx))),
                     ),
             )
         }
@@ -2313,7 +2387,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .cursor(rune::Cursor::Pointer)
                     .fill(if on { theme::active() } else { Color::TRANSPARENT })
                     .hover(theme::hover())
-                    .child(el().size(14.0, 14.0).radius(7.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
+                    .child(radio(on))
                     .child(text(label).font(theme::UI).color(theme::text()))
                     .on_press(move |s: &mut App| s.print_dialog.dest = idx)
             };
@@ -2328,7 +2402,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .gap(6.0)
                     .center_y()
                     .cursor(rune::Cursor::Pointer)
-                    .child(el().size(14.0, 14.0).radius(7.0).outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() }).fill(if on { theme::accent() } else { Color::TRANSPARENT }))
+                    .child(radio(on))
                     .child(text(label.to_owned()).font(theme::UI).color(theme::text()))
                     .on_press(move |s: &mut App| f(s))
             };
@@ -2517,7 +2591,7 @@ pub fn dialog(s: &App) -> Option<El> {
             .w_full()
             .h_full()
             .center()
-            .fill(if side { Color::TRANSPARENT } else { Color::srgba_u8(32, 33, 36, 90) })
+            .fill(if side { Color::TRANSPARENT } else { theme::scrim() })
             .child(body)
             .on_press(|s: &mut App| {
                 if !matches!(s.dialog, Some(Dialog::Unsaved(_))) {
@@ -2734,22 +2808,48 @@ fn pin_label(s: &App) -> String {
 }
 
 /// A pill-shaped toggle used in the formatting dialogs.
+/// A Material 3 checkbox: 18 pt, 2 pt edge, blue with a white tick when on.
+fn checkbox(on: bool) -> El {
+    el().size(18.0, 18.0)
+        .radius(2.0)
+        .outline(2.0, 0.0, if on { theme::accent() } else { theme::icon() })
+        .fill(if on { theme::accent() } else { Color::TRANSPARENT })
+        .center()
+        .children(on.then(|| rune::icon(&ic::CHECK, 14.0).color(theme::on_accent())))
+}
+
+/// A Material 3 radio button: 20 pt ring, 10 pt dot when on.
+fn radio(on: bool) -> El {
+    el().size(20.0, 20.0)
+        .radius(10.0)
+        .outline(2.0, 0.0, if on { theme::accent() } else { theme::icon() })
+        .center()
+        .children(on.then(|| el().size(10.0, 10.0).radius(5.0).fill(theme::accent())))
+}
+
+fn apply_custom_color(s: &mut App, pick: Pick, tx: &mut Tx) {
+    let Ok(c) = crate::agent_cmds::parse_color(&s.link_edit.text) else {
+        s.toast("Type a colour as #RRGGBB");
+        return;
+    };
+    s.dialog = None;
+    s.prefs.custom_colors.retain(|&x| x != c.0);
+    s.prefs.custom_colors.insert(0, c.0);
+    s.prefs.custom_colors.truncate(9);
+    s.prefs.save();
+    tx.blur();
+    cmd::run(s, pick_cmd(pick, Some(c)), tx);
+}
+
 /// A checkbox and its label.
 fn check_row(label: &'static str, on: bool, f: fn(&mut App)) -> El {
     row()
-        .gap(8.0)
+        .gap(12.0)
         .center_y()
         .cursor(rune::Cursor::Pointer)
         .role("checkbox")
         .label(label)
-        .child(
-            el().size(16.0, 16.0)
-                .radius(3.0)
-                .outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() })
-                .fill(if on { theme::accent() } else { Color::TRANSPARENT })
-                .center()
-                .children(on.then(|| rune::icon(&ic::CHECK, 12.0).color(theme::on_accent()))),
-        )
+        .child(checkbox(on))
         .child(text(label).font(theme::UI).color(theme::text()))
         .on_press(f)
 }
@@ -2757,18 +2857,12 @@ fn check_row(label: &'static str, on: bool, f: fn(&mut App)) -> El {
 /// A radio button and its label.
 fn radio_row(label: &'static str, on: bool, f: fn(&mut App)) -> El {
     row()
-        .gap(8.0)
+        .gap(12.0)
         .center_y()
         .cursor(rune::Cursor::Pointer)
         .role("radio")
         .label(label)
-        .child(
-            el().size(18.0, 18.0)
-                .radius(9.0)
-                .outline(2.0, 0.0, if on { theme::accent() } else { theme::icon() })
-                .center()
-                .children(on.then(|| el().size(8.0, 8.0).radius(4.0).fill(theme::accent()))),
-        )
+        .child(radio(on))
         .child(text(label).font(theme::UI).color(theme::text()))
         .on_press(f)
 }

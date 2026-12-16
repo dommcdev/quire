@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rune::{App as RuneApp, AppSpec, CloseResponse, Cx, El, ImageCache, Tx, WakeKey, Waker, col, row};
-use rune_kit::Kit;
 
 use state::{AfterSave, App, Dialog};
 
@@ -31,13 +30,13 @@ const AUTOSAVE_SECS: f64 = 30.0;
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     theme::set_dark(s.prefs.dark_mode);
     theme::set_dark_pages(s.prefs.dark_mode && s.prefs.dark_pages);
-    let k = Kit::neutral(s.prefs.dark_mode);
+    let k = theme::kit(s.prefs.dark_mode);
     let mut layer = Vec::new();
     let header = s.show_chrome.then(|| chrome::header(s, &k, &mut layer));
     let toolbar = chrome::toolbar(s, &k, &mut layer);
     // Overlays on the document: find bar (top right), word count (bottom left), outline button.
     let [_, vh, vw] = s.scroll.get();
-    let ruler_h = if s.prefs.show_ruler { 28.0 } else { 0.0 };
+    let ruler_h = if s.prefs.show_ruler { 21.0 } else { 0.0 };
     let mut overlays: Vec<El> = Vec::new();
     if let Some(f) = chrome::find_bar(s) {
         overlays.push(f.absolute((vw - 480.0).max(8.0), ruler_h + 8.0));
