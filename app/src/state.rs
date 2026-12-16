@@ -57,6 +57,10 @@ pub enum Dialog {
     Preferences,
     /// Offer to recover an autosaved crash-recovery snapshot.
     Recover,
+    /// Insert > Page numbers > More options.
+    PageNumbers,
+    /// Tools > Spelling and grammar check, on `App::spell_word`.
+    Spelling,
     Error(String),
 }
 
@@ -73,6 +77,14 @@ pub struct PrefsDialog {
     pub subs: Vec<(String, String)>,
     pub new_from: TextEdit,
     pub new_to: TextEdit,
+}
+
+/// Page number options: show on the first page, restart at `start`.
+#[derive(Clone, Debug, Default)]
+pub struct PageNumDialog {
+    pub first_page: bool,
+    pub restart: bool,
+    pub start: TextEdit,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -347,6 +359,13 @@ pub struct App {
     pub autosave_version: u64,
     /// Pending crash-recovery snapshot awaiting user decision.
     pub recovery_prompt: Option<crate::history::Recovery>,
+    pub full_screen: bool,
+    /// Formatting copied with Ctrl+Alt+C.
+    pub copied_format: Option<(Arc<CharProps>, Option<Arc<str>>)>,
+    /// The spelling dialog's word, and words it was told to ignore.
+    pub spell_word: Option<String>,
+    pub spell_ignored: std::collections::HashSet<String>,
+    pub page_num_dialog: PageNumDialog,
 }
 
 impl Default for App {
@@ -452,6 +471,11 @@ impl App {
             last_autosave: 0.0,
             autosave_version: 0,
             recovery_prompt: None,
+            full_screen: false,
+            copied_format: None,
+            spell_word: None,
+            spell_ignored: Default::default(),
+            page_num_dialog: Default::default(),
         };
         app.relayout_initial();
         app

@@ -166,6 +166,32 @@ pub enum Cmd {
     About,
     Quit,
     Escape,
+    /// Dark mode draws the pages dark too (on screen only).
+    ToggleDarkPages,
+    /// View > Theme: light (0), dark (1), dark with dark pages (2).
+    Theme(u8),
+    ToggleFullScreen,
+    /// Insert > Emoji (the special characters dialog on its emoji tabs).
+    Emoji,
+    /// Insert > Page numbers > More options (start at, show on first page).
+    PageNumberOptions,
+    ToggleKeepWithNext,
+    ToggleKeepLines,
+    /// "Prevent single lines" (widow and orphan control).
+    ToggleWidowControl,
+    /// Copy the caret's formatting (Ctrl+Alt+C) and paste it onto the selection (Ctrl+Alt+V).
+    CopyFormat,
+    PasteFormat,
+    /// Split the caret's cell into two columns.
+    SplitCell,
+    /// Replace the selected image with a picture from a file, keeping its width.
+    ReplaceImage,
+    /// Tools > Spelling and grammar check: step through misspellings.
+    SpellingCheck,
+    /// File > Make a copy: save a copy elsewhere, keeping this document open.
+    MakeCopy,
+    /// File > Rename: edit the title.
+    Rename,
 }
 
 /// Runs a command; returns whether it changed visible state.
@@ -461,10 +487,8 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.paint_format = if s.paint_format.is_some() {
                 None
             } else {
-                let props = s.ed.doc.para_at(s.ed.sel.start()).map(|p| p.props_at(if s.ed.sel.is_collapsed() { s.ed.sel.focus.off() } else { s.ed.sel.start().off() + 1 }.min(p.len()))).unwrap_or_default();
-                let style = s.ed.doc.para_at(s.ed.sel.start()).and_then(|p| p.props.style.clone());
                 s.toast("Select text to paint the formatting onto");
-                Some((props, style))
+                Some(caret_format(s))
             };
         }
         Cmd::InsertImage => {
@@ -863,6 +887,100 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 tx.quit();
             }
         }
+        Cmd::ToggleDarkPages => {
+            s.prefs.dark_pages = !s.prefs.dark_pages;
+            if s.prefs.dark_pages && !s.prefs.dark_mode {
+                s.prefs.dark_mode = true;
+                crate::theme::set_dark(true);
+            }
+            s.prefs.save();
+        }
+        Cmd::Theme(t) => {
+            s.prefs.dark_mode = t > 0;
+            s.prefs.dark_pages = t == 2;
+            crate::theme::set_dark(s.prefs.dark_mode);
+            s.prefs.save();
+        }
+        Cmd::ToggleFullScreen => {
+            s.full_screen = !s.full_screen;
+            tx.set_full_screen(s.full_screen);
+        }
+        Cmd::Emoji => s.dialog = Some(Dialog::SpecialChars(crate::chrome::EMOJI_TAB)),
+        Cmd::PageNumberOptions => {
+            let sect = caret_section(s);
+            s.page_num_dialog = crate::state::PageNumDialog {
+                first_page: !sect.title_page,
+                restart: sect.page_num_start.is_some(),
+                start: TextEdit::new(sect.page_num_start.unwrap_or(1).to_string()),
+            };
+            s.dialog = Some(Dialog::PageNumbers);
+        }
+        Cmd::ToggleKeepWithNext => {
+            let on = current_para_props(s).keep_next != Some(true);
+            s.ed.format_para(move |p| p.keep_next = Some(on));
+        }
+        Cmd::ToggleKeepLines => {
+            let on = current_para_props(s).keep_lines != Some(true);
+            s.ed.format_para(move |p| p.keep_lines = Some(on));
+        }
+        Cmd::ToggleWidowControl => {
+            let on = current_para_props(s).widow_control == Some(false);
+            s.ed.format_para(move |p| p.widow_control = Some(on));
+        }
+        Cmd::CopyFormat => {
+            s.copied_format = Some(caret_format(s));
+            s.toast("Formatting copied");
+        }
+        Cmd::PasteFormat => {
+            if let Some(f) = s.copied_format.clone() {
+                s.paint_format = Some(f);
+                apply_paint(s, tx);
+            }
+        }
+        Cmd::SplitCell => split_cell(s),
+        Cmd::ReplaceImage => {
+            if s.ed.selected_image().is_none() {
+                s.toast("Select an image first.");
+                return;
+            }
+            let opts = FileDialogOptions::new().filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]);
+            tx.open_file(opts, |s: &mut App, r, tx| {
+                if let Ok(Some(path)) = r {
+                    match replace_image_file(s, &path) {
+                        Ok(()) => s.after_edit(tx),
+                        Err(e) => s.dialog = Some(Dialog::Error(e)),
+                    }
+                }
+            });
+        }
+        Cmd::SpellingCheck => {
+            if !s.prefs.spellcheck {
+                s.prefs.spellcheck = true;
+                s.prefs.save();
+            }
+            s.spell_ignored.clear();
+            next_misspelling(s);
+            s.dialog = Some(Dialog::Spelling);
+        }
+        Cmd::MakeCopy => {
+            let stem = format!("Copy of {}", s.title.text.trim().replace(['/', '\\'], "-"));
+            let ext = s.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()).filter(|e| e == "odt").unwrap_or_else(|| "docx".into());
+            let mut opts = FileDialogOptions::new().filter("Documents", &[ext.as_str()]);
+            opts.file_name = Some(format!("{stem}.{ext}"));
+            opts.directory = s.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
+            tx.save_file(opts, |s: &mut App, r, _tx| {
+                if let Ok(Some(path)) = r {
+                    match save_copy(s, &path) {
+                        Ok(()) => s.toast(format!("Saved a copy as {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
+                        Err(e) => s.dialog = Some(Dialog::Error(e)),
+                    }
+                }
+            });
+        }
+        Cmd::Rename => {
+            s.show_chrome = true;
+            tx.focus("title", true);
+        }
         Cmd::Escape => {
             if s.crop_mode.is_some() {
                 s.crop_mode = None;
@@ -902,6 +1020,7 @@ pub fn refresh_suggest_date(s: &mut App) {
 pub fn new_document(s: &mut App, tx: &mut Tx) {
     let images = s.images.take();
     let waker = s.waker.take();
+    let full_screen = s.full_screen;
     let prefs = std::mem::take(&mut s.prefs);
     let show_chrome = s.show_chrome;
     let fonts = std::mem::take(&mut s.fonts);
@@ -910,6 +1029,7 @@ pub fn new_document(s: &mut App, tx: &mut Tx) {
     *s = App::with_document(Document::default(), None);
     s.images = images;
     s.waker = waker;
+    s.full_screen = full_screen;
     s.prefs = prefs;
     s.show_chrome = show_chrome;
     s.fonts = fonts;
@@ -1059,7 +1179,7 @@ pub fn insert_image_file(s: &mut App, path: &std::path::Path, tx: &mut Tx) {
 }
 
 /// Inserts image bytes at the caret, `w`×`h` pixels shown at 96 dpi, fitted to the text width.
-pub fn insert_image_bytes(s: &mut App, bytes: Vec<u8>, ext: &str, w: u32, h: u32) {
+fn image_mime(ext: &str) -> (&str, &'static str) {
     let ext = if ext == "jpg" { "jpeg" } else { ext };
     let mime = match ext {
         "jpeg" => "image/jpeg",
@@ -1071,6 +1191,11 @@ pub fn insert_image_bytes(s: &mut App, bytes: Vec<u8>, ext: &str, w: u32, h: u32
         "wmf" => "image/x-wmf",
         _ => "image/png",
     };
+    (ext, mime)
+}
+
+pub fn insert_image_bytes(s: &mut App, bytes: Vec<u8>, ext: &str, w: u32, h: u32) {
+    let (ext, mime) = image_mime(ext);
     let max_w = units::twips_to_pt(s.ed.doc.final_section.text_width());
     let mut wpt = w.max(1) as f32 * 0.75;
     let mut hpt = h.max(1) as f32 * 0.75;
@@ -1313,6 +1438,18 @@ pub fn edit_caret_section(s: &mut App, f: impl FnOnce(&mut Section)) {
         }
         None => apply(Arc::make_mut(&mut s.ed.doc.final_section)),
     }
+}
+
+/// Applies the page number options dialog to the caret's section.
+pub fn apply_page_numbers_dialog(s: &mut App, tx: &mut Tx) {
+    let d = s.page_num_dialog.clone();
+    let start = d.start.text.trim().parse::<u32>().unwrap_or(1);
+    s.dialog = None;
+    edit_caret_section(s, |sect| {
+        sect.title_page = !d.first_page;
+        sect.page_num_start = d.restart.then_some(start);
+    });
+    s.after_edit(tx);
 }
 
 /// Applies the Columns dialog settings to the caret's section.
@@ -2316,6 +2453,106 @@ fn cell_color(s: &mut App, color: Option<Rgb>) {
 }
 
 /// Applies picked-up formatting (paint format) to the selection, or the word at the caret.
+/// The formatting at the caret (or the selection's first character) and its paragraph style.
+fn caret_format(s: &App) -> (Arc<CharProps>, Option<Arc<str>>) {
+    let props = s.ed.doc.para_at(s.ed.sel.start()).map(|p| p.props_at(if s.ed.sel.is_collapsed() { s.ed.sel.focus.off() } else { s.ed.sel.start().off() + 1 }.min(p.len()))).unwrap_or_default();
+    let style = s.ed.doc.para_at(s.ed.sel.start()).and_then(|p| p.props.style.clone());
+    (props, style)
+}
+
+/// Writes the document to `path` without making it the document's file.
+pub fn save_copy(s: &App, path: &std::path::Path) -> Result<(), String> {
+    let fmt = quire_formats::SaveFormat::from_name(&path.to_string_lossy()).unwrap_or(quire_formats::SaveFormat::Docx);
+    let bytes = quire_formats::save(&s.ed.doc, fmt).map_err(|e| format!("Couldn't save: {e}"))?;
+    std::fs::write(path, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))
+}
+
+/// Swaps the selected image's picture for the one in `path`, keeping its width and placement.
+pub fn replace_image_file(s: &mut App, path: &std::path::Path) -> Result<(), String> {
+    let (pos, _) = s.ed.selected_image().ok_or("Select an image first.")?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_else(|| "png".into());
+    let (w, h) = if ext == "svg" { svg_size(&bytes) } else { image_size(&bytes) }.ok_or("That file isn't a picture Quire can read.")?;
+    let (ext, mime) = image_mime(&ext);
+    let media = s.ed.doc.add_media(ext, mime, bytes.into());
+    s.ed.checkpoint(EditKind::Other);
+    s.ed.update_image(&pos, |img| {
+        img.cy = (img.cx as f64 * h as f64 / w.max(1) as f64).round() as quire_model::units::Emu;
+        img.media = media;
+        img.crop = [0.0; 4];
+        img.source_xml = None;
+    });
+    s.preload_images();
+    Ok(())
+}
+
+/// Splits the caret's cell into two columns: a new grid column beside it, which every other row
+/// spans.
+fn split_cell(s: &mut App) {
+    let pos = s.ed.sel.focus.clone();
+    let Some((tpath, r, c)) = Document::enclosing_table(&pos.path) else {
+        s.toast("Put the cursor in a table first.");
+        return;
+    };
+    let story = pos.story;
+    let grid = table_grid(s, story, &tpath);
+    let Some(t) = s.ed.doc.table(story, &tpath) else { return };
+    let cols = t.cell_cols(r);
+    let Some(&g) = cols.get(c) else { return };
+    let span = t.rows[r].cells.get(c).map_or(1, |cell| cell.span());
+    // The new grid column goes after the cell's last one.
+    let last = g + span - 1;
+    let rows = t.rows.len();
+    s.ed.checkpoint(EditKind::Other);
+    s.ed.doc.insert_column(story, &tpath, last, true);
+    if let Some(t) = s.ed.doc.table_mut(story, &tpath) {
+        if grid.len() > last {
+            let w = grid[last];
+            let mut g2 = grid.clone();
+            g2[last] = w / 2;
+            g2.insert(last + 1, w - w / 2);
+            t.grid = g2;
+            sync_cell_widths(t);
+        }
+        t.touch();
+    }
+    for row in 0..rows {
+        if row != r {
+            let _ = s.ed.doc.merge_cells(story, &tpath, (row, last), (row, last + 1));
+        }
+    }
+    s.ed.sel = Selection::caret(s.ed.doc.clamp(&pos));
+}
+
+/// Selects the next misspelled word after the selection (wrapping to the top once), for the
+/// spelling dialog; `None` in `spell_word` when there are none left.
+pub fn next_misspelling(s: &mut App) {
+    let paths = s.ed.doc.para_paths(Story::Body);
+    let start = if s.ed.sel.focus.story == Story::Body { s.ed.sel.end().clone() } else { s.ed.doc.story_start(Story::Body) };
+    let from = paths.iter().position(|p| *p == start.path).unwrap_or(0);
+    let order = (from..paths.len()).chain(0..=from.min(paths.len().saturating_sub(1)));
+    for (n, i) in order.enumerate() {
+        let path = &paths[i];
+        let Some(p) = s.ed.doc.para(Story::Body, path) else { continue };
+        let min = if n == 0 { start.off() } else { 0 };
+        let wrapped = n > 0 && i == from;
+        for &(a, b) in rune::spell::misspelled(&p.text, None).iter() {
+            if (n == 0 && a < min) || (wrapped && a >= start.off()) {
+                continue;
+            }
+            let word = p.text[a..b].to_owned();
+            if s.spell_ignored.contains(&word) {
+                continue;
+            }
+            let at = Pos::new(Story::Body, path.clone(), a);
+            s.ed.sel = Selection { anchor: at.clone(), focus: at.at(b) };
+            s.spell_word = Some(word);
+            return;
+        }
+    }
+    s.spell_word = None;
+}
+
 pub fn apply_paint(s: &mut App, tx: &mut Tx) {
     let Some((props, style)) = s.paint_format.take() else { return };
     s.ed.now = s.now;

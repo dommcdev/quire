@@ -2,6 +2,8 @@
 //!
 //! `quire [FILE]` opens a document. Headless: `quire --snap out.png [--scene NAME] [-- FILE]`.
 
+mod agent;
+mod agent_cmds;
 mod canvas;
 mod chrome;
 mod cmd;
@@ -9,6 +11,7 @@ mod comments;
 mod history;
 mod icons;
 mod keys;
+mod mcp;
 mod prefs;
 mod state;
 mod theme;
@@ -27,6 +30,7 @@ const AUTOSAVE_SECS: f64 = 30.0;
 
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     theme::set_dark(s.prefs.dark_mode);
+    theme::set_dark_pages(s.prefs.dark_mode && s.prefs.dark_pages);
     let k = Kit::neutral(s.prefs.dark_mode);
     let mut layer = Vec::new();
     let header = s.show_chrome.then(|| chrome::header(s, &k, &mut layer));
@@ -116,7 +120,7 @@ fn setup(s: &mut App, waker: Waker) {
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let prev = s.now;
     s.now = t;
-    let mut changed = false;
+    let mut changed = agent::drain(s, tx);
     let title = format!("{}{} – Quire", if s.ed.is_dirty() { "• " } else { "" }, s.display_name());
     if title != s.shown_title {
         tx.set_title(title.clone());
@@ -217,6 +221,10 @@ fn document_arg(args: Vec<String>) -> Option<PathBuf> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        std::process::exit(mcp::main(std::env::args().skip(2).collect()));
+    }
+    agent::prepare_ui_socket();
     let file = document_arg(std::env::args().skip(1).collect());
     let init_state = move || {
         let mut prefs = prefs::Prefs::load();
@@ -248,6 +256,8 @@ fn main() {
         theme::set_dark(s.prefs.dark_mode);
         if let Some(e) = err {
             s.dialog = Some(Dialog::Error(e));
+        } else if std::env::var_os("QUIRE_AGENT_LAUNCHED").is_some() {
+            // A window an agent opened doesn't stop to offer crash recovery.
         } else if let Some(rec) = history::find_recovery(s.path.as_deref()) {
             s.recovery_prompt = Some(rec);
             s.dialog = Some(Dialog::Recover);
@@ -270,6 +280,11 @@ fn main() {
             }),
             ("dark", |s| {
                 s.prefs.dark_mode = true;
+                theme::set_dark(true);
+            }),
+            ("dark-pages", |s| {
+                s.prefs.dark_mode = true;
+                s.prefs.dark_pages = true;
                 theme::set_dark(true);
             }),
             ("shape", |s| {
@@ -309,8 +324,10 @@ fn main() {
         ],
         ..AppSpec::new("Quire", (1280.0, 860.0), App::default, view)
     };
-    RuneApp::new_with(spec, init_state)
-        .on_ime(keys::on_ime)
+    let app = RuneApp::new_with(spec, init_state);
+    let handle = app.handle();
+    agent::start(std::sync::Arc::new(move || handle.wake()));
+    app.on_ime(keys::on_ime)
         .on_close_request(|s: &mut App, _tx: &mut Tx| {
             if s.ed.is_dirty() {
                 s.dialog = Some(Dialog::Unsaved(AfterSave::Quit));

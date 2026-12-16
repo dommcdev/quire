@@ -11,8 +11,14 @@ use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, 
 use crate::state::{App, DOC_SCROLL, PAGE_GAP};
 use crate::theme;
 
+/// A document colour for text and lines (see `theme::ink`).
 pub fn rgb(c: Rgb) -> Color {
-    Color::srgb(c.0)
+    theme::ink(c.0)
+}
+
+/// A document colour for fills (see `theme::paper`).
+fn fill_rgb(c: Rgb) -> Color {
+    theme::paper(c.0)
 }
 
 /// One run of text drawn with its baseline at `baseline` (page points).
@@ -125,7 +131,7 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
             if let Some(h) = st.highlight {
-                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, rgb(h), k));
+                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, fill_rgb(h), k));
             }
             let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
             let s = &sh.text[fa..fb];
@@ -243,7 +249,8 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
     for it in items {
         match it {
             Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
-            Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, rgb(*color), k)),
+            // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
+            Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
             Item::Line { x, y, w, h, color, style } => {
                 for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                     out.push(rect(x, y, w, h, rgb(*color), k));
@@ -282,6 +289,9 @@ fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool)
 }
 
 fn rgba(c: u32) -> Color {
+    if theme::dark_pages() {
+        return theme::paper(c >> 8).alpha(c as u8 as f32 / 255.0);
+    }
     Color::srgba_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
@@ -391,7 +401,7 @@ fn page_el(app: &App, i: usize) -> El {
     let mut kids: Vec<El> = Vec::with_capacity(256);
     let in_hf = matches!(app.ed.sel.focus.story, Story::HeaderFooter(_));
     if let Some(bg) = app.ed.doc.settings.page_color() {
-        kids.push(rect(0.0, 0.0, page.w, page.h, rgb(bg), k));
+        kids.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
     }
     draw_items(app, &page.hf_items, k, &mut kids, !in_hf);
     draw_items(app, &page.items, k, &mut kids, in_hf);
@@ -638,12 +648,12 @@ fn page_el(app: &App, i: usize) -> El {
         .instant_changes()
         .instant_entrances()
         .size(page.w * k, page.h * k)
-        .fill(app.ed.doc.settings.page_color().map(rgb).unwrap_or(Color::WHITE))
+        .fill(theme::page(app.ed.doc.settings.page_color().map(|c| c.0)))
         .clip_soft(0.0)
         .cursor(if app.paint_format.is_some() { Cursor::Copy } else { Cursor::Text })
         .children(kids);
     if !app.pageless {
-        e = e.shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38)).outline(1.0, 0.0, Color::srgb(0xE0E3E7));
+        e = e.shadow(1.0, 6.0, Color::srgba_u8(60, 64, 67, 38)).outline(1.0, 0.0, if theme::dark_pages() { Color::srgb(0x3C4043) } else { Color::srgb(0xE0E3E7) });
     }
     e
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| page_drag(s, i, d, tx))
@@ -1631,7 +1641,7 @@ pub fn document(s: &App, _cx: &mut Cx<App>) -> El {
         )
         .virtual_row_heights(move |s: &App, i| s.layout.pages.get(i).map(|p| p.h * s.k() + gap));
     let canvas_bg = if s.pageless {
-        s.ed.doc.settings.page_color().map(rgb).unwrap_or(Color::WHITE)
+        theme::page(s.ed.doc.settings.page_color().map(|c| c.0))
     } else {
         theme::bg()
     };

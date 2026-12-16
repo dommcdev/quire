@@ -53,6 +53,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .separator()
         .item(icon_item("Save", &ic::SAVE, Cmd::Save).shortcut("Ctrl+S"))
         .item(item("Save as…", Cmd::SaveAs).shortcut("Ctrl+Shift+S"))
+        .item(icon_item("Make a copy", &ic::CONTENT_COPY, Cmd::MakeCopy))
         .item(
             sub(
                 "Download",
@@ -69,6 +70,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::DOWNLOAD),
         )
+        .item(icon_item("Rename", &ic::EDIT, Cmd::Rename))
         .separator()
         .item(icon_item("Version history", &ic::HISTORY, Cmd::VersionHistory).shortcut("Ctrl+Alt+Shift+H"))
         .item(icon_item("Details", &ic::INFO, Cmd::Details))
@@ -101,9 +103,17 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
         .item(item("Show comments", Cmd::ToggleComments).checked(s.prefs.show_comments))
         .item(item("Pageless", Cmd::TogglePageless).checked(s.pageless))
-        .item(item("Dark mode", Cmd::ToggleDarkMode).checked(s.prefs.dark_mode))
+        .item(sub(
+            "Theme",
+            vec![
+                MenuEntry::item(item("Light", Cmd::Theme(0)).checked(!s.prefs.dark_mode).description("Light window, white pages")),
+                MenuEntry::item(item("Dark", Cmd::Theme(1)).checked(s.prefs.dark_mode && !s.prefs.dark_pages).description("Dark window, white pages")),
+                MenuEntry::item(item("Dark with dark pages", Cmd::Theme(2)).checked(s.prefs.dark_mode && s.prefs.dark_pages).description("Pages dark on screen; printing and PDFs stay as they are")),
+            ],
+        ).icon(&ic::DARK_MODE))
         .separator()
         .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
+        .item(item("Full screen", Cmd::ToggleFullScreen).checked(s.full_screen).shortcut("F11"))
         .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
     let insert = Menu::new("m-insert")
         .item(icon_item("Image…", &ic::IMAGE, Cmd::InsertImage))
@@ -113,6 +123,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .separator()
         .item(icon_item("Horizontal line", &ic::HORIZONTAL_RULE, Cmd::InsertHr))
         .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
+        .item(icon_item("Emoji", &ic::MOOD, Cmd::Emoji))
         .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
         .item(item("Time", Cmd::InsertTime))
         .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
@@ -172,6 +183,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Page X of Y (footer)", Cmd::PageXofY(true)),
                     MenuEntry::Separator,
                     entry("Page count", Cmd::InsertPageCount),
+                    entry("More options…", Cmd::PageNumberOptions),
                 ],
             )
             .icon(&ic::NUMBERS),
@@ -226,7 +238,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             )
             .icon(&ic::FORMAT_ALIGN_LEFT),
         )
-        .item(sub("Line & paragraph spacing", spacing_entries()).icon(&ic::FORMAT_LINE_SPACING))
+        .item(sub("Line & paragraph spacing", spacing_entries(s)).icon(&ic::FORMAT_LINE_SPACING))
         .item(
             sub(
                 "Columns",
@@ -273,6 +285,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::Separator,
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
+                    entry("Split cell", Cmd::SplitCell),
                     MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(Pick::Cell))], false)),
                     entry("Distribute columns", Cmd::DistributeColumns),
                     entry(&pin_label(s), Cmd::PinHeaderRows),
@@ -294,7 +307,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     .iter()
                     .enumerate()
                     .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
-                    .chain([MenuEntry::Separator, entry("Image options…", Cmd::ImageOptions), entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
+                    .chain([MenuEntry::Separator, entry("Image options…", Cmd::ImageOptions), entry("Replace image…", Cmd::ReplaceImage), entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
                     .collect(),
             )
             .icon(&ic::IMAGE),
@@ -312,6 +325,16 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"));
     let _ = in_table;
     let tools = Menu::new("m-tools")
+        .item(
+            sub(
+                "Spelling and grammar",
+                vec![
+                    MenuEntry::item(item("Spelling and grammar check", Cmd::SpellingCheck).shortcut("Ctrl+Alt+X")),
+                    MenuEntry::item(item("Show spelling suggestions", Cmd::ToggleSpelling).checked(s.prefs.spellcheck)),
+                ],
+            )
+            .icon(&ic::SPELLCHECK),
+        )
         .item(icon_item("Word count", &ic::TEXT_FIELDS, Cmd::WordCount).shortcut("Ctrl+Shift+C"))
         .item(
             sub(
@@ -326,7 +349,6 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .icon(&ic::RATE_REVIEW),
         )
         .item(icon_item("Compare documents…", &ic::ARTICLE, Cmd::CompareDocuments))
-        .item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck))
         .item(item("Automatic hyphenation", Cmd::ToggleHyphenation).checked(s.ed.doc.settings.auto_hyphenation))
         .item(
             sub(
@@ -417,17 +439,30 @@ fn table_grid(s: &App) -> El {
     grid.child(row().w_full().justify_center().pt(4.0).child(text(label).font(theme::UI_SMALL).color(theme::text_dim())))
 }
 
-fn spacing_entries() -> Vec<MenuEntry> {
+fn spacing_entries(s: &App) -> Vec<MenuEntry> {
+    let p = s.ed.doc.para_at(&s.ed.sel.focus).map(|p| s.ed.doc.styles.resolve_para(&p.props, &s.ed.doc.numbering)).unwrap_or_default();
+    let line = match p.line {
+        Some(LineSpacing::Multiple(m)) => Some(m),
+        None => Some(1.0),
+        _ => None,
+    };
+    let spacing = |label: &str, m: f32| MenuEntry::item(item(label, Cmd::LineSpacing(m)).checked(line.is_some_and(|l| (l - m).abs() < 0.01)));
+    let has_before = p.space_before.unwrap_or(0) > 0;
+    let has_after = p.space_after.unwrap_or(0) > 0;
     vec![
-        entry("Single", Cmd::LineSpacing(1.0)),
-        entry("1.15", Cmd::LineSpacing(1.15)),
-        entry("1.5", Cmd::LineSpacing(1.5)),
-        entry("Double", Cmd::LineSpacing(2.0)),
+        spacing("Single", 1.0),
+        spacing("1.15", 1.15),
+        spacing("1.5", 1.5),
+        spacing("Double", 2.0),
         MenuEntry::Separator,
-        entry("Add/remove space before paragraph", Cmd::ToggleSpaceBefore),
-        entry("Add/remove space after paragraph", Cmd::ToggleSpaceAfter),
+        entry(if has_before { "Remove space before paragraph" } else { "Add space before paragraph" }, Cmd::ToggleSpaceBefore),
+        entry(if has_after { "Remove space after paragraph" } else { "Add space after paragraph" }, Cmd::ToggleSpaceAfter),
         MenuEntry::Separator,
         entry("Custom spacing…", Cmd::CustomSpacing),
+        MenuEntry::Separator,
+        MenuEntry::item(item("Keep with next", Cmd::ToggleKeepWithNext).checked(p.keep_next == Some(true))),
+        MenuEntry::item(item("Keep lines together", Cmd::ToggleKeepLines).checked(p.keep_lines == Some(true))),
+        MenuEntry::item(item("Prevent single lines", Cmd::ToggleWidowControl).checked(p.widow_control != Some(false))),
     ]
 }
 
@@ -791,7 +826,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     pill = pill.child(dropdown(s, k, layer, "dd-align", icon_btn(align_icon, "Align"), align_entries, 150.0));
     if level < 3 {
         pill = pill
-            .child(dropdown(s, k, layer, "dd-spacing", icon_btn(&ic::FORMAT_LINE_SPACING, "Line & paragraph spacing"), spacing_entries(), 280.0))
+            .child(dropdown(s, k, layer, "dd-spacing", icon_btn(&ic::FORMAT_LINE_SPACING, "Line & paragraph spacing"), spacing_entries(s), 280.0))
             .child(tool("t-check", &ic::CHECKLIST, "Checklist (Ctrl+Shift+9)", list == Some(ListKind::Check), Cmd::List(ListKind::Check)))
             .child(tool("t-bullets", &ic::FORMAT_LIST_BULLETED, "Bulleted list (Ctrl+Shift+8)", list == Some(ListKind::Bullet), Cmd::List(ListKind::Bullet)))
             .child(dropdown(s, k, layer, "dd-bullets", caret_btn("Bullet styles"), bullet_menu, 190.0))
@@ -1507,10 +1542,11 @@ pub fn dialog(s: &App) -> Option<El> {
                 );
             }
             let mut grid = col().gap(4.0);
-            let chars: Vec<char> = SPECIAL[tab.min(SPECIAL.len() - 1)].1.chars().filter(|c| !c.is_whitespace()).collect();
+            let chars: Vec<&'static str> = SPECIAL[tab.min(SPECIAL.len() - 1)].1.split_whitespace().collect();
             for chunk in chars.chunks(12) {
                 let mut r = row().gap(4.0);
                 for &ch in chunk {
+                    let code = ch.chars().next().map_or(0, |c| c as u32);
                     r = r.child(
                         row()
                             .size(40.0, 40.0)
@@ -1519,7 +1555,7 @@ pub fn dialog(s: &App) -> Option<El> {
                             .outline(1.0, 0.0, theme::border())
                             .hover(theme::hover())
                             .child(text(ch.to_string()).font(rune::tok::TextStyle::new(20.0, 400.0)).color(theme::text()))
-                            .help(format!("U+{:04X}", ch as u32))
+                            .help(format!("U+{code:04X}"))
                             .on_press(move |s: &mut App, tx: &mut Tx| {
                                 s.ed.now = s.now;
                                 s.ed.type_text(&ch.to_string());
@@ -2159,6 +2195,97 @@ pub fn dialog(s: &App) -> Option<El> {
                     ),
             )
         }
+        Dialog::PageNumbers => {
+            let d = &s.page_num_dialog;
+            card(
+                "Page numbers",
+                360.0,
+                col()
+                    .gap(14.0)
+                    .w_full()
+                    .child(check_row("Show on first page", d.first_page, |s| s.page_num_dialog.first_page = !s.page_num_dialog.first_page))
+                    .child(text("Numbering").font(theme::UI_MEDIUM).color(theme::text()))
+                    .child(radio_row("Continue from previous section", !d.restart, |s| s.page_num_dialog.restart = false))
+                    .child(
+                        row()
+                            .gap(10.0)
+                            .center_y()
+                            .child(radio_row("Start at", d.restart, |s| s.page_num_dialog.restart = true))
+                            .child(el().w(72.0).child(field(&d.start, "pn-start", "1", |s| &mut s.page_num_dialog.start).on_submit(|s: &mut App, tx: &mut Tx| cmd::apply_page_numbers_dialog(s, tx)))),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .child(spacer())
+                            .child(button("Cancel", false, |s, _| s.dialog = None))
+                            .child(button("Apply", true, cmd::apply_page_numbers_dialog).key("pn-apply")),
+                    ),
+            )
+        }
+        Dialog::Spelling => {
+            let word = s.spell_word.clone();
+            let mut body = col().gap(12.0).w_full();
+            match &word {
+                None => body = body.child(text("No spelling errors found.").font(theme::UI).color(theme::text())),
+                Some(w) => {
+                    body = body.child(text(w.clone()).font(rune::tok::TextStyle::new(18.0, 500.0)).color(Color::srgb(0xD93025)));
+                    let sugg = rune::spell::suggest(w);
+                    let mut list = col().gap(2.0).w_full();
+                    if sugg.is_empty() {
+                        list = list.child(text("No suggestions").font(theme::UI_SMALL).color(theme::text_dim()));
+                    }
+                    for sg in sugg.iter().take(5) {
+                        let sg = sg.to_string();
+                        let label = sg.clone();
+                        list = list.child(
+                            row()
+                                .h(32.0)
+                                .px(10.0)
+                                .w_full()
+                                .center_y()
+                                .radius(6.0)
+                                .hover(theme::hover())
+                                .cursor(rune::Cursor::Pointer)
+                                .role("button")
+                                .label(format!("Change to {label}"))
+                                .child(text(label).font(theme::UI).color(theme::text()))
+                                .on_press(move |s: &mut App, tx: &mut Tx| {
+                                    s.ed.now = s.now;
+                                    s.ed.type_text(&sg);
+                                    s.ed.break_group();
+                                    s.after_edit(tx);
+                                    cmd::next_misspelling(s);
+                                }),
+                        );
+                    }
+                    body = body.child(list);
+                }
+            }
+            let actions = row().w_full().gap(8.0);
+            let actions = if word.is_some() {
+                actions
+                    .child(button("Ignore", false, |s, tx| {
+                        if let Some(w) = s.spell_word.clone() {
+                            s.spell_ignored.insert(w);
+                        }
+                        cmd::next_misspelling(s);
+                        s.after_move(tx);
+                    }))
+                    .child(button("Add to dictionary", false, |s, tx| {
+                        if let Some(w) = s.spell_word.clone() {
+                            rune::spell::learn(&w);
+                        }
+                        cmd::next_misspelling(s);
+                        s.after_move(tx);
+                    }))
+                    .child(spacer())
+                    .child(button("Close", true, |s, _| s.dialog = None))
+            } else {
+                actions.child(spacer()).child(button("Done", true, |s, _| s.dialog = None))
+            };
+            card("Spelling and grammar", 360.0, body.child(actions))
+        }
         Dialog::About => card(
             "Quire",
             420.0,
@@ -2360,11 +2487,14 @@ pub fn dialog(s: &App) -> Option<El> {
                 ("Comment", "Ctrl+Alt+M"),
                 ("Find / replace", "Ctrl+F / Ctrl+H"),
                 ("Paste without formatting", "Ctrl+Shift+V"),
+                ("Copy / paste formatting", "Ctrl+Alt+C / V"),
+                ("Spelling and grammar check", "Ctrl+Alt+X"),
                 ("Word count", "Ctrl+Shift+C"),
                 ("Zoom in / out", "Ctrl+= / Ctrl+-"),
                 ("Show outline", "Ctrl+Alt+A"),
                 ("Non-printing characters", "Ctrl+Shift+P"),
                 ("Compact mode (hide menus)", "Ctrl+Shift+F"),
+                ("Full screen", "F11"),
                 ("Suggesting / editing mode", "Ctrl+Alt+Shift+X / Z"),
                 ("Version history", "Ctrl+Alt+Shift+H"),
                 ("Crop the selected image", "Double-click it"),
@@ -2405,7 +2535,11 @@ const SPECIAL: &[(&str, &str)] = &[
     ("Greek", "α β γ δ ε ζ η θ ι κ λ μ ν ξ ο π ρ σ τ υ φ χ ψ ω Α Β Γ Δ Ε Ζ Η Θ Ι Κ Λ Μ Ν Ξ Ο Π Ρ Σ Τ Υ Φ Χ Ψ Ω"),
     ("Currency", "$ ¢ £ ¤ ¥ € ₹ ₽ ₩ ₪ ₫ ₱ ₴ ₸ ₺ ₿ ƒ ฿"),
     ("Latin", "À Á Â Ã Ä Å Æ Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô Õ Ö Ø Œ Ù Ú Û Ü Ý ß à á â ã ä å æ ç è é ê ë ì í î ï ñ ò ó ô õ ö ø œ ù ú û ü ý ÿ"),
+    ("Emoji", "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤔 🤨 😐 😑 😶 🙄 😏 😬 😌 😔 😴 😷 🤒 🤯 🥳 😎 🤓 😕 😟 😮 😲 😳 🥺 😢 😭 😱 😤 😡 👍 👎 👌 ✌️ 🤞 👏 🙌 🙏 💪 👋 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💯 ✅ ❌ ⚠️ ❓ ❗ ⭐ 🌟 ✨ 🔥 💡 📌 📎 📝 📄 📅 📊 📈 📉 🔍 🔒 🔑 ⏰ ⌛ 🎉 🎁 🏆 🚀 ✈️ 🚗 🏠 🌍 ☀️ 🌧️ ⛄ 🌈 🌸 🌳 🍎 🍕 ☕ 🐶 🐱 🐻 🐼 🦊 🐸"),
 ];
+
+/// The special characters dialog's emoji tab (Insert > Emoji).
+pub const EMOJI_TAB: usize = SPECIAL.len() - 1;
 
 fn human_size(b: u64) -> String {
     match b {
@@ -2600,6 +2734,45 @@ fn pin_label(s: &App) -> String {
 }
 
 /// A pill-shaped toggle used in the formatting dialogs.
+/// A checkbox and its label.
+fn check_row(label: &'static str, on: bool, f: fn(&mut App)) -> El {
+    row()
+        .gap(8.0)
+        .center_y()
+        .cursor(rune::Cursor::Pointer)
+        .role("checkbox")
+        .label(label)
+        .child(
+            el().size(16.0, 16.0)
+                .radius(3.0)
+                .outline(1.5, 0.0, if on { theme::accent() } else { theme::icon() })
+                .fill(if on { theme::accent() } else { Color::TRANSPARENT })
+                .center()
+                .children(on.then(|| rune::icon(&ic::CHECK, 12.0).color(theme::on_accent()))),
+        )
+        .child(text(label).font(theme::UI).color(theme::text()))
+        .on_press(f)
+}
+
+/// A radio button and its label.
+fn radio_row(label: &'static str, on: bool, f: fn(&mut App)) -> El {
+    row()
+        .gap(8.0)
+        .center_y()
+        .cursor(rune::Cursor::Pointer)
+        .role("radio")
+        .label(label)
+        .child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .outline(2.0, 0.0, if on { theme::accent() } else { theme::icon() })
+                .center()
+                .children(on.then(|| el().size(8.0, 8.0).radius(4.0).fill(theme::accent()))),
+        )
+        .child(text(label).font(theme::UI).color(theme::text()))
+        .on_press(f)
+}
+
 fn chip(label: &str, on: bool, f: impl Fn(&mut App) + 'static) -> El {
     row()
         .h(28.0)
@@ -2889,7 +3062,7 @@ fn page_colors(s: &App) -> El {
     r
 }
 
-fn apply_page_setup(s: &mut App, tx: &mut Tx) {
+pub fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     let parse = |t: &TextEdit| t.text.trim().trim_end_matches(['"', 'i', 'n']).trim().parse::<f32>().ok().filter(|v| (0.0..=5.0).contains(v)).map(|v| (v * 1440.0).round() as i32);
     let m: Vec<Option<i32>> = s.setup_fields.iter().map(parse).collect();
     let (landscape, paper) = (s.setup_landscape, PAPERS.get(s.setup_paper).map(|p| (p.1, p.2)));
@@ -2983,7 +3156,7 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         for (k, label) in IMAGE_MODES.iter().enumerate() {
             m = m.item(item(label, Cmd::ImageWrap(k as u8)).checked(mode == k as u8));
         }
-        m = m.separator().item(item("Image options…", Cmd::ImageOptions).icon(&crate::icons::TUNE)).item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
+        m = m.separator().item(item("Image options…", Cmd::ImageOptions).icon(&crate::icons::TUNE)).item(item("Replace image…", Cmd::ReplaceImage)).item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
         if img.cropped() {
             m = m.item(item("Reset crop", Cmd::ImageResetCrop));
         }
@@ -3020,6 +3193,10 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Delete row", Cmd::DeleteRow))
             .item(item("Delete column", Cmd::DeleteCol))
             .item(item("Delete table", Cmd::DeleteTable))
+            .separator()
+            .item(item("Merge cells", Cmd::MergeCells))
+            .item(item("Unmerge cells", Cmd::UnmergeCells))
+            .item(item("Split cell", Cmd::SplitCell))
             .separator()
             .item(item("Distribute columns", Cmd::DistributeColumns))
             .item(item(&pin_label(s), Cmd::PinHeaderRows))

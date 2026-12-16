@@ -15,6 +15,8 @@ pub struct Prefs {
     pub nonprinting: bool,
     pub show_comments: bool,
     pub dark_mode: bool,
+    /// Dark mode draws the pages dark too (on screen only).
+    pub dark_pages: bool,
     /// The name comments are made under.
     pub author: String,
     /// Automatic text substitutions `(replace, with)`.
@@ -81,6 +83,7 @@ impl Default for Prefs {
             nonprinting: false,
             show_comments: true,
             dark_mode: false,
+            dark_pages: false,
             author: default_author(),
             substitutions: default_substitutions(),
             recent: Vec::new(),
@@ -120,6 +123,7 @@ impl Prefs {
                 "nonprinting" => p.nonprinting = on,
                 "comments" => p.show_comments = on,
                 "dark_mode" => p.dark_mode = on,
+                "dark_pages" => p.dark_pages = on,
                 "author" if !v.trim().is_empty() => p.author = v.trim().to_owned(),
                 "sub_custom" => custom_subs = on,
                 "sub" => {
@@ -144,7 +148,7 @@ impl Prefs {
         let Some(f) = file() else { return };
         let b = |v: bool| if v { "1" } else { "0" };
         let mut s = format!(
-            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nauto_capitalize={}\nauto_substitute={}\nword_count={}\nnonprinting={}\ncomments={}\ndark_mode={}\nauthor={}\nsub_custom=1\n",
+            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nauto_capitalize={}\nauto_substitute={}\nword_count={}\nnonprinting={}\ncomments={}\ndark_mode={}\ndark_pages={}\nauthor={}\nsub_custom=1\n",
             b(self.show_ruler),
             b(self.show_outline),
             b(self.spellcheck),
@@ -156,6 +160,7 @@ impl Prefs {
             b(self.nonprinting),
             b(self.show_comments),
             b(self.dark_mode),
+            b(self.dark_pages),
             self.author.replace('\n', " ")
         );
         for (a, rep) in &self.substitutions {

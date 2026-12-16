@@ -116,3 +116,44 @@ Quire — Overarching TODO
     - [x] Autosave / crash recovery snapshots so unsaved work is never lost.
     - [x] Dark mode / subtle theme option (chrome only, keeping page white unless
       document background is set).
+
+================================================================================
+5. AGENT CONTROL (MCP) — EVERY UI ACTION AVAILABLE TO AI AGENTS
+================================================================================
+[ ] In-app control socket (owner-only Unix socket, JSON lines) served on the UI thread
+    through the waker: commands, document read/edit, selection, formatting, files.
+[ ] `quire mcp` stdio MCP server: attaches to a running window or launches one.
+[ ] Semantic tools: list/run every menu/toolbar/shortcut command (Cmd), read the
+    document (text, paragraphs, styles, tables), select by offsets or text, type,
+    keys, find/replace, open/save/export, app state (dialogs, prefs, mode, zoom).
+[ ] UI-level tools for anything else a human can do: element tree with labels and
+    rects, click/drag/scroll/type at points or element keys, screenshots
+    (Rune inspector for synthetic input, Tx::capture_frame for PNGs).
+[ ] Docs + tests (protocol round trip, command name table covers every Cmd).
+
+================================================================================
+6. GOOGLE DOCS PARITY — REMAINING STANDARD FEATURES
+================================================================================
+[ ] File > Make a copy, Rename (editable title).
+[ ] Format > Line & paragraph spacing: Keep with next, Keep lines together,
+    Prevent single lines.
+[ ] Insert > Emoji.
+[ ] Page numbers > More options (start at, show on first page).
+[ ] Image: Replace image, rotate (Size & rotation), lock aspect ratio.
+[ ] Tools > Spelling and grammar check (step through misspellings).
+[ ] Right-click: Select all matching text.
+[ ] Custom colour (hex) in text/highlight/cell palettes.
+[ ] Table: split cell.
+[ ] View > Full screen.
+[ ] Checklist: strike through checked items option.
+[ ] Ctrl+Alt+C / Ctrl+Alt+V copy/paste formatting, Ctrl+G / Ctrl+Shift+G next/prev match.
+
+================================================================================
+7. UI POLISH PASS
+================================================================================
+[ ] Measure Google Docs chrome (menus, toolbar, dialogs, outline, comments, ruler)
+    and match spacing, colours, type sizes, hover/active states.
+[ ] Full-page dark mode (View > Dark mode > Pages too): pages drawn dark with
+    inverted text colours, separate from chrome-only dark mode; never affects
+    PDF/print/save.
+[ ] Snapshot every dialog and menu in light/dark and fix misalignment/clipping.

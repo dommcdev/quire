@@ -50,6 +50,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let cmd = match c {
             c if is(c, 'x') && m.alt && m.shift => Some(Cmd::Suggesting(true)),
             c if is(c, 'z') && m.alt && m.shift => Some(Cmd::Suggesting(false)),
+            c if is(c, 'x') && m.alt => Some(Cmd::SpellingCheck),
+            c if is(c, 'c') && m.alt => Some(Cmd::CopyFormat),
+            c if is(c, 'v') && m.alt => Some(Cmd::PasteFormat),
             c if is(c, 'b') => Some(Cmd::Bold),
             c if is(c, 'i') => Some(Cmd::Italic),
             c if is(c, 'u') => Some(Cmd::Underline),
@@ -168,6 +171,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             moved = true;
         }
         Key::Escape => cmd::run(s, Cmd::Escape, tx),
+        Key::Function(11) => cmd::run(s, Cmd::ToggleFullScreen, tx),
         _ => return false,
     }
     if s.ed.version != before {
@@ -240,7 +244,7 @@ fn tab(s: &mut App, back: bool) {
 
 /// Typing with smart quotes, auto-capitalization, automatic substitutions, Google Docs' automatic
 /// lists ("* ", "1. ") and Markdown headings ("# ").
-fn type_with_autoformat(s: &mut App, t: &str) {
+pub fn type_with_autoformat(s: &mut App, t: &str) {
     let mut t = t.to_owned();
     if s.prefs.smart_quotes && (t == "\"" || t == "'") {
         // Opening after a space, an opening bracket or at the paragraph start; closing otherwise.
