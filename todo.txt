@@ -120,40 +120,45 @@ Quire — Overarching TODO
 ================================================================================
 5. AGENT CONTROL (MCP) — EVERY UI ACTION AVAILABLE TO AI AGENTS
 ================================================================================
-[ ] In-app control socket (owner-only Unix socket, JSON lines) served on the UI thread
-    through the waker: commands, document read/edit, selection, formatting, files.
-[ ] `quire mcp` stdio MCP server: attaches to a running window or launches one.
-[ ] Semantic tools: list/run every menu/toolbar/shortcut command (Cmd), read the
-    document (text, paragraphs, styles, tables), select by offsets or text, type,
-    keys, find/replace, open/save/export, app state (dialogs, prefs, mode, zoom).
-[ ] UI-level tools for anything else a human can do: element tree with labels and
-    rects, click/drag/scroll/type at points or element keys, screenshots
-    (Rune inspector for synthetic input, Tx::capture_frame for PNGs).
-[ ] Docs + tests (protocol round trip, command name table covers every Cmd).
+[x] In-app control socket (owner-only Unix socket, JSON lines, $XDG_RUNTIME_DIR/quire/<pid>.ctl)
+    served on the UI thread via AppHandle::wake: commands, document read/edit, selection,
+    formatting, files, comments, suggestions, page setup, prefs.
+[x] `quire mcp` stdio MCP server: attaches to the newest window (or by pid) or launches one,
+    visible or headless (`--realtime` + inspector); headless when there's no display.
+[x] Semantic tools + `run_command` for every Cmd (`agent_cmds::name_of` is exhaustive, so a new
+    command can't be left out; a test checks every catalog name parses back to itself).
+[x] UI tools through Rune's inspector (<pid>.ui): element tree, click/type/keys/drag/scroll/
+    hover/focus, raw script events (file dialogs, paste), wait, screenshots.
+[ ] Windows: the control socket is Unix-only (named pipe or loopback TCP for Windows builds).
 
 ================================================================================
 6. GOOGLE DOCS PARITY — REMAINING STANDARD FEATURES
 ================================================================================
-[ ] File > Make a copy, Rename (editable title).
-[ ] Format > Line & paragraph spacing: Keep with next, Keep lines together,
-    Prevent single lines.
-[ ] Insert > Emoji.
-[ ] Page numbers > More options (start at, show on first page).
-[ ] Image: Replace image, rotate (Size & rotation), lock aspect ratio.
-[ ] Tools > Spelling and grammar check (step through misspellings).
-[ ] Right-click: Select all matching text.
-[ ] Custom colour (hex) in text/highlight/cell palettes.
-[ ] Table: split cell.
-[ ] View > Full screen.
-[ ] Checklist: strike through checked items option.
-[ ] Ctrl+Alt+C / Ctrl+Alt+V copy/paste formatting, Ctrl+G / Ctrl+Shift+G next/prev match.
+[x] File > Make a copy, Rename (focuses the title).
+[x] Format > Line & paragraph spacing: Keep with next, Keep lines together, Prevent single
+    lines (checked states), Add/Remove space labels as Docs words them.
+[x] Insert > Emoji (special characters dialog, Emoji tab).
+[x] Page numbers > More options (show on first page, continue / start at N).
+[x] Image: Replace image (keeps width and placement).
+[x] Tools > Spelling and grammar check (Change / Ignore / Add to dictionary, wraps around).
+[x] Custom colour (hex) in text/highlight/cell palettes, remembered in prefs; full 10x8 palette.
+[x] Table: split cell.
+[x] View > Full screen (F11).
+[x] Ctrl+Alt+C / Ctrl+Alt+V copy/paste formatting, Ctrl+Alt+X spelling check.
+[x] Format menu regrouped as Docs (Headers & footers, Page numbers, Page orientation, Switch to
+    Pageless; Table/Image disabled when they don't apply; Borders & shading).
+[ ] Image rotation (Image options > Size & rotation): needs Image::rot in the model, layout,
+    PDF, and DOCX a:xfrm/@rot + ODT draw:transform round trip.
+[ ] Right-click > Select all matching text (needs multi-range selection in the editor).
 
 ================================================================================
 7. UI POLISH PASS
 ================================================================================
-[ ] Measure Google Docs chrome (menus, toolbar, dialogs, outline, comments, ruler)
-    and match spacing, colours, type sizes, hover/active states.
-[ ] Full-page dark mode (View > Dark mode > Pages too): pages drawn dark with
-    inverted text colours, separate from chrome-only dark mode; never affects
-    PDF/print/save.
-[ ] Snapshot every dialog and menu in light/dark and fix misalignment/clipping.
+[x] Measured Google Docs (GM3) chrome: colours, menus, menubar, toolbar, ruler, page edge,
+    dialogs, fields, checkboxes/radios, outline guide line, comment cards; matched in light and a
+    Google-style dark palette.
+[x] Full-page dark mode: View > Theme > Dark with dark pages (on screen only; ink/paper colour
+    mapping keeps hues, pictures untouched; never affects PDF/print/save).
+[x] Snapshot every dialog through `quire mcp` headless and fix clipping/alignment (field text
+    centring, special characters width).
+[ ] Scrollbar styling to Docs' (8 pt thumb, rgba(0,0,0,.2)) if Rune exposes it.

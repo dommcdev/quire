@@ -37,27 +37,27 @@ Google Docs' editor, minus the cloud:
 - **Text:** fonts, sizes, bold/italic/underline/strikethrough, super/subscript, colours,
   highlight, capitalization, links (Ctrl+click follows; the Link dialog suggests the document's
   headings and bookmarks), bookmarks (Insert > Bookmark, flagged in the margin), clear
-  formatting.
+  formatting; the full Docs palette plus custom hex colours; Insert > Emoji.
 - **Paragraphs:** Normal text, Title, Subtitle, Heading 1–6; alignment; line spacing; space
-  before/after; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
+  before/after; keep with next, keep lines together, prevent single lines; indents; bulleted, numbered and checklists with Google Docs' autoformat (`* `,
   `1. `, `[] `, `# `), restart or continue numbering; tabs and tab stops; borders and shading
   (sides, width, solid/dotted/dashed, colour, background, padding), with consecutive bordered
   paragraphs joined into one box as Word draws them.
 - **Structure:** tables (insert from a grid, rows/columns, merge/unmerge cells, cell colour,
-  drag column borders, delete; pin header rows (repeated on each page), distribute columns, sort
+  drag column borders, split cell, delete; pin header rows (repeated on each page), distribute columns, sort
   A→Z / Z→A by the caret's column; Table properties for column width, minimum row height, cell
   padding, border width and colour, cell vertical alignment, table alignment and indent; Word
   table styles with header rows, banding and first/last row/column formats; floating tables with
   text wrapped around them), page and section breaks, columns, headers and footers (different
-  first page, different odd & even, header and footer margins) with page numbers, footnotes,
+  first page, different odd & even, header and footer margins) with page numbers (show on first page, start at), footnotes,
   table of contents, special characters.
 - **Images:** inline and floating (in line, wrap text on both sides / left / right / largest,
   break text, behind or in front of text) with text wrapping around them on both sides when placed
   mid-column; select, drag the handles to resize, drag floating ones to move; crop (double-click,
   or the crop button: drag the black handles; Enter when done; Reset crop); Image options
   (recolour: greyscale, washout, sepia, blue; transparency, brightness, contrast), with Word's
-  picture adjustments shown and saved (including duotone in both DOCX and ODT); alt text; paste
-  images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX,
+  picture adjustments shown and saved (including duotone in both DOCX and ODT); alt text; replace
+  image; paste images. PNG, JPEG, GIF, WebP, BMP, SVG, and WMF/EMF (converted to vector drawings), from DOCX,
   ODT and legacy DOC (OfficeArt pictures).
 - **Shapes and text boxes:** DrawingML shapes, groups and text boxes are drawn (preset and
   custom geometry including callouts, stars, arrows, flowcharts, braces, connectors and clouds,
@@ -98,15 +98,45 @@ Google Docs' editor, minus the cloud:
   word count, live red-squiggly spell check with right-click suggestions & personal dictionary
   (system Hunspell dictionaries; on Arch `pacman -S hunspell-en_us`), Tools > Preferences (smart
   quotes, auto-capitalize, automatic lists, custom substitutions, author name), paint format,
-  inline link preview card, drag-and-drop selected text, dark mode (chrome only, keeping pages
-  paper-white), and crash-recovery autosave snapshots.
+  inline link preview card, drag-and-drop selected text, Tools > Spelling and grammar check
+  (step through misspellings, Ctrl+Alt+X), copy/paste formatting (Ctrl+Alt+C / V), View > Theme
+  (light; dark with paper-white pages; or dark pages too, on screen only, never in prints or
+  PDFs), full screen (F11), and crash-recovery autosave snapshots.
 - **Files:** open DOCX/ODT/DOC/RTF/Markdown/HTML/text, recent documents, File > New window
-  (Ctrl+Shift+N); version history (a copy kept on every save, newest 50: restore or open a copy,
+  (Ctrl+Shift+N), Make a copy, Rename; version history (a copy kept on every save, newest 50: restore or open a copy,
   Ctrl+Alt+Shift+H); save DOCX/ODT; download PDF/RTF/EPUB/TXT/MD/HTML; print dialog with live
   vector page preview thumbnails (CUPS printers via `lpr`, paper size/media, page ranges, copies,
   two-sided, Save as PDF, or open in PDF viewer); rich copy/paste with other apps (HTML), paste
   from Google Docs and browsers; drag a file onto the window to open it (or an image to insert
   it). DOC files are imported and saved as DOCX, as Google Docs does.
+
+## AI agents (MCP)
+
+Everything you can do in the window, an agent can do too. `quire mcp` is a [Model Context
+Protocol](https://modelcontextprotocol.io) server on stdio; add it to any MCP client:
+
+```json
+{ "mcpServers": { "quire": { "command": "quire", "args": ["mcp"] } } }
+```
+
+It drives the newest Quire window (or one you `attach` to by pid), launching one when none is
+open; `launch` with `headless: true` (or `quire mcp --headless`) runs it offscreen. Two kinds of
+tools:
+
+- **Document tools**, exact and fast: `read_document` (paragraph paths, styles, lists, tables,
+  runs with formatting), `get_text`, `get_state` (selection, caret formatting, open dialog/menu,
+  prefs), `select` (by text, paragraph, positions), `insert_text`, `press_key`, `format_text`,
+  `format_paragraph`, `find`/`replace`, `open_document`, `save_document`, `export_document`
+  (PDF, DOCX, ODT, RTF, EPUB, Markdown, HTML, text), `insert_image`, comments, suggestions,
+  `page_setup`, `set_preference`, and `run_command`, which runs any of the ~170 menu, toolbar
+  and shortcut commands by name (`list_commands` lists them with their arguments).
+- **UI tools**, for everything else, exactly as a person would: `ui_tree` (what's on screen, with
+  names, keys and bounds), `ui_click`, `ui_type`, `ui_key`, `ui_drag`, `ui_scroll`, `ui_hover`,
+  `ui_focus`, raw `ui_input` events (file dialog answers, pastes), `ui_wait`, and `screenshot`.
+
+Under the hood each window serves an owner-only control socket in `$XDG_RUNTIME_DIR/quire/`
+(`<pid>.ctl`, handled on the UI thread like a menu click) and Rune's inspector (`<pid>.ui`, in
+builds with the `tooling` feature, which releases have). `QUIRE_NO_AGENT=1` turns both off.
 
 ## Fidelity
 

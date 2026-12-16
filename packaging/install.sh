@@ -3,7 +3,7 @@
 # Pass --default to make it the default app for .docx, .odt and .doc files.
 set -e
 cd "$(dirname "$0")/.."
-cargo build --release -p quire
+cargo build --release -p quire --features tooling   # tooling: the UI inspector `quire mcp` drives
 install -Dm755 target/release/quire "$HOME/.local/bin/quire"
 install -Dm644 packaging/quire.desktop "$HOME/.local/share/applications/quire.desktop"
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
