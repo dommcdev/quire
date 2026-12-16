@@ -98,7 +98,7 @@ Google Docs' editor, minus the cloud:
   into native tracked changes. Saved back to DOCX as Word revisions and to ODT as tracked changes.
 - **Page setup:** paper sizes (Letter, Legal, A4, A3, A5, …), portrait/landscape, margins, mirror
   margins & gutter (left/top), page borders, page colour, columns with separator lines, line
-  numbers, drop caps, and Google Docs–style Pageless mode (View > Pageless).
+  numbers, drop caps, and Google Docs–style Pageless mode (View > Show print layout).
 - **Tools:** find and replace (match case, regular expressions with $1 groups in replacements),
   word count, spelling and grammar checking as Docs shows it (red underlines for spelling, blue
   for grammar, right-click suggestions, a personal dictionary kept across sessions): US English

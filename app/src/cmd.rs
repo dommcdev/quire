@@ -58,6 +58,7 @@ pub enum Cmd {
     Italic,
     Underline,
     Strike,
+    SmallCaps,
     Superscript,
     Subscript,
     SizeUp,
@@ -179,6 +180,8 @@ pub enum Cmd {
     ToggleKeepLines,
     /// "Prevent single lines" (widow and orphan control).
     ToggleWidowControl,
+    /// "Add page break before".
+    TogglePageBreakBefore,
     /// Copy the caret's formatting (Ctrl+Alt+C) and paste it onto the selection (Ctrl+Alt+V).
     CopyFormat,
     PasteFormat,
@@ -555,6 +558,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Italic => s.ed.toggle_italic(),
         Cmd::Underline => s.ed.toggle_underline(),
         Cmd::Strike => s.ed.toggle_strike(),
+        Cmd::SmallCaps => {
+            let on = !s.ed.resolved_caret().small_caps.unwrap_or(false);
+            s.ed.format(move |c| c.small_caps = Some(on));
+        }
         Cmd::Superscript => s.ed.toggle_vert(VertAlign::Super),
         Cmd::Subscript => s.ed.toggle_vert(VertAlign::Sub),
         Cmd::SizeUp => s.ed.step_size(true),
@@ -950,6 +957,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::ToggleWidowControl => {
             let on = current_para_props(s).widow_control == Some(false);
             s.ed.format_para(move |p| p.widow_control = Some(on));
+        }
+        Cmd::TogglePageBreakBefore => {
+            let on = current_para_props(s).page_break_before != Some(true);
+            s.ed.format_para(move |p| p.page_break_before = Some(on));
         }
         Cmd::CopyFormat => {
             s.copied_format = Some(caret_format(s));

@@ -90,7 +90,6 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             '7' | '&' if m.shift => Some(Cmd::List(ListKind::Numbered)),
             '8' | '*' if m.shift => Some(Cmd::List(ListKind::Bullet)),
             '9' | '(' if m.shift => Some(Cmd::List(ListKind::Check)),
-            '5' | '%' if m.shift && m.alt => Some(Cmd::Strike),
             '.' | '>' if m.shift => Some(Cmd::SizeUp),
             ',' | '<' if m.shift => Some(Cmd::SizeDown),
             '.' => Some(Cmd::Superscript),
@@ -114,6 +113,20 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    // Docs' Alt+Shift chords (no Ctrl) arrive as typed text with Alt held.
+    if m.alt && m.shift && !m.cmd && !m.ctrl
+        && let Key::Text(t) = &ev.key
+    {
+        let cmd = match tx.key_base().or_else(|| t.chars().next()).map(|c| c.to_ascii_lowercase()) {
+            Some('5' | '%') => Some(Cmd::Strike),
+            Some('k') => Some(Cmd::SmallCaps),
+            _ => None,
+        };
+        if let Some(c) = cmd {
+            cmd::run(s, c, tx);
+            return true;
+        }
     }
     let word = m.cmd || m.ctrl;
     let before = s.ed.version;

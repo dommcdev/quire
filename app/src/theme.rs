@@ -121,8 +121,8 @@ pub fn suggest() -> Color { pick(0x137333, 0x81C995) }
 /// Behind modal dialogs.
 pub fn scrim() -> Color { Color::srgba_u8(0, 0, 0, if is_dark() { 130 } else { 82 }) }
 
-/// Rune Kit tuned to Docs' menus: white panels with a soft shadow, 4 pt corners, 32 pt rows with
-/// the check mark in the icon column, 14 pt labels.
+/// Rune Kit tuned to Docs' menus: white panels with a soft shadow, 4 pt corners, 32 pt rows, 14 pt
+/// labels.
 pub fn kit(dark: bool) -> rune_kit::Kit {
     use rune_kit::{MenuCheckPlacement, MenuMetrics, PopupRowMetrics};
     let mut k = rune_kit::Kit::neutral(dark);
@@ -154,8 +154,9 @@ pub fn kit(dark: bool) -> rune_kit::Kit {
         separator_below: 8.0,
         border_width: 0.0,
         fill: Some(k.c.layer_01),
-        check_placement: MenuCheckPlacement::Leading,
-        check_color: Some(k.c.icon_base),
+        // Quire draws check marks itself, in the icon column (`chrome::DocsItem`).
+        check_placement: MenuCheckPlacement::Trailing,
+        check_color: Some(Color::TRANSPARENT),
         ..MenuMetrics::kit(&k)
     });
     k

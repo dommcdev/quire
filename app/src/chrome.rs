@@ -12,7 +12,67 @@ use crate::icons as ic;
 use crate::state::{AfterSave, App, Dialog};
 use crate::theme;
 
+/// Docs' menu rows keep icons and check marks in one 18 pt column, 12 pt in, so every label
+/// starts 38 pt in whether its row has an icon, a check or neither.
+const GUTTER: f32 = 18.0;
+
+fn gutter(i: Option<&'static Icon>) -> El {
+    let e = el().key("gutter").size(GUTTER, GUTTER).center().a11y_hidden();
+    match i {
+        Some(i) => e.child(icon(i, GUTTER).color(theme::icon())),
+        None => e,
+    }
+}
+
+/// Menu rows drawn Docs' way (see [`GUTTER`]).
+trait DocsItem {
+    /// An icon in the gutter.
+    fn ico(self, i: &'static Icon) -> Self;
+    /// A checkbox row: its check mark in the gutter (the kit's own mark is hidden, but the row
+    /// still reads as checked to assistive technology and agents).
+    fn check(self, on: bool) -> Self;
+    /// A checkbox row with something drawn in place of the label (a font or style preview).
+    fn check_lead(self, on: bool, lead: El) -> Self;
+}
+
+impl DocsItem for MenuItem {
+    fn ico(self, i: &'static Icon) -> Self {
+        self.lead(gutter(Some(i)))
+    }
+    fn check(self, on: bool) -> Self {
+        self.checked(on).lead(gutter(on.then_some(&ic::CHECK)))
+    }
+    fn check_lead(self, on: bool, lead: El) -> Self {
+        self.checked(on).lead(row().gap(8.0).center_y().child(gutter(on.then_some(&ic::CHECK))).child(lead))
+    }
+}
+
+/// A menu row with an empty gutter.
+fn mi(label: &str) -> MenuItem {
+    MenuItem::new(label).lead(gutter(None))
+}
+
+/// Docs' 6 pt above the first row and below the last.
+fn menu_pad() -> El {
+    el().h(6.0).a11y_hidden()
+}
+
+/// `entries` with Docs' padding above and below (left alone when they're one custom panel,
+/// like the table grid or a palette).
+fn padded(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    if entries.iter().any(|e| matches!(e, MenuEntry::Item(_))) {
+        entries.insert(0, MenuEntry::Custom(menu_pad()));
+        entries.push(MenuEntry::Custom(menu_pad()));
+    }
+    entries
+}
+
 fn item(label: &str, cmd: Cmd) -> MenuItem {
+    mi(label).on_select_tx(move |s: &mut App, tx: &mut Tx| cmd::run(s, cmd.clone(), tx))
+}
+
+/// A row without the icon gutter, for menus that never have icons or checks (zoom).
+fn plain_item(label: &str, cmd: Cmd) -> MenuItem {
     MenuItem::new(label).on_select_tx(move |s: &mut App, tx: &mut Tx| cmd::run(s, cmd.clone(), tx))
 }
 
@@ -35,7 +95,7 @@ pub fn sync_open_subs(s: &App) {
 fn with_sub(item: MenuItem, key: &str, entries: Vec<MenuEntry>) -> MenuItem {
     let open = OPEN_SUBS.with(|o| o.borrow().contains(key));
     let key = key.to_owned();
-    item.submenu(entries, open).on_submenu(move |s: &mut App, open: bool| {
+    item.submenu(padded(entries), open).on_submenu(move |s: &mut App, open: bool| {
         if open {
             s.open_subs.insert(key.clone());
         } else {
@@ -45,17 +105,22 @@ fn with_sub(item: MenuItem, key: &str, entries: Vec<MenuEntry>) -> MenuItem {
 }
 
 fn sub(label: &str, entries: Vec<MenuEntry>) -> MenuItem {
-    with_sub(MenuItem::new(label), label, entries)
+    with_sub(mi(label), label, entries)
 }
 
 fn icon_item(label: &str, i: &'static Icon, cmd: Cmd) -> MenuItem {
-    item(label, cmd).icon(i)
+    item(label, cmd).ico(i)
+}
+
+/// A menu bar or toolbar menu with Docs' padding above its first row and below its last.
+fn menu(key: &str) -> Menu {
+    Menu::new(key).custom(menu_pad())
 }
 
 /// The menu bar under the title, Google Docs' File / Edit / View / Insert / Format / Tools / Help.
 fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let recent: Vec<MenuEntry> = if s.prefs.recent.is_empty() {
-        vec![MenuEntry::item(MenuItem::new("No recent documents"))]
+        vec![MenuEntry::item(mi("No recent documents"))]
     } else {
         s.prefs
             .recent
@@ -70,11 +135,11 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .collect()
     };
-    let file = Menu::new("m-file")
+    let file = menu("m-file")
         .item(icon_item("New", &ic::NOTE_ADD, Cmd::New).shortcut("Ctrl+N"))
-        .item(item("New window", Cmd::NewWindow).shortcut("Ctrl+Shift+N"))
+        .item(icon_item("New window", &ic::NEW_WINDOW, Cmd::NewWindow).shortcut("Ctrl+Shift+N"))
         .item(icon_item("Open…", &ic::FOLDER_OPEN, Cmd::Open).shortcut("Ctrl+O"))
-        .item(sub("Open recent", recent).icon(&ic::HISTORY))
+        .item(sub("Open recent", recent).ico(&ic::HISTORY))
         .separator()
         .item(icon_item("Save", &ic::SAVE, Cmd::Save).shortcut("Ctrl+S"))
         .item(item("Save as…", Cmd::SaveAs).shortcut("Ctrl+Shift+S"))
@@ -93,7 +158,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Markdown (.md)", Cmd::Download("md")),
                 ],
             )
-            .icon(&ic::DOWNLOAD),
+            .ico(&ic::DOWNLOAD),
         )
         .item(icon_item("Rename", &ic::EDIT, Cmd::Rename))
         .separator()
@@ -103,7 +168,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Print", &ic::PRINT, Cmd::Print).shortcut("Ctrl+P"))
         .separator()
         .item(item("Quit", Cmd::Quit).shortcut("Ctrl+Q"));
-    let edit = Menu::new("m-edit")
+    let edit = menu("m-edit")
         .item(icon_item("Undo", &ic::UNDO, Cmd::Undo).shortcut("Ctrl+Z"))
         .item(icon_item("Redo", &ic::REDO, Cmd::Redo).shortcut("Ctrl+Y"))
         .separator()
@@ -118,107 +183,115 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(icon_item("Find and replace", &ic::FIND_REPLACE, Cmd::FindReplace).shortcut("Ctrl+H"));
     let zooms: Vec<MenuEntry> = [50, 75, 90, 100, 125, 150, 200]
         .iter()
-        .map(|&z| MenuEntry::item(item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0)).checked((s.zoom * 100.0).round() as i32 == z)))
+        .map(|&z| MenuEntry::item(item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0)).check((s.zoom * 100.0).round() as i32 == z)))
         .chain([MenuEntry::Separator, MenuEntry::item(item("Zoom in", Cmd::ZoomIn).shortcut("Ctrl+=")), MenuEntry::item(item("Zoom out", Cmd::ZoomOut).shortcut("Ctrl+-")), MenuEntry::item(item("Fit to width", Cmd::ZoomFit))])
         .collect();
-    let view = Menu::new("m-view")
-        .item(item("Show ruler", Cmd::ToggleRuler).checked(s.prefs.show_ruler))
-        .item(item("Show outline", Cmd::ToggleOutline).checked(s.prefs.show_outline).shortcut("Ctrl+Alt+A"))
-        .item(item("Show non-printing characters", Cmd::ToggleNonPrinting).checked(s.prefs.nonprinting).shortcut("Ctrl+Shift+P"))
-        .item(item("Show word count", Cmd::ToggleWordCountChip).checked(s.prefs.word_count_chip))
-        .item(item("Show comments", Cmd::ToggleComments).checked(s.prefs.show_comments))
-        .item(item("Pageless", Cmd::TogglePageless).checked(s.pageless))
+    let suggesting = s.ed.suggesting.is_some();
+    let view = menu("m-view")
+        .item(
+            sub(
+                "Mode",
+                vec![
+                    MenuEntry::item(item("Editing", Cmd::Suggesting(false)).check(!suggesting).description("Edit document directly").shortcut("Ctrl+Alt+Shift+Z")),
+                    MenuEntry::item(item("Suggesting", Cmd::Suggesting(true)).check(suggesting).description("Edits become suggestions").shortcut("Ctrl+Alt+Shift+X")),
+                ],
+            )
+            .ico(&ic::EDIT),
+        )
+        .item(item("Show outline", Cmd::ToggleOutline).check(s.prefs.show_outline).shortcut("Ctrl+Alt+A"))
+        .item(item("Show comments", Cmd::ToggleComments).check(s.prefs.show_comments))
+        .separator()
+        .item(item("Show print layout", Cmd::TogglePageless).check(!s.pageless))
+        .item(item("Show ruler", Cmd::ToggleRuler).check(s.prefs.show_ruler))
+        .item(item("Show non-printing characters", Cmd::ToggleNonPrinting).check(s.prefs.nonprinting).shortcut("Ctrl+Shift+P"))
+        .item(item("Show word count", Cmd::ToggleWordCountChip).check(s.prefs.word_count_chip))
+        .separator()
         .item(sub(
             "Theme",
             vec![
-                MenuEntry::item(item("Light", Cmd::Theme(0)).checked(!s.prefs.dark_mode).description("Light window, white pages")),
-                MenuEntry::item(item("Dark", Cmd::Theme(1)).checked(s.prefs.dark_mode && !s.prefs.dark_pages).description("Dark window, white pages")),
-                MenuEntry::item(item("Dark with dark pages", Cmd::Theme(2)).checked(s.prefs.dark_mode && s.prefs.dark_pages).description("Pages dark on screen; printing and PDFs stay as they are")),
+                MenuEntry::item(item("Light", Cmd::Theme(0)).check(!s.prefs.dark_mode).description("Light window, white pages")),
+                MenuEntry::item(item("Dark", Cmd::Theme(1)).check(s.prefs.dark_mode && !s.prefs.dark_pages).description("Dark window, white pages")),
+                MenuEntry::item(item("Dark with dark pages", Cmd::Theme(2)).check(s.prefs.dark_mode && s.prefs.dark_pages).description("Pages dark on screen; printing and PDFs stay as they are")),
             ],
-        ).icon(&ic::DARK_MODE))
+        ).ico(&ic::DARK_MODE))
+        .item(sub("Zoom", zooms).ico(&ic::ZOOM_IN))
         .separator()
-        .item(item("Compact mode", Cmd::ToggleChrome).checked(!s.show_chrome).shortcut("Ctrl+Shift+F"))
-        .item(item("Full screen", Cmd::ToggleFullScreen).checked(s.full_screen).shortcut("F11"))
-        .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
-    let insert = Menu::new("m-insert")
+        .item(item("Compact mode", Cmd::ToggleChrome).check(!s.show_chrome).shortcut("Ctrl+Shift+F"))
+        .item(icon_item("Full screen", &ic::FULLSCREEN, Cmd::ToggleFullScreen).checked(s.full_screen).shortcut("F11"));
+    // Docs' Insert menu: objects, then breaks and page elements, then a comment.
+    let insert = menu("m-insert")
         .item(icon_item("Image…", &ic::IMAGE, Cmd::InsertImage))
-        .item(with_sub(MenuItem::new("Table").icon(&ic::TABLE), "Insert table", vec![MenuEntry::Custom(table_grid(s))]))
-        .item(icon_item("Drawing…", &ic::IMAGE, Cmd::InsertShape))
-        .item(icon_item("Chart…", &ic::TABLE, Cmd::InsertChart))
+        .item(with_sub(mi("Table").ico(&ic::TABLE), "Insert table", vec![MenuEntry::Custom(table_grid(s))]))
+        .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
+        .item(icon_item("Drawing…", &ic::DRAW, Cmd::InsertShape))
+        .item(icon_item("Chart…", &ic::TABLE_CHART, Cmd::InsertChart))
+        .item(sub("Symbols", vec![MenuEntry::item(icon_item("Emoji", &ic::MOOD, Cmd::Emoji)), MenuEntry::item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))]).ico(&ic::MOOD))
+        .item(icon_item("Equation", &ic::FUNCTIONS, Cmd::Equation))
+        .item(icon_item("Text box", &ic::SHORT_TEXT, Cmd::InsertTextBox))
+        .item(sub("Date & time", vec![entry("Date", Cmd::InsertDate), entry("Time", Cmd::InsertTime)]).ico(&ic::CALENDAR_TODAY))
         .separator()
         .item(icon_item("Horizontal line", &ic::HORIZONTAL_RULE, Cmd::InsertHr))
-        .item(icon_item("Special characters", &ic::SPECIAL_CHARACTER, Cmd::SpecialChars))
-        .item(icon_item("Emoji", &ic::MOOD, Cmd::Emoji))
-        .item(icon_item("Date", &ic::CALENDAR_TODAY, Cmd::InsertDate))
-        .item(item("Time", Cmd::InsertTime))
-        .item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F"))
-        .item(icon_item("Endnote", &ic::FORMAT_QUOTE, Cmd::Endnote).shortcut("Ctrl+Alt+D"))
-        .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"))
-        .separator()
-        .item(icon_item("Link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
-        .item(
-            sub(
-                "Table of contents",
-                vec![
-                    entry("With page numbers", Cmd::InsertToc(true)),
-                    entry("With blue links", Cmd::InsertToc(false)),
-                    MenuEntry::Separator,
-                    entry("Update table of contents", Cmd::UpdateToc),
-                ],
-            )
-            .icon(&ic::TOC),
-        )
-        .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
-        .item(icon_item("Equation", &ic::FUNCTIONS, Cmd::Equation))
-        .item(icon_item("Text box", &ic::DESCRIPTION, Cmd::InsertTextBox))
-        .separator()
         .item(
             sub(
                 "Break",
                 vec![
-                    entry("Page break", Cmd::PageBreak),
+                    MenuEntry::item(item("Page break", Cmd::PageBreak).shortcut("Ctrl+Enter")),
                     entry("Column break", Cmd::ColumnBreak),
                     entry("Section break (next page)", Cmd::SectionBreak(true)),
                     entry("Section break (continuous)", Cmd::SectionBreak(false)),
                 ],
             )
-            .icon(&ic::INSERT_PAGE_BREAK),
+            .ico(&ic::INSERT_PAGE_BREAK),
         )
+        .item(icon_item("Bookmark", &ic::BOOKMARK, Cmd::Bookmark))
         .item(
             sub(
-                "Headers & footers",
+                "Page elements",
                 vec![
-                    entry("Header", Cmd::Header),
-                    entry("Footer", Cmd::Footer),
-                    MenuEntry::item(item("Different first page", Cmd::FirstPageHeader).checked(s.ed.doc.final_section.title_page)),
-                    MenuEntry::Separator,
-                    entry("Header & footer options…", Cmd::HeaderFooterOptions),
+                    MenuEntry::item(
+                        sub(
+                            "Table of contents",
+                            vec![
+                                entry("With page numbers", Cmd::InsertToc(true)),
+                                entry("With blue links", Cmd::InsertToc(false)),
+                                MenuEntry::Separator,
+                                entry("Update table of contents", Cmd::UpdateToc),
+                            ],
+                        )
+                        .ico(&ic::TOC),
+                    ),
+                    MenuEntry::item(icon_item("Header", &ic::PAGE_HEADER, Cmd::Header)),
+                    MenuEntry::item(icon_item("Footer", &ic::PAGE_FOOTER, Cmd::Footer)),
+                    MenuEntry::item(item("Watermark…", Cmd::Watermark).ico(&ic::BRANDING_WATERMARK)),
+                    MenuEntry::item(
+                        sub(
+                            "Page numbers",
+                            vec![
+                                entry("In the header", Cmd::PageNumbers(false)),
+                                entry("In the footer", Cmd::PageNumbers(true)),
+                                MenuEntry::Separator,
+                                entry("Page X of Y (header)", Cmd::PageXofY(false)),
+                                entry("Page X of Y (footer)", Cmd::PageXofY(true)),
+                                MenuEntry::Separator,
+                                entry("Page count", Cmd::InsertPageCount),
+                                entry("More options…", Cmd::PageNumberOptions),
+                            ],
+                        )
+                        .ico(&ic::NUMBERS),
+                    ),
+                    MenuEntry::item(icon_item("Footnote", &ic::FORMAT_QUOTE, Cmd::Footnote).shortcut("Ctrl+Alt+F")),
+                    MenuEntry::item(icon_item("Endnote", &ic::FORMAT_QUOTE, Cmd::Endnote).shortcut("Ctrl+Alt+D")),
                 ],
             )
-            .icon(&ic::PAGE_HEADER),
+            .ico(&ic::PAGE_HEADER),
         )
-        .item(
-            sub(
-                "Page numbers",
-                vec![
-                    entry("In the header", Cmd::PageNumbers(false)),
-                    entry("In the footer", Cmd::PageNumbers(true)),
-                    MenuEntry::Separator,
-                    entry("Page X of Y (header)", Cmd::PageXofY(false)),
-                    entry("Page X of Y (footer)", Cmd::PageXofY(true)),
-                    MenuEntry::Separator,
-                    entry("Page count", Cmd::InsertPageCount),
-                    entry("More options…", Cmd::PageNumberOptions),
-                ],
-            )
-            .icon(&ic::NUMBERS),
-        )
-        .item(item("Watermark…", Cmd::Watermark).icon(&ic::BRANDING_WATERMARK));
+        .separator()
+        .item(icon_item("Comment", &ic::ADD_COMMENT, Cmd::AddComment).shortcut("Ctrl+Alt+M"));
     let styles: Vec<MenuEntry> = STYLES
         .iter()
         .map(|(id, name)| {
             MenuEntry::item(with_sub(
-                MenuItem::new(*name),
+                mi(*name),
                 name,
                 vec![
                     entry(&format!("Apply '{name}'"), Cmd::Style(id)),
@@ -228,7 +301,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .collect();
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
-    let format = Menu::new("m-format")
+    let format = menu("m-format")
         .item(
             sub(
                 "Text",
@@ -237,16 +310,17 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::item(icon_item("Italic", &ic::FORMAT_ITALIC, Cmd::Italic).shortcut("Ctrl+I")),
                     MenuEntry::item(icon_item("Underline", &ic::FORMAT_UNDERLINED, Cmd::Underline).shortcut("Ctrl+U")),
                     MenuEntry::item(icon_item("Strikethrough", &ic::STRIKETHROUGH_S, Cmd::Strike).shortcut("Alt+Shift+5")),
+                    MenuEntry::item(item("Small caps", Cmd::SmallCaps).shortcut("Alt+Shift+K")),
                     MenuEntry::item(icon_item("Superscript", &ic::SUPERSCRIPT, Cmd::Superscript).shortcut("Ctrl+.")),
                     MenuEntry::item(icon_item("Subscript", &ic::SUBSCRIPT, Cmd::Subscript).shortcut("Ctrl+,")),
                     MenuEntry::Separator,
                     MenuEntry::item(with_sub(icon_item("Size", &ic::FORMAT_SIZE, Cmd::SizeUp), "Size", vec![entry("Increase font size", Cmd::SizeUp), entry("Decrease font size", Cmd::SizeDown)])),
-                    MenuEntry::item(sub("Capitalization", vec![entry("lowercase", Cmd::Case(0)), entry("UPPERCASE", Cmd::Case(1)), entry("Title Case", Cmd::Case(2))]).icon(&ic::TEXT_FIELDS)),
+                    MenuEntry::item(sub("Capitalization", vec![entry("lowercase", Cmd::Case(0)), entry("UPPERCASE", Cmd::Case(1)), entry("Title Case", Cmd::Case(2))]).ico(&ic::TEXT_FIELDS)),
                 ],
             )
-            .icon(&ic::TEXT_FORMAT),
+            .ico(&ic::TEXT_FORMAT),
         )
-        .item(sub("Paragraph styles", styles).icon(&ic::TITLE))
+        .item(sub("Paragraph styles", styles).ico(&ic::TITLE))
         .item(
             sub(
                 "Align & indent",
@@ -260,25 +334,25 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::item(icon_item("Decrease indent", &ic::FORMAT_INDENT_DECREASE, Cmd::Indent(false)).shortcut("Ctrl+[")),
                 ],
             )
-            .icon(&ic::FORMAT_ALIGN_LEFT),
+            .ico(&ic::FORMAT_ALIGN_LEFT),
         )
-        .item(sub("Line & paragraph spacing", spacing_entries(s)).icon(&ic::FORMAT_LINE_SPACING))
+        .item(sub("Line & paragraph spacing", spacing_entries(s)).ico(&ic::FORMAT_LINE_SPACING))
         .item(
             sub(
                 "Columns",
                 {
                     let sect = cmd::caret_section(s);
                     vec![
-                        MenuEntry::item(item("One column", Cmd::Columns(1)).checked(sect.columns <= 1)),
-                        MenuEntry::item(item("Two columns", Cmd::Columns(2)).checked(sect.columns == 2)),
-                        MenuEntry::item(item("Three columns", Cmd::Columns(3)).checked(sect.columns == 3)),
+                        MenuEntry::item(item("One column", Cmd::Columns(1)).check(sect.columns <= 1)),
+                        MenuEntry::item(item("Two columns", Cmd::Columns(2)).check(sect.columns == 2)),
+                        MenuEntry::item(item("Three columns", Cmd::Columns(3)).check(sect.columns == 3)),
                         MenuEntry::Separator,
-                        MenuEntry::item(item("Line between columns", Cmd::ToggleColumnSep).checked(sect.column_sep)),
+                        MenuEntry::item(item("Line between columns", Cmd::ToggleColumnSep).check(sect.column_sep)),
                         entry("More options…", Cmd::ColumnsOptions),
                     ]
                 },
             )
-            .icon(&ic::VIEW_COLUMN),
+            .ico(&ic::VIEW_COLUMN),
         )
         .item(
             sub(
@@ -295,20 +369,20 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Continue previous numbering", Cmd::ContinueNumbering),
                 ],
             )
-            .icon(&ic::FORMAT_LIST_BULLETED),
+            .ico(&ic::FORMAT_LIST_BULLETED),
         )
         .item(sub("Drop cap", {
             let cur = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| p.props.drop_cap);
             vec![
-                MenuEntry::item(item("None", Cmd::DropCap(None)).checked(cur.is_none())),
-                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
-                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).checked(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
+                MenuEntry::item(item("None", Cmd::DropCap(None)).check(cur.is_none())),
+                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
+                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
             ]
-        }).icon(&ic::FORMAT_SIZE))
+        }).ico(&ic::FORMAT_SIZE))
         .separator()
         .item(icon_item("Headers & footers", &ic::PAGE_HEADER, Cmd::HeaderFooterOptions))
         .item(icon_item("Page numbers", &ic::NUMBERS, Cmd::PageNumberOptions))
-        .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).checked(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).checked(landscape(s)))]).icon(&ic::ARTICLE))
+        .item(sub("Page orientation", vec![MenuEntry::item(item("Portrait", Cmd::Orientation(false)).check(!landscape(s))), MenuEntry::item(item("Landscape", Cmd::Orientation(true)).check(landscape(s)))]).ico(&ic::ARTICLE))
         .item(icon_item(if s.pageless { "Switch to Pages format" } else { "Switch to Pageless format" }, &ic::DESCRIPTION, Cmd::TogglePageless))
         .separator()
         .item(
@@ -323,7 +397,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
                     entry("Split cell", Cmd::SplitCell),
-                    MenuEntry::item(with_sub(MenuItem::new("Cell background color"), "Cell background color", vec![MenuEntry::Custom(palette(s, Pick::Cell))])),
+                    MenuEntry::item(with_sub(mi("Cell background color"), "Cell background color", vec![MenuEntry::Custom(palette(s, Pick::Cell))])),
                     entry("Distribute columns", Cmd::DistributeColumns),
                     entry(&pin_label(s), Cmd::PinHeaderRows),
                     entry("Sort table A → Z", Cmd::SortTable(true)),
@@ -335,7 +409,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Delete table", Cmd::DeleteTable),
                 ],
             )
-            .icon(&ic::TABLE)
+            .ico(&ic::TABLE)
             .disabled(!in_table),
         )
         .item(
@@ -344,43 +418,43 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 IMAGE_MODES
                     .iter()
                     .enumerate()
-                    .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).checked(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
+                    .map(|(k, l)| MenuEntry::item(item(l, Cmd::ImageWrap(k as u8)).check(s.ed.selected_image().is_some_and(|(_, i)| image_mode(i) == k as u8))))
                     .chain([MenuEntry::Separator, entry("Image options…", Cmd::ImageOptions), entry("Replace image…", Cmd::ReplaceImage), entry("Crop image", Cmd::ImageCrop), entry("Reset crop", Cmd::ImageResetCrop), entry("Alt text…", Cmd::AltText), entry("Reset size", Cmd::ImageResetSize)])
                     .collect(),
             )
-            .icon(&ic::IMAGE)
+            .ico(&ic::IMAGE)
             .disabled(s.ed.selected_image().is_none()),
         )
         .item(icon_item("Borders & shading…", &ic::BORDER_ALL, Cmd::BordersShading))
         .separator()
         .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"));
-    let tools = Menu::new("m-tools")
+    let tools = menu("m-tools")
         .item(
             sub(
                 "Spelling and grammar",
                 vec![
                     MenuEntry::item(item("Spelling and grammar check", Cmd::SpellingCheck).shortcut("Ctrl+Alt+X")),
-                    MenuEntry::item(item("Show spelling suggestions", Cmd::ToggleSpelling).checked(s.prefs.spellcheck)),
-                    MenuEntry::item(item("Show grammar suggestions", Cmd::ToggleGrammar).checked(s.prefs.grammar)),
+                    MenuEntry::item(item("Show spelling suggestions", Cmd::ToggleSpelling).check(s.prefs.spellcheck)),
+                    MenuEntry::item(item("Show grammar suggestions", Cmd::ToggleGrammar).check(s.prefs.grammar)),
                 ],
             )
-            .icon(&ic::SPELLCHECK),
+            .ico(&ic::SPELLCHECK),
         )
         .item(icon_item("Word count", &ic::TEXT_FIELDS, Cmd::WordCount).shortcut("Ctrl+Shift+C"))
         .item(
             sub(
                 "Review suggested edits",
                 vec![
-                    MenuEntry::item(item("Suggesting mode", Cmd::Suggesting(s.ed.suggesting.is_none())).checked(s.ed.suggesting.is_some()).shortcut("Ctrl+Alt+Shift+X")),
+                    MenuEntry::item(item("Suggesting mode", Cmd::Suggesting(s.ed.suggesting.is_none())).check(s.ed.suggesting.is_some()).shortcut("Ctrl+Alt+Shift+X")),
                     MenuEntry::Separator,
-                    MenuEntry::item(item(&format!("Accept all ({})", s.changes.len()), Cmd::ResolveAll(true)).icon(&ic::CHECK)),
-                    MenuEntry::item(item(&format!("Reject all ({})", s.changes.len()), Cmd::ResolveAll(false)).icon(&ic::CLOSE)),
+                    MenuEntry::item(item(&format!("Accept all ({})", s.changes.len()), Cmd::ResolveAll(true)).ico(&ic::CHECK)),
+                    MenuEntry::item(item(&format!("Reject all ({})", s.changes.len()), Cmd::ResolveAll(false)).ico(&ic::CLOSE)),
                 ],
             )
-            .icon(&ic::RATE_REVIEW),
+            .ico(&ic::RATE_REVIEW),
         )
         .item(icon_item("Compare documents…", &ic::ARTICLE, Cmd::CompareDocuments))
-        .item(item("Automatic hyphenation", Cmd::ToggleHyphenation).checked(s.ed.doc.settings.auto_hyphenation))
+        .item(item("Automatic hyphenation", Cmd::ToggleHyphenation).check(s.ed.doc.settings.auto_hyphenation))
         .item(
             sub(
                 "Line numbers",
@@ -392,29 +466,29 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                                 "Show line numbers",
                                 Cmd::LineNumbers(if cur.is_some() { None } else { Some(LineNumberRestart::Continuous) }),
                             )
-                            .checked(cur.is_some()),
+                            .check(cur.is_some()),
                         ),
                         MenuEntry::Separator,
                         MenuEntry::item(
                             item("Continuous", Cmd::LineNumbers(Some(LineNumberRestart::Continuous)))
-                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::Continuous)),
+                                .check(cur.is_some_and(|l| l.restart == LineNumberRestart::Continuous)),
                         ),
                         MenuEntry::item(
                             item("Restart on each page", Cmd::LineNumbers(Some(LineNumberRestart::NewPage)))
-                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::NewPage)),
+                                .check(cur.is_some_and(|l| l.restart == LineNumberRestart::NewPage)),
                         ),
                         MenuEntry::item(
                             item("Restart on each section", Cmd::LineNumbers(Some(LineNumberRestart::NewSection)))
-                                .checked(cur.is_some_and(|l| l.restart == LineNumberRestart::NewSection)),
+                                .check(cur.is_some_and(|l| l.restart == LineNumberRestart::NewSection)),
                         ),
                     ]
                 },
             )
-            .icon(&ic::NUMBERS),
+            .ico(&ic::FORMAT_LIST_NUMBERED),
         )
         .separator()
         .item(icon_item("Preferences…", &ic::SETTINGS, Cmd::Preferences));
-    let help = Menu::new("m-help").item(icon_item("Keyboard shortcuts", &ic::KEYBOARD, Cmd::Shortcuts).shortcut("Ctrl+/")).item(icon_item("About Quire", &ic::INFO, Cmd::About));
+    let help = menu("m-help").item(icon_item("Keyboard shortcuts", &ic::KEYBOARD, Cmd::Shortcuts).shortcut("Ctrl+/")).item(icon_item("About Quire", &ic::INFO, Cmd::About));
     Menubar::new("menubar")
         .label("Main menu")
         .gap(0.0)
@@ -424,13 +498,13 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             s.dropdown = None;
             s.open_subs.clear();
         })
-        .menu(MenubarMenu::new("File", file).trigger(menu_trigger(s, "File", "m-file")))
-        .menu(MenubarMenu::new("Edit", edit).trigger(menu_trigger(s, "Edit", "m-edit")))
-        .menu(MenubarMenu::new("View", view).trigger(menu_trigger(s, "View", "m-view")))
-        .menu(MenubarMenu::new("Insert", insert).trigger(menu_trigger(s, "Insert", "m-insert")))
-        .menu(MenubarMenu::new("Format", format).trigger(menu_trigger(s, "Format", "m-format")))
-        .menu(MenubarMenu::new("Tools", tools).trigger(menu_trigger(s, "Tools", "m-tools")))
-        .menu(MenubarMenu::new("Help", help).trigger(menu_trigger(s, "Help", "m-help")))
+        .menu(MenubarMenu::new("File", file.custom(menu_pad())).trigger(menu_trigger(s, "File", "m-file")))
+        .menu(MenubarMenu::new("Edit", edit.custom(menu_pad())).trigger(menu_trigger(s, "Edit", "m-edit")))
+        .menu(MenubarMenu::new("View", view.custom(menu_pad())).trigger(menu_trigger(s, "View", "m-view")))
+        .menu(MenubarMenu::new("Insert", insert.custom(menu_pad())).trigger(menu_trigger(s, "Insert", "m-insert")))
+        .menu(MenubarMenu::new("Format", format.custom(menu_pad())).trigger(menu_trigger(s, "Format", "m-format")))
+        .menu(MenubarMenu::new("Tools", tools.custom(menu_pad())).trigger(menu_trigger(s, "Tools", "m-tools")))
+        .menu(MenubarMenu::new("Help", help.custom(menu_pad())).trigger(menu_trigger(s, "Help", "m-help")))
         .build(k, layer)
 }
 
@@ -531,7 +605,7 @@ fn spacing_entries(s: &App) -> Vec<MenuEntry> {
         None => Some(1.0),
         _ => None,
     };
-    let spacing = |label: &str, m: f32| MenuEntry::item(item(label, Cmd::LineSpacing(m)).checked(line.is_some_and(|l| (l - m).abs() < 0.01)));
+    let spacing = |label: &str, m: f32| MenuEntry::item(item(label, Cmd::LineSpacing(m)).check(line.is_some_and(|l| (l - m).abs() < 0.01)));
     let has_before = p.space_before.unwrap_or(0) > 0;
     let has_after = p.space_after.unwrap_or(0) > 0;
     vec![
@@ -545,9 +619,10 @@ fn spacing_entries(s: &App) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         entry("Custom spacing…", Cmd::CustomSpacing),
         MenuEntry::Separator,
-        MenuEntry::item(item("Keep with next", Cmd::ToggleKeepWithNext).checked(p.keep_next == Some(true))),
-        MenuEntry::item(item("Keep lines together", Cmd::ToggleKeepLines).checked(p.keep_lines == Some(true))),
-        MenuEntry::item(item("Prevent single lines", Cmd::ToggleWidowControl).checked(p.widow_control != Some(false))),
+        MenuEntry::item(item("Keep with next", Cmd::ToggleKeepWithNext).check(p.keep_next == Some(true))),
+        MenuEntry::item(item("Keep lines together", Cmd::ToggleKeepLines).check(p.keep_lines == Some(true))),
+        MenuEntry::item(item("Prevent single lines", Cmd::ToggleWidowControl).check(p.widow_control != Some(false))),
+        MenuEntry::item(item("Add page break before", Cmd::TogglePageBreakBefore).check(p.page_break_before == Some(true))),
     ]
 }
 
@@ -679,7 +754,7 @@ fn dropdown(s: &App, k: &Kit, layer: &mut Vec<El>, key: &'static str, trigger: E
         s.dropdown = None;
         s.open_subs.clear();
     });
-    for e in entries {
+    for e in padded(entries) {
         m = match e {
             MenuEntry::Item(i) => m.item(*i),
             MenuEntry::Custom(c) => m.custom(c),
@@ -808,14 +883,14 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 
     let zoom_entries = [50, 75, 90, 100, 125, 150, 200]
         .iter()
-        .map(|&z| MenuEntry::item(item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0))))
-        .chain([MenuEntry::item(item("Fit", Cmd::ZoomFit))])
+        .map(|&z| MenuEntry::item(plain_item(&format!("{z}%"), Cmd::Zoom(z as f32 / 100.0))))
+        .chain([MenuEntry::item(plain_item("Fit", Cmd::ZoomFit))])
         .collect();
     let style_entries = STYLES
         .iter()
         .map(|(id, n)| {
             MenuEntry::item(with_sub(
-                item("", Cmd::Style(id)).a11y_label(*n).lead(style_preview(s, id, n)).wrap(true).checked(*id == style_id),
+                item("", Cmd::Style(id)).a11y_label(*n).check_lead(*id == style_id, style_preview(s, id, n)).wrap(true),
                 n,
                 vec![
                     entry(&format!("Apply '{n}'"), Cmd::Style(id)),
@@ -825,7 +900,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .collect();
     // Docs' font menu: More fonts, the recent ones, then the usual families, each in its face.
-    let font_entry = |f: &String| MenuEntry::item(item("", Cmd::Font(f.clone())).a11y_label(f.clone()).lead(font_preview(f, 14.0)).checked(*f == font));
+    let font_entry = |f: &String| MenuEntry::item(item("", Cmd::Font(f.clone())).a11y_label(f.clone()).check_lead(*f == font, font_preview(f, 14.0)));
     let mut font_entries = vec![MenuEntry::item(icon_item("More fonts…", &ic::TEXT_FORMAT, Cmd::MoreFonts)), MenuEntry::Separator];
     if !s.prefs.recent_fonts.is_empty() {
         font_entries.push(MenuEntry::Label("RECENT".into()));
@@ -834,12 +909,12 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let common: Vec<String> = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Courier New", "Georgia", "Roboto", "Times New Roman", "Trebuchet MS", "Verdana"].iter().map(|s| s.to_string()).filter(|f| !s.prefs.recent_fonts.contains(f)).collect();
     font_entries.extend(common.iter().map(font_entry));
-    let size_entries = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96].iter().map(|&p| MenuEntry::item(item(&p.to_string(), Cmd::Size(p as f32)).checked((size - p as f32).abs() < 0.01))).collect();
+    let size_entries = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96].iter().map(|&p| MenuEntry::item(item(&p.to_string(), Cmd::Size(p as f32)).check((size - p as f32).abs() < 0.01))).collect();
     let align_entries = vec![
-        MenuEntry::item(item("Left", Cmd::Align(Align::Left)).checked(align == Align::Left).icon(&ic::FORMAT_ALIGN_LEFT)),
-        MenuEntry::item(item("Center", Cmd::Align(Align::Center)).checked(align == Align::Center).icon(&ic::FORMAT_ALIGN_CENTER)),
-        MenuEntry::item(item("Right", Cmd::Align(Align::Right)).checked(align == Align::Right).icon(&ic::FORMAT_ALIGN_RIGHT)),
-        MenuEntry::item(item("Justified", Cmd::Align(Align::Justify)).checked(align == Align::Justify).icon(&ic::FORMAT_ALIGN_JUSTIFY)),
+        MenuEntry::item(item("Left", Cmd::Align(Align::Left)).checked(align == Align::Left).selected(align == Align::Left).ico(&ic::FORMAT_ALIGN_LEFT)),
+        MenuEntry::item(item("Center", Cmd::Align(Align::Center)).checked(align == Align::Center).selected(align == Align::Center).ico(&ic::FORMAT_ALIGN_CENTER)),
+        MenuEntry::item(item("Right", Cmd::Align(Align::Right)).checked(align == Align::Right).selected(align == Align::Right).ico(&ic::FORMAT_ALIGN_RIGHT)),
+        MenuEntry::item(item("Justified", Cmd::Align(Align::Justify)).checked(align == Align::Justify).selected(align == Align::Justify).ico(&ic::FORMAT_ALIGN_JUSTIFY)),
     ];
     let align_icon = match align {
         Align::Left => &ic::FORMAT_ALIGN_LEFT,
@@ -894,7 +969,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(tool("t-spell", &ic::SPELLCHECK, if s.prefs.spellcheck { "Turn spell check off" } else { "Turn spell check on" }, !s.prefs.spellcheck, Cmd::ToggleSpelling))
             .child(tool("t-paint", &ic::FORMAT_PAINT, "Paint format", s.paint_format.is_some(), Cmd::PaintFormat));
     } else {
-        more.push(MenuEntry::item(item("Spell check", Cmd::ToggleSpelling).icon(&ic::SPELLCHECK).checked(s.prefs.spellcheck)));
+        more.push(MenuEntry::item(item("Spell check", Cmd::ToggleSpelling).check(s.prefs.spellcheck)));
         more.push(MenuEntry::item(icon_item("Paint format", &ic::FORMAT_PAINT, Cmd::PaintFormat)));
     }
     pill = pill.child(tool("t-find", &ic::SEARCH, "Find (Ctrl+F)", s.find_bar, Cmd::Find)).child(sep());
@@ -987,8 +1062,8 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .help("Editing mode")
         .label("Editing mode");
     let modes = vec![
-        MenuEntry::item(item("Editing", Cmd::Suggesting(false)).icon(&ic::EDIT).description("Edit the document directly").checked(!suggesting).shortcut("Ctrl+Alt+Shift+Z")),
-        MenuEntry::item(item("Suggesting", Cmd::Suggesting(true)).icon(&ic::RATE_REVIEW).description("Edits become suggestions").checked(suggesting).shortcut("Ctrl+Alt+Shift+X")),
+        MenuEntry::item(item("Editing", Cmd::Suggesting(false)).ico(&ic::EDIT).description("Edit document directly").checked(!suggesting).selected(!suggesting).shortcut("Ctrl+Alt+Shift+Z")),
+        MenuEntry::item(item("Suggesting", Cmd::Suggesting(true)).ico(&ic::RATE_REVIEW).description("Edits become suggestions").checked(suggesting).selected(suggesting).shortcut("Ctrl+Alt+Shift+X")),
     ];
     pill = pill.child(spacer()).child(dropdown(s, k, layer, "dd-mode", mode_btn, modes, 300.0)).child(tool(
         "t-chrome",
@@ -3360,7 +3435,7 @@ pub fn toast(s: &App) -> Option<El> {
 /// The right-click menu over the document.
 pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
-    let mut m = rune_kit::context_menu("ctx", trigger, s.ctx_menu);
+    let mut m = rune_kit::context_menu("ctx", trigger, s.ctx_menu).custom(menu_pad());
     // Spelling suggestions for the word under the caret come first, as in Google Docs.
     if s.prefs.spellcheck
         && s.ctx_menu.is_some()
@@ -3374,14 +3449,14 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         }
         let learn = word.to_owned();
         m = m
-            .item(MenuItem::new("Add to dictionary").on_select(move |_: &mut App| crate::proof::learn(&learn)))
+            .item(mi("Add to dictionary").on_select(move |_: &mut App| crate::proof::learn(&learn)))
             .separator();
     } else if s.prefs.spellcheck
         && s.ctx_menu.is_some()
         && let Some((_, issue)) = cmd::grammar_at_caret(s)
     {
         // A grammar suggestion: what's wrong, then the fixes, as Docs shows them.
-        m = m.item(MenuItem::new(issue.message.clone()).wrap(true).disabled(true));
+        m = m.item(mi(&issue.message).wrap(true).disabled(true));
         for (i, fix) in issue.fixes.iter().enumerate().take(5) {
             let label = if fix.is_empty() { "Remove".to_owned() } else { fix.clone() };
             m = m.item(item(&label, Cmd::GrammarFix(i)));
@@ -3393,18 +3468,18 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
     {
         let mode = image_mode(img);
         for (k, label) in IMAGE_MODES.iter().enumerate() {
-            m = m.item(item(label, Cmd::ImageWrap(k as u8)).checked(mode == k as u8));
+            m = m.item(item(label, Cmd::ImageWrap(k as u8)).check(mode == k as u8));
         }
-        m = m.separator().item(item("Image options…", Cmd::ImageOptions).icon(&crate::icons::TUNE)).item(item("Replace image…", Cmd::ReplaceImage)).item(item("Crop image", Cmd::ImageCrop).icon(&crate::icons::CROP));
+        m = m.separator().item(item("Image options…", Cmd::ImageOptions).ico(&crate::icons::TUNE)).item(item("Replace image…", Cmd::ReplaceImage)).item(item("Crop image", Cmd::ImageCrop).ico(&crate::icons::CROP));
         if img.cropped() {
             m = m.item(item("Reset crop", Cmd::ImageResetCrop));
         }
         m = m.item(item("Alt text…", Cmd::AltText)).item(item("Reset size", Cmd::ImageResetSize)).separator();
     }
     let mut m = m
-        .item(item("Cut", Cmd::Cut).shortcut("Ctrl+X"))
-        .item(item("Copy", Cmd::Copy).shortcut("Ctrl+C"))
-        .item(item("Paste", Cmd::Paste).shortcut("Ctrl+V"))
+        .item(icon_item("Cut", &ic::CONTENT_CUT, Cmd::Cut).shortcut("Ctrl+X"))
+        .item(icon_item("Copy", &ic::CONTENT_COPY, Cmd::Copy).shortcut("Ctrl+C"))
+        .item(icon_item("Paste", &ic::CONTENT_PASTE, Cmd::Paste).shortcut("Ctrl+V"))
         .item(item("Paste without formatting", Cmd::PastePlain).shortcut("Ctrl+Shift+V"))
         .separator()
         .item(icon_item("Insert link", &ic::LINK, Cmd::Link).shortcut("Ctrl+K"))
@@ -3445,7 +3520,8 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Table properties", Cmd::TableProperties));
     }
     m.separator()
-        .item(item("Clear formatting", Cmd::ClearFormatting).shortcut("Ctrl+\\"))
+        .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"))
+        .custom(menu_pad())
         .on_close(|s: &mut App| s.ctx_menu = None)
         .build(k, layer)
 }
