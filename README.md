@@ -131,8 +131,9 @@ tools:
   `page_setup`, `set_preference`, and `run_command`, which runs any of the ~170 menu, toolbar
   and shortcut commands by name (`list_commands` lists them with their arguments).
 - **UI tools**, for everything else, exactly as a person would: `ui_tree` (what's on screen, with
-  names, keys and bounds), `ui_click`, `ui_type`, `ui_key`, `ui_drag`, `ui_scroll`, `ui_hover`,
-  `ui_focus`, raw `ui_input` events (file dialog answers, pastes), `ui_wait`, and `screenshot`.
+  names, keys, bounds and actions), `ui_click`, `ui_action`, `ui_type`, `ui_key`, `ui_drag`,
+  `ui_scroll`, `ui_hover`, `ui_focus`, raw `ui_input` events (file dialog answers, pastes),
+  `ui_wait`, and `screenshot`.
 
 Under the hood each window serves an owner-only control socket in `$XDG_RUNTIME_DIR/quire/`
 (`<pid>.ctl`, handled on the UI thread like a menu click) and Rune's inspector (`<pid>.ui`, in

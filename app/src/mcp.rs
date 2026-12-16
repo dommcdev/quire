@@ -181,6 +181,12 @@ fn tools() -> Vec<Value> {
             json!({ "key": s, "name": s, "role": s, "x": n, "y": n, "button": s, "count": i }),
             &[],
         ),
+        tool(
+            "ui_action",
+            "A semantic action on an element (by key, or name and role): click, focus, expand, collapse, increment, decrement, scrollIntoView, contextMenu — the actions ui_tree's elements offer to assistive technology.",
+            json!({ "key": s, "name": s, "role": s, "action": s }),
+            &["action"],
+        ),
         tool("ui_type", "Type text into whatever has the keyboard (a dialog field, the title, or the document).", json!({ "text": s }), &["text"]),
         tool("ui_key", "Press a key or shortcut as the keyboard does (to the focused element), e.g. Enter, Escape, Tab, ctrl+s, ctrl+shift+v, alt+shift+5, Down.", json!({ "key": s, "repeat": i }), &["key"]),
         tool("ui_scroll", "Scroll at a point (default: the middle of the window) by dx, dy points (positive dy scrolls down).", json!({ "x": n, "y": n, "dx": n, "dy": n }), &[]),
@@ -413,6 +419,16 @@ impl Server {
                 Ok(text(json!(out.join("\n"))))
             }
             "ui_click" => {
+                // A collapsed menu row with a submenu (or a menu bar title) opens as a person's
+                // click opens it.
+                if a.get("x").is_none() && a.get("button").is_none() && a.get("count").is_none() {
+                    let (node, rev) = self.find_node(a)?;
+                    let has = |f: &str, v: &str| node.get(f).and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x == v));
+                    if has("states", "collapsed") && has("actions", "expand") && node.get("key").is_some() {
+                        self.action(&node, rev, "expand")?;
+                        return Ok(text(json!(format!("opened {}", node.get("name").and_then(Value::as_str).unwrap_or("menu")))));
+                    }
+                }
                 let (x, y) = self.point(a)?;
                 let count = a.get("count").and_then(Value::as_u64).unwrap_or(1);
                 let right = str_arg("button") == Some("right");
@@ -424,6 +440,11 @@ impl Server {
                 };
                 self.ui("input", json!({ "events": [{ "type": ty, "x": x, "y": y }] }))?;
                 Ok(text(json!(format!("clicked at ({x:.0}, {y:.0})"))))
+            }
+            "ui_action" => {
+                let act = str_arg("action").ok_or("action is required")?;
+                let (node, rev) = self.find_node(a)?;
+                Ok(text(self.action(&node, rev, act)?))
             }
             "ui_type" => {
                 let t = str_arg("text").ok_or("text is required")?;
@@ -492,12 +513,21 @@ impl Server {
         if let (Some(x), Some(y)) = (a.get("x").and_then(Value::as_f64), a.get("y").and_then(Value::as_f64)) {
             return Ok((x, y));
         }
+        let (n, _) = self.find_node(a)?;
+        let b = n.get("bounds").and_then(Value::as_array).ok_or("element has no bounds")?;
+        let f = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        Ok((f(0) + f(2) / 2.0, f(1) + f(3) / 2.0))
+    }
+
+    /// The element named by `key`, or by `name` (and `role`), with the tree's revision.
+    fn find_node(&mut self, a: &Value) -> Result<(Value, u64), String> {
         let key = a.get("key").and_then(Value::as_str);
         let name = a.get("name").and_then(Value::as_str);
         if key.is_none() && name.is_none() {
             return Err("pass key, name, or x and y".into());
         }
         let r = self.ui("tree", json!({}))?;
+        let revision = r.get("revision").and_then(Value::as_u64).unwrap_or(0);
         let root = r.get("tree").and_then(|t| t.get("accessibility")).cloned().unwrap_or(Value::Null);
         let mut nodes = Vec::new();
         flatten(&root, &mut nodes);
@@ -517,9 +547,13 @@ impl Server {
             })
         };
         let n = hit(true).or_else(|| hit(false)).ok_or_else(|| format!("nothing on screen is {} (see ui_tree)", key.map_or_else(|| format!("named {:?}", name.unwrap_or_default()), |k| format!("keyed {k:?}"))))?;
-        let b = n.get("bounds").and_then(Value::as_array).ok_or("element has no bounds")?;
-        let f = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-        Ok((f(0) + f(2) / 2.0, f(1) + f(3) / 2.0))
+        Ok(((*n).clone(), revision))
+    }
+
+    /// A semantic accessibility action on an element that has a key.
+    fn action(&mut self, node: &Value, revision: u64, action: &str) -> Result<Value, String> {
+        let key = node.get("key").and_then(Value::as_str).ok_or("that element has no key to act on; use ui_click")?;
+        self.ui("action", json!({ "revision": revision, "key": key, "action": action }))
     }
 }
 
@@ -585,6 +619,12 @@ fn outline(n: &Value, depth: usize, out: &mut Vec<(usize, String)>) {
         if let Some(st) = n.get("states").and_then(Value::as_array).filter(|s| !s.is_empty()) {
             let st: Vec<&str> = st.iter().filter_map(Value::as_str).collect();
             l.push_str(&format!(" [{}]", st.join(" ")));
+        }
+        if let Some(acts) = n.get("actions").and_then(Value::as_array) {
+            let extra: Vec<&str> = acts.iter().filter_map(Value::as_str).filter(|a| !matches!(*a, "click" | "focus")).collect();
+            if !extra.is_empty() {
+                l.push_str(&format!(" actions={}", extra.join(",")));
+            }
         }
         if let Some(v) = value {
             let v: String = v.chars().take(120).collect();

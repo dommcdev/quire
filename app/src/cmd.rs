@@ -199,6 +199,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
     s.menu = None;
     s.dropdown = None;
     s.ctx_menu = None;
+    s.open_subs.clear();
     // The keyboard goes back to the document (a menu or button had it); commands that open a
     // field focus it themselves below.
     if tx.focused().is_some() {

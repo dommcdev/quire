@@ -20,8 +20,32 @@ fn entry(label: &str, cmd: Cmd) -> MenuEntry {
     MenuEntry::item(item(label, cmd))
 }
 
+thread_local! {
+    /// The submenus open this frame (`App::open_subs`, by label), for the menu builders below.
+    static OPEN_SUBS: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+}
+
+/// Call before building menus.
+pub fn sync_open_subs(s: &App) {
+    OPEN_SUBS.with(|o| *o.borrow_mut() = s.open_subs.clone());
+}
+
+/// `item` with a submenu the menu opens and closes (hover, click, Right/Return, assistive
+/// Expand), remembered in `App::open_subs` under `key`.
+fn with_sub(item: MenuItem, key: &str, entries: Vec<MenuEntry>) -> MenuItem {
+    let open = OPEN_SUBS.with(|o| o.borrow().contains(key));
+    let key = key.to_owned();
+    item.submenu(entries, open).on_submenu(move |s: &mut App, open: bool| {
+        if open {
+            s.open_subs.insert(key.clone());
+        } else {
+            s.open_subs.remove(&key);
+        }
+    })
+}
+
 fn sub(label: &str, entries: Vec<MenuEntry>) -> MenuItem {
-    MenuItem::new(label).submenu(entries, false)
+    with_sub(MenuItem::new(label), label, entries)
 }
 
 fn icon_item(label: &str, i: &'static Icon, cmd: Cmd) -> MenuItem {
@@ -118,7 +142,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(sub("Zoom", zooms).icon(&ic::ZOOM_IN));
     let insert = Menu::new("m-insert")
         .item(icon_item("Image…", &ic::IMAGE, Cmd::InsertImage))
-        .item(MenuItem::new("Table").icon(&ic::TABLE).submenu(vec![MenuEntry::Custom(table_grid(s))], false))
+        .item(with_sub(MenuItem::new("Table").icon(&ic::TABLE), "Insert table", vec![MenuEntry::Custom(table_grid(s))]))
         .item(icon_item("Drawing…", &ic::IMAGE, Cmd::InsertShape))
         .item(icon_item("Chart…", &ic::TABLE, Cmd::InsertChart))
         .separator()
@@ -193,15 +217,14 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let styles: Vec<MenuEntry> = STYLES
         .iter()
         .map(|(id, name)| {
-            MenuEntry::item(
-                MenuItem::new(*name).submenu(
-                    vec![
-                        entry(&format!("Apply '{name}'"), Cmd::Style(id)),
-                        entry(&format!("Update '{name}' to match"), Cmd::UpdateStyle(id)),
-                    ],
-                    false,
-                ),
-            )
+            MenuEntry::item(with_sub(
+                MenuItem::new(*name),
+                name,
+                vec![
+                    entry(&format!("Apply '{name}'"), Cmd::Style(id)),
+                    entry(&format!("Update '{name}' to match"), Cmd::UpdateStyle(id)),
+                ],
+            ))
         })
         .collect();
     let in_table = Document::enclosing_table(&s.ed.sel.focus.path).is_some();
@@ -217,7 +240,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     MenuEntry::item(icon_item("Superscript", &ic::SUPERSCRIPT, Cmd::Superscript).shortcut("Ctrl+.")),
                     MenuEntry::item(icon_item("Subscript", &ic::SUBSCRIPT, Cmd::Subscript).shortcut("Ctrl+,")),
                     MenuEntry::Separator,
-                    MenuEntry::item(icon_item("Size", &ic::FORMAT_SIZE, Cmd::SizeUp).submenu(vec![entry("Increase font size", Cmd::SizeUp), entry("Decrease font size", Cmd::SizeDown)], false)),
+                    MenuEntry::item(with_sub(icon_item("Size", &ic::FORMAT_SIZE, Cmd::SizeUp), "Size", vec![entry("Increase font size", Cmd::SizeUp), entry("Decrease font size", Cmd::SizeDown)])),
                     MenuEntry::item(sub("Capitalization", vec![entry("lowercase", Cmd::Case(0)), entry("UPPERCASE", Cmd::Case(1)), entry("Title Case", Cmd::Case(2))]).icon(&ic::TEXT_FIELDS)),
                 ],
             )
@@ -300,7 +323,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
                     entry("Split cell", Cmd::SplitCell),
-                    MenuEntry::item(MenuItem::new("Cell background color").submenu(vec![MenuEntry::Custom(palette(s, Pick::Cell))], false)),
+                    MenuEntry::item(with_sub(MenuItem::new("Cell background color"), "Cell background color", vec![MenuEntry::Custom(palette(s, Pick::Cell))])),
                     entry("Distribute columns", Cmd::DistributeColumns),
                     entry(&pin_label(s), Cmd::PinHeaderRows),
                     entry("Sort table A → Z", Cmd::SortTable(true)),
@@ -398,6 +421,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_open_change(|s: &mut App, open: Option<&str>| {
             s.menu = open.map(str::to_owned);
             s.dropdown = None;
+            s.open_subs.clear();
         })
         .menu(MenubarMenu::new("File", file).trigger(menu_trigger(s, "File", "m-file")))
         .menu(MenubarMenu::new("Edit", edit).trigger(menu_trigger(s, "Edit", "m-edit")))
@@ -414,6 +438,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 fn menu_trigger(s: &App, label: &'static str, key: &str) -> El {
     let open = s.menu.as_deref() == Some(key);
     row()
+        .key(format!("{key}-button"))
         .h(24.0)
         .px(7.0)
         .center_y()
@@ -609,8 +634,12 @@ fn dropdown(s: &App, k: &Kit, layer: &mut Vec<El>, key: &'static str, trigger: E
             s.fonts = s.engine.shaper.fonts.families();
         }
         s.dropdown = if s.dropdown == Some(key) { None } else { Some(key) };
+        s.open_subs.clear();
     });
-    let mut m = Menu::new(key).trigger(trigger).open(s.dropdown == Some(key)).min_width(min_w).on_close(|s: &mut App| s.dropdown = None);
+    let mut m = Menu::new(key).trigger(trigger).open(s.dropdown == Some(key)).min_width(min_w).on_close(|s: &mut App| {
+        s.dropdown = None;
+        s.open_subs.clear();
+    });
     for e in entries {
         m = match e {
             MenuEntry::Item(i) => m.item(*i),
@@ -746,17 +775,14 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let style_entries = STYLES
         .iter()
         .map(|(id, n)| {
-            MenuEntry::item(
-                item(n, Cmd::Style(id))
-                    .checked(*id == style_id)
-                    .submenu(
-                        vec![
-                            entry(&format!("Apply '{n}'"), Cmd::Style(id)),
-                            entry(&format!("Update '{n}' to match"), Cmd::UpdateStyle(id)),
-                        ],
-                        false,
-                    ),
-            )
+            MenuEntry::item(with_sub(
+                item(n, Cmd::Style(id)).checked(*id == style_id),
+                n,
+                vec![
+                    entry(&format!("Apply '{n}'"), Cmd::Style(id)),
+                    entry(&format!("Update '{n}' to match"), Cmd::UpdateStyle(id)),
+                ],
+            ))
         })
         .collect();
     let mut font_names: Vec<String> = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Courier New", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"].iter().map(|s| s.to_string()).collect();

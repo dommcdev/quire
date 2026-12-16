@@ -368,6 +368,8 @@ pub struct App {
     pub spell_word: Option<String>,
     pub spell_ignored: std::collections::HashSet<String>,
     pub page_num_dialog: PageNumDialog,
+    /// Open submenus of the open menu, by label.
+    pub open_subs: std::collections::HashSet<String>,
 }
 
 impl Default for App {
@@ -478,6 +480,7 @@ impl App {
             spell_word: None,
             spell_ignored: Default::default(),
             page_num_dialog: Default::default(),
+            open_subs: Default::default(),
         };
         app.relayout_initial();
         app

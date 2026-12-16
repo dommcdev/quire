@@ -31,6 +31,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     theme::set_dark(s.prefs.dark_mode);
     theme::set_dark_pages(s.prefs.dark_mode && s.prefs.dark_pages);
     let k = theme::kit(s.prefs.dark_mode);
+    chrome::sync_open_subs(s);
     let mut layer = Vec::new();
     let header = s.show_chrome.then(|| chrome::header(s, &k, &mut layer));
     let toolbar = chrome::toolbar(s, &k, &mut layer);
