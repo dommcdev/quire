@@ -1,404 +1,84 @@
 //! The document canvas: pages drawn from the layout's display list, pointer selection, caret.
+//! Page content is painted by `quire_rune`; this adds the editor's marks, frames and handles.
 
 use std::sync::Arc;
 
-use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_layout::{Page, ParaPlace};
 use quire_model::units;
 use quire_model::*;
-use rune::tok::{Family, TextStyle};
+use quire_rune::{Marks, Pic, cropped_image_el, rect};
+use rune::tok::TextStyle;
 use rune::{Color, Cursor, Cx, Drag, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use crate::state::{App, DOC_SCROLL, PAGE_GAP};
 use crate::theme;
 
-/// A document colour for text and lines (see `theme::ink`).
-pub fn rgb(c: Rgb) -> Color {
-    theme::ink(c.0)
-}
+pub use quire_rune::rgb;
 
-/// A document colour for fills (see `theme::paper`).
-fn fill_rgb(c: Rgb) -> Color {
-    theme::paper(c.0)
-}
-
-/// One run of text drawn with its baseline at `baseline` (page points).
-fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
-    frag_marked(s, st, x, 0.0, baseline, k, &[], &[], out);
-}
-
-/// Spelling and grammar marks as Docs draws them: red and blue waves under the words.
-fn proof_marks(misspelled: &[(usize, usize)], grammar: &[(usize, usize)], k: f32) -> Vec<rune::text::TextDecoration> {
-    let wave = |a: usize, b: usize, c: Color| rune::text::TextDecoration::underline(a..b).wavy().color(c).thickness((0.9 * k).max(1.0));
-    let blue = if theme::dark_pages() { Color::srgb(0x8AB4F8) } else { Color::srgb(0x1A73E8) };
-    grammar.iter().map(|&(a, b)| wave(a, b, blue)).chain(misspelled.iter().map(|&(a, b)| wave(a, b, Color::srgb(0xD93025)))).collect()
-}
-
-/// `frag` with misspelled and grammar-flagged byte ranges (relative to `s`) underlined.
-#[allow(clippy::too_many_arguments)]
-fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], grammar: &[(usize, usize)], out: &mut Vec<El>) {
-    if s.is_empty() || st.hidden {
-        return;
-    }
-    let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
-    let mut ts = TextStyle::new(st.size * k, if st.bold { 700.0 } else { 400.0 }).family(Family::Named(st.family)).lh(lh * k);
-    if st.italic {
-        ts = ts.italic();
-    }
-    if st.letter_spacing != 0.0 {
-        ts = ts.tracking(st.letter_spacing * k);
-    }
-    let base = baseline - st.shift;
-    let y0 = (base - st.css_ascent) * k;
-    // Rune's `scale_xy` scales around the element's center; shift right so the scaled left edge stays at `x`.
-    let sx_shift = if (st.scale_x - 1.0).abs() > 0.005 && frag_w > 0.0 {
-        frag_w * (1.0 - 1.0 / st.scale_x) * 0.5
-    } else {
-        0.0
-    };
-    let make = |dx: f32, dy: f32, col: Color| {
-        let mut el = text(s.to_owned()).font(ts).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
-        if (st.scale_x - 1.0).abs() > 0.005 {
-            el = el.scale_xy(st.scale_x, 1.0);
-        }
-        el
-    };
-    if st.shadow {
-        let off = (st.size * 0.06).clamp(0.5, 2.0);
-        out.push(make(off, off, Color::srgba_u8(0, 0, 0, 72)));
-    }
-    if st.outline {
-        let o = (st.size * 0.035).clamp(0.35, 1.0);
-        let col = rgb(st.color);
-        for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
-            out.push(make(dx, dy, col));
-        }
-        let mut e = make(0.0, 0.0, Color::WHITE);
-        if !misspelled.is_empty() || !grammar.is_empty() {
-            e = e.text_decorations(proof_marks(misspelled, grammar, k));
-        }
-        out.push(e);
-        return;
-    }
-    let mut e = make(0.0, 0.0, rgb(st.color));
-    if !misspelled.is_empty() || !grammar.is_empty() {
-        e = e.text_decorations(proof_marks(misspelled, grammar, k));
-    }
-    out.push(e);
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
-    el().absolute(x * k, y * k).size((w * k).max(0.5), (h * k).max(0.5)).fill(c)
-}
-
-/// Draws a placed paragraph's lines: highlights, text, decorations, list label and objects.
-fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
-    let pl = &pp.layout;
-    let sh = &pl.shaped;
-    // Bookmarks people made show as a flag in the margin beside their line.
-    if pp.story == Story::Body
-        && let Some(p) = app.ed.doc.para(Story::Body, &pp.path)
-    {
-        for m in &p.markers {
-            if let MarkerKind::BookmarkStart { name, .. } = &m.kind
-                && !name.starts_with('_')
-            {
-                let li = pl.lines.iter().position(|l| (m.at as usize) < l.bytes.end as usize).unwrap_or(pl.lines.len().saturating_sub(1));
-                if pp.lines.contains(&(li as u32)) {
-                    let y = pp.line_top(li) + 1.0;
-                    out.push(rune::icon(&crate::icons::BOOKMARK, (12.0 * k).max(9.0)).color(theme::accent()).absolute((pp.x - 16.0) * k, y * k).help(name.to_string()));
-                }
-            }
-        }
-    }
-    let misspelled = if app.prefs.spellcheck { crate::proof::misspelled(&sh.text) } else { std::rc::Rc::from([]) };
-    let grammar: Vec<(usize, usize)> = if app.prefs.grammar && app.prefs.spellcheck && crate::cmd::checks_grammar(app, pp.story, &pp.path) {
-        crate::proof::grammar(&sh.text).iter().filter(|i| !app.grammar_ignored.contains(&(sh.text[i.start..i.end].to_owned(), i.message.clone()))).map(|i| (i.start, i.end)).collect()
-    } else {
-        Vec::new()
-    };
-    for li in pp.lines.clone() {
-        let li = li as usize;
-        let line = &pl.lines[li];
-        let top = pp.line_top(li);
-        let baseline = top + line.baseline;
-        if li == 0
-            && let Some((label, lx)) = &pl.label
-        {
-            frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
-        }
-        for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
-            let st = &sh.styles[ld.style as usize];
-            frag(&ld.text, st, pp.x + ld.x, baseline, k, out);
-        }
-        for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
-            for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
-                out.push(rect(x, y, w, h, rgb(c), k));
-            }
-        }
-        for f in pl.frags.iter().filter(|f| f.line as usize == li) {
-            let st = &sh.styles[f.style as usize];
-            let x = pp.x + f.x;
-            if let Some(h) = st.highlight {
-                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, fill_rgb(h), k));
-            }
-            let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
-            let s = &sh.text[fa..fb];
-            // The caret's own word isn't marked while it's being typed.
-            let typing_at = (app.ed.sel.is_collapsed() && app.ed.sel.focus.story == pp.story && app.ed.sel.focus.path == pp.path).then(|| app.ed.sel.focus.off());
-            let clip = |list: &[(usize, usize)]| -> Vec<(usize, usize)> {
-                list.iter().filter(|&&(a, b)| a < fb && b > fa && typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
-            };
-            frag_marked(s, st, x, f.w, baseline, k, &clip(&misspelled), &clip(&grammar), out);
-            let thick = st.underline_thickness.max(0.6);
-            if st.underline != Underline::None {
-                let y = baseline - st.shift - st.underline_pos;
-                let ucol = rgb(st.underline_color.unwrap_or(st.color));
-                for (ux, uw) in quire_layout::underline_spans(pl, f, st.underline) {
-                    let ux = pp.x + ux;
-                    match st.underline {
-                        Underline::None => {}
-                        Underline::Single | Underline::Words => {
-                            out.push(rect(ux, y, uw, thick, ucol, k));
-                        }
-                        Underline::Double => {
-                            let t = (thick * 0.85).max(0.5);
-                            out.push(rect(ux, y, uw, t, ucol, k));
-                            out.push(rect(ux, y + t * 2.1, uw, t, ucol, k));
-                        }
-                        Underline::Thick => {
-                            out.push(rect(ux, y, uw, thick * 1.9, ucol, k));
-                        }
-                        Underline::Dotted => {
-                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dotted) {
-                                out.push(rect(dx, dy, dw, dh, ucol, k));
-                            }
-                        }
-                        Underline::Dashed => {
-                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dashed) {
-                                out.push(rect(dx, dy, dw, dh, ucol, k));
-                            }
-                        }
-                        Underline::Wave => {
-                            let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, uw, (thick * 1.1).max(0.9), (thick * 2.2).max(1.8))
-                                .into_iter()
-                                .map(|p| [p[0] * k, p[1] * k])
-                                .collect();
-                            let sh = rune::Shape::new().stroke_with(pts, false, (thick * 0.85 * k).max(0.75), rune::LineCap::Round, ucol);
-                            out.push(el().absolute(ux * k, (y + thick * 0.5) * k).size(1.0, 1.0).shape(sh).inert());
-                        }
-                    }
-                }
-            }
-            if st.strike || st.dstrike {
-                let y = baseline - st.shift - st.size * 0.28;
-                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
-                if st.dstrike {
-                    out.push(rect(x, y - thick * 2.0, f.w, thick, rgb(st.color), k));
-                }
-            }
-        }
-        for o in pl.objs.iter().filter(|o| o.line as usize == li) {
-            match sh.objects.get(o.index as usize) {
-                Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
-                    images.push(cropped_image_el(app, media, pp.x + o.x, baseline - h, *w, *h, *crop, adjust, k));
-                }
-                Some(ObjBox::Text { text: t, style, .. }) => {
-                    let st = &sh.styles[*style as usize];
-                    frag(t, st, pp.x + o.x, baseline, k, out);
-                }
-                Some(ObjBox::Math { parts, .. }) => {
-                    let x0 = pp.x + o.x;
-                    let ink = parts.iter().find_map(|(_, _, p)| if let quire_layout::math::Piece::Text(_, st) = p { Some(rgb(st.color)) } else { None }).unwrap_or(Color::BLACK);
-                    for (px, py, piece) in parts.iter() {
-                        let (x, y) = (x0 + px, baseline + py);
-                        match piece {
-                            quire_layout::math::Piece::Text(t, st) => frag(t, st, x, y, k, out),
-                            quire_layout::math::Piece::Rule(w, h) => out.push(rect(x, y, *w, *h, ink, k)),
-                            quire_layout::math::Piece::Line(pts, w) => {
-                                let pts: Vec<[f32; 2]> = pts.iter().map(|p| [p[0] * k, p[1] * k]).collect();
-                                let sh = rune::Shape::new().stroke_with(pts, false, (w * k).max(0.75), rune::LineCap::Round, ink);
-                                out.push(el().absolute(x * k, y * k).size(1.0, 1.0).shape(sh).inert());
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Non-printing characters: spaces, tabs, breaks and the paragraph mark.
-        if app.prefs.nonprinting {
-            let mark = Color::srgb(0x7BAAF7);
-            let st = &sh.styles[sh.mark_style as usize];
-            let ms = TextStyle::new(st.size * k, 400.0).lh((st.css_ascent + st.css_descent) * k);
-            let glyph = |g: &str, x: f32, out: &mut Vec<El>| out.push(text(g.to_owned()).font(ms).color(mark).absolute(x * k, (baseline - st.css_ascent) * k).inert());
-            for c in line.clusters.clone() {
-                let cl = &sh.clusters[c as usize];
-                let x = pp.x + pl.xs[c as usize];
-                match cl.kind {
-                    Kind::Space => glyph("·", x + pl.advs[c as usize] / 2.0 - st.size * 0.12, out),
-                    Kind::Tab => glyph("→", x + (pl.advs[c as usize] - st.size * 0.6).max(0.0) / 2.0, out),
-                    Kind::LineBreak => glyph("↵", x, out),
-                    _ => {}
-                }
-            }
-            if li + 1 == pl.lines.len() {
-                glyph("¶", pp.x + line.right.max(line.left) + 1.0, out);
-            }
-        }
-    }
-}
-
-fn draw_items(app: &App, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool) {
-    let mut images = Vec::new();
-    let mut text_layer = Vec::new();
-    let mut front = Vec::new();
-    for it in items {
-        match it {
-            Item::Para(pp) => draw_para(app, pp, k, &mut text_layer, &mut images),
-            // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
-            Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
-            Item::Line { x, y, w, h, color, style } => {
-                for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
-                    out.push(rect(x, y, w, h, rgb(*color), k));
-                }
-            }
-            Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
-                let e = cropped_image_el(app, media, *x, *y, *w, *h, *crop, adjust, k);
-                if *f { front.push(e) } else { images.push(e) }
-            }
-            Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
-                let target = if *f { &mut front } else { &mut images };
-                drawing_els(app, drawing, *x, *y, *w, *h, k, target);
-                // The shape's own text sits on its fill, in its layer, turned and stretched with it.
-                for t in text {
-                    if t.upright() || t.cx <= 0.0 || t.cy <= 0.0 {
-                        draw_items(app, &t.items, k, target, false);
-                        continue;
-                    }
-                    let mut els = Vec::new();
-                    draw_items(app, &t.items, k, &mut els, false);
-                    // A box centred on the turning point, so its default origin is that point.
-                    target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
-                }
-            }
-            Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),
-        }
-    }
-    out.extend(images);
-    if faded {
-        out.extend(text_layer.into_iter().map(|e| e.opacity(0.45)));
-        out.extend(front.into_iter().map(|e| e.opacity(0.45)));
-    } else {
-        out.extend(text_layer);
-        out.extend(front);
-    }
-}
-
-fn rgba(c: u32) -> Color {
-    if theme::dark_pages() {
-        return theme::paper(c >> 8).alpha(c as u8 as f32 / 255.0);
-    }
-    Color::srgba_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
-/// A drawing's parts: filled and stroked outlines, and pictures.
-#[allow(clippy::too_many_arguments)]
-fn drawing_els(app: &App, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
-    for part in &d.parts {
-        let [rx, ry, rw, rh] = part.rect;
-        let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
-        if let Some(media) = &part.image {
-            out.push(image_el(app, media, px, py, pw, ph, k));
-            continue;
-        }
-        let mut sh = rune::Shape::new();
-        let contours = quire_layout::geom::part_contours(part, pw * k, ph * k);
-        let lw = (part.line_w * k).max(0.75);
-        // Drop shadow behind the shape.
-        if let Some(shadow) = part.effects.shadow {
-            let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
-            for c in &contours {
-                let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + sdx, p[1] + sdy]).collect();
-                if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
-                    sh = sh.fill(shifted, rgba(shadow.color));
-                } else if c.stroke && part.line.is_some() {
-                    sh = sh.stroke_with(shifted, c.closed, lw, rune::LineCap::Butt, rgba(shadow.color));
-                }
-            }
-        }
-        for c in contours {
-            if c.fill && c.points.len() >= 3 {
-                if let Some(grad) = &part.effects.gradient {
-                    for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                        sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
-                    }
-                } else if let Some(f) = part.fill {
-                    sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
-                }
-            }
-            if c.stroke
-                && let Some(l) = part.line
-            {
-                if part.effects.line_dash == LineDash::Solid {
-                    sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l));
-                } else {
-                    for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
-                        sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
-                    }
-                }
-                if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
-                    for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                        if ah.fill && ah.closed {
-                            sh = sh.fill(ah.points, rgba(l));
-                        } else if ah.stroke {
-                            sh = sh.stroke_with(ah.points, ah.closed, lw, rune::LineCap::Butt, rgba(l));
-                        }
-                    }
-                }
-            }
-        }
-        out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert());
-    }
-}
-
-/// An image at page box `(x, y, w, h)`: its pixels once decoded, a placeholder before, and a
-/// labelled box for formats we can't show.
 fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
-    let e = el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0));
-    match app.decoded.get(media) {
-        Some(img) if img.error().is_none() => e.pixels(img.pixels()),
-        None if app.rastering.contains(media) && !app.raster_failed.contains(media) => e.fill(Color::srgb(0xF8F9FA)),
-        None if !app.raster_failed.contains(media) && app.ed.doc.media(media).is_some() => {
-            app.want_media.borrow_mut().push(media.clone());
-            e.fill(Color::srgb(0xF8F9FA))
-        }
-        _ => e.fill(Color::srgb(0xF1F3F4)).outline(1.0, 0.0, Color::srgb(0xDADCE0)).center().clip_soft(0.0).child(
-            rune::icon(&crate::icons::IMAGE, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6)),
-        ),
-    }
+    quire_rune::image_el(app, media, None, x, y, w, h, k)
 }
 
-/// An image cropped by `crop`: the whole picture, offset inside a box that clips it; recoloured
-/// and see-through as `adjust` says.
-#[allow(clippy::too_many_arguments)]
-fn cropped_image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
-    // A recoloured picture is its own decoded image, asked for until a worker makes it.
-    let shown = if adjust.recolors() {
-        let key = App::adjusted_key(media, adjust);
-        if !app.decoded.contains_key(&key) && !app.raster_failed.contains(&key) {
-            app.want_adjusted.borrow_mut().push((media.clone(), *adjust));
+impl quire_rune::Host for App {
+    fn picture(&self, media: &Arc<str>, adjust: Option<&ImageAdjust>) -> Pic {
+        // A recoloured picture is its own decoded image, asked for until a worker makes it.
+        let shown = match adjust {
+            Some(adjust) if adjust.recolors() => {
+                let key = App::adjusted_key(media, adjust);
+                if !self.decoded.contains_key(&key) && !self.raster_failed.contains(&key) {
+                    self.want_adjusted.borrow_mut().push((media.clone(), *adjust));
+                }
+                if self.decoded.contains_key(&key) { key } else { media.clone() }
+            }
+            _ => media.clone(),
+        };
+        match self.decoded.get(&shown) {
+            Some(img) if img.error().is_none() => Pic::Ready(img.pixels().clone()),
+            None if self.rastering.contains(&shown) && !self.raster_failed.contains(&shown) => Pic::Pending,
+            None if !self.raster_failed.contains(&shown) && self.ed.doc.media(&shown).is_some() => {
+                self.want_media.borrow_mut().push(shown.clone());
+                Pic::Pending
+            }
+            _ => Pic::Missing,
         }
-        if app.decoded.contains_key(&key) { key } else { media.clone() }
-    } else {
-        media.clone()
-    };
-    let e = if crop.iter().all(|c| c.abs() <= 1e-4) {
-        image_el(app, &shown, x, y, w, h, k)
-    } else {
-        let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
-        el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(app, &shown, fx - x, fy - y, fw, fh, k))
-    };
-    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+    }
+
+    fn marks(&self, pp: &ParaPlace) -> Marks {
+        let sh = &pp.layout.shaped;
+        let misspelled = if self.prefs.spellcheck { crate::proof::misspelled(&sh.text) } else { std::rc::Rc::from([]) };
+        let grammar: Vec<(usize, usize)> = if self.prefs.grammar && self.prefs.spellcheck && crate::cmd::checks_grammar(self, pp.story, &pp.path) {
+            crate::proof::grammar(&sh.text).iter().filter(|i| !self.grammar_ignored.contains(&(sh.text[i.start..i.end].to_owned(), i.message.clone()))).map(|i| (i.start, i.end)).collect()
+        } else {
+            Vec::new()
+        };
+        // The caret's own word isn't marked while it's being typed.
+        let typing_at = (self.ed.sel.is_collapsed() && self.ed.sel.focus.story == pp.story && self.ed.sel.focus.path == pp.path).then(|| self.ed.sel.focus.off());
+        Marks { misspelled, grammar, typing_at }
+    }
+
+    fn nonprinting(&self) -> bool {
+        self.prefs.nonprinting
+    }
+
+    /// Bookmarks people made show as a flag in the margin beside their line.
+    fn para_extras(&self, pp: &ParaPlace, k: f32, out: &mut Vec<El>) {
+        let pl = &pp.layout;
+        if pp.story == Story::Body
+            && let Some(p) = self.ed.doc.para(Story::Body, &pp.path)
+        {
+            for m in &p.markers {
+                if let MarkerKind::BookmarkStart { name, .. } = &m.kind
+                    && !name.starts_with('_')
+                {
+                    let li = pl.lines.iter().position(|l| (m.at as usize) < l.bytes.end as usize).unwrap_or(pl.lines.len().saturating_sub(1));
+                    if pp.lines.contains(&(li as u32)) {
+                        let y = pp.line_top(li) + 1.0;
+                        out.push(rune::icon(&crate::icons::BOOKMARK, (12.0 * k).max(9.0)).color(theme::accent()).absolute((pp.x - 16.0) * k, y * k).help(name.to_string()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn page_el(app: &App, i: usize) -> El {
@@ -406,11 +86,7 @@ fn page_el(app: &App, i: usize) -> El {
     let page: &Page = &app.layout.pages[i];
     let mut kids: Vec<El> = Vec::with_capacity(256);
     let in_hf = matches!(app.ed.sel.focus.story, Story::HeaderFooter(_));
-    if let Some(bg) = app.ed.doc.settings.page_color() {
-        kids.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
-    }
-    draw_items(app, &page.hf_items, k, &mut kids, !in_hf);
-    draw_items(app, &page.items, k, &mut kids, in_hf);
+    quire_rune::page_content(app, page, app.ed.doc.settings.page_color(), k, in_hf, &mut kids);
     // Header/footer editing guides, and the options bar under the one being edited.
     if in_hf {
         kids.push(rect(0.0, page.header_bottom + 4.0, page.w, 0.75, theme::accent(), k));

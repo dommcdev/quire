@@ -627,24 +627,9 @@ impl App {
         Ok(())
     }
 
-    /// Registers any embedded DOCX fonts in the active document with Rune's text renderer (once per unique font).
+    /// Registers the bundled fonts and the active document's embedded fonts with Rune's text renderer (each once).
     pub fn register_embedded_fonts(&self) {
-        use std::collections::HashSet;
-        use std::hash::{Hash, Hasher};
-        use std::sync::{Mutex, OnceLock};
-        if self.ed.doc.embedded_fonts.is_empty() {
-            return;
-        }
-        static REGISTERED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
-        let mut set = REGISTERED.get_or_init(Default::default).lock().unwrap();
-        for f in self.ed.doc.embedded_fonts.iter() {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            f.data.hash(&mut h);
-            if set.insert(h.finish()) {
-                let leaked: &'static [u8] = Box::leak(f.data.to_vec().into_boxed_slice());
-                rune::text::add_static_font(leaked);
-            }
-        }
+        quire_rune::register_fonts(&self.ed.doc);
     }
 
     /// Replaces the open document (keeping the window's state and warm font engine), as `path`

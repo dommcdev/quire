@@ -13,6 +13,7 @@ quire-model = { path = "crates/quire-model" }
 quire-formats = { path = "crates/quire-formats" }
 quire-layout = { path = "crates/quire-layout" }
 quire-pdf = { path = "crates/quire-pdf" }
+quire-rune = { path = "crates/quire-rune" }
 
 # Rune is pre-release: pin a `dev` rev, and patch the same crates from it (below).
 rune = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479", features = ["native-file-dialog"] }

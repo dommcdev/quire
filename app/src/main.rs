@@ -109,9 +109,6 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn setup(s: &mut App, waker: Waker) {
-    for f in quire_layout::BUNDLED {
-        rune::text::add_static_font(f);
-    }
     s.register_embedded_fonts();
     s.images = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);

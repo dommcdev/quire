@@ -1,0 +1,537 @@
+//! Paints laid-out pages as Rune elements, without editing: the page painter the Quire editor
+//! draws its canvas with, and that read-only viewers (previewers) use on their own.
+//!
+//! Callers supply a [`Host`]: decoded pictures and, for the editor, extras such as spelling marks.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use quire_layout::{DrawStyle, Item, Kind, ObjBox, Page, ParaPlace};
+use quire_model::*;
+use rune::text::Icon;
+use rune::tok::{Family, TextStyle};
+use rune::{Color, El, Pixels, el, text};
+
+// ---- colours --------------------------------------------------------------------------------
+
+static DARK_PAGES: AtomicBool = AtomicBool::new(false);
+
+/// Pages drawn dark: document colours go through [`ink`] and [`paper`].
+pub fn set_dark_pages(on: bool) {
+    DARK_PAGES.store(on, Ordering::Relaxed);
+}
+
+pub fn dark_pages() -> bool {
+    DARK_PAGES.load(Ordering::Relaxed)
+}
+
+/// The page's colour (white paper, or the document's page colour), as shown.
+pub fn page(doc_color: Option<u32>) -> Color {
+    paper(doc_color.unwrap_or(0xFFFFFF))
+}
+
+fn hsl(c: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (mx + mn) / 2.0;
+    if mx == mn {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) };
+    let h = if mx == r { (g - b) / d + if g < b { 6.0 } else { 0.0 } } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    (h / 6.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> Color {
+    let f = |n: f32| {
+        let k = (n + h * 12.0) % 12.0;
+        let a = s * l.min(1.0 - l);
+        l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    Color::srgb(u(f(0.0)) << 16 | u(f(8.0)) << 8 | u(f(4.0)))
+}
+
+/// A document colour for text, lines and borders: as is, or (dark pages) with its lightness
+/// turned over so black text reads light and colours keep their hue.
+pub fn ink(c: u32) -> Color {
+    if !dark_pages() {
+        return Color::srgb(c);
+    }
+    let (h, s, l) = hsl(c);
+    from_hsl(h, s * 0.85, 0.16 + (1.0 - l) * 0.74)
+}
+
+/// A document colour for fills (page, shading, highlights, cell colours): as is, or (dark
+/// pages) dark enough for light text on it.
+pub fn paper(c: u32) -> Color {
+    if !dark_pages() {
+        return Color::srgb(c);
+    }
+    let (h, s, l) = hsl(c);
+    from_hsl(h, s * 0.7, 0.12 + (1.0 - l) * 0.38)
+}
+
+/// A document colour for text and lines (see [`ink`]).
+pub fn rgb(c: Rgb) -> Color {
+    ink(c.0)
+}
+
+/// A document colour for fills (see [`paper`]).
+pub fn fill_rgb(c: Rgb) -> Color {
+    paper(c.0)
+}
+
+fn rgba(c: u32) -> Color {
+    if dark_pages() {
+        return paper(c >> 8).alpha(c as u8 as f32 / 255.0);
+    }
+    Color::srgba_u8((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+// ---- fonts ----------------------------------------------------------------------------------
+
+/// Registers the bundled fonts (once) and `doc`'s embedded fonts (each once) with Rune's text.
+pub fn register_fonts(doc: &Document) {
+    use std::collections::HashSet;
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Mutex, Once, OnceLock};
+    static BUNDLED: Once = Once::new();
+    BUNDLED.call_once(|| {
+        for f in quire_layout::BUNDLED {
+            rune::text::add_static_font(f);
+        }
+    });
+    if doc.embedded_fonts.is_empty() {
+        return;
+    }
+    static REGISTERED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    let mut set = REGISTERED.get_or_init(Default::default).lock().unwrap();
+    for f in doc.embedded_fonts.iter() {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        f.data.hash(&mut h);
+        if set.insert(h.finish()) {
+            let leaked: &'static [u8] = Box::leak(f.data.to_vec().into_boxed_slice());
+            rune::text::add_static_font(leaked);
+        }
+    }
+}
+
+// ---- host -----------------------------------------------------------------------------------
+
+/// A picture's state for drawing.
+pub enum Pic {
+    Ready(Pixels),
+    /// Decoding: a pale box for now.
+    Pending,
+    /// Can't be shown: a labelled box.
+    Missing,
+}
+
+/// Spelling and grammar marks for one paragraph: byte ranges of its shaped text.
+#[derive(Default)]
+pub struct Marks {
+    pub misspelled: std::rc::Rc<[(usize, usize)]>,
+    pub grammar: Vec<(usize, usize)>,
+    /// The caret's offset when it's in this paragraph: the word there isn't marked while typed.
+    pub typing_at: Option<usize>,
+}
+
+/// What the painter asks of whoever shows the pages.
+pub trait Host {
+    /// The picture `media`, recoloured by `adjust` when given and it recolours.
+    fn picture(&self, media: &Arc<str>, adjust: Option<&ImageAdjust>) -> Pic;
+    /// Spelling and grammar marks for a paragraph.
+    fn marks(&self, _pp: &ParaPlace) -> Marks {
+        Marks::default()
+    }
+    /// Show spaces, tabs, breaks and paragraph marks.
+    fn nonprinting(&self) -> bool {
+        false
+    }
+    /// Extra elements drawn beside a paragraph (the editor's bookmark flags).
+    fn para_extras(&self, _pp: &ParaPlace, _k: f32, _out: &mut Vec<El>) {}
+}
+
+pub static IMAGE_ICON: Icon = Icon { name: "image", view: 960.0, body: r#"<g transform="translate(0 960)"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm40-80h480L570-480 450-320l-90-120-120 160Zm-40 80v-560 560Z" fill="currentColor"/></g>"# };
+
+// ---- painting -------------------------------------------------------------------------------
+
+/// One run of text drawn with its baseline at `baseline` (page points).
+pub fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
+    frag_marked(s, st, x, 0.0, baseline, k, &[], &[], out);
+}
+
+/// Spelling and grammar marks as Docs draws them: red and blue waves under the words.
+fn proof_marks(misspelled: &[(usize, usize)], grammar: &[(usize, usize)], k: f32) -> Vec<rune::text::TextDecoration> {
+    let wave = |a: usize, b: usize, c: Color| rune::text::TextDecoration::underline(a..b).wavy().color(c).thickness((0.9 * k).max(1.0));
+    let blue = if dark_pages() { Color::srgb(0x8AB4F8) } else { Color::srgb(0x1A73E8) };
+    grammar.iter().map(|&(a, b)| wave(a, b, blue)).chain(misspelled.iter().map(|&(a, b)| wave(a, b, Color::srgb(0xD93025)))).collect()
+}
+
+/// `frag` with misspelled and grammar-flagged byte ranges (relative to `s`) underlined.
+#[allow(clippy::too_many_arguments)]
+fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], grammar: &[(usize, usize)], out: &mut Vec<El>) {
+    if s.is_empty() || st.hidden {
+        return;
+    }
+    let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
+    let mut ts = TextStyle::new(st.size * k, if st.bold { 700.0 } else { 400.0 }).family(Family::Named(st.family)).lh(lh * k);
+    if st.italic {
+        ts = ts.italic();
+    }
+    if st.letter_spacing != 0.0 {
+        ts = ts.tracking(st.letter_spacing * k);
+    }
+    let base = baseline - st.shift;
+    let y0 = (base - st.css_ascent) * k;
+    // Rune's `scale_xy` scales around the element's center; shift right so the scaled left edge stays at `x`.
+    let sx_shift = if (st.scale_x - 1.0).abs() > 0.005 && frag_w > 0.0 {
+        frag_w * (1.0 - 1.0 / st.scale_x) * 0.5
+    } else {
+        0.0
+    };
+    let make = |dx: f32, dy: f32, col: Color| {
+        let mut el = text(s.to_owned()).font(ts).color(col).absolute((x + sx_shift + dx) * k, y0 + dy * k);
+        if (st.scale_x - 1.0).abs() > 0.005 {
+            el = el.scale_xy(st.scale_x, 1.0);
+        }
+        el
+    };
+    if st.shadow {
+        let off = (st.size * 0.06).clamp(0.5, 2.0);
+        out.push(make(off, off, Color::srgba_u8(0, 0, 0, 72)));
+    }
+    if st.outline {
+        let o = (st.size * 0.035).clamp(0.35, 1.0);
+        let col = rgb(st.color);
+        for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
+            out.push(make(dx, dy, col));
+        }
+        let mut e = make(0.0, 0.0, Color::WHITE);
+        if !misspelled.is_empty() || !grammar.is_empty() {
+            e = e.text_decorations(proof_marks(misspelled, grammar, k));
+        }
+        out.push(e);
+        return;
+    }
+    let mut e = make(0.0, 0.0, rgb(st.color));
+    if !misspelled.is_empty() || !grammar.is_empty() {
+        e = e.text_decorations(proof_marks(misspelled, grammar, k));
+    }
+    out.push(e);
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
+    el().absolute(x * k, y * k).size((w * k).max(0.5), (h * k).max(0.5)).fill(c)
+}
+
+/// Draws a placed paragraph's lines: highlights, text, decorations, list label and objects.
+fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
+    let pl = &pp.layout;
+    let sh = &pl.shaped;
+    host.para_extras(pp, k, out);
+    let marks = host.marks(pp);
+    for li in pp.lines.clone() {
+        let li = li as usize;
+        let line = &pl.lines[li];
+        let top = pp.line_top(li);
+        let baseline = top + line.baseline;
+        if li == 0
+            && let Some((label, lx)) = &pl.label
+        {
+            frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
+        }
+        for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
+            let st = &sh.styles[ld.style as usize];
+            frag(&ld.text, st, pp.x + ld.x, baseline, k, out);
+        }
+        for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
+            for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {
+                out.push(rect(x, y, w, h, rgb(c), k));
+            }
+        }
+        for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+            let st = &sh.styles[f.style as usize];
+            let x = pp.x + f.x;
+            if let Some(h) = st.highlight {
+                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, fill_rgb(h), k));
+            }
+            let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
+            let s = &sh.text[fa..fb];
+            let clip = |list: &[(usize, usize)]| -> Vec<(usize, usize)> {
+                list.iter().filter(|&&(a, b)| a < fb && b > fa && marks.typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
+            };
+            frag_marked(s, st, x, f.w, baseline, k, &clip(&marks.misspelled), &clip(&marks.grammar), out);
+            let thick = st.underline_thickness.max(0.6);
+            if st.underline != Underline::None {
+                let y = baseline - st.shift - st.underline_pos;
+                let ucol = rgb(st.underline_color.unwrap_or(st.color));
+                for (ux, uw) in quire_layout::underline_spans(pl, f, st.underline) {
+                    let ux = pp.x + ux;
+                    match st.underline {
+                        Underline::None => {}
+                        Underline::Single | Underline::Words => {
+                            out.push(rect(ux, y, uw, thick, ucol, k));
+                        }
+                        Underline::Double => {
+                            let t = (thick * 0.85).max(0.5);
+                            out.push(rect(ux, y, uw, t, ucol, k));
+                            out.push(rect(ux, y + t * 2.1, uw, t, ucol, k));
+                        }
+                        Underline::Thick => {
+                            out.push(rect(ux, y, uw, thick * 1.9, ucol, k));
+                        }
+                        Underline::Dotted => {
+                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dotted) {
+                                out.push(rect(dx, dy, dw, dh, ucol, k));
+                            }
+                        }
+                        Underline::Dashed => {
+                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dashed) {
+                                out.push(rect(dx, dy, dw, dh, ucol, k));
+                            }
+                        }
+                        Underline::Wave => {
+                            let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, uw, (thick * 1.1).max(0.9), (thick * 2.2).max(1.8))
+                                .into_iter()
+                                .map(|p| [p[0] * k, p[1] * k])
+                                .collect();
+                            let sh = rune::Shape::new().stroke_with(pts, false, (thick * 0.85 * k).max(0.75), rune::LineCap::Round, ucol);
+                            out.push(el().absolute(ux * k, (y + thick * 0.5) * k).size(1.0, 1.0).shape(sh).inert());
+                        }
+                    }
+                }
+            }
+            if st.strike || st.dstrike {
+                let y = baseline - st.shift - st.size * 0.28;
+                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
+                if st.dstrike {
+                    out.push(rect(x, y - thick * 2.0, f.w, thick, rgb(st.color), k));
+                }
+            }
+        }
+        for o in pl.objs.iter().filter(|o| o.line as usize == li) {
+            match sh.objects.get(o.index as usize) {
+                Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
+                    images.push(cropped_image_el(host, media, pp.x + o.x, baseline - h, *w, *h, *crop, adjust, k));
+                }
+                Some(ObjBox::Text { text: t, style, .. }) => {
+                    let st = &sh.styles[*style as usize];
+                    frag(t, st, pp.x + o.x, baseline, k, out);
+                }
+                Some(ObjBox::Math { parts, .. }) => {
+                    let x0 = pp.x + o.x;
+                    let ink = parts.iter().find_map(|(_, _, p)| if let quire_layout::math::Piece::Text(_, st) = p { Some(rgb(st.color)) } else { None }).unwrap_or(Color::BLACK);
+                    for (px, py, piece) in parts.iter() {
+                        let (x, y) = (x0 + px, baseline + py);
+                        match piece {
+                            quire_layout::math::Piece::Text(t, st) => frag(t, st, x, y, k, out),
+                            quire_layout::math::Piece::Rule(w, h) => out.push(rect(x, y, *w, *h, ink, k)),
+                            quire_layout::math::Piece::Line(pts, w) => {
+                                let pts: Vec<[f32; 2]> = pts.iter().map(|p| [p[0] * k, p[1] * k]).collect();
+                                let sh = rune::Shape::new().stroke_with(pts, false, (w * k).max(0.75), rune::LineCap::Round, ink);
+                                out.push(el().absolute(x * k, y * k).size(1.0, 1.0).shape(sh).inert());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Non-printing characters: spaces, tabs, breaks and the paragraph mark.
+        if host.nonprinting() {
+            let mark = Color::srgb(0x7BAAF7);
+            let st = &sh.styles[sh.mark_style as usize];
+            let ms = TextStyle::new(st.size * k, 400.0).lh((st.css_ascent + st.css_descent) * k);
+            let glyph = |g: &str, x: f32, out: &mut Vec<El>| out.push(text(g.to_owned()).font(ms).color(mark).absolute(x * k, (baseline - st.css_ascent) * k).inert());
+            for c in line.clusters.clone() {
+                let cl = &sh.clusters[c as usize];
+                let x = pp.x + pl.xs[c as usize];
+                match cl.kind {
+                    Kind::Space => glyph("·", x + pl.advs[c as usize] / 2.0 - st.size * 0.12, out),
+                    Kind::Tab => glyph("→", x + (pl.advs[c as usize] - st.size * 0.6).max(0.0) / 2.0, out),
+                    Kind::LineBreak => glyph("↵", x, out),
+                    _ => {}
+                }
+            }
+            if li + 1 == pl.lines.len() {
+                glyph("¶", pp.x + line.right.max(line.left) + 1.0, out);
+            }
+        }
+    }
+}
+
+/// Draws display-list items in their layers (fills and pictures, text, in-front objects);
+/// `faded` dims the text (the story not being edited).
+pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, faded: bool) {
+    let mut images = Vec::new();
+    let mut text_layer = Vec::new();
+    let mut front = Vec::new();
+    for it in items {
+        match it {
+            Item::Para(pp) => draw_para(host, pp, k, &mut text_layer, &mut images),
+            // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
+            Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),
+            Item::Line { x, y, w, h, color, style } => {
+                for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
+                    out.push(rect(x, y, w, h, rgb(*color), k));
+                }
+            }
+            Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
+                let e = cropped_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k);
+                if *f { front.push(e) } else { images.push(e) }
+            }
+            Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
+                let target = if *f { &mut front } else { &mut images };
+                drawing_els(host, drawing, *x, *y, *w, *h, k, target);
+                // The shape's own text sits on its fill, in its layer, turned and stretched with it.
+                for t in text {
+                    if t.upright() || t.cx <= 0.0 || t.cy <= 0.0 {
+                        draw_items(host, &t.items, k, target, false);
+                        continue;
+                    }
+                    let mut els = Vec::new();
+                    draw_items(host, &t.items, k, &mut els, false);
+                    // A box centred on the turning point, so its default origin is that point.
+                    target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
+                }
+            }
+            Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),
+        }
+    }
+    out.extend(images);
+    if faded {
+        out.extend(text_layer.into_iter().map(|e| e.opacity(0.45)));
+        out.extend(front.into_iter().map(|e| e.opacity(0.45)));
+    } else {
+        out.extend(text_layer);
+        out.extend(front);
+    }
+}
+
+/// A drawing's parts: filled and stroked outlines, and pictures.
+#[allow(clippy::too_many_arguments)]
+fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
+    for part in &d.parts {
+        let [rx, ry, rw, rh] = part.rect;
+        let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+        if let Some(media) = &part.image {
+            out.push(image_el(host, media, None, px, py, pw, ph, k));
+            continue;
+        }
+        let mut sh = rune::Shape::new();
+        let contours = quire_layout::geom::part_contours(part, pw * k, ph * k);
+        let lw = (part.line_w * k).max(0.75);
+        // Drop shadow behind the shape.
+        if let Some(shadow) = part.effects.shadow {
+            let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
+            for c in &contours {
+                let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + sdx, p[1] + sdy]).collect();
+                if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
+                    sh = sh.fill(shifted, rgba(shadow.color));
+                } else if c.stroke && part.line.is_some() {
+                    sh = sh.stroke_with(shifted, c.closed, lw, rune::LineCap::Butt, rgba(shadow.color));
+                }
+            }
+        }
+        for c in contours {
+            if c.fill && c.points.len() >= 3 {
+                if let Some(grad) = &part.effects.gradient {
+                    for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
+                        sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
+                    }
+                } else if let Some(f) = part.fill {
+                    sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
+                }
+            }
+            if c.stroke
+                && let Some(l) = part.line
+            {
+                if part.effects.line_dash == LineDash::Solid {
+                    sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l));
+                } else {
+                    for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
+                        sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
+                    }
+                }
+                if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
+                    for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
+                        if ah.fill && ah.closed {
+                            sh = sh.fill(ah.points, rgba(l));
+                        } else if ah.stroke {
+                            sh = sh.stroke_with(ah.points, ah.closed, lw, rune::LineCap::Butt, rgba(l));
+                        }
+                    }
+                }
+            }
+        }
+        out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert());
+    }
+}
+
+/// An image at page box `(x, y, w, h)`: its pixels once decoded, a placeholder before, and a
+/// labelled box for formats we can't show.
+#[allow(clippy::too_many_arguments)]
+pub fn image_el(host: &dyn Host, media: &Arc<str>, adjust: Option<&ImageAdjust>, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
+    let e = el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0));
+    match host.picture(media, adjust) {
+        Pic::Ready(px) => e.pixels(&px),
+        Pic::Pending => e.fill(Color::srgb(0xF8F9FA)),
+        Pic::Missing => e
+            .fill(Color::srgb(0xF1F3F4))
+            .outline(1.0, 0.0, Color::srgb(0xDADCE0))
+            .center()
+            .clip_soft(0.0)
+            .child(rune::icon(&IMAGE_ICON, (h * k * 0.4).clamp(8.0, 32.0)).color(Color::srgb(0x9AA0A6))),
+    }
+}
+
+/// An image cropped by `crop`: the whole picture, offset inside a box that clips it; recoloured
+/// and see-through as `adjust` says.
+#[allow(clippy::too_many_arguments)]
+pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    let e = if crop.iter().all(|c| c.abs() <= 1e-4) {
+        image_el(host, media, Some(adjust), x, y, w, h, k)
+    } else {
+        let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
+        el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(host, media, Some(adjust), fx - x, fy - y, fw, fh, k))
+    };
+    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+}
+
+/// A page's content at scale `k` (points to pixels): page colour, headers and footers, body.
+/// `editing_hf` fades the body instead of the headers and footers.
+pub fn page_content(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32, editing_hf: bool, out: &mut Vec<El>) {
+    if let Some(bg) = page_color {
+        out.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
+    }
+    draw_items(host, &page.hf_items, k, out, !editing_hf);
+    draw_items(host, &page.items, k, out, editing_hf);
+}
+
+/// A whole page as one element `page.w * k` by `page.h * k`, for viewing (as printed: nothing faded).
+pub fn page_el(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32) -> El {
+    let mut kids = Vec::with_capacity(256);
+    if let Some(bg) = page_color {
+        kids.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
+    }
+    draw_items(host, &page.hf_items, k, &mut kids, false);
+    draw_items(host, &page.items, k, &mut kids, false);
+    el().size(page.w * k, page.h * k).fill(self::page(page_color.map(|c| c.0))).clip_soft(0.0).children(kids)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Viewers lay out on a worker and hand the result to the UI thread.
+    #[test]
+    fn layout_crosses_threads() {
+        fn send<T: Send>() {}
+        send::<quire_model::Document>();
+        send::<quire_layout::DocLayout>();
+        send::<quire_layout::Engine>();
+        send::<rune::Image>();
+        send::<rune::ImageCache>();
+    }
+}

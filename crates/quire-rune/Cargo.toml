@@ -1,0 +1,12 @@
+[package]
+name = "quire-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Paints laid-out pages as Rune elements (no editing)"
+
+[dependencies]
+quire-model.workspace = true
+quire-layout.workspace = true
+# Without the app's extra features, so viewers that embed this crate don't pull them in.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
