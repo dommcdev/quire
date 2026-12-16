@@ -100,13 +100,17 @@ Google Docs' editor, minus the cloud:
   margins & gutter (left/top), page borders, page colour, columns with separator lines, line
   numbers, drop caps, and Google Docs–style Pageless mode (View > Pageless).
 - **Tools:** find and replace (match case, regular expressions with $1 groups in replacements),
-  word count, live red-squiggly spell check with right-click suggestions & personal dictionary
-  (system Hunspell dictionaries; on Arch `pacman -S hunspell-en_us`), Tools > Preferences (smart
+  word count, spelling and grammar checking as Docs shows it (red underlines for spelling, blue
+  for grammar, right-click suggestions, a personal dictionary kept across sessions): US English
+  is built in (SCOWL's Hunspell dictionary; other languages' Hunspell dictionaries are picked up
+  from the system), grammar is [Harper](https://github.com/Automattic/harper), checked off the
+  UI thread so typing never waits, Tools > Preferences (smart
   quotes, auto-capitalize, automatic lists, custom substitutions, author name), paint format,
   inline link preview card, drag-and-drop selected text, Tools > Spelling and grammar check
   (step through misspellings, Ctrl+Alt+X), copy/paste formatting (Ctrl+Alt+C / V), View > Theme
   (light; dark with paper-white pages; or dark pages too, on screen only, never in prints or
-  PDFs), full screen (F11), and crash-recovery autosave snapshots.
+  PDFs), full screen (F11), fonts menu with each family in its own face (recent fonts, More fonts
+  to search them all), and crash-recovery autosave snapshots.
 - **Files:** open DOCX/ODT/DOC/RTF/Markdown/HTML/text, recent documents, File > New window
   (Ctrl+Shift+N), Make a copy, Rename; version history (a copy kept on every save, newest 50: restore or open a copy,
   Ctrl+Alt+Shift+H); save DOCX/ODT; download PDF/RTF/EPUB/TXT/MD/HTML; print dialog with live
@@ -132,7 +136,8 @@ tools:
   runs with formatting), `get_text`, `get_state` (selection, caret formatting, open dialog/menu,
   prefs), `select` (by text, paragraph, positions), `insert_text`, `press_key`, `format_text`,
   `format_paragraph`, `find`/`replace`, `open_document`, `save_document`, `export_document`
-  (PDF, DOCX, ODT, RTF, EPUB, Markdown, HTML, text), `insert_image`, comments, suggestions,
+  (PDF, DOCX, ODT, RTF, EPUB, Markdown, HTML, text), `insert_image`, `proofread` (every spelling
+  and grammar issue with its suggestions), comments, suggestions,
   `page_setup`, `set_preference`, and `run_command`, which runs any of the ~170 menu, toolbar
   and shortcut commands by name (`list_commands` lists them with their arguments).
 - **UI tools**, for everything else, exactly as a person would: `ui_tree` (what's on screen, with
@@ -141,8 +146,11 @@ tools:
   `ui_wait`, and `screenshot`.
 
 Under the hood each window serves an owner-only control socket in `$XDG_RUNTIME_DIR/quire/`
-(`<pid>.ctl`, handled on the UI thread like a menu click) and Rune's inspector (`<pid>.ui`, in
-builds with the `tooling` feature, which releases have). `QUIRE_NO_AGENT=1` turns both off.
+(`<pid>.ctl`, handled on the UI thread like a menu click). Windows `quire mcp` launches also
+serve Rune's inspector (`<pid>.ui`, in builds with the `tooling` feature, which releases have)
+for the UI tools; their file dialogs are answered with `ui_input` rather than shown. Windows you
+open yourself keep real file dialogs, so agents attached to them get the document tools and
+screenshots but not synthetic input. `QUIRE_NO_AGENT=1` turns all of it off.
 
 ## Fidelity
 

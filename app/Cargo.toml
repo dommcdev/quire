@@ -14,6 +14,9 @@ quire-formats.workspace = true
 quire-layout.workspace = true
 quire-pdf.workspace = true
 serde_json = "1"
+flate2 = "1"
+# Grammar checking (Apache-2.0); the thesaurus feature is left out for size.
+harper-core = { version = "3.2", default-features = false }
 regex = { version = "1.13", default-features = false, features = ["std", "unicode"] }
 
 [features]

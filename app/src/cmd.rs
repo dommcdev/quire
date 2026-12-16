@@ -192,6 +192,14 @@ pub enum Cmd {
     MakeCopy,
     /// File > Rename: edit the title.
     Rename,
+    /// Apply the grammar issue at the caret's n-th fix.
+    GrammarFix(usize),
+    /// Stop showing the grammar issue at the caret (this session).
+    IgnoreGrammar,
+    /// Tools > Spelling and grammar > Show grammar suggestions.
+    ToggleGrammar,
+    /// The font menu's More fonts: every installed family, searchable.
+    MoreFonts,
 }
 
 /// Runs a command; returns whether it changed visible state.
@@ -342,6 +350,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 auto_capitalize: s.prefs.auto_capitalize,
                 auto_substitute: s.prefs.auto_substitute,
                 spellcheck: s.prefs.spellcheck,
+                grammar: s.prefs.grammar,
                 word_count_chip: s.prefs.word_count_chip,
                 subs: s.prefs.substitutions.clone(),
                 new_from: TextEdit::new(""),
@@ -551,7 +560,21 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::SizeUp => s.ed.step_size(true),
         Cmd::SizeDown => s.ed.step_size(false),
         Cmd::Size(pt) => s.ed.set_size(pt),
-        Cmd::Font(f) => s.ed.set_font(&f),
+        Cmd::Font(f) => {
+            s.ed.set_font(&f);
+            s.prefs.recent_fonts.retain(|x| *x != f);
+            s.prefs.recent_fonts.insert(0, f);
+            s.prefs.recent_fonts.truncate(5);
+            s.prefs.save();
+        }
+        Cmd::MoreFonts => {
+            if s.fonts.is_empty() {
+                s.fonts = s.engine.shaper.fonts.families();
+            }
+            s.link_edit = TextEdit::new("");
+            s.dialog = Some(Dialog::Fonts);
+            tx.focus("font-search", true);
+        }
         Cmd::Color(c) => s.ed.set_color(c),
         Cmd::Highlight(c) => s.ed.set_highlight(c),
         Cmd::Style(id) => {
@@ -978,6 +1001,30 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 }
             });
         }
+        Cmd::GrammarFix(n) => {
+            if let Some((pos, issue)) = grammar_at_caret(s)
+                && let Some(fix) = issue.fixes.get(n)
+            {
+                s.ed.sel = Selection { anchor: pos.at(issue.start), focus: pos.at(issue.end) };
+                if fix.is_empty() {
+                    s.ed.backspace(false);
+                } else {
+                    s.ed.type_text(fix);
+                }
+                s.ed.break_group();
+            }
+        }
+        Cmd::IgnoreGrammar => {
+            if let Some((pos, issue)) = grammar_at_caret(s)
+                && let Some(p) = s.ed.doc.para_at(&pos)
+            {
+                s.grammar_ignored.insert((p.text[issue.start..issue.end].to_owned(), issue.message));
+            }
+        }
+        Cmd::ToggleGrammar => {
+            s.prefs.grammar = !s.prefs.grammar;
+            s.prefs.save();
+        }
         Cmd::Rename => {
             s.show_chrome = true;
             tx.focus("title", true);
@@ -1113,19 +1160,47 @@ pub fn save_as(s: &mut App, tx: &mut Tx, ext: Option<&'static str>) {
         "html" => opts.filter("Web page", &["html"]),
         _ => opts.filter("Word document", &["docx"]),
     };
-    tx.save_file(opts, |s: &mut App, r, tx| {
-        if let Ok(Some(path)) = r {
-            match s.save_to(&path) {
-                Ok(p) => {
-                    s.toast(format!("Saved {}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
-                    after_saved(s, tx);
-                }
-                Err(e) => s.dialog = Some(Dialog::Error(e)),
+    let fallback = fallback_save_path(s, ext);
+    tx.save_file(opts, move |s: &mut App, r, tx| {
+        let path = match r {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                s.quit_after_save = false;
+                return;
             }
-        } else {
-            s.quit_after_save = false;
+            // No file dialog here (no desktop portal, say): save in Documents rather than not at all.
+            Err(e) => {
+                eprintln!("quire: the save dialog failed ({e:?}); saving to {}", fallback.display());
+                fallback.clone()
+            }
+        };
+        match s.save_to(&path) {
+            Ok(p) => {
+                s.toast(format!("Saved {}", p.display()));
+                after_saved(s, tx);
+            }
+            Err(e) => s.dialog = Some(Dialog::Error(e)),
         }
     });
+}
+
+/// Where Save goes when there's no file dialog: Documents (else home), named for the title, not
+/// over an existing file.
+fn fallback_save_path(s: &App, ext: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let docs = std::env::var_os("XDG_DOCUMENTS_DIR").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| home.join("Documents"));
+    let dir = if docs.is_dir() { docs } else { home };
+    let stem = {
+        let t = s.title.text.trim();
+        if t.is_empty() { "Untitled document".to_owned() } else { t.replace(['/', '\\'], "-") }
+    };
+    let mut path = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    path
 }
 
 pub fn copy(s: &mut App, tx: &mut Tx) {
@@ -1496,6 +1571,7 @@ pub fn apply_prefs(s: &mut App) {
     s.prefs.auto_capitalize = s.prefs_dialog.auto_capitalize;
     s.prefs.auto_substitute = s.prefs_dialog.auto_substitute;
     s.prefs.spellcheck = s.prefs_dialog.spellcheck;
+    s.prefs.grammar = s.prefs_dialog.grammar;
     s.prefs.word_count_chip = s.prefs_dialog.word_count_chip;
     s.prefs.substitutions = s.prefs_dialog.subs.clone();
     s.prefs.save();
@@ -2537,21 +2613,33 @@ pub fn next_misspelling(s: &mut App) {
         let Some(p) = s.ed.doc.para(Story::Body, path) else { continue };
         let min = if n == 0 { start.off() } else { 0 };
         let wrapped = n > 0 && i == from;
-        for &(a, b) in rune::spell::misspelled(&p.text, None).iter() {
+        // Spelling and grammar issues of the paragraph, in order.
+        let mut found: Vec<(usize, usize, Option<crate::proof::Issue>)> = crate::proof::misspelled(&p.text).iter().map(|&(a, b)| (a, b, None)).collect();
+        if s.prefs.grammar && checks_grammar(s, Story::Body, path) {
+            found.extend(crate::proof::grammar_now(&p.text).iter().map(|i| (i.start, i.end, Some(i.clone()))));
+        }
+        found.sort_by_key(|f| (f.0, f.1));
+        for (a, b, issue) in found {
             if (n == 0 && a < min) || (wrapped && a >= start.off()) {
                 continue;
             }
             let word = p.text[a..b].to_owned();
-            if s.spell_ignored.contains(&word) {
+            let skip = match &issue {
+                None => s.spell_ignored.contains(&word),
+                Some(i) => s.grammar_ignored.contains(&(word.clone(), i.message.clone())),
+            };
+            if skip {
                 continue;
             }
             let at = Pos::new(Story::Body, path.clone(), a);
             s.ed.sel = Selection { anchor: at.clone(), focus: at.at(b) };
             s.spell_word = Some(word);
+            s.spell_issue = issue;
             return;
         }
     }
     s.spell_word = None;
+    s.spell_issue = None;
 }
 
 pub fn apply_paint(s: &mut App, tx: &mut Tx) {
@@ -2683,7 +2771,38 @@ pub fn misspelled_at_caret(s: &App) -> Option<(usize, usize)> {
     let pos = &s.ed.sel.focus;
     let p = s.ed.doc.para_at(pos)?;
     let at = if s.ed.sel.is_collapsed() { pos.off() } else { s.ed.sel.start().off() };
-    rune::spell::misspelled(&p.text, None).iter().copied().find(|&(a, b)| a <= at && at <= b)
+    crate::proof::misspelled(&p.text).iter().copied().find(|&(a, b)| a <= at && at <= b)
+}
+
+/// Whether a paragraph gets grammar checks: English, by its language or else the system's.
+pub fn checks_grammar(s: &App, story: Story, path: &[u32]) -> bool {
+    let Some(p) = s.ed.doc.para(story, path) else { return false };
+    let lang = p.runs.first().and_then(|r| r.props.lang.clone()).or_else(|| p.mark.lang.clone());
+    match lang {
+        Some(l) => l.to_ascii_lowercase().starts_with("en"),
+        None => system_english(),
+    }
+}
+
+fn system_english() -> bool {
+    static EN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EN.get_or_init(|| {
+        let lang = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default();
+        lang.is_empty() || lang.starts_with("en") || lang == "C" || lang.starts_with("C.") || lang == "POSIX"
+    })
+}
+
+/// The grammar issue the caret (or the selection's start) is in, with its paragraph's position.
+pub fn grammar_at_caret(s: &App) -> Option<(Pos, crate::proof::Issue)> {
+    if !s.prefs.grammar {
+        return None;
+    }
+    let pos = s.ed.sel.start().clone();
+    let p = s.ed.doc.para_at(&pos)?;
+    let at = pos.off();
+    let issues = crate::proof::grammar(&p.text);
+    let i = issues.iter().find(|i| i.start <= at && at <= i.end && !s.grammar_ignored.contains(&(p.text[i.start..i.end].to_owned(), i.message.clone())))?;
+    Some((pos, i.clone()))
 }
 
 /// Removes `<name …>…</name>` or `<name …/>` elements from an XML fragment.

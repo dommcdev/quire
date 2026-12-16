@@ -149,6 +149,12 @@ fn tools() -> Vec<Value> {
             json!({ "style": s, "align": s, "list": s, "line_spacing": n, "space_before_pt": n, "space_after_pt": n, "indent_left_pt": n, "indent_right_pt": n, "indent_first_pt": n, "keep_with_next": b, "keep_lines_together": b, "page_break_before": b, "widow_control": b }),
             &[],
         ),
+        tool(
+            "proofread",
+            "Spelling and grammar issues in a story (default the body), as the red and blue underlines show them: path, start/end character offsets, the flagged text, kind (spelling/grammar), message and suggested replacements. Fix one with select + insert_text.",
+            json!({ "story": s, "limit": i }),
+            &[],
+        ),
         tool("find", "Find text in the body: matches with paragraph paths and character ranges.", json!({ "query": s, "match_case": b, "regex": b }), &["query"]),
         tool("replace", "Find and replace in the body (all by default). regex replacements may use $1.", json!({ "find": s, "replace": s, "match_case": b, "regex": b, "all": b }), &["find", "replace"]),
         tool("open_document", "Open a file (DOCX, ODT, DOC, RTF, Markdown, HTML, text) in the target window.", json!({ "path": s, "discard_changes": b }), &["path"]),
@@ -240,7 +246,9 @@ impl Server {
 
     fn ui(&mut self, method: &str, mut params: Value) -> Result<Value, String> {
         self.ensure()?;
-        let path = self.target.as_ref().and_then(|t| t.ui.clone()).ok_or("this window has no UI inspector (it needs a build with the `tooling` feature, or was started with QUIRE_NO_AGENT)")?;
+        let path = self.target.as_ref().and_then(|t| t.ui.clone()).ok_or(
+            "this is a window someone opened, so it has no UI inspector (that would turn its file dialogs off): document tools and screenshot work; for ui_* tools, `launch` a window of your own",
+        )?;
         let id = self.next_id;
         self.next_id += 1;
         let timeout = params.get("timeout").and_then(Value::as_f64).unwrap_or(10.0) + 10.0;
@@ -376,6 +384,7 @@ impl Server {
             "format_text" => Ok(text(self.ctl("format", a.clone())?)),
             "format_paragraph" => Ok(text(self.ctl("paragraph", a.clone())?)),
             "find" => Ok(text(self.ctl("find", a.clone())?)),
+            "proofread" => Ok(text(self.ctl("proofread", a.clone())?)),
             "replace" => Ok(text(self.ctl("replace", a.clone())?)),
             "open_document" => {
                 let mut p = a.clone();
@@ -395,6 +404,12 @@ impl Server {
             "resolve_suggestion" => Ok(text(self.ctl("resolve_suggestion", a.clone())?)),
             "page_setup" => Ok(text(self.ctl("page_setup", a.clone())?)),
             "set_preference" => Ok(text(self.ctl("set_pref", a.clone())?)),
+            "screenshot" if self.target.as_ref().is_some_and(|t| t.ui.is_none()) || self.ensure().is_ok_and(|_| self.target.as_ref().is_some_and(|t| t.ui.is_none())) => {
+                // A window someone opened has no inspector: Quire draws the frame itself.
+                let r = self.ctl("screenshot", json!({}))?;
+                let data = r.get("png_base64").and_then(Value::as_str).ok_or("no image")?.to_owned();
+                Ok(vec![json!({ "type": "image", "data": data, "mimeType": "image/png" })])
+            }
             "screenshot" => {
                 let path = std::env::temp_dir().join(format!("quire-shot-{}-{}.png", std::process::id(), self.next_id));
                 let mut p = json!({ "path": path.display().to_string() });
@@ -699,7 +714,7 @@ fn key_event(chord: &str) -> Result<Value, String> {
     Ok(Value::Object(ev))
 }
 
-fn base64(b: &[u8]) -> String {
+pub fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {

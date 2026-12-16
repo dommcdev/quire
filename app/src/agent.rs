@@ -65,10 +65,16 @@ fn make_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Before Rune starts: ask it to serve its inspector at `<pid>.ui` too (tooling builds; not
-/// when the command line already picked a socket or runs a headless capture).
+/// Before Rune starts: in a window `quire mcp` launched, ask Rune to serve its inspector at
+/// `<pid>.ui` too (tooling builds; not when the command line already picked a socket or runs a
+/// headless capture). Only there: while the inspector is on, Rune keeps file dialogs virtual
+/// (answered by `ui_input`), which would leave a person's Open and Save as doing nothing.
 pub fn prepare_ui_socket() {
-    if !cfg!(feature = "tooling") || std::env::var_os("QUIRE_NO_AGENT").is_some() || std::env::var_os("RUNE_INSPECT_SOCKET").is_some() {
+    if !cfg!(feature = "tooling")
+        || std::env::var_os("QUIRE_AGENT_LAUNCHED").is_none()
+        || std::env::var_os("QUIRE_NO_AGENT").is_some()
+        || std::env::var_os("RUNE_INSPECT_SOCKET").is_some()
+    {
         return;
     }
     let headless = ["--snap", "--script", "--tree", "--html", "--plan", "--video", "--out", "--strip", "--trace", "--list-scenes", "--help", "--inspect-socket"];
@@ -172,6 +178,18 @@ pub fn drain(s: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     for r in reqs {
+        // A screenshot answers once the next frame is drawn.
+        if r.method == "screenshot" {
+            let reply = r.reply;
+            tx.capture_frame(move |_: &mut App, px: Result<rune::FramePixels, rune::CaptureError>, _: &mut Tx| {
+                let res = px.map_err(|e| format!("{e:?}")).and_then(|px| {
+                    let png = px.to_png().ok_or("empty frame")?;
+                    Ok(json!({ "png_base64": crate::mcp::base64(&png), "width": px.width, "height": px.height }))
+                });
+                let _ = reply.send(res);
+            });
+            continue;
+        }
         let before = s.ed.version;
         s.ed.now = s.now;
         let res = handle(s, &r.method, &r.params, tx);
@@ -491,6 +509,7 @@ fn state_json(s: &App) -> Value {
             "dark_mode": s.prefs.dark_mode,
             "dark_pages": s.prefs.dark_pages,
             "spellcheck": s.prefs.spellcheck,
+            "grammar": s.prefs.grammar,
             "show_ruler": s.prefs.show_ruler,
             "show_outline": s.prefs.show_outline,
             "show_comments": s.prefs.show_comments,
@@ -703,6 +722,39 @@ fn handle(s: &mut App, method: &str, p: &Value, tx: &mut Tx) -> Result<Value, St
         "page_setup" => {
             page_setup(s, p, tx)?;
             Ok(brief(s))
+        }
+        "proofread" => {
+            let story = parse_story(p.get("story"))?;
+            let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
+            let mut out = Vec::new();
+            for path in s.ed.doc.para_paths(story) {
+                let Some(para) = s.ed.doc.para(story, &path) else { continue };
+                let t = &para.text;
+                let mut found: Vec<(usize, usize, Value)> = Vec::new();
+                if s.prefs.spellcheck {
+                    for &(a, b) in crate::proof::misspelled(t).iter() {
+                        found.push((a, b, json!({ "kind": "spelling", "message": "Possible spelling mistake", "suggestions": rune::spell::suggest(&t[a..b]).into_iter().take(3).collect::<Vec<_>>() })));
+                    }
+                }
+                if s.prefs.grammar && cmd::checks_grammar(s, story, &path) {
+                    for i in crate::proof::grammar_now(t).iter() {
+                        found.push((i.start, i.end, json!({ "kind": "grammar", "rule": i.kind, "message": i.message, "suggestions": i.fixes })));
+                    }
+                }
+                found.sort_by_key(|f| f.0);
+                for (a, b, mut v) in found {
+                    v["path"] = json!(path.to_vec());
+                    v["start"] = json!(char_off(t, a));
+                    v["end"] = json!(char_off(t, b));
+                    v["text"] = json!(&t[a..b]);
+                    out.push(v);
+                }
+                if out.len() >= limit {
+                    break;
+                }
+            }
+            out.truncate(limit);
+            Ok(json!({ "dictionaries_loaded": crate::proof::spell_ready(), "issues": out }))
         }
         "set_pref" => {
             let key = p.get("key").and_then(Value::as_str).ok_or("\"key\" is required")?;
@@ -987,6 +1039,7 @@ fn set_pref(s: &mut App, key: &str, v: &Value) -> Result<(), String> {
         "dark_mode" => s.prefs.dark_mode = b()?,
         "dark_pages" => s.prefs.dark_pages = b()?,
         "spellcheck" => s.prefs.spellcheck = b()?,
+        "grammar" => s.prefs.grammar = b()?,
         "show_ruler" => s.prefs.show_ruler = b()?,
         "show_outline" => s.prefs.show_outline = b()?,
         "show_comments" => s.prefs.show_comments = b()?,

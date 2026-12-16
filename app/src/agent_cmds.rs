@@ -378,6 +378,10 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "word: string",
         "Replace the misspelled word at the caret",
     ),
+    ("grammar_fix", "index: int", "Apply the n-th fix of the grammar issue at the caret"),
+    ("ignore_grammar", "", "Ignore the grammar issue at the caret"),
+    ("toggle_grammar", "", "Tools > Spelling and grammar > Show grammar suggestions"),
+    ("more_fonts", "", "Font menu > More fonts (every installed family)"),
     ("toggle_hyphenation", "", "Tools > Automatic hyphenation"),
     (
         "line_numbers",
@@ -675,6 +679,10 @@ pub fn parse(name: &str, args: &Value) -> Result<Cmd, String> {
         "about" => Cmd::About,
         "make_copy" => Cmd::MakeCopy,
         "rename" => Cmd::Rename,
+        "grammar_fix" => Cmd::GrammarFix(idx("index")?),
+        "ignore_grammar" => Cmd::IgnoreGrammar,
+        "toggle_grammar" => Cmd::ToggleGrammar,
+        "more_fonts" => Cmd::MoreFonts,
         _ => {
             return Err(format!(
                 "unknown command {name:?} (list_commands shows them all)"
@@ -839,6 +847,10 @@ pub fn name_of(c: &Cmd) -> &'static str {
         Cmd::About => "about",
         Cmd::MakeCopy => "make_copy",
         Cmd::Rename => "rename",
+        Cmd::GrammarFix(_) => "grammar_fix",
+        Cmd::IgnoreGrammar => "ignore_grammar",
+        Cmd::ToggleGrammar => "toggle_grammar",
+        Cmd::MoreFonts => "more_fonts",
     }
 }
 

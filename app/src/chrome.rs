@@ -361,6 +361,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                 vec![
                     MenuEntry::item(item("Spelling and grammar check", Cmd::SpellingCheck).shortcut("Ctrl+Alt+X")),
                     MenuEntry::item(item("Show spelling suggestions", Cmd::ToggleSpelling).checked(s.prefs.spellcheck)),
+                    MenuEntry::item(item("Show grammar suggestions", Cmd::ToggleGrammar).checked(s.prefs.grammar)),
                 ],
             )
             .icon(&ic::SPELLCHECK),
@@ -446,6 +447,44 @@ fn menu_trigger(s: &App, label: &'static str, key: &str) -> El {
         .fill(if open { theme::pressed() } else { Color::TRANSPARENT })
         .hover(theme::pressed())
         .child(text(label).font(TextStyle::new(14.0, 400.0)).color(theme::text()))
+}
+
+/// A font's name in its own face (Calibri and Cambria as their bundled stand-ins).
+fn font_preview(name: &str, size: f32) -> El {
+    let family = match name {
+        "Calibri" => "Carlito",
+        "Cambria" => "Caladea",
+        n => quire_layout::intern(n),
+    };
+    text(name.to_owned()).font(TextStyle::new(size, 400.0).family(rune::tok::Family::Named(family))).color(theme::text())
+}
+
+/// A paragraph style's name drawn as the style looks (size, weight, italic, colour, font), at
+/// a size that fits a menu.
+fn style_preview(s: &App, id: &str, name: &str) -> El {
+    let doc = &s.ed.doc;
+    let c = doc.styles.resolve_char(Some(id), &CharProps::default());
+    let pt = c.size.map_or(11.0, units::half_pt_to_pt);
+    let size = (pt * 1.1).clamp(12.0, 26.0);
+    let family = match c.fonts.ascii.as_ref() {
+        Some(FontRef::Name(n)) => n.to_string(),
+        Some(FontRef::Theme(t)) => doc.theme.font(*t).to_owned(),
+        None => "Arial".into(),
+    };
+    let mut ts = TextStyle::new(size, if c.bold == Some(true) { 700.0 } else { 400.0 });
+    if c.italic == Some(true) {
+        ts = ts.italic();
+    }
+    let color = match c.color {
+        Some(quire_model::Color::Rgb(rgb)) if rgb.0 != 0 => theme::ink(rgb.0),
+        _ => theme::text(),
+    };
+    let el = font_preview(name, size).font(ts.family(rune::tok::Family::Named(match family.as_str() {
+        "Calibri" => "Carlito",
+        "Cambria" => "Caladea",
+        f => quire_layout::intern(f),
+    })));
+    el.color(color).py(2.0)
 }
 
 fn landscape(s: &App) -> bool {
@@ -776,7 +815,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .iter()
         .map(|(id, n)| {
             MenuEntry::item(with_sub(
-                item(n, Cmd::Style(id)).checked(*id == style_id),
+                item("", Cmd::Style(id)).a11y_label(*n).lead(style_preview(s, id, n)).wrap(true).checked(*id == style_id),
                 n,
                 vec![
                     entry(&format!("Apply '{n}'"), Cmd::Style(id)),
@@ -785,16 +824,16 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             ))
         })
         .collect();
-    let mut font_names: Vec<String> = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Courier New", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"].iter().map(|s| s.to_string()).collect();
-    for f in &s.fonts {
-        if font_names.len() > 60 {
-            break;
-        }
-        if !font_names.contains(f) {
-            font_names.push(f.clone());
-        }
+    // Docs' font menu: More fonts, the recent ones, then the usual families, each in its face.
+    let font_entry = |f: &String| MenuEntry::item(item("", Cmd::Font(f.clone())).a11y_label(f.clone()).lead(font_preview(f, 14.0)).checked(*f == font));
+    let mut font_entries = vec![MenuEntry::item(icon_item("More fonts…", &ic::TEXT_FORMAT, Cmd::MoreFonts)), MenuEntry::Separator];
+    if !s.prefs.recent_fonts.is_empty() {
+        font_entries.push(MenuEntry::Label("RECENT".into()));
+        font_entries.extend(s.prefs.recent_fonts.iter().map(font_entry));
+        font_entries.push(MenuEntry::Separator);
     }
-    let font_entries = font_names.iter().map(|f| MenuEntry::item(item(f, Cmd::Font(f.clone())).checked(*f == font))).collect();
+    let common: Vec<String> = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Courier New", "Georgia", "Roboto", "Times New Roman", "Trebuchet MS", "Verdana"].iter().map(|s| s.to_string()).filter(|f| !s.prefs.recent_fonts.contains(f)).collect();
+    font_entries.extend(common.iter().map(font_entry));
     let size_entries = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96].iter().map(|&p| MenuEntry::item(item(&p.to_string(), Cmd::Size(p as f32)).checked((size - p as f32).abs() < 0.01))).collect();
     let align_entries = vec![
         MenuEntry::item(item("Left", Cmd::Align(Align::Left)).checked(align == Align::Left).icon(&ic::FORMAT_ALIGN_LEFT)),
@@ -886,7 +925,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(tool("t-bold", &ic::FORMAT_BOLD, "Bold (Ctrl+B)", caret.bold == Some(true), Cmd::Bold))
         .child(tool("t-italic", &ic::FORMAT_ITALIC, "Italic (Ctrl+I)", caret.italic == Some(true), Cmd::Italic))
         .child(tool("t-underline", &ic::FORMAT_UNDERLINED, "Underline (Ctrl+U)", caret.underline.is_some_and(|u| u != Underline::None), Cmd::Underline))
-        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT, "Text color", text_color), vec![MenuEntry::Custom(palette(s, Pick::Text))], 240.0));
+        .child(dropdown(s, k, layer, "dd-color", color_btn(&ic::FORMAT_COLOR_TEXT_A, "Text color", text_color), vec![MenuEntry::Custom(palette(s, Pick::Text))], 240.0));
     if level < 3 {
         pill = pill.child(dropdown(s, k, layer, "dd-highlight", color_btn(&ic::INK_HIGHLIGHTER, "Highlight color", hl_color), vec![MenuEntry::Custom(palette(s, Pick::Highlight))], 240.0));
     }
@@ -1997,6 +2036,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .child(check("Automatically detect lists", d.auto_lists, |s| s.prefs_dialog.auto_lists = !s.prefs_dialog.auto_lists))
                     .child(check("Automatic substitution", d.auto_substitute, |s| s.prefs_dialog.auto_substitute = !s.prefs_dialog.auto_substitute))
                     .child(check("Show spelling suggestions", d.spellcheck, |s| s.prefs_dialog.spellcheck = !s.prefs_dialog.spellcheck))
+                    .child(check("Show grammar suggestions", d.grammar, |s| s.prefs_dialog.grammar = !s.prefs_dialog.grammar))
                     .child(check("Display word count while typing", d.word_count_chip, |s| s.prefs_dialog.word_count_chip = !s.prefs_dialog.word_count_chip))
                     .child(text("Your name (for comments & suggestions)").font(theme::UI_SMALL).color(theme::text_dim()).pt(4.0))
                     .child(field(&d.author, "pref-author", "Name", |s| &mut s.prefs_dialog.author).on_submit(|s: &mut App, _| cmd::apply_prefs(s)))
@@ -2268,6 +2308,54 @@ pub fn dialog(s: &App) -> Option<El> {
                     ),
             )
         }
+        Dialog::Fonts => {
+            let q = s.link_edit.text.trim().to_lowercase();
+            let current = match s.ed.resolved_caret().fonts.ascii.as_ref() {
+                Some(FontRef::Name(n)) => n.to_string(),
+                Some(FontRef::Theme(t)) => s.ed.doc.theme.font(*t).to_owned(),
+                None => "Arial".into(),
+            };
+            let mut list = col().w_full();
+            let mut shown = 0;
+            for f in s.fonts.iter().filter(|f| q.is_empty() || f.to_lowercase().contains(&q)).take(300) {
+                shown += 1;
+                let name = f.clone();
+                let on = *f == current;
+                list = list.child(
+                    row()
+                        .w_full()
+                        .h(36.0)
+                        .px(12.0)
+                        .gap(10.0)
+                        .center_y()
+                        .radius(4.0)
+                        .fill(if on { theme::active() } else { Color::TRANSPARENT })
+                        .hover(theme::hover())
+                        .cursor(rune::Cursor::Pointer)
+                        .role("button")
+                        .label(f.clone())
+                        .child(font_preview(f, 16.0).truncate())
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            s.dialog = None;
+                            tx.blur();
+                            cmd::run(s, Cmd::Font(name.clone()), tx);
+                        }),
+                );
+            }
+            if shown == 0 {
+                list = list.child(text("No fonts match.").font(theme::UI).color(theme::text_dim()).py(8.0));
+            }
+            card(
+                "Fonts",
+                440.0,
+                col()
+                    .gap(12.0)
+                    .w_full()
+                    .child(field(&s.link_edit, "font-search", "Search fonts", |s| &mut s.link_edit))
+                    .child(col().w_full().h(360.0).scroll(rune::ScrollSpec::default()).child(list))
+                    .child(row().w_full().child(spacer()).child(button("Close", true, |s, _| s.dialog = None))),
+            )
+        }
         Dialog::CustomColor(pick) => {
             let pick = *pick;
             let parsed = crate::agent_cmds::parse_color(&s.link_edit.text).ok();
@@ -2325,19 +2413,26 @@ pub fn dialog(s: &App) -> Option<El> {
         }
         Dialog::Spelling => {
             let word = s.spell_word.clone();
+            let grammar = s.spell_issue.clone();
             let mut body = col().gap(12.0).w_full();
             match &word {
-                None => body = body.child(text("No spelling errors found.").font(theme::UI).color(theme::text())),
+                None => body = body.child(text("No spelling or grammar issues found.").font(theme::UI).color(theme::text())),
                 Some(w) => {
-                    body = body.child(text(w.clone()).font(rune::tok::TextStyle::new(18.0, 500.0)).color(Color::srgb(0xD93025)));
-                    let sugg = rune::spell::suggest(w);
+                    let (mark, sugg) = match &grammar {
+                        Some(i) => (Color::srgb(0x1A73E8), i.fixes.clone()),
+                        None => (Color::srgb(0xD93025), rune::spell::suggest(w)),
+                    };
+                    body = body.child(text(w.clone()).font(rune::tok::TextStyle::new(18.0, 500.0)).color(mark));
+                    if let Some(i) = &grammar {
+                        body = body.child(text(i.message.clone()).font(theme::UI).color(theme::text_dim()).wrap());
+                    }
                     let mut list = col().gap(2.0).w_full();
                     if sugg.is_empty() {
                         list = list.child(text("No suggestions").font(theme::UI_SMALL).color(theme::text_dim()));
                     }
                     for sg in sugg.iter().take(5) {
                         let sg = sg.to_string();
-                        let label = sg.clone();
+                        let label = if sg.is_empty() { "Remove".to_owned() } else { sg.clone() };
                         list = list.child(
                             row()
                                 .h(32.0)
@@ -2352,7 +2447,11 @@ pub fn dialog(s: &App) -> Option<El> {
                                 .child(text(label).font(theme::UI).color(theme::text()))
                                 .on_press(move |s: &mut App, tx: &mut Tx| {
                                     s.ed.now = s.now;
-                                    s.ed.type_text(&sg);
+                                    if sg.is_empty() {
+                                        s.ed.backspace(false);
+                                    } else {
+                                        s.ed.type_text(&sg);
+                                    }
                                     s.ed.break_group();
                                     s.after_edit(tx);
                                     cmd::next_misspelling(s);
@@ -2367,24 +2466,33 @@ pub fn dialog(s: &App) -> Option<El> {
                 actions
                     .child(button("Ignore", false, |s, tx| {
                         if let Some(w) = s.spell_word.clone() {
-                            s.spell_ignored.insert(w);
+                            match s.spell_issue.take() {
+                                Some(i) => {
+                                    s.grammar_ignored.insert((w, i.message));
+                                }
+                                None => {
+                                    s.spell_ignored.insert(w);
+                                }
+                            }
                         }
                         cmd::next_misspelling(s);
                         s.after_move(tx);
                     }))
-                    .child(button("Add to dictionary", false, |s, tx| {
-                        if let Some(w) = s.spell_word.clone() {
-                            rune::spell::learn(&w);
-                        }
-                        cmd::next_misspelling(s);
-                        s.after_move(tx);
+                    .children(grammar.is_none().then(|| {
+                        button("Add to dictionary", false, |s, tx| {
+                            if let Some(w) = s.spell_word.clone() {
+                                crate::proof::learn(&w);
+                            }
+                            cmd::next_misspelling(s);
+                            s.after_move(tx);
+                        })
                     }))
                     .child(spacer())
                     .child(button("Close", true, |s, _| s.dialog = None))
             } else {
                 actions.child(spacer()).child(button("Done", true, |s, _| s.dialog = None))
             };
-            card("Spelling and grammar", 360.0, body.child(actions))
+            card("Spelling and grammar", 400.0, body.child(actions))
         }
         Dialog::About => card(
             "Quire",
@@ -2393,7 +2501,7 @@ pub fn dialog(s: &App) -> Option<El> {
                 .gap(12.0)
                 .w_full()
                 .child(text("A fast, minimal word processor for DOCX and ODT documents. Built with Rust and Rune.").font(theme::UI).color(theme::text()).wrap())
-                .child(text("Carlito and Caladea fonts: SIL Open Font License. Icons: Material Symbols, Apache License 2.0.").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
+                .child(text("Carlito and Caladea fonts: SIL Open Font License. Icons: Material Symbols, Apache License 2.0. Grammar checking: Harper, Apache License 2.0. US English dictionary: SCOWL, © Kevin Atkinson and others (BSD-style licence).").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
                 .child(row().w_full().child(spacer()).child(button("OK", true, |s, _| s.dialog = None))),
         ),
         Dialog::Print => {
@@ -3266,8 +3374,19 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
         }
         let learn = word.to_owned();
         m = m
-            .item(MenuItem::new("Add to dictionary").on_select(move |_: &mut App| rune::spell::learn(&learn)))
+            .item(MenuItem::new("Add to dictionary").on_select(move |_: &mut App| crate::proof::learn(&learn)))
             .separator();
+    } else if s.prefs.spellcheck
+        && s.ctx_menu.is_some()
+        && let Some((_, issue)) = cmd::grammar_at_caret(s)
+    {
+        // A grammar suggestion: what's wrong, then the fixes, as Docs shows them.
+        m = m.item(MenuItem::new(issue.message.clone()).wrap(true).disabled(true));
+        for (i, fix) in issue.fixes.iter().enumerate().take(5) {
+            let label = if fix.is_empty() { "Remove".to_owned() } else { fix.clone() };
+            m = m.item(item(&label, Cmd::GrammarFix(i)));
+        }
+        m = m.item(item("Ignore", Cmd::IgnoreGrammar)).separator();
     }
     if s.ctx_menu.is_some()
         && let Some((_, img)) = s.ed.selected_image()

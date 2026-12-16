@@ -7,6 +7,8 @@ pub struct Prefs {
     pub show_ruler: bool,
     pub show_outline: bool,
     pub spellcheck: bool,
+    /// Grammar suggestions (Harper), shown with blue underlines.
+    pub grammar: bool,
     pub smart_quotes: bool,
     pub auto_lists: bool,
     pub auto_capitalize: bool,
@@ -24,6 +26,8 @@ pub struct Prefs {
     pub recent: Vec<PathBuf>,
     /// Custom colours picked, newest first.
     pub custom_colors: Vec<u32>,
+    /// Fonts picked lately, newest first (the font menu's Recent).
+    pub recent_fonts: Vec<String>,
 }
 
 pub fn default_substitutions() -> Vec<(String, String)> {
@@ -77,6 +81,7 @@ impl Default for Prefs {
             show_ruler: true,
             show_outline: true,
             spellcheck: true,
+            grammar: true,
             smart_quotes: true,
             auto_lists: true,
             auto_capitalize: true,
@@ -90,6 +95,7 @@ impl Default for Prefs {
             substitutions: default_substitutions(),
             recent: Vec::new(),
             custom_colors: Vec::new(),
+            recent_fonts: Vec::new(),
         }
     }
 }
@@ -118,6 +124,7 @@ impl Prefs {
                 "ruler" => p.show_ruler = on,
                 "outline" => p.show_outline = on,
                 "spellcheck" => p.spellcheck = on,
+                "grammar" => p.grammar = on,
                 "smart_quotes" => p.smart_quotes = on,
                 "auto_lists" => p.auto_lists = on,
                 "auto_capitalize" => p.auto_capitalize = on,
@@ -138,6 +145,7 @@ impl Prefs {
                     }
                 }
                 "recent" => p.recent.push(PathBuf::from(v)),
+                "recent_font" if !v.trim().is_empty() => p.recent_fonts.push(v.trim().to_owned()),
                 "custom_colors" => p.custom_colors = v.split(',').filter_map(|c| u32::from_str_radix(c.trim(), 16).ok()).collect(),
                 _ => {}
             }
@@ -152,7 +160,7 @@ impl Prefs {
         let Some(f) = file() else { return };
         let b = |v: bool| if v { "1" } else { "0" };
         let mut s = format!(
-            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nauto_capitalize={}\nauto_substitute={}\nword_count={}\nnonprinting={}\ncomments={}\ndark_mode={}\ndark_pages={}\nauthor={}\nsub_custom=1\n",
+            "ruler={}\noutline={}\nspellcheck={}\nsmart_quotes={}\nauto_lists={}\nauto_capitalize={}\nauto_substitute={}\nword_count={}\nnonprinting={}\ncomments={}\ndark_mode={}\ndark_pages={}\ngrammar={}\nauthor={}\nsub_custom=1\n",
             b(self.show_ruler),
             b(self.show_outline),
             b(self.spellcheck),
@@ -165,6 +173,7 @@ impl Prefs {
             b(self.show_comments),
             b(self.dark_mode),
             b(self.dark_pages),
+            b(self.grammar),
             self.author.replace('\n', " ")
         );
         for (a, rep) in &self.substitutions {
@@ -174,6 +183,9 @@ impl Prefs {
         }
         if !self.custom_colors.is_empty() {
             s.push_str(&format!("custom_colors={}\n", self.custom_colors.iter().map(|c| format!("{c:06X}")).collect::<Vec<_>>().join(",")));
+        }
+        for f in &self.recent_fonts {
+            s.push_str(&format!("recent_font={f}\n"));
         }
         for r in &self.recent {
             s.push_str(&format!("recent={}\n", r.display()));

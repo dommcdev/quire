@@ -61,6 +61,8 @@ pub enum Dialog {
     PageNumbers,
     /// Tools > Spelling and grammar check, on `App::spell_word`.
     Spelling,
+    /// Font menu > More fonts: every family, filtered by `link_edit`.
+    Fonts,
     /// A custom colour (hex) for text, highlight or a cell, typed in `link_edit`.
     CustomColor(crate::chrome::Pick),
     Error(String),
@@ -75,6 +77,7 @@ pub struct PrefsDialog {
     pub auto_capitalize: bool,
     pub auto_substitute: bool,
     pub spellcheck: bool,
+    pub grammar: bool,
     pub word_count_chip: bool,
     pub subs: Vec<(String, String)>,
     pub new_from: TextEdit,
@@ -367,9 +370,15 @@ pub struct App {
     /// The spelling dialog's word, and words it was told to ignore.
     pub spell_word: Option<String>,
     pub spell_ignored: std::collections::HashSet<String>,
+    /// The spelling dialog's issue when it's grammar (else `spell_word` is misspelled).
+    pub spell_issue: Option<crate::proof::Issue>,
     pub page_num_dialog: PageNumDialog,
     /// Open submenus of the open menu, by label.
     pub open_subs: std::collections::HashSet<String>,
+    /// Whether the dictionaries were in at the last frame.
+    pub spell_shown: bool,
+    /// Grammar issues set aside with Ignore (flagged text and message).
+    pub grammar_ignored: std::collections::HashSet<(String, String)>,
 }
 
 impl Default for App {
@@ -479,8 +488,11 @@ impl App {
             copied_format: None,
             spell_word: None,
             spell_ignored: Default::default(),
+            spell_issue: None,
             page_num_dialog: Default::default(),
             open_subs: Default::default(),
+            spell_shown: false,
+            grammar_ignored: Default::default(),
         };
         app.relayout_initial();
         app

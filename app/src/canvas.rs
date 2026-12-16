@@ -23,12 +23,19 @@ fn fill_rgb(c: Rgb) -> Color {
 
 /// One run of text drawn with its baseline at `baseline` (page points).
 fn frag(s: &str, st: &DrawStyle, x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
-    frag_marked(s, st, x, 0.0, baseline, k, &[], out);
+    frag_marked(s, st, x, 0.0, baseline, k, &[], &[], out);
 }
 
-/// `frag` with misspelled byte ranges (relative to `s`) underlined in red waves.
+/// Spelling and grammar marks as Docs draws them: red and blue waves under the words.
+fn proof_marks(misspelled: &[(usize, usize)], grammar: &[(usize, usize)], k: f32) -> Vec<rune::text::TextDecoration> {
+    let wave = |a: usize, b: usize, c: Color| rune::text::TextDecoration::underline(a..b).wavy().color(c).thickness((0.9 * k).max(1.0));
+    let blue = if theme::dark_pages() { Color::srgb(0x8AB4F8) } else { Color::srgb(0x1A73E8) };
+    grammar.iter().map(|&(a, b)| wave(a, b, blue)).chain(misspelled.iter().map(|&(a, b)| wave(a, b, Color::srgb(0xD93025)))).collect()
+}
+
+/// `frag` with misspelled and grammar-flagged byte ranges (relative to `s`) underlined.
 #[allow(clippy::too_many_arguments)]
-fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], out: &mut Vec<El>) {
+fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f32, misspelled: &[(usize, usize)], grammar: &[(usize, usize)], out: &mut Vec<El>) {
     if s.is_empty() || st.hidden {
         return;
     }
@@ -66,19 +73,15 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
             out.push(make(dx, dy, col));
         }
         let mut e = make(0.0, 0.0, Color::WHITE);
-        if !misspelled.is_empty() {
-            e = e.text_decorations(misspelled.iter().map(|&(a, b)| {
-                rune::text::TextDecoration::underline(a..b).wavy().color(Color::srgb(0xD93025)).thickness((0.9 * k).max(1.0))
-            }));
+        if !misspelled.is_empty() || !grammar.is_empty() {
+            e = e.text_decorations(proof_marks(misspelled, grammar, k));
         }
         out.push(e);
         return;
     }
     let mut e = make(0.0, 0.0, rgb(st.color));
-    if !misspelled.is_empty() {
-        e = e.text_decorations(misspelled.iter().map(|&(a, b)| {
-            rune::text::TextDecoration::underline(a..b).wavy().color(Color::srgb(0xD93025)).thickness((0.9 * k).max(1.0))
-        }));
+    if !misspelled.is_empty() || !grammar.is_empty() {
+        e = e.text_decorations(proof_marks(misspelled, grammar, k));
     }
     out.push(e);
 }
@@ -107,7 +110,12 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             }
         }
     }
-    let misspelled = if app.prefs.spellcheck { rune::spell::misspelled(&sh.text, None) } else { std::rc::Rc::from([]) };
+    let misspelled = if app.prefs.spellcheck { crate::proof::misspelled(&sh.text) } else { std::rc::Rc::from([]) };
+    let grammar: Vec<(usize, usize)> = if app.prefs.grammar && app.prefs.spellcheck && crate::cmd::checks_grammar(app, pp.story, &pp.path) {
+        crate::proof::grammar(&sh.text).iter().filter(|i| !app.grammar_ignored.contains(&(sh.text[i.start..i.end].to_owned(), i.message.clone()))).map(|i| (i.start, i.end)).collect()
+    } else {
+        Vec::new()
+    };
     for li in pp.lines.clone() {
         let li = li as usize;
         let line = &pl.lines[li];
@@ -137,12 +145,10 @@ fn draw_para(app: &App, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut 
             let s = &sh.text[fa..fb];
             // The caret's own word isn't marked while it's being typed.
             let typing_at = (app.ed.sel.is_collapsed() && app.ed.sel.focus.story == pp.story && app.ed.sel.focus.path == pp.path).then(|| app.ed.sel.focus.off());
-            let marks: Vec<(usize, usize)> = misspelled
-                .iter()
-                .filter(|&&(a, b)| a < fb && b > fa && typing_at.is_none_or(|c| c < a || c > b))
-                .map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa))
-                .collect();
-            frag_marked(s, st, x, f.w, baseline, k, &marks, out);
+            let clip = |list: &[(usize, usize)]| -> Vec<(usize, usize)> {
+                list.iter().filter(|&&(a, b)| a < fb && b > fa && typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
+            };
+            frag_marked(s, st, x, f.w, baseline, k, &clip(&misspelled), &clip(&grammar), out);
             let thick = st.underline_thickness.max(0.6);
             if st.underline != Underline::None {
                 let y = baseline - st.shift - st.underline_pos;

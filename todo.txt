@@ -162,3 +162,25 @@ Quire — Overarching TODO
 [x] Snapshot every dialog through `quire mcp` headless and fix clipping/alignment (field text
     centring, special characters width).
 [ ] Scrollbar styling to Docs' (8 pt thumb, rgba(0,0,0,.2)) if Rune exposes it.
+
+================================================================================
+8. NEXT
+================================================================================
+[x] Spelling & grammar: bundled en-US Hunspell dictionary (unpacked to
+    ~/.local/share/quire/hunspell once), dictionaries loaded off the UI thread, personal
+    dictionary saved (~/.config/quire/dictionary.txt), Harper grammar on a worker thread
+    (blue underlines, right-click fixes, Ignore, spelling dialog steps through both,
+    `proofread` MCP tool).
+[ ] UI polish, round 2:
+    - [x] Font menu as Docs: each family in its own face, recent fonts, "More fonts".
+    - [x] Text colour button drew two underlines (the icon's own bar + ours).
+    - [x] Paragraph style menu shows real previews (sizes, weights, colours from the styles).
+    - Keep going through every menu/popup against the Docs captures.
+[x] Untitled document: Save did nothing. Cause: the Rune inspector socket (turned on for every
+    window for MCP) makes Rune keep file dialogs virtual. Now only `quire mcp`-launched windows
+    get the inspector; Save falls back to ~/Documents if a dialog errors.
+[ ] Attached (person-opened) windows: ui_tree via Tx::read_elements, so agents can read the
+    screen without the inspector.
+[ ] Version history like Docs: open a version to view it read-only beside the list, see what
+    changed since (highlighted insertions/deletions via compare_documents), name versions,
+    then "Restore this version" (or copy) — not just a list of saved files.

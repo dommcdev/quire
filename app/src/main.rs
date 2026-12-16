@@ -13,6 +13,7 @@ mod icons;
 mod keys;
 mod mcp;
 mod prefs;
+mod proof;
 mod state;
 mod theme;
 
@@ -121,6 +122,12 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let prev = s.now;
     s.now = t;
     let mut changed = agent::drain(s, tx);
+    // Spelling marks appear once the dictionaries are in; grammar as paragraphs come back.
+    changed |= proof::collect();
+    if proof::spell_ready() != s.spell_shown {
+        s.spell_shown = proof::spell_ready();
+        changed = true;
+    }
     let title = format!("{}{} – Quire", if s.ed.is_dirty() { "• " } else { "" }, s.display_name());
     if title != s.shown_title {
         tx.set_title(title.clone());
@@ -224,6 +231,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         std::process::exit(mcp::main(std::env::args().skip(2).collect()));
     }
+    proof::install_bundled_dictionary();
     agent::prepare_ui_socket();
     let file = document_arg(std::env::args().skip(1).collect());
     let init_state = move || {
@@ -326,7 +334,9 @@ fn main() {
     };
     let app = RuneApp::new_with(spec, init_state);
     let handle = app.handle();
-    agent::start(std::sync::Arc::new(move || handle.wake()));
+    let wake: agent::Wake = std::sync::Arc::new(move || handle.wake());
+    agent::start(wake.clone());
+    proof::start(wake);
     app.on_ime(keys::on_ime)
         .on_close_request(|s: &mut App, _tx: &mut Tx| {
             if s.ed.is_dirty() {
