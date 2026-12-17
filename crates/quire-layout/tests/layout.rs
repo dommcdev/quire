@@ -3528,3 +3528,27 @@ fn floating_table_in_a_cell_sits_against_the_cell() {
     assert!(inner_first.2 > label.2 + 30.0, "the inner table sits 36pt into the cell: {ys:?}");
     assert!(inner_first.1 > 72.0 + 360.0 - 72.0 - 1.0, "aligned to the cell's right: {ys:?}");
 }
+
+/// Under WordPerfect line heights a superscript doesn't make its line taller than the line's
+/// full-size text (Word).
+#[test]
+fn wp_line_heights_ignore_superscript_raise() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Plain", None), ("Sup", None)]);
+    single(&mut d, "Times New Roman", 24);
+    let s = Arc::make_mut(&mut d.settings);
+    s.suppress_top_spacing_wp = true;
+    s.compat_mode = 11;
+    let mut d2 = d.clone();
+    if let Block::Para(p) = &mut d2.body[1] {
+        *p = Arc::new({
+            let mut q = Paragraph::new("Sup", Arc::default());
+            let at = q.len();
+            q.insert_object(at, Inline::FootnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
+            q
+        });
+    }
+    d2.footnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("n", Arc::default()))] }]);
+    let hs: Vec<f32> = para_layouts(&eng.layout(&d2)).iter().filter(|pl| pl.lines.len() == 1).map(|pl| pl.lines[0].height).collect();
+    assert!((hs[0] - hs[1]).abs() < 0.01, "{hs:?}");
+}

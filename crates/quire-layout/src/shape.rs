@@ -28,6 +28,10 @@ pub struct DrawStyle {
     pub highlight: Option<Rgb>,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
+    /// Size before super/subscript reduction and the `w:position` part of `shift`: what a
+    /// super/subscript adds to its line under WordPerfect line heights.
+    pub line_size: f32,
+    pub raise: f32,
     pub letter_spacing: f32,
     /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
     pub scale_x: f32,
@@ -221,7 +225,8 @@ impl Shaper {
             VertAlign::Super => (full * 0.65, full * 0.33),
             VertAlign::Sub => (full * 0.65, -full * 0.14),
         };
-        let shift = shift + c.position.map_or(0.0, |p| p as f32 / 2.0);
+        let raise = c.position.map_or(0.0, |p| p as f32 / 2.0);
+        let shift = shift + raise;
         let color = match c.color {
             Some(Color::Rgb(rgb)) => rgb,
             _ => Rgb::BLACK,
@@ -270,6 +275,8 @@ impl Shaper {
             dstrike: c.dstrike.unwrap_or(false),
             highlight,
             shift,
+            line_size: full,
+            raise,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
@@ -547,7 +554,13 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            ascent: wp_ascent(self.wp_line_height, &crate::metric_override::apply_vertical(wm, st.metrics), size) + shift.max(0.0),
+                            // Under WordPerfect line heights a super/subscript reaches no higher than
+                            // its full-size text would (only `w:position` raises it).
+                            ascent: if self.wp_line_height && st.line_size != st.size {
+                                wp_ascent(true, &crate::metric_override::apply_vertical(wm, st.metrics), st.line_size) + st.raise.max(0.0)
+                            } else {
+                                wp_ascent(self.wp_line_height, &crate::metric_override::apply_vertical(wm, st.metrics), size) + shift.max(0.0)
+                            },
                             descent: crate::metric_override::apply_vertical(wm, st.metrics).descent * size - shift.min(0.0),
                         });
                     }

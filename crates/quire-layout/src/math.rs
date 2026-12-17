@@ -178,9 +178,11 @@ impl MathCx<'_> {
         st.family = self.family;
         st.metrics = None;
         st.size = size;
+        st.line_size = size;
         st.italic = italic;
         st.bold = bold;
         st.shift = 0.0;
+        st.raise = 0.0;
         st.underline = quire_model::Underline::None;
         st.strike = false;
         let m = self.shaper.style_metrics_pub(&st);
