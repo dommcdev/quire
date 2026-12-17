@@ -667,9 +667,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         let mut text_asc = lbl_asc;
         let mut text_desc = lbl_desc;
         let mut obj_h = 0.0f32;
-        // Word: spaces and tabs don't size a line that has anything else on it; a line of only
-        // whitespace takes its largest space (tabs never count), except a paragraph's last line,
-        // which takes the paragraph mark's size.
+        // Word: spaces, tabs and line breaks don't size a line that has anything else on it; a
+        // line of only whitespace takes its largest space or break (tabs never count), except a
+        // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
         for k in range.clone() {
@@ -678,7 +678,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 continue;
             }
             match c.kind {
-                Kind::Space => {
+                Kind::Space | Kind::LineBreak => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;
@@ -865,7 +865,11 @@ fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, te
         }
         LineSpacing::Exact(t) => {
             let h = units::twips_to_pt(t).max(1.0);
-            if h >= natural {
+            if !tall_obj {
+                // Word puts the baseline of an exactly spaced text line 80% of the way down,
+                // whatever the font (measured).
+                (h, 0.8 * h)
+            } else if h >= natural {
                 (h, asc + (h - natural))
             } else {
                 let short = natural - h;

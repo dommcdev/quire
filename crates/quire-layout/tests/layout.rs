@@ -3183,3 +3183,27 @@ fn footnotes_sit_on_the_bottom_margin() {
     let sep = page.items.iter().find_map(|i| if let Item::Line { y, w, .. } = i { (*w > 100.0).then_some(*y) } else { None }).unwrap();
     assert!((note.0 - sep - 5.1).abs() < 0.01, "separator 5pt above: {sep} vs {note:?}");
 }
+
+/// Exactly spaced text lines put the baseline 80% of the way down whatever the font, and a line
+/// break doesn't size a line that has an image on it (both measured in Word).
+#[test]
+fn exact_line_baseline_and_line_break_metrics() {
+    let mut eng = Engine::new();
+    for (font, h) in [("Arial", 800), ("Courier New", 800), ("Arial", 160)] {
+        let mut d = doc(&[("Exact", None)]);
+        single(&mut d, font, 22);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.line = Some(LineSpacing::Exact(h));
+        }
+        let l = first_line(&eng.layout(&d));
+        assert!((l.baseline - 0.8 * units::twips_to_pt(h)).abs() < 0.01, "{font} {h}: {}", l.baseline);
+    }
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 32);
+    let mut p = Paragraph::new("\nafter", Arc::new(CharProps { size: Some(32), ..Default::default() }));
+    let img = Image { media: "x.png".into(), cx: units::pt_to_emu(100.0), cy: units::pt_to_emu(100.0), alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml: None };
+    p.insert_object(0, Inline::Image(img), &Arc::new(CharProps { size: Some(32), ..Default::default() }));
+    d.body = vec![Block::para(p)];
+    let l = first_line(&eng.layout(&d));
+    assert!((l.height - 100.0).abs() < 0.01, "image line ignores the break's descent: {}", l.height);
+}
