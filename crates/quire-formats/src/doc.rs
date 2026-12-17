@@ -207,6 +207,68 @@ struct Pap {
     row_props: RowProps,
     ilfo: u16,
     ilvl: u8,
+    /// Per-cell properties (sprmTDefTable's TC80s, adjusted by later table sprms).
+    tcs: Vec<Tc>,
+    /// Table borders (top, left, bottom, right, insideH, insideV) from sprmTTableBorders*.
+    tbl_borders: Option<Borders>,
+    /// Default cell padding (sprmTCellPaddingDefault) and half the gap between cells.
+    cell_mar: Margins,
+    gap_half: Option<i32>,
+    tbl_jc: Option<Align>,
+    tbl_width: Option<TblWidth>,
+}
+
+/// One cell of a table row definition.
+#[derive(Clone, Default)]
+struct Tc {
+    /// Top, left, bottom, right; `None` = unspecified (the table's border applies).
+    borders: [Option<Border>; 4],
+    v_merge: VMerge,
+    v_align: VAlign,
+    /// Merged into the previous cell (legacy horizontal merge).
+    h_merged: bool,
+    margins: Margins,
+}
+
+/// A cell border from a BRC80MayBeNil: `None` when nil or zeroed (unspecified), an invisible
+/// border when it explicitly says none.
+fn cell_brc80(b: &[u8]) -> Option<Border> {
+    if b.len() < 4 || b[..4] == [0xFF; 4] || b[..4] == [0; 4] {
+        return None;
+    }
+    Some(decode_brc80(b).unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }))
+}
+
+fn cell_brc(b: &[u8]) -> Option<Border> {
+    if b.len() < 8 || b[..8] == [0; 8] || b[..4] == [0xFF; 4] && b[4..8] == [0xFF; 4] {
+        return None;
+    }
+    Some(decode_brc(b).unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }))
+}
+
+/// Applies a CSSA cell-spacing/padding operand (`itcFirst, itcLim, grfbrc, ftsWidth, wWidth`).
+fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))) {
+    if a.len() < 6 || !matches!(a[3], 0 | 3) {
+        return;
+    }
+    let (first, lim, grf, w) = (a[0] as usize, a[1] as usize, a[2], u16_at(a, 4) as i32);
+    let mut put = |m: &mut Margins| {
+        if grf & 1 != 0 {
+            m.top = Some(w);
+        }
+        if grf & 2 != 0 {
+            m.left = Some(w);
+        }
+        if grf & 4 != 0 {
+            m.bottom = Some(w);
+        }
+        if grf & 8 != 0 {
+            m.right = Some(w);
+        }
+    };
+    for i in first..lim.max(first + 1) {
+        set(i, &mut put);
+    }
 }
 
 fn apply_pap(p: &mut Pap, g: &[u8]) {
@@ -297,6 +359,91 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             0xD608 => {
                 let n = u8_at(s.arg, 0) as usize;
                 p.cells = (0..=n).map(|i| i16_at(s.arg, 1 + i * 2)).collect();
+                let tc_at = 1 + (n + 1) * 2;
+                p.tcs = (0..n)
+                    .map(|k| {
+                        let Some(tc) = s.arg.get(tc_at + k * 20..tc_at + k * 20 + 20) else { return Tc::default() };
+                        let grf = u16_at(tc, 0);
+                        Tc {
+                            borders: [cell_brc80(&tc[4..8]), cell_brc80(&tc[8..12]), cell_brc80(&tc[12..16]), cell_brc80(&tc[16..20])],
+                            h_merged: grf & 3 >= 2,
+                            v_merge: match (grf >> 5) & 3 {
+                                1 => VMerge::Continue,
+                                3 => VMerge::Restart,
+                                _ => VMerge::None,
+                            },
+                            v_align: match (grf >> 7) & 3 {
+                                1 => VAlign::Center,
+                                2 => VAlign::Bottom,
+                                _ => VAlign::Top,
+                            },
+                            margins: Margins::default(),
+                        }
+                    })
+                    .collect();
+            }
+            // Table borders: six BRC80s (sprmTTableBorders80) or BRCs (sprmTTableBorders).
+            0xD605 | 0xD613 => {
+                let (sz, dec): (usize, fn(&[u8]) -> Option<Border>) = if s.op == 0xD605 { (4, decode_brc80) } else { (8, decode_brc) };
+                let b = |i: usize| s.arg.get(i * sz..(i + 1) * sz).and_then(dec);
+                p.tbl_borders = Some(Borders { top: b(0), left: b(1), bottom: b(2), right: b(3), between: b(4), inside_v: b(5) });
+            }
+            // sprmTSetBrc80 / sprmTSetBrc: borders of a range of cells.
+            0xD620 | 0xD62F if s.arg.len() >= 3 => {
+                let (first, lim, which) = (s.arg[0] as usize, s.arg[1] as usize, s.arg[2]);
+                let br = if s.op == 0xD620 { cell_brc80(&s.arg[3..]) } else { cell_brc(&s.arg[3..]) };
+                let br = br.or(Some(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }));
+                for tc in p.tcs.iter_mut().take(lim).skip(first) {
+                    for (bit, side) in [(1u8, 0usize), (2, 1), (4, 2), (8, 3)] {
+                        if which & bit != 0 {
+                            tc.borders[side] = br;
+                        }
+                    }
+                }
+            }
+            0x9602 => p.gap_half = Some(w),
+            0xD634 => apply_cssa(s.arg, |_, f| f(&mut p.cell_mar)),
+            0xD632 => {
+                let tcs = &mut p.tcs;
+                apply_cssa(s.arg, |i, f| {
+                    if let Some(tc) = tcs.get_mut(i) {
+                        f(&mut tc.margins)
+                    }
+                })
+            }
+            0x5400 | 0x548A => {
+                p.tbl_jc = Some(match u16_at(s.arg, 0) {
+                    1 => Align::Center,
+                    2 => Align::Right,
+                    _ => Align::Left,
+                })
+            }
+            0xF614 if s.arg.len() >= 3 => {
+                let w = u16_at(s.arg, 1) as i32;
+                p.tbl_width = match s.arg[0] {
+                    2 => Some(TblWidth { w, kind: WidthType::Pct }),
+                    3 => Some(TblWidth { w, kind: WidthType::Dxa }),
+                    _ => None,
+                };
+            }
+            0xD62B if s.arg.len() >= 2 => {
+                if let Some(tc) = p.tcs.get_mut(s.arg[0] as usize) {
+                    tc.v_merge = match s.arg[1] {
+                        1 => VMerge::Continue,
+                        3 => VMerge::Restart,
+                        _ => VMerge::None,
+                    };
+                }
+            }
+            0xD62C if s.arg.len() >= 3 => {
+                let va = match s.arg[2] {
+                    1 => VAlign::Center,
+                    2 => VAlign::Bottom,
+                    _ => VAlign::Top,
+                };
+                for tc in p.tcs.iter_mut().take(s.arg[1] as usize).skip(s.arg[0] as usize) {
+                    tc.v_align = va;
+                }
             }
             // SHDOperand per cell: foreground, background (COLORREF), pattern.
             0xD612 | 0xD616 | 0xD60C => {
@@ -813,6 +960,15 @@ impl Ctx<'_> {
         if let Some(r) = self.papx.at(fc) {
             p.istd = r.3;
             apply_pap(&mut p, &r.2);
+            // sprmPHugePapx: the paragraph's (typically a table row's) properties are too big
+            // for the FKP and live in the Data stream as a length-prefixed grpprl.
+            if let Some(h) = sprms(&r.2).iter().find(|s| s.op == 0x6646) {
+                let at = u32_at(h.arg, 0) as usize;
+                let cb = u16_at(self.pics.data, at) as usize;
+                if let Some(g) = self.pics.data.get(at + 2..at + 2 + cb) {
+                    apply_pap(&mut p, g);
+                }
+            }
         }
         if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
             && id != "Normal"
@@ -993,37 +1149,77 @@ impl Ctx<'_> {
         let mut start = a;
         let mut cell: Vec<Block> = Vec::new();
         let mut row: Vec<Cell> = Vec::new();
-        let mut rows: Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>, RowProps)> = Vec::new();
-        let flush_table = |rows: &mut Vec<(Vec<Cell>, Vec<i16>, Vec<Option<Rgb>>, RowProps)>, out: &mut Vec<Block>| {
+        let mut rows: Vec<(Vec<Cell>, Pap)> = Vec::new();
+        let flush_table = |rows: &mut Vec<(Vec<Cell>, Pap)>, out: &mut Vec<Block>| {
             if rows.is_empty() {
                 return;
             }
-            let bounds = rows.iter().map(|r| &r.1).max_by_key(|c| c.len()).cloned().unwrap_or_default();
-            let grid: Vec<i32> = bounds.windows(2).map(|w| (w[1] as i32 - w[0] as i32).max(100)).collect();
-            let border = Border::single(4, Rgb::BLACK);
+            // The grid: every cell boundary of every row.
+            let mut grid_x: Vec<i32> = rows.iter().flat_map(|r| r.1.cells.iter().map(|&x| x as i32)).collect();
+            grid_x.sort_unstable();
+            grid_x.dedup();
+            let col = |x: i16| grid_x.iter().position(|&g| g == x as i32).unwrap_or(0);
+            let first = &rows[0].1;
+            // Word 97's half-gap is the cells' side padding unless padding is set explicitly.
+            let gap = first.gap_half.unwrap_or(0);
+            let cell_margins = Margins {
+                top: first.cell_mar.top,
+                bottom: first.cell_mar.bottom,
+                left: first.cell_mar.left.or(Some(gap)),
+                right: first.cell_mar.right.or(Some(gap)),
+            };
             let mut t = Table {
                 props: TableProps {
-                    borders: Some(Borders { top: Some(border), left: Some(border), bottom: Some(border), right: Some(border), between: Some(border), inside_v: Some(border) }),
-                    indent: bounds.first().map(|&x| x as i32),
+                    borders: Some(first.tbl_borders.unwrap_or_default()),
+                    // Mode 11 (pre-2013) indents place the first cell's text, not its border.
+                    indent: first.cells.first().map(|&x| x as i32 + cell_margins.left.unwrap_or(0)),
+                    cell_margins,
+                    align: first.tbl_jc,
+                    width: first.tbl_width.unwrap_or_default(),
                     ..Default::default()
                 },
-                grid: grid.clone(),
+                grid: grid_x.windows(2).map(|w| w[1] - w[0]).collect(),
                 rows: Vec::new(),
                 rev: next_rev(),
             };
-            for (cells, cb, shd, rprops) in rows.drain(..) {
-                let mut cells = cells;
-                for (k, c) in cells.iter_mut().enumerate() {
-                    let w = cb.get(k + 1).zip(cb.get(k)).map_or(0, |(b, a)| (*b as i32 - *a as i32).max(0));
-                    c.props.width = TblWidth { w, kind: WidthType::Dxa };
-                    c.props.grid_span = 1;
-                    c.props.shading = shd.get(k).copied().flatten();
+            for (cells, pap) in rows.drain(..) {
+                let cb = &pap.cells;
+                let mut row = Row { props: pap.row_props.clone(), cells: Vec::new() };
+                row.props.align = pap.tbl_jc;
+                if let (Some(&a), Some(&b)) = (cb.first(), cb.last()) {
+                    row.props.grid_before = col(a) as u16;
+                    row.props.grid_after = (grid_x.len().saturating_sub(1)).saturating_sub(col(b)) as u16;
                 }
-                t.rows.push(Row { props: rprops, cells });
+                for (k, mut c) in cells.into_iter().enumerate() {
+                    let tc = pap.tcs.get(k).cloned().unwrap_or_default();
+                    let (a, b) = (cb.get(k).copied(), cb.get(k + 1).copied());
+                    let span = a.zip(b).map_or(1, |(a, b)| col(b).saturating_sub(col(a)).max(1)) as u16;
+                    if tc.h_merged
+                        && let Some(prev) = row.cells.last_mut()
+                    {
+                        prev.props.grid_span += span;
+                        prev.props.width.w += a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0));
+                        continue;
+                    }
+                    c.props.width = TblWidth { w: a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0)), kind: WidthType::Dxa };
+                    c.props.grid_span = span;
+                    c.props.shading = pap.shd.get(k).copied().flatten();
+                    c.props.v_merge = tc.v_merge;
+                    c.props.v_align = tc.v_align;
+                    c.props.margins = tc.margins;
+                    let [top, left, bottom, right] = tc.borders;
+                    c.props.borders = Borders { top, left, bottom, right, between: None, inside_v: None };
+                    row.cells.push(c);
+                }
+                t.rows.push(row);
             }
             if t.grid.is_empty() {
                 let n = t.rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
                 t.grid = vec![9000 / n as i32; n];
+                for r in &mut t.rows {
+                    r.props.grid_before = 0;
+                    r.props.grid_after = 0;
+                }
             }
             out.push(Block::Table(Arc::new(t)));
         };
@@ -1036,7 +1232,7 @@ impl Ctx<'_> {
             let pap = self.pap_at(fc);
             if pap.in_table {
                 if ch == 0x07 && pap.ttp {
-                    rows.push((std::mem::take(&mut row), pap.cells.clone(), pap.shd.clone(), pap.row_props.clone()));
+                    rows.push((std::mem::take(&mut row), pap));
                     start = cp + 1;
                     continue;
                 }
@@ -1047,7 +1243,7 @@ impl Ctx<'_> {
                 }
             } else {
                 if !row.is_empty() {
-                    rows.push((std::mem::take(&mut row), Vec::new(), Vec::new(), RowProps::default()));
+                    rows.push((std::mem::take(&mut row), Pap::default()));
                 }
                 flush_table(&mut rows, &mut out);
                 let mut para = self.para(start, cp, &pap);
@@ -1059,7 +1255,7 @@ impl Ctx<'_> {
             start = cp + 1;
         }
         if !row.is_empty() {
-            rows.push((row, Vec::new(), Vec::new(), RowProps::default()));
+            rows.push((row, Pap::default()));
         }
         flush_table(&mut rows, &mut out);
         out
@@ -1518,5 +1714,54 @@ mod tests {
         let ln = s[1].1.line_numbers.expect("line numbers");
         assert_eq!((ln.count_by, ln.start, ln.restart), (1, 1, LineNumberRestart::NewSection));
         assert_eq!(s[1].1.page_num_start, Some(5));
+    }
+
+    #[test]
+    fn table_definition_sprms_decode_cells_borders_and_padding() {
+        let mut g = Vec::new();
+        let sprm = |g: &mut Vec<u8>, op: u16, arg: &[u8]| {
+            g.extend_from_slice(&op.to_le_bytes());
+            g.extend_from_slice(arg);
+        };
+        // sprmTDefTable: two cells at -108..2000..5000; cell 0 restarts a vertical merge,
+        // centred, with a 1pt red top border; cell 1 has zeroed (unspecified) borders.
+        let mut def = vec![2u8];
+        for x in [-108i16, 2000, 5000] {
+            def.extend_from_slice(&x.to_le_bytes());
+        }
+        let mut tc0 = [0u8; 20];
+        tc0[..2].copy_from_slice(&(3u16 << 5 | 1 << 7).to_le_bytes());
+        tc0[4..8].copy_from_slice(&[8, 1, 6, 0]);
+        def.extend_from_slice(&tc0);
+        def.extend_from_slice(&[0u8; 20]);
+        g.extend_from_slice(&0xD608u16.to_le_bytes());
+        g.extend_from_slice(&(def.len() as u16 + 1).to_le_bytes());
+        g.extend_from_slice(&def);
+        // sprmTTableBorders80: single 0.5pt black top only.
+        let mut tb = vec![24u8, 4, 1, 1, 0];
+        tb.extend_from_slice(&[0u8; 20]);
+        sprm(&mut g, 0xD605, &tb);
+        // sprmTSetBrc80: cell 1's right border double.
+        sprm(&mut g, 0xD620, &[7, 1, 2, 8, 6, 3, 1, 0]);
+        // sprmTCellPaddingDefault: 60 twips left and right; sprmTDxaGapHalf 108; centred table.
+        sprm(&mut g, 0xD634, &[6, 0, 1, 0x0A, 3, 60, 0]);
+        sprm(&mut g, 0x9602, &108i16.to_le_bytes());
+        sprm(&mut g, 0x5400, &1u16.to_le_bytes());
+        // sprmTVertMerge: cell 1 continues a merge.
+        sprm(&mut g, 0xD62B, &[2, 1, 1]);
+        let mut p = Pap::default();
+        apply_pap(&mut p, &g);
+        assert_eq!(p.cells, vec![-108, 2000, 5000]);
+        assert_eq!(p.tcs.len(), 2);
+        assert_eq!((p.tcs[0].v_merge, p.tcs[0].v_align), (VMerge::Restart, VAlign::Center));
+        assert_eq!(p.tcs[0].borders[0], Some(Border { style: BorderStyle::Single, size: 8, space: 0, color: Color::Rgb(Rgb(0xFF0000)) }));
+        assert_eq!(p.tcs[1].borders[0], None);
+        assert_eq!(p.tcs[1].borders[3].map(|b| b.style), Some(BorderStyle::Double));
+        assert_eq!(p.tcs[1].v_merge, VMerge::Continue);
+        let tbl = p.tbl_borders.expect("table borders");
+        assert_eq!(tbl.top.map(|b| b.size), Some(4));
+        assert_eq!(tbl.bottom, None);
+        assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
+        assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
     }
 }
