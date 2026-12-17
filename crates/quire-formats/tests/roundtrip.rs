@@ -2611,3 +2611,28 @@ fn picture_with_missing_media_keeps_its_box() {
     let (_, back) = first_image(&quire_formats::open(&saved, "m.docx").unwrap());
     assert_eq!((back.cx, back.cy), (img.cx, img.cy));
 }
+
+/// A symbol-font bullet (from DOC, so without source XML) saves in its own font and code
+/// point, so the reopened DOCX shows and measures it the same.
+#[test]
+fn symbol_bullet_level_roundtrip() {
+    let mut e = Editor::new(Document::default());
+    e.type_text("Item");
+    e.toggle_list(quire_model::numbering::ListKind::Bullet);
+    let mut doc = e.doc.clone();
+    {
+        let n = Arc::make_mut(&mut doc.numbering);
+        for a in &mut n.abstracts {
+            let l = &mut a.levels[0];
+            l.source_xml = None;
+            l.text = "❑".into();
+            l.symbol = Some(("Wingdings".into(), "\u{F071}".into()));
+        }
+    }
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "s.docx").unwrap();
+    let nr = back.body[0].as_para().unwrap().props.numbering.flatten().unwrap();
+    let lvl = back.numbering.level(nr.num_id, 0).unwrap();
+    assert_eq!(&*lvl.text, "❑");
+    assert_eq!(lvl.symbol.as_ref().map(|(f, r)| (f.to_string(), r.to_string())), Some(("Wingdings".to_string(), "\u{F071}".to_string())));
+}

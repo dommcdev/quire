@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use quire_model::symbols;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaLayout};
@@ -105,14 +106,15 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     chars.merge_from(&level.chars);
     let (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
-    let width = match level.symbol_width {
+    let symbol = level.symbol.as_ref();
+    let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
     };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     // A symbol-font label sizes its line by its ascent alone, others by their ascent without
     // external leading and their descent (measured in Word).
-    let (ascent, descent) = match level.symbol_ascent {
+    let (ascent, descent) = match symbol.and_then(|(f, _)| symbols::symbol_ascent(f)) {
         _ if text.is_empty() => (0.0, 0.0),
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
         _ => eng.shaper.label_metrics(&style),

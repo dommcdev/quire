@@ -1527,10 +1527,15 @@ fn level_xml(l: &Level) -> String {
         Suffix::Space => out.push_str("<w:suff w:val=\"space\"/>"),
         Suffix::Nothing => out.push_str("<w:suff w:val=\"nothing\"/>"),
     }
-    write!(out, "<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{}\"/>", escape(&l.text), l.align.as_ooxml().replace("both", "left")).ok();
+    // A symbol-font bullet goes back out in its own font and code points.
+    let (text, chars) = match &l.symbol {
+        Some((font, raw)) => (raw.clone(), CharProps { fonts: Fonts::all(font), ..l.chars.clone() }),
+        None => (l.text.clone(), l.chars.clone()),
+    };
+    write!(out, "<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{}\"/>", escape(&text), l.align.as_ooxml().replace("both", "left")).ok();
     let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
     out.push_str(&ppr_xml(&mut dummy, &l.para, None, None));
-    out.push_str(&rpr_xml(&l.chars));
+    out.push_str(&rpr_xml(&chars));
     out.push_str("</w:lvl>");
     out
 }

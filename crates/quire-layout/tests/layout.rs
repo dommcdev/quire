@@ -3128,16 +3128,16 @@ fn symbol_bullet_label_takes_the_original_glyph_width() {
     let n = Arc::make_mut(&mut d.numbering);
     let lvl = &n.abstracts[0].levels[0];
     let (left, first) = (lvl.para.indent_left.unwrap(), lvl.para.indent_first.unwrap());
-    // A tab stop 3pt past where the bullet starts: a narrow original glyph ends before it, a wide
-    // one (Wingdings 2's circle, 0.554em = 6.6pt at 12pt) after it.
-    let tab = left + first + 60;
+    // A tab stop 4pt past where the bullet starts: a narrow original glyph (Symbol's period,
+    // 0.25em = 3pt at 12pt) ends before it, a wide one (Wingdings 2's circle, 0.554em) after it.
+    let tab = left + first + 80;
     if let Block::Para(p) = &mut d.body[0] {
         Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop { pos: tab, align: TabAlign::Left, leader: TabLeader::None }]));
     }
-    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_width = Some(0.1);
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol = Some(("Symbol".into(), "\u{F02E}".into()));
     let x = text_x(&d);
     assert!((x - units::twips_to_pt(tab)).abs() < 0.5, "{x} vs tab {}", units::twips_to_pt(tab));
-    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_width = Some(0.554);
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol = Some(("Wingdings 2".into(), "\u{F097}".into()));
     assert!((text_x(&d) - units::twips_to_pt(left)).abs() < 0.5, "text at the hanging indent");
 }
 
@@ -3344,7 +3344,7 @@ fn list_label_and_break_line_metrics() {
     lvl.chars.fonts = Fonts::all("Arial");
     let height = |d: &Document| first_line(&Engine::new().layout(d)).height;
     assert!((height(&d) - 12.29).abs() < 0.05, "Arial label: {}", height(&d));
-    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_ascent = Some(1841.0 / 2048.0);
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol = Some(("Wingdings".into(), "\u{F071}".into()));
     assert!((height(&d) - 11.84).abs() < 0.05, "Wingdings label: {}", height(&d));
 
     let mut d = doc(&[("", None)]);
