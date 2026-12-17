@@ -3089,15 +3089,23 @@ fn leading_page_break_near_page_bottom_makes_no_blank_page() {
     assert_eq!(l.pages.len(), 2, "the break line stays on page 1 and the text starts page 2");
 }
 
-/// Word doesn't break lines after a slash (URLs, "and/or"), only at spaces and after hyphens.
+/// Between Latin letters Word breaks lines only after spaces and hyphens/dashes (also before
+/// digits), never after '/', '?', '!', '…', '}' or '|' (measured in Word).
 #[test]
-fn no_line_break_after_a_slash() {
+fn word_line_break_opportunities() {
     let mut eng = Engine::new();
-    let text = "aa abcdefghijklmnop/qrstuvwxyzabcdefgh";
-    let mut d = doc(&[(text, None)]);
-    single(&mut d, "Arial", 22);
-    let s = Arc::make_mut(&mut d.final_section);
-    s.page_w = 2 * 1440 + 3600; // 180pt of text
-    let first = first_line(&eng.layout(&d));
-    assert_eq!(&text[first.bytes.start as usize..first.bytes.end as usize], "aa ");
+    let first = |sep: &str, tail: &str, eng: &mut Engine| {
+        let text = format!("aa abcdefghijklmnop{sep}{tail}");
+        let mut d = doc(&[(&text, None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.final_section).page_w = 2 * 1440 + 3600; // 180pt of text
+        let l = first_line(&eng.layout(&d));
+        text[l.bytes.start as usize..l.bytes.end as usize].to_owned()
+    };
+    for sep in ["/", "?", "!", "\u{2026}", "}", "|"] {
+        assert_eq!(first(sep, "qrstuvwxyzabcdefgh", &mut eng), "aa ", "no break after {sep:?}");
+    }
+    for sep in ["-", "\u{2013}", "\u{2014}"] {
+        assert_eq!(first(sep, "12345678901234567", &mut eng), format!("aa abcdefghijklmnop{sep}"), "break after {sep:?}");
+    }
 }

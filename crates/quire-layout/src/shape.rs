@@ -881,11 +881,27 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
     if clusters.is_empty() {
         return;
     }
-    // Word doesn't break after a slash ("a/b", URLs), which UAX #14 allows.
+    // Between Latin letters Word breaks only after spaces and hyphens/dashes (even before digits,
+    // which UAX #14 forbids), never after '/', '?', '!', '…', closing brackets and the like that
+    // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand.
+    let dash = |c: char| matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}');
+    let cjk = |c: char| {
+        matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{2FFFF}')
+    };
+    let word_break = |i: usize| {
+        let (prev, next) = (text[..i].chars().next_back(), text[i..].chars().next());
+        prev.is_some_and(|p| p.is_whitespace() || dash(p) || cjk(p)) || next.is_some_and(cjk)
+    };
     let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
-        .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && !text[..*i].ends_with('/'))
+        .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && word_break(*i))
         .map(|(i, _)| i)
         .collect();
+    for (i, c) in text.char_indices() {
+        let j = i + c.len_utf8();
+        if dash(c) && text[j..].starts_with(|n: char| n.is_ascii_digit()) && text[..i].ends_with(|p: char| p.is_alphanumeric()) {
+            opps.push(j);
+        }
+    }
     // Images may break on either side.
     for (i, ch) in text.char_indices() {
         if ch == OBJ {
