@@ -71,7 +71,9 @@ impl ParaGeom {
         } else {
             (pt(p.indent_left.unwrap_or(0)), pt(p.indent_right.unwrap_or(0)))
         };
-        let auto_sp = if settings.do_not_use_html_auto_spacing { 5.0 } else { 14.0 };
+        // Auto spacing is HTML's 14pt; with `doNotUseHTMLParagraphAutoSpacing` it's nothing at
+        // all (measured in modes 11, 14 and 15).
+        let auto_sp = if settings.do_not_use_html_auto_spacing { 0.0 } else { 14.0 };
         ParaGeom {
             align: p.align.unwrap_or(if bidi { Align::Right } else { Align::Left }),
             left,
@@ -1005,8 +1007,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && shaped.styles[c.style as usize].highlight.is_none();
             let breaks_frag = match c.kind {
                 Kind::Text => false,
-                // A stretched (justified) space ends its fragment so the next word starts at its x.
-                Kind::Space => advs[k] > c.adv + 0.01,
+                // A stretched or compressed (justified) space ends its fragment so the next word
+                // starts at its x.
+                Kind::Space => (advs[k] - c.adv).abs() > 0.01,
                 _ => true,
             };
             if (c.kind == Kind::Tab || is_ptab(shaped, c))

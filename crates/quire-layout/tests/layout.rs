@@ -1831,7 +1831,8 @@ fn word_justify_compression_and_html_auto_spacing_compat() {
         },
     );
     assert_eq!((g_html.before, g_html.after), (14.0, 14.0));
-    assert_eq!((g_word.before, g_word.after), (5.0, 5.0));
+    // Measured in Word: no auto spacing at all under doNotUseHTMLParagraphAutoSpacing.
+    assert_eq!((g_word.before, g_word.after), (0.0, 0.0));
 }
 
 #[test]

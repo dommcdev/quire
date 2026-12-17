@@ -797,8 +797,10 @@ impl Engine {
             if si == 0 || en_restart == NoteRestart::EachSect || sect.endnote_pr.as_ref().and_then(|p| p.start).is_some() {
                 en_n = en_start;
             }
-            let fn_fmt = sect.footnote_pr.as_ref().and_then(|p| p.fmt.as_ref()).or(doc.settings.footnote_fmt.as_ref());
-            let en_fmt = sect.endnote_pr.as_ref().and_then(|p| p.fmt.as_ref()).or(doc.settings.endnote_fmt.as_ref());
+            // Word numbers notes in the section's format (`w:sectPr/w:footnotePr`); the
+            // document-wide one in settings.xml doesn't change it (measured).
+            let fn_fmt = sect.footnote_pr.as_ref().and_then(|p| p.fmt.as_ref());
+            let en_fmt = sect.endnote_pr.as_ref().and_then(|p| p.fmt.as_ref());
 
             let (mut fns, mut ens) = (Vec::new(), Vec::new());
             collect_refs(blocks, &mut fns, &mut ens);

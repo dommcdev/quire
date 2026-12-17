@@ -456,9 +456,10 @@ pub fn generate_fixtures(dir: &Path) {
     {
         let mut doc = Document::default();
         doc.body.clear();
-        let st = Arc::make_mut(&mut doc.settings);
-        st.footnote_fmt = Some(quire_model::numbering::NumFormat::Chicago);
-        st.endnote_fmt = Some(quire_model::numbering::NumFormat::UpperLetter);
+        // Word reads note formats from the section, as it writes them.
+        let s = Arc::make_mut(&mut doc.final_section);
+        s.footnote_pr = Some(NoteProps { fmt: Some(quire_model::numbering::NumFormat::Chicago), ..Default::default() });
+        s.endnote_pr = Some(NoteProps { fmt: Some(quire_model::numbering::NumFormat::UpperLetter), ..Default::default() });
 
         let sup = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
         let mut intro = Paragraph::new("Table with diagonal borders, rotated cell text, Chicago footnotes", Arc::default());
