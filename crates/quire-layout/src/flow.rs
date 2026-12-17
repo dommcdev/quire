@@ -2292,6 +2292,16 @@ impl<'a> Paginator<'a> {
             }
             // The rest of the paragraph may now be in a narrower or wider column.
             start = end;
+            // Lines wrapped around the last page's floats go on unwrapped where a line of the
+            // plain layout starts at the same place (after a break, say).
+            if !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {
+                let at = pl.lines[end].bytes.start;
+                let fresh = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
+                if let Some(k) = fresh.lines.iter().position(|l| l.bytes.start == at).filter(|&k| k > 0) {
+                    pl = fresh;
+                    start = k;
+                }
+            }
         }
         self.y += join.bottom_pad;
         self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders });

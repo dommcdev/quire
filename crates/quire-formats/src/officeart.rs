@@ -189,13 +189,24 @@ pub fn fopt(r: &Rec) -> Vec<(u16, u32)> {
     (0..n).map(|i| (u16_at(r.body, i * 6) & 0x3FFF, u32_at(r.body, i * 6 + 2))).collect()
 }
 
-/// A shape found in a drawing: its id and the BLIP store index of its picture (1-based).
+/// A shape found in a drawing: its id, the BLIP store index of its picture (1-based), and for
+/// text boxes the story link and paint.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shape {
     pub spid: u32,
     pub pib: Option<u32>,
     /// Crop fractions (left, top, right, bottom), 16.16 fixed point.
     pub crop: [i32; 4],
+    /// Shape type (`FSP` instance: 1 rectangle, 202 text box, …).
+    pub kind: u16,
+    /// `lTxid`: the text box story link (index in the high word).
+    pub txid: Option<u32>,
+    /// Fill and line colours (`COLORREF`, `0x00BBGGRR`), `None` when off; line width in EMUs.
+    pub fill: Option<u32>,
+    pub line: Option<u32>,
+    pub line_w: u32,
+    /// Text insets (left, top, right, bottom) in EMUs.
+    pub insets: [u32; 4],
 }
 
 /// All shapes in a drawing container (recursing into groups).
@@ -203,10 +214,15 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
     for r in records(b) {
         match r.ty {
             0xF004 => {
-                let mut s = Shape::default();
+                let mut s = Shape { line_w: 9525, insets: [91440, 45720, 91440, 45720], ..Default::default() };
+                let (mut fill, mut line) = (0x00FF_FFFFu32, 0u32);
+                let (mut filled, mut lined) = (true, true);
                 for c in records(r.body) {
                     match c.ty {
-                        0xF00A => s.spid = u32_at(c.body, 0),
+                        0xF00A => {
+                            s.spid = u32_at(c.body, 0);
+                            s.kind = c.inst;
+                        }
                         0xF00B | 0xF121 | 0xF122 => {
                             for (id, v) in fopt(&c) {
                                 match id {
@@ -215,6 +231,14 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0101 => s.crop[3] = v as i32,
                                     0x0102 => s.crop[0] = v as i32,
                                     0x0103 => s.crop[2] = v as i32,
+                                    0x0080 => s.txid = Some(v),
+                                    0x0081..=0x0084 => s.insets[(id - 0x0081) as usize] = v,
+                                    0x0181 => fill = v,
+                                    0x01C0 => line = v,
+                                    0x01CB => s.line_w = v,
+                                    // fillStyle / lineStyle booleans: a value counts where its "use" bit is set.
+                                    0x01BF if v & 0x0010_0000 != 0 => filled = v & 0x10 != 0,
+                                    0x01FF if v & 0x0008_0000 != 0 => lined = v & 0x08 != 0,
                                     _ => {}
                                 }
                             }
@@ -222,6 +246,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                         _ => {}
                     }
                 }
+                s.fill = filled.then_some(fill);
+                s.line = lined.then_some(line);
                 out.push(s);
             }
             0xF002 | 0xF003 => shapes(r.body, out),

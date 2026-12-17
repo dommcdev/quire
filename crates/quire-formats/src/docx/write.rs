@@ -891,6 +891,25 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
     let Some(a) = &img.anchor else {
         return format!("<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">{graphic}</wp:inline></w:drawing>");
     };
+    anchor_xml(a, id, &graphic)
+}
+
+/// Makes an inline drawing (`wp:inline` source XML) a floating one placed by `a`.
+pub fn anchor_drawing(d: &mut Drawing, a: Anchor, id: u32) {
+    let x = &d.source_xml;
+    if let (Some(open), Some(close)) = (x.find("<wp:inline"), x.find("</wp:inline>"))
+        && let Some(gt) = x[open..].find('>')
+    {
+        let mut inner = x[open + gt + 1..close].to_owned();
+        let at = inner.find("<wp:docPr").unwrap_or(0);
+        inner.insert_str(at, &wrap_xml(&a));
+        d.source_xml = anchor_xml(&a, id, &inner).into();
+    }
+    d.anchor = Some(a);
+}
+
+/// A `w:drawing` floating by `a` around `inner` (extent, wrap, docPr, … graphic).
+fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
     // wp:anchor wants extent before wrap, but positions and simplePos first.
     let rel = |r: AnchorRel, horiz: bool| match r {
         AnchorRel::Page => "page",

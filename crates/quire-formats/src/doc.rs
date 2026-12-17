@@ -2,8 +2,9 @@
 //!
 //! Covers text (piece table, 8-bit and UTF-16), character and paragraph formatting (CHPX/PAPX
 //! FKPs), the style sheet, fonts, sections and page setup, lists, tables, fields (results, links),
-//! footnotes, headers/footers, and pictures (inline ones from the Data stream, floating ones from
-//! the OfficeArt drawing layer). Other drawing objects (shapes, text boxes) are not imported.
+//! footnotes, headers/footers, pictures (inline ones from the Data stream, floating ones from
+//! the OfficeArt drawing layer), text boxes and positioned tables. Other drawing objects
+//! (plain shapes, lines) are not imported.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -216,6 +217,8 @@ struct Pap {
     gap_half: Option<i32>,
     tbl_jc: Option<Align>,
     tbl_width: Option<TblWidth>,
+    /// A positioned (floating) table: sprmTPc, sprmTDxaAbs/TDyaAbs and distances from text.
+    tbl_float: Option<TableFloat>,
 }
 
 /// One cell of a table row definition.
@@ -402,6 +405,40 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                 }
             }
             0x9602 => p.gap_half = Some(w),
+            0x360D | 0x940E | 0x940F | 0x9410 | 0x9411 | 0x941E | 0x941F => {
+                let f = p.tbl_float.get_or_insert_with(|| TableFloat { x: 0, y: 0, x_align: None, y_align: None, h_anchor: AnchorRel::Column, v_anchor: AnchorRel::Margin, dist: [0; 4] });
+                match s.op {
+                    // PositionCodeOperand: pcVert in bits 4–5, pcHorz in bits 6–7.
+                    0x360D => {
+                        f.v_anchor = match (b >> 4) & 3 {
+                            0 => AnchorRel::Margin,
+                            1 => AnchorRel::Page,
+                            _ => AnchorRel::Paragraph,
+                        };
+                        f.h_anchor = match (b >> 6) & 3 {
+                            1 => AnchorRel::Margin,
+                            2 => AnchorRel::Page,
+                            _ => AnchorRel::Column,
+                        };
+                    }
+                    0x940E => match w {
+                        -4 => f.x_align = Some(PosAlign::Center),
+                        -8 => f.x_align = Some(PosAlign::End),
+                        -12 | -16 => f.x_align = Some(PosAlign::Start),
+                        _ => f.x = w,
+                    },
+                    0x940F => match w {
+                        -4 => f.y_align = Some(PosAlign::Start),
+                        -8 => f.y_align = Some(PosAlign::Center),
+                        -12 => f.y_align = Some(PosAlign::End),
+                        _ => f.y = w,
+                    },
+                    0x9410 => f.dist[0] = w,
+                    0x941E => f.dist[1] = w,
+                    0x9411 => f.dist[2] = w,
+                    _ => f.dist[3] = w,
+                }
+            }
             0xD634 => apply_cssa(s.arg, |_, f| f(&mut p.cell_mar)),
             0xD632 => {
                 let tcs = &mut p.tcs;
@@ -788,6 +825,10 @@ struct Ctx<'a> {
     footnote_refs: HashMap<u32, u32>,
     endnote_refs: HashMap<u32, u32>,
     pics: Pictures<'a>,
+    /// Text box stories (absolute CP ranges, each ending in its paragraph mark), by index.
+    txbx: Vec<(usize, usize)>,
+    /// The document's styles and lists, for writing text boxes' DOCX XML.
+    xml_doc: Document,
 }
 
 /// A floating shape's anchor (`FSPA`): its box in twips and placement flags.
@@ -859,16 +900,36 @@ impl Pictures<'_> {
         Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None })
     }
 
-    /// The floating picture anchored at `cp` (main document or header stories).
-    fn floating(&self, cp: u32) -> Option<Image> {
+    /// The floating shape anchored at `cp` (main document or header stories).
+    fn spa(&self, cp: u32) -> Option<(Fspa, &officeart::Shape)> {
         let spa = match self.spa_main.get(&cp) {
             Some(s) => *s,
             None => *self.spa_hdr.get(&cp.checked_sub(self.hdr_base)?)?,
         };
-        let shape = self.shapes.get(&spa.spid)?;
+        Some((spa, self.shapes.get(&spa.spid)?))
+    }
+
+    /// The floating picture anchored at `cp` (main document or header stories).
+    fn floating(&self, cp: u32) -> Option<Image> {
+        let (spa, shape) = self.spa(cp)?;
         let pib = shape.pib? as usize;
         let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
         let media = self.add(format!("pib:{pib}"), blip);
+        Some(Image {
+            media,
+            cx: units::twips_to_emu((spa.right - spa.left).max(1)),
+            cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
+            alt: None,
+            // OfficeArt crops are 16.16 fractions.
+            crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
+            adjust: Default::default(),
+            anchor: Some(Self::anchor(&spa)),
+            source_xml: None,
+        })
+    }
+
+    /// Where a floating shape sits, from its `FSPA`.
+    fn anchor(spa: &Fspa) -> Anchor {
         let bx = (spa.flags >> 1) & 3;
         let by = (spa.flags >> 3) & 3;
         let wr = (spa.flags >> 5) & 0xF;
@@ -877,7 +938,7 @@ impl Pictures<'_> {
             1 => AnchorRel::Page,
             _ => para,
         };
-        let anchor = Anchor {
+        Anchor {
             wrap: match wr {
                 1 => Wrap::TopBottom,
                 3 => Wrap::None,
@@ -889,18 +950,7 @@ impl Pictures<'_> {
             rel_x: rel(bx, AnchorRel::Column),
             rel_y: rel(by, AnchorRel::Paragraph),
             ..Default::default()
-        };
-        Some(Image {
-            media,
-            cx: units::twips_to_emu((spa.right - spa.left).max(1)),
-            cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
-            alt: None,
-            // OfficeArt crops are 16.16 fractions.
-            crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
-            adjust: Default::default(),
-            anchor: Some(anchor),
-            source_xml: None,
-        })
+        }
     }
 }
 
@@ -1121,6 +1171,14 @@ impl Ctx<'_> {
                         let mut c = props.clone();
                         c.link = None;
                         p.insert_object(at, Inline::Image(img), &Arc::new(c));
+                    } else if ch == 0x08
+                        && let Some(d) = self.textbox(cp as u32)
+                    {
+                        flush(&mut p, &mut buf, &cur);
+                        let at = p.len();
+                        let mut c = props.clone();
+                        c.link = None;
+                        p.insert_object(at, Inline::Shape(Arc::new(d)), &Arc::new(c));
                     }
                 }
                 0x03 | 0x04 | 0x05 | 0x07 | 0x0D => {}
@@ -1142,6 +1200,41 @@ impl Ctx<'_> {
         flush(&mut p, &mut buf, &cur);
         p.normalize_runs();
         p
+    }
+
+    /// The floating text box anchored at `cp`: its story's paragraphs in the shape's box, paint
+    /// and insets.
+    fn textbox(&self, cp: u32) -> Option<Drawing> {
+        let (spa, shape) = self.pics.spa(cp)?;
+        let idx = (shape.txid? >> 16).checked_sub(1)? as usize;
+        let &(a, b) = self.txbx.get(idx)?;
+        let blocks = self.blocks(a, b.saturating_sub(1).max(a), &[]);
+        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
+        let mut d = crate::docx::rich_text_box(&self.xml_doc, blocks, w, h);
+        // COLORREF 0x00BBGGRR (palette/scheme/system colours fall back to black or white).
+        let rgba = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) | 0xFF };
+        let part = &mut d.parts[0];
+        part.fill = shape.fill.map(|c| rgba(c, 0xFFFF_FFFF));
+        part.line = shape.line.map(|c| rgba(c, 0x0000_00FF));
+        part.line_w = shape.line_w as f32 / 12700.0;
+        part.insets = shape.insets.map(|v| v as f32 / 12700.0);
+        let hex = |c: u32| format!("{:06X}", c >> 8);
+        let paint = format!(
+            "{}{}",
+            part.fill.map_or("<a:noFill/>".to_owned(), |c| format!("<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>", hex(c))),
+            match part.line {
+                Some(c) => format!("<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill></a:ln>", shape.line_w, hex(c)),
+                None => "<a:ln><a:noFill/></a:ln>".to_owned(),
+            }
+        );
+        let ins = shape.insets;
+        let x = d
+            .source_xml
+            .replace("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"5F6368\"/></a:solidFill></a:ln>", &paint)
+            .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]));
+        d.source_xml = x.into();
+        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa), spa.spid);
+        Some(d)
     }
 
     /// Blocks of a story `a..b`, building tables from in-table paragraphs.
@@ -1177,6 +1270,33 @@ impl Ctx<'_> {
                     cell_margins,
                     align: first.tbl_jc,
                     width: first.tbl_width.unwrap_or_default(),
+                    float: first.tbl_float.clone(),
+                    // DOCX keeps tblpPr verbatim in `extra`: write what the sprms said.
+                    extra: first.tbl_float.as_ref().map(|f| {
+                        let anchor = |r: AnchorRel| match r {
+                            AnchorRel::Page => "page",
+                            AnchorRel::Margin => "margin",
+                            _ => "text",
+                        };
+                        let spec = |a: Option<PosAlign>, x: &str, v: i32, start: &str, end: &str| match a {
+                            Some(PosAlign::Start) => format!(" w:{x}Spec=\"{start}\""),
+                            Some(PosAlign::Center) => format!(" w:{x}Spec=\"center\""),
+                            Some(PosAlign::End) => format!(" w:{x}Spec=\"{end}\""),
+                            None => format!(" w:{x}=\"{v}\""),
+                        };
+                        format!(
+                            "<w:tblpPr w:leftFromText=\"{}\" w:rightFromText=\"{}\" w:topFromText=\"{}\" w:bottomFromText=\"{}\" w:vertAnchor=\"{}\" w:horzAnchor=\"{}\"{}{}/>",
+                            f.dist[0],
+                            f.dist[1],
+                            f.dist[2],
+                            f.dist[3],
+                            anchor(f.v_anchor),
+                            anchor(f.h_anchor),
+                            spec(f.x_align, "tblpX", f.x, "left", "right"),
+                            spec(f.y_align, "tblpY", f.y, "top", "bottom"),
+                        )
+                        .into()
+                    }),
                     ..Default::default()
                 },
                 grid: grid_x.windows(2).map(|w| w[1] - w[0]).collect(),
@@ -1402,6 +1522,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let ccp_hdd = lw(5) as usize;
     let ccp_atn = lw(7) as usize;
     let ccp_edn = lw(8) as usize;
+    let ccp_mcr = lw(6) as usize;
+    let ccp_txbx = lw(9) as usize;
+    let ccp_hdr_txbx = lw(10) as usize;
     let fc_min = u32_at(&word, 0x18);
     let csw = u16_at(&word, 0x20) as usize;
     let cslw_at = 0x22 + csw * 2;
@@ -1426,7 +1549,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (fc_lst, lcb_lst) = fc(73);
     let (fc_lfo, lcb_lfo) = fc(74);
 
-    let total_ccp = ccp_text + ccp_ftn + ccp_hdd + ccp_atn + ccp_edn + 1;
+    let (fc_txbx, lcb_txbx) = fc(56);
+    let txbx_base = ccp_text + ccp_ftn + ccp_hdd + ccp_mcr + ccp_atn + ccp_edn;
+    let total_ccp = txbx_base + ccp_txbx + ccp_hdr_txbx + 1;
+    // Text box stories: a PLC of CPs (relative to the text box story) and 22-byte FTXBXS.
+    let txbx: Vec<(usize, usize)> = {
+        let plc = table.get(fc_txbx as usize..(fc_txbx as usize).saturating_add(lcb_txbx as usize)).unwrap_or(&[]);
+        let n = if plc.len() >= 4 { (plc.len() - 4) / 26 } else { 0 };
+        (0..n).map(|k| (txbx_base + u32_at(plc, k * 4) as usize, txbx_base + u32_at(plc, (k + 1) * 4) as usize)).collect()
+    };
     let text = read_text(&word, &table, fc_clx, lcb_clx, total_ccp, fc_min);
     let fonts = read_fonts(&table, fc_ffn, lcb_ffn);
     let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
@@ -1508,7 +1639,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         hdr_base: (ccp_text + ccp_ftn) as u32,
         ..Default::default()
     };
-    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics };
+    let mut xml_doc = Document::default();
+    xml_doc.styles = doc.styles.clone();
+    xml_doc.numbering = doc.numbering.clone();
+    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, txbx, xml_doc };
     let _ = &ctx.styles;
     // Headers and footers: after six document-wide separator stories come six per section (even
     // hdr, odd hdr, even ftr, odd ftr, first hdr, first ftr). An empty story inherits the previous
@@ -1807,5 +1941,22 @@ mod tests {
         assert!(st.footnote_layout_like_ww8 && st.do_not_use_html_auto_spacing && st.dont_break_wrapped_tables && st.split_pg_break_and_para_mark);
         let st = read_dop(&dop[..88]);
         assert!(st.suppress_top_spacing_wp && !st.footnote_layout_like_ww8);
+    }
+
+    #[test]
+    fn positioned_table_sprms() {
+        let mut g = Vec::new();
+        let mut put = |op: u16, arg: &[u8]| {
+            g.extend_from_slice(&op.to_le_bytes());
+            g.extend_from_slice(arg);
+        };
+        put(0x360D, &[0x20 | 0x40]); // pcVert = text, pcHorz = margin
+        put(0x940E, &(-4i16).to_le_bytes()); // centred
+        put(0x940F, &30i16.to_le_bytes());
+        put(0x941E, &180i16.to_le_bytes());
+        let mut p = Pap::default();
+        apply_pap(&mut p, &g);
+        let f = p.tbl_float.expect("floating");
+        assert_eq!((f.h_anchor, f.v_anchor, f.x_align, f.y, f.dist[1]), (AnchorRel::Margin, AnchorRel::Paragraph, Some(PosAlign::Center), 30, 180));
     }
 }

@@ -552,9 +552,10 @@ fn layout_table_inner(
         }
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
+            // An at-least height is for the row below its top border (Word).
             row_h = match rule {
                 HeightRule::Exact => h,
-                _ => row_h.max(h),
+                _ => row_h.max(h + top_w),
             };
         }
         rows.push((cells, row_h.max(1.0)));

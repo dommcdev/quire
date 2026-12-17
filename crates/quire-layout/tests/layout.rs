@@ -3552,3 +3552,20 @@ fn wp_line_heights_ignore_superscript_raise() {
     let hs: Vec<f32> = para_layouts(&eng.layout(&d2)).iter().filter(|pl| pl.lines.len() == 1).map(|pl| pl.lines[0].height).collect();
     assert!((hs[0] - hs[1]).abs() < 0.01, "{hs:?}");
 }
+
+/// An at-least row height is for the row below its top border: the border adds to it (Word).
+#[test]
+fn at_least_row_height_excludes_the_top_border() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Before", None)]);
+    single(&mut d, "Arial", 22);
+    let mut t = Table::new(2, 1, 4000, Arc::default());
+    t.props.borders = Some(Borders { top: Some(Border::single(4, Rgb::BLACK)), between: Some(Border::single(4, Rgb::BLACK)), ..Default::default() });
+    for r in &mut t.rows {
+        r.props.height = Some((600, HeightRule::AtLeast));
+    }
+    d.body.push(Block::Table(Arc::new(t)));
+    let l = eng.layout(&d);
+    let ys: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then(|| pp.oy + pp.layout.lines[0].top) } else { None }).collect();
+    assert!((ys[1] - ys[0] - 30.5).abs() < 0.01, "30pt rows plus the 0.5pt border: {ys:?}");
+}
