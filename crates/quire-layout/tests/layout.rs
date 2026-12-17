@@ -3161,3 +3161,25 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     let lines: Vec<(f32, f32)> = l.pages[0].items.iter().filter_map(|i| if let Item::Line { x, w, h, .. } = i { (*h < 2.0 && *w > 10.0).then_some((*x, *w)) } else { None }).collect();
     assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
 }
+
+/// Footnotes end flush with the bottom margin and the separator sits 5pt above the first note,
+/// as Word places them.
+#[test]
+fn footnotes_sit_on_the_bottom_margin() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Body", None)]);
+    single(&mut d, "Arial", 22);
+    let note = Note { id: 1, blocks: vec![Block::para(Paragraph::new("Note text", Arc::default()))] };
+    d.footnotes = Arc::new(vec![note]);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let at = p.len();
+        p.insert_object(at, Inline::FootnoteRef(1), &Arc::default());
+    }
+    let l = eng.layout(&d);
+    let page = &l.pages[0];
+    let note = page.items.iter().find_map(|i| if let Item::Para(pp) = i { matches!(pp.story, Story::Footnote(_)).then(|| (pp.oy + pp.layout.lines[0].top, pp.layout.lines[0].height)) } else { None }).unwrap();
+    assert!((note.0 + note.1 - 720.0).abs() < 0.01, "note ends at the bottom margin: {note:?}");
+    let sep = page.items.iter().find_map(|i| if let Item::Line { y, w, .. } = i { (*w > 100.0).then_some(*y) } else { None }).unwrap();
+    assert!((note.0 - sep - 5.1).abs() < 0.01, "separator 5pt above: {sep} vs {note:?}");
+}

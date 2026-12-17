@@ -1612,10 +1612,12 @@ impl<'a> Paginator<'a> {
         };
         let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
         let avail_h = self.footnote_h.min(max_fn_h);
-        let mut y = (self.bottom - avail_h + 6.0).max(self.top + 12.0);
+        // The notes end flush with the bottom margin below the 12pt separator reserve, the
+        // separator line 5pt above the first (measured in Word).
+        let mut y = (self.bottom - avail_h + 12.0).max(self.top + 12.0);
         let limit_y = self.bottom;
         let sep_w = if is_cont { fn_w } else { 144.0_f32.min(fn_w) };
-        self.push(Item::Line { x, y: y - 4.0, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
+        self.push(Item::Line { x, y: y - 5.1, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
             if y + ih <= limit_y + EPS || y <= self.top + 18.0 {
@@ -1682,7 +1684,7 @@ impl<'a> Paginator<'a> {
             }
         }
         if !next_overflow.is_empty() {
-            let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + 10.0;
+            let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + 12.0;
             self.footnote_cont = next_overflow;
             self.footnote_h = cont_h;
         }
