@@ -2297,7 +2297,8 @@ impl Reader<'_> {
         let ext = container.child("wp:extent")?;
         let cx = ext.int("cx").unwrap_or(0);
         let cy = ext.int("cy").unwrap_or(0);
-        let blip = container.find("a:blip")?;
+        // A picture inside a text box's text doesn't make the text box a picture.
+        let blip = container.find_outside("a:blip", "w:txbxContent")?;
         let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
         // A picture whose part is missing still takes its room, as in Word (it draws nothing).
         let media = self.media_for(rid).unwrap_or_else(|| "".into());

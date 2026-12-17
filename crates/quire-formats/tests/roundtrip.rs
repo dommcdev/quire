@@ -2651,3 +2651,36 @@ fn odt_list_header_keeps_its_indent() {
     assert_eq!((p(0).indent_left, p(0).numbering), (Some(0), Some(None)));
     assert_eq!(p(1).indent_left, None);
 }
+
+/// A text box holding a picture (as importers build them) saves the picture with a real
+/// relationship and reads back as a text box, not as the picture; rows keep their grid offsets.
+#[test]
+fn text_box_with_picture_and_grid_offsets_roundtrip() {
+    let mut png = Vec::new();
+    image::RgbaImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut doc = Document::default();
+    let media = doc.add_media("png", "image/png", png.into());
+    let mut inner = Paragraph::new("Box", Arc::default());
+    let img = Image { media: media.clone(), cx: 254_000, cy: 254_000, alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml: None };
+    let at = inner.len();
+    inner.insert_object(at, Inline::Image(img), &Arc::default());
+    let mut d = quire_formats::docx::rich_text_box(&doc, vec![Block::para(inner)], 100.0, 50.0);
+    quire_formats::docx::anchor_drawing(&mut d, Anchor { x: 914_400, y: 0, ..Default::default() }, 7);
+    let mut p = Paragraph::new("Anchor", Arc::default());
+    p.insert_object(0, Inline::Shape(Arc::new(d)), &Arc::default());
+    let mut t = Table::new(1, 1, 2000, Arc::default());
+    t.grid = vec![500, 2000, 500];
+    t.rows[0].props.grid_before = 1;
+    t.rows[0].props.grid_after = 1;
+    doc.body = vec![Block::para(p), Block::Table(Arc::new(t))];
+    let bytes = quire_formats::docx::write(&doc).unwrap();
+    let back = quire_formats::docx::read(&bytes).unwrap();
+    let Block::Para(p) = &back.body[0] else { panic!() };
+    let Some(Inline::Shape(s)) = p.objects.first() else { panic!("a text box: {:?}", p.objects.first()) };
+    assert!(s.anchor.is_some());
+    let Some(Block::Para(bp)) = s.parts[0].text.first() else { panic!() };
+    let Some(Inline::Image(i)) = bp.objects.first() else { panic!("the picture in the box") };
+    assert!(back.media(&i.media).is_some(), "its media is in the package");
+    let Block::Table(t) = &back.body[1] else { panic!() };
+    assert_eq!((t.rows[0].props.grid_before, t.rows[0].props.grid_after), (1, 1));
+}

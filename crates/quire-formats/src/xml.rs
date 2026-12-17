@@ -241,6 +241,21 @@ impl El {
         None
     }
 
+    /// [`find`](Self::find) that doesn't look inside `skip` elements.
+    pub fn find_outside(&self, name: &str, skip: &str) -> Option<&El> {
+        for e in self.elements() {
+            if e.name == name {
+                return Some(e);
+            }
+            if e.name != skip
+                && let Some(f) = e.find_outside(name, skip)
+            {
+                return Some(f);
+            }
+        }
+        None
+    }
+
     pub fn find_all<'a>(&'a self, name: &str, out: &mut Vec<&'a El>) {
         for e in self.elements() {
             if e.name == name {

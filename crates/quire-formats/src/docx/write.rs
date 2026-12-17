@@ -687,6 +687,12 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
         }
         out.push_str("<w:tr>");
         let mut k: Vec<(&'static str, String)> = Vec::new();
+        if row.props.grid_before > 0 {
+            k.push(("w:gridBefore", format!("<w:gridBefore w:val=\"{}\"/>", row.props.grid_before)));
+        }
+        if row.props.grid_after > 0 {
+            k.push(("w:gridAfter", format!("<w:gridAfter w:val=\"{}\"/>", row.props.grid_after)));
+        }
         if row.props.cant_split {
             k.push(("w:cantSplit", "<w:cantSplit/>".into()));
         }
@@ -897,7 +903,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
 /// Makes an inline drawing (`wp:inline` source XML) a floating one placed by `a`.
 pub fn anchor_drawing(d: &mut Drawing, a: Anchor, id: u32) {
     let x = &d.source_xml;
-    if let (Some(open), Some(close)) = (x.find("<wp:inline"), x.find("</wp:inline>"))
+    if let (Some(open), Some(close)) = (x.find("<wp:inline"), x.rfind("</wp:inline>"))
         && let Some(gt) = x[open..].find('>')
     {
         let mut inner = x[open + gt + 1..close].to_owned();
@@ -1434,6 +1440,17 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 Inline::CommentRef(id) => {
                     write!(out, "<w:r>{rpr}<w:commentReference w:id=\"{id}\"/></w:r>").ok();
                 }
+                Inline::Shape(sh) if sh.source_xml.contains(MEDIA_PLACEHOLDER) => {
+                    let mut x = sh.source_xml.to_string();
+                    while let Some(i) = x.find(MEDIA_PLACEHOLDER) {
+                        let name_at = i + MEDIA_PLACEHOLDER.len();
+                        let Some(end) = x[name_at..].find('"') else { break };
+                        let name = x[name_at..name_at + end].to_owned();
+                        let rid = ctx.media_rid(&name, media_prefix);
+                        x.replace_range(i..name_at + end, &rid);
+                    }
+                    write!(out, "<w:r>{rpr}{x}</w:r>").ok();
+                }
                 Inline::Shape(sh) => {
                     write!(out, "<w:r>{rpr}{}</w:r>", sh.source_xml).ok();
                 }
@@ -1658,6 +1675,10 @@ fn document_root(doc: &Document) -> String {
     }
 }
 
+/// Stands in for a relationship id in importers' drawing XML: `quire-media:NAME` becomes the
+/// media's rId when the document is saved.
+const MEDIA_PLACEHOLDER: &str = "quire-media:";
+
 /// A text box like [`text_box`] holding formatted `blocks` (paragraph and run properties kept in
 /// its `w:txbxContent`), for importers whose text boxes carry rich text.
 pub fn rich_text_box(doc: &Document, blocks: Vec<Block>, width_pt: f32, height_pt: f32) -> Drawing {
@@ -1669,6 +1690,10 @@ pub fn rich_text_box(doc: &Document, blocks: Vec<Block>, width_pt: f32, height_p
     let mut ctx = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
     let mut inner = String::new();
     write_blocks(&mut ctx, &blocks, "media/", false, &mut inner);
+    // This context's relationships go nowhere: pictures name their media for the real save.
+    for (name, rid) in &ctx.media_rids {
+        inner = inner.replace(&format!("\"{rid}\""), &format!("\"{MEDIA_PLACEHOLDER}{name}\""));
+    }
     if let (Some(a), Some(b)) = (d.source_xml.find("<w:txbxContent>"), d.source_xml.find("</w:txbxContent>")) {
         let mut x = d.source_xml.to_string();
         x.replace_range(a + "<w:txbxContent>".len()..b, &inner);
