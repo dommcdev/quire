@@ -2132,7 +2132,30 @@ impl<'a> Paginator<'a> {
             // Widow and orphan control.
             let broke_on_char = end > start && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after);
             if end < n && g.widow_control && !broke_on_char && n >= 2 {
-                if start == 0 && end == 1 && !self.at_top {
+                // A first line that sent a note on to the next page keeps the second line with it
+                // when that one's text fits (and it has no notes of its own) rather than moving
+                // the paragraph (Word).
+                // The last note it keeps may split down to its head to make room.
+                let deferred_first = start == 0 && end == 1 && line_notes.first().is_some_and(|l| !l.2.is_empty() && !l.3);
+                let shrink = if deferred_first && let Some(&last) = line_notes[0].0.last() {
+                    let (h, head) = self.footnote_heights(eng, last);
+                    h - head
+                } else {
+                    0.0
+                };
+                let fit2 = if n > 1 { pl.lines[1].fit_height() } else { 0.0 };
+                if deferred_first
+                    && !self.at_top
+                    && Self::line_footnotes(&pl, para, 1).is_empty()
+                    && yy + fit2 <= self.bottom - self.footnote_h - (notes_h - shrink) + EPS
+                {
+                    if yy + fit2 > self.bottom - self.footnote_h - notes_h + EPS {
+                        line_notes[0].1 -= shrink;
+                        line_notes[0].3 = true;
+                    }
+                    line_notes.push((Vec::new(), 0.0, Vec::new(), false));
+                    end = 2;
+                } else if start == 0 && end == 1 && !self.at_top {
                     end = 0;
                 } else if n - end == 1 && end - start >= 2 && !(start == 0 && end - start == 2 && self.at_top) {
                     end -= 1;
@@ -2149,7 +2172,6 @@ impl<'a> Paginator<'a> {
             let notes_h: f32 = line_notes.iter().map(|l| l.1).sum();
             if end > start {
                 let oy = self.y - pl.lines[start].top - skip_gap;
-                if std::env::var("QDBG").is_ok() { eprintln!("pg {} start {start} end {end} y {} top {} gap {skip_gap} at_top {}", self.out.pages.len(), self.y, self.top, self.at_top); }
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
                 para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &join, &mut decor);
