@@ -682,18 +682,17 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
                 if u < 9 {
                     text.push_str(&format!("%{}", u + 1));
                 } else {
-                    let c = match u {
-                        0xF0FC => '✓',
-                        0xF0B7 | 0xF0A5 | 0xF0F0..=0xF0FF => '•',
-                        0xF0A7 => '▪',
-                        0xF0D8 => '➢',
-                        0xF076 => '❖',
-                        0xF06F => '◦',
-                        0xF000..=0xF0FF => '•',
-                        u => char::from_u32(u as u32).unwrap_or('•'),
-                    };
-                    text.push(c);
+                    text.push(char::from_u32(u as u32).unwrap_or('•'));
                 }
+            }
+            let mut lvl_chars = CharProps::default();
+            apply_chp(&mut lvl_chars, chpx, fonts);
+            let font = match &lvl_chars.fonts.ascii {
+                Some(FontRef::Name(n)) => Some(n.clone()),
+                _ => None,
+            };
+            if format == NumFormat::Bullet {
+                text = quire_model::symbols::bullet_text(font.as_deref(), &text);
             }
             let mut lv = Level::new(ilvl as u8, format.clone(), &text, 0, 0);
             lv.para = ParaProps::default();
@@ -711,8 +710,8 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
             let mut pap = Pap::default();
             apply_pap(&mut pap, papx);
             lv.para = pap.props;
-            apply_chp(&mut lv.chars, chpx, fonts);
-            if format == NumFormat::Bullet {
+            lv.chars = lvl_chars;
+            if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
                 lv.chars.fonts = Fonts::all("Arial");
             }
             levels.push(lv);

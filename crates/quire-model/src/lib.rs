@@ -10,6 +10,7 @@ mod pos;
 pub mod props;
 mod revisions;
 pub mod style;
+pub mod symbols;
 pub mod units;
 
 pub use compare::compare_documents;
