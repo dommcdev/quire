@@ -13,6 +13,9 @@ use crate::fonts::{FontSystem, LineMetrics};
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawStyle {
     pub family: &'static str,
+    /// The requested font whose widths and line height `family` takes when standing in for it
+    /// (see `metric_override`).
+    pub metrics: Option<&'static str>,
     /// Size as drawn (super/subscript already reduced), points.
     pub size: f32,
     pub bold: bool,
@@ -256,6 +259,7 @@ impl Shaper {
         };
         let style = DrawStyle {
             family,
+            metrics: crate::metric_override::key_for(&name, family),
             size,
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
@@ -446,6 +450,7 @@ impl Shaper {
                             let mut st = base;
                             st.italic = true;
                             st.family = self.fonts.resolve("Cambria Math");
+                            st.metrics = None;
                             let idx = match styles.iter().position(|x| *x == st) {
                                 Some(i) => i as u16,
                                 None => {
@@ -528,7 +533,7 @@ impl Shaper {
                         let shift = st.shift;
                         let adv = if hidden || ch == SOFT_HYPHEN {
                             0.0
-                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.family, st.bold, st.italic, ch)).flatten() {
+                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
                             // A stand-in font drawn at the requested font's widths.
                             (em * size + st.letter_spacing) * st.scale_x
                         } else {
@@ -542,8 +547,8 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            ascent: wp_ascent(self.wp_line_height, &wm, size) + shift.max(0.0),
-                            descent: wm.descent * size - shift.min(0.0),
+                            ascent: wp_ascent(self.wp_line_height, &crate::metric_override::apply_vertical(wm, st.metrics), size) + shift.max(0.0),
+                            descent: crate::metric_override::apply_vertical(wm, st.metrics).descent * size - shift.min(0.0),
                         });
                     }
                 }
@@ -648,7 +653,7 @@ impl Shaper {
                 for cl in run.visual_clusters() {
                     let r = cl.text_range();
                     let before = glyphs.len();
-                    let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.family, st.bold, st.italic, c));
+                    let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
                         let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
                         glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
@@ -699,7 +704,7 @@ impl Shaper {
                             .chars()
                             .next()
                             .filter(|c| c.len_utf8() == r.len())
-                            .and_then(|c| crate::metric_override::advance_override(st.family, st.bold, st.italic, c))
+                            .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
                             .map_or(cl.advance(), |em| em * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
@@ -718,7 +723,7 @@ impl Shaper {
         match self.layout.lines().next().and_then(|l| l.runs().next()) {
             Some(run) if !self.wp_line_height => {
                 let (size, font) = (run.font_size(), run.font().clone());
-                (self.fonts.metrics(&font).bare_ascent * size + st.shift.max(0.0), desc)
+                (crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics).bare_ascent * size + st.shift.max(0.0), desc)
             }
             _ => (asc, desc),
         }
@@ -736,7 +741,7 @@ impl Shaper {
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
             let size = run.font_size();
             let font = run.font().clone();
-            let m = self.fonts.metrics(&font);
+            let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
             out = (
                 wp_ascent(self.wp_line_height, &m, size) + st.shift.max(0.0),
                 m.descent * size - st.shift.min(0.0),

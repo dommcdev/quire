@@ -340,16 +340,6 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
     let strike = os2
         .as_ref()
         .map_or(0.26 * upem, |o| o.y_strikeout_position() as f32);
-    // Caladea stands in for Cambria but is shorter: lay it out at Cambria's height (win ascent
-    // 1946, descent 455 of 2048), as for its widths (see `metric_override`).
-    use skrifa::MetadataProvider;
-    let caladea = f.localized_strings(skrifa::string::StringId::FAMILY_NAME).english_or_first().is_some_and(|n| n.chars().eq("Caladea".chars()));
-    let (total, base_asc, base_desc) = if caladea {
-        let k = upem / 2048.0;
-        ((1946.0 + 455.0) * k, 1946.0 * k, 455.0 * k)
-    } else {
-        (total, base_asc, base_desc)
-    };
     Some(LineMetrics {
         ascent: (total - base_desc) / upem,
         descent: base_desc / upem,

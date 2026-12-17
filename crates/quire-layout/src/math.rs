@@ -176,6 +176,7 @@ impl MathCx<'_> {
     fn style(&mut self, size: f32, italic: bool, bold: bool) -> DrawStyle {
         let mut st = self.base.clone();
         st.family = self.family;
+        st.metrics = None;
         st.size = size;
         st.italic = italic;
         st.bold = bold;

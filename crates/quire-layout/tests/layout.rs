@@ -3423,3 +3423,19 @@ fn cambria_stand_in_uses_cambria_metrics() {
     assert!((l.right - l.left - 10.0 * 1134.0 / 2048.0 * 11.0).abs() < 0.05, "width {}", l.right - l.left);
     assert!((l.height - 2401.0 / 2048.0 * 11.0).abs() < 0.05, "height {}", l.height);
 }
+
+/// Consolas, drawn with a stand-in, keeps its own 1126/2048 em advance and 2398/2048 em line
+/// height; Courier New, whose stand-in is metric-compatible, is untouched.
+#[test]
+fn consolas_stand_in_uses_consolas_metrics() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("abcdefghij", None)]);
+    single(&mut d, "Consolas", 22);
+    let l = first_line(&eng.layout(&d));
+    assert!((l.right - l.left - 10.0 * 1126.0 / 2048.0 * 11.0).abs() < 0.05, "width {}", l.right - l.left);
+    assert!((l.height - 2398.0 / 2048.0 * 11.0).abs() < 0.05, "height {}", l.height);
+    let mut d = doc(&[("abcdefghij", None)]);
+    single(&mut d, "Courier New", 22);
+    let l = first_line(&eng.layout(&d));
+    assert!((l.right - l.left - 10.0 * 0.6 * 11.0).abs() < 0.05, "width {}", l.right - l.left);
+}
