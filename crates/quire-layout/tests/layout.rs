@@ -3167,6 +3167,34 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
 }
 
+/// A line referencing two notes where only the first fits stays on the page: the second note
+/// moves whole to the next page, beneath a full-width separator (Word).
+#[test]
+fn second_note_of_a_line_moves_to_the_next_page() {
+    let mut eng = Engine::new();
+    let fill: Vec<String> = (0..46).map(|i| format!("Filler {i}")).collect();
+    let mut paras: Vec<(&str, Option<&str>)> = fill.iter().map(|s| (s.as_str(), None)).collect();
+    paras.push(("Refs here", None));
+    paras.push(("After", None));
+    let mut d = doc(&paras);
+    single(&mut d, "Arial", 22);
+    let long = (0..6).map(|_| "Long note text that runs on.").collect::<Vec<_>>().join(" ");
+    let note = |id, t: &str| Note { id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
+    d.footnotes = Arc::new(vec![note(1, "Short"), note(2, &(long.clone() + " " + &long + " " + &long))]);
+    if let Block::Para(p) = &mut d.body[46] {
+        let p = Arc::make_mut(p);
+        p.insert_object(4, Inline::FootnoteRef(1), &Arc::default());
+        let at = p.len();
+        p.insert_object(at, Inline::FootnoteRef(2), &Arc::default());
+    }
+    let l = eng.layout(&d);
+    let on = |pg: usize, story: Story| l.pages[pg].items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == story));
+    let body_on = |pg: usize, k: usize| l.pages[pg].items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == Story::Body && pp.path.as_slice() == [k as u32]));
+    assert!(body_on(0, 46), "the line with the refs stays on page 1");
+    assert!(on(0, Story::Footnote(1)) && !on(0, Story::Footnote(2)), "note 2 isn't on page 1");
+    assert!(on(1, Story::Footnote(2)), "note 2 starts page 2's notes");
+}
+
 /// Footnotes end flush with the bottom margin and the separator sits 5pt above the first note,
 /// as Word places them.
 #[test]

@@ -981,6 +981,10 @@ struct Paginator<'a> {
     footnotes: Vec<u32>,
     /// Overflowing footnote items carried onto the next page beneath a continuation separator.
     footnote_cont: Vec<(Item, f32)>,
+    /// Notes whose reference line ended the page without room for them: they start the next page's notes whole.
+    footnote_defer: Vec<u32>,
+    /// This page's notes are drawn (so a page break doesn't draw them again).
+    notes_done: bool,
     /// Column boxes (x, width) on the current page, the current column, where the column set
     /// starts on this page, and the lowest point any column reached.
     cols: Vec<(f32, f32)>,
@@ -1014,6 +1018,9 @@ struct Checkpoint {
     pending_after: f32,
     footnote_h: f32,
     footnotes: Vec<u32>,
+    footnote_cont: Vec<(Item, f32)>,
+    footnote_defer: Vec<u32>,
+    notes_done: bool,
     next_number: u32,
     page_in_section: u32,
     region_top: f32,
@@ -1097,6 +1104,9 @@ impl<'a> Paginator<'a> {
             pending_after: self.pending_after,
             footnote_h: self.footnote_h,
             footnotes: self.footnotes.clone(),
+            footnote_cont: self.footnote_cont.clone(),
+            footnote_defer: self.footnote_defer.clone(),
+            notes_done: self.notes_done,
             next_number: self.next_number,
             page_in_section: self.page_in_section,
             region_top: self.region_top,
@@ -1128,6 +1138,9 @@ impl<'a> Paginator<'a> {
         self.pending_after = c.pending_after;
         self.footnote_h = c.footnote_h;
         self.footnotes = c.footnotes.clone();
+        self.footnote_cont = c.footnote_cont.clone();
+        self.footnote_defer = c.footnote_defer.clone();
+        self.notes_done = c.notes_done;
         self.next_number = c.next_number;
         self.page_in_section = c.page_in_section;
         self.region_top = c.region_top;
@@ -1346,12 +1359,7 @@ impl<'a> Paginator<'a> {
             return;
         }
         self.finish_column_seps();
-        self.finish_footnotes(eng);
-        // Drain any overflowing multi-page footnote continuation onto trailing pages.
-        let mut guard = 0;
-        while !self.footnote_cont.is_empty() && guard < 16 {
-            guard += 1;
-            self.new_page(eng, false);
+        if !self.notes_done {
             self.finish_footnotes(eng);
         }
         let s = self.sect.clone();
@@ -1465,7 +1473,9 @@ impl<'a> Paginator<'a> {
         };
         self.pending_after = 0.0;
         self.prev = None;
-        self.footnote_h = 0.0;
+        self.notes_done = false;
+        // Notes carried over from the previous page sit at the bottom of this one.
+        self.footnote_h = if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + 12.0 };
         self.excl.clear();
         self.placed_floats.clear();
         if let Some(ln) = self.sect.line_numbers
@@ -1616,11 +1626,13 @@ impl<'a> Paginator<'a> {
     /// Draws this page's footnotes above the bottom margin, carrying any multi-page overflow onto
     /// the next page beneath a full-width continuation separator.
     fn finish_footnotes(&mut self, eng: &mut Engine) {
-        if (self.footnotes.is_empty() && self.footnote_cont.is_empty()) || self.out.pages.is_empty() {
+        self.notes_done = true;
+        if (self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) || self.out.pages.is_empty() {
             self.footnotes.clear();
             return;
         }
         let ids = std::mem::take(&mut self.footnotes);
+        let defer = std::mem::take(&mut self.footnote_defer);
         let cont = std::mem::take(&mut self.footnote_cont);
         let is_cont = !cont.is_empty();
         // Footnotes span the full page text margins in modern Word, or stay within the column under `w:footnoteLayoutLikeWW8`.
@@ -1704,6 +1716,25 @@ impl<'a> Paginator<'a> {
                         }
                     }
                 }
+            }
+        }
+        for id in defer {
+            let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
+            let mut tmp = Vec::new();
+            layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), fn_w, &mut Counter::default(), None, None, &mut tmp);
+            for it in tmp {
+                let h = match &it {
+                    Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize].iter().map(|l| l.height).sum(),
+                    _ => 12.0,
+                };
+                let it = match it {
+                    Item::Para(mut pp) => {
+                        pp.oy = -pp.layout.lines[pp.lines.start as usize].top;
+                        Item::Para(pp)
+                    }
+                    other => other,
+                };
+                next_overflow.push((it, h));
             }
         }
         if !next_overflow.is_empty() {
@@ -1973,17 +2004,27 @@ impl<'a> Paginator<'a> {
             let mut yy = self.y;
             let mut notes_h = 0.0;
             let mut notes: Vec<u32> = Vec::new();
+            let mut defer: Vec<u32> = Vec::new();
             while end < n {
                 let lift = if end == start { skip_gap } else { 0.0 };
                 let h = pl.lines[end].height - lift;
                 let fit_h = pl.lines[end].fit_height() - lift;
-                let ids = Self::line_footnotes(&pl, para, end);
+                let mut ids = Self::line_footnotes(&pl, para, end);
                 let mut extra = 0.0;
-                for id in &ids {
-                    extra += self.footnote_height(eng, *id);
-                }
-                if !ids.is_empty() && self.footnotes.is_empty() && notes.is_empty() {
+                if !ids.is_empty() && self.footnotes.is_empty() && self.footnote_cont.is_empty() && notes.is_empty() {
                     extra += 12.0;
+                }
+                // The first note must fit beside its line; later notes from the same line that
+                // don't move to the next page whole, and the page ends there (Word).
+                let room = self.bottom - self.footnote_h - notes_h - yy - fit_h + EPS;
+                let mut deferred = Vec::new();
+                for (k, id) in ids.iter().enumerate() {
+                    let h = self.footnote_height(eng, *id);
+                    if k > 0 && extra + h > room {
+                        deferred = ids.split_off(k);
+                        break;
+                    }
+                    extra += h;
                 }
                 // A line holding nothing but a page or column break stays on a full page (Word):
                 // moving it would only leave a blank page behind it.
@@ -1997,6 +2038,10 @@ impl<'a> Paginator<'a> {
                 notes_h += extra;
                 notes.extend(ids);
                 end += 1;
+                if !deferred.is_empty() {
+                    defer = deferred;
+                    break;
+                }
                 if self.pageless_w.is_none() && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after) {
                     break;
                 }
@@ -2015,6 +2060,10 @@ impl<'a> Paginator<'a> {
                 if end > start + 1 && pl.lines[end - 1].hyphen {
                     end -= 1;
                 }
+            }
+            if !defer.is_empty() && (end == start || !Self::line_footnotes(&pl, para, end - 1).iter().any(|i| defer.contains(i))) {
+                // Widow control moved the line with the deferred notes on.
+                defer.clear();
             }
             if end > start {
                 let oy = self.y - pl.lines[start].top - skip_gap;
@@ -2077,6 +2126,7 @@ impl<'a> Paginator<'a> {
                 self.y = bottom_y;
                 self.footnote_h += notes_h;
                 self.footnotes.extend(notes);
+                self.footnote_defer.extend(defer);
                 self.at_top = false;
             }
             if end >= n {
@@ -2466,6 +2516,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footnote_h: 0.0,
         footnotes: Vec::new(),
         footnote_cont: Vec::new(),
+        footnote_defer: Vec::new(),
+        notes_done: false,
         cols: Vec::new(),
         col: 0,
         region_top: 0.0,
