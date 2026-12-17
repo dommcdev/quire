@@ -3382,3 +3382,32 @@ fn endnotes_balance_the_last_sections_columns() {
     let note = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { matches!(pp.story, Story::Endnote(_)).then(|| pp.layout.width) } else { None }).unwrap();
     assert!(note < 250.0, "the note keeps the column width: {note}");
 }
+
+/// A line wrapping around a float on its left keeps its line number the numbering distance left
+/// of its text, as Word does; unpushed lines keep theirs at the margin.
+#[test]
+fn line_numbers_follow_lines_pushed_by_floats() {
+    let img = Inline::Image(Image {
+        media: "word/media/box.png".into(),
+        cx: units::pt_to_emu(80.0),
+        cy: units::pt_to_emu(20.0),
+        alt: None,
+        crop: [0.0; 4],
+        adjust: ImageAdjust::default(),
+        anchor: Some(Anchor { wrap: Wrap::Square, rel_x: AnchorRel::Column, rel_y: AnchorRel::Paragraph, ..Default::default() }),
+        source_xml: None,
+    });
+    let mut d = Document::default();
+    let mut p = Paragraph::new(&"Words wrap around the box here. ".repeat(12), Arc::default());
+    p.insert_object(0, img, &Arc::default());
+    d.body = vec![Block::para(p)];
+    single(&mut d, "Arial", 22);
+    Arc::make_mut(&mut d.final_section).line_numbers = Some(LineNumbers { distance: Some(360), ..Default::default() });
+    let l = Engine::new().layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    let nums: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Label { x, .. } = i { Some(*x) } else { None }).collect();
+    let first_text = 72.0 + pl.lines[0].left;
+    assert!(first_text > 150.0, "first line wraps past the box: {first_text}");
+    assert!(nums[0] > 120.0 && nums[0] < first_text - 18.0, "number moves with the text: {nums:?}");
+    assert!(nums.last().is_some_and(|&x| x < 72.0 - 18.0), "unpushed lines keep the margin: {nums:?}");
+}
