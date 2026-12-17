@@ -3167,32 +3167,36 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
 }
 
-/// A line referencing two notes where only the first fits stays on the page: the second note
-/// moves whole to the next page, beneath a full-width separator (Word).
+/// A line referencing two notes where only the first fits stays on the page: a second note
+/// widow control can't split (3 lines) moves whole to the next page, while a longer one leaves
+/// its first two lines beside the line and continues on the next page (Word).
 #[test]
-fn second_note_of_a_line_moves_to_the_next_page() {
-    let mut eng = Engine::new();
-    let fill: Vec<String> = (0..46).map(|i| format!("Filler {i}")).collect();
-    let mut paras: Vec<(&str, Option<&str>)> = fill.iter().map(|s| (s.as_str(), None)).collect();
-    paras.push(("Refs here", None));
-    paras.push(("After", None));
-    let mut d = doc(&paras);
-    single(&mut d, "Arial", 22);
-    let long = (0..6).map(|_| "Long note text that runs on.").collect::<Vec<_>>().join(" ");
-    let note = |id, t: &str| Note { id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
-    d.footnotes = Arc::new(vec![note(1, "Short"), note(2, &(long.clone() + " " + &long + " " + &long))]);
-    if let Block::Para(p) = &mut d.body[46] {
-        let p = Arc::make_mut(p);
-        p.insert_object(4, Inline::FootnoteRef(1), &Arc::default());
-        let at = p.len();
-        p.insert_object(at, Inline::FootnoteRef(2), &Arc::default());
-    }
-    let l = eng.layout(&d);
-    let on = |pg: usize, story: Story| l.pages[pg].items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == story));
-    let body_on = |pg: usize, k: usize| l.pages[pg].items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == Story::Body && pp.path.as_slice() == [k as u32]));
-    assert!(body_on(0, 46), "the line with the refs stays on page 1");
-    assert!(on(0, Story::Footnote(1)) && !on(0, Story::Footnote(2)), "note 2 isn't on page 1");
-    assert!(on(1, Story::Footnote(2)), "note 2 starts page 2's notes");
+fn later_note_of_a_line_moves_on_or_splits() {
+    let run = |note2: &str| {
+        let mut eng = Engine::new();
+        let fill: Vec<String> = (0..46).map(|i| format!("Filler {i}")).collect();
+        let mut paras: Vec<(&str, Option<&str>)> = fill.iter().map(|s| (s.as_str(), None)).collect();
+        paras.push(("Refs here", None));
+        paras.push(("After", None));
+        let mut d = doc(&paras);
+        single(&mut d, "Arial", 22);
+        let note = |id, t: &str| Note { id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
+        d.footnotes = Arc::new(vec![note(1, "Short"), note(2, note2)]);
+        if let Block::Para(p) = &mut d.body[46] {
+            let p = Arc::make_mut(p);
+            p.insert_object(4, Inline::FootnoteRef(1), &Arc::default());
+            let at = p.len();
+            p.insert_object(at, Inline::FootnoteRef(2), &Arc::default());
+        }
+        let l = eng.layout(&d);
+        let lines = |pg: usize, story: Story| -> usize { l.pages[pg].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.story == story).then(|| pp.lines.len()) } else { None }).sum() };
+        let body_on = l.pages[0].items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == Story::Body && pp.path.as_slice() == [46]));
+        assert!(body_on, "the line with the refs stays on page 1");
+        assert_eq!(lines(0, Story::Footnote(1)), 1);
+        (lines(0, Story::Footnote(2)), lines(1, Story::Footnote(2)))
+    };
+    assert_eq!(run("one\ntwo\nthree"), (0, 3), "a 3-line note moves on whole");
+    assert_eq!(run("one\ntwo\nthree\nfour\nfive"), (2, 3), "a 5-line note splits 2 + 3");
 }
 
 /// Footnotes end flush with the bottom margin and the separator sits 5pt above the first note,
@@ -3468,4 +3472,39 @@ fn consolas_stand_in_uses_consolas_metrics() {
     single(&mut d, "Courier New", 22);
     let l = first_line(&eng.layout(&d));
     assert!((l.right - l.left - 10.0 * 0.6 * 11.0).abs() < 0.05, "width {}", l.right - l.left);
+}
+
+/// Word ignores a page break inside a table cell: no new page and no extra line.
+#[test]
+fn page_break_in_a_table_cell_is_ignored() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Before", None)]);
+    single(&mut d, "Arial", 22);
+    let mut t = Table::new(1, 1, 9360, Arc::default());
+    t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("\u{000C}Cell text", Arc::default()))];
+    d.body.push(Block::Table(Arc::new(t)));
+    let l = eng.layout(&d);
+    assert_eq!(l.pages.len(), 1);
+    let cell = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then(|| pp.lines.len()) } else { None });
+    assert_eq!(cell, Some(1), "one line in the cell");
+}
+
+/// A table row's footnotes take room on its page: a row whose note doesn't fit moves on.
+#[test]
+fn table_row_footnotes_go_with_the_row() {
+    let mut eng = Engine::new();
+    let fill: Vec<String> = (0..51).map(|i| format!("Filler {i}")).collect();
+    let paras: Vec<(&str, Option<&str>)> = fill.iter().map(|s| (s.as_str(), None)).collect();
+    let mut d = doc(&paras);
+    single(&mut d, "Arial", 22);
+    let mut p = Paragraph::new("Row", Arc::default());
+    p.insert_object(3, Inline::FootnoteRef(1), &Arc::default());
+    let mut t = Table::new(1, 1, 9360, Arc::default());
+    t.rows[0].cells[0].blocks = vec![Block::para(p)];
+    d.body.push(Block::Table(Arc::new(t)));
+    d.footnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("one\ntwo\nthree\nfour", Arc::default()))] }]);
+    let l = eng.layout(&d);
+    let page_of = |story: Story, cell: bool| l.pages.iter().position(|pg| pg.items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == story && (pp.path.len() > 1) == cell)));
+    assert_eq!(page_of(Story::Body, true), Some(1), "the row moves to page 2");
+    assert_eq!(page_of(Story::Footnote(1), false), Some(1), "its note is drawn with it");
 }

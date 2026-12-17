@@ -215,6 +215,24 @@ pub(crate) fn layout_table(
     page_info: Option<&crate::fields::PageInfo>,
     page_frame: Option<&Frame>,
 ) -> TableOut {
+    let was_in_cell = std::mem::replace(&mut eng.in_cell, true);
+    let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame);
+    eng.in_cell = was_in_cell;
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_table_inner(
+    eng: &mut Engine,
+    doc: &Document,
+    t: &Table,
+    story: Story,
+    path: &Path,
+    avail: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    page_frame: Option<&Frame>,
+) -> TableOut {
     let pt = units::twips_to_pt;
     let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
@@ -249,6 +267,7 @@ pub(crate) fn layout_table(
         _ => None,
     };
     let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
+    let mut shrunk_to_words = false;
     let mut grid: Vec<f32> = if explicit_grid {
         let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
         if !t.props.fixed_layout {
@@ -273,6 +292,19 @@ pub(crate) fn layout_table(
                     for i in 0..ncols {
                         grid[i] -= take * slack[i] / total;
                     }
+                }
+            }
+            // A preferred table width under the grid's takes width only from the columns'
+            // slack over their longest words: no column narrows enough to break a word (Word).
+            if let Some(tw) = table_target {
+                let excess = grid.iter().sum::<f32>() - tw.min(avail.max(tw));
+                let slack: Vec<f32> = (0..ncols).map(|i| (grid[i] - min_w[i]).max(0.0)).collect();
+                let total: f32 = slack.iter().sum();
+                if excess > 0.01 && total < excess {
+                    for i in 0..ncols {
+                        grid[i] -= slack[i];
+                    }
+                    shrunk_to_words = true;
                 }
             }
         }
@@ -340,7 +372,7 @@ pub(crate) fn layout_table(
         }
     };
     let total: f32 = grid.iter().sum();
-    let target = table_target.unwrap_or(total);
+    let target = if shrunk_to_words { total } else { table_target.unwrap_or(total) };
     let allow_overflow = t.props.fixed_layout || (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0);
     let scale = if !allow_overflow && target > avail + 0.5 {
         avail / target

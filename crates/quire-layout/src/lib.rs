@@ -539,6 +539,8 @@ pub struct Engine {
     generation: u32,
     /// Paragraphs (re)shaped during the last layout, for profiling.
     pub last_shaped: usize,
+    /// Laying out a table: Word ignores page breaks inside cells.
+    pub(crate) in_cell: bool,
 }
 
 impl Default for Engine {
@@ -559,6 +561,7 @@ impl Engine {
             field_state: fields::FieldState::default(),
             generation: 0,
             last_shaped: 0,
+            in_cell: false,
         }
     }
 
@@ -645,6 +648,16 @@ impl Engine {
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
                 }));
+                let s = if self.in_cell && s.clusters.iter().any(|c| c.kind == shape::Kind::PageBreak) {
+                    let mut t = (*s).clone();
+                    for c in t.clusters.iter_mut().filter(|c| c.kind == shape::Kind::PageBreak) {
+                        c.kind = shape::Kind::Text;
+                        c.adv = 0.0;
+                    }
+                    Arc::new(t)
+                } else {
+                    s
+                };
                 self.shaped.insert(skey, (s.clone(), generation));
                 s
             }

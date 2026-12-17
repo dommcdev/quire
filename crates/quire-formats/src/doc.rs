@@ -1525,7 +1525,6 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let b = base + u32_at(hdd, (i + 1) * 4) as usize;
         (b > a + 1).then_some((a, b))
     };
-    let mut has_even_hf = false;
     for (si, (_, sect)) in sections.iter_mut().enumerate() {
         for (slot, kind, is_header, which) in [
             (0, HfKind::Header, true, 2),
@@ -1543,15 +1542,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             match which {
                 0 => refs.default = idx,
                 1 => refs.first = idx,
-                _ => {
-                    refs.even = idx;
-                    has_even_hf = true;
-                }
+                // Shown only when the DOP asks for different odd and even pages (fFacingPages).
+                _ => refs.even = idx,
             }
         }
-    }
-    if has_even_hf {
-        Arc::make_mut(&mut doc.settings).even_and_odd_headers = true;
     }
     // Section breaks other than the last end paragraphs; the last is the document's.
     let (body_breaks, last) = match sections.split_last() {

@@ -123,7 +123,7 @@ pub enum ObjBox {
     Empty,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Shaped {
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
