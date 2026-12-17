@@ -1738,39 +1738,32 @@ impl<'a> Paginator<'a> {
             self.finish_column_seps();
         }
         if !self.at_top {
-            self.y += self.pending_after + 10.0;
+            self.y += self.pending_after;
         }
         self.pending_after = 0.0;
         self.prev = None;
+        // After balanced columns the notes start below the longer column, in the first one: Word
+        // keeps the section's column width for them.
         if self.cols.len() > 1 {
             self.max_y = self.max_y.max(self.y);
             self.y = self.max_y;
-            let (left, text_w) = self
-                .out
-                .pages
-                .last()
-                .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
-                .unwrap_or_else(|| {
-                    let pt = units::twips_to_pt;
-                    (pt(self.sect.margin_left + self.sect.gutter), pt(self.sect.text_width()).max(1.0))
-                });
-            self.col_x = left;
-            self.col_w = text_w;
-            self.cols = vec![(self.col_x, self.col_w)];
             self.col = 0;
+            (self.col_x, self.col_w) = self.cols[0];
         }
         if self.y + 18.0 > self.bottom - self.footnote_h && !self.at_top {
             self.new_page(eng, false);
         }
+        // The separator line sits a line below the text and the first note 5pt below it (measured
+        // in Word).
         self.push(Item::Line {
             x: self.col_x,
-            y: self.y + 4.0,
+            y: self.y + 13.0,
             w: 144.0_f32.min(self.col_w),
             h: 0.5,
             color: Rgb::BLACK,
             style: BorderStyle::Single,
         });
-        self.y += 10.0;
+        self.y += 18.2;
         self.at_top = false;
         let doc = self.doc;
         for note in notes {
@@ -2487,7 +2480,10 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
         p.next_continuous = next_continuous && one_col(sect) && sections.get(si + 1).is_some_and(|(_, n)| one_col(n));
-        if p.cols.len() > 1 && next_continuous {
+        // Endnotes gathered at the end of the document follow the last section the way a
+        // continuous break does: Word balances its columns above them.
+        let endnotes_follow = si + 1 == sections.len() && !doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty();
+        if p.cols.len() > 1 && (next_continuous || endnotes_follow) {
             p.place_balanced(eng, range.clone(), &mut counter);
         } else {
             p.place_range(eng, range.clone(), &mut counter);

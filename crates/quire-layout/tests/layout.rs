@@ -3359,3 +3359,24 @@ fn list_label_and_break_line_metrics() {
     let h = first_line(&Engine::new().layout(&d)).height;
     assert!(h < 9.0, "the page break's 20pt font doesn't size the line: {h}");
 }
+
+/// Endnotes at the end of the document follow the last section like a continuous break: Word
+/// balances its columns above them, and sets the notes in the first column's width.
+#[test]
+fn endnotes_balance_the_last_sections_columns() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("One", None), ("Two", None), ("Three", None), ("Four", None)]);
+    single(&mut d, "Arial", 22);
+    Arc::make_mut(&mut d.final_section).columns = 2;
+    d.endnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))] }]);
+    if let Block::Para(p) = &mut d.body[3] {
+        let p = Arc::make_mut(p);
+        let at = p.len();
+        p.insert_object(at, Inline::EndnoteRef(1), &Arc::default());
+    }
+    let l = eng.layout(&d);
+    let xs: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.story == Story::Body).then_some(pp.x) } else { None }).collect();
+    assert!(xs[2] > 200.0, "the second half moves to column two: {xs:?}");
+    let note = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { matches!(pp.story, Story::Endnote(_)).then(|| pp.layout.width) } else { None }).unwrap();
+    assert!(note < 250.0, "the note keeps the column width: {note}");
+}
