@@ -2056,7 +2056,10 @@ impl<'a> Paginator<'a> {
                                 .clone();
                             let text: Arc<str> = num.to_string().into();
                             let w = eng.shaper.measure(&text, &style);
-                            let lx = (self.col_x - dist - w).max(4.0);
+                            // A line pushed right by a wrapped float takes its number along (Word).
+                            let indent = pl.geom.left + if li == 0 { pl.geom.first } else { 0.0 };
+                            let pushed = if li == 0 && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
+                            let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(4.0);
                             let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
                             self.push(Item::Label { x: lx, baseline, text, style });
                         }
