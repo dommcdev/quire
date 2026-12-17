@@ -1353,11 +1353,12 @@ impl<'a> Paginator<'a> {
         let fh = hf_h(eng, footer);
         page.header_bottom = pt(s.header_dist) + hh;
         page.footer_top = h - pt(s.footer_dist) - fh;
-        // Negative (exact) margins don't make room for taller headers/footers.
-        if !s.exact_top {
+        // Negative (exact) margins don't make room for taller headers/footers, and a page without
+        // a header or footer has nothing to make room for (whatever its header distance).
+        if !s.exact_top && header.is_some() {
             top = top.max(page.header_bottom);
         }
-        if !s.exact_bottom {
+        if !s.exact_bottom && footer.is_some() {
             bottom = bottom.min(page.footer_top);
         }
         if let Some(pb) = s.page_borders

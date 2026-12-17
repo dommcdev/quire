@@ -149,6 +149,9 @@ pub struct ShapeInput<'a> {
 
 pub struct Shaper {
     pub fonts: FontSystem,
+    /// WordPerfect line heights (`suppressTopSpacingWP` before Word 2013): a single line is the
+    /// font size plus 2pt, or just the size for fixed-pitch fonts, over the font's own descent.
+    pub wp_line_height: bool,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
@@ -167,10 +170,21 @@ struct ResolvedRun {
     size: f32,
 }
 
+/// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
+/// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
+fn wp_ascent(wp: bool, m: &LineMetrics, size: f32) -> f32 {
+    if wp {
+        size + if m.fixed_pitch { 0.0 } else { 2.0 } - m.descent * size
+    } else {
+        m.ascent * size
+    }
+}
+
 impl Shaper {
     pub fn new() -> Shaper {
         Shaper {
             fonts: FontSystem::new(),
+            wp_line_height: false,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
             metric_cache: Default::default(),
@@ -523,7 +537,7 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            ascent: wm.ascent * size + shift.max(0.0),
+                            ascent: wp_ascent(self.wp_line_height, &wm, size) + shift.max(0.0),
                             descent: wm.descent * size - shift.min(0.0),
                         });
                     }
@@ -686,7 +700,7 @@ impl Shaper {
             let font = run.font().clone();
             let m = self.fonts.metrics(&font);
             out = (
-                m.ascent * size + st.shift.max(0.0),
+                wp_ascent(self.wp_line_height, &m, size) + st.shift.max(0.0),
                 m.descent * size - st.shift.min(0.0),
             );
         }

@@ -2543,3 +2543,18 @@ fn odt_text_box_formatting_and_line_height_survive_docx_save() {
     let run = &tp.runs[0].props;
     assert_eq!((run.size, run.bold), (Some(80), Some(true)));
 }
+
+/// Compatibility options of documents without a source `settings.xml` are written out.
+#[test]
+fn modelled_compat_options_survive_docx_save() {
+    let mut doc = Document::default();
+    let st = Arc::make_mut(&mut doc.settings);
+    st.compat_mode = 11;
+    st.suppress_top_spacing_wp = true;
+    st.footnote_layout_like_ww8 = true;
+    st.dont_break_wrapped_tables = true;
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "c.docx").unwrap();
+    assert!(back.settings.suppress_top_spacing_wp && !back.settings.suppress_top_spacing);
+    assert!(back.settings.footnote_layout_like_ww8 && back.settings.dont_break_wrapped_tables);
+}

@@ -1335,6 +1335,10 @@ pub struct Settings {
     pub endnote_restart: NoteRestart,
     /// `w:compat/w:suppressTopSpacing`: drop space before at the top of every page (even explicit breaks).
     pub suppress_top_spacing: bool,
+    /// `w:compat/w:suppressTopSpacingWP` (DOC `f2ptExtLeadingOnly`): in compatibility mode 14
+    /// and older, single lines are the font size plus 2pt (fixed-pitch fonts: just the size),
+    /// like WordPerfect.
+    pub suppress_top_spacing_wp: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.
     pub do_not_expand_shift_return: bool,
     /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: use 5pt (100 twips) instead of 14pt for auto paragraph spacing.

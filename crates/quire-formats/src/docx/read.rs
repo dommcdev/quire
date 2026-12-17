@@ -76,12 +76,12 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             }
         }
         if let Some(c) = x.child("w:compat") {
-            settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on())
-                || c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
+            settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on());
+            settings.suppress_top_spacing_wp = c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
             settings.do_not_expand_shift_return = c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
             settings.do_not_use_html_auto_spacing = c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
             settings.split_pg_break_and_para_mark = c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
-            settings.dont_break_wrapped_tables = c.child("w:dontBreakWrappedTables").is_some_and(|e| e.on());
+            settings.dont_break_wrapped_tables = c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
             settings.ul_trail_space = c.child("w:ulTrailSpace").is_some_and(|e| e.on());
             settings.suppress_sp_bf_after_pg_brk = c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
             settings.use_single_border_for_contiguous_cells = c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());

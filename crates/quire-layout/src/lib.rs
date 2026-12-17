@@ -706,6 +706,13 @@ impl Engine {
                 self.clear_cache();
             }
         }
+        // Line heights depend on this document setting; shaped paragraphs cached under the other
+        // rule are stale.
+        let wp = doc.settings.suppress_top_spacing_wp && doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+        if self.shaper.wp_line_height != wp {
+            self.shaper.wp_line_height = wp;
+            self.clear_cache();
+        }
         self.generation += 1;
         self.last_shaped = 0;
         let has_each_page = self.prepare_note_labels(doc);

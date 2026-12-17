@@ -120,6 +120,8 @@ pub struct LineMetrics {
     pub underline_pos: f32,
     pub underline_thickness: f32,
     pub strike_pos: f32,
+    /// `post.isFixedPitch`: a monospaced font.
+    pub fixed_pitch: bool,
 }
 
 impl LineMetrics {
@@ -131,6 +133,7 @@ impl LineMetrics {
         underline_pos: -0.1,
         underline_thickness: 0.07,
         strike_pos: 0.26,
+        fixed_pitch: false,
     };
 }
 
@@ -322,6 +325,7 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         _ => (h_asc, h_desc),
     };
     let post = f.post().ok();
+    let fixed_pitch = post.as_ref().is_some_and(|p| p.is_fixed_pitch() != 0);
     let (ul_pos, ul_thick) = post
         .map(|p| {
             (
@@ -341,5 +345,6 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         underline_pos: ul_pos / upem,
         underline_thickness: (ul_thick / upem).max(0.04),
         strike_pos: strike / upem,
+        fixed_pitch,
     })
 }

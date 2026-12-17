@@ -2642,10 +2642,29 @@ fn patch_settings(x: &str, doc: &Document) -> String {
 /// Settings for a document without a source `settings.xml` (new, or imported from DOC/ODT):
 /// keep its compatibility mode and default tab so the saved file lays out the same.
 fn default_settings(doc: &Document) -> String {
-    let tab = if doc.settings.default_tab > 0 { doc.settings.default_tab } else { 720 };
-    let mode = if doc.settings.compat_mode > 0 { doc.settings.compat_mode } else { 15 };
+    let st = &doc.settings;
+    let tab = if st.default_tab > 0 { st.default_tab } else { 720 };
+    let mode = if st.compat_mode > 0 { st.compat_mode } else { 15 };
+    // The compatibility options the model knows, in CT_Compat order.
+    let mut compat = String::new();
+    for (on, name) in [
+        (st.use_single_border_for_contiguous_cells, "useSingleBorderforContiguousCells"),
+        (st.ul_trail_space, "ulTrailSpace"),
+        (st.do_not_expand_shift_return, "doNotExpandShiftReturn"),
+        (st.suppress_top_spacing, "suppressTopSpacing"),
+        (st.suppress_top_spacing_wp, "suppressTopSpacingWP"),
+        (st.suppress_sp_bf_after_pg_brk, "suppressSpBfAfterPgBrk"),
+        (st.footnote_layout_like_ww8, "footnoteLayoutLikeWW8"),
+        (st.do_not_use_html_auto_spacing, "doNotUseHTMLParagraphAutoSpacing"),
+        (st.dont_break_wrapped_tables, "doNotBreakWrappedTables"),
+        (st.split_pg_break_and_para_mark, "splitPgBreakAndParaMark"),
+    ] {
+        if on {
+            write!(compat, "<w:{name}/>").ok();
+        }
+    }
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/></w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/></w:compat></w:settings>"
     )
 }
 

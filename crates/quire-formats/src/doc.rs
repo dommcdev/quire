@@ -1344,6 +1344,36 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
     out
 }
 
+/// Document-wide settings from the DOP: default tab, facing pages, mirror margins and the
+/// compatibility options the layout honours.
+fn read_dop(dop: &[u8]) -> Settings {
+    let mut st = Settings { default_tab: 720, compat_mode: 11, ..Default::default() };
+    if dop.len() < 12 {
+        return st;
+    }
+    st.even_and_odd_headers = dop[0] & 1 != 0;
+    st.mirror_margins = dop[6] & 0x20 != 0;
+    let tab = u16_at(dop, 10) as i32;
+    if tab > 0 {
+        st.default_tab = tab;
+    }
+    // Copts60 (DopBase), its Word 97 extension (Copts80) and Word 2000+'s Copts.
+    let copts60 = u16_at(dop, 8);
+    st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
+    st.suppress_top_spacing = copts60 & 1 << 7 != 0;
+    if dop.len() >= 88 {
+        st.suppress_top_spacing_wp = u16_at(dop, 86) & 1 << 6 != 0;
+    }
+    if dop.len() >= 516 {
+        let copts = u32_at(dop, 512);
+        st.footnote_layout_like_ww8 = copts & 1 << 1 != 0;
+        st.do_not_use_html_auto_spacing = copts & 1 << 2 != 0;
+        st.dont_break_wrapped_tables = copts & 1 << 10 != 0;
+        st.split_pg_break_and_para_mark = copts & 1 << 27 != 0;
+    }
+    st
+}
+
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut cfb = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|e| Error::Format(format!("not a Word document: {e}")))?;
     let mut word = Vec::new();
@@ -1389,6 +1419,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (fc_spa_hdr, lcb_spa_hdr) = fc(41);
     let (fc_end_ref, lcb_end_ref) = fc(46);
     let (fc_end_txt, lcb_end_txt) = fc(47);
+    let (fc_dop, lcb_dop) = fc(31);
     let (fc_dgg, lcb_dgg) = fc(50);
     let (fc_lst, lcb_lst) = fc(73);
     let (fc_lfo, lcb_lfo) = fc(74);
@@ -1445,7 +1476,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     }
     doc.styles = Arc::new(StyleSheet::new(default_chars, ParaProps { widow_control: Some(true), ..Default::default() }, styles));
     doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts));
-    doc.settings = Arc::new(Settings { default_tab: 720, compat_mode: 11, ..Default::default() });
+    doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
 
     // Footnotes & endnotes: references in the main text and their text ranges.
     let mut footnote_refs = HashMap::new();
@@ -1762,5 +1793,23 @@ mod tests {
         assert_eq!(tbl.bottom, None);
         assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
         assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
+    }
+
+    #[test]
+    fn dop_settings_and_compat_options() {
+        let mut dop = vec![0u8; 520];
+        dop[0] = 1; // fFacingPages
+        dop[6] = 0x20; // fMirrorMargins
+        dop[8..10].copy_from_slice(&(1u16 << 2 | 1 << 7).to_le_bytes());
+        dop[10..12].copy_from_slice(&567u16.to_le_bytes());
+        dop[86..88].copy_from_slice(&(1u16 << 6).to_le_bytes()); // f2ptExtLeadingOnly
+        dop[512..516].copy_from_slice(&(1u32 << 1 | 1 << 2 | 1 << 10 | 1 << 27).to_le_bytes());
+        let st = read_dop(&dop);
+        assert!(st.even_and_odd_headers && st.mirror_margins);
+        assert_eq!((st.default_tab, st.compat_mode), (567, 11));
+        assert!(st.suppress_sp_bf_after_pg_brk && st.suppress_top_spacing && st.suppress_top_spacing_wp);
+        assert!(st.footnote_layout_like_ww8 && st.do_not_use_html_auto_spacing && st.dont_break_wrapped_tables && st.split_pg_break_and_para_mark);
+        let st = read_dop(&dop[..88]);
+        assert!(st.suppress_top_spacing_wp && !st.footnote_layout_like_ww8);
     }
 }

@@ -3031,3 +3031,42 @@ fn table_indent_by_compat_mode_and_default_table_style_padding() {
     let (b, t) = left(15, false, &mut eng);
     assert!((t - b).abs() < 0.01, "no default table style: no cell padding ({b}, text {t})");
 }
+
+/// Headers and footers push the body only when the page has one: a header distance larger than
+/// the margin alone moves nothing (Word).
+#[test]
+fn header_distance_without_a_header_does_not_push_the_body() {
+    let mut eng = Engine::new();
+    let first_y = |with_hf: bool, eng: &mut Engine| {
+        let mut d = doc(&[("Body", None)]);
+        let s = Arc::make_mut(&mut d.final_section);
+        s.margin_top = 720;
+        s.header_dist = 1440;
+        if with_hf {
+            d.header_footers = Arc::new(vec![HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(Paragraph::new("", Arc::default()))] }]);
+            Arc::make_mut(&mut d.final_section).headers.default = Some(0);
+        }
+        let l = eng.layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.story == Story::Body).then(|| pp.oy + pp.layout.lines[0].top) } else { None }).unwrap()
+    };
+    assert!((first_y(false, &mut eng) - 36.0).abs() < 0.01);
+    assert!(first_y(true, &mut eng) > 72.0);
+}
+
+/// `suppressTopSpacingWP` before Word 2013: single lines are the font size plus 2pt, fixed-pitch
+/// fonts just the size (measured in Word); from mode 15 it does nothing.
+#[test]
+fn wordperfect_line_heights_under_suppress_top_spacing_wp() {
+    let mut eng = Engine::new();
+    let mut height = |font: &str, compat: u8| {
+        let mut d = doc(&[("Line one", None), ("Line two", None)]);
+        single(&mut d, font, 20);
+        let st = Arc::make_mut(&mut d.settings);
+        st.suppress_top_spacing_wp = true;
+        st.compat_mode = compat;
+        first_line(&eng.layout(&d)).height
+    };
+    assert!((height("Arial", 11) - 12.0).abs() < 0.01);
+    assert!((height("Courier New", 11) - 10.0).abs() < 0.01);
+    assert!((height("Arial", 15) - 11.5).abs() < 0.1);
+}
