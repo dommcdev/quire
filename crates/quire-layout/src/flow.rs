@@ -28,6 +28,8 @@ pub(crate) struct BorderJoin {
     top: Option<Border>,
     bottom: Option<Border>,
     top_pad: f32,
+    /// From the top of the text up to the top of the top (or between) line.
+    top_line: f32,
     bottom_pad: f32,
     gap_above: f32,
 }
@@ -49,7 +51,12 @@ fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, ga
     let top = if joined_prev { visible(own.between) } else { visible(own.top) };
     let bottom = if joined_next { None } else { visible(own.bottom) };
     let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + b.width_pt());
-    BorderJoin { top, bottom, top_pad: pad(top), bottom_pad: pad(bottom), gap_above: if joined_prev { gap } else { 0.0 } }
+    // A between line keeps its padding both above and below it (measured in Word).
+    let top_pad = match (joined_prev, top) {
+        (true, Some(b)) => b.width_pt() + 2.0 * b.space as f32,
+        _ => pad(top),
+    };
+    BorderJoin { top, bottom, top_pad, top_line: pad(top), bottom_pad: pad(bottom), gap_above: if joined_prev { gap } else { 0.0 } }
 }
 
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
@@ -109,6 +116,12 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     let y0 = if first { top - join.top_pad - join.gap_above } else { top };
     let y1 = if last { bottom + join.bottom_pad } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
+    // Top, between and bottom lines run across the side borders to their outer edges.
+    let (hx, hw) = {
+        let lx = left - l.map_or(0.0, |l| l.space as f32 + l.width_pt());
+        let rx = left + w + r.map_or(0.0, |r| r.space as f32 + r.width_pt());
+        (lx, rx - lx)
+    };
     if let Some(c) = g.shading {
         let (lx, rx) = (left - l.map_or(0.0, |l| l.space as f32), left + w + r.map_or(0.0, |r| r.space as f32));
         out.push(Item::Rect { x: lx, y: y0, w: rx - lx, h: y1 - y0, color: c });
@@ -118,10 +131,10 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
         Color::Auto => Rgb::BLACK,
     };
     if first && let Some(t) = join.top {
-        out.push(Item::Line { x: left, y: top - join.top_pad, w, h: t.width_pt(), color: color(t.color), style: t.style });
+        out.push(Item::Line { x: hx, y: top - join.top_line, w: hw, h: t.width_pt(), color: color(t.color), style: t.style });
     }
     if last && let Some(t) = join.bottom {
-        out.push(Item::Line { x: left, y: bottom + t.space as f32, w, h: t.width_pt(), color: color(t.color), style: t.style });
+        out.push(Item::Line { x: hx, y: bottom + t.space as f32, w: hw, h: t.width_pt(), color: color(t.color), style: t.style });
     }
     if let Some(t) = l {
         let tw = t.width_pt();

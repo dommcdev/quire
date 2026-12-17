@@ -411,11 +411,11 @@ fn paragraph_borders_pad_and_join() {
         }
     }
     let (ys, items) = tops(&d);
-    // Each border edge in the box adds its 4pt padding and 1pt width: the top above the first
-    // paragraph, the between line above the second, the bottom below it.
+    // Border edges add their 1pt width and 4pt padding: the top above the first paragraph and
+    // the bottom below the second; the between line keeps its padding on both sides (Word).
     assert!((ys[1] - plain[1] - 5.0).abs() < 0.1, "{ys:?} {plain:?}");
-    assert!((ys[2] - plain[2] - 10.0).abs() < 0.1, "{ys:?} {plain:?}");
-    assert!((ys[3] - plain[3] - 15.0).abs() < 0.1, "{ys:?} {plain:?}");
+    assert!((ys[2] - plain[2] - 14.0).abs() < 0.1, "{ys:?} {plain:?}");
+    assert!((ys[3] - plain[3] - 19.0).abs() < 0.1, "{ys:?} {plain:?}");
     // Two horizontal dashed edges per paragraph (top or between, and the bottom), in pieces.
     let horizontal = items
         .iter()
@@ -3138,4 +3138,26 @@ fn symbol_bullet_label_takes_the_original_glyph_width() {
     assert!((x - units::twips_to_pt(tab)).abs() < 0.5, "{x} vs tab {}", units::twips_to_pt(tab));
     Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_width = Some(0.554);
     assert!((text_x(&d) - units::twips_to_pt(left)).abs() < 0.5, "text at the hanging indent");
+}
+
+/// Paragraphs joined in one border box sit apart by the between line's width and its padding
+/// both above and below it, and top/between/bottom lines run across the side borders (Word).
+#[test]
+fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("First", None), ("Second", None)]);
+    single(&mut d, "Arial", 22);
+    let b = |space| Some(Border { style: BorderStyle::Single, size: 8, space, color: Color::Auto });
+    let borders = Borders { top: b(4), bottom: b(4), left: b(4), right: b(4), between: b(3), inside_v: None };
+    for bl in &mut d.body {
+        if let Block::Para(p) = bl {
+            Arc::make_mut(p).props.borders = Some(borders);
+        }
+    }
+    let l = eng.layout(&d);
+    let tops: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.oy + pp.layout.lines[0].top) } else { None }).collect();
+    let line_h = 12.65;
+    assert!((tops[1] - tops[0] - (line_h + 1.0 + 2.0 * 3.0)).abs() < 0.1, "{tops:?}");
+    let lines: Vec<(f32, f32)> = l.pages[0].items.iter().filter_map(|i| if let Item::Line { x, w, h, .. } = i { (*h < 2.0 && *w > 10.0).then_some((*x, *w)) } else { None }).collect();
+    assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
 }
