@@ -861,6 +861,7 @@ pub(crate) fn layout_unpaged(
     let mut pending_after = 0.0f32;
     let mut box_excl: Vec<Excl> = Vec::new();
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
+    let mut float_bottom = 0.0f32;
     for (i, b) in blocks.iter().enumerate() {
         let mut path = prefix.clone();
         path.push(i as u32);
@@ -908,6 +909,36 @@ pub(crate) fn layout_unpaged(
                 pending_after = if pl.geom.after_auto && in_cell && i + 1 == blocks.len() { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders });
             }
+            Block::Table(t) if in_cell && t.props.float.is_some() => {
+                // A floating table in a cell sits against the cell's box (Word maps page and
+                // margin anchors to it) and the cell's text wraps around it.
+                let f = t.props.float.as_ref().expect("float");
+                let pt = units::twips_to_pt;
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame);
+                let tw = tl.edges.last().copied().unwrap_or(0.0);
+                let th: f32 = tl.rows.iter().map(|r| r.height).sum();
+                let x = match f.x_align {
+                    Some(PosAlign::Start) => 0.0,
+                    Some(PosAlign::Center) => (width - tw) / 2.0,
+                    Some(PosAlign::End) => width - tw,
+                    None => pt(f.x),
+                };
+                let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
+                    Some(_) => 0.0,
+                    None => pt(f.y),
+                };
+                let mut ry = y0;
+                for row in &tl.rows {
+                    for it in &row.items {
+                        items.push(offset(it, x, ry));
+                    }
+                    ry += row.height;
+                }
+                let d = f.dist.map(pt);
+                box_excl.push(Excl { x0: fr.ox + x - d[0], x1: fr.ox + x + tw + d[1], y0: fr.oy + y0 - d[2], y1: fr.oy + y0 + th + d[3], full: false, side: WrapSide::BothSides });
+                float_bottom = float_bottom.max(y0 + th);
+                prev = None;
+            }
             Block::Table(t) => {
                 y += pending_after;
                 pending_after = 0.0;
@@ -922,7 +953,7 @@ pub(crate) fn layout_unpaged(
             }
         }
     }
-    y + pending_after
+    (y + pending_after).max(float_bottom)
 }
 
 pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {

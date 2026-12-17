@@ -3508,3 +3508,23 @@ fn table_row_footnotes_go_with_the_row() {
     assert_eq!(page_of(Story::Body, true), Some(1), "the row moves to page 2");
     assert_eq!(page_of(Story::Footnote(1), false), Some(1), "its note is drawn with it");
 }
+
+/// A floating table inside a cell sits against the cell (page anchors map to it) and takes no
+/// room in the cell's flow: the paragraph after it starts at the cell top, wrapping beside it.
+#[test]
+fn floating_table_in_a_cell_sits_against_the_cell() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Before", None)]);
+    single(&mut d, "Arial", 22);
+    let mut inner = Table::new(2, 1, 1440, Arc::default());
+    inner.props.float = Some(TableFloat { x: 0, y: 720, x_align: Some(PosAlign::End), y_align: None, h_anchor: AnchorRel::Margin, v_anchor: AnchorRel::Page, dist: [0; 4] });
+    let mut outer = Table::new(1, 1, 7200, Arc::default());
+    outer.rows[0].cells[0].blocks = vec![Block::Table(Arc::new(inner)), Block::para(Paragraph::new("Label", Arc::default()))];
+    d.body.push(Block::Table(Arc::new(outer)));
+    let l = eng.layout(&d);
+    let ys: Vec<(Vec<u32>, f32, f32)> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then(|| (pp.path.to_vec(), pp.x, pp.oy + pp.layout.lines[0].top)) } else { None }).collect();
+    let label = ys.iter().find(|(p, _, _)| p.as_slice() == [1, 0, 0, 1]).unwrap();
+    let inner_first = ys.iter().find(|(p, _, _)| p.len() > 4).unwrap();
+    assert!(inner_first.2 > label.2 + 30.0, "the inner table sits 36pt into the cell: {ys:?}");
+    assert!(inner_first.1 > 72.0 + 360.0 - 72.0 - 1.0, "aligned to the cell's right: {ys:?}");
+}

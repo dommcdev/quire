@@ -236,11 +236,21 @@ fn layout_table_inner(
     let pt = units::twips_to_pt;
     let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
-    let borders = t
-        .props
-        .borders
-        .or(style.as_ref().and_then(|s| s.borders))
-        .unwrap_or_default();
+    // Table-level borders override the style's side by side.
+    let borders = {
+        let st = style.as_ref().and_then(|s| s.borders).unwrap_or_default();
+        match t.props.borders {
+            Some(b) => Borders {
+                top: b.top.or(st.top),
+                left: b.left.or(st.left),
+                bottom: b.bottom.or(st.bottom),
+                right: b.right.or(st.right),
+                between: b.between.or(st.between),
+                inside_v: b.inside_v.or(st.inside_v),
+            },
+            None => st,
+        }
+    };
     let margins = {
         let m = t.props.cell_margins;
         let sm = style.as_ref().map(|s| s.cell_margins).unwrap_or_default();
