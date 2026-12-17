@@ -1376,6 +1376,12 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             let Some(obj) = p.objects.get(obj_index) else { continue };
             obj_index += 1;
             match obj {
+                // A picture whose part was missing in the source keeps its original XML.
+                Inline::Image(img) if img.media.is_empty() => {
+                    if let Some(src) = &img.source_xml {
+                        write!(out, "<w:r>{rpr}{src}</w:r>").ok();
+                    }
+                }
                 Inline::Image(img) => {
                     let rid = ctx.media_rid(&img.media, media_prefix);
                     ctx.drawing_id += 1;

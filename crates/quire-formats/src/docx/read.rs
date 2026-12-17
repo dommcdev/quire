@@ -2300,7 +2300,8 @@ impl Reader<'_> {
         let cy = ext.int("cy").unwrap_or(0);
         let blip = container.find("a:blip")?;
         let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
-        let media = self.media_for(rid)?;
+        // A picture whose part is missing still takes its room, as in Word (it draws nothing).
+        let media = self.media_for(rid).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));

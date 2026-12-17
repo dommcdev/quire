@@ -2573,3 +2573,41 @@ fn odt_letter_kerning() {
     let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap(), "k.odt").unwrap();
     assert_eq!(kern(&back), Some(3));
 }
+
+/// A picture whose media part is missing keeps its size (Word draws an empty box there) and its
+/// original drawing XML on save, with no new relationship.
+#[test]
+fn picture_with_missing_media_keeps_its_box() {
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut e = Editor::new(Document::default());
+    let media = e.doc.add_media("png", "image/png", png.into());
+    e.insert_image(media, 100.0, 50.0);
+    let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
+    // Drop the media part from the package.
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut out);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            if f.name().starts_with("word/media/") {
+                continue;
+            }
+            let name = f.name().to_owned();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zw, &data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    let doc = quire_formats::open(out.get_ref(), "m.docx").unwrap();
+    let (_, img) = first_image(&doc);
+    assert!(img.media.is_empty());
+    assert_eq!((img.cx, img.cy), (units::pt_to_emu(100.0), units::pt_to_emu(50.0)));
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let issues = quire_formats::docx::validate(&saved);
+    assert!(!issues.iter().any(|i| i.to_string().contains("'media/'")), "{issues:?}");
+    let (_, back) = first_image(&quire_formats::open(&saved, "m.docx").unwrap());
+    assert_eq!((back.cx, back.cy), (img.cx, img.cy));
+}
