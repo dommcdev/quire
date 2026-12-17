@@ -1097,13 +1097,24 @@ fn diff_pdf_structure(pdf_a: &Path, pdf_b: &Path) -> Option<StructuralDiff> {
         let lb = pb.get(pi).map(Vec::as_slice).unwrap_or(&[]);
         let n = la.len().max(lb.len());
         total += n;
-        for li in 0..la.len().min(lb.len()) {
-            if la[li].text == lb[li].text {
+        // Pair each line with the closest unused line of identical text: text extraction order
+        // differs between PDF producers (line numbers, floats, headers), positions don't.
+        let mut used = vec![false; lb.len()];
+        for a in la {
+            let best = lb
+                .iter()
+                .enumerate()
+                .filter(|(j, b)| !used[*j] && b.text == a.text)
+                .min_by(|(_, x), (_, y)| {
+                    let dx = (x.y_max - a.y_max).abs() + (x.x_min - a.x_min).abs();
+                    let dy = (y.y_max - a.y_max).abs() + (y.x_min - a.x_min).abs();
+                    dx.total_cmp(&dy)
+                });
+            if let Some((j, b)) = best {
+                used[j] = true;
                 matched += 1;
-                dys.push((la[li].y_max - lb[li].y_max).abs());
-                let wa = la[li].x_max - la[li].x_min;
-                let wb = lb[li].x_max - lb[li].x_min;
-                dws.push((wa - wb).abs());
+                dys.push((a.y_max - b.y_max).abs());
+                dws.push(((a.x_max - a.x_min) - (b.x_max - b.x_min)).abs());
             }
         }
     }
@@ -1156,16 +1167,20 @@ fn compare_pdfs(pdf_a: &Path, pdf_b: &Path, work: &Path, tag: &str, dpi: u32, di
     Ok(PdfDiff { pages_a: pa.len(), pages_b: pb.len(), max_diff_pct: max_diff, avg_rmse: rmse_sum / n.max(1) as f64, structural })
 }
 
-/// Runs compatibility checks on every `.docx` in `dir`.
+/// Documents the harness checks: Word formats Quire opens natively (not macOS `._` resource forks).
+fn is_doc(p: &Path) -> bool {
+    p.extension().is_some_and(|e| ["docx", "doc", "odt"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("._"))
+}
+
+/// Runs compatibility checks on every `.docx`/`.doc`/`.odt` in the given files or directories.
 pub fn run_compat(args: &[String]) {
-    let Some(dir) = args.first().map(PathBuf::from) else {
-        eprintln!("usage: quire-cli compat <DIR> [--lo] [--dpi 150] [--out DIFF_DIR]");
-        std::process::exit(2);
-    };
     let mut use_lo = false;
     let mut dpi: u32 = 150;
     let mut diff_out: Option<PathBuf> = None;
-    let mut i = 1;
+    let mut tsv: Option<PathBuf> = None;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--lo" => use_lo = true,
@@ -1177,28 +1192,41 @@ pub fn run_compat(args: &[String]) {
                 diff_out = Some(PathBuf::from(&args[i + 1]));
                 i += 1;
             }
-            _ => {}
+            "--tsv" if i + 1 < args.len() => {
+                tsv = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            p => paths.push(PathBuf::from(p)),
         }
         i += 1;
     }
+    if paths.is_empty() {
+        eprintln!("usage: quire-cli compat <DIR|FILE>... [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv RESULTS.tsv]");
+        std::process::exit(2);
+    }
 
-    let mut files: Vec<PathBuf> = if dir.is_file() {
-        vec![dir.clone()]
-    } else {
-        fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")))
-            .collect()
-    };
+    let mut files: Vec<PathBuf> = Vec::new();
+    for p in &paths {
+        if p.is_file() {
+            files.push(p.clone());
+        } else {
+            files.extend(
+                fs::read_dir(p)
+                    .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| is_doc(p)),
+            );
+        }
+    }
     files.sort();
     if files.is_empty() {
-        eprintln!("No .docx files in {}. Run `quire-cli fixtures {}` to create standard fixtures.", dir.display(), dir.display());
+        eprintln!("No documents in {}. Run `quire-cli fixtures DIR` to create standard fixtures.", paths[0].display());
         std::process::exit(1);
     }
 
     let work = std::env::temp_dir().join(format!("quire-compat-{}", std::process::id()));
     fs::create_dir_all(&work).expect("temp dir");
+    let mut rows = String::from("file\topen_ms\tlayout_ms\trt\tquire_pages\tref_pages\tmax_px_pct\trmse\tline_match_pct\tmed_dy_pt\tmax_dy_pt\tmed_dw_pt\n");
 
     let mut eng = Engine::new();
     let mut rt_failures = 0usize;
@@ -1207,69 +1235,36 @@ pub fn run_compat(args: &[String]) {
 
     for path in &files {
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let bytes = fs::read(path).expect("read docx");
-        let t0 = Instant::now();
-        let doc = match quire_formats::open(&bytes, &path.to_string_lossy()) {
-            Ok(d) => d,
-            Err(e) => {
-                println!("{stem:<32} OPEN ERROR: {e}");
-                continue;
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // A panic in one document must not end a corpus run: report it and move on.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_one(path, &stem, &work, dpi, use_lo, diff_out.as_deref(), &mut eng)));
+        match res {
+            Ok(Ok(r)) => {
+                if r.rt_failed {
+                    rt_failures += 1;
+                }
+                println!("{:<32} {:>5.1}ms {:>6.1}ms {:>9}  {}", stem, r.open_ms, r.layout_ms, r.rt_str, r.ref_str);
+                let (rp, px, rmse, st) = match &r.reference {
+                    Some(d) => (d.pages_b.to_string(), format!("{:.3}", d.max_diff_pct), format!("{:.2}", d.avg_rmse), d.structural.as_ref()),
+                    None => (String::new(), String::new(), String::new(), None),
+                };
+                let st = st.map_or("\t\t\t".to_string(), |s| format!("{:.1}\t{:.2}\t{:.2}\t{:.2}", s.line_match_pct, s.med_dy_pt, s.max_dy_pt, s.med_dw_pt));
+                rows += &format!("{name}\t{:.1}\t{:.1}\t{}\t{}\t{rp}\t{px}\t{rmse}\t{st}\n", r.open_ms, r.layout_ms, r.rt_str, r.pages);
             }
-        };
-        let open_ms = t0.elapsed().as_secs_f64() * 1e3;
-
-        eng.clear_cache();
-        let t1 = Instant::now();
-        let layout = eng.layout(&doc);
-        let layout_ms = t1.elapsed().as_secs_f64() * 1e3;
-
-        let pdf_orig = work.join(format!("{stem}.quire.pdf"));
-        let pdf_bytes = quire_pdf::export(&doc, &layout, &mut eng).expect("pdf orig");
-        fs::write(&pdf_orig, pdf_bytes).expect("write pdf");
-
-        // Round-trip stability check: open -> save -> open -> pdf must match pixel-for-pixel.
-        let rt_bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).expect("save rt");
-        let rt_doc = quire_formats::open(&rt_bytes, &format!("{stem}.rt.docx")).expect("open rt");
-        eng.clear_cache();
-        let rt_layout = eng.layout(&rt_doc);
-        let pdf_rt = work.join(format!("{stem}.rt.pdf"));
-        fs::write(&pdf_rt, quire_pdf::export(&rt_doc, &rt_layout, &mut eng).expect("pdf rt")).expect("write rt pdf");
-
-        let rt_diff = compare_pdfs(&pdf_orig, &pdf_rt, &work, &format!("{stem}.rt"), dpi, diff_out.as_deref()).expect("diff rt");
-        let rt_str = if rt_diff.pages_a != rt_diff.pages_b {
-            rt_failures += 1;
-            format!("FAIL {}p/{}p", rt_diff.pages_a, rt_diff.pages_b)
-        } else if rt_diff.max_diff_pct > 0.001 {
-            rt_failures += 1;
-            format!("{:.3}%", rt_diff.max_diff_pct)
-        } else {
-            "0.000%".into()
-        };
-
-        // Reference comparison: real Word PDF first, optional LibreOffice fallback.
-        let word_ref = path.with_extension("word.pdf");
-        let ref_str = if word_ref.exists() {
-            let d = compare_pdfs(&pdf_orig, &word_ref, &work, &format!("{stem}.word"), dpi, diff_out.as_deref()).expect("diff word");
-            format!("Word: {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()))
-        } else if use_lo {
-            let lo_ok = Command::new("libreoffice")
-                .args(["--headless", "--convert-to", "pdf", "--outdir"])
-                .arg(&work)
-                .arg(path)
-                .output()
-                .is_ok_and(|o| o.status.success());
-            let lo_pdf = work.join(format!("{stem}.pdf"));
-            if lo_ok && lo_pdf.exists() {
-                let d = compare_pdfs(&pdf_orig, &lo_pdf, &work, &format!("{stem}.lo"), dpi, diff_out.as_deref()).expect("diff lo");
-                format!("LO:   {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()))
-            } else {
-                "LO convert failed".into()
+            Ok(Err(e)) => {
+                println!("{stem:<32} ERROR: {e}");
+                rows += &format!("{name}\t\t\tERROR: {e}\n");
             }
-        } else {
-            "no .word.pdf (run tools/word-render.ps1 or pass --lo)".into()
-        };
-
-        println!("{:<32} {:>5.1}ms {:>6.1}ms {:>9}  {}", stem, open_ms, layout_ms, rt_str, ref_str);
+            Err(p) => {
+                let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                println!("{stem:<32} PANIC: {msg}");
+                rows += &format!("{name}\t\t\tPANIC: {}\n", msg.replace(['\t', '\n'], " "));
+                eng = Engine::new();
+            }
+        }
+        if let Some(t) = &tsv {
+            fs::write(t, &rows).ok();
+        }
     }
 
     fs::remove_dir_all(&work).ok();
@@ -1277,4 +1272,82 @@ pub fn run_compat(args: &[String]) {
         eprintln!("\n{rt_failures} fixture(s) had round-trip pixel differences.");
         std::process::exit(1);
     }
+}
+
+struct CheckResult {
+    open_ms: f64,
+    layout_ms: f64,
+    pages: usize,
+    rt_str: String,
+    rt_failed: bool,
+    ref_str: String,
+    reference: Option<PdfDiff>,
+}
+
+fn check_one(path: &Path, stem: &str, work: &Path, dpi: u32, use_lo: bool, diff_out: Option<&Path>, eng: &mut Engine) -> Result<CheckResult, String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let t0 = Instant::now();
+    let doc = quire_formats::open(&bytes, &path.to_string_lossy()).map_err(|e| format!("OPEN ERROR: {e}"))?;
+    let open_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+    eng.clear_cache();
+    let t1 = Instant::now();
+    let layout = eng.layout(&doc);
+    let layout_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+    let pdf_orig = work.join(format!("{stem}.quire.pdf"));
+    let pdf_bytes = quire_pdf::export(&doc, &layout, eng).map_err(|e| format!("pdf: {e}"))?;
+    fs::write(&pdf_orig, pdf_bytes).map_err(|e| e.to_string())?;
+
+    // Round-trip stability check: open -> save -> open -> pdf must match pixel-for-pixel.
+    let rt_bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).map_err(|e| format!("save rt: {e}"))?;
+    let rt_doc = quire_formats::open(&rt_bytes, &format!("{stem}.rt.docx")).map_err(|e| format!("open rt: {e}"))?;
+    eng.clear_cache();
+    let rt_layout = eng.layout(&rt_doc);
+    let pdf_rt = work.join(format!("{stem}.rt.pdf"));
+    fs::write(&pdf_rt, quire_pdf::export(&rt_doc, &rt_layout, eng).map_err(|e| format!("pdf rt: {e}"))?).map_err(|e| e.to_string())?;
+
+    let rt_diff = compare_pdfs(&pdf_orig, &pdf_rt, work, &format!("{stem}.rt"), dpi, diff_out)?;
+    let mut rt_failed = true;
+    let rt_str = if rt_diff.pages_a != rt_diff.pages_b {
+        format!("FAIL {}p/{}p", rt_diff.pages_a, rt_diff.pages_b)
+    } else if rt_diff.max_diff_pct > 0.001 {
+        format!("{:.3}%", rt_diff.max_diff_pct)
+    } else {
+        rt_failed = false;
+        "0.000%".into()
+    };
+
+    // Reference comparison: real Word PDF first, optional LibreOffice fallback.
+    let word_ref = path.with_extension("word.pdf");
+    let mut reference = None;
+    let ref_str = if word_ref.exists() {
+        let d = compare_pdfs(&pdf_orig, &word_ref, work, &format!("{stem}.word"), dpi, diff_out)?;
+        let s = format!("Word: {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()));
+        reference = Some(d);
+        s
+    } else if use_lo {
+        let lo_ok = Command::new("libreoffice")
+            .args(["--headless", "--convert-to", "pdf", "--outdir"])
+            .arg(work)
+            .arg(path)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        let lo_pdf = work.join(format!("{stem}.pdf"));
+        if lo_ok && lo_pdf.exists() {
+            let d = compare_pdfs(&pdf_orig, &lo_pdf, work, &format!("{stem}.lo"), dpi, diff_out)?;
+            let s = format!("LO:   {}p/{}p, {:.3}% px (RMSE {:.2}){}", d.pages_a, d.pages_b, d.max_diff_pct, d.avg_rmse, format_structural(d.structural.as_ref()));
+            reference = Some(d);
+            s
+        } else {
+            "LO convert failed".into()
+        }
+    } else {
+        "no .word.pdf (run tools/word-render.ps1 or pass --lo)".into()
+    };
+    // Rasterized pages are large; drop them as we go so corpus runs don't fill the temp dir.
+    for e in fs::read_dir(work).into_iter().flatten().flatten() {
+        fs::remove_file(e.path()).ok();
+    }
+    Ok(CheckResult { open_ms, layout_ms, pages: layout.pages.len(), rt_str, rt_failed, ref_str, reference })
 }

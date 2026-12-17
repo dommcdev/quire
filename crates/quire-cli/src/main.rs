@@ -3,7 +3,7 @@
 //! `quire-cli text FILE` — print plain text.
 //! `quire-cli dump FILE` — print each page's laid-out body items (for layout debugging).
 //! `quire-cli fixtures DIR` — generate DOCX compatibility test fixtures.
-//! `quire-cli compat DIR [--lo] [--dpi 150] [--out DIFF_DIR]` — pixel-diff compatibility harness.
+//! `quire-cli compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE]` — pixel-diff compatibility harness.
 //! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]` — OOXML corpus audit & validator.
 //! `quire-cli validate FILE…` — validate OOXML package & ECMA-376 element order.
 //! `quire-cli bench [DIR]` — benchmark open + visible-first + full layout across 1p, 30p, 200p, and media-heavy docs.
@@ -156,7 +156,7 @@ fn main() {
             eprintln!("Wrote {} tracked change{} to {}", n, if n == 1 { "" } else { "s" }, args[3]);
         }
         Some("bench") => bench(args.get(1).map(Path::new).unwrap_or_else(|| Path::new("/tmp/quire-bench"))),
-        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | dump FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR [--lo] [--dpi 150] [--out DIFF_DIR] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
+        _ => eprintln!("usage: quire-cli info FILE… | convert IN OUT | text FILE | dump FILE | pdf IN OUT.pdf | fixtures DIR | compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE] | audit PATH… [--top N] [--show-issues] [--no-layout] | validate FILE… | compare BASE REV OUT.docx | bench [DIR]"),
     }
 }
 
