@@ -2977,3 +2977,57 @@ fn hide_mark_empty_cells_add_no_row_height() {
         "a cell with text keeps the row height: {with_text} vs {normal}"
     );
 }
+
+/// Word's autofit tables widen a column to fit its longest unbreakable word (the other columns
+/// keep their widths while there's room); fixed-layout tables don't.
+#[test]
+fn autofit_table_widens_column_to_fit_a_long_word() {
+    let mut eng = Engine::new();
+    let edges = |fixed: bool, eng: &mut Engine| {
+        let mut d = Document::default();
+        single(&mut d, "Arial", 22);
+        let mut t = Table::new(1, 3, 1000, Arc::default());
+        t.props.cell_margins = Margins::default();
+        t.grid = vec![1000, 3000, 3000];
+        t.props.fixed_layout = fixed;
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Supercalifragilistic", Arc::default()))];
+        d.body = vec![Block::Table(Arc::new(t))];
+        eng.layout(&d).tables[0].edges.clone()
+    };
+    let auto = edges(false, &mut eng);
+    let style = eng.shaper.draw_style(&Document::default(), None, &CharProps { fonts: Fonts::all("Arial"), size: Some(22), ..Default::default() }).0;
+    let word = eng.shaper.measure("Supercalifragilistic", &style);
+    assert!((auto[1] - auto[0] - (word + 2.0 * 5.4 + 1.0)).abs() < 0.5, "widened column {:?} for a {word}pt word", auto);
+    assert!((auto[2] - auto[1] - 150.0).abs() < 0.1, "other columns keep their width: {auto:?}");
+    let fixed = edges(true, &mut eng);
+    assert!((fixed[1] - fixed[0] - 50.0).abs() < 0.1, "fixed layout keeps the grid: {fixed:?}");
+}
+
+/// In compatibility mode 14 and older `w:tblInd` places the first cell's text (its border sits a
+/// cell margin further left); from 15 on it places the border. Tables without a style take the
+/// default table style's padding, and none at all without one, as in Word.
+#[test]
+fn table_indent_by_compat_mode_and_default_table_style_padding() {
+    let mut eng = Engine::new();
+    let left = |compat: u8, default_style: bool, eng: &mut Engine| {
+        let mut d = Document::default();
+        Arc::make_mut(&mut d.settings).compat_mode = compat;
+        if !default_style {
+            let styles: Vec<Style> = d.styles.styles.iter().filter(|s| s.kind != StyleKind::Table).cloned().collect();
+            d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+        }
+        let mut t = Table::new(1, 1, 3000, Arc::default());
+        t.props.cell_margins = Margins::default();
+        t.props.indent = Some(720);
+        d.body = vec![Block::Table(Arc::new(t))];
+        let l = eng.layout(&d);
+        let text_x = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.x) } else { None }).unwrap();
+        (l.tables[0].edges[0], text_x)
+    };
+    let (b15, t15) = left(15, true, &mut eng);
+    assert!((b15 - 108.0).abs() < 0.01 && (t15 - 113.4).abs() < 0.01, "mode 15: border at the indent ({b15}, text {t15})");
+    let (b14, t14) = left(14, true, &mut eng);
+    assert!((b14 - 102.6).abs() < 0.01 && (t14 - 108.0).abs() < 0.01, "mode 14: text at the indent ({b14}, text {t14})");
+    let (b, t) = left(15, false, &mut eng);
+    assert!((t - b).abs() < 0.01, "no default table style: no cell padding ({b}, text {t})");
+}

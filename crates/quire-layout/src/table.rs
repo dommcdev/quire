@@ -216,7 +216,7 @@ pub(crate) fn layout_table(
     page_frame: Option<&Frame>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
-    let (conds, style) = t.props.style.as_deref().map(|s| doc.styles.table_style(s)).unwrap_or_default();
+    let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
     let borders = t
         .props
@@ -228,9 +228,9 @@ pub(crate) fn layout_table(
         let sm = style.as_ref().map(|s| s.cell_margins).unwrap_or_default();
         (
             pt(m.top.or(sm.top).unwrap_or(0)),
-            pt(m.left.or(sm.left).unwrap_or(108)),
+            pt(m.left.or(sm.left).unwrap_or(0)),
             pt(m.bottom.or(sm.bottom).unwrap_or(0)),
-            pt(m.right.or(sm.right).unwrap_or(108)),
+            pt(m.right.or(sm.right).unwrap_or(0)),
         )
     };
     let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
@@ -250,7 +250,33 @@ pub(crate) fn layout_table(
     };
     let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
     let mut grid: Vec<f32> = if explicit_grid {
-        t.grid.iter().map(|&g| pt(g)).collect()
+        let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
+        if !t.props.fixed_layout {
+            // Autofit: a column widens to fit its longest unbreakable word; if the table then
+            // outgrows the room it had, the other columns give back width in proportion to
+            // their slack over their own longest words.
+            let (min_w, _) = content_widths(eng, doc, t, ncols, margins, page_info);
+            let room = grid.iter().sum::<f32>().max(avail);
+            let mut widened = vec![false; ncols];
+            for i in 0..ncols {
+                if min_w[i] > grid[i] + 0.01 {
+                    grid[i] = min_w[i];
+                    widened[i] = true;
+                }
+            }
+            let excess = grid.iter().sum::<f32>() - room;
+            if widened.contains(&true) && excess > 0.0 {
+                let slack: Vec<f32> = (0..ncols).map(|i| if widened[i] { 0.0 } else { (grid[i] - min_w[i]).max(0.0) }).collect();
+                let total: f32 = slack.iter().sum();
+                if total > 0.0 {
+                    let take = excess.min(total);
+                    for i in 0..ncols {
+                        grid[i] -= take * slack[i] / total;
+                    }
+                }
+            }
+        }
+        grid
     } else {
         // Reconcile per-column hints from cell tcW (dxa or pct) across all rows.
         let mut hints = vec![0.0f32; ncols];
@@ -280,58 +306,7 @@ pub(crate) fn layout_table(
         } else if !t.props.fixed_layout {
             // Word tblLayout="autofit" solver: probe min-word and preferred single-line widths.
             let cap = table_target.unwrap_or(avail).min(avail).max(16.0);
-            let mut min_w = vec![12.0f32; ncols];
-            let mut pref_w = vec![12.0f32; ncols];
-            for row in &t.rows {
-                let mut col = row.props.grid_before as usize;
-                for cell in &row.cells {
-                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-                    if span == 1 && col < ncols {
-                        let ml = cell.props.margins.left.map_or(margins.1, pt);
-                        let mr = cell.props.margins.right.map_or(margins.3, pt);
-                        let pad = ml + mr + 2.0;
-                        for b in &cell.blocks {
-                            if let Block::Para(p) = b {
-                                let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
-                                let mut line_w = 0.0f32;
-                                let mut best_line = 0.0f32;
-                                let mut word_w = 0.0f32;
-                                let mut best_word = 0.0f32;
-                                for cl in &pl.shaped.clusters {
-                                    match cl.kind {
-                                        crate::shape::Kind::LineBreak
-                                        | crate::shape::Kind::PageBreak
-                                        | crate::shape::Kind::ColumnBreak => {
-                                            best_line = best_line.max(line_w);
-                                            best_word = best_word.max(word_w);
-                                            line_w = 0.0;
-                                            word_w = 0.0;
-                                        }
-                                        crate::shape::Kind::Space | crate::shape::Kind::Tab => {
-                                            line_w += cl.adv;
-                                            best_word = best_word.max(word_w);
-                                            word_w = 0.0;
-                                        }
-                                        _ => {
-                                            if cl.break_before && cl.hyphen == 0 {
-                                                best_word = best_word.max(word_w);
-                                                word_w = 0.0;
-                                            }
-                                            line_w += cl.adv;
-                                            word_w += cl.adv;
-                                        }
-                                    }
-                                }
-                                best_line = best_line.max(line_w);
-                                best_word = best_word.max(word_w);
-                                pref_w[col] = pref_w[col].max(best_line + pad);
-                                min_w[col] = min_w[col].max(best_word + pad);
-                            }
-                        }
-                    }
-                    col += span;
-                }
-            }
+            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, ncols, margins, page_info);
             // Merge explicit cell width hints where specified.
             for i in 0..ncols {
                 if hints[i] > 0.0 {
@@ -385,7 +360,13 @@ pub(crate) fn layout_table(
     let x = match t.rows.first().and_then(|r| r.props.align).or(t.props.align) {
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
         Some(Align::Right) => (avail - width).max(0.0),
-        _ => t.props.indent.map_or(0.0, pt),
+        // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
+        // text, so its border sits one cell margin further left; from 15 on, the border.
+        _ => {
+            let legacy = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+            let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, pt);
+            t.props.indent.map_or(0.0, pt) - if legacy { first_ml } else { 0.0 }
+        }
     };
 
     struct CellOut {
@@ -803,4 +784,71 @@ pub(crate) fn layout_table(
         });
     }
     TableOut { x, rows: out, edges: col_x, scale }
+}
+
+/// Per grid column, the widest unbreakable word and the widest single line of its one-column
+/// cells, padding included: what Word's autofit layout sizes columns by.
+fn content_widths(
+    eng: &mut Engine,
+    doc: &Document,
+    t: &Table,
+    ncols: usize,
+    margins: (f32, f32, f32, f32),
+    page_info: Option<&crate::fields::PageInfo>,
+) -> (Vec<f32>, Vec<f32>) {
+    let pt = units::twips_to_pt;
+    let mut min_w = vec![12.0f32; ncols];
+    let mut pref_w = vec![12.0f32; ncols];
+    for row in &t.rows {
+        let mut col = row.props.grid_before as usize;
+        for cell in &row.cells {
+            let span = cell.span().min(ncols.saturating_sub(col)).max(1);
+            if span == 1 && col < ncols {
+                let ml = cell.props.margins.left.map_or(margins.1, pt);
+                let mr = cell.props.margins.right.map_or(margins.3, pt);
+                // Word adds the cell's side borders (a point for the usual half-point ones).
+                let pad = ml + mr + 1.0;
+                for b in &cell.blocks {
+                    if let Block::Para(p) = b {
+                        let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
+                        let mut line_w = 0.0f32;
+                        let mut best_line = 0.0f32;
+                        let mut word_w = 0.0f32;
+                        let mut best_word = 0.0f32;
+                        for cl in &pl.shaped.clusters {
+                            match cl.kind {
+                                crate::shape::Kind::LineBreak
+                                | crate::shape::Kind::PageBreak
+                                | crate::shape::Kind::ColumnBreak => {
+                                    best_line = best_line.max(line_w);
+                                    best_word = best_word.max(word_w);
+                                    line_w = 0.0;
+                                    word_w = 0.0;
+                                }
+                                crate::shape::Kind::Space | crate::shape::Kind::Tab => {
+                                    line_w += cl.adv;
+                                    best_word = best_word.max(word_w);
+                                    word_w = 0.0;
+                                }
+                                _ => {
+                                    if cl.break_before && cl.hyphen == 0 {
+                                        best_word = best_word.max(word_w);
+                                        word_w = 0.0;
+                                    }
+                                    line_w += cl.adv;
+                                    word_w += cl.adv;
+                                }
+                            }
+                        }
+                        best_line = best_line.max(line_w);
+                        best_word = best_word.max(word_w);
+                        pref_w[col] = pref_w[col].max(best_line + pad);
+                        min_w[col] = min_w[col].max(best_word + pad);
+                    }
+                }
+            }
+            col += span;
+        }
+    }
+    (min_w, pref_w)
 }

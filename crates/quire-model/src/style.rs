@@ -375,6 +375,19 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
         list.para.indent_left = Some(720);
         list.para.contextual_spacing = Some(true);
         styles.push(list);
+        // Word's default table style: tables without their own style get 0.075" side padding
+        // from it (with no default table style at all, Word pads cells by nothing).
+        let mut table = Style::para("TableNormal", "Normal Table");
+        table.kind = StyleKind::Table;
+        table.is_default = true;
+        table.hidden = true;
+        table.ui_priority = Some(99);
+        table.table = Some(crate::doc::TableProps {
+            indent: Some(0),
+            cell_margins: crate::doc::Margins { top: Some(0), left: Some(108), bottom: Some(0), right: Some(108) },
+            ..Default::default()
+        });
+        styles.push(table);
         StyleSheet::new(default_chars, default_para, styles)
     }
 
