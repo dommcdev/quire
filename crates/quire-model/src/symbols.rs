@@ -310,6 +310,18 @@ fn widths(font: &str) -> Option<&'static [u16; 224]> {
     }
 }
 
+/// A symbol font's ascent (em, `hhea`): as a list label it sizes the line by this alone, with no
+/// descent (measured in Word).
+pub fn symbol_ascent(font: &str) -> Option<f32> {
+    match font.to_ascii_lowercase().as_str() {
+        "symbol" => Some(2059.0 / 2048.0),
+        "wingdings" => Some(1841.0 / 2048.0),
+        "wingdings 2" => Some(1727.0 / 2048.0),
+        "wingdings 3" => Some(1900.0 / 2048.0),
+        _ => None,
+    }
+}
+
 /// Whether `font` is one of the symbol fonts this module knows (Symbol, Wingdings 1–3).
 pub fn is_symbol_font(font: &str) -> bool {
     widths(font).is_some()

@@ -688,6 +688,23 @@ impl Shaper {
             .sum()
     }
 
+    /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
+    /// font's ascent without its external leading (measured).
+    pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
+        let (asc, desc) = self.mark_metrics(st);
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, " ");
+        self.layout.break_all_lines(None);
+        match self.layout.lines().next().and_then(|l| l.runs().next()) {
+            Some(run) if !self.wp_line_height => {
+                let (size, font) = (run.font_size(), run.font().clone());
+                (self.fonts.metrics(&font).bare_ascent * size + st.shift.max(0.0), desc)
+            }
+            _ => (asc, desc),
+        }
+    }
+
     /// Word metrics (ascent, descent in points) of `st`'s font.
     pub fn mark_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
         let mut b = self

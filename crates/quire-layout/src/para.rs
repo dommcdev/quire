@@ -681,8 +681,8 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         let mut text_asc = lbl_asc;
         let mut text_desc = lbl_desc;
         let mut obj_h = 0.0f32;
-        // Word: spaces, tabs and line breaks don't size a line that has anything else on it; a
-        // line of only whitespace takes its largest space or break (tabs never count), except a
+        // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
+        // of only whitespace takes its largest space or break (tabs never count), except a
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
@@ -692,7 +692,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 continue;
             }
             match c.kind {
-                Kind::Space | Kind::LineBreak => {
+                Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;
@@ -844,19 +844,23 @@ fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, te
         let p = geom.grid;
         let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
         match geom.line {
-            LineSpacing::Exact(t) => h = units::twips_to_pt(t).max(1.0),
+            // Exact spacing replaces the pitch, with the baseline 80% down as off the grid.
+            LineSpacing::Exact(t) => {
+                let h = units::twips_to_pt(t).max(1.0);
+                return (h, if tall_obj { asc + (h - natural) } else { 0.8 * h });
+            }
             LineSpacing::AtLeast(t) => {
                 if t == 0 {
                     h = natural;
                 }
                 h = h.max(units::twips_to_pt(t));
             }
-            LineSpacing::Multiple(_) => {}
+            // Proportional spacing scales one pitch; a line taller than that keeps its whole
+            // pitches (measured in Word).
+            LineSpacing::Multiple(m) => h = h.max(p * m),
         }
+        // The text sits centred in the line.
         let baseline = if tall_obj { asc } else { asc + (h - natural) / 2.0 };
-        if let LineSpacing::Multiple(m) = geom.line {
-            h *= m.max(1.0);
-        }
         return (h, baseline);
     }
     match geom.line {

@@ -145,6 +145,8 @@ pub struct Level {
     /// For a bullet drawn from a symbol font (Symbol, Wingdings) shown with a Unicode stand-in:
     /// the width (em) of the original glyph, which the label takes so text after it lines up.
     pub symbol_width: Option<f32>,
+    /// That glyph's font's ascent (em): the label sizes its line by this, with no descent.
+    pub symbol_ascent: Option<f32>,
     pub source_xml: Option<Arc<str>>,
 }
 
@@ -163,6 +165,7 @@ impl Level {
             para: ParaProps { indent_left: Some(left), indent_first: Some(-hanging), ..Default::default() },
             chars: CharProps::default(),
             symbol_width: None,
+            symbol_ascent: None,
             source_xml: None,
         }
     }

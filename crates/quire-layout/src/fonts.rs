@@ -122,6 +122,8 @@ pub struct LineMetrics {
     pub strike_pos: f32,
     /// `post.isFixedPitch`: a monospaced font.
     pub fixed_pitch: bool,
+    /// Ascent without the external leading (what a list label adds to its line).
+    pub bare_ascent: f32,
 }
 
 impl LineMetrics {
@@ -134,6 +136,7 @@ impl LineMetrics {
         underline_thickness: 0.07,
         strike_pos: 0.26,
         fixed_pitch: false,
+        bare_ascent: 0.905,
     };
 }
 
@@ -346,5 +349,6 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         underline_thickness: (ul_thick / upem).max(0.04),
         strike_pos: strike / upem,
         fixed_pitch,
+        bare_ascent: base_asc / upem,
     })
 }

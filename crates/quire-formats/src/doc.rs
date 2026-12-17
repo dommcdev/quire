@@ -715,6 +715,7 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
                 lv.chars.fonts = Fonts::all("Arial");
                 let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
                 lv.symbol_width = font.as_deref().and_then(|f| quire_model::symbols::symbol_text_width(f, &raw));
+                lv.symbol_ascent = font.as_deref().and_then(quire_model::symbols::symbol_ascent);
             }
             levels.push(lv);
         }

@@ -110,7 +110,13 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         None => eng.shaper.measure(&text, &style),
     };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
-    let (ascent, descent) = if text.is_empty() { (0.0, 0.0) } else { eng.shaper.mark_metrics(&style) };
+    // A symbol-font label sizes its line by its ascent alone, others by their ascent without
+    // external leading and their descent (measured in Word).
+    let (ascent, descent) = match level.symbol_ascent {
+        _ if text.is_empty() => (0.0, 0.0),
+        Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
+        _ => eng.shaper.label_metrics(&style),
+    };
     Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 
@@ -1915,7 +1921,7 @@ impl<'a> Paginator<'a> {
                 need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
             }
             let page_h = self.bottom - self.top;
-            let only_break = !pl.lines.is_empty() && only_break(&pl, 0);
+            let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
             if self.y + need > self.bottom + EPS && need <= page_h + EPS && !only_break {
                 self.advance(eng, false);
             }
@@ -1981,7 +1987,9 @@ impl<'a> Paginator<'a> {
                 }
                 // A line holding nothing but a page or column break stays on a full page (Word):
                 // moving it would only leave a blank page behind it.
-                let fits = only_break(&pl, end) || yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
+                // An empty paragraph that only ends its section stays on a full page too.
+                let section_mark = para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
+                let fits = only_break(&pl, end) || section_mark || yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
                 if !fits && !(end == start && self.at_top) {
                     break;
                 }

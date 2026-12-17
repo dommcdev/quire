@@ -2768,7 +2768,8 @@ fn html_auto_spacing_dropped_at_document_and_cell_start() {
     let ps: Vec<&ParaPlace> = l.pages[0].items.iter().filter_map(|i| match i { Item::Para(p) => Some(p), _ => None }).collect();
     assert!((ps[0].line_top(0) - 72.0).abs() < 0.1, "{}", ps[0].line_top(0));
     let tb = &l.tables[0];
-    assert!((ps[1].line_top(0) - tb.top).abs() < 0.1, "cell paragraph at the cell top: {} vs {}", ps[1].line_top(0), tb.top);
+    // The cell's text starts just below the table's 0.5pt top border.
+    assert!((ps[1].line_top(0) - tb.top - 0.5).abs() < 0.1, "cell paragraph at the cell top: {} vs {}", ps[1].line_top(0), tb.top);
 }
 
 #[test]
@@ -3304,4 +3305,57 @@ fn hyphenation_in_soft_hyphen_words_and_under_compression() {
     assert_eq!(lines(soft, Align::Left, &mut eng)[..3], ["Manual soft hyphens: su", "percalifragilisticexpialido", "cious and antidisestablish"]);
     let just = "Internationalization considerations notwithstanding, extraordinarily comprehensive documentation characteristically accompanies institutionalized telecommunications infrastructure and interdisciplinary collaboration.";
     assert_eq!(lines(just, Align::Justify, &mut eng).last().unwrap(), "oration.");
+}
+
+/// Word lays horizontal table borders out as space: each row's text starts below its top
+/// border and the last row makes room for the bottom one (probed with 0.5, 3 and 6pt borders).
+#[test]
+fn table_borders_take_vertical_space() {
+    let mut eng = Engine::new();
+    let row_tops = |size: u16, eng: &mut Engine| {
+        let mut d = doc(&[]);
+        single(&mut d, "Arial", 22);
+        let mut t = Table::new(2, 1, 3000, Arc::default());
+        let b = Border::single(size, Rgb::BLACK);
+        t.props.borders = Some(Borders { top: Some(b), bottom: Some(b), left: None, right: None, between: Some(b), inside_v: None });
+        t.props.cell_margins = Margins::default();
+        d.body = vec![Block::Table(Arc::new(t))];
+        let l = eng.layout(&d);
+        let ys: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.line_top(0)) } else { None }).collect();
+        (ys, l.tables[0].bottom - l.tables[0].top)
+    };
+    let (ys, h) = row_tops(24, &mut eng);
+    assert!((ys[0] - 75.0).abs() < 0.01 && (ys[1] - ys[0] - (12.65 + 3.0)).abs() < 0.02, "{ys:?}");
+    assert!((h - 2.0 * 12.65 - 9.0).abs() < 0.05, "table height {h}");
+}
+
+/// A list label adds its font's ascent without external leading, and a symbol-font label its
+/// ascent alone, no descent; page breaks, like line breaks, don't size a line with text on it
+/// (all measured in Word).
+#[test]
+fn list_label_and_break_line_metrics() {
+    let mut e = Editor::new(doc(&[("Item", None)]));
+    e.move_to(Pos::body(&[0], 0), false);
+    e.toggle_list(ListKind::Bullet);
+    let mut d = e.doc.clone();
+    single(&mut d, "Times New Roman", 18);
+    let lvl = &mut Arc::make_mut(&mut d.numbering).abstracts[0].levels[0];
+    lvl.chars.size = Some(22);
+    lvl.chars.fonts = Fonts::all("Arial");
+    let height = |d: &Document| first_line(&Engine::new().layout(d)).height;
+    assert!((height(&d) - 12.29).abs() < 0.05, "Arial label: {}", height(&d));
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_ascent = Some(1841.0 / 2048.0);
+    assert!((height(&d) - 11.84).abs() < 0.05, "Wingdings label: {}", height(&d));
+
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 14);
+    d.body[0] = Block::para(Paragraph::new("small\u{000C}", Arc::new(CharProps { size: Some(14), ..Default::default() })));
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        let big = Arc::new(CharProps { size: Some(40), ..Default::default() });
+        p.split_run_at(5);
+        p.runs.last_mut().unwrap().props = big;
+    }
+    let h = first_line(&Engine::new().layout(&d)).height;
+    assert!(h < 9.0, "the page break's 20pt font doesn't size the line: {h}");
 }

@@ -486,6 +486,28 @@ pub(crate) fn layout_table(
             });
             col += span;
         }
+        // Word lays horizontal borders out as space of their own: a row's text starts below the
+        // thickest border on its top edge (its cells', else the table's top or inside one, or
+        // the bottom of the row above), and the last row makes room for the bottom border.
+        let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, |b| b.width_pt());
+        let mut top_w = cells
+            .iter()
+            .filter(|c| c.v_merge != VMerge::Continue)
+            .map(|c| edge_w(c.borders.top.or(if ri == 0 { borders.top } else { borders.between })))
+            .fold(0.0f32, f32::max);
+        if let Some((prev, _)) = rows.last() {
+            top_w = prev.iter().map(|c| edge_w(c.borders.bottom)).fold(top_w, f32::max);
+        }
+        if top_w > 0.0 {
+            for c in &mut cells {
+                c.items = c.items.iter().map(|it| offset(it, 0.0, top_w)).collect();
+                c.mt += top_w;
+            }
+            row_h += top_w;
+        }
+        if ri + 1 == t.rows.len() {
+            row_h += cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max);
+        }
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
             row_h = match rule {
