@@ -420,8 +420,19 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     if c.hyphen == 0 {
                         last_break = Some(j);
                         last_plain = Some(j);
-                    } else if (c.hyphen == HYPH_SOFT || auto_hyph_ok) && x + hyph_w(j) <= right_edge + EPS {
-                        // A hyphenation point: usable only if the hyphen itself still fits.
+                    } else if (c.hyphen == HYPH_SOFT || auto_hyph_ok) && {
+                        // A hyphenation point: usable only if the hyphen itself still fits, which on
+                        // a justified line may take the same space compression as a whole word.
+                        let overflow = x + hyph_w(j) - right_edge;
+                        overflow <= EPS
+                            || (geom.align == Align::Justify && geom.compress_justify && !has_more_segs && {
+                                let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
+                                let space_w: f32 = (after_tab..j).filter(|&k| cl[k].kind == Kind::Space).map(|k| advs[k]).sum();
+                                let word_start = (after_tab..j).rev().find(|&k| cl[k].kind == Kind::Space).map_or(after_tab, |k| k + 1);
+                                let word_w: f32 = (word_start..j).map(|k| advs[k]).sum::<f32>() + hyph_w(j);
+                                overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS
+                            })
+                    } {
                         last_break = Some(j);
                     }
                 }

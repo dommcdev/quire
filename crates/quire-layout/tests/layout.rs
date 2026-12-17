@@ -3281,3 +3281,27 @@ fn unspecified_font_is_times_new_roman_10pt() {
     assert_eq!(st.size, 10.0);
     assert_eq!(st.family, eng.shaper.fonts.resolve("Times New Roman"));
 }
+
+/// With automatic hyphenation on, Word hyphenates words that contain manual soft hyphens at
+/// either kind of point, and a justified line takes a hyphenated fragment under the same space
+/// compression as a whole word (fixture 26, rendered by Word).
+#[test]
+fn hyphenation_in_soft_hyphen_words_and_under_compression() {
+    let mut eng = Engine::new();
+    let lines = |text: &str, align: Align, eng: &mut Engine| -> Vec<String> {
+        let mut d = doc(&[(text, None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.settings).auto_hyphenation = true;
+        Arc::make_mut(&mut d.final_section).page_w = 2 * 1440 + 2640; // 132pt of text
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.align = Some(align);
+        }
+        let l = eng.layout(&d);
+        let pl = para_layouts(&l).remove(0);
+        pl.lines.iter().map(|ln| text[ln.bytes.start as usize..ln.bytes.end as usize].replace('\u{AD}', "").trim_end().to_owned()).collect()
+    };
+    let soft = "Manual soft hyphens: super\u{AD}cali\u{AD}fragi\u{AD}listic\u{AD}expi\u{AD}ali\u{AD}docious and anti\u{AD}dis\u{AD}establish\u{AD}ment\u{AD}arian\u{AD}ism.";
+    assert_eq!(lines(soft, Align::Left, &mut eng)[..3], ["Manual soft hyphens: su", "percalifragilisticexpialido", "cious and antidisestablish"]);
+    let just = "Internationalization considerations notwithstanding, extraordinarily comprehensive documentation characteristically accompanies institutionalized telecommunications infrastructure and interdisciplinary collaboration.";
+    assert_eq!(lines(just, Align::Justify, &mut eng).last().unwrap(), "oration.");
+}

@@ -184,7 +184,11 @@ impl Ctx<'_> {
                     fill_rect(s, x, y, w, h, c);
                 }
             }
-            for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
+            // Tab leaders go before the text; a hyphen ending the line after it, so text
+            // extraction and copying read "hyphen-" rather than "hyphen -".
+            let text_end = pl.frags.iter().filter(|f| f.line as usize == li).map(|f| f.x + f.w).fold(f32::MIN, f32::max);
+            let (after, before): (Vec<_>, Vec<_>) = pl.leaders.iter().filter(|ld| ld.line as usize == li).partition(|ld| ld.leader == quire_model::TabLeader::Hyphen && &*ld.text == "-" && ld.x >= text_end - 0.01);
+            for ld in &before {
                 let st = sh.styles[ld.style as usize].clone();
                 let t = ld.text.to_string();
                 self.text(s, &t, &st, pp.x + ld.x, baseline);
@@ -253,6 +257,10 @@ impl Ctx<'_> {
                         fill_rect(s, x, sy - thick * 2.0, f.w, thick, st.color);
                     }
                 }
+            }
+            for ld in &after {
+                let st = sh.styles[ld.style as usize].clone();
+                self.text(s, "-", &st, pp.x + ld.x, baseline);
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 match sh.objects.get(o.index as usize) {

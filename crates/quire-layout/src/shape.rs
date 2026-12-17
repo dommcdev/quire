@@ -992,19 +992,31 @@ fn mark_hyphens(text: &str, clusters: &mut [Cluster], langs: &[(std::ops::Range<
                 words.next();
             }
             let word = &seg[ws..we];
-            // Words with manual soft hyphens, too short, or all caps (`w:doNotHyphenateCaps`) stay whole.
-            if word.contains(SOFT_HYPHEN) || word.chars().count() < 5 || (skip_caps && !word.chars().any(char::is_lowercase)) {
+            // Short and all-caps (`w:doNotHyphenateCaps`) words stay whole. Words with manual soft
+            // hyphens are hyphenated too (Word breaks them at either kind of point).
+            if word.chars().filter(|&c| c != SOFT_HYPHEN).count() < 5 || (skip_caps && !word.chars().any(char::is_lowercase)) {
                 continue;
             }
-            let mut off = range.start + ws;
-            let mut syllables = hypher::hyphenate(word, lang).peekable();
+            // The word without soft hyphens, and each of its bytes' offset in `text`.
+            let mut bare = String::with_capacity(word.len());
+            let mut at: Vec<usize> = Vec::with_capacity(word.len() + 1);
+            for (i, c) in word.char_indices() {
+                if c != SOFT_HYPHEN {
+                    bare.push(c);
+                    at.extend((0..c.len_utf8()).map(|b| range.start + ws + i + b));
+                }
+            }
+            at.push(range.start + we);
+            let mut off = 0usize;
+            let mut syllables = hypher::hyphenate(&bare, lang).peekable();
             while let Some(s) = syllables.next() {
                 off += s.len();
                 if syllables.peek().is_some()
-                    && let Some(k) = idx_of(clusters, off)
+                    && let Some(k) = idx_of(clusters, at[off])
                     && k > 0
                     && clusters[k].kind == Kind::Text
                     && clusters[k - 1].kind == Kind::Text
+                    && clusters[k].hyphen == 0
                 {
                     clusters[k].break_before = true;
                     clusters[k].hyphen = HYPH_AUTO;
