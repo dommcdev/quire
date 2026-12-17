@@ -631,10 +631,10 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
                 continue;
             }
             let props = para.runs.first().map_or_else(|| para.mark.clone(), |r| r.props.clone());
-            let size = props.size.unwrap_or(22) as f32 / 2.0;
+            let size = props.size.unwrap_or(20) as f32 / 2.0;
             let letter = |i: usize, k: f32| {
                 let mut c = (*props).clone();
-                c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+                c.size = Some(((c.size.unwrap_or(20) as f32 * k).round() as u16).clamp(2, 3200));
                 let mut q = Paragraph::new(&chars[i].to_string(), Arc::new(c));
                 q.props.space_before = Some(0);
                 q.props.space_after = Some(0);
@@ -689,7 +689,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     // One single-character paragraph per letter, cached under keys derived from the source's.
     let letter = |i: usize, k: f32| {
         let mut c = (*props).clone();
-        c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+        c.size = Some(((c.size.unwrap_or(20) as f32 * k).round() as u16).clamp(2, 3200));
         let mut q = Paragraph::new(&chars[i].to_string(), Arc::new(c));
         q.props.space_before = Some(0);
         q.props.space_after = Some(0);
@@ -698,7 +698,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         vec![Block::para(q)]
     };
     // A space's line has no width (trailing space), so it's taken as a quarter em or so.
-    let size = props.size.unwrap_or(22) as f32 / 2.0;
+    let size = props.size.unwrap_or(20) as f32 / 2.0;
     let measure = |eng: &mut Engine, blocks: &[Block], i: usize, k: f32| -> (f32, f32, Vec<Item>) {
         let mut items = Vec::new();
         let h = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut items);
@@ -773,7 +773,7 @@ fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
     }
     let scale = |c: &Arc<CharProps>| {
         let mut c = (**c).clone();
-        c.size = Some(((c.size.unwrap_or(22) as f32 * k).round() as u16).clamp(2, 3200));
+        c.size = Some(((c.size.unwrap_or(20) as f32 * k).round() as u16).clamp(2, 3200));
         Arc::new(c)
     };
     blocks

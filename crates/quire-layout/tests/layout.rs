@@ -3269,3 +3269,15 @@ fn break_only_line_stays_on_a_full_page() {
     d.body[last] = Block::para(Paragraph::new("\u{000C}After the break", Arc::default()));
     assert_eq!(eng.layout(&d).pages.len(), 2);
 }
+
+/// With no font or size anywhere (no defaults, no styles), Word sets text in Times New Roman
+/// 10pt.
+#[test]
+fn unspecified_font_is_times_new_roman_10pt() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("Default font", None)]);
+    d.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
+    let (st, _) = eng.shaper.draw_style(&d, None, &CharProps::default());
+    assert_eq!(st.size, 10.0);
+    assert_eq!(st.family, eng.shaper.fonts.resolve("Times New Roman"));
+}

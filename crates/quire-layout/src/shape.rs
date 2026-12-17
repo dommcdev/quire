@@ -207,10 +207,11 @@ impl Shaper {
         let name = match c.fonts.ascii.as_ref().or(c.fonts.h_ansi.as_ref()) {
             Some(FontRef::Name(n)) => n.to_string(),
             Some(FontRef::Theme(t)) => doc.theme.font(*t).to_string(),
-            None => String::new(),
+            // With no font or size anywhere, Word sets text in Times New Roman 10pt.
+            None => "Times New Roman".to_string(),
         };
         let family = self.fonts.resolve(&name);
-        let full = c.size.map_or(11.0, units::half_pt_to_pt);
+        let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
         let (size, shift) = match vert {
             VertAlign::Baseline => (full, 0.0),
@@ -267,7 +268,7 @@ impl Shaper {
             shift,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
-            kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(22) >= k),
+            kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             outline: c.outline.unwrap_or(false),
             shadow: c.shadow.unwrap_or(false),
             link: c.link.clone(),
