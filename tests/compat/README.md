@@ -10,11 +10,20 @@ Quire aims for pixel-perfect DOCX rendering and lossless round-trip parity with 
    ```
 
 2. **Generate Microsoft Word ground-truth PDFs** (`<name>.word.pdf`):
+   - From Linux, driving Word on a Windows machine over SSH (OpenSSH server, a user logged in
+     at the console; Word COM can't open documents from the SSH session itself, so the script
+     runs Word through a scheduled task in the interactive session and kills hung files):
+     ```sh
+     tools/word-render-remote.sh <host> tests/compat
+     ```
    - On Windows with Microsoft Word installed:
      ```powershell
      .\tools\word-render.ps1 tests\compat
      ```
    - Or export from Word / Word Online and save beside each fixture as `<name>.word.pdf`.
+   - `.doc` and `.odt` files are rendered too, so a folder of real-world documents works as a
+     corpus: `quire-cli compat DIR… --tsv results.tsv` writes one row per document (pages, pixel
+     diff, share of lines matching Word's, line offsets) for ranking the worst ones.
 
 3. **Run pixel-diff & round-trip compatibility checks on Linux**:
    ```sh
