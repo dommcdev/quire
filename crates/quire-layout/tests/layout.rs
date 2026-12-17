@@ -3411,3 +3411,15 @@ fn line_numbers_follow_lines_pushed_by_floats() {
     assert!(nums[0] > 120.0 && nums[0] < first_text - 18.0, "number moves with the text: {nums:?}");
     assert!(nums.last().is_some_and(|&x| x < 72.0 - 18.0), "unpushed lines keep the margin: {nums:?}");
 }
+
+/// Text asking for Cambria, set in its stand-in Caladea, takes Cambria's widths (digits are a
+/// uniform 1134/2048 em) and line height (2401/2048 em).
+#[test]
+fn cambria_stand_in_uses_cambria_metrics() {
+    let mut eng = Engine::new();
+    let mut d = doc(&[("0000000000", None)]);
+    single(&mut d, "Cambria", 22);
+    let l = first_line(&eng.layout(&d));
+    assert!((l.right - l.left - 10.0 * 1134.0 / 2048.0 * 11.0).abs() < 0.05, "width {}", l.right - l.left);
+    assert!((l.height - 2401.0 / 2048.0 * 11.0).abs() < 0.05, "height {}", l.height);
+}

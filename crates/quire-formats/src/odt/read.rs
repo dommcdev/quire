@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
-    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None };
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false };
     r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
     r.doc.numbering = Arc::new(Numbering::default());
     if let Some(st) = &styles {
@@ -122,6 +122,8 @@ struct Reader<'a> {
     regions: HashMap<String, (Arc<Revision>, Vec<String>)>,
     /// The suggested insertion the text being read is part of.
     insert_rev: Option<Arc<Revision>>,
+    /// Reading a `text:list-header` (an unnumbered list item).
+    in_list_header: bool,
 }
 
 fn len(e: &El, a: &str) -> Option<i32> {
@@ -513,7 +515,9 @@ impl Reader<'_> {
                     for item in e.elements().filter(|i| matches!(i.name.as_str(), "text:list-item" | "text:list-header")) {
                         let header = item.name == "text:list-header";
                         let before = out.len();
+                        let outer = std::mem::replace(&mut self.in_list_header, header);
                         self.read_blocks(item, out, Some((num, level.min(8))));
+                        self.in_list_header = outer;
                         if header {
                             for b in &mut out[before..] {
                                 if let Block::Para(p) = b {
@@ -559,8 +563,9 @@ impl Reader<'_> {
             && !matches!(props.numbering, Some(None))
         {
             props.numbering = Some(Some(NumRef { num_id: num, level }));
-            // ODF list indents live on the list style; drop paragraph overrides that zero them.
-            if props.indent_left == Some(0) {
+            // ODF list indents live on the list style; drop paragraph overrides that zero them on
+            // numbered items (an unnumbered list header keeps its own indent, as in Word).
+            if props.indent_left == Some(0) && !self.in_list_header {
                 props.indent_left = None;
             }
         }

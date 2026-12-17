@@ -528,6 +528,9 @@ impl Shaper {
                         let shift = st.shift;
                         let adv = if hidden || ch == SOFT_HYPHEN {
                             0.0
+                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.family, st.bold, st.italic, ch)).flatten() {
+                            // A stand-in font drawn at the requested font's widths.
+                            (em * size + st.letter_spacing) * st.scale_x
                         } else {
                             cl.advance() * st.scale_x
                         };
@@ -645,9 +648,11 @@ impl Shaper {
                 for cl in run.visual_clusters() {
                     let r = cl.text_range();
                     let before = glyphs.len();
+                    let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.family, st.bold, st.italic, c));
                     for g in cl.glyphs() {
-                        glyphs.push((g.id, x + g.x, g.y, g.advance, r.clone()));
-                        x += g.advance;
+                        let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
+                        glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
+                        x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
                     // fold its text into the ligature glyph so PDF text extraction keeps it.
@@ -684,7 +689,21 @@ impl Shaper {
         self.layout.break_all_lines(None);
         self.layout
             .lines()
-            .map(|l| l.runs().map(|r| r.advance()).sum::<f32>())
+            .flat_map(|l| l.runs())
+            .flat_map(|run| {
+                let size = run.font_size();
+                run.visual_clusters()
+                    .map(|cl| {
+                        let r = cl.text_range();
+                        text[r.clone()]
+                            .chars()
+                            .next()
+                            .filter(|c| c.len_utf8() == r.len())
+                            .and_then(|c| crate::metric_override::advance_override(st.family, st.bold, st.italic, c))
+                            .map_or(cl.advance(), |em| em * size + st.letter_spacing)
+                    })
+                    .collect::<Vec<_>>()
+            })
             .sum()
     }
 

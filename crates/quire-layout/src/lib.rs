@@ -8,6 +8,7 @@ pub mod fonts;
 mod flow;
 pub mod geom;
 pub mod math;
+mod metric_override;
 pub mod para;
 mod presets;
 pub mod shape;

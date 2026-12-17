@@ -2636,3 +2636,18 @@ fn symbol_bullet_level_roundtrip() {
     assert_eq!(&*lvl.text, "❑");
     assert_eq!(lvl.symbol.as_ref().map(|(f, r)| (f.to_string(), r.to_string())), Some(("Wingdings".to_string(), "\u{F071}".to_string())));
 }
+
+/// An unnumbered ODT list item (`text:list-header`) keeps its paragraph style's zero indent, as
+/// Word shows it, while numbered items take the list level's.
+#[test]
+fn odt_list_header_keeps_its_indent() {
+    let odt = odt_with_body(
+        "<text:list-style style:name=\"L1\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\"><style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment text:label-followed-by=\"listtab\" fo:text-indent=\"-0.25in\" fo:margin-left=\"0.5in\"/></style:list-level-properties></text:list-level-style-number></text:list-style>\
+         <style:style style:name=\"P1\" style:family=\"paragraph\" style:list-style-name=\"L1\"><style:paragraph-properties fo:margin-left=\"0in\"/></style:style>",
+        "<text:list text:style-name=\"L1\"><text:list-header><text:p text:style-name=\"P1\">Header</text:p></text:list-header><text:list-item><text:p text:style-name=\"P1\">Item</text:p></text:list-item></text:list>",
+    );
+    let doc = quire_formats::open(&odt, "l.odt").unwrap();
+    let p = |i: usize| doc.body[i].as_para().unwrap().props.clone();
+    assert_eq!((p(0).indent_left, p(0).numbering), (Some(0), Some(None)));
+    assert_eq!(p(1).indent_left, None);
+}
