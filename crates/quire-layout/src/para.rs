@@ -490,9 +490,10 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 }
                 let adv = advs[j];
                 if x + adv > eff_right + EPS {
-                    // Word 2013+ justification space compression: if shrinking inter-word spaces
-                    // after the last tab by at most 20% allows the current word to fit, keep it
-                    // on this line rather than wrapping early.
+                    // Word 2013+ justification space compression keeps an overflowing word on the
+                    // line when shrinking the spaces after the last tab absorbs the overflow:
+                    // at most a quarter of their width, and no more than ~42% of the word itself
+                    // (probed in Word with short and long words).
                     if geom.align == Align::Justify
                         && geom.compress_justify
                         && !has_more_segs
@@ -526,7 +527,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                         }
                         let ends_with_shift_ret = end < n && cl[end].kind == Kind::LineBreak && geom.expand_shift_return;
                         let more_lines_follow = (end < n && !matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)) || ends_with_shift_ret;
-                        if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.20 + EPS {
+                        let word_start = last_break.unwrap_or(j).min(j);
+                        let word_w: f32 = (word_start..wend).filter(|&k| cl[k].kind != Kind::Space).map(|k| advs[k]).sum();
+                        if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
                             for k in j..wend {
                                 xs[k] = x;
                                 x += advs[k];

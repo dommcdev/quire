@@ -2558,3 +2558,18 @@ fn modelled_compat_options_survive_docx_save() {
     assert!(back.settings.suppress_top_spacing_wp && !back.settings.suppress_top_spacing);
     assert!(back.settings.footnote_layout_like_ww8 && back.settings.dont_break_wrapped_tables);
 }
+
+/// ODT's `style:letter-kerning="true"` opens as Word does (`w:kern w:val="3"`) and survives
+/// an ODT save.
+#[test]
+fn odt_letter_kerning() {
+    let odt = odt_with_body(
+        "<style:style style:name=\"T1\" style:family=\"text\"><style:text-properties style:letter-kerning=\"true\"/></style:style>",
+        "<text:p><text:span text:style-name=\"T1\">Kerned</text:span></text:p>",
+    );
+    let doc = quire_formats::open(&odt, "k.odt").unwrap();
+    let kern = |d: &Document| d.body[0].as_para().unwrap().runs[0].props.kern;
+    assert_eq!(kern(&doc), Some(3));
+    let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap(), "k.odt").unwrap();
+    assert_eq!(kern(&back), Some(3));
+}

@@ -275,6 +275,9 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
     if let Some(sp) = c.spacing {
         write!(s, " fo:letter-spacing=\"{}\"", len(sp)).ok();
     }
+    if let Some(k) = c.kern {
+        write!(s, " style:letter-kerning=\"{}\"", k > 0).ok();
+    }
     if c.hidden == Some(true) {
         s.push_str(" text:display=\"none\"");
     }

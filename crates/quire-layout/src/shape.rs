@@ -267,7 +267,7 @@ impl Shaper {
             shift,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
-            kern: c.kern.is_none_or(|k| k > 0 && c.size.unwrap_or(22) >= k),
+            kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(22) >= k),
             outline: c.outline.unwrap_or(false),
             shadow: c.shadow.unwrap_or(false),
             link: c.link.clone(),
@@ -486,6 +486,7 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
+                b.push(StyleProperty::FontFeatures(word_features(st.kern)), r.clone());
                 b.push(
                     StyleProperty::FontFamily(family_stack(st.family)),
                     r.clone(),
@@ -788,7 +789,14 @@ impl Shaper {
     }
 }
 
+/// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
+/// ligatures unless asked (`w14:ligatures`, not modelled), unlike shaping engines' defaults.
+fn word_features(kern: bool) -> parley::FontFeatures<'static> {
+    parley::FontFeatures::Source(if kern { "\"liga\" 0, \"clig\" 0".into() } else { "\"kern\" 0, \"liga\" 0, \"clig\" 0".into() })
+}
+
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
+    b.push_default(StyleProperty::FontFeatures(word_features(st.kern)));
     b.push_default(StyleProperty::FontFamily(family_stack(st.family)));
     b.push_default(StyleProperty::FontSize(st.size));
     if st.bold {

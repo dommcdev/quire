@@ -1174,6 +1174,10 @@ pub(super) fn read_text_props(t: &El, c: &mut CharProps) {
     {
         c.spacing = Some(tw);
     }
+    // Word opens `letter-kerning="true"` as kerning from 1.5pt (`w:kern w:val="3"`).
+    if let Some(v) = t.attr("style:letter-kerning") {
+        c.kern = Some(if v == "true" { 3 } else { 0 });
+    }
     if t.attr("text:display") == Some("none") {
         c.hidden = Some(true);
     }

@@ -3207,3 +3207,46 @@ fn exact_line_baseline_and_line_break_metrics() {
     let l = first_line(&eng.layout(&d));
     assert!((l.height - 100.0).abs() < 0.01, "image line ignores the break's descent: {}", l.height);
 }
+
+/// Word kerns only text whose `w:kern` threshold its size reaches; without it, glyph advances
+/// are used as they are.
+#[test]
+fn kerning_only_with_w_kern() {
+    let mut eng = Engine::new();
+    let mut width = |kern: Option<u16>| {
+        let mut d = doc(&[("AVAVAVAV To Ty", None)]);
+        single(&mut d, "Carlito", 22);
+        Arc::make_mut(&mut d.styles).default_chars.kern = kern;
+        d.styles_changed();
+        let l = first_line(&eng.layout(&d));
+        l.right - l.left
+    };
+    let (plain, kerned) = (width(None), width(Some(2)));
+    assert!(kerned < plain - 1.0, "kerned {kerned} vs plain {plain}");
+    assert!((width(Some(40)) - plain).abs() < 0.01, "below the kerning threshold");
+}
+
+/// Word 2013+ keeps an overflowing word on a justified line when the overflow is at most a
+/// quarter of the line's space width and ~42% of the word (probed: these lines are from Word
+/// probes in Calibri, whose decisions they reproduce).
+#[test]
+fn justified_compression_thresholds() {
+    let mut eng = Engine::new();
+    let mut first_ends = |text: &str| {
+        let mut d = doc(&[(text, None)]);
+        single(&mut d, "Carlito", 22);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.align = Some(Align::Justify);
+        }
+        let l = first_line(&eng.layout(&d));
+        text[..l.bytes.end as usize].trim_end().rsplit(' ').next().unwrap().to_owned()
+    };
+    let base = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor";
+    let tail = "nextline words here to make a second line";
+    // A short word overhanging by 41% of itself stays; by 53% it wraps.
+    assert_eq!(first_ends(&format!("{base} incididunt ut miiiiiiiiiiiiiiii to {tail}")), "to");
+    assert_eq!(first_ends(&format!("{base} incididunt ut mmmmiiiiii to {tail}")), "mmmmiiiiii");
+    // A long word overhanging by 23% of the space width stays; by 26% it wraps.
+    assert_eq!(first_ends(&format!("{base} iiiiiiiiiiiiiiiiiiiii abcdefghijklmn {tail}")), "abcdefghijklmn");
+    assert_eq!(first_ends(&format!("{base} mmmmmiiii abcdefghijklmn {tail}")), "mmmmmiiii");
+}
