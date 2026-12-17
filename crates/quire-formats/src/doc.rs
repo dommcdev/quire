@@ -713,6 +713,8 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
             lv.chars = lvl_chars;
             if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
                 lv.chars.fonts = Fonts::all("Arial");
+                let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
+                lv.symbol_width = font.as_deref().and_then(|f| quire_model::symbols::symbol_text_width(f, &raw));
             }
             levels.push(lv);
         }

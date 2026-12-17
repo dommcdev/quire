@@ -715,6 +715,7 @@ impl Reader<'_> {
         }
         if symbol_bullet {
             lv.chars.fonts = Fonts::all("Arial");
+            lv.symbol_width = font.as_deref().and_then(|f| quire_model::symbols::symbol_text_width(f, raw));
         }
         lv.source_xml = Some(l.to_xml().into());
         lv

@@ -87,7 +87,11 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     chars.highlight = None;
     chars.merge_from(&level.chars);
     let (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
-    let width = eng.shaper.measure(&text, &style);
+    // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
+    let width = match level.symbol_width {
+        Some(em) => em * style.size,
+        None => eng.shaper.measure(&text, &style),
+    };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     let (ascent, descent) = if text.is_empty() { (0.0, 0.0) } else { eng.shaper.mark_metrics(&style) };
     Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })

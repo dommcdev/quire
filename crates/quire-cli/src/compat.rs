@@ -1075,7 +1075,12 @@ fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
             && let Some(gt) = l.find('>')
             && let Some(lt) = l[gt + 1..].find("</word>")
         {
-            let w = decode_xml_entities(&l[gt + 1..gt + 1 + lt]);
+            // Bullets compare equal whatever glyph draws them: Word's PDFs keep symbol fonts'
+            // private-use code points where Quire shows a Unicode stand-in.
+            let w: String = decode_xml_entities(&l[gt + 1..gt + 1 + lt])
+                .chars()
+                .filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c) && !"•◦▪▫●○■□◆◇❖❑❒➢✓✔⬧⧫⬥◻·".contains(*c))
+                .collect();
             if !w.trim().is_empty() {
                 words.push(w);
             }

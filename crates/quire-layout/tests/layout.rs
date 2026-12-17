@@ -3109,3 +3109,33 @@ fn word_line_break_opportunities() {
         assert_eq!(first(sep, "12345678901234567", &mut eng), format!("aa abcdefghijklmnop{sep}"), "break after {sep:?}");
     }
 }
+
+/// A symbol-font bullet shown with a Unicode stand-in takes the original glyph's width, so a
+/// tab stop it passes sends the text on to the hanging indent as in Word.
+#[test]
+fn symbol_bullet_label_takes_the_original_glyph_width() {
+    let mut e = Editor::new(doc(&[("item", None)]));
+    e.move_to(Pos::body(&[0], 0), false);
+    e.toggle_list(ListKind::Bullet);
+    let mut d = e.doc.clone();
+    single(&mut d, "Arial", 24);
+    let text_x = |d: &Document| {
+        let mut eng = Engine::new();
+        let pl = para_layouts(&eng.layout(d)).remove(0);
+        pl.lines[0].left
+    };
+    let n = Arc::make_mut(&mut d.numbering);
+    let lvl = &n.abstracts[0].levels[0];
+    let (left, first) = (lvl.para.indent_left.unwrap(), lvl.para.indent_first.unwrap());
+    // A tab stop 3pt past where the bullet starts: a narrow original glyph ends before it, a wide
+    // one (Wingdings 2's circle, 0.554em = 6.6pt at 12pt) after it.
+    let tab = left + first + 60;
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop { pos: tab, align: TabAlign::Left, leader: TabLeader::None }]));
+    }
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_width = Some(0.1);
+    let x = text_x(&d);
+    assert!((x - units::twips_to_pt(tab)).abs() < 0.5, "{x} vs tab {}", units::twips_to_pt(tab));
+    Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol_width = Some(0.554);
+    assert!((text_x(&d) - units::twips_to_pt(left)).abs() < 0.5, "text at the hanging indent");
+}
