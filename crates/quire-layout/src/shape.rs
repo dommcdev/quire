@@ -881,8 +881,9 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
     if clusters.is_empty() {
         return;
     }
+    // Word doesn't break after a slash ("a/b", URLs), which UAX #14 allows.
     let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
-        .filter(|(_, o)| *o == unicode_linebreak::BreakOpportunity::Allowed)
+        .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && !text[..*i].ends_with('/'))
         .map(|(i, _)| i)
         .collect();
     // Images may break on either side.
