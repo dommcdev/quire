@@ -3070,3 +3070,21 @@ fn wordperfect_line_heights_under_suppress_top_spacing_wp() {
     assert!((height("Courier New", 11) - 10.0).abs() < 0.01);
     assert!((height("Arial", 15) - 11.5).abs() < 0.1);
 }
+
+/// A paragraph that starts with a page break near the bottom of a page keeps the break there:
+/// orphan control only holds two lines together when the first doesn't end in a break, so no
+/// blank page appears.
+#[test]
+fn leading_page_break_near_page_bottom_makes_no_blank_page() {
+    let mut eng = Engine::new();
+    let mut paras: Vec<(&str, Option<&str>)> = vec![("filler", None); 50];
+    paras.push(("", None));
+    let mut d = doc(&paras);
+    single(&mut d, "Arial", 22);
+    let last = d.body.len() - 1;
+    let Block::Para(p) = &mut d.body[last] else { unreachable!() };
+    let p = Arc::make_mut(p);
+    *p = Paragraph::new("\u{000C}After the break", Arc::default());
+    let l = eng.layout(&d);
+    assert_eq!(l.pages.len(), 2, "the break line stays on page 1 and the text starts page 2");
+}

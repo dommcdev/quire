@@ -1873,7 +1873,10 @@ impl<'a> Paginator<'a> {
                 + if g.keep_lines {
                     lines_need(&pl.lines)
                 } else {
-                    let k = if g.widow_control { n0.min(2) } else { 1 };
+                    // Orphan control keeps two lines together, unless the first ends in a
+                    // page or column break and the second goes on anyway.
+                    let first_breaks = pl.lines.first().is_some_and(|l| l.page_break_after || l.column_break_after);
+                    let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
             if g.keep_next
