@@ -67,6 +67,16 @@ fn next_borders(doc: &Document, next: Option<&Block>) -> Option<Borders> {
     }
 }
 
+/// Whether line `i` holds nothing but a page or column break: Word leaves such a line on a full
+/// page rather than move it on and leave a blank page behind.
+fn only_break(pl: &ParaLayout, i: usize) -> bool {
+    let l = &pl.lines[i];
+    (l.page_break_after || l.column_break_after)
+        && pl.shaped.clusters[l.clusters.start as usize..l.clusters.end as usize]
+            .iter()
+            .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space))
+}
+
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
 /// spacing between same-style paragraphs dropping both.
 pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
@@ -1905,7 +1915,8 @@ impl<'a> Paginator<'a> {
                 need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
             }
             let page_h = self.bottom - self.top;
-            if self.y + need > self.bottom + EPS && need <= page_h + EPS {
+            let only_break = !pl.lines.is_empty() && only_break(&pl, 0);
+            if self.y + need > self.bottom + EPS && need <= page_h + EPS && !only_break {
                 self.advance(eng, false);
             }
         }
@@ -1968,7 +1979,9 @@ impl<'a> Paginator<'a> {
                 if !ids.is_empty() && self.footnotes.is_empty() && notes.is_empty() {
                     extra += 12.0;
                 }
-                let fits = yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
+                // A line holding nothing but a page or column break stays on a full page (Word):
+                // moving it would only leave a blank page behind it.
+                let fits = only_break(&pl, end) || yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
                 if !fits && !(end == start && self.at_top) {
                     break;
                 }

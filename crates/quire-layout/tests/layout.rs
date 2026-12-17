@@ -3250,3 +3250,22 @@ fn justified_compression_thresholds() {
     assert_eq!(first_ends(&format!("{base} iiiiiiiiiiiiiiiiiiiii abcdefghijklmn {tail}")), "abcdefghijklmn");
     assert_eq!(first_ends(&format!("{base} mmmmmiiii abcdefghijklmn {tail}")), "mmmmmiiii");
 }
+
+/// A paragraph whose first line is only a page break, arriving on an exactly full page, keeps
+/// the break there: no blank page (Word).
+#[test]
+fn break_only_line_stays_on_a_full_page() {
+    let mut eng = Engine::new();
+    let probe = doc(&[("filler", None)]);
+    let mut d = probe.clone();
+    single(&mut d, "Arial", 22);
+    let line_h = first_line(&eng.layout(&d)).height;
+    let per_page = (648.0 / line_h).floor() as usize;
+    let mut paras: Vec<(&str, Option<&str>)> = vec![("filler", None); per_page];
+    paras.push(("", None));
+    let mut d = doc(&paras);
+    single(&mut d, "Arial", 22);
+    let last = d.body.len() - 1;
+    d.body[last] = Block::para(Paragraph::new("\u{000C}After the break", Arc::default()));
+    assert_eq!(eng.layout(&d).pages.len(), 2);
+}
