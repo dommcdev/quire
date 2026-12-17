@@ -1628,6 +1628,26 @@ fn document_root(doc: &Document) -> String {
     }
 }
 
+/// A text box like [`text_box`] holding formatted `blocks` (paragraph and run properties kept in
+/// its `w:txbxContent`), for importers whose text boxes carry rich text.
+pub fn rich_text_box(doc: &Document, blocks: Vec<Block>, width_pt: f32, height_pt: f32) -> Drawing {
+    let plain: Vec<String> = blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
+    let mut d = text_box(&plain.join("\n"), width_pt, height_pt);
+    if blocks.is_empty() {
+        return d;
+    }
+    let mut ctx = Ctx { doc, rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
+    let mut inner = String::new();
+    write_blocks(&mut ctx, &blocks, "media/", false, &mut inner);
+    if let (Some(a), Some(b)) = (d.source_xml.find("<w:txbxContent>"), d.source_xml.find("</w:txbxContent>")) {
+        let mut x = d.source_xml.to_string();
+        x.replace_range(a + "<w:txbxContent>".len()..b, &inner);
+        d.source_xml = x.into();
+    }
+    d.parts[0].text = blocks;
+    d
+}
+
 /// Builds a clean inline WordprocessingML text box drawing (`wps:wsp`) ready for DOCX save
 /// and on-screen/PDF rendering.
 pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
@@ -2619,9 +2639,13 @@ fn patch_settings(x: &str, doc: &Document) -> String {
     x
 }
 
-fn default_settings() -> String {
+/// Settings for a document without a source `settings.xml` (new, or imported from DOC/ODT):
+/// keep its compatibility mode and default tab so the saved file lays out the same.
+fn default_settings(doc: &Document) -> String {
+    let tab = if doc.settings.default_tab > 0 { doc.settings.default_tab } else { 720 };
+    let mode = if doc.settings.compat_mode > 0 { doc.settings.compat_mode } else { 15 };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"720\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"15\"/></w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/></w:compat></w:settings>"
     )
 }
 
@@ -2832,7 +2856,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         }
     } else {
         let p = format!("{word_dir}/settings.xml");
-        let x = patch_settings(&default_settings(), doc);
+        let x = patch_settings(&default_settings(doc), doc);
         files.insert(p.clone(), x.into_bytes());
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());

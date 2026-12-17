@@ -755,11 +755,7 @@ impl Reader<'_> {
                             let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
                             let mut box_blocks = Vec::new();
                             self.read_blocks(tb, &mut box_blocks, None);
-                            let plain: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
-                            let mut dr = crate::docx::text_box(&plain.join("\n"), w_pt, h_pt);
-                            if !box_blocks.is_empty() {
-                                dr.parts[0].text = box_blocks;
-                            }
+                            let dr = crate::docx::rich_text_box(&self.doc, box_blocks, w_pt, h_pt);
                             let p = paras.last_mut().expect("paragraph");
                             let at = p.len();
                             p.insert_object(at, Inline::Shape(Arc::new(dr)), &Arc::new(base.clone()));
@@ -1043,7 +1039,9 @@ pub(super) fn read_para_props(p: &El, o: &mut ParaProps) {
     if let Some(lh) = p.attr("fo:line-height") {
         o.line = match lh.trim() {
             "normal" => Some(LineSpacing::Multiple(1.0)),
-            v if v.ends_with('%') => v.trim_end_matches('%').parse::<f32>().ok().map(|f| LineSpacing::Multiple(f / 100.0)),
+            // Whole 240ths of a line, as DOCX stores it (and Word rounds when opening ODT), so a
+            // DOCX save lays out the same.
+            v if v.ends_with('%') => v.trim_end_matches('%').parse::<f32>().ok().map(|f| LineSpacing::Multiple((f * 2.4).round() / 240.0)),
             v => parse_length_twips(v).map(LineSpacing::Exact),
         };
     }

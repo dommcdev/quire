@@ -2485,3 +2485,61 @@ fn anchor_position_inside_alternate_content_uses_fallback_offset() {
     assert_eq!(a.rel_x, AnchorRel::Page);
     assert_eq!(a.x, 7072630);
 }
+
+/// A document without a source `settings.xml` (imported from DOC/ODT) keeps its compatibility
+/// mode and default tab stop when saved as DOCX, so it lays out the same when reopened.
+#[test]
+fn imported_compat_mode_and_default_tab_survive_docx_save() {
+    let mut doc = Document::default();
+    let st = Arc::make_mut(&mut doc.settings);
+    st.compat_mode = 11;
+    st.default_tab = 567;
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "c.docx").unwrap();
+    assert_eq!(back.settings.compat_mode, 11);
+    assert_eq!(back.settings.default_tab, 567);
+}
+
+fn odt_with_body(styles: &str, body: &str) -> Vec<u8> {
+    let content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"
+    );
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut out);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("mimetype", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"application/vnd.oasis.opendocument.text").unwrap();
+        zw.start_file("content.xml", opts).unwrap();
+        std::io::Write::write_all(&mut zw, content.as_bytes()).unwrap();
+        zw.finish().unwrap();
+    }
+    out.into_inner()
+}
+
+/// ODT text boxes keep their run formatting when saved as DOCX, and percentage line heights are
+/// whole 240ths of a line so the DOCX lays out identically.
+#[test]
+fn odt_text_box_formatting_and_line_height_survive_docx_save() {
+    let odt = odt_with_body(
+        "<style:style style:name=\"P1\" style:family=\"paragraph\"><style:paragraph-properties fo:line-height=\"139%\"/></style:style>\
+         <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties fo:font-size=\"40pt\" fo:font-weight=\"bold\"/></style:style>",
+        "<text:p text:style-name=\"P1\">Body<draw:frame svg:width=\"3in\" svg:height=\"1in\"><draw:text-box><text:p><text:span text:style-name=\"T1\">Big</text:span></text:p></draw:text-box></draw:frame></text:p>",
+    );
+    let doc = quire_formats::open(&odt, "t.odt").unwrap();
+    let p = doc.body[0].as_para().unwrap();
+    assert_eq!(p.props.line, Some(LineSpacing::Multiple(334.0 / 240.0)));
+    let docx = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&docx, "t.docx").unwrap();
+    let bp = back.body[0].as_para().unwrap();
+    assert_eq!(bp.props.line, p.props.line);
+    let shape = bp
+        .objects
+        .iter()
+        .find_map(|o| if let Inline::Shape(s) = o { Some(s.clone()) } else { None })
+        .expect("text box");
+    let tp = shape.parts[0].text.iter().find_map(|b| b.as_para()).expect("text box paragraph");
+    assert_eq!(tp.plain_text(), "Big");
+    let run = &tp.runs[0].props;
+    assert_eq!((run.size, run.bold), (Some(80), Some(true)));
+}
