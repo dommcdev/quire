@@ -340,7 +340,8 @@ fn floating_images(
             }
         }
         let mut y = place(ry0, ry1, h, a.align_y, a.y);
-        // Word `wp:anchor/@allowOverlap="0"`: push colliding floats downward below earlier floats.
+        // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
+        // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
             for _ in 0..16 {
                 let mut pushed = false;
@@ -351,7 +352,11 @@ fn floating_images(
                     let hx = x < pf.x1 - 0.5 && x + w > pf.x0 + 0.5;
                     let vy = y < pf.y1 - 0.5 && y + h > pf.y0 + 0.5;
                     if hx && vy {
-                        y = pf.y1 + 0.5;
+                        if pf.x1 + w <= rx1 + 0.5 {
+                            x = pf.x1;
+                        } else {
+                            y = pf.y1 + 0.5;
+                        }
                         pushed = true;
                     }
                 }

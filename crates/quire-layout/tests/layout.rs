@@ -1867,18 +1867,19 @@ fn float_allow_overlap_and_layout_in_cell() {
 
     let mut eng = Engine::new();
     let l_no = eng.layout(&d_no);
-    let ys_no: Vec<f32> = l_no.pages[0]
+    let ps_no: Vec<(f32, f32, f32)> = l_no.pages[0]
         .items
         .iter()
         .filter_map(|it| match it {
-            Item::Image { y, .. } => Some(*y),
+            Item::Image { x, y, w, .. } => Some((*x, *y, *w)),
             _ => None,
         })
         .collect();
-    assert_eq!(ys_no.len(), 2);
+    assert_eq!(ps_no.len(), 2);
+    // Word moves the second one right beside the first when it fits in the column.
     assert!(
-        ys_no[1] >= ys_no[0] + 40.0,
-        "allow_overlap=false should push second float below first: {ys_no:?}"
+        (ps_no[1].0 - ps_no[0].0 - ps_no[0].2).abs() < 0.01 && ps_no[1].1 == ps_no[0].1,
+        "allow_overlap=false should move the second float beside the first: {ps_no:?}"
     );
 
     let mut d_yes = Document::default();
