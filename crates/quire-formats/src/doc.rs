@@ -242,6 +242,7 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             0x2405 => p.props.keep_lines = Some(b != 0),
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
+            0x240C => p.props.suppress_line_numbers = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
             0x6424 | 0xC64E => {
@@ -467,7 +468,18 @@ fn style_id(def: &StyleDef) -> String {
         0 => "Normal".into(),
         1..=9 => format!("Heading{}", def.sti),
         _ => {
-            let id: String = def.name.chars().filter(|c| c.is_alphanumeric()).collect();
+            // Word's DOCX ids for built-in names: each word capitalized, spaces dropped
+            // ("line number" -> "LineNumber"), so lookups like the line-number style match.
+            let mut id = String::new();
+            let mut cap = true;
+            for c in def.name.chars() {
+                if c.is_alphanumeric() {
+                    id.extend(if cap { c.to_uppercase().collect::<Vec<_>>() } else { vec![c] });
+                    cap = false;
+                } else {
+                    cap = true;
+                }
+            }
             if id.is_empty() { format!("Style{}", def.sti) } else { id }
         }
     }
@@ -476,7 +488,11 @@ fn style_id(def: &StyleDef) -> String {
 /// Lists: (abstract definitions by lsid, ilfo → lsid).
 fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32, fonts: &[String]) -> Numbering {
     let mut num = Numbering::default();
-    let b = table.get(fc_lst as usize..(fc_lst + lcb_lst) as usize).unwrap_or(&[]);
+    if lcb_lst == 0 {
+        return num;
+    }
+    // The LVL records of every list follow the PlfLst directly, outside its `lcbPlfLst` range.
+    let b = table.get(fc_lst as usize..).unwrap_or(&[]);
     let clst = i16_at(b, 0).max(0) as usize;
     let mut lsids = Vec::new();
     let mut simple = Vec::new();
@@ -1061,7 +1077,11 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let cp_end = u32_at(plc, (k + 1) * 4) as usize;
         let sed = (n + 1) * 4 + k * 12;
         let fc_sepx = u32_at(plc, sed + 2);
-        let mut s = Section::default();
+        // MS-DOC's default SEP: 1.25" side margins, unlike OOXML's 1".
+        let mut s = Section { margin_left: 1800, margin_right: 1800, ..Default::default() };
+        let mut pgn_restart = false;
+        let mut pgn_start = 1u32;
+        let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
             let cb = i16_at(word, fc_sepx as usize).max(0) as usize;
             let g = word.get(fc_sepx as usize + 2..fc_sepx as usize + 2 + cb).unwrap_or(&[]);
@@ -1083,6 +1103,27 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x900C => s.column_space = w,
                     0x3019 => s.column_sep = b != 0,
                     0x300A => s.title_page = b != 0,
+                    0x3011 => pgn_restart = b != 0,
+                    0x501C => pgn_start = w as u32,
+                    0x300E => {
+                        s.page_num_format = match b {
+                            1 => NumberFormatKind::UpperRoman,
+                            2 => NumberFormatKind::LowerRoman,
+                            3 => NumberFormatKind::UpperLetter,
+                            4 => NumberFormatKind::LowerLetter,
+                            _ => NumberFormatKind::Decimal,
+                        }
+                    }
+                    0x5015 => lnn.count_by = w as u16,
+                    0x9016 => lnn.distance = (w > 0).then_some(w),
+                    0x501B => lnn.start = w as u32 + 1,
+                    0x3013 => {
+                        lnn.restart = match b {
+                            1 => LineNumberRestart::NewSection,
+                            2 => LineNumberRestart::Continuous,
+                            _ => LineNumberRestart::NewPage,
+                        }
+                    }
                     0x3009 => {
                         s.start = match b {
                             0 => SectionStart::Continuous,
@@ -1095,6 +1136,13 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     _ => {}
                 }
             }
+        }
+        if pgn_restart {
+            s.page_num_start = Some(pgn_start);
+        }
+        // `lnnMod` 0 means no line numbers.
+        if lnn.count_by > 0 {
+            s.line_numbers = Some(lnn);
         }
         out.push((cp_end, s));
     }
@@ -1217,7 +1265,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for k in 0..nerefs {
         endnote_refs.insert(u32_at(erefs, k * 4), k as u32 + 1);
     }
-    let sections = read_sections(&word, &table, fc_sed, lcb_sed);
+    let mut sections = read_sections(&word, &table, fc_sed, lcb_sed);
     let mut data = Vec::new();
     if let Ok(mut s) = cfb.open_stream("/Data") {
         s.read_to_end(&mut data)?;
@@ -1234,6 +1282,49 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     };
     let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics };
     let _ = &ctx.styles;
+    // Headers and footers: after six document-wide separator stories come six per section (even
+    // hdr, odd hdr, even ftr, odd ftr, first hdr, first ftr). An empty story inherits the previous
+    // section's, which is what a missing reference means in the model too.
+    let hdd = table.get(fc_hdd as usize..(fc_hdd + lcb_hdd) as usize).unwrap_or(&[]);
+    let nhdd = if hdd.len() >= 8 { hdd.len() / 4 - 1 } else { 0 };
+    let base = ccp_text + ccp_ftn;
+    let mut hfs = Vec::new();
+    let story = |i: usize| -> Option<(usize, usize)> {
+        if i + 1 > nhdd {
+            return None;
+        }
+        let a = base + u32_at(hdd, i * 4) as usize;
+        let b = base + u32_at(hdd, (i + 1) * 4) as usize;
+        (b > a + 1).then_some((a, b))
+    };
+    let mut has_even_hf = false;
+    for (si, (_, sect)) in sections.iter_mut().enumerate() {
+        for (slot, kind, is_header, which) in [
+            (0, HfKind::Header, true, 2),
+            (1, HfKind::Header, true, 0),
+            (2, HfKind::Footer, false, 2),
+            (3, HfKind::Footer, false, 0),
+            (4, HfKind::Header, true, 1),
+            (5, HfKind::Footer, false, 1),
+        ] {
+            let Some((a, b)) = story(6 + si * 6 + slot) else { continue };
+            // Each story ends with a guard paragraph mark that isn't part of it.
+            hfs.push(HeaderFooter { kind, blocks: ctx.blocks(a, b - 1, &[]) });
+            let idx = Some((hfs.len() - 1) as u32);
+            let refs = if is_header { &mut sect.headers } else { &mut sect.footers };
+            match which {
+                0 => refs.default = idx,
+                1 => refs.first = idx,
+                _ => {
+                    refs.even = idx;
+                    has_even_hf = true;
+                }
+            }
+        }
+    }
+    if has_even_hf {
+        Arc::make_mut(&mut doc.settings).even_and_odd_headers = true;
+    }
     // Section breaks other than the last end paragraphs; the last is the document's.
     let (body_breaks, last) = match sections.split_last() {
         Some((last, rest)) => (rest.to_vec(), Some(last.1.clone())),
@@ -1244,7 +1335,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         body.push(Block::para(Paragraph::default()));
     }
     doc.body = body;
-    let mut final_section = last.unwrap_or_default();
+    let final_section = last.unwrap_or_default();
     // Footnote texts.
     let txt = table.get(fc_fnd_txt as usize..(fc_fnd_txt + lcb_fnd_txt) as usize).unwrap_or(&[]);
     let ntxt = if txt.len() >= 4 { txt.len() / 4 - 1 } else { 0 };
@@ -1279,51 +1370,6 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             enotes.push(Note { id: k as u32 + 1, blocks });
         }
         doc.endnotes = Arc::new(enotes);
-    }
-    // Headers and footers of the first section: stories 6.. are (even hdr, odd hdr, even ftr,
-    // odd ftr, first hdr, first ftr) per section.
-    let hdd = table.get(fc_hdd as usize..(fc_hdd + lcb_hdd) as usize).unwrap_or(&[]);
-    let nhdd = if hdd.len() >= 8 { hdd.len() / 4 - 1 } else { 0 };
-    let base = ccp_text + ccp_ftn;
-    let mut hfs = Vec::new();
-    let story = |i: usize| -> Option<(usize, usize)> {
-        if i + 1 > nhdd {
-            return None;
-        }
-        let a = base + u32_at(hdd, i * 4) as usize;
-        let b = base + u32_at(hdd, (i + 1) * 4) as usize;
-        (b > a + 1).then_some((a, b))
-    };
-    let mut has_even_hf = false;
-    for (slot, kind, is_header, which) in [
-        (6, HfKind::Header, true, 2),
-        (7, HfKind::Header, true, 0),
-        (8, HfKind::Footer, false, 2),
-        (9, HfKind::Footer, false, 0),
-        (10, HfKind::Header, true, 1),
-        (11, HfKind::Footer, false, 1),
-    ] {
-        if let Some((a, b)) = story(slot) {
-            let blocks = ctx.blocks(a, b, &[]);
-            let has_text = blocks.iter().any(|bl| bl.as_para().is_none_or(|p| !p.text.trim().is_empty()));
-            if !has_text {
-                continue;
-            }
-            hfs.push(HeaderFooter { kind, blocks });
-            let idx = Some((hfs.len() - 1) as u32);
-            let refs = if is_header { &mut final_section.headers } else { &mut final_section.footers };
-            match which {
-                0 => refs.default = idx,
-                1 => refs.first = idx,
-                _ => {
-                    refs.even = idx;
-                    has_even_hf = true;
-                }
-            }
-        }
-    }
-    if has_even_hf {
-        Arc::make_mut(&mut doc.settings).even_and_odd_headers = true;
     }
     doc.header_footers = Arc::new(hfs);
     // Page numbers in headers/footers are PAGE fields whose result we kept as text; good enough.
@@ -1392,5 +1438,85 @@ mod tests {
         assert!(pap.row_props.cant_split);
         assert!(pap.row_props.header);
         assert_eq!(pap.row_props.height, Some((400, HeightRule::Exact)));
+    }
+
+    #[test]
+    fn list_levels_are_read_after_the_plflst_range() {
+        // PlfLst: one simple list (lsid 7); its LVL follows outside lcbPlfLst.
+        let mut t = vec![0u8; 4];
+        let fc_lst = t.len() as u32;
+        t.extend_from_slice(&1i16.to_le_bytes());
+        let mut lstf = [0u8; 28];
+        lstf[..4].copy_from_slice(&7i32.to_le_bytes());
+        lstf[26] = 1; // fSimpleList
+        t.extend_from_slice(&lstf);
+        let lcb_lst = t.len() as u32 - fc_lst;
+        // LVL: start at 3, lower-letter, "%1)".
+        let mut lvlf = [0u8; 28];
+        lvlf[..4].copy_from_slice(&3i32.to_le_bytes());
+        lvlf[4] = 4;
+        t.extend_from_slice(&lvlf);
+        t.extend_from_slice(&3u16.to_le_bytes());
+        for c in [0u16, b'.' as u16, b')' as u16] {
+            t.extend_from_slice(&c.to_le_bytes());
+        }
+        // PlfLfo: one LFO pointing at lsid 7.
+        let fc_lfo = t.len() as u32;
+        t.extend_from_slice(&1i32.to_le_bytes());
+        let mut lfo = [0u8; 16];
+        lfo[..4].copy_from_slice(&7i32.to_le_bytes());
+        t.extend_from_slice(&lfo);
+        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[]);
+        let lvl = &n.abstracts[0].levels[0];
+        assert_eq!(lvl.start, 3);
+        assert_eq!(lvl.format, NumFormat::LowerLetter);
+        assert_eq!(&*lvl.text, "%1.)");
+        assert_eq!(n.nums[0].abstract_id, 0);
+    }
+
+    #[test]
+    fn style_ids_capitalize_builtin_names() {
+        let def = |name: &str, sti| StyleDef { name: name.into(), sti, kind: 1, base: 0x0FFF, next: 0, papx: Vec::new(), chpx: Vec::new() };
+        assert_eq!(style_id(&def("line number", 40)), "LineNumber");
+        assert_eq!(style_id(&def("footnote text", 29)), "FootnoteText");
+        assert_eq!(style_id(&def("Normal", 0)), "Normal");
+        assert_eq!(style_id(&def("heading 2", 2)), "Heading2");
+    }
+
+    #[test]
+    fn section_defaults_line_numbers_and_page_restart() {
+        // Two sections: the first sets only a line-number distance (no lnnMod: no numbering),
+        // the second numbers every line and restarts page numbers at 5.
+        let mut word = vec![0u8; 16];
+        let sepx = |word: &mut Vec<u8>, sprms: &[(u16, &[u8])]| -> u32 {
+            let at = word.len() as u32;
+            let mut g = Vec::new();
+            for (op, arg) in sprms {
+                g.extend_from_slice(&op.to_le_bytes());
+                g.extend_from_slice(arg);
+            }
+            word.extend_from_slice(&(g.len() as i16).to_le_bytes());
+            word.extend_from_slice(&g);
+            at
+        };
+        let a = sepx(&mut word, &[(0x9016, &360u16.to_le_bytes())]);
+        let b = sepx(&mut word, &[(0x5015, &1u16.to_le_bytes()), (0x3013, &[1]), (0x3011, &[1]), (0x501C, &5u16.to_le_bytes())]);
+        let mut plc = Vec::new();
+        for cp in [0u32, 10, 20] {
+            plc.extend_from_slice(&cp.to_le_bytes());
+        }
+        for fc in [a, b] {
+            plc.extend_from_slice(&0u16.to_le_bytes());
+            plc.extend_from_slice(&fc.to_le_bytes());
+            plc.extend_from_slice(&[0u8; 6]);
+        }
+        let s = read_sections(&word, &plc, 0, plc.len() as u32);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].1.margin_left, s[0].1.margin_right, s[0].1.margin_top), (1800, 1800, 1440));
+        assert_eq!(s[0].1.line_numbers, None);
+        assert_eq!(s[0].1.page_num_start, None);
+        let ln = s[1].1.line_numbers.expect("line numbers");
+        assert_eq!((ln.count_by, ln.start, ln.restart), (1, 1, LineNumberRestart::NewSection));
+        assert_eq!(s[1].1.page_num_start, Some(5));
     }
 }

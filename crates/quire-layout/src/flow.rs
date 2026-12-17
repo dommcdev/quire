@@ -2004,7 +2004,8 @@ impl<'a> Paginator<'a> {
                                     let cp = if doc.styles.get("LineNumber").is_some() {
                                         CharProps { style: Some("LineNumber".into()), ..Default::default() }
                                     } else {
-                                        CharProps { size: Some(18), color: Some(Color::Rgb(Rgb(0x5F6368))), ..Default::default() }
+                                        // Word's latent Line Number style is the default font.
+                                        CharProps::default()
                                     };
                                     eng.shaper.draw_style(doc, None, &cp).0
                                 })
