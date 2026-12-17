@@ -3111,6 +3111,8 @@ fn word_line_break_opportunities() {
     for sep in ["-", "\u{2013}", "\u{2014}"] {
         assert_eq!(first(sep, "12345678901234567", &mut eng), format!("aa abcdefghijklmnop{sep}"), "break after {sep:?}");
     }
+    // After a space Word breaks even before a closing bracket (UAX #14 forbids it).
+    assert_eq!(first(" ", "}qrstuvwxyzabcdefghijkl", &mut eng), "aa abcdefghijklmnop ");
 }
 
 /// A symbol-font bullet shown with a Unicode stand-in takes the original glyph's width, so a

@@ -946,6 +946,15 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
         .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && word_break(*i))
         .map(|(i, _)| i)
         .collect();
+    // Word breaks after any run of plain spaces, even before a closing bracket or after an
+    // opening one, which UAX #14 forbids (`{ "dog","mouse" }` breaks before `}` in Word).
+    let mut prev = None;
+    for (i, c) in text.char_indices() {
+        if prev == Some(' ') && c != ' ' && c != OBJ && !c.is_whitespace() {
+            opps.push(i);
+        }
+        prev = Some(c);
+    }
     for (i, c) in text.char_indices() {
         let j = i + c.len_utf8();
         if dash(c) && text[j..].starts_with(|n: char| n.is_ascii_digit()) && text[..i].ends_with(|p: char| p.is_alphanumeric()) {
@@ -960,6 +969,7 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
         }
     }
     opps.sort_unstable();
+    opps.dedup();
     let mut k = 0;
     for c in clusters.iter_mut() {
         while k < opps.len() && opps[k] < c.start as usize {
