@@ -18,6 +18,9 @@ pub(crate) struct Prev {
     contextual: bool,
     after: f32,
     borders: Borders,
+    /// A list item, and whether its space after is HTML auto spacing.
+    list: bool,
+    after_auto: bool,
 }
 
 /// How a bordered paragraph sits in its box: Word draws one box around consecutive paragraphs
@@ -88,7 +91,12 @@ pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
     if g.contextual && same {
         before = 0.0;
     }
-    let after = if prev.contextual && same { 0.0 } else { prev.after };
+    // HTML auto spacing vanishes between list items (Word).
+    let list = pl.label.is_some() && prev.list;
+    if list && g.before_auto {
+        before = 0.0;
+    }
+    let after = if (prev.contextual && same) || (list && prev.after_auto) { 0.0 } else { prev.after };
     if g.cumulative_spacing { after + before } else { after.max(before) }
 }
 
@@ -907,7 +915,7 @@ pub(crate) fn layout_unpaged(
                 y += pl.height + join.bottom_pad;
                 // ...and auto spacing after its last one.
                 pending_after = if pl.geom.after_auto && in_cell && i + 1 == blocks.len() { 0.0 } else { pl.geom.after };
-                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders });
+                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if in_cell && t.props.float.is_some() => {
                 // A floating table in a cell sits against the cell's box (Word maps page and
@@ -1250,11 +1258,11 @@ impl<'a> Paginator<'a> {
                     let g = &pl.geom;
                     if self.at_top {
                         let after = self.carry.as_ref().map_or(0.0, |c| c.after).max(g.after);
-                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders });
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
                     } else {
                         // Its space after only consolidates with the next paragraph's space before.
                         let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
                         self.pending_after = self.pending_after.max(g.after);
                     }
                     let lines = 0..pl.lines.len() as u32;
@@ -2304,7 +2312,7 @@ impl<'a> Paginator<'a> {
             }
         }
         self.y += join.bottom_pad;
-        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders });
+        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: pl.label.is_some(), after_auto: g.after_auto });
         self.pending_after = g.after;
     }
 

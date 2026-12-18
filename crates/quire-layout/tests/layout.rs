@@ -3569,3 +3569,30 @@ fn at_least_row_height_excludes_the_top_border() {
     let ys: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then(|| pp.oy + pp.layout.lines[0].top) } else { None }).collect();
     assert!((ys[1] - ys[0] - 30.5).abs() < 0.01, "30pt rows plus the 0.5pt border: {ys:?}");
 }
+
+/// HTML auto spacing (`beforeAutospacing`/`afterAutospacing`) vanishes between list items, as
+/// in Word; it stays around plain paragraphs.
+#[test]
+fn auto_spacing_vanishes_between_list_items() {
+    let mut e = Editor::new(doc(&[("one", None), ("two", None), ("three", None)]));
+    e.move_to(Pos::body(&[0], 0), false);
+    e.move_to(Pos::body(&[1], 0), true);
+    e.toggle_list(ListKind::Bullet);
+    let mut d = e.doc.clone();
+    single(&mut d, "Arial", 22);
+    for b in &mut d.body {
+        if let Block::Para(p) = b {
+            let p = Arc::make_mut(p);
+            p.props.before_auto = Some(true);
+            p.props.after_auto = Some(true);
+        }
+    }
+    let mut eng = Engine::new();
+    let tops: Vec<f32> = l_tops(&eng.layout(&d));
+    assert!((tops[1] - tops[0] - 12.65).abs() < 0.05, "no gap between the list items: {tops:?}");
+    assert!((tops[2] - tops[1] - 12.65 - 14.0).abs() < 0.05, "auto spacing after the list: {tops:?}");
+}
+
+fn l_tops(l: &DocLayout) -> Vec<f32> {
+    l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.oy + pp.layout.lines[0].top) } else { None }).collect()
+}
