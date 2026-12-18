@@ -1509,7 +1509,9 @@ impl Reader<'_> {
                     let ch = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| {
                         // Symbol fonts map into the private use area F0xx.
                         let v = if (0xF000..=0xF0FF).contains(&v) { v - 0xF000 } else { v };
-                        char::from_u32(v).unwrap_or('\u{25A1}')
+                        let raw = char::from_u32(v).unwrap_or('\u{25A1}');
+                        // A Symbol or Wingdings glyph as the Unicode character it draws.
+                        c.attr("w:font").and_then(|f| quire_model::symbols::symbol_to_unicode(f, raw)).unwrap_or(raw)
                     });
                     if let Some(ch) = ch {
                         push_text(p, &ch.to_string(), fields);

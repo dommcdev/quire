@@ -2832,3 +2832,27 @@ fn picture_rotation_and_flip_read() {
     assert!((img.adjust.rot - 110.0).abs() < 1e-3 && img.adjust.flip_h && !img.adjust.flip_v, "{:?}", img.adjust);
     assert!(img.adjust.is_identity(), "turning isn't a colour change");
 }
+
+/// A Symbol or Wingdings glyph (`w:sym`) reads as the Unicode character it draws.
+#[test]
+fn symbol_characters_read_as_unicode() {
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">a </w:t></w:r><w:r><w:sym w:font="Symbol" w:char="F0AE"/></w:r><w:r><w:sym w:font="Symbol" w:char="F0B4"/></w:r></w:p><w:sectPr/></w:body></w:document>"#;
+    let mut d = Document::default();
+    d.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&d, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let back = quire_formats::open(&out.finish().unwrap().into_inner(), "sym.docx").unwrap();
+    assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "a \u{2192}\u{00D7}");
+}

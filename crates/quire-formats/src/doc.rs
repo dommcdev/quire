@@ -1164,6 +1164,24 @@ impl Ctx<'_> {
                 flush(&mut p, &mut buf, &cur);
                 cur = Some(props.clone());
             }
+            // sprmCSymbol: the character is a symbol font's glyph (its text holds a placeholder).
+            let sym = self.chpx.at(fc).and_then(|r| sprms(&r.2).iter().find(|s| s.op == 0x6A09 && s.arg.len() >= 4).map(|s| (u16_at(s.arg, 0), u16_at(s.arg, 2))));
+            if let Some((ftc, xch)) = sym {
+                let font = self.fonts.get(ftc as usize).cloned().unwrap_or_default();
+                let raw = char::from_u32(xch as u32).unwrap_or('\u{25A1}');
+                match quire_model::symbols::symbol_to_unicode(&font, raw) {
+                    Some(u) => buf.push(u),
+                    None => {
+                        // A symbol font we don't know: its own glyph, in that font.
+                        flush(&mut p, &mut buf, &cur);
+                        let mut c = props.clone();
+                        c.fonts = Fonts::all(&font);
+                        let at = p.len();
+                        p.insert_str(at, &raw.to_string(), &Arc::new(c));
+                    }
+                }
+                continue;
+            }
             match ch {
                 0x09 => buf.push('\t'),
                 0x0B => buf.push(LINE_BREAK),
