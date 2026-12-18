@@ -25,3 +25,21 @@ fn style_list_indents_yield_to_the_style() {
     let direct = ParaProps { numbering: num, ..with("Own") };
     assert_eq!(ss.resolve_para(&direct, &n).indent_left, Some(720), "a list set on the paragraph beats the style");
 }
+
+/// Taking the list off a paragraph (`w:numId` 0) takes the styles' left and first-line indents
+/// with it; the paragraph's own indent still applies (measured in Word).
+#[test]
+fn num_id_zero_drops_style_indents() {
+    let n = Numbering::default();
+    let mut hang = Style::para("Hang", "Hang");
+    hang.para.indent_left = Some(567);
+    hang.para.indent_first = Some(-567);
+    let ss = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![hang]);
+    let off = ParaProps { style: Some("Hang".into()), numbering: Some(None), ..Default::default() };
+    let r = ss.resolve_para(&off, &n);
+    assert_eq!((r.indent_left, r.indent_first), (Some(0), Some(0)));
+    let r = ss.resolve_para(&ParaProps { indent_left: Some(1136), ..off.clone() }, &n);
+    assert_eq!((r.indent_left, r.indent_first), (Some(1136), Some(0)));
+    let kept = ss.resolve_para(&ParaProps { style: Some("Hang".into()), ..Default::default() }, &n);
+    assert_eq!((kept.indent_left, kept.indent_first), (Some(567), Some(-567)));
+}

@@ -257,6 +257,12 @@ impl StyleSheet {
         {
             out.numbering = Some(Some(nr));
         }
+        // A list taken off on the paragraph (`w:numId` 0) takes the styles' left and first-line
+        // indents with it (measured in Word); its own indents still apply.
+        if direct.numbering == Some(None) {
+            out.indent_left = Some(0);
+            out.indent_first = Some(0);
+        }
         // A list set on the paragraph puts its level's indents over every style's.
         if direct.numbering.is_some() {
             out.numbering = direct.numbering;
