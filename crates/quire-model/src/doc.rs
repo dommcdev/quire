@@ -1523,7 +1523,13 @@ impl Document {
                 start = i + 1;
             }
         }
-        out.push((start..self.body.len(), self.final_section.clone()));
+        // A section break on the very last paragraph ends the last section with content: Word
+        // lays it out by that break, and the empty section after it shows nothing.
+        let last = match self.body.last() {
+            Some(Block::Para(p)) if start < self.body.len() => p.section.clone(),
+            _ => None,
+        };
+        out.push((start..self.body.len(), last.unwrap_or_else(|| self.final_section.clone())));
         out
     }
 

@@ -2076,7 +2076,7 @@ impl<'a> Paginator<'a> {
             }
             let page_h = self.bottom - self.top;
             let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
-            if self.y + need > self.bottom + EPS && need <= page_h + EPS && !only_break {
+            if self.y + need > self.bottom + EPS && need <= page_h + EPS && !(only_break && self.y <= self.bottom + EPS) {
                 self.advance(eng, false);
             }
         }
@@ -2167,10 +2167,15 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 // A line holding nothing but a page or column break stays on a full page (Word):
-                // moving it would only leave a blank page behind it.
+                // moving it would only leave a blank page behind it. Not one that starts below the
+                // bottom margin (after a line whose spacing hangs past it): that one moves on, and
+                // its break then starts another page (measured in Word).
                 // An empty paragraph that only ends its section stays on a full page too.
                 let section_mark = para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
-                let fits = only_break(&pl, end) || section_mark || yy + fit_h <= self.bottom - self.footnote_h - notes_h - extra + EPS;
+                let room = self.bottom - self.footnote_h - notes_h - extra;
+                // (Its paragraph's space before doesn't count: that space goes at a page end.)
+                let line_top = if end == 0 { yy - before } else { yy };
+                let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS;
                 if !fits && !(end == start && self.at_top) {
                     break;
                 }
@@ -2742,7 +2747,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.begin_section(eng, si as u32, sect);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
-        p.next_continuous = next_continuous && one_col(sect) && sections.get(si + 1).is_some_and(|(_, n)| one_col(n));
+        // (Into a section of columns too: measured in Word.)
+        p.next_continuous = next_continuous && one_col(sect);
         // Endnotes gathered at the end of the document follow the last section the way a
         // continuous break does: Word balances its columns above them.
         let endnotes_follow = si + 1 == sections.len() && !doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty();

@@ -3931,3 +3931,41 @@ fn missing_fonts_take_the_font_tables_alternative() {
     let other = family("Zzq Also Missing");
     assert!(!other.to_ascii_lowercase().contains("mono"), "an alternative Word lacks doesn't apply: {other}");
 }
+
+/// A paragraph holding only a page break that starts below the bottom margin (after a
+/// double-spaced line whose spacing hangs past it) moves on, and its break starts another page;
+/// an empty paragraph ending a continuous section takes no height, even before columns; and a
+/// break on the last paragraph lays out the last section (all measured in Word).
+#[test]
+fn page_break_lines_and_section_marks() {
+    let single_tnr = |d: &mut Document| single(d, "Times New Roman", 24);
+    let mut d = doc(&[]);
+    single_tnr(&mut d);
+    d.body.clear();
+    for i in 0..45 {
+        d.body.push(Block::para(Paragraph::new(&format!("Line {i}"), Arc::default())));
+    }
+    let mut dbl = Paragraph::new("", Arc::default());
+    dbl.props.line = Some(LineSpacing::Multiple(2.0));
+    d.body.push(Block::para(dbl));
+    d.body.push(Block::para(Paragraph::new("\u{000C}", Arc::default())));
+    d.body.push(Block::para(Paragraph::new("After", Arc::default())));
+    let l = Engine::new().layout(&d);
+    assert_eq!(l.pages.len(), 3, "the break line moves on, then breaks");
+
+    // Section marks: First / [mark into 2 columns] / Next / [mark] — Next follows First directly.
+    let cont = |cols: u16| Arc::new(Section { start: SectionStart::Continuous, columns: cols, ..Default::default() });
+    let mut d = doc(&[("First", None)]);
+    single(&mut d, "Arial", 22);
+    let mut m1 = Paragraph::new("", Arc::default());
+    m1.section = Some(cont(1));
+    let mut m2 = Paragraph::new("", Arc::default());
+    m2.section = Some(cont(2));
+    d.body.push(Block::para(m1));
+    d.body.push(Block::para(Paragraph::new("Next", Arc::default())));
+    d.body.push(Block::para(m2));
+    let l = Engine::new().layout(&d);
+    assert_eq!(l.pages.len(), 1, "the last paragraph's continuous break lays out the last section");
+    let tops = l_tops(&l);
+    assert!((tops[2] - tops[0] - 12.65).abs() < 0.1, "the section mark takes no height: {tops:?}");
+}
