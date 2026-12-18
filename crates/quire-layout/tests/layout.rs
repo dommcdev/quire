@@ -3679,3 +3679,17 @@ fn floating_table_with_a_tall_row_splits() {
     let l = Engine::new().layout(&d);
     assert!(l.pages.len() >= 2, "{} pages", l.pages.len());
 }
+
+/// A page break ending the last paragraph starts no empty page in Word 2013+ mode; in mode 14
+/// the paragraph mark after it makes one.
+#[test]
+fn trailing_page_break_page_by_compat_mode() {
+    let pages = |mode: u8| {
+        let mut d = doc(&[("Only\u{000C}", None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.settings).compat_mode = mode;
+        Engine::new().layout(&d).pages.len()
+    };
+    assert_eq!(pages(15), 1);
+    assert_eq!(pages(14), 2);
+}

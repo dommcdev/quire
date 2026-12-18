@@ -2278,7 +2278,10 @@ impl<'a> Paginator<'a> {
             }
             if end >= n {
                 let n = pl.lines.len();
-                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() {
+                // A page break ending the document's last paragraph starts no page of its own in
+                // Word 2013+ (compatibility mode 15); earlier modes put the paragraph mark there.
+                let last_block = path.len() == 1 && path[0] as usize + 1 == doc.body.len() && doc.settings.compat_mode >= 15;
+                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block {
                     self.new_page(eng, true);
                     self.after_pg_brk = true;
                     self.prev = None;
