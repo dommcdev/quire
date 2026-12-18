@@ -3629,3 +3629,19 @@ fn cross_reference_errors_and_character_styleref() {
     assert!(texts.contains(&"Key".to_string()), "{texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("Error! Use the Home tab to apply No Such")), "{texts:?}");
 }
+
+/// Distributed alignment spreads a line's room between all its characters, last line too.
+#[test]
+fn distributed_lines_spread_between_characters() {
+    let mut d = doc(&[("This is qd.", None)]);
+    single(&mut d, "Arial", 22);
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).props.align = Some(Align::Distribute);
+    }
+    let l = Engine::new().layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    let frags: Vec<_> = pl.frags.iter().filter(|f| f.line == 0).collect();
+    assert_eq!(frags.len(), 11, "one fragment per character");
+    let last = frags.last().unwrap();
+    assert!((last.x + last.w - pl.width).abs() < 0.5, "the last character ends at the right edge: {} vs {}", last.x + last.w, pl.width);
+}

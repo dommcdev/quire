@@ -645,7 +645,23 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 && geom.expand_shift_return
                 && range.end > range.start
                 && cl[range.end - 1].kind == Kind::LineBreak;
-            if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
+            if geom.align == Align::Distribute && free > EPS && content_end > s_start + 1 {
+                // Distributed: the room goes between every two characters after the last tab,
+                // on every line (Word).
+                let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
+                let gaps = content_end.saturating_sub(after_tab + 1);
+                if gaps > 0 {
+                    let per = free / gaps as f32;
+                    let mut add = 0.0;
+                    for k in after_tab..s_end {
+                        xs[k] += add;
+                        if k + 1 < content_end {
+                            add += per;
+                        }
+                    }
+                    seg_right += add;
+                }
+            } else if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
@@ -673,7 +689,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                 }
             }
             if idx == 0 {
-                first_start_x += if geom.align == Align::Justify { 0.0 } else { shift };
+                first_start_x += if matches!(geom.align, Align::Justify | Align::Distribute) { 0.0 } else { shift };
             }
             if s_end > s_start || idx == 0 {
                 right = right.max(seg_right);
@@ -825,7 +841,7 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
         });
         top = h;
     }
-    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space);
+    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute);
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
 }
 
@@ -968,7 +984,10 @@ fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
     w
 }
 
-fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
+/// `spaced`: characters may sit apart (distributed lines), so any gap starts a new fragment.
+#[allow(clippy::too_many_arguments)]
+fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool, spaced: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
+    let slack = if spaced { 0.01 } else { 0.75 };
     let cl = &shaped.clusters;
     let mut frags = Vec::new();
     let mut objs = Vec::new();
@@ -1062,7 +1081,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 continue;
             }
             match &mut cur {
-                Some(f) if f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= 0.75 => {
+                Some(f) if f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
                     f.bytes.end = c.end;
                     f.w = xs[k] + advs[k] - f.x;
                 }

@@ -390,6 +390,8 @@ pub enum Align {
     Center,
     Right,
     Justify,
+    /// Justified with the extra room spread between all characters, last line too (`distribute`).
+    Distribute,
 }
 
 impl Align {
@@ -397,7 +399,8 @@ impl Align {
         match s {
             "center" => Align::Center,
             "right" | "end" => Align::Right,
-            "both" | "distribute" | "justify" => Align::Justify,
+            "both" | "justify" => Align::Justify,
+            "distribute" => Align::Distribute,
             _ => Align::Left,
         }
     }
@@ -408,6 +411,7 @@ impl Align {
             Align::Center => "center",
             Align::Right => "right",
             Align::Justify => "both",
+            Align::Distribute => "distribute",
         }
     }
 }

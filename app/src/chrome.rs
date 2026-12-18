@@ -921,7 +921,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Align::Left => &ic::FORMAT_ALIGN_LEFT,
         Align::Center => &ic::FORMAT_ALIGN_CENTER,
         Align::Right => &ic::FORMAT_ALIGN_RIGHT,
-        Align::Justify => &ic::FORMAT_ALIGN_JUSTIFY,
+        Align::Justify | Align::Distribute => &ic::FORMAT_ALIGN_JUSTIFY,
     };
     let icon_btn = |i: &'static Icon, label: &'static str| row().size(30.0, 30.0).center().radius(4.0).hover(theme::hover()).child(icon(i, 20.0).color(theme::icon())).help(label).label(label);
     let color_btn = |i: &'static Icon, label: &'static str, bar: Color| {

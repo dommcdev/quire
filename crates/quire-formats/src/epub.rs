@@ -126,7 +126,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
                     let align = match rp.align {
                         Some(Align::Center) => " style=\"text-align:center\"",
                         Some(Align::Right) => " style=\"text-align:right\"",
-                        Some(Align::Justify) => " style=\"text-align:justify\"",
+                        Some(Align::Justify | Align::Distribute) => " style=\"text-align:justify\"",
                         _ => "",
                     };
                     if let Some(id) = id {

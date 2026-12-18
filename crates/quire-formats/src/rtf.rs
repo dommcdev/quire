@@ -584,6 +584,7 @@ pub fn write(doc: &Document) -> Vec<u8> {
             Some(Align::Center) => out.push_str("\\qc"),
             Some(Align::Right) => out.push_str("\\qr"),
             Some(Align::Justify) => out.push_str("\\qj"),
+            Some(Align::Distribute) => out.push_str("\\qd"),
             _ => out.push_str("\\ql"),
         }
         if let Some(v) = rp.indent_left {

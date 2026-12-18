@@ -283,7 +283,8 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                 p.props.align = Some(match b {
                     1 => Align::Center,
                     2 => Align::Right,
-                    3 | 4 => Align::Justify,
+                    3 => Align::Justify,
+                    4 => Align::Distribute,
                     _ => Align::Left,
                 })
             }
