@@ -4156,3 +4156,46 @@ fn row_heights_add_cell_margins_and_borders() {
     assert!((d(HeightRule::Exact, 100, true) - 6.0).abs() < 0.1, "{}", d(HeightRule::Exact, 100, true));
     assert!((d(HeightRule::Exact, 0, false)).abs() < 0.1, "{}", d(HeightRule::Exact, 0, false));
 }
+
+/// A three-line paragraph with two lines' room left can't keep both a widow and an orphan
+/// control: all of it moves on (Word).
+#[test]
+fn three_line_paragraph_moves_whole_under_widow_control() {
+    let mut d = doc(&[]);
+    single(&mut d, "Times New Roman", 24);
+    d.body.clear();
+    for i in 0..44 {
+        d.body.push(Block::para(Paragraph::new(&format!("Line {i}"), Arc::default())));
+    }
+    let mut three = Paragraph::new(&"Words that wrap across three lines of the page here. ".repeat(4), Arc::default());
+    three.props.widow_control = Some(true);
+    d.body.push(Block::para(three));
+    let l = Engine::new().layout(&d);
+    let lines_on = |pg: usize| l.pages[pg].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.as_slice() == [44]).then(|| pp.lines.len()) } else { None }).sum::<usize>();
+    assert_eq!((lines_on(0), lines_on(1)), (0, 3));
+}
+
+/// An anchored text box sized to its text (`a:spAutoFit`) grows to hold it, and text wraps
+/// around the grown box (Word).
+#[test]
+fn auto_fit_text_box_grows_to_its_text() {
+    let mut d = doc(&[("", None), ("Beside", None)]);
+    single(&mut d, "Arial", 22);
+    let mut part_text = Vec::new();
+    for _ in 0..6 {
+        part_text.push(Block::para(Paragraph::new("Box line", Arc::default())));
+    }
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0], rot: 0.0, flip_h: false, flip_v: false, geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None, line: None, line_w: 0.0, image: None, text: part_text, insets: [0.0; 4], v_align: VAlign::Top,
+        fit_text: false, no_wrap: false, text_rot: 0.0, warp: None, effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor { wrap: Wrap::Square, rel_x: AnchorRel::Column, rel_y: AnchorRel::Paragraph, dist: [0; 4], ..Default::default() };
+    let drawing = Drawing { cx: 12_700 * 144, cy: 12_700 * 20, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "<wps:bodyPr><a:spAutoFit/></wps:bodyPr>".into() };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let l = Engine::new().layout(&d);
+    let h = l.pages[0].items.iter().find_map(|i| if let Item::Shape { h, .. } = i { Some(*h) } else { None }).unwrap();
+    assert!(h > 70.0, "grown to six lines: {h}");
+}

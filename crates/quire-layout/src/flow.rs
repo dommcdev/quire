@@ -315,7 +315,28 @@ fn floating_images(
             },
             _ => continue,
         };
-        let (w, h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
+        let (w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
+        // A text box sized to its text (`a:spAutoFit`) grows to hold it as laid out (Word).
+        let mut grown: Option<Arc<Drawing>> = None;
+        if let Inline::Shape(d) = obj
+            && d.parts.len() == 1
+            && !d.parts[0].text.is_empty()
+            && d.source_xml.contains("<a:spAutoFit")
+            && !d.source_xml.contains("vert=\"vert")
+        {
+            let part = &d.parts[0];
+            let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
+            let ins = part.insets.map(|i| i + half);
+            let iw = (w * part.rect[2] - ins[0] - ins[2]).max(4.0);
+            let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
+            let need = th + ins[1] + ins[3];
+            if need > h + 0.5 {
+                h = need;
+                let mut g = (**d).clone();
+                g.cy = units::pt_to_emu(h);
+                grown = Some(Arc::new(g));
+            }
+        }
         let in_cell_box = cell_w.filter(|_| a.layout_in_cell);
         let (rx0, rx1) = if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
@@ -397,7 +418,7 @@ fn floating_images(
         let front = a.wrap == Wrap::None && !a.behind;
         match obj {
             Inline::Image(img) => out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front }),
-            Inline::Shape(d) => out.push(drawing_item(eng, doc, d, x - fr.ox, y - fr.oy, Some(src), front)),
+            Inline::Shape(d) => out.push(drawing_item(eng, doc, grown.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), front)),
             _ => {}
         }
         if a.wrap != Wrap::None {
@@ -2339,6 +2360,11 @@ impl<'a> Paginator<'a> {
                     end = 0;
                 } else if n - end == 1 && end - start >= 2 && !(start == 0 && end - start == 2 && self.at_top) {
                     end -= 1;
+                    // Moving a line on for the widow would leave the first line alone: a
+                    // three-line paragraph can't split, so all of it moves (Word).
+                    if start == 0 && end == 1 {
+                        end = 0;
+                    }
                 }
             }
             // Word 2013+ doesn't end a page inside a hyphenated word: that line moves on too.
