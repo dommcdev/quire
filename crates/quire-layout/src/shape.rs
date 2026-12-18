@@ -140,6 +140,23 @@ pub struct Shaped {
     pub mark_style: u16,
 }
 
+impl Shaped {
+    /// The text of each text object (a field result, note mark…) in paragraph order, a field
+    /// broken into words for line breaking joined back together.
+    pub fn object_texts(&self) -> Vec<String> {
+        let mut out: Vec<(u32, String)> = Vec::new();
+        for c in &self.clusters {
+            let Kind::Object(k) = c.kind else { continue };
+            let Some(ObjBox::Text { text, .. }) = self.objects.get(k as usize) else { continue };
+            match out.last_mut() {
+                Some((at, t)) if *at == c.start => t.push_str(text),
+                _ => out.push((c.start, text.to_string())),
+            }
+        }
+        out.into_iter().map(|(_, t)| t).collect()
+    }
+}
+
 /// What shaping needs from the document for one paragraph.
 pub struct ShapeInput<'a> {
     pub para: &'a Paragraph,
@@ -658,6 +675,49 @@ impl Shaper {
                 &langs,
                 doc.settings.do_not_hyphenate_caps,
             );
+        }
+        // A field's result breaks across lines like text (Word): it shapes as one object per word,
+        // each keeping its trailing spaces, with a break allowed before all but the first.
+        if clusters.iter().any(|c| matches!(c.kind, Kind::Object(k) if matches!(para.objects.get(k as usize), Some(Inline::Field(_))) && matches!(objects.get(k as usize), Some(ObjBox::Text { text, .. }) if text.trim_end().contains(' '))))
+        {
+            let mut out = Vec::with_capacity(clusters.len() + 8);
+            for c in std::mem::take(&mut clusters) {
+                let Kind::Object(k) = c.kind else {
+                    out.push(c);
+                    continue;
+                };
+                let (Some(Inline::Field(_)), Some(ObjBox::Text { text: t, style, .. })) = (para.objects.get(k as usize), objects.get(k as usize).cloned()) else {
+                    out.push(c);
+                    continue;
+                };
+                let mut pieces: Vec<&str> = Vec::new();
+                let mut start = 0;
+                let b = t.as_bytes();
+                for i in 1..b.len() {
+                    if b[i - 1] == b' ' && b[i] != b' ' {
+                        pieces.push(&t[start..i]);
+                        start = i;
+                    }
+                }
+                pieces.push(&t[start..]);
+                if pieces.len() < 2 {
+                    out.push(c);
+                    continue;
+                }
+                let st = styles[style as usize].clone();
+                for (n, piece) in pieces.iter().enumerate() {
+                    let w = self.measure(piece, &st);
+                    let idx = if n == 0 {
+                        objects[k as usize] = ObjBox::Text { text: (*piece).into(), style, w };
+                        k
+                    } else {
+                        objects.push(ObjBox::Text { text: (*piece).into(), style, w });
+                        (objects.len() - 1) as u16
+                    };
+                    out.push(Cluster { adv: w, kind: Kind::Object(idx), break_before: if n == 0 { c.break_before } else { true }, hyphen: 0, ..c.clone() });
+                }
+            }
+            clusters = out;
         }
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mark_ascent, mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());

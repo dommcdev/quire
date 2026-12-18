@@ -1721,11 +1721,7 @@ fn word_field_evaluation_engine() {
             Item::Para(pp) => Some(pp),
             _ => None,
         })
-        .flat_map(|pp| pp.layout.shaped.objects.iter())
-        .filter_map(|o| match o {
-            quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()),
-            _ => None,
-        })
+        .flat_map(|pp| pp.layout.shaped.object_texts())
         .collect();
     assert_eq!(hf_objs, vec!["INTRODUCTION", "1", "I"]);
 
@@ -1737,11 +1733,7 @@ fn word_field_evaluation_engine() {
             Item::Para(pp) if pp.path.as_slice() == [1] => Some(pp),
             _ => None,
         })
-        .flat_map(|pp| pp.layout.shaped.objects.iter())
-        .filter_map(|o| match o {
-            quire_layout::ObjBox::Text { text, .. } => Some(text.to_string()),
-            _ => None,
-        })
+        .flat_map(|pp| pp.layout.shaped.object_texts())
         .collect();
     assert_eq!(
         body_objs,
@@ -3630,7 +3622,7 @@ fn cross_reference_errors_and_character_styleref() {
         .items
         .iter()
         .chain(l.pages[0].hf_items.iter())
-        .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.objects.iter().filter_map(|o| if let ObjBox::Text { text, .. } = o { Some(text.to_string()) } else { None }).collect::<Vec<_>>()) } else { None })
+        .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.object_texts()) } else { None })
         .flatten()
         .collect();
     assert!(texts.contains(&"Error! Bookmark not defined.".to_string()), "{texts:?}");
@@ -3645,7 +3637,9 @@ fn cross_reference_errors_and_character_styleref() {
         .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.objects.iter().filter_map(|o| if let ObjBox::Text { text, style, .. } = o { Some((text.to_string(), pp.layout.shaped.styles[*style as usize].bold)) } else { None }).collect::<Vec<_>>()) } else { None })
         .flatten()
         .collect();
-    assert!(bold.iter().all(|(t, b)| *b == t.starts_with("Error!")), "{bold:?}");
+    assert!(bold.iter().all(|(t, b)| *b == (t != "Key")), "{bold:?}");
+    // A long result breaks across lines like text: it shapes as one object per word.
+    assert!(bold.iter().any(|(t, _)| t == "Bookmark "), "{bold:?}");
 }
 
 /// Distributed alignment spreads a line's room between all its characters, last line too.
