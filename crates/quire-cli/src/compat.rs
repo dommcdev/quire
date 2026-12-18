@@ -1338,6 +1338,20 @@ fn check_one(path: &Path, stem: &str, work: &Path, dpi: u32, use_lo: bool, diff_
     fs::write(&pdf_rt, quire_pdf::export(&rt_doc, &rt_layout, eng).map_err(|e| format!("pdf rt: {e}"))?).map_err(|e| e.to_string())?;
 
     let rt_diff = compare_pdfs(&pdf_orig, &pdf_rt, work, &format!("{stem}.rt"), dpi, diff_out)?;
+
+    // Word's PDF export leaves markup out by default (`wdExportDocumentContent`): references show
+    // the document with its tracked changes accepted.
+    let (pdf_orig, layout) = if doc.changes().is_empty() {
+        (pdf_orig, layout)
+    } else {
+        let mut fin = doc.clone();
+        fin.resolve_changes(None, true);
+        eng.clear_cache();
+        let fin_layout = eng.layout(&fin);
+        let pdf_fin = work.join(format!("{stem}.final.pdf"));
+        fs::write(&pdf_fin, quire_pdf::export(&fin, &fin_layout, eng).map_err(|e| format!("pdf final: {e}"))?).map_err(|e| e.to_string())?;
+        (pdf_fin, fin_layout)
+    };
     let mut rt_failed = true;
     let rt_str = if rt_diff.pages_a != rt_diff.pages_b {
         format!("FAIL {}p/{}p", rt_diff.pages_a, rt_diff.pages_b)
