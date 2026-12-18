@@ -484,6 +484,7 @@ fn wordart_follows_its_curve() {
         anchor: Some(anchor),
         parts: vec![part],
         chart_data: None,
+        pad: [0.0; 4],
         source_xml: "".into(),
     };
     if let Block::Para(p) = &mut d.body[0] {
@@ -648,6 +649,7 @@ fn wordart_wave_and_envelope_warps() {
             anchor: Some(anchor),
             parts: vec![part],
             chart_data: None,
+            pad: [0.0; 4],
             source_xml: "".into(),
         };
         if let Block::Para(p) = &mut d.body[0] {
@@ -3716,7 +3718,7 @@ fn shape_running_past_the_page_takes_its_paragraph_along() {
     let mut d = doc(&paras);
     single(&mut d, "Arial", 22);
     let anchor = Anchor { rel_y: AnchorRel::Paragraph, y: 0, ..Default::default() };
-    let shape = Drawing { cx: 914_400, cy: 3 * 914_400, anchor: Some(anchor), parts: Vec::new(), chart_data: None, source_xml: "".into() };
+    let shape = Drawing { cx: 914_400, cy: 3 * 914_400, anchor: Some(anchor), parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
     if let Block::Para(p) = &mut d.body[40] {
         Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(shape)), &Arc::default());
     }
@@ -3790,7 +3792,7 @@ fn text_box_text_clears_half_the_outline() {
             effects: ShapeEffects::default(),
         };
         let anchor = Anchor { wrap: Wrap::None, x: 12_700 * 100, y: 12_700 * 100, rel_x: AnchorRel::Page, rel_y: AnchorRel::Page, ..Default::default() };
-        let drawing = Drawing { cx: 12_700 * 200, cy: 12_700 * 100, anchor: Some(anchor), parts: vec![part], chart_data: None, source_xml: "".into() };
+        let drawing = Drawing { cx: 12_700 * 200, cy: 12_700 * 100, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: "".into() };
         if let Block::Para(p) = &mut d.body[0] {
             Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
         }

@@ -417,8 +417,8 @@ impl Shaper {
                     floating: img.anchor.is_some(),
                 },
                 Inline::Shape(d) => ObjBox::Shape {
-                    w: units::emu_to_pt(d.cx),
-                    h: units::emu_to_pt(d.cy),
+                    w: units::emu_to_pt(d.cx) + d.pad[0] + d.pad[2],
+                    h: units::emu_to_pt(d.cy) + d.pad[1] + d.pad[3],
                     floating: d.anchor.is_some(),
                 },
                 Inline::Field(f) => {

@@ -1756,7 +1756,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
         warp: None,
         effects: ShapeEffects::default(),
     };
-    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, source_xml: xml.into() }
+    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: xml.into() }
 }
 
 /// Builds a clean inline DrawingML preset shape (`rect`, `roundRect`, `ellipse`, `diamond`,
@@ -1843,7 +1843,7 @@ pub fn preset_shape(
         warp: None,
         effects,
     };
-    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, source_xml: xml.into() }
+    Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: xml.into() }
 }
 
 /// Builds OOXML `c:chartSpace` XML for a chart's data.
@@ -1916,6 +1916,7 @@ pub fn chart_drawing(
             part_path: None,
             dirty: false,
         }),
+        pad: [0.0; 4],
         source_xml: xml.into(),
     }
 }

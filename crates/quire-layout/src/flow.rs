@@ -833,7 +833,8 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         let baseline = oy + l.top + l.baseline;
         let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
-        out.push(drawing_item(eng, doc, d, x + o.x, baseline - units::emu_to_pt(d.cy), Some(src), true));
+        // Inside the room its effects take (`pad`).
+        out.push(drawing_item(eng, doc, d, x + o.x + d.pad[0], baseline - units::emu_to_pt(d.cy) - d.pad[3], Some(src), true));
     }
 }
 

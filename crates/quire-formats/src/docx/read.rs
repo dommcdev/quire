@@ -1767,7 +1767,7 @@ impl Reader<'_> {
             warp: None,
             effects: ShapeEffects::default(),
         };
-        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, source_xml: c.to_xml().into() })
+        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
     /// Legacy VML shapes, lines, groups, and text boxes (`v:rect`, `v:roundrect`, `v:oval`,
@@ -2072,7 +2072,7 @@ impl Reader<'_> {
                 return None;
             }
             let anchor = parse_vml_anchor(grp, &style, 0, 0);
-            return Some(Drawing { cx, cy, anchor, parts, chart_data: None, source_xml: c.to_xml().into() });
+            return Some(Drawing { cx, cy, anchor, parts, chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() });
         }
 
         // 2. Standalone VML shape (`v:rect`, `v:roundrect`, `v:oval`, `v:line`, `v:shape`).
@@ -2096,7 +2096,7 @@ impl Reader<'_> {
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
         let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], flip_h, flip_v);
-        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, source_xml: c.to_xml().into() })
+        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
@@ -2969,7 +2969,11 @@ impl Reader<'_> {
             return None;
         }
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        Some(Drawing { cx, cy, anchor, parts, chart_data, source_xml: source.to_xml().into() })
+        let pad = match container.child("wp:effectExtent") {
+            Some(e) if !anchored => ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0)),
+            _ => [0.0; 4],
+        };
+        Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
     }
 }
 

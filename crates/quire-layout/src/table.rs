@@ -664,6 +664,7 @@ fn layout_table_inner(
                         cy: units::pt_to_emu(ch),
                         anchor: None,
                         parts: Vec::new(),
+                        pad: [0.0; 4],
                         source_xml: "".into(),
                         chart_data: None,
                     });
@@ -728,6 +729,7 @@ fn layout_table_inner(
                             cy: units::pt_to_emu(ch),
                             anchor: None,
                             parts: vec![part],
+                            pad: [0.0; 4],
                             source_xml: "".into(),
                             chart_data: None,
                         });

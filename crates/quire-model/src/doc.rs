@@ -73,6 +73,9 @@ pub struct Drawing {
     pub parts: Vec<ShapePart>,
     /// Optional editable chart data when this drawing is a chart.
     pub chart_data: Option<ChartData>,
+    /// Room an in-line drawing's effects take beyond its box, in points (left, top, right,
+    /// bottom; `wp:effectExtent`): its line makes room for them.
+    pub pad: [f32; 4],
     /// The original `w:drawing` (or `mc:AlternateContent`) XML, written back as it was.
     pub source_xml: Arc<str>,
 }
