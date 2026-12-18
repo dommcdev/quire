@@ -568,15 +568,20 @@ fn layout_table_inner(
             }
             row_h += top_w;
         }
-        if ri + 1 == t.rows.len() {
-            row_h += cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max);
-        }
+        let bottom_w = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
+        row_h += bottom_w;
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
-            // An at-least height is for the row below its top border (Word).
+            // The height is for the text: an at-least row adds its cells' top and bottom margins
+            // and its borders; an exact one its top margin and the table's bottom border (measured
+            // in Word).
+            // (An exact row's top border is inside its height; the table's bottom border adds
+            // below the last.)
+            let top = cells.iter().map(|c| c.mt - top_w).fold(0.0, f32::max);
+            let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
             row_h = match rule {
-                HeightRule::Exact => h,
-                _ => row_h.max(h + top_w),
+                HeightRule::Exact => h + top + bottom_w,
+                _ => row_h.max(h + both + bottom_w),
             };
         }
         rows.push((cells, row_h.max(1.0)));

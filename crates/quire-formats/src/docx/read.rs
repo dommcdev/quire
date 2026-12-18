@@ -1275,6 +1275,18 @@ impl Reader<'_> {
             if cells.is_empty() {
                 continue;
             }
+            // The row's exceptions to the table's cell margins (`w:tblPrEx/w:tblCellMar`) apply to
+            // its cells that don't set their own.
+            if let Some(ex) = tr.child("w:tblPrEx").and_then(|x| x.child("w:tblCellMar")) {
+                let m = read_margins(ex);
+                for c in &mut cells {
+                    let cm = &mut c.props.margins;
+                    cm.top = cm.top.or(m.top);
+                    cm.left = cm.left.or(m.left);
+                    cm.bottom = cm.bottom.or(m.bottom);
+                    cm.right = cm.right.or(m.right);
+                }
+            }
             rows.push(Row { props: rp, cells });
         }
         if rows.is_empty() {

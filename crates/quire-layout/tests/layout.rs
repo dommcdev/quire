@@ -2207,17 +2207,14 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
         frag_w(&l_default)
     );
 
-    // 2. w:suppressSpBfAfterPgBrk drops space_before after an explicit page break.
+    // 2. w:suppressSpBfAfterPgBrk drops space_before after an explicit page break (one that
+    //    keeps it: a paragraph's own page break before Word 2013).
     let mut d_sb = Document::default();
+    Arc::make_mut(&mut d_sb.settings).compat_mode = 14;
     let mut p2 = Paragraph::new("Top of page 2", Arc::default());
     p2.props.space_before = Some(720); // 36pt
-    d_sb.body = vec![
-        Block::para(Paragraph::new(
-            &format!("Page 1{PAGE_BREAK}"),
-            Arc::default(),
-        )),
-        Block::para(p2),
-    ];
+    p2.props.page_break_before = Some(true);
+    d_sb.body = vec![Block::para(Paragraph::new("Page 1", Arc::default())), Block::para(p2)];
     let l_keep = eng.layout(&d_sb);
     let mut d_drop = d_sb.clone();
     Arc::make_mut(&mut d_drop.settings).suppress_sp_bf_after_pg_brk = true;
@@ -2584,7 +2581,8 @@ fn page_break_before_next_page_section_break_does_not_add_blank_page() {
 
     // A full-page table followed by an empty section-break paragraph: the mark doesn't spill.
     let mut t = Table::new(1, 1, 9000, Arc::default());
-    t.rows[0].props.height = Some((12960, HeightRule::Exact));
+    // (Just under the page: the table's bottom border adds below an exact row.)
+    t.rows[0].props.height = Some((12940, HeightRule::Exact));
     let mut d4 = Document::default();
     d4.body = vec![
         Block::Table(Arc::new(t)),
@@ -4099,4 +4097,62 @@ fn section_vertical_alignment() {
     assert!((center[0] - (72.0 + (648.0 - 2.0 * 12.65) / 2.0)).abs() < 0.2, "{center:?}");
     let both = tops("both");
     assert!((both[0] - 72.0).abs() < 0.1 && (both[1] + 12.65 - 720.0).abs() < 0.2, "{both:?}");
+}
+
+/// Space before at the top of a page: dropped where the text flowed on and after a page break
+/// (`w:br`); after the paragraph's own `pageBreakBefore` only from Word 2013 (measured in Word).
+#[test]
+fn space_before_at_the_top_of_a_page() {
+    let top = |mode: u8, own: bool| {
+        let mut d = doc(&[("Before", None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.settings).compat_mode = mode;
+        let mut head = Paragraph::new("Head", Arc::default());
+        head.props.space_before = Some(480);
+        if own {
+            head.props.page_break_before = Some(true);
+        } else if let Block::Para(p) = &mut d.body[0] {
+            let p = Arc::make_mut(p);
+            let at = p.len();
+            p.insert_str(at, "\u{000C}", &Arc::default());
+        }
+        d.body.push(Block::para(head));
+        let l = Engine::new().layout(&d);
+        l.pages[1].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.oy + pp.layout.lines[0].top) } else { None }).unwrap()
+    };
+    assert!((top(15, false) - 72.0).abs() < 0.1, "page break: {}", top(15, false));
+    assert!((top(14, false) - 72.0).abs() < 0.1, "page break, mode 14: {}", top(14, false));
+    assert!((top(15, true) - 72.0).abs() < 0.1, "page break before, mode 15: {}", top(15, true));
+    assert!((top(14, true) - 96.0).abs() < 0.1, "page break before, mode 14 keeps it: {}", top(14, true));
+}
+
+/// A row height is for the text: an at-least row adds its cells' top and bottom margins and its
+/// borders; an exact one its top margin and top border (measured in Word).
+#[test]
+fn row_heights_add_cell_margins_and_borders() {
+    let height = |rule: HeightRule, margin: i32, border: bool| {
+        let mut d = doc(&[("Before", None)]);
+        single(&mut d, "Arial", 22);
+        let mut t = Table::new(1, 1, 5000, Arc::default());
+        t.props.cell_margins = Margins { top: Some(margin), bottom: Some(margin), left: Some(108), right: Some(108) };
+        if border {
+            let b = Border { style: BorderStyle::Single, size: 8, space: 0, color: Color::Auto };
+            t.props.borders = Some(Borders { top: Some(b), bottom: Some(b), ..Default::default() });
+        } else {
+            t.props.borders = Some(Borders::default());
+        }
+        t.rows[0].props.height = Some((540, rule));
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Cell", Arc::default()))];
+        d.body.push(Block::Table(Arc::new(t)));
+        d.body.push(Block::para(Paragraph::new("After", Arc::default())));
+        let tops = l_tops(&Engine::new().layout(&d));
+        tops.last().copied().unwrap() - tops[0] - 12.65
+    };
+    // Against a plain 27pt at-least row (as Word's renders differ).
+    let base = height(HeightRule::AtLeast, 0, false);
+    let d = |r: HeightRule, m: i32, b: bool| height(r, m, b) - base;
+    assert!((d(HeightRule::AtLeast, 100, false) - 10.0).abs() < 0.1, "{}", d(HeightRule::AtLeast, 100, false));
+    assert!((d(HeightRule::AtLeast, 100, true) - 12.0).abs() < 0.1, "{}", d(HeightRule::AtLeast, 100, true));
+    assert!((d(HeightRule::Exact, 100, true) - 6.0).abs() < 0.1, "{}", d(HeightRule::Exact, 100, true));
+    assert!((d(HeightRule::Exact, 0, false)).abs() < 0.1, "{}", d(HeightRule::Exact, 0, false));
 }

@@ -2117,6 +2117,8 @@ impl<'a> Paginator<'a> {
         if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
             self.new_page(eng, true);
             self.after_pg_brk = true;
+            // From Word 2013 the paragraph's own page break drops its space before too.
+            self.explicit_top = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
         }
         // A wrapping shape placed down from its paragraph that would run past the bottom margin
         // takes the paragraph on to the next page with it (Word).
@@ -2423,6 +2425,9 @@ impl<'a> Paginator<'a> {
                 if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block {
                     self.new_page(eng, true);
                     self.after_pg_brk = true;
+                    // A page break (`w:br`) drops the next paragraph's space before, as a page the
+                    // text flowed onto does (measured in Word, modes 14 and 15).
+                    self.explicit_top = false;
                     self.prev = None;
                     return;
                 }
@@ -2437,6 +2442,7 @@ impl<'a> Paginator<'a> {
             if page_break {
                 self.new_page(eng, true);
                 self.after_pg_brk = true;
+                self.explicit_top = false;
             } else {
                 self.advance(eng, col_break);
             }
