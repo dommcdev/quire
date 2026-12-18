@@ -3969,3 +3969,98 @@ fn page_break_lines_and_section_marks() {
     let tops = l_tops(&l);
     assert!((tops[2] - tops[0] - 12.65).abs() < 0.1, "the section mark takes no height: {tops:?}");
 }
+
+fn float_box(x_pt: f32, w_pt: f32, h_pt: f32, rel_y_off: f32, pad: [f32; 4]) -> Inline {
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: Vec::new(),
+        insets: [0.0; 4],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor { wrap: Wrap::Square, x: (x_pt * 12_700.0) as i64, y: (rel_y_off * 12_700.0) as i64, rel_x: AnchorRel::Column, rel_y: AnchorRel::Paragraph, dist: [0; 4], ..Default::default() };
+    Inline::Shape(Arc::new(Drawing { cx: (w_pt * 12_700.0) as i64, cy: (h_pt * 12_700.0) as i64, anchor: Some(anchor), parts: vec![part], chart_data: None, pad, source_xml: "".into() }))
+}
+
+/// Wrapping around floats (all measured in Word): a line takes a gap as narrow as its first word
+/// (an empty one any gap); before Word 2013 an offset from the column counts from where the anchor
+/// paragraph's line starts after earlier floats; and text keeps clear of a float's effect extent.
+#[test]
+fn wrapping_narrow_gaps_legacy_column_offsets_and_effect_extents() {
+    // Two 216pt floats with a 36pt gap: five empty paragraphs and then "XT" stay beside them.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    if let Block::Para(p) = &mut d.body[0] {
+        let p = Arc::make_mut(p);
+        p.insert_object(0, float_box(0.0, 216.0, 266.0, 0.0, [0.0; 4]), &Arc::default());
+        let at = p.len();
+        p.insert_object(at, float_box(252.0, 216.0, 266.0, 0.0, [0.0; 4]), &Arc::default());
+    }
+    for _ in 0..5 {
+        d.body.push(Block::para(Paragraph::new("", Arc::default())));
+    }
+    d.body.push(Block::para(Paragraph::new("XT", Arc::default())));
+    let l = Engine::new().layout(&d);
+    let xt = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp) } else { None }).last().unwrap();
+    assert!(xt.oy + xt.layout.lines[0].top < 200.0 && (xt.x + xt.layout.lines[0].left - 288.0).abs() < 0.5, "XT in the gap: {} {}", xt.oy, xt.x + xt.layout.lines[0].left);
+
+    // Mode 14: a box 45pt from the column, anchored beside a 216pt float, sits 45pt past it.
+    let mut d = doc(&[("", None), ("", None)]);
+    single(&mut d, "Arial", 22);
+    Arc::make_mut(&mut d.settings).compat_mode = 14;
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, float_box(0.0, 216.0, 266.0, 0.0, [0.0; 4]), &Arc::default());
+    }
+    if let Block::Para(p) = &mut d.body[1] {
+        Arc::make_mut(p).insert_object(0, float_box(45.0, 100.0, 20.0, 0.0, [0.0; 4]), &Arc::default());
+    }
+    let l = Engine::new().layout(&d);
+    let xs: Vec<f32> = l.pages[0].items.iter().filter_map(|i| if let Item::Shape { x, .. } = i { Some(*x) } else { None }).collect();
+    assert!(xs.iter().any(|x| (x - 333.0).abs() < 0.5), "{xs:?}");
+
+    // A float with 10pt of effects on its right keeps the text beside it 10pt further off.
+    let beside = |pad: f32| {
+        let mut d = doc(&[("", None), ("Text beside the box", None)]);
+        single(&mut d, "Arial", 22);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, float_box(0.0, 200.0, 50.0, 0.0, [0.0, 0.0, pad, 0.0]), &Arc::default());
+        }
+        let l = Engine::new().layout(&d);
+        let pp = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp) } else { None }).last().unwrap();
+        pp.x + pp.layout.lines[0].left
+    };
+    assert!((beside(10.0) - beside(0.0) - 10.0).abs() < 0.5, "{} {}", beside(0.0), beside(10.0));
+}
+
+/// A paragraph that is only a page break counts its space before when deciding whether it still
+/// starts on the page: pushed past the bottom margin by it, it moves on and breaks again.
+#[test]
+fn break_only_paragraph_counts_its_space_before() {
+    let pages = |before: u32| {
+        let mut d = doc(&[]);
+        single(&mut d, "Times New Roman", 24);
+        d.body.clear();
+        for i in 0..46 {
+            d.body.push(Block::para(Paragraph::new(&format!("Line {i}"), Arc::default())));
+        }
+        let mut brk = Paragraph::new("\u{000C}", Arc::default());
+        brk.props.space_before = Some(before as _);
+        d.body.push(Block::para(brk));
+        d.body.push(Block::para(Paragraph::new("After", Arc::default())));
+        Engine::new().layout(&d).pages.len()
+    };
+    assert_eq!(pages(0), 2);
+    assert_eq!(pages(280), 3);
+}

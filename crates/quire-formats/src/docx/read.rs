@@ -2350,7 +2350,7 @@ impl Reader<'_> {
             adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
             adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
         }
-        if !anchored && let Some(e) = container.child("wp:effectExtent") {
+        if let Some(e) = container.child("wp:effectExtent") {
             adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));
         }
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
@@ -2979,7 +2979,7 @@ impl Reader<'_> {
         }
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let pad = match container.child("wp:effectExtent") {
-            Some(e) if !anchored => ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0)),
+            Some(e) => ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0)),
             _ => [0.0; 4],
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })

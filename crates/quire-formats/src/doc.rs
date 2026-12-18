@@ -952,8 +952,14 @@ impl Pictures<'_> {
                 _ => AnchorRel::Column,
             };
         }
-        // Vertically the FSPA already has where Word put it (its alignment is laid out into
-        // it), measured from its anchor.
+        // Vertically, aligned to the margin or page it sits so; aligned to its paragraph the
+        // FSPA already has where Word put it.
+        if let Some(al) = shape.posv.and_then(align)
+            && matches!(shape.posrelv, Some(0) | Some(1))
+        {
+            a.align_y = Some(al);
+            a.rel_y = if shape.posrelv == Some(1) { AnchorRel::Page } else { AnchorRel::Margin };
+        }
         a
     }
 

@@ -201,6 +201,8 @@ pub(crate) struct Excl {
     y1: f32,
     full: bool,
     side: WrapSide,
+    /// Part of a wrap polygon (tight/through): text skips its narrow gaps.
+    poly: bool,
 }
 
 /// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
@@ -299,6 +301,8 @@ fn floating_images(
     if !para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
         return;
     }
+    // Areas from earlier paragraphs' floats (not this paragraph's own).
+    let earlier = excl.len();
     for ((off, _), obj) in para.text.match_indices(OBJ).zip(para.objects.iter()) {
         let (a, cx, cy) = match obj {
             Inline::Image(img) => match &img.anchor {
@@ -332,6 +336,21 @@ fn floating_images(
                 AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
                 _ => (top, top),
             }
+        };
+        // Before Word 2013 an offset from the column counts from where the anchor paragraph's
+        // line starts: right of earlier floats the text wraps around at its top (measured in Word).
+        let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+        let rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) {
+            let mut left = rx0;
+            loop {
+                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                if next <= left + 0.01 {
+                    break left;
+                }
+                left = next;
+            }
+        } else {
+            rx0
         };
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
@@ -383,13 +402,21 @@ fn floating_images(
         }
         if a.wrap != Wrap::None {
             let d = a.dist.map(units::emu_to_pt);
+            // Text keeps clear of the object's effects too (`wp:effectExtent`, measured in Word).
+            let pad = match obj {
+                Inline::Image(img) => img.adjust.pad,
+                Inline::Shape(s) => s.pad,
+                _ => [0.0; 4],
+            };
+            let d = [d[0] + pad[1], d[1] + pad[3], d[2] + pad[0], d[3] + pad[2]];
             if matches!(a.wrap, Wrap::Tight | Wrap::Through)
                 && let Some(pts) = a.wrap_polygon.as_deref()
                 && pts.len() >= 3
             {
-                polygon_excls(x, y, w, h, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // (A wrap polygon already takes in the effects.)
+                polygon_excls(x, y, w, h, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
             } else {
-                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side });
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
         }
     }
@@ -405,7 +432,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)]
     let py_min = poly.iter().map(|p| p.1).fold(f32::MAX, f32::min);
     let py_max = poly.iter().map(|p| p.1).fold(f32::MIN, f32::max);
     if py_max <= py_min + 0.1 {
-        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side });
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true });
         return;
     }
     let scanline = |sy: f32| -> Vec<(f32, f32)> {
@@ -456,7 +483,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)]
                 {
                     prev.y1 = y1;
                 } else {
-                    excl.push(Excl { x0, y0, x1, y1, full: false, side });
+                    excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true });
                 }
             }
         } else {
@@ -481,12 +508,12 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)]
                 }
             }
             for (x0, x1) in merged {
-                excl.push(Excl { x0, y0, x1, y1, full: false, side });
+                excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true });
             }
         }
     }
     if excl.len() == start_len {
-        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side });
+        excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true });
     }
 }
 
@@ -903,6 +930,7 @@ pub(crate) fn layout_unpaged(
                             left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
                             right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
                             largest_only: e.side == WrapSide::Largest,
+                    poly: e.poly,
                         })
                         .collect();
                     if !bands.is_empty() {
@@ -946,7 +974,7 @@ pub(crate) fn layout_unpaged(
                     ry += row.height;
                 }
                 let d = f.dist.map(pt);
-                box_excl.push(Excl { x0: fr.ox + x - d[0], x1: fr.ox + x + tw + d[1], y0: fr.oy + y0 - d[2], y1: fr.oy + y0 + th + d[3], full: false, side: WrapSide::BothSides });
+                box_excl.push(Excl { x0: fr.ox + x - d[0], x1: fr.ox + x + tw + d[1], y0: fr.oy + y0 - d[2], y1: fr.oy + y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 float_bottom = float_bottom.max(y0 + th);
                 prev = None;
             }
@@ -1293,9 +1321,23 @@ impl<'a> Paginator<'a> {
     fn place_frame(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, tf: &TextFrame, counter: &mut Counter) {
         let doc = self.doc;
         let fr = self.frame();
-        let width = if tf.w > 0.0 { tf.w } else { self.col_w };
+        let mut width = if tf.w > 0.0 { tf.w } else { self.col_w };
         let mut items = Vec::new();
-        let content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items);
+        let mut probe = counter.clone();
+        let mut content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items);
+        if tf.w <= 0.0 {
+            // A frame with no width fits its text (Word): its widest line.
+            let widest = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right).reduce(f32::max) } else { None }).fold(0.0f32, f32::max);
+            if widest > 0.0 && widest < width - 0.5 {
+                width = widest.ceil();
+                items.clear();
+                content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items);
+            } else {
+                *counter = probe;
+            }
+        } else {
+            *counter = probe;
+        }
         let h = match tf.h_rule {
             HeightRule::Exact if tf.h > 0.0 => tf.h,
             HeightRule::AtLeast => tf.h.max(content_h),
@@ -1340,7 +1382,8 @@ impl<'a> Paginator<'a> {
                 y1: y + h + tf.v_space,
                 full: tf.wrap == "notBeside",
                 side: WrapSide::BothSides,
-            });
+               poly: false,
+           });
         }
         self.at_top = false;
     }
@@ -1572,6 +1615,7 @@ impl<'a> Paginator<'a> {
                     left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
                     right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
                     largest_only: e.side == WrapSide::Largest,
+                    poly: e.poly,
                 })
                 .collect();
             if bands.is_empty() {
@@ -1988,7 +2032,8 @@ impl<'a> Paginator<'a> {
                         y1: self.y + cap_h - 1.0,
                         full: false,
                         side: WrapSide::Right,
-                    });
+                       poly: false,
+                   });
                 }
                 return;
             }
@@ -2099,7 +2144,8 @@ impl<'a> Paginator<'a> {
                     y1: self.y + cap_h - 1.0,
                     full: false,
                     side: WrapSide::Right,
-                });
+                   poly: false,
+               });
             }
         }
         let mut start = 0usize;
@@ -2173,8 +2219,9 @@ impl<'a> Paginator<'a> {
                 // An empty paragraph that only ends its section stays on a full page too.
                 let section_mark = para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
                 let room = self.bottom - self.footnote_h - notes_h - extra;
-                // (Its paragraph's space before doesn't count: that space goes at a page end.)
-                let line_top = if end == 0 { yy - before } else { yy };
+                // (A break opening a paragraph with more to come doesn't count its space before; a
+                // paragraph that is only a break does.)
+                let line_top = if end == 0 && n > 1 { yy - before } else { yy };
                 let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS;
                 if !fits && !(end == start && self.at_top) {
                     break;
@@ -2572,7 +2619,7 @@ impl<'a> Paginator<'a> {
                 }
                 y += row.height;
             }
-            self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides });
+            self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
             let pg = self.page_no();
             self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
             return;
@@ -2584,7 +2631,7 @@ impl<'a> Paginator<'a> {
         let mut placed_any = false;
         for row in &tl.rows {
             if placed_any && y + row.height > self.bottom + EPS {
-                self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides });
+                self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
                 self.advance(eng, false);
@@ -2604,7 +2651,7 @@ impl<'a> Paginator<'a> {
             y += row.height;
             placed_any = true;
         }
-        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides });
+        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
     }

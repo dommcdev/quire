@@ -297,16 +297,19 @@ pub struct Band {
     /// When set (`wp:wrapSquare/@wrapText="largest"`), only the widest open side of the line is
     /// used instead of flowing on both sides.
     pub largest_only: bool,
+    /// Part of a wrap polygon (tight/through): text skips gaps narrower than `MIN_WRAP` there.
+    pub poly: bool,
 }
 
-/// The narrowest a wrapped line segment may get before text skips it or moves below the object.
+/// The narrowest gap beside a wrap polygon that text takes.
 const MIN_WRAP: f32 = 54.0;
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
-/// horizontal spans `(left, right)` in left-to-right order.
-fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, Vec<(f32, f32)>) {
+/// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
+/// word (`need` wide) fits in it, however narrow; an empty line fits anywhere (measured in Word).
+fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
-    let min_w = MIN_WRAP.min(hi - lo);
+    let min_w = need.max(0.5).min(hi - lo);
     for _ in 0..16 {
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| b.top < t + h - EPS && b.bottom > t + EPS && b.right > lo && b.left < hi).collect();
@@ -330,6 +333,7 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32) -> (f32, Vec<(
                 .filter(|(a, c)| c > a)
                 .collect();
         }
+        let min_w = if over.iter().any(|b| b.poly) { min_w.max(MIN_WRAP.min(hi - lo)) } else { min_w };
         segs.retain(|&(a, c)| c - a >= min_w);
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
@@ -368,7 +372,18 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     loop {
         // Wrapping: this line's usable horizontal spans, and space to skip to clear objects.
         let lo = geom.left.min(geom.left + geom.first);
-        let (gap, spans) = if bands.is_empty() { (0.0, vec![(lo, full_right)]) } else { line_spans(bands, top, last_h, lo, full_right) };
+        let (gap, spans) = if bands.is_empty() {
+            (0.0, vec![(lo, full_right)])
+        } else {
+            // The line's first word (and a first line's label) must fit the span it takes.
+            let mut need = if first { label.as_ref().map_or(0.0, |l| l.width) } else { 0.0 };
+            let mut k = i;
+            while k < n && !(k > i && cl[k].break_before) && !matches!(cl[k].kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                need += advs[k];
+                k += 1;
+            }
+            line_spans(bands, top, last_h, lo, full_right, need)
+        };
         let indent = if first { geom.left + geom.first } else { geom.left };
         let line_start = i;
         let mut mandatory = false;

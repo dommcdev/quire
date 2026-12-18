@@ -207,8 +207,9 @@ pub struct ImageAdjust {
     pub rot: f32,
     pub flip_h: bool,
     pub flip_v: bool,
-    /// Room an in-line picture's effects and turning take beyond its box, in points (left, top,
-    /// right, bottom; `wp:effectExtent`): its line makes room for them.
+    /// Room a picture's effects and turning take beyond its box, in points (left, top,
+    /// right, bottom; `wp:effectExtent`): an in-line one's line makes room for them, and text
+    /// keeps clear of them around a floating one.
     pub pad: [f32; 4],
 }
 
