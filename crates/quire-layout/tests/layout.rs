@@ -4078,3 +4078,25 @@ fn break_only_paragraph_counts_its_space_before() {
     assert_eq!(pages(0), 2);
     assert_eq!(pages(280), 3);
 }
+
+/// A section's vertical alignment (`w:vAlign`) moves its pages' text: centred, to the bottom (the
+/// last line ending at the margin; an empty section-ending paragraph doesn't count), or justified
+/// with the free space shared between paragraphs (measured in Word).
+#[test]
+fn section_vertical_alignment() {
+    let tops = |va: &str| {
+        let mut d = doc(&[("One", None), ("Two", None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.final_section).extra = Some(format!("<w:vAlign w:val=\"{va}\"/>").into());
+        let l = Engine::new().layout(&d);
+        l_tops(&l)
+    };
+    let top = tops("top");
+    assert!((top[0] - 72.0).abs() < 0.1, "{top:?}");
+    let bottom = tops("bottom");
+    assert!((bottom[1] + 12.65 - 720.0).abs() < 0.2, "{bottom:?}");
+    let center = tops("center");
+    assert!((center[0] - (72.0 + (648.0 - 2.0 * 12.65) / 2.0)).abs() < 0.2, "{center:?}");
+    let both = tops("both");
+    assert!((both[0] - 72.0).abs() < 0.1 && (both[1] + 12.65 - 720.0).abs() < 0.2, "{both:?}");
+}

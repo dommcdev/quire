@@ -992,6 +992,16 @@ pub struct Section {
 impl Section {
     /// Line pitch (twips) of the section's line grid: `w:docGrid` with `w:type` `lines`,
     /// `linesAndChars` or `snapToChars` (kept verbatim in `extra`). `None` without a line grid.
+    /// Where the section's text sits on its pages (`w:vAlign`, kept in `extra`): `"center"`,
+    /// `"bottom"` or `"both"`; `None` for the top.
+    pub fn v_align(&self) -> Option<&str> {
+        let x = self.extra.as_deref()?;
+        let at = x.find("<w:vAlign ")?;
+        let tag = &x[at..at + x[at..].find('>')?];
+        let i = tag.find("w:val=\"")? + 7;
+        Some(&tag[i..i + tag[i..].find('"')?]).filter(|v| *v != "top")
+    }
+
     pub fn line_grid_pitch(&self) -> Option<Twips> {
         let x = self.extra.as_deref()?;
         let at = x.find("<w:docGrid")?;

@@ -1420,6 +1420,71 @@ impl<'a> Paginator<'a> {
         self.max_y = self.max_y.max(self.y);
     }
 
+    /// Moves the page's text down for a section centred or bottom-aligned on its pages
+    /// (`w:vAlign`). Pages with notes stay as they are.
+    fn valign_page(&mut self) {
+        if self.pageless_w.is_some() || self.footnote_h > 0.0 || self.out.pages.is_empty() {
+            return;
+        }
+        // The text's extent: its last non-empty line (an empty paragraph ending the section and
+        // space after don't count, measured in Word).
+        let content_bottom = self
+            .out
+            .pages
+            .last()
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|it| match it {
+                        Item::Para(pp) if !pp.layout.shaped.text.is_empty() && pp.lines.end > pp.lines.start => {
+                            let l = &pp.layout.lines[pp.lines.end as usize - 1];
+                            Some(pp.oy + l.top + l.height)
+                        }
+                        _ => None,
+                    })
+                    .fold(f32::MIN, f32::max)
+            })
+            .filter(|&b| b > f32::MIN)
+            .unwrap_or(self.y);
+        let free = self.bottom - content_bottom;
+        // The section the page belongs to (a next-page break has already begun the next one).
+        let si = self.out.pages.last().map_or(0, |p| p.section) as usize;
+        let sect = self.doc.sections().get(si).map(|s| s.1.clone()).unwrap_or_else(|| self.sect.clone());
+        let dy = match sect.v_align() {
+            Some("center") => free / 2.0,
+            Some("bottom") => free,
+            Some("both") => {
+                // Justified: the free space shared between the paragraphs.
+                let page = self.page();
+                let n = page.items.iter().filter(|it| matches!(it, Item::Para(pp) if !pp.layout.shaped.text.is_empty())).count();
+                if n < 2 || free <= 0.0 {
+                    return;
+                }
+                let step = free / (n - 1) as f32;
+                let mut k = 0;
+                page.items = page
+                    .items
+                    .iter()
+                    .map(|it| match it {
+                        Item::Para(pp) if !pp.layout.shaped.text.is_empty() => {
+                            let moved = offset(it, 0.0, step * k as f32);
+                            k += 1;
+                            moved
+                        }
+                        _ => it.clone(),
+                    })
+                    .collect();
+                return;
+            }
+            _ => return,
+        };
+        if dy <= 0.0 {
+            return;
+        }
+        let page = self.page();
+        page.items = page.items.iter().map(|it| offset(it, 0.0, dy)).collect();
+    }
+
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
         if let Some(pw) = self.pageless_w {
             if !self.out.pages.is_empty() {
@@ -1463,6 +1528,7 @@ impl<'a> Paginator<'a> {
         if !self.notes_done {
             self.finish_footnotes(eng);
         }
+        self.valign_page();
         let s = self.sect.clone();
         let pt = units::twips_to_pt;
         let number = self.next_number;
@@ -2667,6 +2733,7 @@ impl<'a> Paginator<'a> {
         }
         self.finish_column_seps();
         self.finish_footnotes(eng);
+        self.valign_page();
         // Drain any overflowing multi-page footnote continuation onto trailing pages.
         let mut guard = 0;
         while !self.footnote_cont.is_empty() && guard < 16 {
