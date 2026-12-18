@@ -121,6 +121,9 @@ pub struct Label {
     /// Word ascent/descent of the label font.
     pub ascent: f32,
     pub descent: f32,
+    /// The list level's own tab stop (`w:tab w:val="num"`), which the label's tab goes to even
+    /// past the hanging indent.
+    pub num_tab: Option<f32>,
 }
 
 #[derive(Clone, Debug)]
@@ -392,7 +395,10 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     let suffix = if lb.text.is_empty() { numbering::Suffix::Nothing } else { lb.suffix };
                     match suffix {
                         numbering::Suffix::Tab => {
-                            sx = next_tab(&geom, sx, Some(geom.left), right_edge).0;
+                            sx = match lb.num_tab.filter(|&t| t > sx + EPS) {
+                                Some(t) => t,
+                                None => next_tab(&geom, sx, Some(geom.left), right_edge).0,
+                            };
                         }
                         numbering::Suffix::Space => sx += lb.style.size * 0.28,
                         numbering::Suffix::Nothing => {}

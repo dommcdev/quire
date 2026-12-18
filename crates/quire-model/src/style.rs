@@ -218,34 +218,51 @@ impl StyleSheet {
     /// Resolved paragraph properties: defaults → style chain → numbering level → direct.
     pub fn resolve_para(&self, direct: &ParaProps, numbering: &Numbering) -> ParaProps {
         let mut out = self.default_para.clone();
-        if let Some(id) = self.para_style_id(direct) {
-            for s in self.chain(id) {
-                out.merge_from(&s.para);
-                if s.para.outline_level.is_none()
-                    && let Some(lvl) = Self::builtin_heading_outline(&s.name, &s.id)
-                {
-                    out.outline_level = Some(lvl);
-                }
-            }
-        }
-        // The list a paragraph is in (direct beats style, which falls back to w:lvl/w:pStyle)
-        // contributes its level's indents.
-        let mut num = direct.numbering.or(out.numbering);
-        if num.is_none()
-            && let Some(id) = self.para_style_id(direct)
-        {
-            for s in self.chain(id).into_iter().rev() {
+        // Which style brings the list: the nearest in the chain with w:numPr, else one a list
+        // level names in w:pStyle.
+        let chain = self.para_style_id(direct).map(|id| self.chain(id)).unwrap_or_default();
+        let mut list_at = chain.iter().rposition(|s| s.para.numbering.is_some());
+        let mut linked = None;
+        if list_at.is_none() {
+            for (i, s) in chain.iter().enumerate().rev() {
                 if let Some(nr) = numbering.by_para_style(&s.id) {
-                    num = Some(Some(nr));
-                    out.numbering = num;
+                    list_at = Some(i);
+                    linked = Some(nr);
                     break;
                 }
             }
         }
-        if let Some(Some(nr)) = num
-            && let Some(lvl) = numbering.level(nr.num_id, nr.level)
+        let level_para = |nr: Option<Option<NumRef>>| -> Option<&ParaProps> {
+            let nr = nr.flatten()?;
+            numbering.level(nr.num_id, nr.level).map(|l| &l.para)
+        };
+        for (i, s) in chain.iter().enumerate() {
+            // A list from a style puts its level's indents over the styles before it; that style
+            // and the ones based on it keep their own indents (Word).
+            if Some(i) == list_at && direct.numbering.is_none() {
+                let nr = s.para.numbering.or(linked.map(Some));
+                if let Some(lp) = level_para(nr) {
+                    out.merge_from(lp);
+                }
+            }
+            out.merge_from(&s.para);
+            if s.para.outline_level.is_none()
+                && let Some(lvl) = Self::builtin_heading_outline(&s.name, &s.id)
+            {
+                out.outline_level = Some(lvl);
+            }
+        }
+        if out.numbering.is_none()
+            && let Some(nr) = linked
         {
-            out.merge_from(&lvl.para);
+            out.numbering = Some(Some(nr));
+        }
+        // A list set on the paragraph puts its level's indents over every style's.
+        if direct.numbering.is_some() {
+            out.numbering = direct.numbering;
+            if let Some(lp) = level_para(direct.numbering) {
+                out.merge_from(lp);
+            }
         }
         let mut d = direct.clone();
         d.style = None;

@@ -127,7 +127,8 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
         _ => eng.shaper.label_metrics(&style),
     };
-    Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
+    let num_tab = level.para.tabs.as_deref().and_then(|t| t.iter().find(|t| t.align != TabAlign::Clear)).map(|t| units::twips_to_pt(t.pos));
+    Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent, num_tab })
 }
 
 /// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
