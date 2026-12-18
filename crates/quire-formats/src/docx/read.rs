@@ -226,6 +226,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(ft_path) = r.target_of_type(REL_FONT_TABLE)
         && let Some(ft) = pkg.xml(&ft_path)
     {
+        let alts: Vec<(Arc<str>, Arc<str>)> = ft
+            .children_named("w:font")
+            .filter_map(|f| Some((f.attr("w:name")?.into(), f.child("w:altName")?.attr("w:val").filter(|v| !v.trim().is_empty())?.into())))
+            .collect();
+        if !alts.is_empty() {
+            doc.font_alts = Arc::new(alts);
+        }
         let fonts = read_embedded_fonts(&pkg, &ft_path, &ft);
         if !fonts.is_empty() {
             doc.embedded_fonts = Arc::new(fonts);

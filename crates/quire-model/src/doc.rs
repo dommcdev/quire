@@ -1459,6 +1459,9 @@ pub struct Document {
     pub media: Arc<Vec<Media>>,
     /// Fonts embedded in the package (deobfuscated `.odttf`/`.ttf`/`.otf` blobs).
     pub embedded_fonts: Arc<Vec<EmbeddedFont>>,
+    /// Fonts the font table names a stand-in for (`w:font/w:altName`): Word sets text in the
+    /// stand-in when it doesn't have the font.
+    pub font_alts: Arc<Vec<(Arc<str>, Arc<str>)>>,
     pub preserved: Arc<Preserved>,
     pub title: Option<Arc<str>>,
     /// Bumped whenever styles, numbering, theme or settings change: layout caches key on it.
@@ -1481,6 +1484,7 @@ impl Default for Document {
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),
+            font_alts: Arc::default(),
             preserved: Arc::default(),
             title: None,
             styles_rev: next_rev(),

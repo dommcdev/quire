@@ -234,6 +234,12 @@ impl Shaper {
             // With no font or size anywhere, Word sets text in Times New Roman 10pt.
             None => "Times New Roman".to_string(),
         };
+        // A font Word doesn't have gives way to the font table's alternative for it, when that's
+        // one Word has (Word).
+        let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some((_, alt)) if !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ => name,
+        };
         let family = self.fonts.resolve(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();

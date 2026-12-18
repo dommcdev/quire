@@ -3902,3 +3902,20 @@ fn continuous_section_restart_numbers_its_first_page() {
     let nums: Vec<u32> = l.pages.iter().map(|p| p.number).collect();
     assert_eq!(nums, vec![1, 2], "{nums:?}");
 }
+
+/// A font neither Word nor this machine has gives way to the font table's alternative
+/// (`w:altName`) when that's a font Word has, as Word does.
+#[test]
+fn missing_fonts_take_the_font_tables_alternative() {
+    let family = |alt: &str| {
+        let mut d = doc(&[("Text", None)]);
+        single(&mut d, "Zzq Missing Display", 22);
+        d.font_alts = Arc::new(vec![("Zzq Missing Display".into(), alt.into())]);
+        let l = Engine::new().layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.styles[pp.layout.shaped.clusters[0].style as usize].family) } else { None }).unwrap()
+    };
+    let mono = family("Courier New");
+    assert!(mono.to_ascii_lowercase().contains("mono") || mono.to_ascii_lowercase().contains("courier"), "{mono}");
+    let other = family("Zzq Also Missing");
+    assert!(!other.to_ascii_lowercase().contains("mono"), "an alternative Word lacks doesn't apply: {other}");
+}

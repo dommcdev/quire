@@ -217,6 +217,13 @@ impl FontSystem {
     }
 
     /// The installed family to use for a document's font name.
+    /// Whether Word on Windows has `name` (a core Windows/Office font we stand in for), so a
+    /// document's alternative for it never applies.
+    pub fn word_has(&self, name: &str) -> bool {
+        let lower = name.trim().to_ascii_lowercase();
+        SUBSTITUTES.iter().any(|(n, _)| *n == lower) || crate::metric_tables::KEYS.contains(&lower.as_str())
+    }
+
     pub fn resolve(&mut self, name: &str) -> &'static str {
         if let Some(r) = self.resolved.get(name) {
             return r;
