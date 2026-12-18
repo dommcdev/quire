@@ -1345,6 +1345,8 @@ pub struct Settings {
     pub do_not_use_html_auto_spacing: bool,
     /// `w:compat/w:splitPgBreakAndParaMark`: split explicit page break from trailing paragraph mark.
     pub split_pg_break_and_para_mark: bool,
+    /// `w:compat/w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
+    pub no_indent_number_tab: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.
     pub dont_break_wrapped_tables: bool,
     /// `w:compat/w:ulTrailSpace`: underline trailing spaces at the end of a line (default false in modern Word).

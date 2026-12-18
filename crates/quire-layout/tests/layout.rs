@@ -3645,3 +3645,37 @@ fn distributed_lines_spread_between_characters() {
     let last = frags.last().unwrap();
     assert!((last.x + last.w - pl.width).abs() < 0.5, "the last character ends at the right edge: {} vs {}", last.x + last.w, pl.width);
 }
+
+/// A list label's tab stops at the hanging indent before a custom stop past it, unless
+/// `doNotUseIndentAsNumberingTabStop` lets the custom stop win (Word).
+#[test]
+fn numbering_tab_and_the_indent_as_tab_stop_setting() {
+    let text_x = |flag: bool| {
+        let mut e = Editor::new(doc(&[("item", None)]));
+        e.move_to(Pos::body(&[0], 0), false);
+        e.toggle_list(ListKind::Bullet);
+        let mut d = e.doc.clone();
+        single(&mut d, "Arial", 24);
+        Arc::make_mut(&mut d.settings).no_indent_number_tab = flag;
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop { pos: 2880, align: TabAlign::Left, leader: TabLeader::None }]));
+        }
+        let pl = para_layouts(&Engine::new().layout(&d)).remove(0);
+        pl.frags.first().unwrap().x
+    };
+    assert!(text_x(false) < 100.0, "the indent: {}", text_x(false));
+    assert!((text_x(true) - 144.0).abs() < 0.5, "the 2in stop: {}", text_x(true));
+}
+
+/// A floating table whose row is taller than a page splits across pages like a table in the text.
+#[test]
+fn floating_table_with_a_tall_row_splits() {
+    let mut d = doc(&[("Before", None)]);
+    single(&mut d, "Arial", 22);
+    let mut t = Table::new(1, 1, 7200, Arc::default());
+    t.rows[0].cells[0].blocks = (0..90).map(|i| Block::para(Paragraph::new(&format!("Line {i}"), Arc::default()))).collect();
+    t.props.float = Some(TableFloat { x: 0, y: 0, x_align: None, y_align: None, h_anchor: AnchorRel::Column, v_anchor: AnchorRel::Paragraph, dist: [0; 4] });
+    d.body.push(Block::Table(Arc::new(t)));
+    let l = Engine::new().layout(&d);
+    assert!(l.pages.len() >= 2, "{} pages", l.pages.len());
+}

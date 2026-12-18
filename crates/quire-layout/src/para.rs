@@ -40,6 +40,8 @@ pub struct ParaGeom {
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
     pub split_pg_break_and_para_mark: bool,
+    /// `w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
+    pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
     pub suppress_line_numbers: bool,
     /// `w:hyphenationZone` in points: automatic hyphenation only when wrapping the whole word
@@ -99,6 +101,7 @@ impl ParaGeom {
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
+            no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
@@ -121,9 +124,6 @@ pub struct Label {
     /// Word ascent/descent of the label font.
     pub ascent: f32,
     pub descent: f32,
-    /// The list level's own tab stop (`w:tab w:val="num"`), which the label's tab goes to even
-    /// past the hanging indent.
-    pub num_tab: Option<f32>,
 }
 
 #[derive(Clone, Debug)]
@@ -395,9 +395,12 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     let suffix = if lb.text.is_empty() { numbering::Suffix::Nothing } else { lb.suffix };
                     match suffix {
                         numbering::Suffix::Tab => {
-                            sx = match lb.num_tab.filter(|&t| t > sx + EPS) {
-                                Some(t) => t,
-                                None => next_tab(&geom, sx, Some(geom.left), right_edge).0,
+                            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
+                            // a custom stop past it still wins (Word).
+                            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > sx + EPS);
+                            sx = match custom {
+                                Some(p) if geom.no_indent_number_tab => p,
+                                _ => next_tab(&geom, sx, Some(geom.left), right_edge).0,
                             };
                         }
                         numbering::Suffix::Space => sx += lb.style.size * 0.28,

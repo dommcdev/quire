@@ -127,8 +127,7 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
         _ => eng.shaper.label_metrics(&style),
     };
-    let num_tab = level.para.tabs.as_deref().and_then(|t| t.iter().find(|t| t.align != TabAlign::Clear)).map(|t| units::twips_to_pt(t.pos));
-    Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent, num_tab })
+    Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 
 /// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
@@ -2337,7 +2336,13 @@ impl<'a> Paginator<'a> {
         let fr = self.frame();
         let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr));
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
-        if let Some(f) = &t.props.float {
+        // A floating table with a row taller than the page splits across pages like one in the
+        // text (Word), so it takes the flow's path.
+        let page_h = self.bottom - self.top;
+        let tall_row = tl.rows.iter().any(|r| r.height > page_h - EPS);
+        if let Some(f) = &t.props.float
+            && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
+        {
             self.place_floating_table(eng, &tl, f, path, grid_scale);
             return;
         }
