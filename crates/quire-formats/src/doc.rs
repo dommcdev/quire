@@ -304,6 +304,9 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     LineSpacing::AtLeast(dya)
                 });
             }
+            // sprmPFDyaBeforeAuto / sprmPFDyaAfterAuto: HTML auto spacing.
+            0x245B => p.props.before_auto = Some(b != 0),
+            0x245C => p.props.after_auto = Some(b != 0),
             0x2405 => p.props.keep_lines = Some(b != 0),
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
