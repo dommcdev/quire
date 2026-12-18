@@ -405,7 +405,7 @@ fn layout_table_inner(
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
         _ => {
-            let legacy = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+            let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
             let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, pt);
             t.props.indent.map_or(0.0, pt) - if legacy { first_ml } else { 0.0 }
         }

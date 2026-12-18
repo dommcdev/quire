@@ -2722,8 +2722,12 @@ fn default_settings(doc: &Document) -> String {
             write!(compat, "<w:{name}/>").ok();
         }
     }
+    // A source without a compatibility mode keeps having none (Word places its tables the old way).
+    if !st.no_compat_mode {
+        write!(compat, "<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/>").ok();
+    }
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/></w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}</w:compat></w:settings>"
     )
 }
 

@@ -1345,6 +1345,9 @@ pub struct Settings {
     pub do_not_use_html_auto_spacing: bool,
     /// `w:compat/w:splitPgBreakAndParaMark`: split explicit page break from trailing paragraph mark.
     pub split_pg_break_and_para_mark: bool,
+    /// A DOCX without `w:compatibilityMode`: Word places its tables by their text as before Word
+    /// 2013, though it otherwise lays it out like a current document.
+    pub no_compat_mode: bool,
     /// `w:compat/w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.

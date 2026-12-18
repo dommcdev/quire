@@ -3712,3 +3712,25 @@ fn shape_running_past_the_page_takes_its_paragraph_along() {
     let on_page2 = l.pages.get(1).is_some_and(|pg| pg.items.iter().any(|i| matches!(i, Item::Para(pp) if pp.path.as_slice() == [40])));
     assert!(on_page2, "the anchor paragraph moves to page 2");
 }
+
+/// Word places a table's first cell text at `w:tblInd` before mode 15 and in DOCX files with no
+/// compatibility mode; from mode 15 the left border sits there (measured in Word).
+#[test]
+fn table_indent_by_compat_mode() {
+    let text_x = |mode: u8, none: bool| {
+        let mut d = doc(&[("Before", None)]);
+        single(&mut d, "Arial", 22);
+        let s = Arc::make_mut(&mut d.settings);
+        s.compat_mode = mode;
+        s.no_compat_mode = none;
+        let mut t = Table::new(1, 1, 4000, Arc::default());
+        t.props.cell_margins = Margins { left: Some(108), right: Some(108), ..Default::default() };
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Cell", Arc::default()))];
+        d.body.push(Block::Table(Arc::new(t)));
+        let l = Engine::new().layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.x) } else { None }).unwrap()
+    };
+    assert!((text_x(15, false) - 77.4).abs() < 0.05, "{}", text_x(15, false));
+    assert!((text_x(14, false) - 72.0).abs() < 0.05, "{}", text_x(14, false));
+    assert!((text_x(15, true) - 72.0).abs() < 0.05, "{}", text_x(15, true));
+}

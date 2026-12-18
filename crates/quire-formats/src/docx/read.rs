@@ -38,7 +38,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         doc.numbering = Arc::new(r.read_numbering(&x));
     }
-    let mut settings = Settings { default_tab: 720, compat_mode: 15, ..Default::default() };
+    let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
     let mut display_background = false;
     if let Some(t) = r.target_of_type(REL_SETTINGS)
@@ -75,22 +75,26 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 settings.endnote_restart = parse_note_restart(r);
             }
         }
-        if let Some(c) = x.child("w:compat") {
-            settings.suppress_top_spacing = c.child("w:suppressTopSpacing").is_some_and(|e| e.on());
-            settings.suppress_top_spacing_wp = c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
-            settings.do_not_expand_shift_return = c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
-            settings.do_not_use_html_auto_spacing = c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
-            settings.split_pg_break_and_para_mark = c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
-            settings.no_indent_number_tab = c.child("w:doNotUseIndentAsNumberingTabStop").is_some_and(|e| e.on());
-            settings.dont_break_wrapped_tables = c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
-            settings.ul_trail_space = c.child("w:ulTrailSpace").is_some_and(|e| e.on());
-            settings.suppress_sp_bf_after_pg_brk = c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
-            settings.use_single_border_for_contiguous_cells = c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
-            settings.footnote_layout_like_ww8 = c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
-            settings.tab_over_margin = c.child("w:tabOverMargin").is_some_and(|e| e.on());
+        // (Some files carry more than one w:compat; Word reads them all.)
+        for c in x.children_named("w:compat") {
+            settings.suppress_top_spacing |= c.child("w:suppressTopSpacing").is_some_and(|e| e.on());
+            settings.suppress_top_spacing_wp |= c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
+            settings.do_not_expand_shift_return |= c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
+            settings.do_not_use_html_auto_spacing |= c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
+            settings.split_pg_break_and_para_mark |= c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
+            settings.no_indent_number_tab |= c.child("w:doNotUseIndentAsNumberingTabStop").is_some_and(|e| e.on());
+            settings.dont_break_wrapped_tables |= c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
+            settings.ul_trail_space |= c.child("w:ulTrailSpace").is_some_and(|e| e.on());
+            settings.suppress_sp_bf_after_pg_brk |= c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
+            settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
+            settings.footnote_layout_like_ww8 |= c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
+            settings.tab_over_margin |= c.child("w:tabOverMargin").is_some_and(|e| e.on());
             for s in c.children_named("w:compatSetting") {
                 match s.attr("w:name") {
-                    Some("compatibilityMode") => settings.compat_mode = s.int("w:val").unwrap_or(15) as u8,
+                    Some("compatibilityMode") => {
+                        settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
+                        settings.no_compat_mode = false;
+                    }
                     Some("allowHyphenationAtTrackBottom") => settings.allow_hyphenation_at_track_bottom = s.int("w:val").unwrap_or(0) != 0,
                     _ => {}
                 }
