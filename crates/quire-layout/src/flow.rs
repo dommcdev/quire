@@ -501,7 +501,9 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let [rx, ry, rw, rh] = part.rect;
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
         let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
-        let ins = part.insets;
+        // Text sits inside the outline too: half its width adds to each inset (Word).
+        let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
+        let ins = part.insets.map(|i| i + half);
         let iw = (pw - ins[0] - ins[2]).max(4.0);
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();

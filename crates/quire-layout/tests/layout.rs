@@ -3770,3 +3770,43 @@ fn east_asian_text_takes_its_font_and_cjk_line_height() {
     let h = first_line(&Engine::new().layout(&d)).height;
     assert!((h - plain).abs() < 0.01, "Latin text keeps its own font: {h}");
 }
+
+/// A text box's text sits inside its outline: half the line width adds to each inset (Word).
+#[test]
+fn text_box_text_clears_half_the_outline() {
+    let text_x = |line: Option<u32>| {
+        let mut d = doc(&[("Anchor", None)]);
+        let part = ShapePart {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
+            geom: Geom::Preset("rect".into(), Vec::new()),
+            fill: None,
+            line,
+            line_w: 6.0,
+            image: None,
+            text: vec![Block::para(Paragraph::new("Inside", Arc::default()))],
+            insets: [7.2, 3.6, 7.2, 3.6],
+            v_align: VAlign::Top,
+            fit_text: false,
+            no_wrap: false,
+            text_rot: 0.0,
+            warp: None,
+            effects: ShapeEffects::default(),
+        };
+        let anchor = Anchor { wrap: Wrap::None, x: 12_700 * 100, y: 12_700 * 100, rel_x: AnchorRel::Page, rel_y: AnchorRel::Page, ..Default::default() };
+        let drawing = Drawing { cx: 12_700 * 200, cy: 12_700 * 100, anchor: Some(anchor), parts: vec![part], chart_data: None, source_xml: "".into() };
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+        }
+        let l = Engine::new().layout(&d);
+        l.pages[0]
+            .items
+            .iter()
+            .find_map(|i| if let Item::Shape { text, .. } = i { text.iter().flat_map(|t| t.items.iter()).find_map(|it| if let Item::Para(pp) = it { Some(pp.x) } else { None }) } else { None })
+            .expect("text box text")
+    };
+    assert!((text_x(None) - 107.2).abs() < 0.05, "{}", text_x(None));
+    assert!((text_x(Some(0x000000FF)) - 110.2).abs() < 0.05, "{}", text_x(Some(0x000000FF)));
+}
