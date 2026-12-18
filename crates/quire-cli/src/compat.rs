@@ -1090,7 +1090,8 @@ fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
             if let (Some(pg), Some((x_min, x_max, y_max, words))) = (cur_page.as_mut(), cur_line.take()) {
                 // Lines compare by their characters: where text extraction splits words (glyphs
                 // narrower than their advances, labels against text) is not layout.
-                let text = collapse_leaders(&words.concat());
+                // (Word's PDFs give a non-breaking hyphen as a plain one.)
+                let text = collapse_leaders(&words.concat().replace('\u{2011}', "-"));
                 if !text.is_empty() {
                     pg.push(PdfLineBox { text, x_min, x_max, y_max });
                 }

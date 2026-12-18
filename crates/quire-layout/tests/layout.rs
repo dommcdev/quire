@@ -4199,3 +4199,31 @@ fn auto_fit_text_box_grows_to_its_text() {
     let h = l.pages[0].items.iter().find_map(|i| if let Item::Shape { h, .. } = i { Some(*h) } else { None }).unwrap();
     assert!(h > 70.0, "grown to six lines: {h}");
 }
+
+/// A non-breaking hyphen draws as the font's own hyphen (Word): same width and line height as a
+/// plain one, even where the font has no U+2011 glyph, and still no break after it.
+#[test]
+fn non_breaking_hyphen_draws_as_the_fonts_hyphen() {
+    let measure = |t: &str| {
+        let mut d = doc(&[(t, None)]);
+        single(&mut d, "Times New Roman", 24);
+        let l = Engine::new().layout(&d);
+        let Item::Para(pp) = &l.pages[0].items[0] else { panic!() };
+        (pp.layout.height, pp.layout.lines.len(), pp.layout.frags.iter().map(|f| f.w).sum::<f32>())
+    };
+    let (h_plain, _, w_plain) = measure("puzzle-like");
+    let (h_nb, _, w_nb) = measure("puzzle\u{2011}like");
+    assert!((h_plain - h_nb).abs() < 0.01, "{h_plain} {h_nb}");
+    assert!((w_plain - w_nb).abs() < 0.01, "{w_plain} {w_nb}");
+    // Where a plain hyphen would end the line, the non-breaking one takes its word along.
+    let second_line = |t: &str| {
+        let mut d = doc(&[(t, None)]);
+        single(&mut d, "Times New Roman", 24);
+        let l = Engine::new().layout(&d);
+        let Item::Para(pp) = &l.pages[0].items[0] else { panic!() };
+        pp.layout.lines.get(1).map(|ln| t[ln.bytes.start as usize..].to_owned())
+    };
+    let n = (1..60).find(|&n| second_line(&format!("{}puzzle-likeness", "a ".repeat(n))).is_some_and(|s| s.starts_with("likeness"))).unwrap();
+    let nb = second_line(&format!("{}puzzle\u{2011}likeness", "a ".repeat(n))).unwrap();
+    assert!(nb.starts_with("puzzle"), "{nb}");
+}

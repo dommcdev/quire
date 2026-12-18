@@ -550,6 +550,7 @@ impl Shaper {
         // Shape with Parley. Breaks and objects are replaced by characters that shape inertly.
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
+        nb_hyphens(&mut shape_text);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
         if !shape_text.is_empty() {
             let mut b = self
@@ -583,6 +584,13 @@ impl Shaper {
                     let size = run.font_size();
                     for cl in run.clusters() {
                         let r = cl.text_range();
+                        // (The filler inside a non-breaking hyphen joins the hyphen.)
+                        if !text.is_char_boundary(r.start) {
+                            if let Some(last) = clusters.last_mut() {
+                                last.end = last.end.max(r.end as u32);
+                            }
+                            continue;
+                        }
                         let style = cl.style().brush;
                         let st = &styles[style as usize];
                         let ch = text[r.start..].chars().next().unwrap_or(' ');
@@ -656,7 +664,7 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
-        mark_breaks(&text, &mut clusters);
+        mark_breaks(&para.text, &mut clusters);
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -754,19 +762,26 @@ impl Shaper {
         if text.is_empty() {
             return out;
         }
+        let mut shape_text = text.to_owned();
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
-            .ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
+            .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
-        b.build_into(&mut self.layout, text);
+        b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         for line in self.layout.lines() {
             let mut x = 0.0f32;
             for run in line.runs() {
                 let synth = run.synthesis();
-                let mut glyphs = Vec::new();
+                let mut glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)> = Vec::new();
                 for cl in run.visual_clusters() {
                     let r = cl.text_range();
+                    // (The filler inside a non-breaking hyphen draws nothing.)
+                    if !text.is_char_boundary(r.start) {
+                        continue;
+                    }
+                    let r = char_range(text, r);
                     let before = glyphs.len();
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
@@ -801,11 +816,13 @@ impl Shaper {
         if text.is_empty() {
             return 0.0;
         }
+        let mut shape_text = text.to_owned();
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
-            .ranged_builder(&mut self.fonts.fcx, text, 1.0, false);
+            .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
-        b.build_into(&mut self.layout, text);
+        b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         self.layout
             .lines()
@@ -813,8 +830,9 @@ impl Shaper {
             .flat_map(|run| {
                 let size = run.font_size();
                 run.visual_clusters()
+                    .filter(|cl| text.is_char_boundary(cl.text_range().start))
                     .map(|cl| {
-                        let r = cl.text_range();
+                        let r = char_range(text, cl.text_range());
                         text[r.clone()]
                             .chars()
                             .next()
@@ -972,6 +990,22 @@ pub fn author_color(name: &str) -> Rgb {
 
 /// Replaces characters that should shape as nothing visible with same-length stand-ins: object
 /// marks, breaks and tabs become spaces so fallback fonts don't split runs around them.
+/// A non-breaking hyphen is drawn with the font's own hyphen (Word); many fonts have no U+2011
+/// glyph. A soft hyphen (drawn as nothing) fills out its bytes, so offsets stay put.
+fn nb_hyphens(s: &mut String) {
+    if s.contains('\u{2011}') {
+        *s = s.replace('\u{2011}', "-\u{AD}");
+    }
+}
+
+/// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
+fn char_range(text: &str, mut r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    while r.end < text.len() && !text.is_char_boundary(r.end) {
+        r.end += 1;
+    }
+    r
+}
+
 fn replace_inert(s: &mut String) {
     if !s.contains([OBJ, PAGE_BREAK, COLUMN_BREAK, '\t']) {
         return;
