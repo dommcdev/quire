@@ -162,7 +162,7 @@ pub struct Shaper {
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
-        rustc_hash::FxHashMap<(&'static str, u32, bool, bool), (f32, f32, f32, f32, [f32; 4])>,
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, Option<&'static str>), (f32, f32, f32, f32, [f32; 4])>,
 }
 
 impl Default for Shaper {
@@ -769,7 +769,7 @@ impl Shaper {
     }
 
     fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
-        let key = (st.family, st.size.to_bits(), st.bold, st.italic);
+        let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.metrics);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
@@ -808,7 +808,9 @@ impl Shaper {
                     got_fm = true;
                 }
                 for cl in run.clusters() {
-                    let adv = cl.advance();
+                    // Leaders are drawn at the requested font's widths when a stand-in has them.
+                    let ch = PROBE[cl.text_range().start..].chars().next().unwrap_or('.');
+                    let adv = crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).map_or(cl.advance(), |em| em * st.size);
                     if adv > 0.1 {
                         match cl.text_range().start {
                             0 => leader_adv[0] = adv,

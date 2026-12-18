@@ -1066,7 +1066,9 @@ fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
             cur_line = Some((x0, x1, y1, Vec::new()));
         } else if l.starts_with("</line>") {
             if let (Some(pg), Some((x_min, x_max, y_max, words))) = (cur_page.as_mut(), cur_line.take()) {
-                let text = words.join(" ");
+                // Lines compare by their characters: where text extraction splits words (glyphs
+                // narrower than their advances, labels against text) is not layout.
+                let text = words.concat();
                 if !text.is_empty() {
                     pg.push(PdfLineBox { text, x_min, x_max, y_max });
                 }
