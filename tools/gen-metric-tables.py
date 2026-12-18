@@ -27,6 +27,12 @@ FONTS = {
     "malgun gothic": ["malgun.ttf", "malgunbd.ttf", None, None],
     "microsoft yahei": ["msyh.ttc", "msyhbd.ttc", None, None],
     "microsoft jhenghei": ["msjh.ttc", "msjhbd.ttc", None, None],
+    # Symbol fonts: their private-use glyphs are drawn by stand-ins, at these sizes.
+    "wingdings": ["wingding.ttf", None, None, None],
+    "wingdings 2": ["WINGDNG2.TTF", None, None, None],
+    "wingdings 3": ["WINGDNG3.TTF", None, None, None],
+    "symbol": ["symbol.ttf", None, None, None],
+    "webdings": ["webdings.ttf", None, None, None],
 }
 RANGES = [
     (0x20, 0x24F),
@@ -45,7 +51,8 @@ RANGES = [
 def table(path):
     f = TTFont(path, fontNumber=0)
     upem = f["head"].unitsPerEm
-    cmap = f.getBestCmap()
+    # Symbol fonts have only a (3, 0) symbol cmap, at U+F0xx.
+    cmap = f.getBestCmap() or (f["cmap"].getcmap(3, 0).cmap if f["cmap"].getcmap(3, 0) else {})
     hmtx = f["hmtx"].metrics
     rows = []
     for lo, hi in RANGES:

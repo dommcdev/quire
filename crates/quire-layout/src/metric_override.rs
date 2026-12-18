@@ -702,6 +702,10 @@ mod tests {
     fn requested_font_metrics_for_stand_ins() {
         assert_eq!(key_for("Cambria", "Caladea"), Some("cambria"));
         assert_eq!(key_for("宋体", "Noto Sans CJK SC"), Some("simsun"));
+        // Symbol fonts' private-use glyphs, drawn by stand-ins, keep the real font's line height.
+        assert_eq!(key_for("Wingdings", "Noto Sans Symbols"), Some("wingdings"));
+        let (a, d) = vertical(Some("wingdings")).unwrap();
+        assert!((a + d - 1.11).abs() < 0.01, "{a} {d}");
         let (a, d) = vertical(Some("ms mincho")).unwrap();
         assert!((a - 1.009).abs() < 0.002 && (d - 0.291).abs() < 0.002, "CJK fonts get 1.3x their win height: {a} {d}");
         assert_eq!(key_for("Cambria", "Cambria"), None);
