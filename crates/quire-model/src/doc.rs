@@ -283,6 +283,22 @@ pub struct Anchor {
     /// Whether a floating object anchored inside a table cell is positioned relative to the cell
     /// (`wp:anchor/@layoutInCell`).
     pub layout_in_cell: bool,
+    /// `wp14:sizeRelH`/`wp14:sizeRelV`: width and height as a share (thousandths of a percent) of
+    /// a page measure, which Word uses instead of `wp:extent` (the reader applies them).
+    pub rel_size: [Option<(RelSizeFrom, u32)>; 2],
+}
+
+/// What a relatively sized drawing's width or height is a share of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelSizeFrom {
+    Page,
+    Margin,
+    LeftMargin,
+    RightMargin,
+    InsideMargin,
+    OutsideMargin,
+    TopMargin,
+    BottomMargin,
 }
 
 impl Default for Anchor {
@@ -301,6 +317,7 @@ impl Default for Anchor {
             wrap_polygon: None,
             allow_overlap: true,
             layout_in_cell: true,
+            rel_size: [None, None],
         }
     }
 }

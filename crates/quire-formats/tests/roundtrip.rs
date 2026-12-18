@@ -2717,3 +2717,41 @@ fn line_numbering_without_count_by_is_off() {
     let on = quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:countBy="1"/>"#)).unwrap();
     assert!(on.final_section.line_numbers.is_some());
 }
+
+/// A drawing sized as a share of the page (`wp14:sizeRelH`/`sizeRelV`) takes that size from its
+/// section, as Word does, except that a text box fitted to its horizontal text keeps its height;
+/// saving keeps the share, so it reopens the same.
+#[test]
+fn relative_drawing_sizes_follow_the_section() {
+    let anchor = |fit: &str| format!(r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="914400"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr>{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic><wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>50000</wp14:pctHeight></wp14:sizeRelV></wp:anchor></w:drawing></w:r></w:p>"#);
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        anchor("<a:noAutofit/>"),
+        anchor("<a:spAutoFit/>")
+    );
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    let sizes = |d: &Document| -> Vec<(i64, i64)> {
+        (0..2).map(|i| match d.para(Story::Body, &[i]).unwrap().objects.iter().find_map(|o| if let Inline::Shape(s) = o { Some((s.cx, s.cy)) } else { None }) { Some(s) => s, None => panic!("no shape") }).collect()
+    };
+    let back = quire_formats::open(&bytes, "rel.docx").unwrap();
+    // 40% of the 7.5in between the margins; half the 11in page; a fitted box keeps its 1in.
+    assert_eq!(sizes(&back), vec![(2_743_200, 5_029_200), (2_743_200, 914_400)]);
+    let again = quire_formats::open(&quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap(), "rel2.docx").unwrap();
+    assert_eq!(sizes(&again), sizes(&back));
+}

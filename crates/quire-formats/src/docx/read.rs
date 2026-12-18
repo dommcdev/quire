@@ -133,6 +133,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(sp) = final_sect {
         doc.final_section = Arc::new(sp);
     }
+    resolve_rel_sizes(&mut blocks, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
@@ -1745,6 +1746,7 @@ impl Reader<'_> {
             wrap_polygon: None,
             allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
             layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+            rel_size: [None, None],
         };
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
@@ -1854,6 +1856,7 @@ impl Reader<'_> {
                 wrap_polygon: None,
                 allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+                rel_size: [None, None],
             })
         };
         let spt_preset = |spt: i64| -> &'static str {
@@ -2293,7 +2296,26 @@ impl Reader<'_> {
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
             let allow_overlap = !container.attr("allowOverlap").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
             let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell }
+            let rel = |name: &str, pct: &str| {
+                let e = container.child(name)?;
+                let v: u32 = e.child(pct)?.text().trim().parse().ok().filter(|&v| v > 0)?;
+                let from = match e.attr("relativeFrom") {
+                    Some("page") => RelSizeFrom::Page,
+                    Some("leftMargin") => RelSizeFrom::LeftMargin,
+                    Some("rightMargin") => RelSizeFrom::RightMargin,
+                    Some("insideMargin") => RelSizeFrom::InsideMargin,
+                    Some("outsideMargin") => RelSizeFrom::OutsideMargin,
+                    Some("topMargin") => RelSizeFrom::TopMargin,
+                    Some("bottomMargin") => RelSizeFrom::BottomMargin,
+                    _ => RelSizeFrom::Margin,
+                };
+                Some((from, v))
+            };
+            // A text box sized to its (horizontal) text keeps the height that gives (Word).
+            let fits = container.find_outside("a:spAutoFit", "w:txbxContent").is_some()
+                && container.find_outside("wps:bodyPr", "w:txbxContent").and_then(|b| b.attr("vert")).is_none_or(|v| v == "horz");
+            let rel_size = [rel("wp14:sizeRelH", "wp14:pctWidth"), rel("wp14:sizeRelV", "wp14:pctHeight").filter(|_| !fits)];
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
         })
     }
 
@@ -3054,4 +3076,98 @@ fn read_note_props(e: &El) -> NoteProps {
 /// Whether a drawing is a watermark Word's Watermark dialog made (or this one).
 pub fn is_watermark(d: &Drawing) -> bool {
     d.source_xml.contains("PowerPlusWaterMarkObject")
+}
+
+/// Sizes drawings given as a share of a page measure (`wp14:sizeRelH`/`sizeRelV`) from the page
+/// geometry of the section each sits in, as Word does.
+fn resolve_rel_sizes(blocks: &mut [Block], final_sect: &Section) {
+    // A paragraph carrying a section's properties ends that section.
+    let mut start = 0;
+    for i in 0..blocks.len() {
+        let sect = match &blocks[i] {
+            Block::Para(p) => p.section.clone(),
+            Block::Table(_) => None,
+        };
+        if let Some(sect) = sect {
+            for b in &mut blocks[start..=i] {
+                rel_size_block(b, &sect);
+            }
+            start = i + 1;
+        }
+    }
+    for b in &mut blocks[start..] {
+        rel_size_block(b, final_sect);
+    }
+}
+
+fn rel_size_block(b: &mut Block, sect: &Section) {
+    let has = |a: &Option<Anchor>| a.as_ref().is_some_and(|a| a.rel_size.iter().any(Option::is_some));
+    match b {
+        Block::Para(p) => {
+            let nested = |o: &Inline| matches!(o, Inline::Shape(d) if d.parts.iter().any(|pt| !pt.text.is_empty()));
+            if !p.objects.iter().any(|o| match o {
+                Inline::Image(i) => has(&i.anchor),
+                Inline::Shape(d) => has(&d.anchor),
+                _ => false,
+            } || nested(o))
+            {
+                return;
+            }
+            for o in &mut Arc::make_mut(p).objects {
+                match o {
+                    Inline::Image(i) => {
+                        if let Some(a) = &i.anchor {
+                            (i.cx, i.cy) = rel_extent(a, sect, i.cx, i.cy);
+                        }
+                    }
+                    Inline::Shape(d) => {
+                        let d = Arc::make_mut(d);
+                        if let Some(a) = &d.anchor {
+                            (d.cx, d.cy) = rel_extent(a, sect, d.cx, d.cy);
+                        }
+                        for part in &mut d.parts {
+                            for b in &mut part.text {
+                                rel_size_block(b, sect);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Block::Table(t) => {
+            for row in &mut Arc::make_mut(t).rows {
+                for cell in &mut row.cells {
+                    for b in &mut cell.blocks {
+                        rel_size_block(b, sect);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A drawing's (width, height) in EMUs with its relative sizes applied.
+fn rel_extent(a: &Anchor, s: &Section, cx: i64, cy: i64) -> (i64, i64) {
+    let emu = |tw: i32| tw.max(0) as i64 * 635;
+    let share = |len: i64, pct: u32| len * pct as i64 / 100_000;
+    let w = a.rel_size[0].map_or(cx, |(from, pct)| {
+        let len = match from {
+            RelSizeFrom::Page => emu(s.page_w),
+            RelSizeFrom::LeftMargin | RelSizeFrom::InsideMargin => emu(s.margin_left),
+            RelSizeFrom::RightMargin | RelSizeFrom::OutsideMargin => emu(s.margin_right),
+            _ => emu(s.page_w - s.margin_left - s.margin_right),
+        };
+        share(len, pct)
+    });
+    let h = a.rel_size[1].map_or(cy, |(from, pct)| {
+        let len = match from {
+            RelSizeFrom::Page => emu(s.page_h),
+            RelSizeFrom::TopMargin => emu(s.margin_top),
+            RelSizeFrom::BottomMargin => emu(s.margin_bottom),
+            _ => emu(s.page_h - s.margin_top - s.margin_bottom),
+        };
+        share(len, pct)
+    });
+    (w, h)
 }
