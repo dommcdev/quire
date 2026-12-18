@@ -392,7 +392,9 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
                     label_place = Some((lb.clone(), lx));
                     sx = lx + lb.width;
                     // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
-                    let suffix = if lb.text.is_empty() { numbering::Suffix::Nothing } else { lb.suffix };
+                    // An empty label takes its tab only under a first-line or hanging indent (measured
+                    // in Word).
+                    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
                     match suffix {
                         numbering::Suffix::Tab => {
                             // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`

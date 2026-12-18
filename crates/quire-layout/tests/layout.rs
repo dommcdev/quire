@@ -207,8 +207,9 @@ fn column_break_starts_the_next_column() {
 }
 
 #[test]
-fn empty_list_label_has_no_tab_or_height() {
-    // `w:lvlText w:val=""` in a tall symbol font: no label tab before the text, no extra height.
+fn empty_list_label_takes_its_tab_but_no_height() {
+    // `w:lvlText w:val=""` in a tall symbol font: no extra height, but the label's tab still
+    // takes the text to the hanging indent (measured in Word).
     let mut e = Editor::new(doc(&[("item", None)]));
     e.move_to(Pos::body(&[0], 0), false);
     e.toggle_list(ListKind::Bullet);
@@ -231,10 +232,21 @@ fn empty_list_label_has_no_tab_or_height() {
         pl.lines[0].height
     );
     assert!(
-        (pl.lines[0].left - pl.geom.left - pl.geom.first).abs() < 0.5,
-        "text starts at the indent: {}",
+        (pl.lines[0].left - pl.geom.left).abs() < 0.5,
+        "text starts at the hanging indent: {}",
         pl.lines[0].left
     );
+    // Without a first-line or hanging indent an empty label takes no tab: the text starts at
+    // the indent (measured in Word).
+    for a in &mut Arc::make_mut(&mut d.numbering).abstracts {
+        for l in &mut a.levels {
+            l.para.indent_left = Some(567);
+            l.para.indent_first = Some(0);
+        }
+    }
+    let l = Engine::new().layout(&d);
+    let pl = para_layouts(&l).remove(0);
+    assert!((pl.lines[0].left - 28.35).abs() < 0.1, "no tab: {}", pl.lines[0].left);
 }
 
 #[test]
