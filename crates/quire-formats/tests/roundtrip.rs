@@ -2684,3 +2684,36 @@ fn text_box_with_picture_and_grid_offsets_roundtrip() {
     let Block::Table(t) = &back.body[1] else { panic!() };
     assert_eq!((t.rows[0].props.grid_before, t.rows[0].props.grid_after), (1, 1));
 }
+
+/// `w:lnNumType` without `w:countBy` numbers no lines in Word; its settings survive a save.
+#[test]
+fn line_numbering_without_count_by_is_off() {
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("Text", Arc::default()))];
+    let bytes = quire_formats::docx::write(&doc).unwrap();
+    let xml_with = |ln: &str| {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut w = zip::ZipWriter::new(&mut out);
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let name = f.name().to_owned();
+            let mut data = String::new();
+            std::io::Read::read_to_string(&mut f, &mut data).unwrap();
+            if name == "word/document.xml" {
+                data = data.replace("<w:pgSz", &format!("{ln}<w:pgSz"));
+            }
+            w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        out.into_inner()
+    };
+    let off = quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:restart="continuous"/>"#)).unwrap();
+    assert!(off.final_section.line_numbers.is_none());
+    let saved = quire_formats::docx::write(&off).unwrap();
+    let again = quire_formats::docx::read(&saved).unwrap();
+    assert!(again.final_section.extra.as_deref().unwrap_or("").contains("lnNumType"), "kept for round trip");
+    let on = quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:countBy="1"/>"#)).unwrap();
+    assert!(on.final_section.line_numbers.is_some());
+}

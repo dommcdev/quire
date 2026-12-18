@@ -972,6 +972,9 @@ impl Reader<'_> {
         }
         const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
+            s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
+        }
         s
     }
 
@@ -2388,7 +2391,8 @@ impl Reader<'_> {
                 s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
             }
         }
-        if let Some(ln) = e.child("w:lnNumType") {
+        // Without w:countBy, Word numbers no lines (it keeps the other settings for later).
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_some()) {
             let count_by = ln.int("w:countBy").unwrap_or(1).clamp(1, 100) as u16;
             let start = ln.int("w:start").map_or(1, |v| (v.max(0) + 1) as u32);
             let distance = ln.int("w:distance").map(|v| v.max(0) as i32);

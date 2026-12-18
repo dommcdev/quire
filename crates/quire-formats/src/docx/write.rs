@@ -561,18 +561,22 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         k.push(("w:titlePg", "<w:titlePg/>".into()));
     }
     let mut out = String::new();
-    let extra = s.extra.as_deref().map(|e| strip_known(e, &[
+    let mut known = vec![
         ("w:headerReference", String::new()),
         ("w:footerReference", String::new()),
         ("w:type", String::new()),
         ("w:pgSz", String::new()),
         ("w:pgMar", String::new()),
         ("w:pgBorders", String::new()),
-        ("w:lnNumType", String::new()),
         ("w:pgNumType", String::new()),
         ("w:cols", String::new()),
         ("w:titlePg", String::new()),
-    ]));
+    ];
+    // Line numbering that's off (no w:countBy) is kept verbatim in `extra`.
+    if s.line_numbers.is_some() {
+        known.push(("w:lnNumType", String::new()));
+    }
+    let extra = s.extra.as_deref().map(|e| strip_known(e, &known));
     ordered("w:sectPr", k, extra.as_deref(), SECT_ORDER, &mut out);
     out
 }
