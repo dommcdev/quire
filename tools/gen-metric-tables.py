@@ -19,6 +19,9 @@ FONTS = {
     "franklin gothic medium": ["framd.ttf", None, None, None],
     "lucida sans unicode": ["l_10646.ttf", None, None, None],
     "aptos": ["aptos.ttf", None, None, None],
+    # MS Mincho isn't on every Windows; it shares MS Gothic's half- and full-width metrics.
+    "ms gothic": ["msgothic.ttc", None, None, None],
+    "ms mincho": ["msgothic.ttc", None, None, None],
 }
 RANGES = [
     (0x20, 0x24F),
