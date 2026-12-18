@@ -4016,6 +4016,20 @@ fn wrapping_narrow_gaps_legacy_column_offsets_and_effect_extents() {
     let xt = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp) } else { None }).last().unwrap();
     assert!(xt.oy + xt.layout.lines[0].top < 200.0 && (xt.x + xt.layout.lines[0].left - 288.0).abs() < 0.5, "XT in the gap: {} {}", xt.oy, xt.x + xt.layout.lines[0].left);
 
+    // A gap must be at least 18pt, even for an empty line: beside a float leaving 17pt the empty
+    // anchor line drops below it, pushing the next paragraph down a line.
+    let next_top = |w: f32| {
+        let mut d = doc(&[("", None), ("Next", None)]);
+        single(&mut d, "Arial", 22);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, float_box(0.0, w, 50.0, 0.0, [0.0; 4]), &Arc::default());
+        }
+        let l = Engine::new().layout(&d);
+        let pp = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp) } else { None }).last().unwrap();
+        pp.oy + pp.layout.height
+    };
+    assert!((next_top(451.0) - next_top(450.0) - 12.65).abs() < 0.2, "{} {}", next_top(450.0), next_top(451.0));
+
     // Mode 14: a box 45pt from the column, anchored beside a 216pt float, sits 45pt past it.
     let mut d = doc(&[("", None), ("", None)]);
     single(&mut d, "Arial", 22);

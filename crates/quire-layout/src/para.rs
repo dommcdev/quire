@@ -306,10 +306,11 @@ const MIN_WRAP: f32 = 54.0;
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
 /// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits in it, however narrow; an empty line fits anywhere (measured in Word).
+/// word (`need` wide) fits in it, and it's at least 18pt wide (measured in Word).
 fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
-    let min_w = need.max(0.5).min(hi - lo);
+    // At least 18pt, even for an empty line (measured in Word).
+    let min_w = need.max(18.0).min(hi - lo);
     for _ in 0..16 {
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| b.top < t + h - EPS && b.bottom > t + EPS && b.right > lo && b.left < hi).collect();
