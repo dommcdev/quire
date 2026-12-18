@@ -3810,3 +3810,25 @@ fn text_box_text_clears_half_the_outline() {
     assert!((text_x(None) - 107.2).abs() < 0.05, "{}", text_x(None));
     assert!((text_x(Some(0x000000FF)) - 110.2).abs() < 0.05, "{}", text_x(Some(0x000000FF)));
 }
+
+/// A fraction in a line of text sets its parts at the script size (73%, measured in Word), so it
+/// stands shorter than the same fraction displayed on its own line.
+#[test]
+fn inline_fractions_take_the_script_size() {
+    let height = |xml: &str| {
+        let mut d = doc(&[("Let ", None)]);
+        single(&mut d, "Arial", 22);
+        if let Block::Para(p) = &mut d.body[0] {
+            let p = Arc::make_mut(p);
+            let at = p.len();
+            p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
+        }
+        let l = Engine::new().layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { pp.layout.shaped.objects.iter().find_map(|o| if let ObjBox::Math { asc, desc, .. } = o { Some(asc + desc) } else { None }) } else { None }).unwrap()
+    };
+    let f = r#"<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>"#;
+    let ns = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let inline = height(&format!("<m:oMath {ns}>{f}</m:oMath>"));
+    let display = height(&format!("<m:oMathPara {ns}><m:oMath>{f}</m:oMath></m:oMathPara>"));
+    assert!(inline < display * 0.9, "inline {inline} display {display}");
+}

@@ -170,6 +170,8 @@ pub(crate) struct MathCx<'a> {
     /// The upright math font and the size of the paragraph's text.
     pub family: &'static str,
     pub base: DrawStyle,
+    /// An equation in a line of text (not `m:oMathPara`): its fractions are set smaller.
+    pub inline: bool,
 }
 
 impl MathCx<'_> {
@@ -259,8 +261,11 @@ impl MathCx<'_> {
             "m:r" => self.run(n, size, first),
             "m:f" => {
                 let kind = n.child("m:fPr").and_then(|p| p.val("m:type")).unwrap_or("bar");
-                let num = self.sub(n, "m:num", size * 0.9);
-                let den = self.sub(n, "m:den", size * 0.9);
+                // In a line of text a fraction's parts take the script size (Cambria Math's 73%,
+                // measured in Word); displayed, about the text's.
+                let fs = if self.inline { (size * 0.73).max(5.0) } else { size * 0.9 };
+                let num = self.sub(n, "m:num", fs);
+                let den = self.sub(n, "m:den", fs);
                 if kind == "lin" {
                     let mut b = num;
                     let slash = self.text("/", size, false, false);
@@ -777,7 +782,8 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option
     let root = parse(xml)?;
     let family = shaper.fonts.resolve("Cambria Math");
     let size = base.size;
-    let mut cx = MathCx { shaper, family, base: base.clone() };
+    let inline = root.name == "m:oMath";
+    let mut cx = MathCx { shaper, family, base: base.clone(), inline };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
