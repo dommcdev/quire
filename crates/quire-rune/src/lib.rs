@@ -315,7 +315,8 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
-                    images.push(cropped_image_el(host, media, pp.x + o.x, baseline - h, *w, *h, *crop, adjust, k));
+                    let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                    images.push(cropped_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];

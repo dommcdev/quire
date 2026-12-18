@@ -3851,3 +3851,32 @@ fn right_aligned_legacy_tables_and_content_fitted_columns() {
     // The same column with no preferred width shrinks round "Cell".
     assert!(text_x(15, 2880, true) > 500.0, "{}", text_x(15, 2880, true));
 }
+
+/// An in-line picture's line makes room for its effects (`wp:effectExtent`): the object box
+/// grows by them, and the picture sits inside it.
+#[test]
+fn inline_picture_effect_extent_takes_room() {
+    let height = |pad: [f32; 4]| {
+        let mut d = doc(&[("", None)]);
+        single(&mut d, "Arial", 22);
+        let img = Inline::Image(Image {
+            media: "word/media/p.png".into(),
+            cx: 12_700 * 40,
+            cy: 12_700 * 20,
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust { pad, ..Default::default() },
+            anchor: None,
+            source_xml: None,
+        });
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).insert_object(0, img, &Arc::default());
+        }
+        first_line(&Engine::new().layout(&d)).height
+    };
+    let plain = height([0.0; 4]);
+    let padded = height([0.0, 10.0, 0.0, 5.0]);
+    assert!((padded - plain - 15.0).abs() < 0.5, "plain {plain} padded {padded}");
+    let a = ImageAdjust { pad: [1.0, 2.0, 3.0, 4.0], ..Default::default() };
+    assert_eq!(a.inset(0.0, 0.0, 44.0, 26.0), (1.0, 2.0, 40.0, 20.0));
+}

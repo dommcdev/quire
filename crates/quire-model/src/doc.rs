@@ -204,6 +204,9 @@ pub struct ImageAdjust {
     pub rot: f32,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Room an in-line picture's effects and turning take beyond its box, in points (left, top,
+    /// right, bottom; `wp:effectExtent`): its line makes room for them.
+    pub pad: [f32; 4],
 }
 
 impl ImageAdjust {
@@ -245,6 +248,12 @@ impl ImageAdjust {
     }
 
     /// A short key telling adjustments apart (for caches).
+    /// The picture's own box inside a box `pad` larger.
+    pub fn inset(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let [l, t, r, b] = self.pad;
+        (x + l, y + t, (w - l - r).max(0.1), (h - t - b).max(0.1))
+    }
+
     pub fn key(&self) -> String {
         format!("{:.3}/{:.3}/{:.3}/{}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]))
     }

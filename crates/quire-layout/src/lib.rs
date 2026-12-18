@@ -352,10 +352,11 @@ impl DocLayout {
         let sh = &pp.layout.shaped;
         let k = sh.text[..pos.off().min(sh.text.len())].matches(OBJ).count();
         let o = pp.layout.objs.iter().find(|o| o.index as usize == k && o.line as usize == li).or_else(|| pp.layout.objs.iter().find(|o| o.index as usize == k))?;
-        let Some(shape::ObjBox::Image { w, h, floating: false, .. }) = sh.objects.get(k) else { return None };
+        let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = sh.objects.get(k) else { return None };
         let l = &pp.layout.lines[o.line as usize];
         let baseline = pp.line_top(o.line as usize) + l.baseline;
-        Some(ImageBox { page, x: pp.x + o.x, y: baseline - h, w: *w, h: *h, floating: false })
+        let (x, y, w, h) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+        Some(ImageBox { page, x, y, w, h, floating: false })
     }
 
     /// The image under page point `(x, y)`: its object position and box. Floating images on top
@@ -377,10 +378,10 @@ impl DocLayout {
                 if !pp.lines.contains(&o.line) {
                     continue;
                 }
-                let Some(shape::ObjBox::Image { w, h, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
+                let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
                 let l = &pp.layout.lines[o.line as usize];
-                let bx = pp.x + o.x;
-                let by = pp.line_top(o.line as usize) + l.baseline - h;
+                let (bx, by, w, h) = adjust.inset(pp.x + o.x, pp.line_top(o.line as usize) + l.baseline - h, *w, *h);
+                let (w, h) = (&w, &h);
                 if inside(bx, by, *w, *h) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
                     let pos = Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 };

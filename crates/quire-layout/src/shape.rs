@@ -407,9 +407,10 @@ impl Shaper {
                 .map_or(mark_style, |(_, rr)| rr.style);
             let _ = k;
             objects.push(match obj {
+                // An in-line picture's line makes room for its effects too (`pad`).
                 Inline::Image(img) => ObjBox::Image {
-                    w: units::emu_to_pt(img.cx),
-                    h: units::emu_to_pt(img.cy),
+                    w: units::emu_to_pt(img.cx) + img.adjust.pad[0] + img.adjust.pad[2],
+                    h: units::emu_to_pt(img.cy) + img.adjust.pad[1] + img.adjust.pad[3],
                     media: img.media.clone(),
                     crop: img.crop,
                     adjust: img.adjust,

@@ -271,7 +271,8 @@ impl Ctx<'_> {
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                         let (media, adjust) = (media.clone(), *adjust);
-                        self.draw_image(s, &media, pp.x + o.x, baseline - h, *w, *h, *crop, &adjust);
+                        let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                        self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                     }
                     Some(ObjBox::Text { text, style, .. }) => {
                         let st = sh.styles[*style as usize].clone();
