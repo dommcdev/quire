@@ -3882,3 +3882,23 @@ fn inline_picture_effect_extent_takes_room() {
     let a = ImageAdjust { pad: [1.0, 2.0, 3.0, 4.0], ..Default::default() };
     assert_eq!(a.inset(0.0, 0.0, 44.0, 26.0), (1.0, 2.0, 40.0, 20.0));
 }
+
+/// A continuous section that restarts page numbering starts on the page in hand: the restart
+/// numbers that page, and the next one follows on (Word).
+#[test]
+fn continuous_section_restart_numbers_its_first_page() {
+    let mut d = doc(&[("One", None)]);
+    single(&mut d, "Arial", 22);
+    let sect = Section { start: SectionStart::Continuous, page_num_start: Some(1), ..Default::default() };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).section = Some(Arc::new(sect.clone()));
+    }
+    for _ in 0..80 {
+        d.body.push(Block::para(Paragraph::new("Filler line", Arc::default())));
+    }
+    Arc::make_mut(&mut d.final_section).start = SectionStart::Continuous;
+    Arc::make_mut(&mut d.final_section).page_num_start = Some(1);
+    let l = Engine::new().layout(&d);
+    let nums: Vec<u32> = l.pages.iter().map(|p| p.number).collect();
+    assert_eq!(nums, vec![1, 2], "{nums:?}");
+}

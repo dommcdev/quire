@@ -1620,8 +1620,10 @@ impl<'a> Paginator<'a> {
         };
         inherit(&mut self.headers, &sect.headers);
         inherit(&mut self.footers, &sect.footers);
+        // A continuous section starts on the page in hand: its restart numbers that page, and the
+        // next page follows on (Word).
         if let Some(n) = sect.page_num_start {
-            self.next_number = n;
+            self.next_number = if continuous { n + 1 } else { n };
         }
         if let Some(ln) = sect.line_numbers
             && (ln.restart != LineNumberRestart::Continuous || self.line_num == 0)
