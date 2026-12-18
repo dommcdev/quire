@@ -56,6 +56,10 @@ pub struct FieldState {
     pub num_chars: usize,
     /// Per rendered page (0-based): lowercased style id/name -> `(first_on_page, last_on_page)`.
     pub page_stylerefs: Vec<FxHashMap<String, (String, String)>>,
+    /// Every bookmark name (lowercased) in the body, when `REF` fields need them.
+    pub bookmark_names: rustc_hash::FxHashSet<String>,
+    /// `bookmark_pages` holds the rendered pages: `PAGEREF` shows them (as Word does on printing).
+    pub pages_ready: bool,
 }
 
 impl FieldState {
@@ -65,6 +69,8 @@ impl FieldState {
         self.has_pageref = false;
         self.hash = 0;
         self.bookmarks.clear();
+        self.bookmark_names.clear();
+        self.pages_ready = false;
         self.bookmark_pages.clear();
         self.seq_values.clear();
         self.doc_props.clear();
@@ -144,6 +150,29 @@ impl FieldState {
         if need_props {
             self.load_doc_props(doc);
         }
+        if need_bookmarks {
+            fn names(blocks: &[Block], out: &mut rustc_hash::FxHashSet<String>) {
+                for b in blocks {
+                    match b {
+                        Block::Para(p) => {
+                            for m in &p.markers {
+                                if let MarkerKind::BookmarkStart { name, .. } = &m.kind {
+                                    out.insert(name.to_ascii_lowercase());
+                                }
+                            }
+                        }
+                        Block::Table(t) => {
+                            for r in &t.rows {
+                                for c in &r.cells {
+                                    names(&c.blocks, out);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            names(&doc.body, &mut self.bookmark_names);
+        }
         if need_bookmarks || need_seq || need_counts {
             let mut open_bm: Vec<(u32, String, String)> = Vec::new();
             let mut seq_counters: FxHashMap<String, u32> = FxHashMap::default();
@@ -165,6 +194,7 @@ impl FieldState {
         }
         self.bookmark_pages.clear();
         self.page_stylerefs.clear();
+        self.pages_ready = self.has_pageref;
         if self.has_styleref {
             self.page_stylerefs.resize_with(pages.len(), FxHashMap::default);
         }
@@ -194,6 +224,38 @@ impl FieldState {
                         }
                     }
                 }
+                // Character styles: the text of each stretch of runs in the style.
+                if self.has_styleref && pp.lines.start < pp.lines.end {
+                    let on_page = pp.layout.lines[pp.lines.start as usize].bytes.start as usize..pp.layout.lines[pp.lines.end as usize - 1].bytes.end as usize;
+                    let mut i = 0;
+                    while i < para.runs.len() {
+                        let Some(cs) = para.runs[i].props.style.clone() else {
+                            i += 1;
+                            continue;
+                        };
+                        let start = para.run_range(i).start;
+                        let mut end = para.run_range(i).end;
+                        while i + 1 < para.runs.len() && para.runs[i + 1].props.style.as_ref() == Some(&cs) {
+                            i += 1;
+                            end = para.run_range(i).end;
+                        }
+                        i += 1;
+                        let (start, end) = (start.max(on_page.start), end.min(on_page.end));
+                        if start >= end {
+                            continue;
+                        }
+                        let text: String = para.text[start..end].chars().filter(|c| *c != OBJ).collect::<String>().trim().to_owned();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let map = &mut self.page_stylerefs[pi];
+                        for k in style_keys(doc, &cs) {
+                            map.entry(k)
+                                .and_modify(|e| e.1 = text.clone())
+                                .or_insert_with(|| (text.clone(), text.clone()));
+                        }
+                    }
+                }
             }
         }
         self.rehash();
@@ -208,6 +270,7 @@ impl FieldState {
         self.seq_values.len().hash(&mut h);
         self.doc_props.len().hash(&mut h);
         self.page_stylerefs.len().hash(&mut h);
+        self.pages_ready.hash(&mut h);
         for (k, v) in &self.doc_props {
             k.hash(&mut h);
             v.hash(&mut h);
@@ -385,6 +448,10 @@ pub fn eval_field(
                     if let Some(found) = lookup_styleref(state, p.page_idx, style_arg, last) {
                         return apply_case_switch(found, parsed.format_switch.as_deref()).into();
                     }
+                    // No text in that style anywhere: Word's message.
+                    if !state.page_stylerefs.is_empty() {
+                        return format!("Error! Use the Home tab to apply {} to the text that you want to appear here.", style_arg.trim()).into();
+                    }
                 }
                 return field.result.clone();
             }
@@ -394,7 +461,25 @@ pub fn eval_field(
         return field.result.clone();
     }
 
-    // 2. Document / expression / metadata fields: preserve Word's saved result unless empty or forced.
+    // 2. Word refreshes cross-references when it prints (and exports): page references from the
+    //    laid-out pages, and either kind to its error when the bookmark is gone.
+    if cmd == "PAGEREF"
+        && state.pages_ready
+        && let Some(bm) = parsed.args.first()
+        && !state.bookmark_pages.contains_key(&bm.to_ascii_lowercase())
+    {
+        return "Error! Bookmark not defined.".into();
+    }
+    if cmd == "REF"
+        && !state.bookmark_names.is_empty()
+        && let Some(bm) = parsed.args.first()
+        && !state.bookmark_names.contains(&bm.to_ascii_lowercase())
+    {
+        return "Error! Reference source not found.".into();
+    }
+    let force = force || (cmd == "PAGEREF" && state.pages_ready);
+
+    // 3. Document / expression / metadata fields: preserve Word's saved result unless empty or forced.
     if !force && !field.result.is_empty() {
         return field.result.clone();
     }

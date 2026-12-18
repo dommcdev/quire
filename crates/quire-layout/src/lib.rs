@@ -733,7 +733,7 @@ impl Engine {
         let has_each_page = self.prepare_note_labels(doc);
         self.field_state.prepare(doc);
         let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
-        let need_pageref_pass = self.field_state.has_pageref && !self.field_state.bookmark_pages.is_empty() && pageless_w.is_none();
+        let need_pageref_pass = self.field_state.has_pageref && pageless_w.is_none();
         let need_fn_pass = has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() && self.apply_each_page_footnotes(doc, &out);
         if need_pageref_pass || need_fn_pass {
             self.generation += 1;

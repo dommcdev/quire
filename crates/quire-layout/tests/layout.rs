@@ -3596,3 +3596,36 @@ fn auto_spacing_vanishes_between_list_items() {
 fn l_tops(l: &DocLayout) -> Vec<f32> {
     l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.oy + pp.layout.lines[0].top) } else { None }).collect()
 }
+
+/// Word refreshes cross-references when it prints: a page reference or reference to a missing
+/// bookmark shows Word's error, and STYLEREF finds character-style text (else Word's error).
+#[test]
+fn cross_reference_errors_and_character_styleref() {
+    let field = |instr: &str, result: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: result.into() });
+    let mut d = Document::default();
+    let mut p = Paragraph::new("See ", Arc::default());
+    p.insert_object(p.len(), field("PAGEREF Gone \\h", "9"), &Arc::default());
+    p.insert_str(p.len(), " and ", &Arc::default());
+    p.insert_object(p.len(), field("REF Gone", "old"), &Arc::default());
+    let mut t = Paragraph::new("Target ", Arc::default());
+    t.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 1, name: "Here".into() } });
+    t.insert_str(t.len(), "Key", &Arc::new(CharProps { style: Some("Emph".into()), ..Default::default() }));
+    d.body = vec![Block::para(p), Block::para(t)];
+    let mut hp = Paragraph::new("", Arc::default());
+    hp.insert_object(0, field("STYLEREF Emph", "stale"), &Arc::default());
+    hp.insert_object(hp.len(), field("STYLEREF \"No Such\"", "stale"), &Arc::default());
+    Arc::make_mut(&mut d.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hp)] });
+    Arc::make_mut(&mut d.final_section).headers.default = Some(0);
+    let l = Engine::new().layout(&d);
+    let texts: Vec<String> = l.pages[0]
+        .items
+        .iter()
+        .chain(l.pages[0].hf_items.iter())
+        .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.objects.iter().filter_map(|o| if let ObjBox::Text { text, .. } = o { Some(text.to_string()) } else { None }).collect::<Vec<_>>()) } else { None })
+        .flatten()
+        .collect();
+    assert!(texts.contains(&"Error! Bookmark not defined.".to_string()), "{texts:?}");
+    assert!(texts.contains(&"Error! Reference source not found.".to_string()), "{texts:?}");
+    assert!(texts.contains(&"Key".to_string()), "{texts:?}");
+    assert!(texts.iter().any(|t| t.starts_with("Error! Use the Home tab to apply No Such")), "{texts:?}");
+}
