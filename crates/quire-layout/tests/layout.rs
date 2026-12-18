@@ -3693,3 +3693,22 @@ fn trailing_page_break_page_by_compat_mode() {
     assert_eq!(pages(15), 1);
     assert_eq!(pages(14), 2);
 }
+
+/// A text box placed down from its paragraph that would run past the bottom margin takes the
+/// paragraph to the next page (Word).
+#[test]
+fn shape_running_past_the_page_takes_its_paragraph_along() {
+    let fill: Vec<String> = (0..40).map(|i| format!("Filler {i}")).collect();
+    let mut paras: Vec<(&str, Option<&str>)> = fill.iter().map(|s| (s.as_str(), None)).collect();
+    paras.push(("Anchor", None));
+    let mut d = doc(&paras);
+    single(&mut d, "Arial", 22);
+    let anchor = Anchor { rel_y: AnchorRel::Paragraph, y: 0, ..Default::default() };
+    let shape = Drawing { cx: 914_400, cy: 3 * 914_400, anchor: Some(anchor), parts: Vec::new(), chart_data: None, source_xml: "".into() };
+    if let Block::Para(p) = &mut d.body[40] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(shape)), &Arc::default());
+    }
+    let l = Engine::new().layout(&d);
+    let on_page2 = l.pages.get(1).is_some_and(|pg| pg.items.iter().any(|i| matches!(i, Item::Para(pp) if pp.path.as_slice() == [40])));
+    assert!(on_page2, "the anchor paragraph moves to page 2");
+}

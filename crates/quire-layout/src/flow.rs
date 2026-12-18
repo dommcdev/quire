@@ -2002,6 +2002,22 @@ impl<'a> Paginator<'a> {
             self.new_page(eng, true);
             self.after_pg_brk = true;
         }
+        // A wrapping shape placed down from its paragraph that would run past the bottom margin
+        // takes the paragraph on to the next page with it (Word).
+        if !self.at_top && self.pageless_w.is_none() {
+            let (top, room) = (self.y, self.bottom - self.top);
+            let runs_over = para.objects.iter().any(|o| {
+                // (Pictures stay with the page; Word moves them up instead.)
+                let (a, h) = match o {
+                    Inline::Shape(d) => (d.anchor.as_ref(), units::emu_to_pt(d.cy)),
+                    _ => (None, 0.0),
+                };
+                a.is_some_and(|a| a.rel_y == AnchorRel::Paragraph && a.align_y.is_none() && a.wrap != Wrap::None && !a.behind && h < room && top + units::emu_to_pt(a.y) + h > self.bottom + EPS)
+            });
+            if runs_over {
+                self.new_page(eng, false);
+            }
+        }
         let n0 = pl.lines.len();
         let gap = |s: &Self| -> f32 {
             if s.at_top {
