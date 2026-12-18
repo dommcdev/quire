@@ -8,8 +8,23 @@
 /// The key of the requested font (`requested`, any case) whose metrics apply when `resolved` is
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
-    let key = ["cambria", "consolas", "tahoma"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.trim().eq_ignore_ascii_case(k))?;
+    let requested = english_name(requested.trim());
+    let key = ["cambria", "consolas", "tahoma"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
+}
+
+/// The English name of a font documents may name in Chinese, Japanese or Korean.
+pub(crate) fn english_name(name: &str) -> &str {
+    match name {
+        "宋体" | "新宋体" | "NSimSun" => "SimSun",
+        "微软雅黑" => "Microsoft YaHei",
+        "微軟正黑體" => "Microsoft JhengHei",
+        "맑은 고딕" => "Malgun Gothic",
+        "ＭＳ ゴシック" | "ＭＳ Ｐゴシック" | "MS PGothic" => "MS Gothic",
+        "ＭＳ 明朝" | "ＭＳ Ｐ明朝" | "MS PMincho" => "MS Mincho",
+        "游ゴシック" => "Yu Gothic",
+        _ => name,
+    }
 }
 
 /// The requested font's advance (em) for `ch` in the given face.
@@ -686,6 +701,9 @@ mod tests {
     #[test]
     fn requested_font_metrics_for_stand_ins() {
         assert_eq!(key_for("Cambria", "Caladea"), Some("cambria"));
+        assert_eq!(key_for("宋体", "Noto Sans CJK SC"), Some("simsun"));
+        let (a, d) = vertical(Some("ms mincho")).unwrap();
+        assert!((a - 1.009).abs() < 0.002 && (d - 0.291).abs() < 0.002, "CJK fonts get 1.3x their win height: {a} {d}");
         assert_eq!(key_for("Cambria", "Cambria"), None);
         assert_eq!(key_for("Courier New", "Liberation Mono"), None);
         assert_eq!(advance_override(Some("cambria"), false, false, '0'), Some(1134.0 / 2048.0));

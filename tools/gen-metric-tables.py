@@ -22,6 +22,11 @@ FONTS = {
     # MS Mincho isn't on every Windows; it shares MS Gothic's half- and full-width metrics.
     "ms gothic": ["msgothic.ttc", None, None, None],
     "ms mincho": ["msgothic.ttc", None, None, None],
+    "simsun": ["simsun.ttc", None, None, None],
+    "yu gothic": ["YuGothR.ttc", "YuGothB.ttc", None, None],
+    "malgun gothic": ["malgun.ttf", "malgunbd.ttf", None, None],
+    "microsoft yahei": ["msyh.ttc", "msyhbd.ttc", None, None],
+    "microsoft jhenghei": ["msjh.ttc", "msjhbd.ttc", None, None],
 }
 RANGES = [
     (0x20, 0x24F),
@@ -61,6 +66,11 @@ def vertical(f, upem):
     else:
         asc, desc = os2.usWinAscent, os2.usWinDescent
         total = max(h_asc + h_desc + h_gap, asc + desc)
+    # A font for Chinese, Japanese or Korean (code page bits 17-21) gets 1.3 times its win
+    # height, the extra split evenly above and below (measured in Word).
+    if not os2.fsSelection & (1 << 7) and os2.ulCodePageRange1 & (0x1F << 17):
+        win = os2.usWinAscent + os2.usWinDescent
+        total, desc = win * 1.3, os2.usWinDescent + win * 0.15
     s = 2048 / upem
     return round((total - desc) * s), round(desc * s)
 

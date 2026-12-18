@@ -3365,9 +3365,9 @@ fn table_borders_take_vertical_space() {
     assert!((h - 2.0 * 12.65 - 9.0).abs() < 0.05, "table height {h}");
 }
 
-/// A list label adds its font's ascent without external leading, and a symbol-font label its
-/// ascent alone, no descent; page breaks, like line breaks, don't size a line with text on it
-/// (all measured in Word).
+/// A list label adds its font's ascent with external leading but never its descent, and a
+/// symbol-font label its ascent alone; page breaks, like line breaks, don't size a line with text
+/// on it (all measured in Word).
 #[test]
 fn list_label_and_break_line_metrics() {
     let mut e = Editor::new(doc(&[("Item", None)]));
@@ -3382,6 +3382,15 @@ fn list_label_and_break_line_metrics() {
     assert!((height(&d) - 12.29).abs() < 0.05, "Arial label: {}", height(&d));
     Arc::make_mut(&mut d.numbering).abstracts[0].levels[0].symbol = Some(("Wingdings".into(), "\u{F071}".into()));
     assert!((height(&d) - 11.84).abs() < 0.05, "Wingdings label: {}", height(&d));
+
+    // A 24pt Courier New label over 12pt Times: its ascent (19.98) and the text's descent (2.59).
+    let mut d = e.doc.clone();
+    single(&mut d, "Times New Roman", 24);
+    let lvl = &mut Arc::make_mut(&mut d.numbering).abstracts[0].levels[0];
+    lvl.chars.size = Some(48);
+    lvl.chars.fonts = Fonts::all("Courier New");
+    lvl.symbol = None;
+    assert!((height(&d) - 22.57).abs() < 0.1, "Courier label: {}", height(&d));
 
     let mut d = doc(&[("", None)]);
     single(&mut d, "Arial", 14);
@@ -3733,4 +3742,22 @@ fn table_indent_by_compat_mode() {
     assert!((text_x(15, false) - 77.4).abs() < 0.05, "{}", text_x(15, false));
     assert!((text_x(14, false) - 72.0).abs() < 0.05, "{}", text_x(14, false));
     assert!((text_x(15, true) - 72.0).abs() < 0.05, "{}", text_x(15, true));
+}
+
+/// Chinese, Japanese and Korean characters take the run's East Asian font, and such a font's line
+/// is 1.3 times its win height, the extra split above and below (measured in Word: MS Mincho 11pt
+/// beside Times New Roman 11pt).
+#[test]
+fn east_asian_text_takes_its_font_and_cjk_line_height() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Times New Roman", 22);
+    let plain = first_line(&Engine::new().layout(&d)).height;
+    let ea = Arc::new(CharProps { fonts: Fonts { east_asia: Some(FontRef::Name("ＭＳ 明朝".into())), ..Default::default() }, ..Default::default() });
+    d.body[0] = Block::para(Paragraph::new("Text \u{6D4B}", ea.clone()));
+    let h = first_line(&Engine::new().layout(&d)).height;
+    assert!((plain - 12.65).abs() < 0.05, "{plain}");
+    assert!((h - 14.3).abs() < 0.1, "MS Mincho line: {h}");
+    d.body[0] = Block::para(Paragraph::new("Text only", ea));
+    let h = first_line(&Engine::new().layout(&d)).height;
+    assert!((h - plain).abs() < 0.01, "Latin text keeps its own font: {h}");
 }

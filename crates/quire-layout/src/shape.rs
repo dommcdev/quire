@@ -348,13 +348,34 @@ impl Shaper {
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
-                segs.push((
-                    r,
-                    ResolvedRun {
-                        style: intern(st),
-                        size,
-                    },
-                ));
+                // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
+                let ea = match c.fonts.east_asia.as_ref() {
+                    Some(FontRef::Name(n)) => Some(n.to_string()),
+                    Some(FontRef::Theme(t)) => Some(doc.theme.font(*t).to_string()),
+                    None => None,
+                };
+                let ea_st = ea.filter(|n| !n.is_empty() && para.text[r.clone()].chars().any(is_east_asian)).map(|n| {
+                    let name = crate::metric_override::english_name(&n).to_owned();
+                    let family = self.fonts.resolve(&name);
+                    DrawStyle { family, metrics: crate::metric_override::key_for(&name, family), ..st.clone() }
+                });
+                match ea_st.filter(|e| *e != st) {
+                    Some(ea_st) => {
+                        let (latin, east) = (intern(st), intern(ea_st));
+                        let mut start = r.start;
+                        let mut cur: Option<bool> = None;
+                        for (ci, ch) in para.text[r.clone()].char_indices() {
+                            let e = is_east_asian(ch);
+                            if cur.is_some_and(|c| c != e) {
+                                segs.push((start..r.start + ci, ResolvedRun { style: if cur == Some(true) { east } else { latin }, size }));
+                                start = r.start + ci;
+                            }
+                            cur = Some(e);
+                        }
+                        segs.push((start..r.end, ResolvedRun { style: if cur == Some(true) { east } else { latin }, size }));
+                    }
+                    None => segs.push((r, ResolvedRun { style: intern(st), size })),
+                }
             }
         }
         let (mark_st, _) = self.draw_style(doc, input.para_style, &para.mark);
@@ -726,20 +747,10 @@ impl Shaper {
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
-    /// font's ascent without its external leading (measured).
+    /// font's ascent with its external leading and never its descent (measured).
     pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
         let (asc, desc) = self.mark_metrics(st);
-        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
-        push_style(&mut b, st);
-        b.build_into(&mut self.layout, " ");
-        self.layout.break_all_lines(None);
-        match self.layout.lines().next().and_then(|l| l.runs().next()) {
-            Some(run) if !self.wp_line_height => {
-                let (size, font) = (run.font_size(), run.font().clone());
-                (crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics).bare_ascent * size + st.shift.max(0.0), desc)
-            }
-            _ => (asc, desc),
-        }
+        if self.wp_line_height { (asc, desc) } else { (asc, 0.0) }
     }
 
     /// Word metrics (ascent, descent in points) of `st`'s font.
@@ -1120,4 +1131,10 @@ fn family_stack(primary: &'static str) -> FontFamily<'static> {
     v.push(FontFamilyName::named(primary));
     v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
     FontFamily::List(std::borrow::Cow::Owned(v))
+}
+
+/// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and
+/// full-width forms.
+fn is_east_asian(ch: char) -> bool {
+    matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }

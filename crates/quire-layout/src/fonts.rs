@@ -318,11 +318,19 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         ),
         _ => (h_asc, h_desc, h_gap.max(0.0)),
     };
-    let total = if use_typo {
+    let mut total = if use_typo {
         base_asc + base_desc + typo_gap
     } else {
         (h_asc + h_desc + h_gap.max(0.0)).max(base_asc + base_desc)
     };
+    // A font for Chinese, Japanese or Korean (OS/2 code page bits 17-21) gets 1.3 times its win
+    // height, the extra split evenly above and below (measured in Word).
+    let mut base_desc = base_desc;
+    if !use_typo && os2.as_ref().and_then(|o| o.ul_code_page_range_1()).is_some_and(|r| r & (0x1F << 17) != 0) {
+        let win = base_asc + base_desc;
+        total = win * 1.3;
+        base_desc += win * 0.15;
+    }
     let (css_asc, css_desc) = match &os2 {
         Some(o) if use_typo => (o.s_typo_ascender() as f32, -(o.s_typo_descender() as f32)),
         _ => (h_asc, h_desc),
