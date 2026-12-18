@@ -1041,6 +1041,28 @@ fn decode_xml_entities(s: &str) -> String {
         .replace("&apos;", "'")
 }
 
+/// Tab leader runs (4+ dots, hyphens, underscores or middle dots) as three of the character: how
+/// many fit is a matter of fractions of a glyph, not layout.
+fn collapse_leaders(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let mut j = i;
+        while j < chars.len() && chars[j] == c {
+            j += 1;
+        }
+        if matches!(c, '.' | '-' | '_' | '\u{00B7}') && j - i >= 4 {
+            out.extend(std::iter::repeat_n(c, 3));
+        } else {
+            out.extend(&chars[i..j]);
+        }
+        i = j;
+    }
+    out
+}
+
 /// Extracts per-page text lines and bounding boxes using `pdftotext -bbox-layout`.
 fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
     let out = Command::new("pdftotext").args(["-bbox-layout"]).arg(pdf).arg("-").output().ok()?;
@@ -1068,7 +1090,7 @@ fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
             if let (Some(pg), Some((x_min, x_max, y_max, words))) = (cur_page.as_mut(), cur_line.take()) {
                 // Lines compare by their characters: where text extraction splits words (glyphs
                 // narrower than their advances, labels against text) is not layout.
-                let text = words.concat();
+                let text = collapse_leaders(&words.concat());
                 if !text.is_empty() {
                     pg.push(PdfLineBox { text, x_min, x_max, y_max });
                 }
