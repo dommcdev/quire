@@ -31,6 +31,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(a) = content.child("office:automatic-styles") {
         r.read_auto_styles(a);
     }
+    // Any hyphenated paragraph turns on Word's automatic hyphenation (the rest suppress it).
+    Arc::make_mut(&mut r.doc.settings).auto_hyphenation = r.named.values().chain(r.auto.values()).any(|s| s.para.suppress_auto_hyphens == Some(false));
     r.build_stylesheet();
     if let Some(st) = &styles
         && let Some(ms) = st.child("office:master-styles")
@@ -178,6 +180,10 @@ impl Reader<'_> {
         }
         if let Some(t) = s.child("style:text-properties") {
             read_text_props(t, &mut o.chars);
+            // Hyphenation is per paragraph in Word (`w:suppressAutoHyphens`).
+            if let Some(h) = t.attr("fo:hyphenate") {
+                o.para.suppress_auto_hyphens = Some(h != "true");
+            }
         }
         if let Some(t) = s.child("style:table-properties") {
             if let Some(w) = len(t, "style:width") {
@@ -306,14 +312,19 @@ impl Reader<'_> {
                                 not_first_page: false,
                             });
                         }
-                        // ODF margins don't include the header; Word's header distance is from
-                        // the page edge: put the header at the top margin and push the body down.
+                        // ODF margins don't include the header. Word puts a header with a height at
+                        // the top margin and the body below that height (not its spacing); one
+                        // without a height at its default 0.5in, leaving the body at the margin
+                        // (measured in Word).
                         let hdr = e.child("style:header-style").and_then(|h| h.child("style:header-footer-properties"));
                         if let Some(h) = hdr {
                             let min_h = len(h, "fo:min-height").unwrap_or(0);
-                            let gap = len(h, "fo:margin-bottom").unwrap_or(0);
-                            s.header_dist = s.margin_top;
-                            s.margin_top += min_h + gap;
+                            if min_h > 0 {
+                                s.header_dist = s.margin_top;
+                                s.margin_top += min_h;
+                            } else {
+                                s.header_dist = 720;
+                            }
                         }
                         let ftr = e.child("style:footer-style").and_then(|h| h.child("style:header-footer-properties"));
                         if let Some(f) = ftr {

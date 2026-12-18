@@ -1102,6 +1102,14 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
             opps.push(j);
         }
     }
+    // A tab goes with the text after it: a line breaks before it, not after (measured in Word;
+    // a tab that itself runs past the margin still breaks after it, in `break_lines`).
+    opps.retain(|&i| !text[..i].ends_with('\t'));
+    for (i, c) in text.char_indices() {
+        if c == '\t' && i > 0 {
+            opps.push(i);
+        }
+    }
     // Images may break on either side.
     for (i, ch) in text.char_indices() {
         if ch == OBJ {

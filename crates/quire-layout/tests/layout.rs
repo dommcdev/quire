@@ -4227,3 +4227,20 @@ fn non_breaking_hyphen_draws_as_the_fonts_hyphen() {
     let nb = second_line(&format!("{}puzzle\u{2011}likeness", "a ".repeat(n))).unwrap();
     assert!(nb.starts_with("puzzle"), "{nb}");
 }
+
+/// A tab goes with the text after it: when that text doesn't fit, the line breaks before the tab
+/// (even mid-word), and the tab starts the next line at its first stop (measured in Word).
+#[test]
+fn a_tab_wraps_with_the_text_after_it() {
+    // The first filler length that moves "XQ" off the first line.
+    let second_line = |n: usize| {
+        let mut d = doc(&[(&format!("{}ab\tXQ end", "a ".repeat(n)), None)]);
+        single(&mut d, "Times New Roman", 24);
+        let l = Engine::new().layout(&d);
+        let Item::Para(pp) = &l.pages[0].items[0] else { panic!() };
+        let text = d.body[0].as_para().unwrap().text.clone();
+        pp.layout.lines.get(1).map(|ln| text[ln.bytes.start as usize..].to_owned())
+    };
+    let second = (1..200).filter_map(second_line).find(|s| s.contains("XQ")).unwrap();
+    assert!(second.starts_with("\tXQ"), "{second:?}");
+}

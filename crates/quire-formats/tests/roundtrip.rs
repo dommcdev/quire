@@ -2856,3 +2856,49 @@ fn symbol_characters_read_as_unicode() {
     let back = quire_formats::open(&out.finish().unwrap().into_inner(), "sym.docx").unwrap();
     assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "a \u{2192}\u{00D7}");
 }
+
+/// An ODT with a page layout and master page in `styles.xml`.
+fn odt_with_page(page_layout: &str, header: &str, named_styles: &str, body: &str) -> Vec<u8> {
+    let ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\"";
+    let styles = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-styles {ns} office:version=\"1.3\"><office:styles>{named_styles}</office:styles><office:automatic-styles><style:page-layout style:name=\"pm1\">{page_layout}</style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"><style:header><text:p>{header}</text:p></style:header></style:master-page></office:master-styles></office:document-styles>"
+    );
+    let content = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {ns} office:version=\"1.3\"><office:body><office:text>{body}</office:text></office:body></office:document-content>");
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut out);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, data) in [("mimetype", "application/vnd.oasis.opendocument.text"), ("styles.xml", styles.as_str()), ("content.xml", content.as_str())] {
+            zw.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zw, data.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    out.into_inner()
+}
+
+/// ODT headers as Word opens them: one with a height sits at the top margin with the body below
+/// that height (its spacing aside); one without a height sits at 0.5in, the body at the margin.
+#[test]
+fn odt_header_geometry_as_word_opens_it() {
+    let props = |hdr: &str| format!("<style:page-layout-properties fo:page-width=\"8.5in\" fo:page-height=\"11in\" fo:margin-top=\"1in\" fo:margin-bottom=\"1in\" fo:margin-left=\"1in\" fo:margin-right=\"1in\"/><style:header-style><style:header-footer-properties {hdr}/></style:header-style>");
+    let none = quire_formats::open(&odt_with_page(&props("fo:min-height=\"0in\" fo:margin-bottom=\"0.1965in\""), "H", "", "<text:p>Body</text:p>"), "a.odt").unwrap();
+    assert_eq!((none.final_section.header_dist, none.final_section.margin_top), (720, 1440));
+    let tall = quire_formats::open(&odt_with_page(&props("fo:min-height=\"0.5in\" fo:margin-bottom=\"0.46in\" style:dynamic-spacing=\"true\""), "H", "", "<text:p>Body</text:p>"), "b.odt").unwrap();
+    assert_eq!((tall.final_section.header_dist, tall.final_section.margin_top), (1440, 2160));
+}
+
+/// ODT hyphenation (`fo:hyphenate`) turns on Word's automatic hyphenation, and paragraphs that
+/// don't hyphenate suppress it.
+#[test]
+fn odt_hyphenation_maps_to_auto_hyphenation() {
+    let styles = "<style:default-style style:family=\"paragraph\"><style:text-properties fo:hyphenate=\"false\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\"><style:text-properties fo:hyphenate=\"true\"/></style:style>";
+    let page = "<style:page-layout-properties fo:margin-top=\"1in\"/>";
+    let doc = quire_formats::open(&odt_with_page(page, "H", styles, "<text:p text:style-name=\"Standard\">Body</text:p>"), "h.odt").unwrap();
+    assert!(doc.settings.auto_hyphenation);
+    let p = doc.body[0].as_para().unwrap();
+    assert_eq!(doc.styles.resolve_para(&p.props, &doc.numbering).suppress_auto_hyphens, Some(false));
+    assert_eq!(doc.styles.default_para.suppress_auto_hyphens, Some(true));
+    let plain = quire_formats::open(&odt_with_page(page, "H", "", "<text:p>Body</text:p>"), "p.odt").unwrap();
+    assert!(!plain.settings.auto_hyphenation);
+}
