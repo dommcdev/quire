@@ -178,6 +178,11 @@ impl Ctx<'_> {
                 && let Some((label, lx)) = &pl.label
             {
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
+                // An inkless space after the label keeps it a word of its own in the text layer
+                // ("1. Text", not "1.Text"), as in Word's PDFs.
+                if label.suffix != quire_model::numbering::Suffix::Nothing && !label.text.ends_with(char::is_whitespace) {
+                    self.text(s, " ", &label.style, pp.x + lx + label.width, baseline);
+                }
             }
             for (x, y, w, h, c, style) in quire_layout::char_border_edges(&pl, li) {
                 for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {

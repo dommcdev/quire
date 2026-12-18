@@ -19,8 +19,8 @@ pub enum NumFormat {
     Chicago,
     Bullet,
     None,
-    /// Anything else Word knows (`ordinal`, `chineseCounting`, …): counted as decimal, kept for
-    /// round trip.
+    /// Anything else Word knows (`ordinal`, `cardinalText`, `chineseCounting`, …), kept for round
+    /// trip; formats not modelled count in decimal.
     Other(Arc<str>),
 }
 
@@ -57,7 +57,8 @@ impl NumFormat {
 
     pub fn format(&self, n: u32) -> String {
         match self {
-            NumFormat::Decimal | NumFormat::Other(_) => n.to_string(),
+            NumFormat::Other(f) => other_format(f, n),
+            NumFormat::Decimal => n.to_string(),
             NumFormat::DecimalZero => format!("{n:02}"),
             NumFormat::LowerLetter => letters(n),
             NumFormat::UpperLetter => letters(n).to_uppercase(),
@@ -67,6 +68,147 @@ impl NumFormat {
             NumFormat::Bullet | NumFormat::None => String::new(),
         }
     }
+}
+
+/// Word's other number formats; ones not modelled count in decimal.
+fn other_format(f: &str, n: u32) -> String {
+    const CJK: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    const LEGAL: [char; 10] = ['零', '壹', '貳', '參', '肆', '伍', '陸', '柒', '捌', '玖'];
+    let cycle = |set: &[&str]| set[((n.max(1) - 1) as usize) % set.len()].to_string();
+    let repeat = |set: &[char]| {
+        let k = n.max(1) - 1;
+        std::iter::repeat_n(set[k as usize % set.len()], k as usize / set.len() + 1).collect::<String>()
+    };
+    match f {
+        "ordinal" => format!("{n}{}", ordinal_suffix(n)),
+        "cardinalText" => capitalize(&cardinal_words(n)),
+        "ordinalText" => capitalize(&ordinal_words(n)),
+        "decimalEnclosedCircle" | "decimalEnclosedCircleChinese" if (1..=20).contains(&n) => char::from_u32(0x2460 + n - 1).map_or(n.to_string(), String::from),
+        "decimalEnclosedFullstop" if (1..=20).contains(&n) => char::from_u32(0x2488 + n - 1).map_or(n.to_string(), String::from),
+        "decimalEnclosedParen" if (1..=20).contains(&n) => char::from_u32(0x2474 + n - 1).map_or(n.to_string(), String::from),
+        "decimalFullWidth" | "decimalFullWidth2" => n.to_string().chars().map(|c| char::from_u32(c as u32 - '0' as u32 + 0xFF10).unwrap_or(c)).collect(),
+        "ideographTraditional" if (1..=10).contains(&n) => cycle(&["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]),
+        "ideographZodiac" if (1..=12).contains(&n) => cycle(&["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"]),
+        "ideographDigital" | "koreanDigital2" | "japaneseDigitalTenThousand" => n.to_string().chars().map(|c| CJK[c as usize - '0' as usize]).collect(),
+        "koreanDigital" => n.to_string().chars().map(|c| ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'][c as usize - '0' as usize]).collect(),
+        "chineseCounting" | "chineseCountingThousand" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "japaneseCounting" | "ideographEnclosedCircle" => counting(n, &CJK, ['十', '百', '千'], true),
+        "ideographLegalTraditional" | "chineseLegalSimplified" => counting(n, &LEGAL, ['拾', '佰', '仟'], false),
+        "russianLower" => repeat(&['а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'к', 'л', 'м', 'н', 'о', 'п', 'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'э', 'ю', 'я']),
+        "russianUpper" => repeat(&['А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'К', 'Л', 'М', 'Н', 'О', 'П', 'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Э', 'Ю', 'Я']),
+        "arabicAlpha" => repeat(&['أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي']),
+        "hebrew2" => repeat(&['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']),
+        "hebrew1" if (1..1000).contains(&n) => hebrew_numeral(n),
+        _ => n.to_string(),
+    }
+}
+
+fn ordinal_suffix(n: u32) -> &'static str {
+    match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+const ONES: [&str; 20] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS: [&str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+
+/// English number words as Word writes them ("twenty-one", "one hundred five").
+fn cardinal_words(n: u32) -> String {
+    match n {
+        0..=19 => ONES[n as usize].into(),
+        20..=99 => match n % 10 {
+            0 => TENS[(n / 10) as usize].into(),
+            r => format!("{}-{}", TENS[(n / 10) as usize], ONES[r as usize]),
+        },
+        100..=999 => match n % 100 {
+            0 => format!("{} hundred", ONES[(n / 100) as usize]),
+            r => format!("{} hundred {}", ONES[(n / 100) as usize], cardinal_words(r)),
+        },
+        _ => match n % 1000 {
+            0 => format!("{} thousand", cardinal_words(n / 1000)),
+            r => format!("{} thousand {}", cardinal_words(n / 1000), cardinal_words(r)),
+        },
+    }
+}
+
+fn ordinal_words(n: u32) -> String {
+    let w = cardinal_words(n);
+    let (head, last) = match w.rfind(['-', ' ']) {
+        Some(i) => w.split_at(i + 1),
+        None => ("", w.as_str()),
+    };
+    let last = match last {
+        "one" => "first".to_owned(),
+        "two" => "second".to_owned(),
+        "three" => "third".to_owned(),
+        "five" => "fifth".to_owned(),
+        "eight" => "eighth".to_owned(),
+        "nine" => "ninth".to_owned(),
+        "twelve" => "twelfth".to_owned(),
+        l if l.ends_with('y') => format!("{}ieth", &l[..l.len() - 1]),
+        l => format!("{l}th"),
+    };
+    format!("{head}{last}")
+}
+
+/// Chinese-style counting: 十一, 二十, 一百零五 (with `units` for ten, hundred, thousand); legal
+/// numerals keep the one of a leading ten (壹拾壹).
+fn counting(n: u32, digits: &[char; 10], units: [char; 3], bare_ten: bool) -> String {
+    if n == 0 {
+        return digits[0].to_string();
+    }
+    if n >= 10_000 {
+        return n.to_string();
+    }
+    let ds = [n / 1000, n / 100 % 10, n / 10 % 10, n % 10];
+    let mut out = String::new();
+    let mut zero = false;
+    for (i, &d) in ds.iter().enumerate() {
+        let unit = [Some(units[2]), Some(units[1]), Some(units[0]), None][i];
+        if d == 0 {
+            zero = !out.is_empty();
+            continue;
+        }
+        if zero {
+            out.push(digits[0]);
+            zero = false;
+        }
+        // 十一, not 一十一, when ten leads.
+        if !(bare_ten && i == 2 && d == 1 && out.is_empty()) {
+            out.push(digits[d as usize]);
+        }
+        if let Some(u) = unit {
+            out.push(u);
+        }
+    }
+    out
+}
+
+/// Hebrew numerals (gematria), 15 and 16 written טו and טז.
+fn hebrew_numeral(n: u32) -> String {
+    const H: [(u32, char); 22] = [(400, 'ת'), (300, 'ש'), (200, 'ר'), (100, 'ק'), (90, 'צ'), (80, 'פ'), (70, 'ע'), (60, 'ס'), (50, 'נ'), (40, 'מ'), (30, 'ל'), (20, 'כ'), (10, 'י'), (9, 'ט'), (8, 'ח'), (7, 'ז'), (6, 'ו'), (5, 'ה'), (4, 'ד'), (3, 'ג'), (2, 'ב'), (1, 'א')];
+    let mut n = n;
+    let mut out = String::new();
+    while n > 0 {
+        if n % 100 == 15 || n % 100 == 16 {
+            out.push('ט');
+            out.push(if n % 100 == 15 { 'ו' } else { 'ז' });
+            n -= n % 100;
+            continue;
+        }
+        let &(v, c) = H.iter().find(|(v, _)| *v <= n).expect("1 at least");
+        out.push(c);
+        n -= v;
+    }
+    out
 }
 
 /// Chicago manual footnote markers: `*`, `†`, `‡`, `§`, `**`, `††`, …
@@ -478,6 +620,20 @@ fn render(numbering: &Numbering, num_id: i32, level: &Level, counts: &[u32; 9]) 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn word_number_formats() {
+        let f = |name: &str, n| NumFormat::parse(name).format(n);
+        assert_eq!((f("ordinal", 1), f("ordinal", 12), f("ordinal", 23)), ("1st".into(), "12th".into(), "23rd".into()));
+        assert_eq!((f("cardinalText", 21), f("cardinalText", 105)), ("Twenty-one".into(), "One hundred five".into()));
+        assert_eq!((f("ordinalText", 2), f("ordinalText", 20), f("ordinalText", 31)), ("Second".into(), "Twentieth".into(), "Thirty-first".into()));
+        assert_eq!(f("decimalEnclosedCircle", 3), "③");
+        assert_eq!((f("chineseCounting", 10), f("chineseCounting", 21), f("chineseCounting", 105)), ("十".into(), "二十一".into(), "一百〇五".into()));
+        assert_eq!((f("ideographLegalTraditional", 10), f("ideographLegalTraditional", 11)), ("壹拾".into(), "壹拾壹".into()));
+        assert_eq!((f("ideographTraditional", 2), f("russianLower", 29), f("hebrew1", 15)), ("乙".into(), "аа".into(), "טו".into()));
+        assert_eq!(f("someFutureFormat", 7), "7");
+    }
+
     use super::*;
 
     #[test]
