@@ -548,6 +548,7 @@ fn image_adjustments_roundtrip() {
         contrast: -0.7,
         gray: true,
         duotone: None,
+        ..Default::default()
     };
     e.update_image(&pos, |im| im.adjust = washout);
     let bytes = quire_formats::save(&e.doc, quire_formats::SaveFormat::Docx).unwrap();
@@ -599,6 +600,7 @@ fn odt_picture_roundtrip() {
         contrast: -0.3,
         gray: true,
         duotone: None,
+        ..Default::default()
     };
     e.update_image(&pos, |im| {
         im.anchor = Some(Anchor {
@@ -2803,4 +2805,30 @@ fn odt_rotated_text_frame_is_anchored_and_turned() {
     check(&doc);
     let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap(), "r.docx").unwrap();
     check(&back);
+}
+
+/// A picture's `a:xfrm` turn and mirroring read into its adjustments (drawn about its centre).
+#[test]
+fn picture_rotation_and_flip_read() {
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdX"/></pic:blipFill><pic:spPr><a:xfrm rot="6600000" flipH="1"><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr/></w:body></w:document>"#;
+    let mut d = Document::default();
+    d.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&d, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let back = quire_formats::open(&out.finish().unwrap().into_inner(), "rot.docx").unwrap();
+    let img = back.para(Story::Body, &[0]).unwrap().objects.iter().find_map(|o| if let Inline::Image(i) = o { Some(i.clone()) } else { None }).expect("picture");
+    assert!((img.adjust.rot - 110.0).abs() < 1e-3 && img.adjust.flip_h && !img.adjust.flip_v, "{:?}", img.adjust);
+    assert!(img.adjust.is_identity(), "turning isn't a colour change");
 }

@@ -1675,7 +1675,7 @@ impl Reader<'_> {
             Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
             None => v.parse::<f32>().ok(),
         });
-        let adjust = ImageAdjust { transparency: 0.0, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None };
+        let adjust = ImageAdjust { transparency: 0.0, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2335,7 +2335,12 @@ impl Reader<'_> {
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
-        let adjust = self.blip_adjust(blip);
+        let mut adjust = self.blip_adjust(blip);
+        if let Some(xf) = container.find_outside("pic:spPr", "w:txbxContent").and_then(|sp| sp.child("a:xfrm")) {
+            adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
+            adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
+            adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
+        }
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
     }
 

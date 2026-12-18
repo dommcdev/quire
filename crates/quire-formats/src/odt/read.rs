@@ -940,6 +940,7 @@ impl Reader<'_> {
             contrast: pct("draw:contrast").unwrap_or(if g("draw:color-mode").as_deref() == Some("watermark") { -0.7 } else { 0.0 }),
             gray: duotone.is_none() && g("draw:color-mode").as_deref() == Some("greyscale"),
             duotone,
+            ..Default::default()
         };
         Some(Image {
             media,

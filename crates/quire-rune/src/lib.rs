@@ -380,7 +380,13 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                 }
             }
             Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
-                let e = cropped_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k);
+                let mut e = cropped_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k);
+                // Turned and mirrored about its centre: a box centred there turns it.
+                if adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v {
+                    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                    let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
+                    e = el().absolute(0.0, 0.0).size(2.0 * cx * k, 2.0 * cy * k).rotate(adjust.rot.to_radians()).scale_xy(sx, sy).children(vec![e]).inert();
+                }
                 if *f { front.push(e) } else { images.push(e) }
             }
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {

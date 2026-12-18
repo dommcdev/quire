@@ -321,6 +321,17 @@ impl Ctx<'_> {
         let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
         let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
         let clip = cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+        // Turned and mirrored about the picture's centre.
+        let turned = adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v;
+        if turned {
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
+            // x' = a·x + c·y + e, y' = b·x + d·y + f: rotation after mirroring, about (cx, cy).
+            let (sn, cs) = adjust.rot.to_radians().sin_cos();
+            let (a, b, c, d) = (cs * sx, sn * sx, -sn * sy, cs * sy);
+            let t = Transform::from_row(a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy);
+            s.push_transform(&t);
+        }
         if let Some(c) = &clip {
             s.push_clip_path(c, &FillRule::NonZero);
         }
@@ -328,6 +339,9 @@ impl Ctx<'_> {
         s.draw_image(img, size);
         s.pop();
         if clip.is_some() {
+            s.pop();
+        }
+        if turned {
             s.pop();
         }
     }

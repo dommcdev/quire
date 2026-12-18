@@ -199,6 +199,11 @@ pub struct ImageAdjust {
     pub contrast: f32,
     pub gray: bool,
     pub duotone: Option<[Rgb; 2]>,
+    /// Turned clockwise (degrees) and mirrored about its centre (`a:xfrm` `rot`, `flipH`,
+    /// `flipV`); drawn so, not part of the colour adjustments.
+    pub rot: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
 }
 
 impl ImageAdjust {
