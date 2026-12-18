@@ -3637,6 +3637,15 @@ fn cross_reference_errors_and_character_styleref() {
     assert!(texts.contains(&"Error! Reference source not found.".to_string()), "{texts:?}");
     assert!(texts.contains(&"Key".to_string()), "{texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("Error! Use the Home tab to apply No Such")), "{texts:?}");
+    // Word sets the errors in bold; found text keeps the run's weight.
+    let bold: Vec<(String, bool)> = l.pages[0]
+        .items
+        .iter()
+        .chain(l.pages[0].hf_items.iter())
+        .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.objects.iter().filter_map(|o| if let ObjBox::Text { text, style, .. } = o { Some((text.to_string(), pp.layout.shaped.styles[*style as usize].bold)) } else { None }).collect::<Vec<_>>()) } else { None })
+        .flatten()
+        .collect();
+    assert!(bold.iter().all(|(t, b)| *b == t.starts_with("Error!")), "{bold:?}");
 }
 
 /// Distributed alignment spreads a line's room between all its characters, last line too.

@@ -412,9 +412,23 @@ impl Shaper {
                         input.page_info,
                         false,
                     );
+                    // Word sets a field's error message in bold.
+                    let style = if t.starts_with("Error! ") {
+                        let mut b = styles[style_at as usize].clone();
+                        b.bold = true;
+                        match styles.iter().position(|x| *x == b) {
+                            Some(i) => i as u16,
+                            None => {
+                                styles.push(b);
+                                (styles.len() - 1) as u16
+                            }
+                        }
+                    } else {
+                        style_at
+                    };
                     ObjBox::Text {
                         text: t,
-                        style: style_at,
+                        style,
                         w: 0.0,
                     }
                 }
