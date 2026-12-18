@@ -927,13 +927,38 @@ impl Pictures<'_> {
             // OfficeArt crops are 16.16 fractions.
             crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
             adjust: Default::default(),
-            anchor: Some(Self::anchor(&spa)),
+            anchor: Some(Self::anchor(&spa, shape)),
             source_xml: None,
         })
     }
 
-    /// Where a floating shape sits, from its `FSPA`.
-    fn anchor(spa: &Fspa) -> Anchor {
+    /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
+    fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
+        let mut a = Self::spa_anchor(spa);
+        let align = |v: u32| match v {
+            1 | 4 => Some(PosAlign::Start),
+            2 => Some(PosAlign::Center),
+            3 | 5 => Some(PosAlign::End),
+            _ => None,
+        };
+        // (Aligned to a character or line, it stays where the FSPA has it.)
+        if let Some(al) = shape.posh.and_then(align)
+            && shape.posrelh != Some(3)
+        {
+            a.align_x = Some(al);
+            a.rel_x = match shape.posrelh {
+                Some(0) => AnchorRel::Margin,
+                Some(1) => AnchorRel::Page,
+                _ => AnchorRel::Column,
+            };
+        }
+        // Vertically the FSPA already has where Word put it (its alignment is laid out into
+        // it), measured from its anchor.
+        a
+    }
+
+    /// Where a floating shape sits by its `FSPA` alone.
+    fn spa_anchor(spa: &Fspa) -> Anchor {
         let bx = (spa.flags >> 1) & 3;
         let by = (spa.flags >> 3) & 3;
         let wr = (spa.flags >> 5) & 0xF;
@@ -1237,7 +1262,7 @@ impl Ctx<'_> {
             .replace("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"5F6368\"/></a:solidFill></a:ln>", &paint)
             .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]));
         d.source_xml = x.into();
-        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa), spa.spid);
+        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
         Some(d)
     }
 
@@ -1742,6 +1767,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A floating shape aligned horizontally (OfficeArt `posh`) sits by that alignment, not its
+    /// FSPA's left, which Word leaves at 0; its FSPA keeps its vertical place.
+    #[test]
+    fn officeart_horizontal_alignment() {
+        let spa = Fspa { spid: 1, left: 0, top: 648, right: 960, bottom: 1728, flags: 0x4c };
+        let right = officeart::Shape { posh: Some(3), ..Default::default() };
+        let a = Pictures::anchor(&spa, &right);
+        assert_eq!((a.align_x, a.rel_x), (Some(PosAlign::End), AnchorRel::Column));
+        assert_eq!((a.align_y, a.y), (None, units::twips_to_emu(648)));
+        let line = officeart::Shape { posh: Some(3), posrelh: Some(3), ..Default::default() };
+        assert_eq!(Pictures::anchor(&spa, &line).align_x, None, "aligned to a character, it stays put");
+        assert_eq!(Pictures::anchor(&spa, &officeart::Shape::default()).align_x, None);
+    }
+
     use super::*;
 
     #[test]

@@ -207,6 +207,14 @@ pub struct Shape {
     pub line_w: u32,
     /// Text insets (left, top, right, bottom) in EMUs.
     pub insets: [u32; 4],
+    /// Word 2000+ placement over the `FSPA` box (tertiary options): `posh`/`posv` alignment
+    /// (1 left/top, 2 centre, 3 right/bottom, 4 inside, 5 outside; 0 = absolute) and what it's
+    /// relative to (`posrelh`: 0 margin, 1 page, 2 column, 3 character; `posrelv`: 0 margin,
+    /// 1 page, 2 paragraph, 3 line).
+    pub posh: Option<u32>,
+    pub posrelh: Option<u32>,
+    pub posv: Option<u32>,
+    pub posrelv: Option<u32>,
 }
 
 /// All shapes in a drawing container (recursing into groups).
@@ -236,6 +244,10 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0181 => fill = v,
                                     0x01C0 => line = v,
                                     0x01CB => s.line_w = v,
+                                    0x038F => s.posh = Some(v),
+                                    0x0390 => s.posrelh = Some(v),
+                                    0x0391 => s.posv = Some(v),
+                                    0x0392 => s.posrelv = Some(v),
                                     // fillStyle / lineStyle booleans: a value counts where its "use" bit is set.
                                     0x01BF if v & 0x0010_0000 != 0 => filled = v & 0x10 != 0,
                                     0x01FF if v & 0x0008_0000 != 0 => lined = v & 0x08 != 0,
