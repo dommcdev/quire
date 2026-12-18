@@ -760,7 +760,37 @@ impl Reader<'_> {
                             let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
                             let mut box_blocks = Vec::new();
                             self.read_blocks(tb, &mut box_blocks, None);
-                            let dr = crate::docx::rich_text_box(&self.doc, box_blocks, w_pt, h_pt);
+                            let mut dr = crate::docx::rich_text_box(&self.doc, box_blocks, w_pt, h_pt);
+                            dr.anchor = self.frame_anchor(c);
+                            // The frame's own outline and fill.
+                            let gp = c.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
+                            let mut fill = None;
+                            if let Some(g) = &gp {
+                                if g.attr("draw:stroke") == Some("none") || g.attr("fo:border").is_some_and(|b| b.trim() == "none") {
+                                    dr.parts[0].line = None;
+                                    dr.source_xml = dr.source_xml.replacen("<a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"5F6368\"/></a:solidFill></a:ln>", "<a:ln><a:noFill/></a:ln>", 1).into();
+                                }
+                                if g.attr("draw:fill") == Some("none") {
+                                    dr.parts[0].fill = None;
+                                    fill = Some(None);
+                                }
+                            }
+                            if let (Some(a), Some((rad, tx, ty))) = (dr.anchor.as_mut(), c.attr("draw:transform").and_then(parse_rotate_translate)) {
+                                // ODF turns the frame about its top-left corner, then moves it; the
+                                // model keeps the unturned box, turned clockwise about its centre.
+                                let (w, h) = (w_pt as f64, h_pt as f64);
+                                let (sn, cs) = (rad.sin(), rad.cos());
+                                let (cx, cy) = (w / 2.0 * cs + h / 2.0 * sn + tx, -w / 2.0 * sn + h / 2.0 * cs + ty);
+                                a.x = ((cx - w / 2.0) * 12_700.0) as i64;
+                                a.y = ((cy - h / 2.0) * 12_700.0) as i64;
+                                a.align_x = None;
+                                a.align_y = None;
+                                let deg = (-rad.to_degrees()).rem_euclid(360.0) as f32;
+                                dr.parts[0].rot = deg;
+                                dr.source_xml = dr.source_xml.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{}\">", (deg * 60_000.0).round() as i64), 1).into();
+                            }
+                            // The saved XML takes the anchor and fill too.
+                            crate::docx::patch_shape_geometry(&mut dr, fill);
                             let p = paras.last_mut().expect("paragraph");
                             let at = p.len();
                             p.insert_object(at, Inline::Shape(Arc::new(dr)), &Arc::new(base.clone()));
@@ -816,32 +846,11 @@ impl Reader<'_> {
         ))
     }
 
-    fn read_frame(&mut self, f: &El) -> Option<Image> {
-        let f = if f.name == "draw:a" { f.child("draw:frame")? } else { f };
-        let img = f.child("draw:image")?;
-        let href = img.attr("xlink:href")?;
-        let data = self.parts.get(href.trim_start_matches("./"))?.clone();
-        let name = href.rsplit('/').next().unwrap_or(href);
-        let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
-        let mime = match ext.as_str() {
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "svg" => "image/svg+xml",
-            "bmp" => "image/bmp",
-            _ => "image/png",
-        };
-        let media: Arc<str> = match self.doc.media.iter().find(|m| *m.name == *name) {
-            Some(m) => m.name.clone(),
-            None => {
-                Arc::make_mut(&mut self.doc.media).push(Media { name: name.into(), mime: mime.into(), data });
-                name.into()
-            }
-        };
-        let w = len(f, "svg:width").unwrap_or(2880);
-        let h = len(f, "svg:height").unwrap_or(2160);
+    /// A frame's anchored placement (`None`: in line with text).
+    fn frame_anchor(&self, f: &El) -> Option<Anchor> {
         let gp = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
         let g = |n: &str| gp.as_ref().and_then(|g| g.attr(n)).map(str::to_owned);
-        let anchor = match f.attr("text:anchor-type") {
+        match f.attr("text:anchor-type") {
             Some("as-char") | None => None,
             Some(kind) => {
                 let x = len(f, "svg:x").unwrap_or(0);
@@ -880,7 +889,35 @@ impl Reader<'_> {
                     ..Default::default()
                 })
             }
+        }
+    }
+
+    fn read_frame(&mut self, f: &El) -> Option<Image> {
+        let f = if f.name == "draw:a" { f.child("draw:frame")? } else { f };
+        let img = f.child("draw:image")?;
+        let href = img.attr("xlink:href")?;
+        let data = self.parts.get(href.trim_start_matches("./"))?.clone();
+        let name = href.rsplit('/').next().unwrap_or(href);
+        let ext = name.rsplit('.').next().unwrap_or("png").to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "svg" => "image/svg+xml",
+            "bmp" => "image/bmp",
+            _ => "image/png",
         };
+        let media: Arc<str> = match self.doc.media.iter().find(|m| *m.name == *name) {
+            Some(m) => m.name.clone(),
+            None => {
+                Arc::make_mut(&mut self.doc.media).push(Media { name: name.into(), mime: mime.into(), data });
+                name.into()
+            }
+        };
+        let w = len(f, "svg:width").unwrap_or(2880);
+        let h = len(f, "svg:height").unwrap_or(2160);
+        let gp = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
+        let g = |n: &str| gp.as_ref().and_then(|g| g.attr(n)).map(str::to_owned);
+        let anchor = self.frame_anchor(f);
         // Crop: lengths off the picture's own size (its pixels at 96 dpi).
         let mut crop = [0.0f32; 4];
         if let Some(clip) = g("fo:clip").and_then(|c| c.trim().strip_prefix("rect(").and_then(|c| c.strip_suffix(')')).map(str::to_owned))
@@ -1298,4 +1335,20 @@ fn mathml_to_omml(e: &El, out: &mut String) {
             }
         }
     }
+}
+
+/// `draw:transform="rotate (a) translate (x y)"`: the angle (radians, counter-clockwise) and the
+/// offset in points.
+fn parse_rotate_translate(v: &str) -> Option<(f64, f64, f64)> {
+    let arg = |name: &str| -> Option<Vec<String>> {
+        let i = v.find(name)?;
+        let rest = &v[i + name.len()..];
+        let open = rest.find('(')?;
+        let close = rest.find(')')?;
+        Some(rest[open + 1..close].split_whitespace().map(str::to_owned).collect())
+    };
+    let rad: f64 = arg("rotate")?.first()?.parse().ok()?;
+    let t = arg("translate").unwrap_or_default();
+    let pt = |s: Option<&String>| s.and_then(|s| parse_length_twips(s)).map_or(0.0, |tw| tw as f64 / 20.0);
+    Some((rad, pt(t.first()), pt(t.get(1))))
 }

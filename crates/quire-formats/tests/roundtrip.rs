@@ -2781,3 +2781,26 @@ fn table_widths_with_units() {
     assert_eq!(t.props.width.w, 4311);
     assert_eq!(t.rows[0].cells[0].props.width.w, 1440);
 }
+
+/// An anchored ODT text frame turned by `draw:transform` reads as an anchored text box turned
+/// clockwise about its centre, with no outline when its style has none, and keeps all of that
+/// when saved as DOCX.
+#[test]
+fn odt_rotated_text_frame_is_anchored_and_turned() {
+    let odt = odt_with_body(
+        "<style:style style:name=\"gr1\" style:family=\"graphic\"><style:graphic-properties draw:stroke=\"none\" draw:fill=\"none\" style:wrap=\"run-through\" style:vertical-rel=\"paragraph\" style:horizontal-rel=\"paragraph\"/></style:style>",
+        "<text:p><draw:frame text:anchor-type=\"paragraph\" draw:style-name=\"gr1\" svg:width=\"4in\" svg:height=\"1in\" draw:transform=\"rotate (-1.5707963267949) translate (3in 0in)\"><draw:text-box><text:p>Sign</text:p></draw:text-box></draw:frame></text:p>",
+    );
+    let check = |doc: &Document| {
+        let d = doc.body[0].as_para().unwrap().objects.iter().find_map(|o| if let Inline::Shape(s) = o { Some(s.clone()) } else { None }).expect("text box");
+        let a = d.anchor.clone().expect("anchored");
+        // Turned a quarter clockwise, the 4x1in box spans x 2-3in, y 0-4in: its centre (2.5, 2).
+        assert!((d.parts[0].rot - 90.0).abs() < 0.01, "{}", d.parts[0].rot);
+        assert!((a.x as f64 / 914_400.0 - 0.5).abs() < 0.01 && (a.y as f64 / 914_400.0 - 1.5).abs() < 0.01, "{} {}", a.x, a.y);
+        assert!(d.parts[0].line.is_none());
+    };
+    let doc = quire_formats::open(&odt, "r.odt").unwrap();
+    check(&doc);
+    let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap(), "r.docx").unwrap();
+    check(&back);
+}
