@@ -284,7 +284,24 @@ fn layout_table_inner(
             // Autofit: a column widens to fit its longest unbreakable word; if the table then
             // outgrows the room it had, the other columns give back width in proportion to
             // their slack over their own longest words.
-            let (min_w, _) = content_widths(eng, doc, t, ncols, margins, page_info);
+            let (min_w, pref_w) = content_widths(eng, doc, t, ncols, margins, page_info);
+            // With no preferred widths at all, a column fits its content (Word re-fits it).
+            if table_target.is_none() {
+                for i in 0..ncols {
+                    let auto = t.rows.iter().all(|r| {
+                        let mut col = r.props.grid_before as usize;
+                        r.cells.iter().all(|c| {
+                            let here = col == i && c.span() == 1;
+                            let other = col > i || col + c.span() <= i;
+                            col += c.span();
+                            other || (here && (c.props.width.kind == WidthType::Auto || c.props.width.w <= 0))
+                        })
+                    });
+                    if auto && pref_w[i] > 0.0 && pref_w[i] < grid[i] {
+                        grid[i] = pref_w[i];
+                    }
+                }
+            }
             let room = grid.iter().sum::<f32>().max(avail);
             let mut widened = vec![false; ncols];
             for i in 0..ncols {
@@ -399,13 +416,17 @@ fn layout_table_inner(
     }
     // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
     // over the table's.
+    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
     let x = match t.rows.first().and_then(|r| r.props.align).or(t.props.align) {
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
-        Some(Align::Right) => (avail - width).max(0.0),
+        // Before Word 2013 the right margin lines up with the last cell's text, not its border.
+        Some(Align::Right) => {
+            let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, pt);
+            (avail - width).max(0.0) + if legacy { last_mr } else { 0.0 }
+        }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
         _ => {
-            let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
             let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, pt);
             t.props.indent.map_or(0.0, pt) - if legacy { first_ml } else { 0.0 }
         }
@@ -907,7 +928,9 @@ fn content_widths(
                         }
                         best_line = best_line.max(line_w);
                         best_word = best_word.max(word_w);
-                        pref_w[col] = pref_w[col].max(best_line + pad);
+                        // A column fitted to its text holds it exactly (Word); a word alone keeps
+                        // a point of slack so rounding never breaks it.
+                        pref_w[col] = pref_w[col].max(best_line + pad - 1.0);
                         min_w[col] = min_w[col].max(best_word + pad);
                     }
                 }

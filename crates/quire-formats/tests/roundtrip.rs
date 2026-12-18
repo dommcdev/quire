@@ -2755,3 +2755,29 @@ fn relative_drawing_sizes_follow_the_section() {
     let again = quire_formats::open(&quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap(), "rel2.docx").unwrap();
     assert_eq!(sizes(&again), sizes(&back));
 }
+
+/// Strict OOXML writes table and cell widths with units ("81.85pt"); they read as twips.
+#[test]
+fn table_widths_with_units() {
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr><w:tblW w:w="215.55pt" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="1437"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1in" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/><w:sectPr/></w:body></w:document>"#;
+    let mut doc = Document::default();
+    doc.body = vec![Block::para(Paragraph::new("x", Arc::default()))];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().to_owned();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+        if name == "word/document.xml" {
+            data = body.as_bytes().to_vec();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut out, &data).unwrap();
+    }
+    let back = quire_formats::open(&out.finish().unwrap().into_inner(), "w.docx").unwrap();
+    let Block::Table(t) = &back.body[0] else { panic!("table") };
+    assert_eq!(t.props.width.w, 4311);
+    assert_eq!(t.rows[0].cells[0].props.width.w, 1440);
+}

@@ -3832,3 +3832,28 @@ fn inline_fractions_take_the_script_size() {
     let display = height(&format!("<m:oMathPara {ns}><m:oMath>{f}</m:oMath></m:oMathPara>"));
     assert!(inline < display * 0.9, "inline {inline} display {display}");
 }
+
+/// Before Word 2013 a right-aligned table's last cell text, not its border, meets the right
+/// margin; and a column with no preferred width anywhere fits its text, whatever the grid says
+/// (both measured in Word).
+#[test]
+fn right_aligned_legacy_tables_and_content_fitted_columns() {
+    let text_x = |mode: u8, grid: i32, auto: bool| {
+        let mut d = doc(&[("Before", None)]);
+        single(&mut d, "Arial", 22);
+        Arc::make_mut(&mut d.settings).compat_mode = mode;
+        let mut t = Table::new(1, 1, grid, Arc::default());
+        t.props.align = Some(Align::Right);
+        t.props.cell_margins = Margins { left: Some(108), right: Some(108), ..Default::default() };
+        t.rows[0].cells[0].props.width = if auto { TblWidth { w: 0, kind: WidthType::Auto } } else { TblWidth { w: grid, kind: WidthType::Dxa } };
+        t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Cell", Arc::default()))];
+        d.body.push(Block::Table(Arc::new(t)));
+        let l = Engine::new().layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.x) } else { None }).unwrap()
+    };
+    // A 144pt column ending at the 540pt margin: its text starts 5.4pt in, or 5.4pt further right.
+    assert!((text_x(15, 2880, false) - 401.4).abs() < 0.05, "{}", text_x(15, 2880, false));
+    assert!((text_x(14, 2880, false) - 406.8).abs() < 0.05, "{}", text_x(14, 2880, false));
+    // The same column with no preferred width shrinks round "Cell".
+    assert!(text_x(15, 2880, true) > 500.0, "{}", text_x(15, 2880, true));
+}
