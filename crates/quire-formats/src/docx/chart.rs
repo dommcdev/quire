@@ -182,7 +182,9 @@ fn fmt_num(v: f64, step: f64) -> String {
         return format!("{}", v.round() as i64);
     }
     let dec = (-step.log10().floor()).clamp(0.0, 6.0) as usize;
-    format!("{v:.dec$}")
+    // Excel's General format shows no trailing zeros (4.5, 4, 3.5).
+    let s = format!("{v:.dec$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s }
 }
 
 /// Formats an axis value using an Excel/OOXML `c:numFmt/@formatCode` (currency, percent,
@@ -316,8 +318,40 @@ fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
     ((lo / step).floor() * step, (hi / step).ceil() * step, step)
 }
 
-fn axis_scale(lo: f64, hi: f64, ax: Option<&El>) -> (f64, f64, f64) {
-    let (auto_min, auto_max, auto_step) = nice_axis(lo, hi);
+/// Excel's automatic value axis: from zero unless the data sit in the top sixth of their range
+/// (then half the data's spread below them), a 5% headroom above, and the finest 1-2-5 major unit
+/// whose labels fit the axis length `len` (points) — about 2.2 label heights apiece.
+fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
+    let (mut min, max) = if lo >= 0.0 && hi > 0.0 {
+        let min = if hi > lo && (hi - lo) / hi <= 1.0 / 6.0 + 1e-12 { lo - (hi - lo) / 2.0 } else { 0.0 };
+        (min, hi + 0.05 * (hi - min))
+    } else if hi <= 0.0 && lo < 0.0 {
+        let max = if hi > lo && (hi - lo) / -lo <= 1.0 / 6.0 + 1e-12 { hi + (hi - lo) / 2.0 } else { 0.0 };
+        (lo - 0.05 * (max - lo), max)
+    } else {
+        (lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
+    };
+    if lo >= 0.0 && min < 0.0 {
+        min = 0.0;
+    }
+    let span = (max - min).max(1e-12);
+    let fit = ((len / (9.0 * 2.2)).floor() as f64).max(1.0);
+    let mut mag = 10f64.powf((span / fit).log10().floor() - 1.0);
+    for _ in 0..40 {
+        for k in [1.0, 2.0, 5.0] {
+            let step = k * mag;
+            let n = (max / step - 1e-9).ceil() - (min / step + 1e-9).floor();
+            if n <= fit {
+                return ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step);
+            }
+        }
+        mag *= 10.0;
+    }
+    nice_axis(lo, hi)
+}
+
+fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
+    let (auto_min, auto_max, auto_step) = excel_axis(lo, hi, len);
     let Some(ax) = ax else { return (auto_min, auto_max, auto_step) };
     let exp_min = ax.child("c:scaling").and_then(|s| val(s, "c:min")).and_then(|v| v.parse::<f64>().ok());
     let exp_max = ax.child("c:scaling").and_then(|s| val(s, "c:max")).and_then(|v| v.parse::<f64>().ok());
@@ -871,7 +905,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 .or_else(|| val_axes.first().copied());
             let val_ax2 = val_axes.iter().copied().find(|&a| val_ax.is_none_or(|p| !std::ptr::eq(a, p)));
             let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
-            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2);
+            // The value axis runs along the plot's height (its width for bar charts), less the
+            // category labels'.
+            let axis_len = if horizontal { pw * 0.5 } else { ph - 9.0 * 1.8 };
+            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, axis_len);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
                 .and_then(|s| val(s, "c:logBase"))
@@ -896,7 +933,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 let ts: Vec<f64> = (k0..=k1.min(k0 + 20)).map(|k| base.powi(k)).collect();
                 (lo_l, hi_l, 1.0, ts)
             } else {
-                let (vmin, vmax, step) = axis_scale(lo, hi, val_ax);
+                // A 100%-stacked chart's axis runs exactly to 100%.
+                let (vmin, vmax, step) = if percent && val_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:max")).is_none() {
+                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, axis_len);
+                    (0.0, 100.0, step)
+                } else {
+                    axis_scale(lo, hi, val_ax, axis_len)
+                };
                 let mut ts = Vec::new();
                 let mut v = vmin;
                 let mut guard = 0;
@@ -1373,6 +1416,20 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn excel_automatic_axes() {
+        // (data low, data high, axis length) -> Word's (min, max, major unit), measured.
+        assert_eq!(excel_axis(4.3, 4.3, 200.0), (0.0, 5.0, 0.5));
+        assert_eq!(excel_axis(1.8, 5.0, 200.0), (0.0, 6.0, 1.0));
+        assert_eq!(excel_axis(23.0, 32.0, 200.0), (0.0, 35.0, 5.0));
+        let (lo, hi, step) = excel_axis(5.0, 6.0, 200.0);
+        assert!((lo - 4.4).abs() < 1e-9 && (hi - 6.2).abs() < 1e-9 && (step - 0.2).abs() < 1e-12, "{lo} {hi} {step}");
+        assert_eq!(excel_axis(1.0, 3.0, 60.0), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
+        assert_eq!(fmt_num(4.0, 0.5), "4");
+        assert_eq!(fmt_num(4.5, 0.5), "4.5");
+    }
+
     use super::*;
 
     const C: &str = r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
