@@ -548,6 +548,8 @@ fn matrix_rows_and_columns_match_word_spacing() {
     assert!((bx - ax - 17.76).abs() < 1.0, "matrix column gap: {}", bx - ax);
     assert!((cy - ay - 12.84).abs() < 0.5, "matrix row gap: {}", cy - ay);
     assert!(eqy < ay + 1.0, "equation array should share the matrix math axis: {eqy} vs {ay}");
+    // Word sets the aligned system's first row 1.56 pt above the matrix's first row (measured in Word).
+    assert!((ay - eqy - 1.56).abs() < 0.5, "aligned system offset from the matrix: {}", ay - eqy);
     assert!(eqx > bx + 13.0, "equation array x {} after matrix b x {bx}", eqx);
 }
 

@@ -727,7 +727,9 @@ impl MathCx<'_> {
         let axis = size * 0.25;
         let mut y = -axis - total / 2.0;
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
-        let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
+        // A matrix occupies the full rows above the centred layout axis; Word leaves extra
+        // ascent above its top row (measured in Word on fixture 11).
+        let mut b = MathBox { w, asc: axis + total / 2.0 + if centre_cells { size * 0.2 } else { 0.0 }, desc: total / 2.0 - axis, ..Default::default() };
         for (r, (asc, desc)) in rows.into_iter().zip(heights) {
             let base = y + asc;
             let mut x = 0.0;
@@ -784,7 +786,8 @@ impl MathCx<'_> {
         let row_gap = size * 0.08;
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
-        let axis = size * 0.25;
+        // Word centres an aligned system 0.12 em above the matrix's axis (measured in Word, fixture 11).
+        let axis = size * 0.37;
         let mut y = -axis - total / 2.0;
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
         let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
