@@ -55,6 +55,7 @@ fn sample() -> Document {
             kind: FieldKind::Page,
             instr: "PAGE".into(),
             result: "1".into(),
+            form: None,
         }),
         &Arc::default(),
     );
@@ -2398,12 +2399,15 @@ fn missing_default_font_size_is_ten_points() {
         if name == "word/styles.xml" {
             data = styles.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let bytes = out.finish().unwrap().into_inner();
     let back = quire_formats::open(&bytes, "sz.docx").unwrap();
-    let c = back.styles.resolve_char(Some("Normal"), &CharProps::default());
+    let c = back
+        .styles
+        .resolve_char(Some("Normal"), &CharProps::default());
     assert_eq!(c.size, Some(20));
 }
 
@@ -2426,14 +2430,22 @@ fn body_level_break_joins_the_next_paragraph() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let bytes = out.finish().unwrap().into_inner();
     let back = quire_formats::open(&bytes, "br.docx").unwrap();
-    assert_eq!(&*back.para(Story::Body, &[1]).unwrap().text, &PAGE_BREAK.to_string());
-    let Block::Table(t) = &back.body[2] else { panic!("table") };
-    let Block::Para(cell) = &t.rows[0].cells[0].blocks[0] else { panic!("cell para") };
+    assert_eq!(
+        &*back.para(Story::Body, &[1]).unwrap().text,
+        &PAGE_BREAK.to_string()
+    );
+    let Block::Table(t) = &back.body[2] else {
+        panic!("table")
+    };
+    let Block::Para(cell) = &t.rows[0].cells[0].blocks[0] else {
+        panic!("cell para")
+    };
     assert_eq!(cell.props.page_break_before, Some(true));
 }
 
@@ -2472,7 +2484,8 @@ fn anchor_position_inside_alternate_content_uses_fallback_offset() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let bytes = out.finish().unwrap().into_inner();
@@ -2538,9 +2551,19 @@ fn odt_text_box_formatting_and_line_height_survive_docx_save() {
     let shape = bp
         .objects
         .iter()
-        .find_map(|o| if let Inline::Shape(s) = o { Some(s.clone()) } else { None })
+        .find_map(|o| {
+            if let Inline::Shape(s) = o {
+                Some(s.clone())
+            } else {
+                None
+            }
+        })
         .expect("text box");
-    let tp = shape.parts[0].text.iter().find_map(|b| b.as_para()).expect("text box paragraph");
+    let tp = shape.parts[0]
+        .text
+        .iter()
+        .find_map(|b| b.as_para())
+        .expect("text box paragraph");
     assert_eq!(tp.plain_text(), "Big");
     let run = &tp.runs[0].props;
     assert_eq!((run.size, run.bold), (Some(80), Some(true)));
@@ -2572,7 +2595,11 @@ fn odt_letter_kerning() {
     let doc = quire_formats::open(&odt, "k.odt").unwrap();
     let kern = |d: &Document| d.body[0].as_para().unwrap().runs[0].props.kern;
     assert_eq!(kern(&doc), Some(3));
-    let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap(), "k.odt").unwrap();
+    let back = quire_formats::open(
+        &quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap(),
+        "k.odt",
+    )
+    .unwrap();
     assert_eq!(kern(&back), Some(3));
 }
 
@@ -2598,7 +2625,8 @@ fn picture_with_missing_media_keeps_its_box() {
             let name = f.name().to_owned();
             let mut data = Vec::new();
             std::io::Read::read_to_end(&mut f, &mut data).unwrap();
-            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             std::io::Write::write_all(&mut zw, &data).unwrap();
         }
         zw.finish().unwrap();
@@ -2606,10 +2634,16 @@ fn picture_with_missing_media_keeps_its_box() {
     let doc = quire_formats::open(out.get_ref(), "m.docx").unwrap();
     let (_, img) = first_image(&doc);
     assert!(img.media.is_empty());
-    assert_eq!((img.cx, img.cy), (units::pt_to_emu(100.0), units::pt_to_emu(50.0)));
+    assert_eq!(
+        (img.cx, img.cy),
+        (units::pt_to_emu(100.0), units::pt_to_emu(50.0))
+    );
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let issues = quire_formats::docx::validate(&saved);
-    assert!(!issues.iter().any(|i| i.to_string().contains("'media/'")), "{issues:?}");
+    assert!(
+        !issues.iter().any(|i| i.to_string().contains("'media/'")),
+        "{issues:?}"
+    );
     let (_, back) = first_image(&quire_formats::open(&saved, "m.docx").unwrap());
     assert_eq!((back.cx, back.cy), (img.cx, img.cy));
 }
@@ -2633,10 +2667,21 @@ fn symbol_bullet_level_roundtrip() {
     }
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&bytes, "s.docx").unwrap();
-    let nr = back.body[0].as_para().unwrap().props.numbering.flatten().unwrap();
+    let nr = back.body[0]
+        .as_para()
+        .unwrap()
+        .props
+        .numbering
+        .flatten()
+        .unwrap();
     let lvl = back.numbering.level(nr.num_id, 0).unwrap();
     assert_eq!(&*lvl.text, "❑");
-    assert_eq!(lvl.symbol.as_ref().map(|(f, r)| (f.to_string(), r.to_string())), Some(("Wingdings".to_string(), "\u{F071}".to_string())));
+    assert_eq!(
+        lvl.symbol
+            .as_ref()
+            .map(|(f, r)| (f.to_string(), r.to_string())),
+        Some(("Wingdings".to_string(), "\u{F071}".to_string()))
+    );
 }
 
 /// An unnumbered ODT list item (`text:list-header`) keeps its paragraph style's zero indent, as
@@ -2659,15 +2704,34 @@ fn odt_list_header_keeps_its_indent() {
 #[test]
 fn text_box_with_picture_and_grid_offsets_roundtrip() {
     let mut png = Vec::new();
-    image::RgbaImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    image::RgbaImage::new(4, 4)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
     let mut doc = Document::default();
     let media = doc.add_media("png", "image/png", png.into());
     let mut inner = Paragraph::new("Box", Arc::default());
-    let img = Image { media: media.clone(), cx: 254_000, cy: 254_000, alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml: None };
+    let img = Image {
+        media: media.clone(),
+        cx: 254_000,
+        cy: 254_000,
+        alt: None,
+        crop: [0.0; 4],
+        adjust: Default::default(),
+        anchor: None,
+        source_xml: None,
+    };
     let at = inner.len();
     inner.insert_object(at, Inline::Image(img), &Arc::default());
     let mut d = quire_formats::docx::rich_text_box(&doc, vec![Block::para(inner)], 100.0, 50.0);
-    quire_formats::docx::anchor_drawing(&mut d, Anchor { x: 914_400, y: 0, ..Default::default() }, 7);
+    quire_formats::docx::anchor_drawing(
+        &mut d,
+        Anchor {
+            x: 914_400,
+            y: 0,
+            ..Default::default()
+        },
+        7,
+    );
     let mut p = Paragraph::new("Anchor", Arc::default());
     p.insert_object(0, Inline::Shape(Arc::new(d)), &Arc::default());
     let mut t = Table::new(1, 1, 2000, Arc::default());
@@ -2677,14 +2741,30 @@ fn text_box_with_picture_and_grid_offsets_roundtrip() {
     doc.body = vec![Block::para(p), Block::Table(Arc::new(t))];
     let bytes = quire_formats::docx::write(&doc).unwrap();
     let back = quire_formats::docx::read(&bytes).unwrap();
-    let Block::Para(p) = &back.body[0] else { panic!() };
-    let Some(Inline::Shape(s)) = p.objects.first() else { panic!("a text box: {:?}", p.objects.first()) };
+    let Block::Para(p) = &back.body[0] else {
+        panic!()
+    };
+    let Some(Inline::Shape(s)) = p.objects.first() else {
+        panic!("a text box: {:?}", p.objects.first())
+    };
     assert!(s.anchor.is_some());
-    let Some(Block::Para(bp)) = s.parts[0].text.first() else { panic!() };
-    let Some(Inline::Image(i)) = bp.objects.first() else { panic!("the picture in the box") };
-    assert!(back.media(&i.media).is_some(), "its media is in the package");
-    let Block::Table(t) = &back.body[1] else { panic!() };
-    assert_eq!((t.rows[0].props.grid_before, t.rows[0].props.grid_after), (1, 1));
+    let Some(Block::Para(bp)) = s.parts[0].text.first() else {
+        panic!()
+    };
+    let Some(Inline::Image(i)) = bp.objects.first() else {
+        panic!("the picture in the box")
+    };
+    assert!(
+        back.media(&i.media).is_some(),
+        "its media is in the package"
+    );
+    let Block::Table(t) = &back.body[1] else {
+        panic!()
+    };
+    assert_eq!(
+        (t.rows[0].props.grid_before, t.rows[0].props.grid_after),
+        (1, 1)
+    );
 }
 
 /// `w:lnNumType` without `w:countBy` numbers no lines in Word; its settings survive a save.
@@ -2705,17 +2785,27 @@ fn line_numbering_without_count_by_is_off() {
             if name == "word/document.xml" {
                 data = data.replace("<w:pgSz", &format!("{ln}<w:pgSz"));
             }
-            w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             std::io::Write::write_all(&mut w, data.as_bytes()).unwrap();
         }
         w.finish().unwrap();
         out.into_inner()
     };
-    let off = quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:restart="continuous"/>"#)).unwrap();
+    let off =
+        quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:restart="continuous"/>"#)).unwrap();
     assert!(off.final_section.line_numbers.is_none());
     let saved = quire_formats::docx::write(&off).unwrap();
     let again = quire_formats::docx::read(&saved).unwrap();
-    assert!(again.final_section.extra.as_deref().unwrap_or("").contains("lnNumType"), "kept for round trip");
+    assert!(
+        again
+            .final_section
+            .extra
+            .as_deref()
+            .unwrap_or("")
+            .contains("lnNumType"),
+        "kept for round trip"
+    );
     let on = quire_formats::docx::read(&xml_with(r#"<w:lnNumType w:countBy="1"/>"#)).unwrap();
     assert!(on.final_section.line_numbers.is_some());
 }
@@ -2725,7 +2815,11 @@ fn line_numbering_without_count_by_is_off() {
 /// saving keeps the share, so it reopens the same.
 #[test]
 fn relative_drawing_sizes_follow_the_section() {
-    let anchor = |fit: &str| format!(r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="914400"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr>{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic><wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>50000</wp14:pctHeight></wp14:sizeRelV></wp:anchor></w:drawing></w:r></w:p>"#);
+    let anchor = |fit: &str| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="914400"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="1" name="Text Box 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr>{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic><wp14:sizeRelH relativeFrom="margin"><wp14:pctWidth>40000</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>50000</wp14:pctHeight></wp14:sizeRelV></wp:anchor></w:drawing></w:r></w:p>"#
+        )
+    };
     let body = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
         anchor("<a:noAutofit/>"),
@@ -2744,17 +2838,43 @@ fn relative_drawing_sizes_follow_the_section() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let bytes = out.finish().unwrap().into_inner();
     let sizes = |d: &Document| -> Vec<(i64, i64)> {
-        (0..2).map(|i| match d.para(Story::Body, &[i]).unwrap().objects.iter().find_map(|o| if let Inline::Shape(s) = o { Some((s.cx, s.cy)) } else { None }) { Some(s) => s, None => panic!("no shape") }).collect()
+        (0..2)
+            .map(|i| {
+                match d
+                    .para(Story::Body, &[i])
+                    .unwrap()
+                    .objects
+                    .iter()
+                    .find_map(|o| {
+                        if let Inline::Shape(s) = o {
+                            Some((s.cx, s.cy))
+                        } else {
+                            None
+                        }
+                    }) {
+                    Some(s) => s,
+                    None => panic!("no shape"),
+                }
+            })
+            .collect()
     };
     let back = quire_formats::open(&bytes, "rel.docx").unwrap();
     // 40% of the 7.5in between the margins; half the 11in page; a fitted box keeps its 1in.
-    assert_eq!(sizes(&back), vec![(2_743_200, 5_029_200), (2_743_200, 914_400)]);
-    let again = quire_formats::open(&quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap(), "rel2.docx").unwrap();
+    assert_eq!(
+        sizes(&back),
+        vec![(2_743_200, 5_029_200), (2_743_200, 914_400)]
+    );
+    let again = quire_formats::open(
+        &quire_formats::save(&back, quire_formats::SaveFormat::Docx).unwrap(),
+        "rel2.docx",
+    )
+    .unwrap();
     assert_eq!(sizes(&again), sizes(&back));
 }
 
@@ -2775,11 +2895,14 @@ fn table_widths_with_units() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let back = quire_formats::open(&out.finish().unwrap().into_inner(), "w.docx").unwrap();
-    let Block::Table(t) = &back.body[0] else { panic!("table") };
+    let Block::Table(t) = &back.body[0] else {
+        panic!("table")
+    };
     assert_eq!(t.props.width.w, 4311);
     assert_eq!(t.rows[0].cells[0].props.width.w, 1440);
 }
@@ -2794,16 +2917,38 @@ fn odt_rotated_text_frame_is_anchored_and_turned() {
         "<text:p><draw:frame text:anchor-type=\"paragraph\" draw:style-name=\"gr1\" svg:width=\"4in\" svg:height=\"1in\" draw:transform=\"rotate (-1.5707963267949) translate (3in 0in)\"><draw:text-box><text:p>Sign</text:p></draw:text-box></draw:frame></text:p>",
     );
     let check = |doc: &Document| {
-        let d = doc.body[0].as_para().unwrap().objects.iter().find_map(|o| if let Inline::Shape(s) = o { Some(s.clone()) } else { None }).expect("text box");
+        let d = doc.body[0]
+            .as_para()
+            .unwrap()
+            .objects
+            .iter()
+            .find_map(|o| {
+                if let Inline::Shape(s) = o {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            })
+            .expect("text box");
         let a = d.anchor.clone().expect("anchored");
         // Turned a quarter clockwise, the 4x1in box spans x 2-3in, y 0-4in: its centre (2.5, 2).
         assert!((d.parts[0].rot - 90.0).abs() < 0.01, "{}", d.parts[0].rot);
-        assert!((a.x as f64 / 914_400.0 - 0.5).abs() < 0.01 && (a.y as f64 / 914_400.0 - 1.5).abs() < 0.01, "{} {}", a.x, a.y);
+        assert!(
+            (a.x as f64 / 914_400.0 - 0.5).abs() < 0.01
+                && (a.y as f64 / 914_400.0 - 1.5).abs() < 0.01,
+            "{} {}",
+            a.x,
+            a.y
+        );
         assert!(d.parts[0].line.is_none());
     };
     let doc = quire_formats::open(&odt, "r.odt").unwrap();
     check(&doc);
-    let back = quire_formats::open(&quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap(), "r.docx").unwrap();
+    let back = quire_formats::open(
+        &quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap(),
+        "r.docx",
+    )
+    .unwrap();
     check(&back);
 }
 
@@ -2824,12 +2969,29 @@ fn picture_rotation_and_flip_read() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let back = quire_formats::open(&out.finish().unwrap().into_inner(), "rot.docx").unwrap();
-    let img = back.para(Story::Body, &[0]).unwrap().objects.iter().find_map(|o| if let Inline::Image(i) = o { Some(i.clone()) } else { None }).expect("picture");
-    assert!((img.adjust.rot - 110.0).abs() < 1e-3 && img.adjust.flip_h && !img.adjust.flip_v, "{:?}", img.adjust);
+    let img = back
+        .para(Story::Body, &[0])
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| {
+            if let Inline::Image(i) = o {
+                Some(i.clone())
+            } else {
+                None
+            }
+        })
+        .expect("picture");
+    assert!(
+        (img.adjust.rot - 110.0).abs() < 1e-3 && img.adjust.flip_h && !img.adjust.flip_v,
+        "{:?}",
+        img.adjust
+    );
     assert!(img.adjust.is_identity(), "turning isn't a colour change");
 }
 
@@ -2850,11 +3012,15 @@ fn symbol_characters_read_as_unicode() {
         if name == "word/document.xml" {
             data = body.as_bytes().to_vec();
         }
-        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         std::io::Write::write_all(&mut out, &data).unwrap();
     }
     let back = quire_formats::open(&out.finish().unwrap().into_inner(), "sym.docx").unwrap();
-    assert_eq!(back.para(Story::Body, &[0]).unwrap().plain_text(), "a \u{2192}\u{00D7}");
+    assert_eq!(
+        back.para(Story::Body, &[0]).unwrap().plain_text(),
+        "a \u{2192}\u{00D7}"
+    );
 }
 
 /// An ODT with a page layout and master page in `styles.xml`.
@@ -2868,7 +3034,11 @@ fn odt_with_page(page_layout: &str, header: &str, named_styles: &str, body: &str
     {
         let mut zw = zip::ZipWriter::new(&mut out);
         let opts = zip::write::SimpleFileOptions::default();
-        for (name, data) in [("mimetype", "application/vnd.oasis.opendocument.text"), ("styles.xml", styles.as_str()), ("content.xml", content.as_str())] {
+        for (name, data) in [
+            ("mimetype", "application/vnd.oasis.opendocument.text"),
+            ("styles.xml", styles.as_str()),
+            ("content.xml", content.as_str()),
+        ] {
             zw.start_file(name, opts).unwrap();
             std::io::Write::write_all(&mut zw, data.as_bytes()).unwrap();
         }
@@ -2881,11 +3051,34 @@ fn odt_with_page(page_layout: &str, header: &str, named_styles: &str, body: &str
 /// that height (its spacing aside); one without a height sits at 0.5in, the body at the margin.
 #[test]
 fn odt_header_geometry_as_word_opens_it() {
-    let props = |hdr: &str| format!("<style:page-layout-properties fo:page-width=\"8.5in\" fo:page-height=\"11in\" fo:margin-top=\"1in\" fo:margin-bottom=\"1in\" fo:margin-left=\"1in\" fo:margin-right=\"1in\"/><style:header-style><style:header-footer-properties {hdr}/></style:header-style>");
-    let none = quire_formats::open(&odt_with_page(&props("fo:min-height=\"0in\" fo:margin-bottom=\"0.1965in\""), "H", "", "<text:p>Body</text:p>"), "a.odt").unwrap();
-    assert_eq!((none.final_section.header_dist, none.final_section.margin_top), (720, 1440));
+    let props = |hdr: &str| {
+        format!("<style:page-layout-properties fo:page-width=\"8.5in\" fo:page-height=\"11in\" fo:margin-top=\"1in\" fo:margin-bottom=\"1in\" fo:margin-left=\"1in\" fo:margin-right=\"1in\"/><style:header-style><style:header-footer-properties {hdr}/></style:header-style>")
+    };
+    let none = quire_formats::open(
+        &odt_with_page(
+            &props("fo:min-height=\"0in\" fo:margin-bottom=\"0.1965in\""),
+            "H",
+            "",
+            "<text:p>Body</text:p>",
+        ),
+        "a.odt",
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            none.final_section.header_dist,
+            none.final_section.margin_top
+        ),
+        (720, 1440)
+    );
     let tall = quire_formats::open(&odt_with_page(&props("fo:min-height=\"0.5in\" fo:margin-bottom=\"0.46in\" style:dynamic-spacing=\"true\""), "H", "", "<text:p>Body</text:p>"), "b.odt").unwrap();
-    assert_eq!((tall.final_section.header_dist, tall.final_section.margin_top), (1440, 2160));
+    assert_eq!(
+        (
+            tall.final_section.header_dist,
+            tall.final_section.margin_top
+        ),
+        (1440, 2160)
+    );
 }
 
 /// ODT hyphenation (`fo:hyphenate`) turns on Word's automatic hyphenation, and paragraphs that
@@ -2894,11 +3087,29 @@ fn odt_header_geometry_as_word_opens_it() {
 fn odt_hyphenation_maps_to_auto_hyphenation() {
     let styles = "<style:default-style style:family=\"paragraph\"><style:text-properties fo:hyphenate=\"false\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\"><style:text-properties fo:hyphenate=\"true\"/></style:style>";
     let page = "<style:page-layout-properties fo:margin-top=\"1in\"/>";
-    let doc = quire_formats::open(&odt_with_page(page, "H", styles, "<text:p text:style-name=\"Standard\">Body</text:p>"), "h.odt").unwrap();
+    let doc = quire_formats::open(
+        &odt_with_page(
+            page,
+            "H",
+            styles,
+            "<text:p text:style-name=\"Standard\">Body</text:p>",
+        ),
+        "h.odt",
+    )
+    .unwrap();
     assert!(doc.settings.auto_hyphenation);
     let p = doc.body[0].as_para().unwrap();
-    assert_eq!(doc.styles.resolve_para(&p.props, &doc.numbering).suppress_auto_hyphens, Some(false));
+    assert_eq!(
+        doc.styles
+            .resolve_para(&p.props, &doc.numbering)
+            .suppress_auto_hyphens,
+        Some(false)
+    );
     assert_eq!(doc.styles.default_para.suppress_auto_hyphens, Some(true));
-    let plain = quire_formats::open(&odt_with_page(page, "H", "", "<text:p>Body</text:p>"), "p.odt").unwrap();
+    let plain = quire_formats::open(
+        &odt_with_page(page, "H", "", "<text:p>Body</text:p>"),
+        "p.odt",
+    )
+    .unwrap();
     assert!(!plain.settings.auto_hyphenation);
 }

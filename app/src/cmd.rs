@@ -536,7 +536,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.ed.checkpoint(EditKind::Other);
             let props = s.ed.doc.para_at(&pos).map(|p| p.props_at(pos.off())).unwrap_or_default();
             let total = s.layout.pages.len().max(1).to_string();
-            let end = s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() }), &props);
+            let end = s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() , form: None }), &props);
             s.ed.sel = Selection::caret(end);
         }
         Cmd::Link => {
@@ -1790,11 +1790,11 @@ fn page_numbers(s: &mut App, footer: bool, x_of_y: bool) {
     let total = s.layout.pages.len().max(1).to_string();
     let end = if x_of_y {
         let p1 = s.ed.doc.insert_text(&pos, "Page ", &props);
-        let p2 = s.ed.doc.insert_inline(&p1, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props);
+        let p2 = s.ed.doc.insert_inline(&p1, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() , form: None }), &props);
         let p3 = s.ed.doc.insert_text(&p2, " of ", &props);
-        s.ed.doc.insert_inline(&p3, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() }), &props)
+        s.ed.doc.insert_inline(&p3, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: total.into() , form: None }), &props)
     } else {
-        s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &props)
+        s.ed.doc.insert_inline(&pos, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() , form: None }), &props)
     };
     s.ed.sel = Selection::caret(end);
 }

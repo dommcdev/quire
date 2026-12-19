@@ -1421,7 +1421,10 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     write!(out, "<w:r>{rpr}{xml}</w:r>").ok();
                 }
                 Inline::Field(f) => {
-                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok();
+                    match &f.form {
+                        Some(form) => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\">{form}</w:fldChar></w:r>").ok(),
+                        None => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok(),
+                    };
                     write!(out, "<w:r>{rpr}<w:instrText xml:space=\"preserve\"> {} </w:instrText></w:r>", escape(&f.instr)).ok();
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
                     write_text_run(&rpr, &f.result, out);

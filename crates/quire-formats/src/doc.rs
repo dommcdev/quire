@@ -1145,7 +1145,7 @@ impl Ctx<'_> {
                             flush(&mut p, &mut buf, &cur);
                             let instr: Arc<str> = if kind == FieldKind::Page { "PAGE".into() } else { "NUMPAGES".into() };
                             let at = p.len();
-                            p.insert_object(at, Inline::Field(Field { kind, instr, result: "1".into() }), &props);
+                            p.insert_object(at, Inline::Field(Field { kind, instr, result: "1".into(), form: None }), &props);
                         }
                     }
                     continue;

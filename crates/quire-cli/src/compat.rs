@@ -246,9 +246,9 @@ pub fn generate_fixtures(dir: &Path) {
         let mut doc = Document::default();
         doc.body.clear();
         let mut hp = Paragraph::new("Compat Header — Page ", Arc::default());
-        hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() }), &Arc::default());
+        hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: "1".into() , form: None}), &Arc::default());
         hp.insert_str(hp.len(), " of ", &Arc::default());
-        hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: "1".into() }), &Arc::default());
+        hp.insert_object(hp.len(), Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: "1".into() , form: None}), &Arc::default());
         Arc::make_mut(&mut doc.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hp)] });
         Arc::make_mut(&mut doc.final_section).headers.default = Some(0);
 
@@ -527,11 +527,11 @@ pub fn generate_fixtures(dir: &Path) {
         let mut doc = Document::default();
         doc.body.clear();
         let mut hdr = Paragraph::new("Chapter: ", Arc::default());
-        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" STYLEREF "Heading 1" "#.into(), result: "".into() }), &Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" STYLEREF "Heading 1" "#.into(), result: "".into() , form: None}), &Arc::default());
         hdr.insert_str(hdr.len(), "  |  Page ", &Arc::default());
-        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Page, instr: " PAGE ".into(), result: "".into() }), &Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Page, instr: " PAGE ".into(), result: "".into() , form: None}), &Arc::default());
         hdr.insert_str(hdr.len(), " of ", &Arc::default());
-        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SECTIONPAGES ".into(), result: "".into() }), &Arc::default());
+        hdr.insert_object(hdr.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SECTIONPAGES ".into(), result: "".into() , form: None}), &Arc::default());
         let hid = doc.header_footers.len() as u32;
         Arc::make_mut(&mut doc.header_footers).push(HeaderFooter { kind: HfKind::Header, blocks: vec![Block::para(hdr)] });
         Arc::make_mut(&mut doc.final_section).headers.default = Some(hid);
@@ -542,13 +542,13 @@ pub fn generate_fixtures(dir: &Path) {
             CharProps::default(),
         ));
         let mut p1 = Paragraph::new("Figure ", Arc::default());
-        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SEQ Figure \\* ROMAN ".into(), result: "".into() }), &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " SEQ Figure \\* ROMAN ".into(), result: "".into() , form: None}), &Arc::default());
         p1.insert_str(p1.len(), " — Computed sum: ", &Arc::default());
-        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r##" =SUM(10, 20, 12) \# "#,##0.00" "##.into(), result: "".into() }), &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r##" =SUM(10, 20, 12) \# "#,##0.00" "##.into(), result: "".into() , form: None}), &Arc::default());
         p1.insert_str(p1.len(), " — Conditional: ", &Arc::default());
-        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" IF 5 > 3 "PASS" "FAIL" "#.into(), result: "".into() }), &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: r#" IF 5 > 3 "PASS" "FAIL" "#.into(), result: "".into() , form: None}), &Arc::default());
         p1.insert_str(p1.len(), " — Target on page ", &Arc::default());
-        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " PAGEREF target_bm ".into(), result: "".into() }), &Arc::default());
+        p1.insert_object(p1.len(), Inline::Field(Field { kind: FieldKind::Other, instr: " PAGEREF target_bm ".into(), result: "".into() , form: None}), &Arc::default());
         doc.body.push(Block::para(p1));
 
         let mut p2 = Paragraph::new("Target bookmark paragraph on page 2.", Arc::default());

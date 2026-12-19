@@ -421,6 +421,8 @@ fn read_theme(x: &El) -> Theme {
 
 #[derive(Default)]
 struct FieldState {
+    /// A legacy form field's `w:ffData`, from its `begin` character.
+    form: Option<Arc<str>>,
     /// Inside a complex field: collecting instruction text.
     in_instr: bool,
     instr: String,
@@ -1378,7 +1380,7 @@ impl Reader<'_> {
                         let result = e.text();
                         let props = e.find("w:rPr").map(|r| Arc::new(self.read_rpr(r))).unwrap_or_default();
                         let at = p.len();
-                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into() }), &props);
+                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into(), form: None }), &props);
                     }
                 }
                 "w:bookmarkStart" => {
@@ -1476,7 +1478,7 @@ impl Reader<'_> {
                         Some("begin") => {
                             fields.depth += 1;
                             if fields.depth == 1 {
-                                *fields = FieldState { depth: 1, in_instr: true, ..Default::default() };
+                                *fields = FieldState { depth: 1, in_instr: true, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
                             }
                         }
                         Some("separate") if fields.depth == 1 => {
@@ -1495,7 +1497,7 @@ impl Reader<'_> {
                                     let at = p.len();
                                     p.insert_object(
                                         at,
-                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into() }),
+                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into(), form: fields.form.clone() }),
                                         &props,
                                     );
                                 }
