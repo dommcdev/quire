@@ -3658,6 +3658,60 @@ fn cross_reference_errors_and_character_styleref() {
     assert!(bold.iter().any(|(t, _)| t == "Bookmark "), "{bold:?}");
 }
 
+/// A header image in a legacy text frame does not push later header text below the frame (Word).
+#[test]
+fn framed_header_image_wraps_later_header_text() {
+    let mut d = Document::default();
+    d.body = vec![Block::para(Paragraph::new("Body", Arc::default()))];
+    let mut image_para = Paragraph::new("", Arc::default());
+    image_para.props.extra = Some(Arc::from(
+        r#"<w:framePr w:hSpace="142" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="1146" w:y="721"/>"#,
+    ));
+    image_para.insert_object(
+        0,
+        Inline::Image(Image {
+            media: "word/media/header.png".into(),
+            cx: units::pt_to_emu(88.6),
+            cy: units::pt_to_emu(28.2),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: None,
+            source_xml: None,
+        }),
+        &Arc::default(),
+    );
+    let text_para = Paragraph::new("Header beside image", Arc::default());
+    Arc::make_mut(&mut d.header_footers).push(HeaderFooter {
+        kind: HfKind::Header,
+        blocks: vec![Block::para(image_para), Block::para(text_para)],
+    });
+    Arc::make_mut(&mut d.final_section).headers.default = Some(0);
+
+    let layout = Engine::new().layout(&d);
+    let image_para = layout.pages[0]
+        .hf_items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(pp) if !pp.layout.shaped.objects.is_empty() => Some(pp),
+            _ => None,
+        })
+        .expect("header frame image paragraph");
+    let text = layout.pages[0]
+        .hf_items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(pp) if pp.layout.shaped.text == "Header beside image" => Some(pp),
+            _ => None,
+        })
+        .expect("header text");
+    let line = &text.layout.lines[0];
+    let text_x = text.x + line.left;
+    let text_y = text.oy + line.top;
+    assert!(text_x > 140.0, "text must flow beside the frame: x={text_x}");
+    assert!(text_y < image_para.oy + 30.0, "text must not be pushed below the frame: y={text_y}, image y={}", image_para.oy);
+}
+
 /// Distributed alignment spreads a line's room between all its characters, last line too.
 #[test]
 fn distributed_lines_spread_between_characters() {
