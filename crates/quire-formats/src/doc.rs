@@ -1514,6 +1514,13 @@ fn v_align_extra(code: u8) -> Extra {
     }
 }
 
+/// DOC negative top/bottom margins are exact: a header/footer that extends past the margin
+/// overlaps the body instead of pushing it down/up.
+fn exact_margin(raw: u16) -> (i32, bool) {
+    let twips = raw as i16 as i32;
+    (twips.abs(), twips < 0)
+}
+
 fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Section)> {
     let plc = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     if plc.len() < 16 {
@@ -1542,8 +1549,12 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0xB020 => s.page_h = w,
                     0xB021 => s.margin_left = w,
                     0xB022 => s.margin_right = w,
-                    0x9023 => s.margin_top = (w as i16 as i32).abs(),
-                    0x9024 => s.margin_bottom = (w as i16 as i32).abs(),
+                    0x9023 => {
+                        (s.margin_top, s.exact_top) = exact_margin(w as u16);
+                    }
+                    0x9024 => {
+                        (s.margin_bottom, s.exact_bottom) = exact_margin(w as u16);
+                    }
                     0xB017 => s.header_dist = w,
                     0xB018 => s.footer_dist = w,
                     0xB025 => s.gutter = w,
@@ -2129,6 +2140,12 @@ mod tests {
         assert_eq!(sect(1).v_align(), Some("center"));
         assert_eq!(sect(2).v_align(), Some("both"));
         assert_eq!(sect(3).v_align(), Some("bottom"));
+    }
+
+    #[test]
+    fn negative_doc_page_margins_are_exact() {
+        assert_eq!(exact_margin(142), (142, false));
+        assert_eq!(exact_margin((-142i16) as u16), (142, true));
     }
 
     #[test]
