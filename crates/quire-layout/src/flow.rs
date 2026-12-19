@@ -958,6 +958,22 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true)
+}
+
+fn layout_unpaged_impl(
+    eng: &mut Engine,
+    doc: &Document,
+    blocks: &[Block],
+    story: Story,
+    prefix: &Path,
+    width: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    frame: Option<&Frame>,
+    items: &mut Vec<Item>,
+    allow_text_frames: bool,
+) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
     let in_cell = prefix.len() >= 3;
@@ -980,7 +996,8 @@ pub(crate) fn layout_unpaged(
                 // particular, a framed inline image sits at its page anchor and later header
                 // paragraphs wrap beside it; treating the image as ordinary inline content makes
                 // the image's line height push all the header text below the frame.
-                if matches!(story, Story::HeaderFooter(_))
+                if allow_text_frames
+                    && matches!(story, Story::HeaderFooter(_))
                     && let Some(tf) = TextFrame::of(doc, p, true)
                 {
                     let mut end = i + 1;
@@ -1002,7 +1019,7 @@ pub(crate) fn layout_unpaged(
                     let mut frame_items = Vec::new();
                     let mut frame_width = if tf.w > 0.0 { tf.w } else { 20_000.0 };
                     let mut probe = counter.clone();
-                    let mut content_h = layout_unpaged(
+                    let mut content_h = layout_unpaged_impl(
                         eng,
                         doc,
                         &framed,
@@ -1013,6 +1030,7 @@ pub(crate) fn layout_unpaged(
                         page_info,
                         frame,
                         &mut frame_items,
+                        false,
                     );
                     if tf.w <= 0.0 {
                         let widest = frame_items
@@ -1030,7 +1048,7 @@ pub(crate) fn layout_unpaged(
                         if widest > 0.0 && widest < width - 0.5 {
                             frame_width = widest.ceil();
                             frame_items.clear();
-                            content_h = layout_unpaged(
+                            content_h = layout_unpaged_impl(
                                 eng,
                                 doc,
                                 &framed,
@@ -1041,6 +1059,7 @@ pub(crate) fn layout_unpaged(
                                 page_info,
                                 frame,
                                 &mut frame_items,
+                                false,
                             );
                         } else {
                             frame_width = width;
