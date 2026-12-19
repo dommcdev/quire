@@ -394,6 +394,8 @@ pub struct Field {
     pub instr: Arc<str>,
     /// Cached result text (what Word showed when it saved).
     pub result: Arc<str>,
+    /// A legacy form field's `w:ffData` XML (checkbox, drop-down, or text input), kept verbatim.
+    pub form: Option<Arc<str>>,
 }
 
 /// A zero-width marker at a byte offset in a paragraph.

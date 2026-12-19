@@ -699,11 +699,11 @@ impl Reader<'_> {
                     "text:line-break" => Self::push_text(p, "\n", base),
                     "text:page-number" => {
                         let at = p.len();
-                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: c.text().into() }), &Arc::new(base.clone()));
+                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Page, instr: "PAGE".into(), result: c.text().into(), form: None }), &Arc::new(base.clone()));
                     }
                     "text:page-count" => {
                         let at = p.len();
-                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: c.text().into() }), &Arc::new(base.clone()));
+                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::NumPages, instr: "NUMPAGES".into(), result: c.text().into(), form: None }), &Arc::new(base.clone()));
                     }
                     "text:bookmark" | "text:bookmark-start" => {
                         if let Some(n) = c.attr("text:name") {

@@ -1704,6 +1704,7 @@ fn word_field_evaluation_engine() {
             kind: FieldKind::Other,
             instr: "STYLEREF \"Heading 1\" \\* Upper".into(),
             result: "".into(),
+                    form: None,
         }),
         &Arc::default(),
     );
@@ -1714,6 +1715,7 @@ fn word_field_evaluation_engine() {
             kind: FieldKind::Other,
             instr: "SECTION".into(),
             result: "".into(),
+                    form: None,
         }),
         &Arc::default(),
     );
@@ -1724,6 +1726,7 @@ fn word_field_evaluation_engine() {
             kind: FieldKind::Other,
             instr: "SECTIONPAGES \\* ROMAN".into(),
             result: "".into(),
+                    form: None,
         }),
         &Arc::default(),
     );
@@ -1767,6 +1770,7 @@ fn word_field_evaluation_engine() {
                 kind: FieldKind::Other,
                 instr: instr.into(),
                 result: "".into(),
+                            form: None,
             }),
             &Arc::default(),
         );
@@ -3664,7 +3668,7 @@ fn l_tops(l: &DocLayout) -> Vec<f32> {
 /// bookmark shows Word's error, and STYLEREF finds character-style text (else Word's error).
 #[test]
 fn cross_reference_errors_and_character_styleref() {
-    let field = |instr: &str, result: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: result.into() });
+    let field = |instr: &str, result: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: result.into() , form: None});
     let mut d = Document::default();
     let mut p = Paragraph::new("See ", Arc::default());
     p.insert_object(p.len(), field("PAGEREF Gone \\h", "9"), &Arc::default());
@@ -3708,7 +3712,7 @@ fn cross_reference_errors_and_character_styleref() {
 /// of its bookmark's text (a page break before it does not count), in the section's page format.
 #[test]
 fn references_without_bookmarks_and_page_formats() {
-    let field = |instr: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: "9".into() });
+    let field = |instr: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: "9".into(), form: None });
     let mut d = Document::default();
     let mut p = Paragraph::new("A ", Arc::default());
     p.insert_object(p.len(), field("REF Nothing"), &Arc::default());
@@ -4350,4 +4354,133 @@ fn a_tab_wraps_with_the_text_after_it() {
     };
     let second = (1..200).filter_map(second_line).find(|s| s.contains("XQ")).unwrap();
     assert!(second.starts_with("\tXQ"), "{second:?}");
+}
+
+/// SET assigns a bookmark's text and shows nothing: its cached result stays in the model only.
+#[test]
+fn set_field_shows_nothing_but_keeps_its_result() {
+    let mut p = Paragraph::new("Hello ", Arc::default());
+    p.insert_object(
+        p.len(),
+        Inline::Field(Field {
+            kind: FieldKind::Other,
+            instr: "SET praun \"Praun et al.\"".into(),
+            result: "Praun et al.".into(),
+                    form: None,
+        }),
+        &Arc::default(),
+    );
+    p.insert_str(p.len(), "world", &Arc::default());
+    let mut d = Document::default();
+    d.body = vec![Block::para(p)];
+    let mut eng = Engine::new();
+    let l = eng.layout(&d);
+    let texts: Vec<String> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Para(pp) => Some(pp),
+            _ => None,
+        })
+        .flat_map(|pp| pp.layout.shaped.object_texts())
+        .collect();
+    assert!(texts.iter().all(|t| !t.contains("Praun")), "{texts:?}");
+}
+
+/// Height of a one-cell table whose cell holds two paragraphs, with the given Normal and table
+/// style `after` spacing (twips; `None` = not set).
+fn cell_height(normal_after: Option<i32>, table_after: Option<i32>) -> f32 {
+    let mut normal = Style::para("Normal", "Normal");
+    normal.is_default = true;
+    normal.para.space_after = normal_after;
+    let mut grid = Style::para("GridX", "Grid X");
+    grid.kind = StyleKind::Table;
+    grid.table = Some(TableProps::default());
+    grid.table_cond.push(TableCond {
+        kind: Some(CondKind::WholeTable),
+        para: ParaProps {
+            space_after: table_after,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut d = Document::default();
+    d.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), vec![normal, grid]));
+    let cell = Cell {
+        props: CellProps {
+            grid_span: 1,
+            ..Default::default()
+        },
+        blocks: vec![Block::para(Paragraph::new("One", Arc::default())), Block::para(Paragraph::new("Two", Arc::default()))],
+    };
+    let props = TableProps {
+        style: Some("GridX".into()),
+        ..Default::default()
+    };
+    let row = Row {
+        props: RowProps::default(),
+        cells: vec![cell],
+    };
+    d.body = vec![Block::Table(Arc::new(Table {
+        props,
+        grid: vec![4000],
+        rows: vec![row],
+        rev: 1,
+    }))];
+    let l = Engine::new().layout(&d);
+    l.tables[0].bottom - l.tables[0].top
+}
+
+/// Table style paragraph spacing sits between the document defaults and the paragraph's own style
+/// (ECMA-376 §17.7.2; measured in Word: a 5pt-after Normal keeps 5pt inside a 10pt-after table).
+#[test]
+fn table_style_spacing_sits_under_the_paragraph_style() {
+    let with_normal = cell_height(Some(100), Some(200));
+    let normal_only = cell_height(Some(100), None);
+    assert!((with_normal - normal_only).abs() < 0.01, "{with_normal} vs {normal_only}");
+    // With no spacing from the paragraph style, the table style's 10pt after applies in each cell paragraph.
+    let table_only = cell_height(None, Some(200));
+    let none = cell_height(None, None);
+    assert!((table_only - none - 20.0).abs() < 0.5, "{table_only} vs {none}");
+}
+
+/// A legacy drop-down shows the list entry it's set to (its result, else its default, else the
+/// first), whatever result text was saved (measured in Word).
+#[test]
+fn form_dropdown_shows_its_selected_entry() {
+    let show = |list_props: &str, result: &str| {
+        let form = format!(r#"<w:ffData><w:name w:val="D"/><w:ddList>{list_props}<w:listEntry w:val="Alpha"/><w:listEntry w:val="Beta"/></w:ddList></w:ffData>"#);
+        let f = Field {
+            kind: FieldKind::Other,
+            instr: "FORMDROPDOWN".into(),
+            result: result.into(),
+            form: Some(form.into()),
+        };
+        quire_layout::fields::eval_field(&f, 0, 0, &quire_layout::fields::FieldState::default(), None, false).to_string()
+    };
+    assert_eq!(show("", ""), "Alpha");
+    assert_eq!(show(r#"<w:result w:val="1"/>"#, ""), "Beta");
+    assert_eq!(show(r#"<w:default w:val="1"/>"#, ""), "Beta");
+    assert_eq!(show(r#"<w:result w:val="1"/>"#, "Cached"), "Beta");
+}
+
+/// A legacy checkbox is a box of `1.2 * size - 2.04` (measured in Word) that the field advances
+/// past by 2.3pt more; a checked one has a cross. A fixed `w:size` is in half-points.
+#[test]
+fn form_checkbox_box_follows_its_size_and_checked_state() {
+    use quire_layout::fields::checkbox_box;
+    let auto = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox></w:ffData>"#;
+    let (adv, asc, desc, parts) = checkbox_box(auto, 9.96);
+    assert!((adv - 12.26).abs() < 0.1, "label advance {adv} (Word: 12.26)");
+    assert!(asc > 8.0 && desc > 0.0, "asc {asc} desc {desc}");
+    assert_eq!(parts.len(), 4, "unchecked: four sides");
+    let checked = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="0"/><w:checked/></w:checkBox></w:ffData>"#;
+    assert_eq!(checkbox_box(checked, 9.96).3.len(), 6, "checked: sides and a cross");
+    let by_default = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="1"/></w:checkBox></w:ffData>"#;
+    assert_eq!(checkbox_box(by_default, 9.96).3.len(), 6, "default checked");
+    let fixed = r#"<w:ffData><w:checkBox><w:size w:val="32"/><w:default w:val="0"/></w:checkBox></w:ffData>"#;
+    let (adv16, asc16, _, _) = checkbox_box(fixed, 9.96);
+    assert!((adv16 - 19.58).abs() < 0.2, "16pt box advance {adv16} (Word: 19.58)");
+    assert!(asc16 > asc, "a larger box rises higher");
+    assert!(quire_layout::fields::is_checkbox(&Field { kind: FieldKind::Other, instr: "FORMCHECKBOX".into(), result: "".into(), form: None }));
 }

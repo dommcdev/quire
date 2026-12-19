@@ -14,6 +14,7 @@ use quire_model::*;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::LineBox;
+use crate::math::Piece;
 
 /// Per-page context passed when laying out headers, footers, or updating fields.
 #[derive(Clone, Copy, Debug)]
@@ -487,6 +488,22 @@ pub fn eval_field(
         return field.result.clone();
     }
 
+    // SET assigns a bookmark's text and shows nothing (its cached result stays in the model).
+    if cmd == "SET" {
+        return "".into();
+    }
+    // A drop-down shows the list entry it's set to (its result, else its default, else the first),
+    // whatever result text was saved (measured in Word).
+    if cmd == "FORMDROPDOWN"
+        && let Some(form) = field.form.as_deref()
+    {
+        let entries = list_entries(form);
+        let idx = ff_tag(form, "<w:result").or_else(|| ff_tag(form, "<w:default")).and_then(|t| ff_attr(t, "w:val")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        if let Some(e) = entries.get(idx) {
+            return e.as_str().into();
+        }
+    }
+
     // 2. Word refreshes cross-references when it prints (and exports): page references from the
     //    laid-out pages, and either kind to its error when the bookmark is gone.
     if cmd == "PAGEREF"
@@ -642,6 +659,85 @@ fn lookup_styleref(state: &FieldState, page_idx: usize, style_arg: &str, last_on
         }
     }
     None
+}
+
+/// The start tag beginning with `tag` (`<w:name`) in a legacy form field's `w:ffData` XML.
+fn ff_tag<'a>(form: &'a str, tag: &str) -> Option<&'a str> {
+    let at = form.match_indices(tag).map(|(i, _)| i).find(|&i| matches!(form[i + tag.len()..].chars().next(), Some(' ' | '/' | '>')))?;
+    let rest = &form[at..];
+    Some(&rest[..rest.find('>')?])
+}
+
+/// The value of attribute `attr` in a start tag.
+fn ff_attr(tag: &str, attr: &str) -> Option<String> {
+    let key = format!(" {attr}=\"");
+    let i = tag.find(&key)? + key.len();
+    let j = i + tag[i..].find('"')?;
+    Some(tag[i..j].replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+}
+
+/// A drop-down's entries, in order.
+fn list_entries(form: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = form;
+    while let Some(i) = rest.find("<w:listEntry") {
+        rest = &rest[i..];
+        let end = rest.find('>').unwrap_or(rest.len());
+        out.push(ff_attr(&rest[..end], "w:val").unwrap_or_default());
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// Whether a field is a legacy checkbox (`FORMCHECKBOX`).
+pub fn is_checkbox(field: &Field) -> bool {
+    field_cmd(&field.instr) == "FORMCHECKBOX"
+}
+
+/// The side of a legacy checkbox's box for a font size of `s` points (measured in Word at 8, 9.96,
+/// 12 and 15.96pt; a straight line between them).
+fn checkbox_side(s: f32) -> f32 {
+    const P: [(f32, f32); 4] = [(8.0, 7.46), (9.96, 9.98), (12.0, 12.38), (15.96, 17.30)];
+    let i = if s <= P[1].0 {
+        0
+    } else if s <= P[2].0 {
+        1
+    } else {
+        2
+    };
+    let ((x0, y0), (x1, y1)) = (P[i], P[i + 1]);
+    y0 + (s - x0) * (y1 - y0) / (x1 - x0)
+}
+
+/// A legacy checkbox's inline box at a font size of `font_size` points: its advance, the box's
+/// height above and depth below the baseline, and its pieces. Measured in Word: the box is
+/// [`checkbox_side`] square (`font_size`, or `w:size` in half-points when fixed), its stroke centred
+/// 1.16pt into the field and with its bottom `0.28 * size - 1.24` below the baseline, and the field
+/// advances the box plus 2.3pt. A checked box has a cross drawn corner to corner.
+pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, f32, Vec<(f32, f32, Piece)>) {
+    let size = ff_tag(form, "<w:size").and_then(|t| ff_attr(t, "w:val")).and_then(|v| v.parse::<f32>().ok()).map_or(font_size, |h| h / 2.0);
+    let b = checkbox_side(size);
+    let t = 0.72;
+    let bottom = 0.28 * size - 1.24;
+    let top = bottom - b;
+    let (left, right) = (1.16, 1.16 + b);
+    let mut parts = vec![
+        (left - t / 2.0, top - t / 2.0, Piece::Rule(b + t, t)),
+        (left - t / 2.0, bottom - t / 2.0, Piece::Rule(b + t, t)),
+        (left - t / 2.0, top - t / 2.0, Piece::Rule(t, b + t)),
+        (right - t / 2.0, top - t / 2.0, Piece::Rule(t, b + t)),
+    ];
+    // Checked: `w:checked` (its state, unless off) else the default.
+    let checked = match ff_tag(form, "<w:checked") {
+        Some(tag) => ff_attr(tag, "w:val").is_none_or(|v| !matches!(v.as_str(), "0" | "false" | "off")),
+        None => ff_tag(form, "<w:default").and_then(|t| ff_attr(t, "w:val")).is_some_and(|v| v == "1"),
+    };
+    if checked {
+        let (e, lw) = (0.12, 0.48);
+        parts.push((0.0, 0.0, Piece::Line(vec![[left - e, top - e], [right + e, bottom + e]], lw)));
+        parts.push((0.0, 0.0, Piece::Line(vec![[right + e, top - e], [left - e, bottom + e]], lw)));
+    }
+    (b + 2.3, -top + t / 2.0, bottom + t / 2.0, parts)
 }
 
 fn field_cmd(instr: &str) -> String {

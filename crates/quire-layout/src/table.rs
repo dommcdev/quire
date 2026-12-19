@@ -170,9 +170,35 @@ fn cell_cond(
     (out, key)
 }
 
+/// The table style's paragraph formatting for a paragraph, less what the paragraph's style chain
+/// sets: the table style sits above the document defaults and below the paragraph's style (ECMA-376
+/// §17.7.2; measured in Word). Numbering and the style id stay with the paragraph.
+fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps) -> ParaProps {
+    let mut style = ParaProps::default();
+    if let Some(id) = styles.para_style_id(direct) {
+        for s in styles.chain(id) {
+            style.merge_from(&s.para);
+        }
+    }
+    let mut out = table.clone();
+    macro_rules! clear_if_styled {
+        ($($f:ident),*) => {
+            $(if style.$f.is_some() {
+                out.$f = None;
+            })*
+        };
+    }
+    clear_if_styled!(
+        align, indent_left, indent_right, indent_first, space_before, space_after, before_auto, after_auto, line, contextual_spacing,
+        keep_next, keep_lines, page_break_before, widow_control, suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, tabs,
+        borders, shading, outline_level, bidi, drop_cap
+    );
+    out
+}
+
 /// A cell's paragraphs with the table style's run and paragraph formatting underneath their
 /// own, revisioned apart from the originals by `key`.
-fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>> {
+fn styled_blocks(styles: &StyleSheet, blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>> {
     if c.chars == CharProps::default() && c.para == ParaProps::default() {
         return None;
     }
@@ -183,7 +209,9 @@ fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>
             .map(|b| match b {
                 Block::Para(p) => {
                     let mut q = (**p).clone();
-                    let mut pp = c.para.clone();
+                    // The table style sits above the document defaults and below the paragraph's
+                    // style and direct formatting (ECMA-376 §17.7.2; measured in Word).
+                    let mut pp = table_under_style(styles, &q.props, &c.para);
                     pp.merge_from(&q.props);
                     q.props = pp;
                     for r in &mut q.runs {
@@ -469,7 +497,7 @@ fn layout_table_inner(
             // The table style's formatting for this cell's part of the table.
             let cnf = row.props.cnf_style | cell.props.cnf_style;
             let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
-            let styled = styled_blocks(&cell.blocks, &cond, salt);
+            let styled = styled_blocks(&doc.styles, &cell.blocks, &cond, salt);
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();

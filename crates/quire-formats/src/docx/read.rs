@@ -1,5 +1,6 @@
 //! DOCX → model.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,19 +20,22 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new() };
 
     let mut doc = Document::default();
-    // Theme first: fonts and colours resolve through it.
+    // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
+    // applies, whose fonts are Aptos Display and Aptos.
+    r.theme.major_latin = "Aptos Display".into();
+    r.theme.minor_latin = "Aptos".into();
     if let Some(t) = r.target_of_type(REL_THEME)
         && let Some(x) = pkg.xml(&t)
     {
         r.theme = read_theme(&x);
-        doc.theme = Arc::new(r.theme.clone());
     }
+    doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
         && let Some(x) = pkg.xml(&t)
     {
         doc.styles = Arc::new(r.read_styles(&x));
     } else {
-        doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
+        doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
     }
     if let Some(t) = r.target_of_type(REL_NUMBERING)
         && let Some(x) = pkg.xml(&t)
@@ -417,6 +421,8 @@ fn read_theme(x: &El) -> Theme {
 
 #[derive(Default)]
 struct FieldState {
+    /// A legacy form field's `w:ffData`, from its `begin` character.
+    form: Option<Arc<str>>,
     /// Inside a complex field: collecting instruction text.
     in_instr: bool,
     instr: String,
@@ -467,6 +473,24 @@ struct Reader<'a> {
     pending_markers: Vec<MarkerKind>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
+}
+
+/// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
+/// part): the theme's minor font at 12pt. Measured in Word.
+fn word_default_chars(theme: &Theme) -> CharProps {
+    let font = FontRef::Name(theme.minor_latin.clone());
+    CharProps {
+        fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
+        size: Some(24),
+        ..Default::default()
+    }
+}
+
+/// Word's paragraph defaults where `w:docDefaults` has no `w:pPrDefault` (or there is no styles
+/// part): 8pt after and line spacing of 278/240 (measured in Word: the same pitch as an explicit
+/// `w:line="278"`, where 276 and 259 measure 1.15 and 1.08).
+fn word_default_para() -> ParaProps {
+    ParaProps { space_after: Some(160), line: Some(LineSpacing::Multiple(278.0 / 240.0)), ..Default::default() }
 }
 
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
@@ -590,16 +614,15 @@ impl Reader<'_> {
     // ---- styles -------------------------------------------------------------------------------
 
     fn read_styles(&self, x: &El) -> StyleSheet {
-        let mut default_chars = CharProps::default();
-        let mut default_para = ParaProps::default();
-        if let Some(dd) = x.child("w:docDefaults") {
-            if let Some(rpr) = dd.child("w:rPrDefault").and_then(|e| e.child("w:rPr")) {
-                default_chars = self.read_rpr(rpr);
-            }
-            if let Some(ppr) = dd.child("w:pPrDefault").and_then(|e| e.child("w:pPr")) {
-                default_para = self.read_ppr(ppr).0;
-            }
-        }
+        let dd = x.child("w:docDefaults");
+        let mut default_chars = match dd.and_then(|d| d.child("w:rPrDefault")) {
+            Some(rpd) => rpd.child("w:rPr").map(|rpr| self.read_rpr(rpr)).unwrap_or_default(),
+            None => word_default_chars(&self.theme),
+        };
+        let default_para = match dd.and_then(|d| d.child("w:pPrDefault")) {
+            Some(ppd) => ppd.child("w:pPr").map(|ppr| self.read_ppr(ppr).0).unwrap_or_default(),
+            None => word_default_para(),
+        };
         // Text with no size anywhere in the style chain is 10pt (ECMA-376 §17.3.2.38).
         if default_chars.size.is_none() {
             default_chars.size = Some(20);
@@ -643,7 +666,9 @@ impl Reader<'_> {
                         }
                     }
                 };
-                let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para: st.para.clone(), ..Default::default() };
+                // Word's built-in "Normal Table" (by name) ignores its own paragraph formatting (measured in Word).
+                let para = if name.eq_ignore_ascii_case("Normal Table") { ParaProps::default() } else { st.para.clone() };
+                let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para, ..Default::default() };
                 cell(s.child("w:tcPr"), &mut whole);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {
@@ -1182,7 +1207,8 @@ impl Reader<'_> {
                     && let Some((open, close)) = wrap_xml_tags(e)
                 {
                     let start = out.len();
-                    self.read_blocks(c, out, fields, top);
+                    let bound = super::databind::bound_content(self.pkg, e, c);
+                    self.read_blocks(bound.as_ref().unwrap_or(c), out, fields, top);
                     if out.len() > start {
                         out[start].push_sdt_open(open, close);
                         if let Some(last) = out.last_mut() {
@@ -1212,11 +1238,12 @@ impl Reader<'_> {
         let props = e.child("w:tblPr").map(|p| self.read_tblpr(p)).unwrap_or_default();
         let grid = e.child("w:tblGrid").map(|g| g.children_named("w:gridCol").map(|c| c.int("w:w").unwrap_or(0) as i32).collect()).unwrap_or_default();
         let mut rows = Vec::new();
-        // Collect rows with any enclosing row-level <w:sdt>/<w:customXml> wrapper boundaries.
-        fn collect_wrapped<'a>(parent: &'a El, target: &str, out: &mut Vec<(&'a El, Option<Arc<SdtWrap>>)>) {
+        // Collect rows with any enclosing row-level <w:sdt>/<w:customXml> wrapper boundaries. A
+        // bound cell-level control yields the cell it shows.
+        fn collect_wrapped<'a>(pkg: &Package, parent: &'a El, target: &str, out: &mut Vec<(Cow<'a, El>, Option<Arc<SdtWrap>>)>) {
             for c in parent.elements() {
                 if c.name == target {
-                    out.push((c, None));
+                    out.push((Cow::Borrowed(c), None));
                 } else if matches!(c.name.as_str(), "w:sdt" | "w:customXml") {
                     let cont = if c.name == "w:sdt" {
                         match c.child("w:sdtContent") {
@@ -1227,7 +1254,14 @@ impl Reader<'_> {
                         c
                     };
                     let start = out.len();
-                    collect_wrapped(cont, target, out);
+                    let bound = match cont.child(target) {
+                        Some(tc) if target == "w:tc" && c.name == "w:sdt" => super::databind::bound_cell(pkg, c, tc),
+                        _ => None,
+                    };
+                    match bound {
+                        Some(tc) => out.push((Cow::Owned(tc), None)),
+                        None => collect_wrapped(pkg, cont, target, out),
+                    }
                     if out.len() > start
                         && let Some((open, close)) = wrap_xml_tags(c)
                     {
@@ -1240,7 +1274,7 @@ impl Reader<'_> {
             }
         }
         let mut row_els = Vec::new();
-        collect_wrapped(e, "w:tr", &mut row_els);
+        collect_wrapped(self.pkg, e, "w:tr", &mut row_els);
         for (tr, row_sdt) in row_els {
             let mut rp = RowProps { sdt: row_sdt, ..Default::default() };
             if let Some(trpr) = tr.child("w:trPr") {
@@ -1267,7 +1301,7 @@ impl Reader<'_> {
             }
             let mut cells = Vec::new();
             let mut tc_els = Vec::new();
-            collect_wrapped(tr, "w:tc", &mut tc_els);
+            collect_wrapped(self.pkg, &tr, "w:tc", &mut tc_els);
             for (tc, cell_sdt) in tc_els {
                 let mut cp = CellProps { grid_span: 1, sdt: cell_sdt, ..Default::default() };
                 if let Some(tcpr) = tc.child("w:tcPr") {
@@ -1305,7 +1339,7 @@ impl Reader<'_> {
                     cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]);
                 }
                 let mut blocks = Vec::new();
-                self.read_blocks(tc, &mut blocks, fields, false);
+                self.read_blocks(&tc, &mut blocks, fields, false);
                 if !matches!(blocks.last(), Some(Block::Para(_))) {
                     blocks.push(Block::para(Paragraph::default()));
                 }
@@ -1386,7 +1420,7 @@ impl Reader<'_> {
                         let result = e.text();
                         let props = e.find("w:rPr").map(|r| Arc::new(self.read_rpr(r))).unwrap_or_default();
                         let at = p.len();
-                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into() }), &props);
+                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into(), form: None }), &props);
                     }
                 }
                 "w:bookmarkStart" => {
@@ -1439,6 +1473,8 @@ impl Reader<'_> {
                 }
                 "w:sdt" => {
                     if let Some(c) = e.child("w:sdtContent") {
+                        let bound = super::databind::bound_inline(self.pkg, e, c);
+                        let c = bound.as_ref().unwrap_or(c);
                         let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
                         if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
                             let id = self.next_wrap_id;
@@ -1483,7 +1519,7 @@ impl Reader<'_> {
                             fields.depth += 1;
                             if fields.depth == 1 {
                                 let para = fields.para;
-                                *fields = FieldState { depth: 1, in_instr: true, para, ..Default::default() };
+                                *fields = FieldState { depth: 1, in_instr: true, para, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
                             } else {
                                 let para = fields.para;
                                 fields.nested.push(NestedField { in_instr: true, para, ..Default::default() });
@@ -1516,7 +1552,7 @@ impl Reader<'_> {
                                     let at = p.len();
                                     p.insert_object(
                                         at,
-                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into() }),
+                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into(), form: fields.form.clone() }),
                                         &props,
                                     );
                                 }
@@ -1530,7 +1566,7 @@ impl Reader<'_> {
                                     let at = p.len();
                                     let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
                                     if rprops.rev.is_none() {
-                                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr: n.instr.trim().into(), result: n.result.into() }), &rprops);
+                                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr: n.instr.trim().into(), result: n.result.into(), form: None }), &rprops);
                                     } else {
                                         // Tracked changes keep their text (struck through or underlined) as text.
                                         p.insert_str(at, &n.result, &rprops);

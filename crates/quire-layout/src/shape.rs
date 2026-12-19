@@ -451,6 +451,10 @@ impl Shaper {
                     h: units::emu_to_pt(d.cy) + d.pad[1] + d.pad[3],
                     floating: d.anchor.is_some(),
                 },
+                Inline::Field(f) if crate::fields::is_checkbox(f) => {
+                    let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
+                    ObjBox::Math { w, asc, desc, parts: Arc::new(parts) }
+                }
                 Inline::Field(f) => {
                     let mut t = crate::fields::eval_field(
                         f,
