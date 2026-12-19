@@ -4418,6 +4418,30 @@ fn section_mark_paragraph_takes_no_number() {
     assert_eq!(labels, vec![String::new(), "1.".to_string()]);
 }
 
+/// Clearing direct frame properties doesn't remove a frame inherited from the paragraph style.
+/// Its content must be laid out once, without recursively creating the same frame.
+#[test]
+fn styled_header_frame_lays_out_its_contents_once() {
+    let mut d = Document::default();
+    let mut style = Style::para("Framed", "Framed");
+    style.para.extra = Some(r#"<w:framePr w:w="2400" w:hAnchor="page" w:x="1800" w:y="720"/>"#.into());
+    let mut styles = d.styles.styles.clone();
+    styles.push(style);
+    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    let mut p = Paragraph::new("Framed title", Arc::default());
+    p.props.style = Some("Framed".into());
+    Arc::make_mut(&mut d.header_footers).push(HeaderFooter {
+        kind: HfKind::Header,
+        blocks: vec![Block::para(p)],
+    });
+    Arc::make_mut(&mut d.final_section).headers.default = Some(0);
+    let layout = Engine::new().layout(&d);
+    let titles = layout.pages[0].hf_items.iter().filter(|item| {
+        matches!(item, Item::Para(pp) if pp.layout.shaped.text == "Framed title")
+    });
+    assert_eq!(titles.count(), 1);
+}
+
 /// A header image in a legacy text frame does not push later header text below the frame (Word).
 #[test]
 fn framed_header_image_wraps_later_header_text() {
