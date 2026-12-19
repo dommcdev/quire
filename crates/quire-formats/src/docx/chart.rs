@@ -1937,6 +1937,20 @@ mod tests {
     }
 
     #[test]
+    fn plot_area_insets_leave_a_quarter_of_a_chart_width_at_the_right() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // One category, one column, no legend: the column is centred in the single slot and
+        // (with a gap of 150%) a bar is 1/2.5 of the slot, so the plot's right edge follows.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}</c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 300.0, &none, accents);
+        let bar = parts.iter().find(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[0])).expect("the column").rect;
+        let (slot, centre) = (bar[2] * 2.5, bar[0] + bar[2] / 2.0);
+        let right = centre + slot / 2.0;
+        assert!((right - 0.975).abs() < 0.002, "plot right edge at {right} of the chart width");
+    }
+
+    #[test]
     fn manual_legend_box_lays_its_entries_out_across_and_centred() {
         let none = |_: &El| None;
         let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
