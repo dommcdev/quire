@@ -670,6 +670,23 @@ fn font_effects_reach_the_draw_style() {
     assert!(fx(CharProps { text_stroke: Some(TextStroke { width: 0, color: None, alpha: 1.0 }), ..base }).stroke.is_none());
 }
 
+/// A legacy frame whose paragraphs run top to bottom (`w:textDirection` tbRl) lays its text
+/// down the frame's exact height, as a vertical text box does, rather than wrapped across its width.
+#[test]
+fn vertical_frame_text_runs_down_its_height() {
+    let mut d = Document::default();
+    let mut p = Paragraph::new("framePr", Arc::default());
+    p.props.extra = Some(r#"<w:framePr w:w="432" w:h="2326" w:hRule="exact" w:wrap="around" w:hAnchor="page" w:vAnchor="page" w:x="3979" w:y="1813"/><w:textDirection w:val="tbRl"/>"#.into());
+    d.body = vec![Block::para(p), Block::para(Paragraph::new("after", Arc::default()))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let shape = l.pages[0].items.iter().find_map(|i| if let Item::Shape { w, h, drawing, text, .. } = i { Some((*w, *h, drawing.clone(), text.clone())) } else { None }).expect("frame shape");
+    assert!((shape.0 - 21.6).abs() < 0.1 && (shape.1 - 116.3).abs() < 0.1, "frame box {:?}", (shape.0, shape.1));
+    assert_eq!(shape.2.parts[0].text_rot, 90.0);
+    // One line: the word runs the frame's height, not broken across its 21.6pt width.
+    assert_eq!(shape.3[0].items.len(), 1);
+}
+
 /// Vertical text starts at the box's top inset, whatever the bottom inset (a text box inset 54pt
 /// at the top and 180pt at the bottom), and runs down the box.
 #[test]

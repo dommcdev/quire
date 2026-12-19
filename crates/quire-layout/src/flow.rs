@@ -221,6 +221,8 @@ pub(crate) struct TextFrame {
     wrap: String,
     h_space: f32,
     v_space: f32,
+    /// Degrees the text turns clockwise (`w:textDirection` tbRl 90, btLr 270; 0 horizontal).
+    turn: f32,
 }
 
 impl TextFrame {
@@ -263,6 +265,11 @@ impl TextFrame {
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
             v_space: tw("w:vSpace"),
+            turn: match x.find("<w:textDirection").and_then(|i| x[i..].find("w:val=\"").map(|j| &x[i + j + 7..])).and_then(|v| v.split('"').next()) {
+                Some("tbRl" | "tbRlV") => 90.0,
+                Some("btLr" | "btLrV") => 270.0,
+                _ => 0.0,
+            },
         })
     }
 }
@@ -1373,6 +1380,40 @@ impl<'a> Paginator<'a> {
         let mut width = if tf.w > 0.0 { tf.w } else { self.col_w };
         let mut items = Vec::new();
         let mut probe = counter.clone();
+        // Vertical text in an exact-height frame is laid out like a vertical text box: its lines
+        // run down the frame's height and stack across its width.
+        if tf.turn != 0.0 && tf.h > 0.0 && tf.h_rule == HeightRule::Exact {
+            let d = Drawing {
+                cx: units::pt_to_emu(width),
+                cy: units::pt_to_emu(tf.h),
+                anchor: None,
+                parts: vec![ShapePart {
+                    rect: [0.0, 0.0, 1.0, 1.0],
+                    rot: 0.0,
+                    flip_h: false,
+                    flip_v: false,
+                    geom: Geom::Preset("rect".into(), Vec::new()),
+                    fill: None,
+                    line: None,
+                    line_w: 0.0,
+                    image: None,
+                    text: doc.body[range.clone()].to_vec(),
+                    insets: [0.0; 4],
+                    v_align: VAlign::Top,
+                    fit_text: false,
+                    no_wrap: false,
+                    text_rot: tf.turn,
+                    warp: None,
+                    effects: ShapeEffects::default(),
+                }],
+                chart_data: None,
+                pad: [0.0; 4],
+                source_xml: "".into(),
+            };
+            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, false));
+            *counter = probe;
+            return self.place_frame_items(fr, tf, width, tf.h, items, range);
+        }
         let mut content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items);
         if tf.w <= 0.0 {
             // A frame with no width fits its text (Word): its widest line.
@@ -1392,6 +1433,11 @@ impl<'a> Paginator<'a> {
             HeightRule::AtLeast => tf.h.max(content_h),
             _ => content_h,
         };
+        self.place_frame_items(fr, tf, width, h, items, range)
+    }
+
+    /// Places a frame's laid-out `items` (`width` by `h`, page-relative to the frame's anchor).
+    fn place_frame_items(&mut self, fr: Frame, tf: &TextFrame, width: f32, h: f32, items: Vec<Item>, range: std::ops::Range<usize>) {
         let (lo, hi) = match tf.h_anchor.as_str() {
             "margin" => (fr.ml, fr.w - fr.mr),
             "text" => (self.col_x, self.col_x + self.col_w),
