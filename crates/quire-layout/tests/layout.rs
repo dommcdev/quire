@@ -4301,3 +4301,44 @@ fn a_tab_wraps_with_the_text_after_it() {
     let second = (1..200).filter_map(second_line).find(|s| s.contains("XQ")).unwrap();
     assert!(second.starts_with("\tXQ"), "{second:?}");
 }
+
+/// A right tab whose text doesn't fit the room before its stop ends the line with the longest
+/// prefix that does (the tab fills the room before it), and the rest wraps (measured in Word).
+#[test]
+fn right_tab_text_breaks_after_the_prefix_that_fits() {
+    let lines_for = |n: usize| {
+        let mut d = doc(&[(&format!("{}\tError! Bookmark not defined.", "a".repeat(n)), None)]);
+        single(&mut d, "Times New Roman", 24);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop { pos: 9360, align: TabAlign::Right, leader: TabLeader::Dot }]));
+        }
+        let l = Engine::new().layout(&d);
+        let pl = para_layouts(&l).remove(0);
+        let text = d.body[0].as_para().unwrap().text.clone();
+        let texts = pl.lines.iter().map(|ln| text[ln.bytes.start as usize..ln.bytes.end as usize].trim_end().to_owned()).collect::<Vec<_>>();
+        (texts, pl.lines[0].right)
+    };
+    let (n, (texts, right)) = (1..200).map(|n| (n, lines_for(n))).find(|(_, (ls, _))| ls.len() == 2 && ls[0].ends_with("Bookmark not") && ls[1].starts_with("defined")).expect("a filler length that splits after 'not'");
+    // The prefix is right-aligned to the stop: the line ends at the margin, not at the prefix's
+    // natural end (where the tab would have no room to fill).
+    assert!((right - 468.0).abs() < 0.5, "filler {n}: {texts:?} ends at {right}");
+}
+
+/// A right stop past the right indent ends its text at the indent (Word 2013+), as a stop there would.
+#[test]
+fn right_stop_past_the_right_indent_ends_at_the_indent() {
+    let width = |pos: i32| {
+        let mut d = doc(&[("Title\tEnd", None)]);
+        if let Block::Para(p) = &mut d.body[0] {
+            let p = Arc::make_mut(p);
+            p.props.tabs = Some(Arc::from([TabStop { pos, align: TabAlign::Right, leader: TabLeader::None }]));
+            p.props.indent_right = Some(851);
+        }
+        let l = Engine::new().layout(&d);
+        para_layouts(&l).remove(0).lines[0].right
+    };
+    let text_w = Document::default().final_section.text_width();
+    let past = width(9072 + 3000);
+    let at_indent = width(text_w - 851);
+    assert!((past - at_indent).abs() < 0.1, "{past} vs {at_indent}");
+}
