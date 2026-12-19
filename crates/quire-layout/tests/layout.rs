@@ -3104,6 +3104,36 @@ fn table_left_border_centres_half_its_width_inside_the_indent() {
     assert!((text_x(14, None, 100, &mut eng) - 72.0).abs() < 0.01, "mode 14 without tblInd: text at the margin");
 }
 
+/// A table style's paragraph formatting sits under the paragraph's own style: a paragraph with a
+/// style that sets its alignment keeps it, and one that doesn't takes the table style's (measured
+/// in Word).
+#[test]
+fn table_style_paragraph_formatting_sits_under_the_paragraph_style() {
+    let mut d = Document::default();
+    let mut body = Style::para("BodyLeft", "Body Left");
+    body.para.align = Some(Align::Left);
+    let mut ts = Style::para("TRight", "T Right");
+    ts.kind = StyleKind::Table;
+    ts.table = Some(TableProps::default());
+    ts.table_cond.push(TableCond { kind: Some(CondKind::WholeTable), para: ParaProps { align: Some(Align::Right), ..Default::default() }, ..Default::default() });
+    let mut styles = d.styles.styles.clone();
+    styles.push(body);
+    styles.push(ts);
+    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    d.styles_rev += 1;
+    let mut t = Table::new(1, 2, 6000, Arc::default());
+    t.props.style = Some("TRight".into());
+    for (ci, style) in [(0, Some("BodyLeft")), (1, None)] {
+        let mut p = Paragraph::new("A", Arc::default());
+        p.props.style = style.map(Into::into);
+        t.rows[0].cells[ci].blocks = vec![Block::para(p)];
+    }
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    let aligns: Vec<Align> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.layout.geom.align) } else { None }).collect();
+    assert_eq!(aligns, vec![Align::Left, Align::Right]);
+}
+
 /// A table without its own `w:tblInd` takes the indent of its table style.
 #[test]
 fn table_without_tblind_takes_its_table_styles_indent() {

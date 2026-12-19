@@ -172,7 +172,7 @@ fn cell_cond(
 
 /// A cell's paragraphs with the table style's run and paragraph formatting underneath their
 /// own, revisioned apart from the originals by `key`.
-fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>> {
+fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64, styles: &StyleSheet) -> Option<Vec<Block>> {
     if c.chars == CharProps::default() && c.para == ParaProps::default() {
         return None;
     }
@@ -183,15 +183,29 @@ fn styled_blocks(blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>
             .map(|b| match b {
                 Block::Para(p) => {
                     let mut q = (**p).clone();
+                    // The table style's conditional formatting sits under the paragraph's style chain
+                    // (and the paragraph under its direct formatting), so the chain's properties win.
                     let mut pp = c.para.clone();
+                    let mut chain_chars = CharProps::default();
+                    if let Some(id) = styles.para_style_id(&q.props) {
+                        let mut chain_para = ParaProps::default();
+                        for s in styles.chain(id) {
+                            chain_para.merge_from(&s.para);
+                            chain_chars.merge_from(&s.chars);
+                        }
+                        chain_para.numbering = None;
+                        pp.merge_from(&chain_para);
+                    }
                     pp.merge_from(&q.props);
                     q.props = pp;
+                    let mut cond_chars = c.chars.clone();
+                    cond_chars.merge_from(&chain_chars);
                     for r in &mut q.runs {
-                        let mut ch = c.chars.clone();
+                        let mut ch = cond_chars.clone();
                         ch.merge_from(&r.props);
                         r.props = std::sync::Arc::new(ch);
                     }
-                    let mut m = c.chars.clone();
+                    let mut m = cond_chars.clone();
                     m.merge_from(&q.mark);
                     q.mark = std::sync::Arc::new(m);
                     q.rev = p.rev ^ salt;
@@ -480,7 +494,7 @@ fn layout_table_inner(
             // The table style's formatting for this cell's part of the table.
             let cnf = row.props.cnf_style | cell.props.cnf_style;
             let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
-            let styled = styled_blocks(&cell.blocks, &cond, salt);
+            let styled = styled_blocks(&cell.blocks, &cond, salt, &doc.styles);
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
