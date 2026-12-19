@@ -2348,20 +2348,18 @@ impl Reader<'_> {
         let ext = container.child("wp:extent")?;
         let cx = ext.int("cx").unwrap_or(0);
         let cy = ext.int("cy").unwrap_or(0);
-        // A picture inside a text box's text doesn't make the text box a picture.
-        // Only a picture graphic (`pic:blipFill`) makes the drawing a picture; a shape's
-        // picture fill (`a:blipFill` in `wps:spPr`) keeps the shape with its text and outline.
-        let blip = container
-            .find_outside("pic:blipFill", "w:txbxContent")?
-            .child("a:blip")?;
+        // A nested picture in a group (or a shape's picture fill) doesn't make the whole
+        // drawing an image. Only a top-level picture graphic does.
+        let picture = container.find("a:graphicData")?.child("pic:pic")?;
+        let blip = picture.child("pic:blipFill")?.child("a:blip")?;
         let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
         // A picture whose part is missing still takes its room, as in Word (it draws nothing).
         let media = self.media_for(rid).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
+        let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
         let mut adjust = self.blip_adjust(blip);
-        if let Some(xf) = container.find_outside("pic:spPr", "w:txbxContent").and_then(|sp| sp.child("a:xfrm")) {
+        if let Some(xf) = picture.child("pic:spPr").and_then(|sp| sp.child("a:xfrm")) {
             adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
             adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
             adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");

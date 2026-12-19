@@ -807,6 +807,39 @@ fn grouped_chart_frame_is_rendered() {
     }));
 }
 
+/// A grouped picture stays a shape drawing so sibling text boxes aren't discarded.
+#[test]
+fn group_picture_does_not_hide_sibling_textbox() {
+    use std::io::Write as _;
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let files = [
+        ("[Content_Types].xml".to_owned(), r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#.to_owned()),
+        ("_rels/.rels".into(), format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/document.xml".into(), format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="{r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="2000000" cy="1000000"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></wpg:grpSpPr><pic:pic><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr><pic:blipFill><a:blip r:embed="missing"/></pic:blipFill></pic:pic><wps:wsp><wps:spPr><a:xfrm><a:off x="1000000" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Sibling caption</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#)),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "group-picture.docx").unwrap();
+    let Some(Inline::Shape(d)) = doc.para(Story::Body, &[0]).unwrap().objects.first() else {
+        panic!("group's picture was mistaken for a standalone image")
+    };
+    assert!(d.parts.iter().any(|part| {
+        part.text.iter().any(|block| {
+            block
+                .as_para()
+                .is_some_and(|para| para.plain_text() == "Sibling caption")
+        })
+    }));
+}
+
 /// A picture fill belongs to a text box shape; it does not replace the shape's text.
 #[test]
 fn text_box_picture_fill_keeps_shape_text() {
