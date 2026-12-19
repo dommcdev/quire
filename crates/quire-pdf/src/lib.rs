@@ -345,6 +345,59 @@ impl Ctx<'_> {
         if turned {
             s.pop();
         }
+        if let Some(text) = self
+            .doc
+            .media(media)
+            .and_then(|m| quire_formats::metafile::text_content(&m.data))
+            .filter(|parts| !parts.is_empty())
+        {
+            // The preview raster already paints these glyphs; this zero-opacity layer preserves
+            // their text semantics in exported PDFs.
+            let style = DrawStyle {
+                family: "Arial",
+                metrics: None,
+                size: 10.0,
+                bold: false,
+                italic: false,
+                color: Rgb(0),
+                underline: Underline::None,
+                underline_color: None,
+                strike: false,
+                dstrike: false,
+                highlight: None,
+                shift: 0.0,
+                line_size: 10.0,
+                raise: 0.0,
+                letter_spacing: 0.0,
+                scale_x: 1.0,
+                kern: false,
+                outline: false,
+                shadow: false,
+                link: None,
+                hidden: false,
+                css_ascent: 8.0,
+                css_descent: 2.0,
+                underline_pos: -1.0,
+                underline_thickness: 0.5,
+                leader_adv: [0.0; 4],
+                border: None,
+            };
+            s.push_opacity(NormalizedF32::ZERO);
+            let (mut tx, mut ty) = (x, y + style.size);
+            for part in text {
+                if part.trim().is_empty() {
+                    continue;
+                }
+                let advance = part.chars().count() as f32 * style.size * 0.6;
+                if tx + advance > x + w && tx > x {
+                    tx = x;
+                    ty += style.size * 1.2;
+                }
+                self.text(s, &part, &style, tx, ty);
+                tx += advance + style.size * 0.6;
+            }
+            s.pop();
+        }
     }
 
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
