@@ -257,7 +257,7 @@ pub fn generate_fixtures(dir: &Path) {
         p.insert_str(p.len(), ".", &Arc::default());
         let mut fp = Paragraph::new(" Footnote text at bottom of page.", Arc::default());
         fp.insert_object(0, Inline::FootnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
-        Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fp)] });
+        Arc::make_mut(&mut doc.footnotes).push(Note { mark: None, id: 1, blocks: vec![Block::para(fp)] });
         doc.body.push(Block::para(p));
         save_fixture(dir, "07-headers-footnotes.docx", &doc);
     }
@@ -325,7 +325,7 @@ pub fn generate_fixtures(dir: &Path) {
         doc.body.push(Block::para(ep_ref));
         let mut ep = Paragraph::new(" Endnote rendered at the end with Roman numeral.", Arc::default());
         ep.insert_object(0, Inline::EndnoteRef(1), &Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() }));
-        Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
+        Arc::make_mut(&mut doc.endnotes).push(Note { mark: None, id: 1, blocks: vec![Block::para(ep)] });
         save_fixture(dir, "09-decorations-columns-endnotes.docx", &doc);
     }
 
@@ -491,12 +491,12 @@ pub fn generate_fixtures(dir: &Path) {
             let mut p = Paragraph::default();
             p.insert_object(0, Inline::FootnoteRef(id), &sup);
             p.insert_str(p.len(), txt, &Arc::default());
-            Arc::make_mut(&mut doc.footnotes).push(Note { id, blocks: vec![Block::para(p)] });
+            Arc::make_mut(&mut doc.footnotes).push(Note { mark: None, id, blocks: vec![Block::para(p)] });
         }
         let mut ep = Paragraph::default();
         ep.insert_object(0, Inline::EndnoteRef(1), &sup);
         ep.insert_str(ep.len(), " Upper-letter endnote (A).", &Arc::default());
-        Arc::make_mut(&mut doc.endnotes).push(Note { id: 1, blocks: vec![Block::para(ep)] });
+        Arc::make_mut(&mut doc.endnotes).push(Note { mark: None, id: 1, blocks: vec![Block::para(ep)] });
 
         save_fixture(dir, "13-advanced-tables-notes.docx", &doc);
     }
@@ -628,7 +628,7 @@ pub fn generate_fixtures(dir: &Path) {
             let mut fp = Paragraph::default();
             fp.insert_object(0, Inline::FootnoteRef(id), &sup);
             fp.insert_str(fp.len(), text, &Arc::default());
-            Arc::make_mut(&mut doc.footnotes).push(Note { id, blocks: vec![Block::para(fp)] });
+            Arc::make_mut(&mut doc.footnotes).push(Note { mark: None, id, blocks: vec![Block::para(fp)] });
         }
         doc.final_section = Arc::new(s1);
         save_fixture(dir, "18-footnotes-sect-restart.docx", &doc);
@@ -827,7 +827,7 @@ pub fn generate_fixtures(dir: &Path) {
         let mut fp = Paragraph::default();
         fp.insert_object(0, Inline::FootnoteRef(1), &sup);
         fp.insert_str(fp.len(), " Footnote under two-column body.", &Arc::default());
-        Arc::make_mut(&mut doc.footnotes).push(Note { id: 1, blocks: vec![Block::para(fp)] });
+        Arc::make_mut(&mut doc.footnotes).push(Note { mark: None, id: 1, blocks: vec![Block::para(fp)] });
         save_fixture(dir, "25-compat-ul-multicolumn-fn.docx", &doc);
     }
 

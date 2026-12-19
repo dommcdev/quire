@@ -16,7 +16,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -465,6 +465,8 @@ struct Reader<'a> {
     /// Bookmark starts and ends found between blocks (Word writes them before a content control's
     /// first paragraph), waiting for the next paragraph to carry them.
     pending_markers: Vec<MarkerKind>,
+    /// Custom footnote reference marks read from the body, by note id.
+    custom_marks: Vec<(u32, Arc<str>)>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
 }
@@ -1045,7 +1047,8 @@ impl Reader<'_> {
             let prev = self.in_note.replace(id);
             self.read_blocks(n, &mut blocks, &mut FieldState::default(), false);
             self.in_note = prev;
-            out.push(Note { id, blocks });
+            let mark = self.custom_marks.iter().find(|(nid, _)| *nid == id).map(|(_, m)| m.clone());
+            out.push(Note { id, blocks, mark });
         }
         out
     }
@@ -1469,6 +1472,8 @@ impl Reader<'_> {
             props.link = Some(l.clone());
         }
         let props = Arc::new(props);
+        // The custom footnote mark a `customMarkFollows` reference leaves for the run's next symbol.
+        let mut custom_ref: Option<u32> = None;
         for c in r.elements() {
             // Complex fields: begin … instr … separate … result … end.
             match c.name.as_str() {
@@ -1574,6 +1579,11 @@ impl Reader<'_> {
                 }
             };
             match c.name.as_str() {
+                // A custom mark written as text (the symbol form is read above).
+                "w:t" if custom_ref.is_some() => {
+                    let id = custom_ref.take().unwrap_or_default();
+                    self.custom_marks.push((id, c.text().into()));
+                }
                 "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
                 "w:tab" => push_text(p, "\t", fields),
                 // Positional tabs keep their XML (alignment, base, leader); layout reads it.
@@ -1593,6 +1603,18 @@ impl Reader<'_> {
                 "w:cr" => push_text(p, "\n", fields),
                 "w:noBreakHyphen" => push_text(p, "\u{2011}", fields),
                 "w:softHyphen" => push_text(p, "\u{00AD}", fields),
+                "w:sym" if custom_ref.is_some() => {
+                    let id = custom_ref.take().unwrap_or_default();
+                    let mark = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| {
+                        // Symbol fonts map into the private use area F0xx.
+                        let v = if (0xF000..=0xF0FF).contains(&v) { v - 0xF000 } else { v };
+                        let raw = char::from_u32(v).unwrap_or('\u{25A1}');
+                        c.attr("w:font").and_then(|f| quire_model::symbols::symbol_to_unicode(f, raw)).unwrap_or(raw)
+                    });
+                    if let Some(ch) = mark {
+                        self.custom_marks.push((id, ch.to_string().into()));
+                    }
+                }
                 "w:sym" => {
                     let ch = c.attr("w:char").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| {
                         // Symbol fonts map into the private use area F0xx.
@@ -1675,7 +1697,12 @@ impl Reader<'_> {
                 }
                 "w:footnoteReference" => {
                     let at = p.len();
-                    p.insert_object(at, Inline::FootnoteRef(c.int("w:id").unwrap_or(0) as u32), &props);
+                    let id = c.int("w:id").unwrap_or(0) as u32;
+                    p.insert_object(at, Inline::FootnoteRef(id), &props);
+                    // A custom mark follows in this run (a symbol): it stands in for the number.
+                    if c.attr("w:customMarkFollows").is_some_and(|v| v == "1" || v == "true") {
+                        custom_ref = Some(id);
+                    }
                 }
                 "w:endnoteReference" => {
                     let at = p.len();

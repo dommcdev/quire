@@ -774,6 +774,8 @@ impl Engine {
 
         let mut fn_n = doc.settings.footnote_start.max(1);
         let mut en_n = doc.settings.endnote_start.max(1);
+        // Notes with a custom mark show it in place of a number, and take no number.
+        let custom: FxHashMap<u32, Arc<str>> = doc.footnotes.iter().filter_map(|n| n.mark.clone().map(|m| (n.id, m))).collect();
         let mut any_each_page = doc.settings.footnote_restart == NoteRestart::EachPage;
 
         fn collect_refs(blocks: &[Block], fns: &mut Vec<u32>, ens: &mut Vec<u32>) {
@@ -821,7 +823,9 @@ impl Engine {
             let (mut fns, mut ens) = (Vec::new(), Vec::new());
             collect_refs(blocks, &mut fns, &mut ens);
             for id in fns {
-                if !self.fn_labels.contains_key(&id) {
+                if let Some(mark) = custom.get(&id) {
+                    self.fn_labels.entry(id).or_insert_with(|| mark.clone());
+                } else if !self.fn_labels.contains_key(&id) {
                     let lbl: Arc<str> = match fn_fmt {
                         Some(f) => f.format(fn_n).into(),
                         None => fn_n.to_string().into(),
@@ -861,6 +865,9 @@ impl Engine {
             // Restart numbering on each page using the document/section format.
             let mut n = default_start;
             for id in seen {
+                if doc.footnotes.iter().any(|note| note.id == id && note.mark.is_some()) {
+                    continue;
+                }
                 let lbl: Arc<str> = match &doc.settings.footnote_fmt {
                     Some(f) => f.format(n).into(),
                     None => n.to_string().into(),

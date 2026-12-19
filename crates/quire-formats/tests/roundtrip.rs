@@ -84,7 +84,7 @@ impl FootnoteExt for Editor {
                 ..Default::default()
             }),
         );
-        Arc::make_mut(&mut self.doc.footnotes).push(Note {
+        Arc::make_mut(&mut self.doc.footnotes).push(Note { mark: None,
             id,
             blocks: vec![Block::para(note)],
         });
@@ -1205,7 +1205,7 @@ fn epub_export_valid_package() {
     e.enter();
     e.type_text("Body text with a note");
     e.insert_inline(Inline::FootnoteRef(1));
-    Arc::make_mut(&mut e.doc.footnotes).push(Note {
+    Arc::make_mut(&mut e.doc.footnotes).push(Note { mark: None,
         id: 1,
         blocks: vec![Block::para(Paragraph::new("Footnote body", Arc::default()))],
     });
@@ -1544,7 +1544,7 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     let mut fn_p = Paragraph::default();
     fn_p.insert_object(0, Inline::FootnoteRef(1), &sup);
     fn_p.insert_str(fn_p.len(), " First footnote.", &Arc::default());
-    Arc::make_mut(&mut doc.footnotes).push(Note {
+    Arc::make_mut(&mut doc.footnotes).push(Note { mark: None,
         id: 1,
         blocks: vec![Block::para(fn_p)],
     });
@@ -1552,7 +1552,7 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     let mut en_p = Paragraph::default();
     en_p.insert_object(0, Inline::EndnoteRef(1), &sup);
     en_p.insert_str(en_p.len(), " First endnote.", &Arc::default());
-    Arc::make_mut(&mut doc.endnotes).push(Note {
+    Arc::make_mut(&mut doc.endnotes).push(Note { mark: None,
         id: 1,
         blocks: vec![Block::para(en_p)],
     });
@@ -2934,4 +2934,26 @@ fn toc_pagerefs_are_fields_and_block_bookmarks_attach_to_the_next_paragraph() {
     };
     assert_eq!((f.instr.trim(), &*f.result), ("PAGEREF _Toc1 \\h", "3"));
     assert_eq!(toc.plain_text().trim_end_matches(['\t', '\u{FFFC}']), "Intro");
+}
+
+/// A custom footnote mark stands in for the reference's number in DOCX and survives a save.
+#[test]
+fn custom_footnote_mark_roundtrip() {
+    let mut p = Paragraph::new("Text", Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(1), &Arc::default());
+    let note = Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Star note", Arc::default()))],
+        mark: Some("*".into()),
+    };
+    let doc = Document {
+        body: vec![Block::para(p)],
+        footnotes: Arc::new(vec![note]),
+        ..Document::default()
+    };
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    assert_eq!(back.footnotes[0].mark.as_deref(), Some("*"));
+    let p = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.plain_text().trim_end_matches('\u{FFFC}'), "Text");
 }

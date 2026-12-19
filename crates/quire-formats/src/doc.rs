@@ -1765,7 +1765,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
             f.insert_object(0, Inline::FootnoteRef(k as u32 + 1), &num);
         }
-        notes.push(Note { id: k as u32 + 1, blocks });
+        notes.push(Note { mark: None, id: k as u32 + 1, blocks });
     }
     doc.footnotes = Arc::new(notes);
     // Endnote texts.
@@ -1783,7 +1783,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
                 f.insert_object(0, Inline::EndnoteRef(k as u32 + 1), &num);
             }
-            enotes.push(Note { id: k as u32 + 1, blocks });
+            enotes.push(Note { mark: None, id: k as u32 + 1, blocks });
         }
         doc.endnotes = Arc::new(enotes);
     }

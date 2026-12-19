@@ -733,10 +733,10 @@ impl Reader<'_> {
                         let p = paras.last_mut().expect("paragraph");
                         let at = p.len();
                         if endnote {
-                            Arc::make_mut(&mut self.doc.endnotes).push(Note { id, blocks });
+                            Arc::make_mut(&mut self.doc.endnotes).push(Note { mark: None, id, blocks });
                             p.insert_object(at, Inline::EndnoteRef(id), &Arc::new(cp));
                         } else {
-                            Arc::make_mut(&mut self.doc.footnotes).push(Note { id, blocks });
+                            Arc::make_mut(&mut self.doc.footnotes).push(Note { mark: None, id, blocks });
                             p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(cp));
                         }
                     }
