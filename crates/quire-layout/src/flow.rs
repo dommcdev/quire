@@ -1720,6 +1720,14 @@ impl<'a> Paginator<'a> {
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
         let continuous = (sect.start == SectionStart::Continuous || self.pageless_w.is_some()) && !self.out.pages.is_empty();
+        // A next-column break between sections of the same column count moves to the next column;
+        // after the last one (or when the count changes, which Word breaks to a new page) it starts
+        // a new page.
+        let next_col = sect.start == SectionStart::NextColumn
+            && self.pageless_w.is_none()
+            && !self.out.pages.is_empty()
+            && self.col + 1 < self.cols.len()
+            && sect.columns as usize == self.cols.len();
         // Empty section-mark paragraphs from a page dropped below, re-placed on the next page.
         let mut carried = Vec::new();
         if continuous {
@@ -1760,6 +1768,10 @@ impl<'a> Paginator<'a> {
             && (ln.restart != LineNumberRestart::Continuous || self.line_num == 0)
         {
             self.line_num = ln.start.max(1);
+        }
+        if next_col {
+            self.advance(eng, true);
+            return;
         }
         if continuous {
             // The new column set starts below everything placed so far on this page, after the

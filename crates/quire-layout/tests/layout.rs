@@ -4038,6 +4038,27 @@ fn page_break_lines_and_section_marks() {
     assert!((tops[2] - tops[0] - 12.65).abs() < 0.1, "the section mark takes no height: {tops:?}");
 }
 
+/// A next-column section break moves to the second column of the section it ends, beside the text
+/// before it (Word; `n652364.doc`): the page holds both.
+#[test]
+fn next_column_section_break_moves_to_next_column() {
+    let mut d = doc(&[("First", None)]);
+    single(&mut d, "Arial", 22);
+    let mut m = Paragraph::new("", Arc::default());
+    m.section = Some(Arc::new(Section { columns: 2, ..Default::default() }));
+    d.body.push(Block::para(m));
+    d.body.push(Block::para(Paragraph::new("Second", Arc::default())));
+    let fin = Arc::make_mut(&mut d.final_section);
+    fin.columns = 2;
+    fin.start = SectionStart::NextColumn;
+    let l = Engine::new().layout(&d);
+    assert_eq!(l.pages.len(), 1, "a next-column break doesn't start a page");
+    let ps: Vec<&ParaPlace> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(p) = i { Some(p) } else { None }).collect();
+    let (first, second) = (ps[0], ps[ps.len() - 1]);
+    assert!(second.x > first.x + 100.0, "second section in column 2: {} vs {}", second.x, first.x);
+    assert!((second.line_top(0) - first.line_top(0)).abs() < 0.5, "column 2 starts at the top");
+}
+
 fn float_box(x_pt: f32, w_pt: f32, h_pt: f32, rel_y_off: f32, pad: [f32; 4]) -> Inline {
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
