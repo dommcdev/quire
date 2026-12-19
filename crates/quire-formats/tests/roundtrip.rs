@@ -1696,6 +1696,64 @@ fn vml_group_inside_group_maps_into_the_outer_group() {
 }
 
 #[test]
+fn text_effects_read_and_round_trip() {
+    use std::io::Write as _;
+    // Legacy emboss/imprint are modelled and saved; the Word 2010 outline, fill and shadow are
+    // read into the run and kept verbatim (lossless).
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14">
+  <w:body>
+    <w:p>
+      <w:r><w:rPr><w:color w:val="FF0000"/><w:emboss/></w:rPr><w:t>E</w:t></w:r>
+      <w:r><w:rPr><w:color w:val="000000"/><w14:textOutline w14:w="25400"><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textOutline><w14:textFill><w14:solidFill><w14:srgbClr w14:val="FFFFFF"/></w14:solidFill></w14:textFill><w14:shadow w14:blurRad="0" w14:dist="38100" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="tl"><w14:srgbClr w14:val="808080"><w14:alpha w14:val="50000"/></w14:srgbClr></w14:shadow></w:rPr><w:t>W</w:t></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "effects.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let emb = &p.runs[0].props;
+    assert_eq!(emb.emboss, Some(true));
+    let w = &p.runs[1].props;
+    let stroke = w.text_stroke.expect("outline");
+    assert_eq!(stroke.width, 25400);
+    assert_eq!(stroke.color, Some(Rgb(0x0000FF)));
+    assert_eq!(w.text_fill, Some(Rgb(0xFFFFFF)));
+    let shadow = w.text_shadow.expect("shadow");
+    assert_eq!((shadow.dist, shadow.blur, shadow.color), (38100, 0, Rgb(0x808080)));
+    assert!((shadow.dir - 45.0).abs() < 1e-3);
+    assert!((shadow.alpha - 0.5).abs() < 1e-3);
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "effects.docx").unwrap();
+    let p2 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p2.runs[0].props.emboss, Some(true));
+    assert_eq!(p2.runs[1].props.text_stroke, w.text_stroke);
+    assert_eq!(p2.runs[1].props.text_shadow, w.text_shadow);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains("w14:textOutline"), "text outline kept verbatim");
+    assert!(xml.contains("<w:emboss"), "emboss saved");
+}
+
+#[test]
 fn table_cell_text_direction_roundtrip() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());

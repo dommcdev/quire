@@ -753,7 +753,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -793,9 +793,12 @@ impl Reader<'_> {
                 "w:vanish" => c.hidden = Some(e.on()),
                 "w:outline" => c.outline = Some(e.on()),
                 "w:shadow" => c.shadow = Some(e.on()),
+                "w:emboss" => c.emboss = Some(e.on()),
+                "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
-                "w14:textOutline" => c.outline = Some(e.child("w14:noFill").is_none()),
-                "w14:shadow" => c.shadow = Some(true),
+                "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
+                "w14:shadow" => c.text_shadow = self.text_shadow(e),
+                "w14:textFill" => c.text_fill = self.text_fill_color(e),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
                         Some("superscript") => VertAlign::Super,
@@ -824,6 +827,82 @@ impl Reader<'_> {
         }
         c.extra = rpr.extra_children(KNOWN);
         c
+    }
+
+    /// A Word 2010 colour (`w14:srgbClr` or `w14:schemeClr`), as RGB and opacity. Scheme colours
+    /// take the theme's colour; its `w14:tint` (towards white) and `w14:shade` (towards black)
+    /// modifiers apply, the others don't.
+    fn w14_color(&self, e: &El) -> Option<(Rgb, f32)> {
+        let mut rgb = match e.name.as_str() {
+            "w14:srgbClr" => Rgb::from_hex(e.attr("w14:val")?)?,
+            "w14:schemeClr" => self.theme.color(e.attr("w14:val")?)?,
+            _ => return None,
+        };
+        let modify = |c: u32, k: f32| (c as f32 * k).round().clamp(0.0, 255.0) as u32;
+        let (mut r, mut g, mut b) = ((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
+        for m in e.elements() {
+            let Some(k) = m.int("w14:val").map(|v| v as f32 / 100_000.0) else { continue };
+            match m.name.as_str() {
+                // Towards white (tint) or black (shade) by the given fraction.
+                "w14:tint" => {
+                    let k = k.clamp(0.0, 1.0);
+                    (r, g, b) = (modify(r, k) + modify(255, 1.0 - k), modify(g, k) + modify(255, 1.0 - k), modify(b, k) + modify(255, 1.0 - k));
+                }
+                "w14:shade" => {
+                    let k = k.clamp(0.0, 1.0);
+                    (r, g, b) = (modify(r, k), modify(g, k), modify(b, k));
+                }
+                "w14:satMod" => {
+                    let (h, sat, l) = rgb_to_hsl(r, g, b);
+                    (r, g, b) = hsl_to_rgb(h, (sat * k).clamp(0.0, 1.0), l);
+                }
+                _ => {}
+            }
+        }
+        rgb = Rgb((r.min(255) << 16) | (g.min(255) << 8) | b.min(255));
+        let alpha = e.child("w14:alpha").and_then(|a| a.int("w14:val")).map_or(1.0, |a| (a as f32 / 100_000.0).clamp(0.0, 1.0));
+        Some((rgb, alpha))
+    }
+
+    /// The colour of a `w14:textFill`'s solid fill, or the average of a gradient's stops.
+    fn text_fill_color(&self, e: &El) -> Option<Rgb> {
+        if let Some(solid) = e.child("w14:solidFill") {
+            return solid.elements().find_map(|c| self.w14_color(c)).map(|(c, _)| c);
+        }
+        let grad = e.child("w14:gradFill")?;
+        let stops: Vec<Rgb> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| gs.elements().find_map(|c| self.w14_color(c))).map(|(c, _)| c).collect();
+        if stops.is_empty() {
+            return None;
+        }
+        let n = stops.len() as u32;
+        let avg = |shift: u32| stops.iter().map(|c| (c.0 >> shift) & 0xFF).sum::<u32>() / n;
+        Some(Rgb((avg(16) << 16) | (avg(8) << 8) | avg(0)))
+    }
+
+    /// A `w14:textOutline`: its width (EMU, 0 when `noFill`) and the colour of its fill. A solid
+    /// fill is its colour, a gradient the average of its stops; without a fill the text's colour.
+    fn text_outline(&self, e: &El) -> TextStroke {
+        let width = e.int("w14:w").map_or(9525, |w| w.clamp(0, 20_116_800) as u32);
+        if e.child("w14:noFill").is_some() {
+            return TextStroke { width: 0, color: None, alpha: 1.0 };
+        }
+        let (color, alpha) = match e.child("w14:solidFill").and_then(|s| s.elements().find_map(|c| self.w14_color(c))) {
+            Some((c, a)) => (Some(c), a),
+            None => (self.text_fill_color(e), 1.0),
+        };
+        TextStroke { width, color, alpha }
+    }
+
+    /// A `w14:shadow`: its distance (EMU), direction (degrees clockwise) and colour.
+    fn text_shadow(&self, e: &El) -> Option<TextShadow> {
+        let (color, alpha) = e.elements().find_map(|c| self.w14_color(c))?;
+        Some(TextShadow {
+            dist: e.int("w14:dist").unwrap_or(0).clamp(0, 20_116_800) as u32,
+            dir: e.int("w14:dir").unwrap_or(0) as f32 / 60_000.0,
+            blur: e.int("w14:blurRad").unwrap_or(0).clamp(0, 20_116_800) as u32,
+            color,
+            alpha,
+        })
     }
 
     fn border(&self, e: &El) -> Option<Border> {
@@ -3279,4 +3358,42 @@ fn rel_extent(a: &Anchor, s: &Section, cx: i64, cy: i64) -> (i64, i64) {
         share(len, pct)
     });
     (w, h)
+}
+
+/// Hue (0..1), saturation and lightness (0..1) of an RGB colour.
+fn rgb_to_hsl(r: u32, g: u32, b: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    if max == min {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+/// The RGB colour of a hue, saturation and lightness (see [`rgb_to_hsl`]).
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u32, u32, u32) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h.rem_euclid(1.0) * 6.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let ch = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (ch(r), ch(g), ch(b))
 }

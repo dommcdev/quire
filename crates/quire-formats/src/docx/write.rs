@@ -136,6 +136,8 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     onoff("w:dstrike", c.dstrike, &mut k);
     onoff("w:outline", c.outline, &mut k);
     onoff("w:shadow", c.shadow, &mut k);
+    onoff("w:emboss", c.emboss, &mut k);
+    onoff("w:imprint", c.imprint, &mut k);
     onoff("w:vanish", c.hidden, &mut k);
     if let Some(col) = c.color {
         k.push(("w:color", format!("<w:color w:val=\"{}\"/>", color_val(col))));

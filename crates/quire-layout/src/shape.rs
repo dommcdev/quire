@@ -9,6 +9,47 @@ use quire_model::*;
 
 use crate::fonts::{FontSystem, LineMetrics};
 
+/// Font effects drawn with the glyphs (Word's text effects).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextEffects {
+    /// Hollow letters (`w:outline`): white inside, outlined in the text colour.
+    pub hollow: bool,
+    /// An outline stroke (`w14:textOutline`), over the glyphs' fill.
+    pub stroke: Option<OutlineStroke>,
+    /// A copy of the glyphs drawn behind them (`w:shadow`, `w14:shadow`).
+    pub shadow: Option<ShadowCopy>,
+    /// Raised or sunken letters (`w:emboss`, `w:imprint`).
+    pub relief: Relief,
+    /// The letters' fill (`w14:textFill`), instead of the run's colour.
+    pub fill: Option<Rgb>,
+}
+
+/// An outline stroke: width in points, colour (`None` = the text's colour), opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutlineStroke {
+    pub width: f32,
+    pub color: Option<Rgb>,
+    pub alpha: f32,
+}
+
+/// A shadow copy of the glyphs: offset in points, colour, opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowCopy {
+    pub dx: f32,
+    pub dy: f32,
+    pub color: Rgb,
+    pub alpha: f32,
+}
+
+/// Emboss (raised) or imprint (sunken) letters: copies in black and grey offset to either side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Relief {
+    #[default]
+    None,
+    Emboss,
+    Imprint,
+}
+
 /// Everything needed to draw a stretch of text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawStyle {
@@ -37,8 +78,8 @@ pub struct DrawStyle {
     pub scale_x: f32,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
-    pub outline: bool,
-    pub shadow: bool,
+    /// Font effects drawn with the glyphs.
+    pub fx: TextEffects,
     pub link: Option<Arc<str>>,
     pub hidden: bool,
     /// Ascent/descent (points) Rune lays this font out with, for placing its text box.
@@ -303,8 +344,7 @@ impl Shaper {
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
-            outline: c.outline.unwrap_or(false),
-            shadow: c.shadow.unwrap_or(false),
+            fx: text_effects(&c, size),
             link: c.link.clone(),
             hidden: c.hidden.unwrap_or(false),
             css_ascent: size * 0.9,
@@ -1260,4 +1300,31 @@ fn family_stack(primary: &'static str) -> FontFamily<'static> {
 /// full-width forms.
 fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// The effects a run's properties draw with its glyphs. Word's legacy shadow is grey, offset by
+/// about 0.045 of the font size; a `w14:shadow` is its colour, offset by 0.62 of its distance.
+fn text_effects(c: &CharProps, size: f32) -> TextEffects {
+    let shadow = if let Some(sh) = c.text_shadow {
+        // A blurred shadow is soft: a sharp copy of it would be wrong, so it isn't drawn.
+        let d = sh.dist as f32 / 12_700.0 * 0.62;
+        let dir = sh.dir.to_radians();
+        (sh.dist > 0 && sh.blur == 0).then(|| ShadowCopy { dx: d * dir.cos(), dy: d * dir.sin(), color: sh.color, alpha: sh.alpha })
+    } else if c.shadow == Some(true) {
+        let d = size * 0.045;
+        Some(ShadowCopy { dx: d, dy: d, color: Rgb(0xC0C0C0), alpha: 1.0 })
+    } else {
+        None
+    };
+    TextEffects {
+        hollow: c.outline == Some(true),
+        stroke: c.text_stroke.filter(|s| s.width > 0).map(|s| OutlineStroke { width: s.width as f32 / 12_700.0, color: s.color, alpha: s.alpha }),
+        shadow,
+        relief: match (c.emboss, c.imprint) {
+            (Some(true), _) => Relief::Emboss,
+            (_, Some(true)) => Relief::Imprint,
+            _ => Relief::None,
+        },
+        fill: c.text_fill,
+    }
 }

@@ -620,6 +620,56 @@ fn floating_wrap_both_sides_mid_column() {
 
 /// Non-curved WordArt warps (waves, triangles, inflations, buttons) position and scale letters
 /// along the preset's envelope.
+/// Font effects reach the text's draw style: Word's legacy shadow is grey at 0.045 of the font
+/// size, a `w14:shadow` is its colour at 0.62 of its distance (at its direction), a sharp one only,
+/// and emboss / imprint, hollow and outline stroke come through as set.
+#[test]
+fn font_effects_reach_the_draw_style() {
+    let fx = |props: CharProps| -> TextEffects {
+        let mut d = Document::default();
+        let p = Paragraph::new("Ab", Arc::new(props));
+        d.body = vec![Block::para(p)];
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).expect("para") else {
+            unreachable!()
+        };
+        pp.layout.shaped.styles[0].fx
+    };
+    let base = CharProps { size: Some(72), ..Default::default() };
+    let legacy = fx(CharProps { shadow: Some(true), ..base.clone() });
+    let sh = legacy.shadow.expect("legacy shadow");
+    assert!((sh.dx - 36.0 * 0.045).abs() < 0.01 && sh.dx == sh.dy, "{sh:?}");
+    assert_eq!(sh.color, Rgb(0xC0C0C0));
+
+    let w14 = fx(CharProps {
+        text_shadow: Some(TextShadow { dist: 38_100, dir: 0.0, blur: 0, color: Rgb::BLACK, alpha: 0.6 }),
+        ..base.clone()
+    });
+    let sh = w14.shadow.expect("w14 shadow");
+    assert!((sh.dx - 3.0 * 0.62).abs() < 0.01 && sh.dy.abs() < 1e-4, "{sh:?}");
+    assert!((sh.alpha - 0.6).abs() < 1e-4);
+
+    // A blurred shadow is not drawn as a sharp copy.
+    let blurred = fx(CharProps {
+        text_shadow: Some(TextShadow { dist: 38_100, dir: 45.0, blur: 50_800, color: Rgb::BLACK, alpha: 1.0 }),
+        ..base.clone()
+    });
+    assert!(blurred.shadow.is_none());
+
+    assert_eq!(fx(CharProps { emboss: Some(true), ..base.clone() }).relief, Relief::Emboss);
+    assert_eq!(fx(CharProps { imprint: Some(true), ..base.clone() }).relief, Relief::Imprint);
+    assert!(fx(CharProps { outline: Some(true), ..base.clone() }).hollow);
+    let stroke = fx(CharProps {
+        text_stroke: Some(TextStroke { width: 50_800, color: None, alpha: 1.0 }),
+        text_fill: Some(Rgb(0xFFFFFF)),
+        ..base.clone()
+    });
+    assert_eq!(stroke.stroke.map(|s| s.width), Some(4.0));
+    assert_eq!(stroke.fill, Some(Rgb(0xFFFFFF)));
+    assert!(fx(CharProps { text_stroke: Some(TextStroke { width: 0, color: None, alpha: 1.0 }), ..base }).stroke.is_none());
+}
+
 /// Vertical text starts at the box's top inset, whatever the bottom inset (a text box inset 54pt
 /// at the top and 180pt at the bottom), and runs down the box.
 #[test]

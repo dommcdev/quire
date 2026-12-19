@@ -199,12 +199,26 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         }
         el
     };
-    if st.shadow {
-        let off = (st.size * 0.06).clamp(0.5, 2.0);
-        out.push(make(off, off, Color::srgba_u8(0, 0, 0, 72)));
+    // Font effects as the PDF draws them: a shadow copy, emboss / imprint copies, then the
+    // letters (hollow ones white inside an outline; a text outline approximated by offset copies).
+    let fx = st.fx;
+    if let Some(sh) = fx.shadow {
+        let a = (sh.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.push(make(sh.dx, sh.dy, Color::srgba_u8((sh.color.0 >> 16) as u8, (sh.color.0 >> 8) as u8, sh.color.0 as u8, a)));
     }
-    if st.outline {
-        let o = (st.size * 0.035).clamp(0.35, 1.0);
+    match fx.relief {
+        quire_layout::Relief::None => {}
+        quire_layout::Relief::Emboss => {
+            out.push(make(-1.0, -1.0, Color::BLACK));
+            out.push(make(1.0, 1.0, Color::srgb(0x999999)));
+        }
+        quire_layout::Relief::Imprint => {
+            out.push(make(1.0, 1.0, Color::BLACK));
+            out.push(make(-1.0, -1.0, Color::srgb(0x999999)));
+        }
+    }
+    if fx.hollow {
+        let o = (st.size * 0.01).clamp(0.2, 0.5);
         let col = rgb(st.color);
         for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
             out.push(make(dx, dy, col));
@@ -216,7 +230,14 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         out.push(e);
         return;
     }
-    let mut e = make(0.0, 0.0, rgb(st.color));
+    if let Some(stroke) = fx.stroke {
+        let o = stroke.width / 2.0;
+        let col = rgb(stroke.color.unwrap_or(st.color));
+        for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
+            out.push(make(dx, dy, col));
+        }
+    }
+    let mut e = make(0.0, 0.0, rgb(fx.fill.unwrap_or(st.color)));
     if !misspelled.is_empty() || !grammar.is_empty() {
         e = e.text_decorations(proof_marks(misspelled, grammar, k));
     }

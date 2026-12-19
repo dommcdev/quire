@@ -14,7 +14,7 @@ use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use quire_layout::math::Piece;
-use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace};
+use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
 use quire_model::{Document as Doc, Rgb, Underline};
 
 struct Ctx<'a> {
@@ -23,6 +23,11 @@ struct Ctx<'a> {
     fonts: HashMap<(u64, u32), Font>,
     images: HashMap<Arc<str>, Option<Image>>,
 }
+
+/// Offset of emboss and imprint copies, points.
+const RELIEF: f32 = 1.0;
+/// Outline of hollow (`w:outline`) letters, points.
+const HOLLOW_STROKE: f32 = 0.25;
 
 fn color(c: Rgb) -> rgb::Color {
     rgb::Color::new(c.r(), c.g(), c.b())
@@ -110,8 +115,10 @@ impl Ctx<'_> {
         let base = baseline - st.shift;
         let runs = self.engine.shaper.glyph_runs(text, st);
         let sx = st.scale_x;
-        let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: Fill| {
-            s.set_fill(Some(fill));
+        // Copies (shadows, relief) are drawn as glyph outlines, so they add no text to the text layer.
+        let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: Option<Fill>, stroke: Option<Stroke>, outlined: bool| {
+            s.set_fill(fill);
+            s.set_stroke(stroke);
             for run in &runs {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
@@ -135,36 +142,51 @@ impl Ctx<'_> {
                     let t = Transform::from_row(sx, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
                     s.push_transform(&Transform::from_translate(x + dx + x0 * sx, base + dy));
                     s.push_transform(&t);
-                    s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, false);
+                    s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, outlined);
                     s.pop();
                     s.pop();
                 } else {
-                    s.draw_glyphs(Point::from_xy(x + dx + x0, base + dy), &glyphs, font, text, size, false);
+                    s.draw_glyphs(Point::from_xy(x + dx + x0, base + dy), &glyphs, font, text, size, outlined);
                 }
             }
+            s.set_stroke(None);
         };
-        if st.shadow {
-            let off = (st.size * 0.06).clamp(0.5, 2.0);
-            draw_pass(
-                s,
-                off,
-                off,
-                Fill {
-                    paint: rgb::Color::new(0, 0, 0).into(),
-                    opacity: NormalizedF32::new(0.28).unwrap_or(NormalizedF32::ONE),
-                    ..Default::default()
-                },
-            );
+        // A paint of colour `c` at `alpha` opacity.
+        let paint = |c: Rgb, alpha: f32| (color(c).into(), NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE));
+        let fill = |c: Rgb, alpha: f32| {
+            let (paint, opacity) = paint(c, alpha);
+            Some(Fill { paint, opacity, ..Default::default() })
+        };
+        // Behind the letters: a shadow copy, then Word's emboss (black and grey copies up left,
+        // which are hidden under the letters where they overlap them) or imprint (down right).
+        let fx = st.fx;
+        if let Some(sh) = fx.shadow {
+            draw_pass(s, sh.dx, sh.dy, fill(sh.color, sh.alpha), None, true);
         }
-        if st.outline {
-            let o = (st.size * 0.035).clamp(0.35, 1.0);
-            for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
-                draw_pass(s, dx, dy, Fill { paint: color(st.color).into(), ..Default::default() });
+        let grey = Rgb(0x999999);
+        match fx.relief {
+            Relief::None => {}
+            Relief::Emboss => {
+                draw_pass(s, -RELIEF, -RELIEF, fill(Rgb::BLACK, 1.0), None, true);
+                draw_pass(s, RELIEF, RELIEF, fill(grey, 1.0), None, true);
             }
-            draw_pass(s, 0.0, 0.0, Fill { paint: rgb::Color::new(255, 255, 255).into(), ..Default::default() });
-            return;
+            Relief::Imprint => {
+                draw_pass(s, RELIEF, RELIEF, fill(Rgb::BLACK, 1.0), None, true);
+                draw_pass(s, -RELIEF, -RELIEF, fill(grey, 1.0), None, true);
+            }
         }
-        draw_pass(s, 0.0, 0.0, Fill { paint: color(st.color).into(), ..Default::default() });
+        // The letters: hollow ones are white inside an outline in their colour; otherwise their
+        // colour, with any text outline stroked over it (centred on the outline).
+        if fx.hollow {
+            let stroke = Stroke { paint: color(st.color).into(), width: HOLLOW_STROKE, ..Default::default() };
+            draw_pass(s, 0.0, 0.0, fill(Rgb::WHITE, 1.0), Some(stroke), false);
+        } else {
+            let stroke = fx.stroke.map(|o| {
+                let (paint, opacity) = paint(o.color.unwrap_or(st.color), o.alpha);
+                Stroke { paint, opacity, width: o.width, ..Default::default() }
+            });
+            draw_pass(s, 0.0, 0.0, fill(fx.fill.unwrap_or(st.color), 1.0), stroke, false);
+        }
     }
 
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
