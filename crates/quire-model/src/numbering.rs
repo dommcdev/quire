@@ -550,7 +550,7 @@ impl Numbering {
 /// Counts list items in document order and renders labels.
 #[derive(Clone, Default)]
 pub struct Counter {
-    /// Per counting key: current value at each level (0 = not started).
+    /// Per counting key: current value at each level (`NOT_STARTED` before its first paragraph).
     counts: FxHashMap<i64, [u32; 9]>,
 }
 
@@ -571,25 +571,28 @@ impl Counter {
                 .or_else(|| numbering.level(nr.num_id, i as u8).map(|l| l.start))
                 .unwrap_or(1)
         });
-        let counts = self.counts.entry(key).or_insert([0; 9]);
-        counts[lvl_ix] = if counts[lvl_ix] == 0 { starts[lvl_ix] } else { counts[lvl_ix] + 1 };
+        let counts = self.counts.entry(key).or_insert([NOT_STARTED; 9]);
+        counts[lvl_ix] = if counts[lvl_ix] == NOT_STARTED { starts[lvl_ix] } else { counts[lvl_ix] + 1 };
         for deeper in lvl_ix + 1..9 {
             let restart = numbering.level(nr.num_id, deeper as u8).and_then(|l| l.restart);
             if restart.is_none_or(|r| r != 0 && (r as usize) > lvl_ix) {
-                counts[deeper] = 0;
+                counts[deeper] = NOT_STARTED;
             }
         }
         // Levels above that never started count from their start, as Word shows them.
         for upper in 0..lvl_ix {
-            if counts[upper] == 0 {
+            if counts[upper] == NOT_STARTED {
                 counts[upper] = starts[upper];
             }
         }
-        let counts = *counts;
+        // Deeper levels not yet started show their start value (a start of 0 is a value).
+        let shown: [u32; 9] = std::array::from_fn(|i| if counts[i] == NOT_STARTED { starts[i] } else { counts[i] });
         let level = numbering.level(nr.num_id, nr.level)?;
-        Some(render(numbering, nr.num_id, level, &counts))
+        Some(render(numbering, nr.num_id, level, &shown))
     }
 }
+
+const NOT_STARTED: u32 = u32::MAX;
 
 fn render(numbering: &Numbering, num_id: i32, level: &Level, counts: &[u32; 9]) -> String {
     if level.format == NumFormat::Bullet {
@@ -611,7 +614,7 @@ fn render(numbering: &Numbering, num_id: i32, level: &Level, counts: &[u32; 9]) 
             } else {
                 numbering.level(num_id, i as u8).map_or(NumFormat::Decimal, |l| l.format.clone())
             };
-            out.push_str(&fmt.format(counts[i].max(1)));
+            out.push_str(&fmt.format(counts[i]));
             continue;
         }
         out.push(c);
@@ -664,5 +667,25 @@ mod tests {
         assert_eq!(c.next(&n, at(0)).unwrap(), "2.");
         assert_eq!(c.next(&n, at(1)).unwrap(), "a.");
         assert_eq!(c.next(&n, at(2)).unwrap(), "i.");
+    }
+
+    /// A level whose start is 0 counts 0, 1, 2 (zero is a value, not "not started"), and deeper
+    /// levels not yet started show their start.
+    #[test]
+    fn zero_start_is_a_value() {
+        let mut n = Numbering::default();
+        let id = n.add_list(ListKind::Numbered);
+        for lvl in n.abstracts[0].levels.iter_mut().take(2) {
+            lvl.start = 0;
+            lvl.format = NumFormat::Decimal;
+        }
+        let mut c = Counter::default();
+        let at = |level| NumRef { num_id: id, level };
+        assert_eq!(c.next(&n, at(0)).unwrap(), "0.");
+        assert_eq!(c.next(&n, at(0)).unwrap(), "1.");
+        assert_eq!(c.next(&n, at(1)).unwrap(), "0.");
+        assert_eq!(c.next(&n, at(1)).unwrap(), "1.");
+        assert_eq!(c.next(&n, at(0)).unwrap(), "2.");
+        assert_eq!(c.next(&n, at(1)).unwrap(), "0.");
     }
 }

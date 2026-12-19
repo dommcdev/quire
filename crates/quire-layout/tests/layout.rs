@@ -3704,6 +3704,63 @@ fn cross_reference_errors_and_character_styleref() {
     assert!(bold.iter().any(|(t, _)| t == "Bookmark "), "{bold:?}");
 }
 
+/// Word's refresh on print: a REF errors when no bookmark exists at all; a PAGEREF gives the page
+/// of its bookmark's text (a page break before it does not count), in the section's page format.
+#[test]
+fn references_without_bookmarks_and_page_formats() {
+    let field = |instr: &str| Inline::Field(Field { kind: FieldKind::Other, instr: instr.into(), result: "9".into() });
+    let mut d = Document::default();
+    let mut p = Paragraph::new("A ", Arc::default());
+    p.insert_object(p.len(), field("REF Nothing"), &Arc::default());
+    p.insert_str(p.len(), " ", &Arc::default());
+    p.insert_object(p.len(), field("PAGEREF Early"), &Arc::default());
+    p.insert_str(p.len(), " ", &Arc::default());
+    p.insert_object(p.len(), field("PAGEREF Late"), &Arc::default());
+    let mut early = Paragraph::new("Early", Arc::default());
+    early.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 1, name: "Early".into() } });
+    early.markers.push(Marker { at: early.len() as u32, kind: MarkerKind::BookmarkEnd { id: 1 } });
+    // The bookmark starts before a page break at the paragraph's start: it sits on the next page.
+    let mut late = Paragraph::new(&format!("{PAGE_BREAK}Late"), Arc::default());
+    late.markers.push(Marker { at: 0, kind: MarkerKind::BookmarkStart { id: 2, name: "Late".into() } });
+    late.markers.push(Marker { at: late.len() as u32, kind: MarkerKind::BookmarkEnd { id: 2 } });
+    d.body = vec![Block::para(p), Block::para(early), Block::para(late)];
+    Arc::make_mut(&mut d.final_section).page_num_format = NumberFormatKind::LowerRoman;
+    let l = Engine::new().layout(&d);
+    let texts = |page: usize| -> Vec<String> {
+        l.pages[page].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.object_texts()) } else { None }).flatten().collect()
+    };
+    let first = texts(0);
+    assert!(first.contains(&"Error! Reference source not found.".to_string()), "{first:?}");
+    assert!(first.contains(&"i".to_string()), "page 1 is roman: {first:?}");
+    assert_eq!(l.pages.len(), 2);
+    assert!(first.contains(&"ii".to_string()), "the bookmark after the break is on page 2: {first:?}");
+}
+
+/// Word numbers no empty paragraph that ends a section: its mark holds the break, and the next
+/// paragraph is the list's first.
+#[test]
+fn section_mark_paragraph_takes_no_number() {
+    let mut d = Document::default();
+    let id = Arc::make_mut(&mut d.numbering).add_list(quire_model::numbering::ListKind::Numbered);
+    let numbered = |text: &str| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.numbering = Some(Some(NumRef { num_id: id, level: 0 }));
+        p
+    };
+    let mut mark = numbered("");
+    mark.section = Some(Arc::new(Section::default()));
+    d.body = vec![Block::para(mark), Block::para(numbered("foo"))];
+    let l = Engine::new().layout(&d);
+    // The mark's section starts the next page; the labels of the paragraphs in order.
+    let labels: Vec<String> = l
+        .pages
+        .iter()
+        .flat_map(|pg| pg.items.iter())
+        .filter_map(|it| if let Item::Para(pp) = it { Some(pp.layout.label.as_ref().map_or(String::new(), |(lb, _)| lb.text.to_string())) } else { None })
+        .collect();
+    assert_eq!(labels, vec![String::new(), "1.".to_string()]);
+}
+
 /// Distributed alignment spreads a line's room between all its characters, last line too.
 #[test]
 fn distributed_lines_spread_between_characters() {

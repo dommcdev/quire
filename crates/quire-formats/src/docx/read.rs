@@ -16,7 +16,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it.
@@ -428,6 +428,21 @@ struct FieldState {
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
     link: Option<Arc<str>>,
+    /// Serial number of the paragraph being read (nested fields must end where they began).
+    para: u32,
+    /// Fields nested inside this one (a TOC's `PAGEREF`s), innermost last.
+    nested: Vec<NestedField>,
+}
+
+#[derive(Default)]
+struct NestedField {
+    in_instr: bool,
+    instr: String,
+    /// `PAGEREF`/`REF` in a kept-text field: its result becomes a live field object.
+    collect: bool,
+    result: String,
+    result_props: Option<Arc<CharProps>>,
+    para: u32,
 }
 
 struct Reader<'a> {
@@ -447,6 +462,9 @@ struct Reader<'a> {
     /// A `w:br` found between blocks (invalid, but Word reads it as the first thing in the next
     /// paragraph), waiting for that paragraph.
     pending_break: Option<char>,
+    /// Bookmark starts and ends found between blocks (Word writes them before a content control's
+    /// first paragraph), waiting for the next paragraph to carry them.
+    pending_markers: Vec<MarkerKind>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
 }
@@ -710,7 +728,8 @@ impl Reader<'_> {
         let text = if format == NumFormat::Bullet { quire_model::symbols::bullet_text(font.as_deref(), raw) } else { raw.to_owned() };
         let mut lv = Level::new(ilvl, format.clone(), &text, 0, 0);
         lv.para = ParaProps::default();
-        lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(1).max(0) as u32;
+        // An omitted start is zero (ECMA-376; Word counts a level that has none from 0).
+        lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(0).max(0) as u32;
         lv.align = l.child("w:lvlJc").and_then(|e| e.val()).map_or(Align::Left, Align::parse_ooxml);
         lv.suffix = match l.child("w:suff").and_then(|e| e.val()) {
             Some("space") => Suffix::Space,
@@ -1121,7 +1140,22 @@ impl Reader<'_> {
                     let props = p.runs.first().map(|r| r.props.clone()).unwrap_or_default();
                     p.insert_str(0, &ch.to_string(), &props);
                 }
+                if !self.pending_markers.is_empty() {
+                    let mut markers: Vec<Marker> = self.pending_markers.drain(..).map(|kind| Marker { at: 0, kind }).collect();
+                    markers.append(&mut p.markers);
+                    p.markers = markers;
+                }
                 out.push(Block::para(p));
+            }
+            "w:bookmarkStart" => {
+                if let (Some(id), Some(name)) = (e.int("w:id"), e.attr("w:name")) {
+                    self.pending_markers.push(MarkerKind::BookmarkStart { id: id as u32, name: name.into() });
+                }
+            }
+            "w:bookmarkEnd" => {
+                if let Some(id) = e.int("w:id") {
+                    self.pending_markers.push(MarkerKind::BookmarkEnd { id: id as u32 });
+                }
             }
             "w:tbl" => {
                 let brk = self.pending_break.take();
@@ -1315,6 +1349,7 @@ impl Reader<'_> {
         if fields.depth > 0 {
             fields.spans_paragraphs = true;
         }
+        fields.para = fields.para.wrapping_add(1);
         self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
         // Flush a field still open at the paragraph end: its result so far stays as text.
         p.normalize_runs();
@@ -1447,7 +1482,11 @@ impl Reader<'_> {
                         Some("begin") => {
                             fields.depth += 1;
                             if fields.depth == 1 {
-                                *fields = FieldState { depth: 1, in_instr: true, ..Default::default() };
+                                let para = fields.para;
+                                *fields = FieldState { depth: 1, in_instr: true, para, ..Default::default() };
+                            } else {
+                                let para = fields.para;
+                                fields.nested.push(NestedField { in_instr: true, para, ..Default::default() });
                             }
                         }
                         Some("separate") if fields.depth == 1 => {
@@ -1455,6 +1494,17 @@ impl Reader<'_> {
                             fields.in_result = true;
                             if let Some(url) = hyperlink_instr(&fields.instr) {
                                 fields.link = Some(url.into());
+                            }
+                        }
+                        Some("separate") => {
+                            // Word refreshes a PAGEREF or REF inside a TOC or hyperlink: its result is a live field.
+                            let kept = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                            let only = fields.nested.len() == 1;
+                            let para = fields.para;
+                            if let Some(n) = fields.nested.last_mut() {
+                                n.in_instr = false;
+                                let cmd = n.instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+                                n.collect = kept && only && n.para == para && matches!(cmd.as_str(), "PAGEREF" | "REF");
                             }
                         }
                         Some("end") => {
@@ -1470,9 +1520,22 @@ impl Reader<'_> {
                                         &props,
                                     );
                                 }
-                                *fields = FieldState::default();
+                                let para = fields.para;
+                                *fields = FieldState { para, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
+                                if let Some(n) = fields.nested.pop()
+                                    && n.collect
+                                {
+                                    let at = p.len();
+                                    let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
+                                    if rprops.rev.is_none() {
+                                        p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr: n.instr.trim().into(), result: n.result.into() }), &rprops);
+                                    } else {
+                                        // Tracked changes keep their text (struck through or underlined) as text.
+                                        p.insert_str(at, &n.result, &rprops);
+                                    }
+                                }
                             }
                         }
                         _ => {}
@@ -1482,6 +1545,10 @@ impl Reader<'_> {
                 "w:instrText" | "w:delInstrText" => {
                     if fields.depth == 1 && fields.in_instr {
                         fields.instr.push_str(&c.text());
+                    } else if let Some(n) = fields.nested.last_mut()
+                        && n.in_instr
+                    {
+                        n.instr.push_str(&c.text());
                     }
                     continue;
                 }
@@ -1490,11 +1557,20 @@ impl Reader<'_> {
             if fields.depth > 0 && fields.in_instr {
                 continue;
             }
+            if fields.nested.last().is_some_and(|n| n.in_instr) {
+                continue;
+            }
             // Result text of a simple, single-paragraph field is collected into the field object;
             // hyperlinks and multi-paragraph fields (TOC) keep their result as ordinary text.
             let collect = fields.depth > 0 && fields.in_result && fields.link.is_none() && !fields.spans_paragraphs && !is_container_field(&fields.instr);
+            let nested_collect = fields.nested.last().is_some_and(|n| n.collect);
             let push_text = |p: &mut Paragraph, s: &str, fields: &mut FieldState| {
-                if collect {
+                if nested_collect {
+                    if let Some(n) = fields.nested.last_mut() {
+                        n.result.push_str(s);
+                        n.result_props.get_or_insert_with(|| props.clone());
+                    }
+                } else if collect {
                     fields.result.push_str(s);
                     fields.result_props.get_or_insert_with(|| props.clone());
                 } else {
