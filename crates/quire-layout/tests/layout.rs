@@ -1282,6 +1282,43 @@ fn tall_table_row_splits_unless_cant_split() {
 }
 
 #[test]
+fn document_endnotes_follow_a_final_table_paragraph() {
+    let mut d = Document::default();
+    let mut table = Table::new(1, 1, 9360, Arc::default());
+    table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Final table cell", Arc::default()))];
+    d.body = vec![Block::Table(Arc::new(table))];
+    d.endnotes = Arc::new(vec![Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))],
+    }]);
+
+    let layout = Engine::new().layout(&d);
+    let cell_bottom = layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Para(para) if para.story == Story::Body => {
+                Some(para.bottom())
+            }
+            _ => None,
+        })
+        .fold(0.0_f32, f32::max);
+    let endnote_top = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(para) if para.story == Story::Endnote(1) => Some(para.oy),
+            _ => None,
+        })
+        .expect("endnote paragraph");
+
+    assert!(
+        endnote_top - cell_bottom > 25.0,
+        "Word leaves room for the paragraph after a final table: cell bottom {cell_bottom}, endnote top {endnote_top}"
+    );
+}
+
+#[test]
 fn section_end_endnotes_and_multipage_footnote_continuation() {
     let mut d = Document::default();
     Arc::make_mut(&mut d.settings).endnotes_at_section_end = true;

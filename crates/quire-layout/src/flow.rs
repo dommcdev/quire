@@ -2024,6 +2024,10 @@ impl<'a> Paginator<'a> {
             self.col = 0;
             (self.col_x, self.col_w) = self.cols[0];
         }
+        // Word leaves the mandatory paragraph after a final table before document-end endnotes.
+        if ids.is_none() && matches!(self.doc.body.last(), Some(Block::Table(_))) {
+            self.y += 9.2;
+        }
         if self.y + 18.0 > self.bottom - self.footnote_h && !self.at_top {
             self.new_page(eng, false);
         }
