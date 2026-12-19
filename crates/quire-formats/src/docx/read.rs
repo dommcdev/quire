@@ -1111,6 +1111,13 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
+                if fields.depth > 0 && !fields.result.is_empty() {
+                    if let Some(Block::Para(previous)) = out.last_mut() {
+                        let previous = Arc::make_mut(previous);
+                        let props = fields.result_props.take().unwrap_or_default();
+                        previous.insert_str(previous.len(), &std::mem::take(&mut fields.result), &props);
+                    }
+                }
                 let mut p = self.read_para(e, fields, top);
                 if let Some(ch) = self.pending_break.take() {
                     let props = p.runs.first().map(|r| r.props.clone()).unwrap_or_default();
