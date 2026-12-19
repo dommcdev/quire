@@ -830,8 +830,8 @@ impl Reader<'_> {
     }
 
     /// A Word 2010 colour (`w14:srgbClr` or `w14:schemeClr`), as RGB and opacity. Scheme colours
-    /// take the theme's colour; its `w14:tint` (towards white) and `w14:shade` (towards black)
-    /// modifiers apply, the others don't.
+    /// take the theme's colour, then its modifiers apply in order (tint, shade, saturation and
+    /// lightness).
     fn w14_color(&self, e: &El) -> Option<(Rgb, f32)> {
         let mut rgb = match e.name.as_str() {
             "w14:srgbClr" => Rgb::from_hex(e.attr("w14:val")?)?,
@@ -855,6 +855,12 @@ impl Reader<'_> {
                 "w14:satMod" => {
                     let (h, sat, l) = rgb_to_hsl(r, g, b);
                     (r, g, b) = hsl_to_rgb(h, (sat * k).clamp(0.0, 1.0), l);
+                }
+                // Lightness scaled by lumMod, then raised by lumOff.
+                "w14:lumMod" | "w14:lumOff" => {
+                    let (h, sat, l) = rgb_to_hsl(r, g, b);
+                    let l = if m.name == "w14:lumMod" { l * k } else { l + k };
+                    (r, g, b) = hsl_to_rgb(h, sat, l.clamp(0.0, 1.0));
                 }
                 _ => {}
             }
