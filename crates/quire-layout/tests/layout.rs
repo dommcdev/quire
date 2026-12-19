@@ -2528,6 +2528,38 @@ fn float_allow_overlap_and_layout_in_cell() {
 }
 
 #[test]
+fn page_break_in_final_float_anchor_paragraph_does_not_add_blank_page() {
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).compat_mode = 14;
+    let mut p = Paragraph::new(&format!("{PAGE_BREAK}"), Arc::default());
+    p.insert_object(
+        p.text.len(),
+        Inline::Image(Image {
+            media: "word/media/anchor.png".into(),
+            cx: units::pt_to_emu(40.0),
+            cy: units::pt_to_emu(30.0),
+            alt: None,
+            crop: [0.0; 4],
+            adjust: ImageAdjust::default(),
+            anchor: Some(Anchor {
+                wrap: Wrap::None,
+                x: units::pt_to_emu(20.0),
+                y: units::pt_to_emu(20.0),
+                ..Default::default()
+            }),
+            source_xml: None,
+        }),
+        &Arc::default(),
+    );
+    d.body = vec![Block::para(p)];
+
+    let mut eng = Engine::new();
+    let layout = eng.layout(&d);
+    assert_eq!(layout.pages.len(), 1, "float-only terminal anchor created a blank page");
+    assert!(layout.pages[0].items.iter().any(|item| matches!(item, Item::Image { .. })));
+}
+
+#[test]
 fn compat_split_pg_break_and_dont_break_wrapped_tables() {
     let mut eng = Engine::new();
 

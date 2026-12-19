@@ -2758,12 +2758,20 @@ impl<'a> Paginator<'a> {
                 }
                 self.at_top = false;
             }
+            // Word keeps a paragraph mark on the current page when a page-break paragraph
+            // contains only anchored floating objects. The objects are positioned independently
+            // (often page-relative); advancing for their otherwise-empty anchor paragraph would
+            // create a spurious trailing blank page.
+            let float_anchor_only = path.len() == 1
+                && path[0] as usize + 1 == doc.body.len()
+                && para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()))
+                && para.text.chars().all(|c| c == PAGE_BREAK || c == OBJ || c.is_whitespace());
             if end >= n {
                 let n = pl.lines.len();
                 // A page break ending the document's last paragraph starts no page of its own in
                 // Word 2013+ (compatibility mode 15); earlier modes put the paragraph mark there.
                 let last_block = path.len() == 1 && path[0] as usize + 1 == doc.body.len() && doc.settings.compat_mode >= 15;
-                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block {
+                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block && !float_anchor_only {
                     self.new_page(eng, true);
                     self.after_pg_brk = true;
                     // A page break (`w:br`) drops the next paragraph's space before, as a page the
@@ -2778,8 +2786,14 @@ impl<'a> Paginator<'a> {
                 }
                 break;
             }
-            let page_break = self.pageless_w.is_none() && end > 0 && pl.lines[end - 1].page_break_after;
+            let page_break = self.pageless_w.is_none()
+                && end > 0
+                && pl.lines[end - 1].page_break_after
+                && !float_anchor_only;
             let col_break = self.pageless_w.is_none() && end > 0 && pl.lines[end - 1].column_break_after;
+            if float_anchor_only && end > 0 && pl.lines[end - 1].page_break_after {
+                break;
+            }
             if page_break {
                 self.new_page(eng, true);
                 self.after_pg_brk = true;
