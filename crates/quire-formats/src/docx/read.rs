@@ -797,7 +797,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -837,9 +837,12 @@ impl Reader<'_> {
                 "w:vanish" => c.hidden = Some(e.on()),
                 "w:outline" => c.outline = Some(e.on()),
                 "w:shadow" => c.shadow = Some(e.on()),
+                "w:emboss" => c.emboss = Some(e.on()),
+                "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
-                "w14:textOutline" => c.outline = Some(e.child("w14:noFill").is_none()),
-                "w14:shadow" => c.shadow = Some(true),
+                "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
+                "w14:shadow" => c.text_shadow = self.text_shadow(e),
+                "w14:textFill" => c.text_fill = self.text_fill_color(e),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
                         Some("superscript") => VertAlign::Super,
@@ -869,6 +872,88 @@ impl Reader<'_> {
         }
         c.extra = rpr.extra_children(KNOWN);
         c
+    }
+
+    /// A Word 2010 colour (`w14:srgbClr` or `w14:schemeClr`), as RGB and opacity. Scheme colours
+    /// take the theme's colour, then its modifiers apply in order (tint, shade, saturation and
+    /// lightness).
+    fn w14_color(&self, e: &El) -> Option<(Rgb, f32)> {
+        let mut rgb = match e.name.as_str() {
+            "w14:srgbClr" => Rgb::from_hex(e.attr("w14:val")?)?,
+            "w14:schemeClr" => self.theme.color(e.attr("w14:val")?)?,
+            _ => return None,
+        };
+        let modify = |c: u32, k: f32| (c as f32 * k).round().clamp(0.0, 255.0) as u32;
+        let (mut r, mut g, mut b) = ((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
+        for m in e.elements() {
+            let Some(k) = m.int("w14:val").map(|v| v as f32 / 100_000.0) else { continue };
+            match m.name.as_str() {
+                // Towards white (tint) or black (shade) by the given fraction.
+                "w14:tint" => {
+                    let k = k.clamp(0.0, 1.0);
+                    (r, g, b) = (modify(r, k) + modify(255, 1.0 - k), modify(g, k) + modify(255, 1.0 - k), modify(b, k) + modify(255, 1.0 - k));
+                }
+                "w14:shade" => {
+                    let k = k.clamp(0.0, 1.0);
+                    (r, g, b) = (modify(r, k), modify(g, k), modify(b, k));
+                }
+                "w14:satMod" => {
+                    let (h, sat, l) = rgb_to_hsl(r, g, b);
+                    (r, g, b) = hsl_to_rgb(h, (sat * k).clamp(0.0, 1.0), l);
+                }
+                // Lightness scaled by lumMod, then raised by lumOff.
+                "w14:lumMod" | "w14:lumOff" => {
+                    let (h, sat, l) = rgb_to_hsl(r, g, b);
+                    let l = if m.name == "w14:lumMod" { l * k } else { l + k };
+                    (r, g, b) = hsl_to_rgb(h, sat, l.clamp(0.0, 1.0));
+                }
+                _ => {}
+            }
+        }
+        rgb = Rgb((r.min(255) << 16) | (g.min(255) << 8) | b.min(255));
+        let alpha = e.child("w14:alpha").and_then(|a| a.int("w14:val")).map_or(1.0, |a| (a as f32 / 100_000.0).clamp(0.0, 1.0));
+        Some((rgb, alpha))
+    }
+
+    /// The colour of a `w14:textFill`'s solid fill, or the average of a gradient's stops.
+    fn text_fill_color(&self, e: &El) -> Option<Rgb> {
+        if let Some(solid) = e.child("w14:solidFill") {
+            return solid.elements().find_map(|c| self.w14_color(c)).map(|(c, _)| c);
+        }
+        let grad = e.child("w14:gradFill")?;
+        let stops: Vec<Rgb> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| gs.elements().find_map(|c| self.w14_color(c))).map(|(c, _)| c).collect();
+        if stops.is_empty() {
+            return None;
+        }
+        let n = stops.len() as u32;
+        let avg = |shift: u32| stops.iter().map(|c| (c.0 >> shift) & 0xFF).sum::<u32>() / n;
+        Some(Rgb((avg(16) << 16) | (avg(8) << 8) | avg(0)))
+    }
+
+    /// A `w14:textOutline`: its width (EMU, 0 when `noFill`) and the colour of its fill. A solid
+    /// fill is its colour, a gradient the average of its stops; without a fill the text's colour.
+    fn text_outline(&self, e: &El) -> TextStroke {
+        let width = e.int("w14:w").map_or(9525, |w| w.clamp(0, 20_116_800) as u32);
+        if e.child("w14:noFill").is_some() {
+            return TextStroke { width: 0, color: None, alpha: 1.0 };
+        }
+        let (color, alpha) = match e.child("w14:solidFill").and_then(|s| s.elements().find_map(|c| self.w14_color(c))) {
+            Some((c, a)) => (Some(c), a),
+            None => (self.text_fill_color(e), 1.0),
+        };
+        TextStroke { width, color, alpha }
+    }
+
+    /// A `w14:shadow`: its distance (EMU), direction (degrees clockwise) and colour.
+    fn text_shadow(&self, e: &El) -> Option<TextShadow> {
+        let (color, alpha) = e.elements().find_map(|c| self.w14_color(c))?;
+        Some(TextShadow {
+            dist: e.int("w14:dist").unwrap_or(0).clamp(0, 20_116_800) as u32,
+            dir: e.int("w14:dir").unwrap_or(0) as f32 / 60_000.0,
+            blur: e.int("w14:blurRad").unwrap_or(0).clamp(0, 20_116_800) as u32,
+            color,
+            alpha,
+        })
     }
 
     fn border(&self, e: &El) -> Option<Border> {
@@ -1817,6 +1902,19 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
+/// The WordArt warp of a VML text path's shape type (its `o:spt`): Word's `_x0000_t144` is an
+/// arch up, `_x0000_t172` a slant up. Plain text (136) and the other types keep the plain fit.
+fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
+    Some(match spt {
+        144 => "textArchUp",
+        145 => "textArchDown",
+        146 => "textCircle",
+        172 => "textSlantUp",
+        173 => "textSlantDown",
+        _ => return None,
+    })
+}
+
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
     /// the shape, turned by its rotation, in its fill colour faded by the fill's opacity. Kept
     /// verbatim for saving.
@@ -1841,7 +1939,15 @@ impl Reader<'_> {
         let opacity = shape.find("v:fill").and_then(|f| f.attr("opacity")).and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0);
         let rgb = vml_color(shape.attr("fillcolor").unwrap_or("black")).unwrap_or(0);
         let fade = |shift: u32| (((rgb >> shift) & 0xFF) as f32 * opacity + 255.0 * (1.0 - opacity)).round() as u32;
-        let color = fade(16) << 16 | fade(8) << 8 | fade(0);
+        // A picture fill (a texture, `v:fill r:id`) isn't drawn on WordArt: the text is outlined
+        // in its stroke colour (black by default) over the page.
+        let outlined = shape.find("v:fill").is_some_and(|f| f.attr("r:id").is_some());
+        let color = if outlined {
+            let stroke = shape.find("v:stroke").and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor"));
+            stroke.and_then(vml_color).unwrap_or(0)
+        } else {
+            fade(16) << 16 | fade(8) << 8 | fade(0)
+        };
         let tstyle = css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
@@ -1851,6 +1957,7 @@ impl Reader<'_> {
             color: Some(Color::Rgb(Rgb(color))),
             bold: tget("font-weight").map(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600)),
             italic: tget("font-style").map(|s| s == "italic"),
+            outline: outlined.then_some(true),
             ..Default::default()
         };
         let mut para = Paragraph::new(string, Arc::new(props.clone()));
@@ -1886,6 +1993,15 @@ impl Reader<'_> {
             layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
             rel_size: [None, None],
         };
+        // The shape type names the warp (`_x0000_t144` is an arch up); plain text fits the shape.
+        let mut types = Vec::new();
+        c.find_all("v:shapetype", &mut types);
+        let spt = shape
+            .attr("type")
+            .map(|t| t.trim_start_matches('#'))
+            .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
+            .and_then(|st| st.int("o:spt"));
+        let warp = spt.and_then(Self::vml_textpath_warp);
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: rot.unwrap_or(0.0),
@@ -1899,10 +2015,10 @@ impl Reader<'_> {
             text: vec![Block::para(para)],
             insets: [0.0; 4],
             v_align: VAlign::Center,
-            fit_text: true,
+            fit_text: warp.is_none(),
             no_wrap: false,
             text_rot: 0.0,
-            warp: None,
+            warp: warp.map(Into::into),
             effects: ShapeEffects::default(),
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
@@ -2133,6 +2249,7 @@ impl Reader<'_> {
             let mut text = Vec::new();
             let mut insets = [7.2, 3.6, 7.2, 3.6];
             let mut v_align = VAlign::Top;
+            let mut text_rot = 0.0;
             if let Some(tb) = el.child("v:textbox") {
                 if let Some(ins) = tb.attr("inset") {
                     let vals: Vec<f32> = ins.split(',').filter_map(|s| units::parse_length_twips(s.trim()).map(units::twips_to_pt)).collect();
@@ -2141,11 +2258,20 @@ impl Reader<'_> {
                     }
                 }
                 let tb_style = parse_css(tb.attr("style"));
-                if let Some(va) = css_get(&tb_style, "v-text-anchor") {
+                if let Some(va) = css_get(&tb_style, "v-text-anchor").or_else(|| css_get(&style, "v-text-anchor")) {
                     v_align = match va {
                         "middle" => VAlign::Center,
                         "bottom" => VAlign::Bottom,
                         _ => VAlign::Top,
+                    };
+                }
+                // Vertical text: `mso-layout-flow-alt` wins over `layout-flow` (vertical is
+                // top-to-bottom). Rotated boxes keep their horizontal text (Word's rotation alone).
+                if rot == 0.0 {
+                    text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
+                        Some("bottom-to-top") => 270.0,
+                        Some("vertical" | "top-to-bottom") => 90.0,
+                        _ => 0.0,
                     };
                 }
                 if let Some(content) = tb.child("w:txbxContent") {
@@ -2169,7 +2295,7 @@ impl Reader<'_> {
                 v_align,
                 fit_text: false,
                 no_wrap: false,
-                text_rot: 0.0,
+                text_rot,
                 warp: None,
                 effects,
             }
@@ -2182,28 +2308,50 @@ impl Reader<'_> {
             if cx <= 0 || cy <= 0 {
                 return None;
             }
-            let (ox, oy) = grp.attr("coordorigin").and_then(parse_pair_f32).unwrap_or((0.0, 0.0));
+            let (ox, oy) = grp.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
             let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
             let (sw, sh) = (sw.max(1.0), sh.max(1.0));
+            // Children, and groups inside groups, in document order (z-order). Each child's
+            // coordinates map to this group's by `[sx, tx, sy, ty]` (x' = sx * x + tx), with its
+            // parent's origin and size `[ox, oy, sw, sh]` as the defaults for missing boxes.
             let mut parts = Vec::new();
-            for ch in grp.elements() {
-                if !matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
+            let mut stack: Vec<(&El, [f32; 4], [f32; 4])> = Vec::new();
+            let ident = [1.0, 0.0, 1.0, 0.0];
+            stack.extend(grp.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, ident, [ox, oy, sw, sh])));
+            while let Some((el, [sx, tx, sy, ty], [dox, doy, dsw, dsh])) = stack.pop() {
+                if el.name == "v:group" {
+                    let cstyle = parse_css(el.attr("style"));
+                    let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
+                    // A lone `coordorigin` value is its x (Word reads the y as 0).
+                    let (cox, coy) = el.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
+                    let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
+                    let (csw, csh) = (csw.max(1.0), csh.max(1.0));
+                    // The nested group's box in its parent's coordinates, then in this group's.
+                    let (cl, ct) = (fnum("left").unwrap_or(dox), fnum("top").unwrap_or(doy));
+                    let (kx, ky) = (fnum("width").unwrap_or(csw) / csw, fnum("height").unwrap_or(csh) / csh);
+                    let map = [sx * kx, sx * (cl - cox * kx) + tx, sy * ky, sy * (ct - coy * ky) + ty];
+                    stack.extend(el.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, map, [cox, coy, csw, csh])));
                     continue;
                 }
-                if ch.name == "v:line" {
-                    let (x1, y1) = ch.attr("from").and_then(parse_pair_f32).unwrap_or((ox, oy));
-                    let (x2, y2) = ch.attr("to").and_then(parse_pair_f32).unwrap_or((ox + sw, oy));
+                if !matches!(el.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
+                    continue;
+                }
+                if el.name == "v:line" {
+                    let (x1, y1) = el.attr("from").and_then(parse_pair_f32).unwrap_or((dox, doy));
+                    let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
+                    let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
                     let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, ch, r, x2 < x1, y2 < y1));
+                    parts.push(build_part(self, el, r, x2 < x1, y2 < y1));
                 } else {
-                    let cstyle = parse_css(ch.attr("style"));
+                    let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
-                    let lx = fnum("left").unwrap_or(ox);
-                    let ty = fnum("top").unwrap_or(oy);
-                    let w = fnum("width").unwrap_or(sw);
-                    let h = fnum("height").unwrap_or(sh);
-                    let r = [(lx - ox) / sw, (ty - oy) / sh, (w / sw).max(0.002), (h / sh).max(0.002)];
-                    parts.push(build_part(self, ch, r, false, false));
+                    let lx = fnum("left").unwrap_or(dox);
+                    let ly = fnum("top").unwrap_or(doy);
+                    let w = fnum("width").unwrap_or(dsw);
+                    let h = fnum("height").unwrap_or(dsh);
+                    let (x0, y0) = (sx * lx + tx, sy * ly + ty);
+                    let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
+                    parts.push(build_part(self, el, r, false, false));
                 }
             }
             if parts.is_empty() {
@@ -3333,4 +3481,42 @@ fn rel_extent(a: &Anchor, s: &Section, cx: i64, cy: i64) -> (i64, i64) {
         share(len, pct)
     });
     (w, h)
+}
+
+/// Hue (0..1), saturation and lightness (0..1) of an RGB colour.
+fn rgb_to_hsl(r: u32, g: u32, b: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    if max == min {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+/// The RGB colour of a hue, saturation and lightness (see [`rgb_to_hsl`]).
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u32, u32, u32) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h.rem_euclid(1.0) * 6.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let ch = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (ch(r), ch(g), ch(b))
 }

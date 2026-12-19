@@ -226,6 +226,8 @@ pub(crate) struct TextFrame {
     wrap: String,
     h_space: f32,
     v_space: f32,
+    /// Degrees the text turns clockwise (`w:textDirection` tbRl 90, btLr 270; 0 horizontal).
+    turn: f32,
 }
 
 impl TextFrame {
@@ -268,6 +270,11 @@ impl TextFrame {
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
             v_space: tw("w:vSpace"),
+            turn: match x.find("<w:textDirection").and_then(|i| x[i..].find("w:val=\"").map(|j| &x[i + j + 7..])).and_then(|v| v.split('"').next()) {
+                Some("tbRl" | "tbRlV") => 90.0,
+                Some("btLr" | "btLrV") => 270.0,
+                _ => 0.0,
+            },
         })
     }
 }
@@ -565,26 +572,53 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             continue;
         }
         if part.fit_text {
-            // Laid out on one line at about the shape's height (so it's drawn sharp), centred
-            // on the shape, and stretched to fill it.
-            let base = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut Vec::new());
-            let k = if base > 0.0 { (avail / base).clamp(0.05, 50.0) } else { 1.0 };
+            // Laid out on one line at about the shape's size (so it's drawn sharp), centred on
+            // the shape, and stretched to fill it.
+            let mut probe = Vec::new();
+            let base = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut probe);
+            let lines: usize = probe.iter().map(|it| if let Item::Para(pp) = it { pp.layout.lines.len() } else { 0 }).sum();
+            // One line (WordArt's plain fit): the font's em box is the shape's height, its baseline
+            // half that height below centre less the font's descent, and the advance width is
+            // stretched to the shape's width. Several lines fill the shape's height with their
+            // line boxes.
+            let em = probe.iter().find_map(|it| match it {
+                Item::Para(pp) => pp.layout.shaped.clusters.first().and_then(|c| pp.layout.shaped.styles.get(c.style as usize)).map(|s| s.size),
+                _ => None,
+            });
+            let k = if lines == 1 {
+                em.filter(|em| *em > 0.0).map_or(1.0, |em| (avail / em).clamp(0.05, 50.0))
+            } else if base > 0.0 {
+                (avail / base).clamp(0.05, 50.0)
+            } else {
+                1.0
+            };
             let blocks = scaled_text(&part.text, k);
             let th = layout_unpaged(eng, doc, &blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut tmp);
             let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right - l.left).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b)))) } else { None }).fold(0.0f32, f32::max);
             if tw > 0.0 && th > 0.0 {
                 // Lines laid out 20000pt wide sit wherever their alignment put them; pull each to the left.
+                let dy = if lines == 1 {
+                    tmp.iter()
+                        .find_map(|it| match it {
+                            Item::Para(pp) => pp.layout.lines.first().map(|l| cy + avail / 2.0 - l.descent - (pp.oy + l.top + l.baseline)),
+                            _ => None,
+                        })
+                        .unwrap_or(cy - th / 2.0)
+                } else {
+                    cy - th / 2.0
+                };
                 let items: Vec<Item> = tmp
                     .iter()
                     .map(|it| match it {
                         Item::Para(pp) => {
                             let left = pp.layout.lines.iter().map(|l| l.left).fold(f32::MAX, f32::min);
-                            offset(it, cx - tw / 2.0 - left.min(20_000.0), cy - th / 2.0)
+                            offset(it, cx - tw / 2.0 - left.min(20_000.0), dy)
                         }
-                        _ => offset(it, cx - tw / 2.0, cy - th / 2.0),
+                        _ => offset(it, cx - tw / 2.0, dy),
                     })
                     .collect();
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, avail.max(1.0) / th] });
+                let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert] });
             }
             continue;
         }
@@ -613,7 +647,8 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             VAlign::Center => ((avail - th) / 2.0).max(0.0),
             VAlign::Bottom => (avail - th).max(0.0),
         };
-        let (ox, oy) = if turned { (cx - iw / 2.0, cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
+        // Turned text starts at the box's top inset (its lines run from there, aligned within it).
+        let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
         text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
     }
@@ -1350,6 +1385,40 @@ impl<'a> Paginator<'a> {
         let mut width = if tf.w > 0.0 { tf.w } else { self.col_w };
         let mut items = Vec::new();
         let mut probe = counter.clone();
+        // Vertical text in an exact-height frame is laid out like a vertical text box: its lines
+        // run down the frame's height and stack across its width.
+        if tf.turn != 0.0 && tf.h > 0.0 && tf.h_rule == HeightRule::Exact {
+            let d = Drawing {
+                cx: units::pt_to_emu(width),
+                cy: units::pt_to_emu(tf.h),
+                anchor: None,
+                parts: vec![ShapePart {
+                    rect: [0.0, 0.0, 1.0, 1.0],
+                    rot: 0.0,
+                    flip_h: false,
+                    flip_v: false,
+                    geom: Geom::Preset("rect".into(), Vec::new()),
+                    fill: None,
+                    line: None,
+                    line_w: 0.0,
+                    image: None,
+                    text: doc.body[range.clone()].to_vec(),
+                    insets: [0.0; 4],
+                    v_align: VAlign::Top,
+                    fit_text: false,
+                    no_wrap: false,
+                    text_rot: tf.turn,
+                    warp: None,
+                    effects: ShapeEffects::default(),
+                }],
+                chart_data: None,
+                pad: [0.0; 4],
+                source_xml: "".into(),
+            };
+            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, false));
+            *counter = probe;
+            return self.place_frame_items(fr, tf, width, tf.h, items, range);
+        }
         let mut content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items);
         if tf.w <= 0.0 {
             // A frame with no width fits its text (Word): its widest line.
@@ -1369,6 +1438,11 @@ impl<'a> Paginator<'a> {
             HeightRule::AtLeast => tf.h.max(content_h),
             _ => content_h,
         };
+        self.place_frame_items(fr, tf, width, h, items, range)
+    }
+
+    /// Places a frame's laid-out `items` (`width` by `h`, page-relative to the frame's anchor).
+    fn place_frame_items(&mut self, fr: Frame, tf: &TextFrame, width: f32, h: f32, items: Vec<Item>, range: std::ops::Range<usize>) {
         let (lo, hi) = match tf.h_anchor.as_str() {
             "margin" => (fr.ml, fr.w - fr.mr),
             "text" => (self.col_x, self.col_x + self.col_w),

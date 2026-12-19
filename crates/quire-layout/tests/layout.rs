@@ -620,6 +620,204 @@ fn floating_wrap_both_sides_mid_column() {
 
 /// Non-curved WordArt warps (waves, triangles, inflations, buttons) position and scale letters
 /// along the preset's envelope.
+/// Font effects reach the text's draw style: Word's legacy shadow is grey at 0.045 of the font
+/// size, a `w14:shadow` is its colour at 0.62 of its distance (at its direction), a sharp one only,
+/// and emboss / imprint, hollow and outline stroke come through as set.
+#[test]
+fn font_effects_reach_the_draw_style() {
+    let fx = |props: CharProps| -> TextEffects {
+        let mut d = Document::default();
+        let p = Paragraph::new("Ab", Arc::new(props));
+        d.body = vec![Block::para(p)];
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).expect("para") else {
+            unreachable!()
+        };
+        pp.layout.shaped.styles[0].fx
+    };
+    let base = CharProps { size: Some(72), ..Default::default() };
+    let legacy = fx(CharProps { shadow: Some(true), ..base.clone() });
+    let sh = legacy.shadow.expect("legacy shadow");
+    assert!((sh.dx - 36.0 * 0.045).abs() < 0.01 && sh.dx == sh.dy, "{sh:?}");
+    assert_eq!(sh.color, Rgb(0xC0C0C0));
+
+    let w14 = fx(CharProps {
+        text_shadow: Some(TextShadow { dist: 38_100, dir: 0.0, blur: 0, color: Rgb::BLACK, alpha: 0.6 }),
+        ..base.clone()
+    });
+    let sh = w14.shadow.expect("w14 shadow");
+    assert!((sh.dx - 3.0 * 0.62).abs() < 0.01 && sh.dy.abs() < 1e-4, "{sh:?}");
+    assert!((sh.alpha - 0.6).abs() < 1e-4);
+
+    // A blurred shadow is not drawn as a sharp copy.
+    let blurred = fx(CharProps {
+        text_shadow: Some(TextShadow { dist: 38_100, dir: 45.0, blur: 50_800, color: Rgb::BLACK, alpha: 1.0 }),
+        ..base.clone()
+    });
+    assert!(blurred.shadow.is_none());
+
+    assert_eq!(fx(CharProps { emboss: Some(true), ..base.clone() }).relief, Relief::Emboss);
+    assert_eq!(fx(CharProps { imprint: Some(true), ..base.clone() }).relief, Relief::Imprint);
+    assert!(fx(CharProps { outline: Some(true), ..base.clone() }).hollow);
+    let stroke = fx(CharProps {
+        text_stroke: Some(TextStroke { width: 50_800, color: None, alpha: 1.0 }),
+        text_fill: Some(Rgb(0xFFFFFF)),
+        ..base.clone()
+    });
+    assert_eq!(stroke.stroke.map(|s| s.width), Some(4.0));
+    assert_eq!(stroke.fill, Some(Rgb(0xFFFFFF)));
+    assert!(fx(CharProps { text_stroke: Some(TextStroke { width: 0, color: None, alpha: 1.0 }), ..base }).stroke.is_none());
+}
+
+/// A legacy frame whose paragraphs run top to bottom (`w:textDirection` tbRl) lays its text
+/// down the frame's exact height, as a vertical text box does, rather than wrapped across its width.
+#[test]
+fn vertical_frame_text_runs_down_its_height() {
+    let mut d = Document::default();
+    let mut p = Paragraph::new("framePr", Arc::default());
+    p.props.extra = Some(r#"<w:framePr w:w="432" w:h="2326" w:hRule="exact" w:wrap="around" w:hAnchor="page" w:vAnchor="page" w:x="3979" w:y="1813"/><w:textDirection w:val="tbRl"/>"#.into());
+    d.body = vec![Block::para(p), Block::para(Paragraph::new("after", Arc::default()))];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let shape = l.pages[0].items.iter().find_map(|i| if let Item::Shape { w, h, drawing, text, .. } = i { Some((*w, *h, drawing.clone(), text.clone())) } else { None }).expect("frame shape");
+    assert!((shape.0 - 21.6).abs() < 0.1 && (shape.1 - 116.3).abs() < 0.1, "frame box {:?}", (shape.0, shape.1));
+    assert_eq!(shape.2.parts[0].text_rot, 90.0);
+    // One line: the word runs the frame's height, not broken across its 21.6pt width.
+    assert_eq!(shape.3[0].items.len(), 1);
+}
+
+/// Vertical text starts at the box's top inset, whatever the bottom inset (a text box inset 54pt
+/// at the top and 180pt at the bottom), and runs down the box.
+#[test]
+fn turned_text_starts_at_top_inset() {
+    let mut d = doc(&[("Anchor", None)]);
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: vec![Block::para(Paragraph::new("TEXT", Arc::default()))],
+        insets: [3.6, 54.0, 3.6, 180.0],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 90.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor {
+        wrap: Wrap::None,
+        x: 12_700 * 50,
+        y: 12_700 * 50,
+        rel_x: AnchorRel::Page,
+        rel_y: AnchorRel::Page,
+        ..Default::default()
+    };
+    let drawing = Drawing {
+        cx: 12_700 * 60,
+        cy: 12_700 * 400,
+        anchor: Some(anchor),
+        parts: vec![part],
+        chart_data: None,
+        pad: [0.0; 4],
+        source_xml: "".into(),
+    };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let texts = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None })
+        .expect("shape");
+    let t = &texts[0];
+    assert_eq!(t.rot, 90.0);
+    // Turned a quarter, the text's line runs down from the box's top inset: unturned, its left
+    // edge sits at the box's top (cx - height / 2) plus that inset.
+    let Item::Para(pp) = &t.items[0] else { panic!("expected text") };
+    let x0 = pp.x + pp.layout.lines[0].left;
+    let want = t.cx - 400.0 / 2.0 + 54.0;
+    assert!((x0 - want).abs() < 0.5, "text should start at {want}: x0 {x0}");
+}
+
+/// Plain WordArt (`textPlain`, a VML watermark) is fitted as Word fits it: the font's em box is
+/// the shape's height with the baseline half that height below centre less the font's descent,
+/// and the text is stretched only horizontally to the shape's width.
+#[test]
+fn wordart_plain_fit_takes_shape_height_as_em() {
+    let mut d = doc(&[("Anchor", None)]);
+    let props = Arc::new(CharProps {
+        size: Some(36),
+        ..Default::default()
+    });
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: vec![Block::para(Paragraph::new("HHHH", props))],
+        insets: [0.0; 4],
+        v_align: VAlign::Center,
+        fit_text: true,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor {
+        wrap: Wrap::None,
+        x: 12_700 * 50,
+        y: 12_700 * 50,
+        rel_x: AnchorRel::Page,
+        rel_y: AnchorRel::Page,
+        ..Default::default()
+    };
+    let drawing = Drawing {
+        cx: 12_700 * 300,
+        cy: 12_700 * 100,
+        anchor: Some(anchor),
+        parts: vec![part],
+        chart_data: None,
+        pad: [0.0; 4],
+        source_xml: "".into(),
+    };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let texts = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None })
+        .expect("shape");
+    let t = &texts[0];
+    // The shape is 100pt tall at (50, 50): centred at y = 100.
+    assert_eq!(t.cy, 100.0);
+    // Only horizontal stretch: the em box is the height.
+    assert_eq!(t.scale[1], 1.0);
+    let Item::Para(pp) = &t.items[0] else { panic!("expected text") };
+    let line = &pp.layout.lines[0];
+    let size = pp.layout.shaped.styles[pp.layout.shaped.clusters[0].style as usize].size;
+    assert!((size - 100.0).abs() < 0.5, "em should be the shape's height: {size}");
+    let baseline = pp.oy + line.top + line.baseline;
+    let want = t.cy + 50.0 - line.descent;
+    assert!((baseline - want).abs() < 0.5, "baseline {baseline} should be {want}");
+}
+
 #[test]
 fn wordart_wave_and_envelope_warps() {
     let run = |warp: &str| {

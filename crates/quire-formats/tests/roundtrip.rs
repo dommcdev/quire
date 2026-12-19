@@ -1508,6 +1508,257 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
 }
 
 #[test]
+fn vml_textbox_vertical_flow_turns_text_and_anchors_it() {
+    use std::io::Write as _;
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:w10="urn:schemas-microsoft-com:office:word">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:rect style="width:57pt;height:385pt;v-text-anchor:middle">
+          <v:textbox style="layout-flow:vertical"><w:txbxContent><w:p><w:r><w:t>Top down</w:t></w:r></w:p></w:txbxContent></v:textbox>
+        </v:rect>
+      </w:pict></w:r>
+      <w:r><w:pict>
+        <v:rect style="width:57pt;height:385pt">
+          <v:textbox style="layout-flow:vertical;mso-layout-flow-alt:bottom-to-top"><w:txbxContent><w:p><w:r><w:t>Bottom up</w:t></w:r></w:p></w:txbxContent></v:textbox>
+        </v:rect>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "vmlvert.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(top) = &p.objects[0] else {
+        panic!("expected Shape for the top-to-bottom text box")
+    };
+    // `layout-flow:vertical` is top-to-bottom (turned 90 degrees clockwise), anchored to the
+    // middle from the shape's own `v-text-anchor`.
+    assert_eq!(top.parts[0].text_rot, 90.0);
+    assert_eq!(top.parts[0].v_align, VAlign::Center);
+    let Inline::Shape(up) = &p.objects[1] else {
+        panic!("expected Shape for the bottom-to-top text box")
+    };
+    // `mso-layout-flow-alt` wins over `layout-flow` (bottom-to-top, turned 270 degrees).
+    assert_eq!(up.parts[0].text_rot, 270.0);
+}
+
+#[test]
+fn vml_wordart_picture_fill_is_outlined_in_its_stroke_colour() {
+    use std::io::Write as _;
+    // A watermark whose text fill is a texture (`v:fill r:id`): Word draws only its outline.
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:w10="urn:schemas-microsoft-com:office:word">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:shape id="wm" style="width:400pt;height:100pt" fillcolor="black" stroked="t" strokecolor="#c00000">
+          <v:fill r:id="rId9" o:title=""/>
+          <v:textpath style="font-family:&quot;Arial Black&quot;;font-size:1pt" fitshape="t" string="DRAFT"/>
+        </v:shape>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "wordart.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(sh) = &p.objects[0] else {
+        panic!("expected WordArt shape")
+    };
+    let Block::Para(text) = &sh.parts[0].text[0] else {
+        panic!("expected WordArt text")
+    };
+    let props = &text.runs[0].props;
+    assert_eq!(props.outline, Some(true));
+    assert_eq!(props.color, Some(Color::Rgb(Rgb(0xC00000))));
+}
+
+#[test]
+fn vml_wordart_shape_type_names_its_warp() {
+    use std::io::Write as _;
+    // `_x0000_t144` (the shape type's o:spt 144) is Word's arch-up WordArt; plain text is 136.
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:shapetype id="_x0000_t144" o:spt="144" path="m0,0"/>
+        <v:shape id="arch" type="#_x0000_t144" style="width:286pt;height:135pt" fillcolor="black">
+          <v:textpath style="font-family:&quot;Arial Black&quot;" fitshape="t" string="WORD-ART"/>
+        </v:shape>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "arch.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(sh) = &p.objects[0] else {
+        panic!("expected WordArt shape")
+    };
+    assert_eq!(sh.parts[0].warp.as_deref(), Some("textArchUp"));
+    assert!(!sh.parts[0].fit_text);
+}
+
+#[test]
+fn vml_group_inside_group_maps_into_the_outer_group() {
+    use std::io::Write as _;
+    // The inner group's origin is a lone x (Word reads y as 0): its rect starts 879 units into
+    // the outer group's 3004-unit width (a 0.29 fraction), not at the group's origin.
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:group style="position:absolute;width:150pt;height:800pt" coordorigin="9211,0" coordsize="3004,16000">
+          <v:group style="position:absolute;left:9211;top:0;width:2679;height:16000" coordorigin="9201" coordsize="2679,16000">
+            <v:rect style="position:absolute;left:10080;width:1800;height:15000" fillcolor="red"/>
+          </v:group>
+        </v:group>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "nested-group.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(sh) = &p.objects[0] else {
+        panic!("expected group shape")
+    };
+    assert_eq!(sh.parts.len(), 1);
+    let [x, _, w, _] = sh.parts[0].rect;
+    assert!((x - 879.0 / 3004.0).abs() < 1e-4, "x fraction {x}");
+    assert!((w - 1800.0 / 3004.0).abs() < 1e-4, "w fraction {w}");
+}
+
+#[test]
+fn text_effects_read_and_round_trip() {
+    use std::io::Write as _;
+    // Legacy emboss/imprint are modelled and saved; the Word 2010 outline, fill and shadow are
+    // read into the run and kept verbatim (lossless).
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14">
+  <w:body>
+    <w:p>
+      <w:r><w:rPr><w:color w:val="FF0000"/><w:emboss/></w:rPr><w:t>E</w:t></w:r>
+      <w:r><w:rPr><w:color w:val="000000"/><w14:textOutline w14:w="25400"><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textOutline><w14:textFill><w14:solidFill><w14:srgbClr w14:val="FFFFFF"/></w14:solidFill></w14:textFill><w14:shadow w14:blurRad="0" w14:dist="38100" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="tl"><w14:srgbClr w14:val="808080"><w14:alpha w14:val="50000"/></w14:srgbClr></w14:shadow></w:rPr><w:t>W</w:t></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "effects.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let emb = &p.runs[0].props;
+    assert_eq!(emb.emboss, Some(true));
+    let w = &p.runs[1].props;
+    let stroke = w.text_stroke.expect("outline");
+    assert_eq!(stroke.width, 25400);
+    assert_eq!(stroke.color, Some(Rgb(0x0000FF)));
+    assert_eq!(w.text_fill, Some(Rgb(0xFFFFFF)));
+    let shadow = w.text_shadow.expect("shadow");
+    assert_eq!((shadow.dist, shadow.blur, shadow.color), (38100, 0, Rgb(0x808080)));
+    assert!((shadow.dir - 45.0).abs() < 1e-3);
+    assert!((shadow.alpha - 0.5).abs() < 1e-3);
+
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "effects.docx").unwrap();
+    let p2 = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p2.runs[0].props.emboss, Some(true));
+    assert_eq!(p2.runs[1].props.text_stroke, w.text_stroke);
+    assert_eq!(p2.runs[1].props.text_shadow, w.text_shadow);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains("w14:textOutline"), "text outline kept verbatim");
+    assert!(xml.contains("<w:emboss"), "emboss saved");
+}
+
+#[test]
 fn table_cell_text_direction_roundtrip() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());

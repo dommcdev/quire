@@ -250,6 +250,27 @@ impl Highlight {
 /// Opaque, unparsed XML preserved for round-trip (children of `w:rPr`/`w:pPr` we don't model).
 pub type Extra = Option<Arc<str>>;
 
+/// A text outline (`w14:textOutline`): stroke width in EMU (0 = no outline), its colour (`None` =
+/// the text's own colour) and opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStroke {
+    pub width: u32,
+    pub color: Option<Rgb>,
+    pub alpha: f32,
+}
+
+/// A text shadow (`w14:shadow`): a copy of the glyphs in `color` at `dist` EMU in direction `dir`
+/// (degrees clockwise from the x axis), at `alpha` opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextShadow {
+    pub dist: u32,
+    pub dir: f32,
+    /// Blur radius in EMU (0 = a sharp copy).
+    pub blur: u32,
+    pub color: Rgb,
+    pub alpha: f32,
+}
+
 /// Run (character) properties. `None` = inherit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharProps {
@@ -281,9 +302,17 @@ pub struct CharProps {
     pub scale: Option<u16>,
     /// Minimum font size in half-points at which kerning applies (`w:kern`; 0 = off).
     pub kern: Option<HalfPt>,
-    /// Text outline / shadow effects (`w:outline` / `w14:textOutline`, `w:shadow` / `w14:shadow`).
+    /// Font effects: hollow (`w:outline`), shadow (`w:shadow`), relief (`w:emboss`, `w:imprint`).
     pub outline: Option<bool>,
     pub shadow: Option<bool>,
+    pub emboss: Option<bool>,
+    pub imprint: Option<bool>,
+    /// DrawingML/Word 2010 text effects read from `w14:textOutline` and `w14:shadow` (kept verbatim
+    /// in `extra` for saving).
+    pub text_stroke: Option<TextStroke>,
+    pub text_shadow: Option<TextShadow>,
+    /// The letters' fill from `w14:textFill` (a solid colour), over `color`.
+    pub text_fill: Option<Rgb>,
     /// Right-to-left run (`w:rtl`).
     pub rtl: Option<bool>,
     /// Raised/lowered position in half-points (`w:position`).
@@ -359,6 +388,11 @@ impl CharProps {
             kern,
             outline,
             shadow,
+            emboss,
+            imprint,
+            text_stroke,
+            text_shadow,
+            text_fill,
             rtl,
             position,
             link,
