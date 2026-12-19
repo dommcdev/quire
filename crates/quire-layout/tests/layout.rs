@@ -3035,6 +3035,26 @@ fn hide_mark_empty_cells_add_no_row_height() {
     );
 }
 
+/// A paragraph whose mark is hidden, with nothing visible in it, takes no height (Word: a hidden
+/// empty paragraph adds no spacing); a visible empty paragraph still takes its line.
+#[test]
+fn hidden_empty_paragraph_takes_no_height() {
+    let mut eng = Engine::new();
+    let tops = |mark_hidden: bool, eng: &mut Engine| {
+        let mut d = Document::default();
+        let mut mid = Paragraph::new("", Arc::default());
+        mid.mark = Arc::new(CharProps { hidden: Some(mark_hidden), ..Default::default() });
+        d.body = vec![Block::para(Paragraph::new("A", Arc::default())), Block::para(mid), Block::para(Paragraph::new("B", Arc::default()))];
+        let l = eng.layout(&d);
+        l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { Some(pp.top()) } else { None }).collect::<Vec<f32>>()
+    };
+    let shown = tops(false, &mut eng);
+    let hidden = tops(true, &mut eng);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(shown[2] - shown[1] > 10.0, "visible empty paragraph: {shown:?}");
+    assert!((hidden[2] - hidden[1]).abs() < 0.01, "hidden empty paragraph: {hidden:?}");
+}
+
 /// Word's autofit tables widen a column to fit its longest unbreakable word (the other columns
 /// keep their widths while there's room); fixed-layout tables don't.
 #[test]
