@@ -446,8 +446,17 @@ impl Ctx<'_> {
         let theme = self.doc.theme.clone();
         // Paragraph text properties apply to all its text in ODF, so the mark's formatting (which
         // in Word only shapes the empty line) is written only for empty paragraphs.
+        // A list paragraph's mark also formats its label: it's written when every run already
+        // has the same formatting, so no text changes.
         let mark = if p.is_empty() {
             text_attrs(&p.mark, &theme, &mut self.fonts)
+        } else if p.props.numbering.is_some() {
+            let m = text_attrs(&p.mark, &theme, &mut self.fonts);
+            let runs: Vec<String> = p.runs.iter().map(|r| text_attrs(&r.props, &theme, &mut self.fonts)).collect();
+            // ` name="value"` attributes.
+            let parts: Vec<&str> = m.split('"').collect();
+            let tokens: Vec<String> = parts.chunks(2).filter(|c| c.len() == 2).map(|c| format!("{}\"{}\"", c[0], c[1])).collect();
+            if !runs.is_empty() && runs.iter().all(|r| tokens.iter().all(|t| r.contains(t.as_str()))) { m } else { String::new() }
         } else {
             String::new()
         };
@@ -1083,7 +1092,7 @@ fn named_style(s: &Style, doc: &Document, fonts: &mut BTreeSet<String>) -> Strin
     out
 }
 
-fn list_style(num_id: i32, numbering: &Numbering) -> String {
+fn list_style(num_id: i32, numbering: &Numbering, theme: &Theme, fonts: &mut BTreeSet<String>) -> String {
     let mut out = format!("<text:list-style style:name=\"L{num_id}\">");
     for ilvl in 0..9u8 {
         let Some(l) = numbering.level(num_id, ilvl) else {
@@ -1102,6 +1111,9 @@ fn list_style(num_id: i32, numbering: &Numbering) -> String {
             len(first),
             len(left)
         );
+        // The label's own character formatting (its font, size, colour).
+        let ta = text_attrs(&l.chars, theme, fonts);
+        let props = if ta.is_empty() { props } else { format!("{props}<style:text-properties{ta}/>") };
         let lvl = ilvl + 1;
         if l.format == NumFormat::Bullet {
             let c = l.text.chars().next().unwrap_or('•');
@@ -1245,7 +1257,10 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let st = &doc.styles;
         let mut dp = st.default_para.clone();
         dp.numbering = None;
-        let pa = para_attrs(&dp, false);
+        let mut pa = para_attrs(&dp, false);
+        if doc.settings.default_tab > 0 && doc.settings.default_tab != 720 {
+            write!(pa, " style:tab-stop-distance=\"{}\"", len(doc.settings.default_tab)).ok();
+        }
         let ta = text_attrs(&st.default_chars, &doc.theme, &mut ctx.fonts);
         write!(styles_body, "<style:default-style style:family=\"paragraph\"><style:paragraph-properties{pa}/><style:text-properties{ta}/></style:default-style>").ok();
         let mut has_standard = false;
@@ -1263,15 +1278,18 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             styles_body.push_str("<style:style style:name=\"Internet_20_link\" style:display-name=\"Internet link\" style:family=\"text\"><style:text-properties fo:color=\"#1155cc\" style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"/></style:style>");
         }
         for n in &doc.numbering.nums {
-            styles_body.push_str(&list_style(n.id, &doc.numbering));
+            styles_body.push_str(&list_style(n.id, &doc.numbering, &doc.theme, &mut ctx.fonts));
         }
     }
     let mut font_decls = String::from("<office:font-face-decls>");
     for f in &ctx.fonts {
+        // (A symbol-set font keeps its character set: Word draws OpenSymbol by it.)
+        let symbol = doc.font_alts.iter().any(|(n, a)| **n == **f && &**a == "Segoe UI Symbol");
         write!(
             font_decls,
-            "<style:font-face style:name=\"{0}\" svg:font-family=\"'{0}'\"/>",
-            escape(f)
+            "<style:font-face style:name=\"{0}\" svg:font-family=\"'{0}'\"{1}/>",
+            escape(f),
+            if symbol { " style:font-charset=\"x-symbol\"" } else { "" }
         )
         .ok();
     }

@@ -3717,3 +3717,28 @@ fn custom_footnote_mark_roundtrip() {
     let p = back.para(Story::Body, &[0]).unwrap();
     assert_eq!(p.plain_text().trim_end_matches('\u{FFFC}'), "Text");
 }
+
+/// ODT lists and tabs as Word opens them: the default tab distance applies, a level without a
+/// label width has none (its text goes to the next tab stop), and the label takes the level's
+/// character style.
+#[test]
+fn odt_default_tab_and_list_labels() {
+    let styles = "<style:default-style style:family=\"paragraph\"><style:paragraph-properties style:tab-stop-distance=\"0.2917in\"/></style:default-style>\
+        <style:style style:name=\"Bullet_20_Symbols\" style:family=\"text\"><style:text-properties style:font-name=\"OpenSymbol\" fo:font-family=\"OpenSymbol\"/></style:style>\
+        <text:list-style style:name=\"L1\"><text:list-level-style-bullet text:level=\"1\" text:style-name=\"Bullet_20_Symbols\" text:bullet-char=\"•\"><style:list-level-properties/></text:list-level-style-bullet></text:list-style>";
+    let page = "<style:page-layout-properties fo:margin-top=\"1in\"/>";
+    let doc = quire_formats::open(&odt_with_page(page, "H", styles, "<text:list text:style-name=\"L1\"><text:list-item><text:p>Item</text:p></text:list-item></text:list>"), "l.odt").unwrap();
+    assert_eq!(doc.settings.default_tab, 420);
+    let lvl = &doc.numbering.abstracts.last().unwrap().levels[0];
+    assert_eq!(
+        (lvl.para.indent_left, lvl.para.indent_first),
+        (Some(0), Some(0)),
+        "{:?}",
+        lvl.para
+    );
+    assert!(
+        format!("{:?}", lvl.chars.fonts).contains("OpenSymbol"),
+        "{:?}",
+        lvl.chars.fonts
+    );
+}

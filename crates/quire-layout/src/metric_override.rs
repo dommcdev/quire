@@ -704,6 +704,7 @@ mod tests {
         assert_eq!(key_for("宋体", "Noto Sans CJK SC"), Some("simsun"));
         // Symbol fonts' private-use glyphs, drawn by stand-ins, keep the real font's line height.
         assert_eq!(key_for("Wingdings", "Noto Sans Symbols"), Some("wingdings"));
+        assert_eq!(key_for("Segoe UI Symbol", "Inter"), Some("segoe ui symbol"));
         let (a, d) = vertical(Some("wingdings")).unwrap();
         assert!((a + d - 1.11).abs() < 0.01, "{a} {d}");
         let (a, d) = vertical(Some("ms mincho")).unwrap();

@@ -34,6 +34,12 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     // Any hyphenated paragraph turns on Word's automatic hyphenation (the rest suppress it).
     Arc::make_mut(&mut r.doc.settings).auto_hyphenation = r.named.values().chain(r.auto.values()).any(|s| s.para.suppress_auto_hyphens == Some(false));
     r.build_stylesheet();
+    // Word draws a symbol-set OpenSymbol (LibreOffice's bullet font, which it lacks) in Segoe UI
+    // Symbol (measured in Word).
+    let faces = [styles.as_ref().and_then(|s| s.child("office:font-face-decls")), content.child("office:font-face-decls")];
+    if faces.iter().flatten().flat_map(|d| d.children_named("style:font-face")).any(|f| f.attr("style:name") == Some("OpenSymbol") && f.attr("style:font-charset") == Some("x-symbol")) {
+        r.doc.font_alts = Arc::new(vec![(Arc::from("OpenSymbol"), Arc::from("Segoe UI Symbol"))]);
+    }
     if let Some(st) = &styles
         && let Some(ms) = st.child("office:master-styles")
     {
@@ -246,6 +252,9 @@ impl Reader<'_> {
                 }
                 "style:default-style" if e.attr("style:family") == Some("paragraph") => {
                     let st = self.read_style(e);
+                    if let Some(t) = e.child("style:paragraph-properties").and_then(|p| len(p, "style:tab-stop-distance")).filter(|t| *t > 0) {
+                        Arc::make_mut(&mut self.doc.settings).default_tab = t;
+                    }
                     let sheet = Arc::make_mut(&mut self.doc.styles);
                     sheet.default_para = st.para;
                     sheet.default_chars = st.chars;
@@ -399,7 +408,7 @@ impl Reader<'_> {
                         (len(a, "fo:margin-left").unwrap_or(720 * (ilvl as i32 + 1)), len(a, "fo:text-indent").unwrap_or(-360))
                     } else {
                         let space = len(p, "text:space-before").unwrap_or(0);
-                        let width = len(p, "text:min-label-width").unwrap_or(360);
+                        let width = len(p, "text:min-label-width").unwrap_or(0);
                         (space + width, -width)
                     }
                 })
@@ -433,6 +442,10 @@ impl Reader<'_> {
                 }
                 _ => continue,
             };
+            // The label's character style (LibreOffice's "Bullet Symbols", "Numbering Symbols").
+            if let Some(st) = lvl.attr("text:style-name").and_then(|n| self.named.get(n)) {
+                level.chars = st.chars.clone();
+            }
             if let Some(tp) = lvl.child("style:text-properties") {
                 read_text_props(tp, &mut level.chars);
             }
@@ -859,8 +872,14 @@ impl Reader<'_> {
 
     /// A frame's anchored placement (`None`: in line with text).
     fn frame_anchor(&self, f: &El) -> Option<Anchor> {
-        let gp = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
-        let g = |n: &str| gp.as_ref().and_then(|g| g.attr(n)).map(str::to_owned);
+        // Graphic properties inherit from the parent styles ("Graphics", "Frame").
+        let mut chain = Vec::new();
+        let mut st = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n)));
+        while let Some(s) = st.filter(|_| chain.len() < 8) {
+            chain.extend(s.graphic.clone());
+            st = s.parent.as_deref().and_then(|n| self.named.get(n));
+        }
+        let g = |n: &str| chain.iter().find_map(|g| g.attr(n)).map(str::to_owned);
         match f.attr("text:anchor-type") {
             Some("as-char") | None => None,
             Some(kind) => {

@@ -33,6 +33,7 @@ FONTS = {
     "wingdings 3": ["WINGDNG3.TTF", None, None, None],
     "symbol": ["symbol.ttf", None, None, None],
     "webdings": ["webdings.ttf", None, None, None],
+    "segoe ui symbol": ["seguisym.ttf", None, None, None],
 }
 RANGES = [
     (0x20, 0x24F),

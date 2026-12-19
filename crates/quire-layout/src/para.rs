@@ -750,8 +750,8 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
             }
         }
         // Height.
-        let mut text_asc = lbl_asc;
-        let mut text_desc = lbl_desc;
+        let mut text_asc = 0.0f32;
+        let mut text_desc = 0.0f32;
         let mut obj_h = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
         // of only whitespace takes its largest space or break (tabs never count), except a
@@ -787,6 +787,12 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
             text_asc = text_asc.max(ws_asc);
             text_desc = text_desc.max(ws_desc);
         }
+        // A label taller than its line's text adds its extra height unscaled by proportional
+        // spacing, as an inline object does (measured in Word).
+        let own = (text_asc, text_desc);
+        let tall_label = lbl_asc > text_asc + EPS && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0) && own.0 + own.1 > 0.0;
+        text_asc = text_asc.max(lbl_asc);
+        text_desc = text_desc.max(lbl_desc);
         let mut asc = text_asc.max(obj_h);
         let mut desc = text_desc;
         if asc == 0.0 && desc == 0.0 {
@@ -803,7 +809,13 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
         // An empty paragraph whose mark is hidden takes no height (Word). Hidden text in a
         // paragraph with text still takes its line.
         let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
-        let (height, baseline) = if hidden_empty { (0.0, 0.0) } else { line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat) };
+        let (height, baseline) = if hidden_empty {
+            (0.0, 0.0)
+        } else if tall_label && obj_h <= text_asc {
+            line_height_with_obj(&geom, asc, desc, true, own.0 + own.1)
+        } else {
+            line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat)
+        };
         last_h = height;
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
