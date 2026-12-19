@@ -1266,6 +1266,13 @@ impl Reader<'_> {
         match e.name.as_str() {
             "w:p" => {
                 fields.block = top.then_some(out.len());
+                if fields.depth > 0 && !fields.result.is_empty() {
+                    if let Some(Block::Para(previous)) = out.last_mut() {
+                        let previous = Arc::make_mut(previous);
+                        let props = fields.result_props.take().unwrap_or_default();
+                        previous.insert_str(previous.len(), &std::mem::take(&mut fields.result), &props);
+                    }
+                }
                 let mut p = self.read_para(e, fields, top);
                 fields.block = None;
                 if let Some(ch) = self.pending_break.take() {
@@ -2645,16 +2652,18 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let ext = container.child("wp:extent")?;
         let cx = ext.int("cx").unwrap_or(0);
         let cy = ext.int("cy").unwrap_or(0);
-        // A picture inside a text box's text doesn't make the text box a picture.
-        let blip = container.find_outside("a:blip", "w:txbxContent")?;
+        // A nested picture in a group (or a shape's picture fill) doesn't make the whole
+        // drawing an image. Only a top-level picture graphic does.
+        let picture = container.find("a:graphicData")?.child("pic:pic")?;
+        let blip = picture.child("pic:blipFill")?.child("a:blip")?;
         let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
         // A picture whose part is missing still takes its room, as in Word (it draws nothing).
         let media = self.media_for(rid).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
-        let crop = container.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
+        let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
         let mut adjust = self.blip_adjust(blip);
-        if let Some(xf) = container.find_outside("pic:spPr", "w:txbxContent").and_then(|sp| sp.child("a:xfrm")) {
+        if let Some(xf) = picture.child("pic:spPr").and_then(|sp| sp.child("a:xfrm")) {
             adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
             adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
             adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
@@ -2991,7 +3000,8 @@ impl Reader<'_> {
                         let stops: Vec<&El> = c.find("a:gsLst").map(|l| l.children_named("a:gs").collect()).unwrap_or_default();
                         return stops.get(stops.len() / 2).and_then(|s| self.dml_color(s, None));
                     }
-                    "blipFill" | "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
+                    "blipFill" => return None,
+                    "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
                     _ => {}
                 }
             }
@@ -3184,6 +3194,11 @@ impl Reader<'_> {
             part.image = self.media_for(rid);
         } else {
             part.fill = self.dml_fill(sp_pr, style);
+            part.image = sp_pr
+                .and_then(|p| p.child("a:blipFill"))
+                .and_then(|b| b.child("a:blip"))
+                .and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))
+                .and_then(|rid| self.media_for(rid));
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
             if let Some(tb) = sp.find("w:txbxContent") {
@@ -3218,18 +3233,70 @@ impl Reader<'_> {
     }
 
     /// The parts of a group, mapped from its child coordinates into `outer` (fractions).
-    fn dml_group(&mut self, g: &El, outer: [f32; 4], out: &mut Vec<ShapePart>) {
-        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("wpg:grpSpPr")).and_then(|p| p.child("a:xfrm"));
+    /// `emu` is the drawing's own size, which is the child coordinate space of a canvas
+    /// (`wpc:wpc` has no `grpSpPr`, so its shapes are placed in the drawing's coordinates).
+    fn dml_group(&mut self, g: &El, outer: [f32; 4], emu: (f32, f32), out: &mut Vec<ShapePart>) {
+        let xf = g.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm"));
         let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
-        let (cox, coy) = (v(xf.and_then(|x| x.child("a:chOff")), "x"), v(xf.and_then(|x| x.child("a:chOff")), "y"));
-        let (cex, cey) = (v(xf.and_then(|x| x.child("a:chExt")), "cx").max(1.0), v(xf.and_then(|x| x.child("a:chExt")), "cy").max(1.0));
+        let (cox, coy) = match xf {
+            Some(x) => (v(x.child("a:chOff"), "x"), v(x.child("a:chOff"), "y")),
+            None => (0.0, 0.0),
+        };
+        let (cex, cey) = match xf {
+            Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
+            None => (emu.0.max(1.0), emu.1.max(1.0)),
+        };
         for c in g.elements() {
             let (pr, is_group) = match c.name.as_str() {
                 "wps:wsp" => (c.child("wps:spPr"), false),
                 "pic:pic" => (c.child("pic:spPr"), false),
                 "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                "wpg:graphicFrame" => (None, false),
                 _ => continue,
             };
+            if c.name == "wpg:graphicFrame" {
+                let Some(xf) = c.child("wpg:xfrm") else { continue };
+                let (ox, oy) = (v(xf.child("a:off"), "x"), v(xf.child("a:off"), "y"));
+                let (ex, ey) = (v(xf.child("a:ext"), "cx"), v(xf.child("a:ext"), "cy"));
+                let rect = [
+                    outer[0] + (ox - cox) / cex * outer[2],
+                    outer[1] + (oy - coy) / cey * outer[3],
+                    ex / cex * outer[2],
+                    ey / cey * outer[3],
+                ];
+                let Some(chart) = c.find("c:chart") else { continue };
+                let Some(path) = chart
+                    .attr("r:id")
+                    .and_then(|id| self.rel(id))
+                    .map(|r| self.pkg.resolve(&self.part, &r.target))
+                else {
+                    continue;
+                };
+                let Some(cs) = self.pkg.xml(&path) else { continue };
+                let accents: [u32; 6] =
+                    std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
+                let color = |e: &El| self.dml_color(e, None);
+                out.extend(
+                    super::chart::chart_parts(
+                        &cs,
+                        units::emu_to_pt(ex as i64),
+                        units::emu_to_pt(ey as i64),
+                        &color,
+                        accents,
+                    )
+                    .into_iter()
+                    .map(|mut part| {
+                        part.rect = [
+                            rect[0] + part.rect[0] * rect[2],
+                            rect[1] + part.rect[1] * rect[3],
+                            part.rect[2] * rect[2],
+                            part.rect[3] * rect[3],
+                        ];
+                        part
+                    }),
+                );
+                continue;
+            }
             let xf = pr.and_then(|p| p.child("a:xfrm"));
             let (ox, oy) = (v(xf.and_then(|x| x.child("a:off")), "x"), v(xf.and_then(|x| x.child("a:off")), "y"));
             let (ex, ey) = (v(xf.and_then(|x| x.child("a:ext")), "cx"), v(xf.and_then(|x| x.child("a:ext")), "cy"));
@@ -3237,7 +3304,7 @@ impl Reader<'_> {
             let rot = xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
             let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
             if is_group {
-                self.dml_group(c, rect, out);
+                self.dml_group(c, rect, emu, out);
             } else if let Some(p) = self.dml_part(c, rect, rot, flips) {
                 out.push(p);
             }
@@ -3265,8 +3332,8 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], &mut parts),
-                "dgm:relIds" => {
+                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
+                "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
                 }

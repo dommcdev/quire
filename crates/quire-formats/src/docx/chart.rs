@@ -38,7 +38,12 @@ struct Series {
     line: Option<u32>,
     points: Vec<(usize, u32)>,
     labels: Vec<(usize, String)>,
+    num_fmt: Option<String>,
     markers: bool,
+    /// The marker's symbol (`circle`, `square`, `x`, ...) and size in points, and its fill.
+    marker: String,
+    marker_size: f32,
+    marker_color: Option<u32>,
     smooth: bool,
     /// Bubble charts: each point's size.
     sizes: Vec<f64>,
@@ -187,18 +192,111 @@ fn fmt_num(v: f64, step: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s }
 }
 
+/// Whether a format code shows dates: a day, month or year letter outside quotes and escapes.
+fn is_date_code(code: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' => {
+                chars.next();
+            }
+            'd' | 'D' | 'm' | 'M' | 'y' | 'Y' if !quoted => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Formats an Excel date serial (1900 system) with a date format code's day, month and year.
+fn fmt_date(serial: f64, code: &str) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    // Days since 1970-01-01 (serial 25569), then the civil date (Hinnant's algorithm).
+    let z = serial.floor() as i64 - 25569 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let mut out = String::new();
+    let mut chars = code.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            out.push(c);
+            continue;
+        }
+        let lower = c.to_ascii_lowercase();
+        if c == '\\' {
+            out.extend(chars.next());
+            continue;
+        }
+        if !matches!(lower, 'd' | 'm' | 'y') {
+            out.push(c);
+            continue;
+        }
+        // A run of the same letter: its length picks the form (m, mm, mmm, mmmm; yy, yyyy).
+        let mut run = 1;
+        while chars.peek().is_some_and(|n| n.to_ascii_lowercase() == lower) {
+            chars.next();
+            run += 1;
+        }
+        match (lower, run) {
+            ('d', 1) => out.push_str(&d.to_string()),
+            ('d', _) => out.push_str(&format!("{d:02}")),
+            ('m', 1) => out.push_str(&m.to_string()),
+            ('m', 2) => out.push_str(&format!("{m:02}")),
+            ('m', 3) => out.push_str(&MONTHS[m as usize - 1][..3]),
+            ('m', _) => out.push_str(MONTHS[m as usize - 1]),
+            ('y', 1 | 2) => out.push_str(&format!("{:02}", y.rem_euclid(100))),
+            _ => out.push_str(&y.to_string()),
+        }
+    }
+    out
+}
+
 /// Formats an axis value using an Excel/OOXML `c:numFmt/@formatCode` (currency, percent,
 /// thousands separators, fixed decimals), falling back to `fmt_num` for `General`.
 fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
     let Some(raw) = code.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("general")) else {
         return fmt_num(v, step);
     };
+    if is_date_code(raw) {
+        return fmt_date(v, raw);
+    }
     // Take the positive (first) section of multi-section format codes.
     let sec = raw.split(';').next().unwrap_or(raw);
+    if let Some((_, exponent)) = sec.split_once('E').or_else(|| sec.split_once('e')) {
+        let decimals = sec
+            .split_once('.')
+            .map(|(_, frac)| frac.chars().take_while(|&c| c == '0' || c == '#').count())
+            .unwrap_or(0);
+        let scientific = format!("{:.*E}", decimals, v);
+        if let Some((mantissa, exp)) = scientific.split_once('E') {
+            let power: i32 = exp.parse().unwrap_or(0);
+            let sign = if exponent.starts_with('-') {
+                if power < 0 { "-" } else { "" }
+            } else if power < 0 {
+                "-"
+            } else {
+                "+"
+            };
+            let width = exponent.chars().skip(1).take_while(|&c| c == '0').count().max(1);
+            return format!("{mantissa}E{sign}{:0width$}", power.abs(), width = width);
+        }
+    }
     let is_pct = sec.contains('%');
     let v_scaled = if is_pct { v * 100.0 } else { v };
     let currency = ["$", "€", "£", "¥"].into_iter().find(|sym| sec.contains(sym));
-    let grouping = sec.contains(',');
+    let group_sep = format_group_separator(sec);
+    let grouping = group_sep.is_some();
     let dec = sec
         .split_once('.')
         .map(|(_, frac)| frac.chars().take_while(|&c| c == '0' || c == '#').count())
@@ -211,7 +309,7 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
         let mut grouped = String::with_capacity(int_p.len() + int_p.len() / 3);
         for (i, ch) in int_p.chars().rev().enumerate() {
             if i > 0 && i % 3 == 0 {
-                grouped.push(',');
+                grouped.push(group_sep.unwrap_or(','));
             }
             grouped.push(ch);
         }
@@ -232,6 +330,49 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
         out.push('%');
     }
     out
+}
+
+/// A comma outside an escape is Excel's grouping placeholder; an escaped separator is literal
+/// (for example, Word's `#\٬##0` format uses U+066C in its saved chart XML).
+fn format_group_separator(code: &str) -> Option<char> {
+    let mut escaped = false;
+    let mut quoted = false;
+    for ch in code.chars() {
+        if escaped {
+            escaped = false;
+            if matches!(ch, ',' | '٬' | '\u{00A0}' | '\u{202F}' | ' ') {
+                return Some(ch);
+            }
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted && ch == ',' {
+            return Some(',');
+        }
+    }
+    None
+}
+
+fn chart_num_format(num_fmt: Option<&El>, source_code: Option<&str>) -> Option<String> {
+    let num_fmt = num_fmt?;
+    let code = num_fmt.attr("formatCode")?;
+    if num_fmt.attr("sourceLinked") == Some("0") {
+        Some(code.to_owned())
+    } else {
+        Some(source_code.unwrap_or(code).to_owned())
+    }
+}
+
+fn source_num_format(series: &El) -> Option<String> {
+    series
+        .child("c:val")
+        .or_else(|| series.child("c:yVal"))
+        .and_then(|v| v.child("c:numRef"))
+        .and_then(|r| r.child("c:numCache"))
+        .and_then(|c| c.child("c:formatCode"))
+        .map(El::text)
+        .filter(|s| !s.is_empty())
 }
 
 /// Computes `(minus, plus)` half-widths for error bars at index `i` of `s`.
@@ -334,6 +475,14 @@ fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
     if lo >= 0.0 && min < 0.0 {
         min = 0.0;
     }
+    match major_unit(min, max, len) {
+        Some(step) => ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step),
+        None => nice_axis(lo, hi),
+    }
+}
+
+/// The finest 1-2-5 major unit whose labels fit an axis of `len` points from `min` to `max`.
+fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
     let span = (max - min).max(1e-12);
     let fit = ((len / (9.0 * 2.2)).floor() as f64).max(1.0);
     let mut mag = 10f64.powf((span / fit).log10().floor() - 1.0);
@@ -342,12 +491,12 @@ fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
             let step = k * mag;
             let n = (max / step - 1e-9).ceil() - (min / step + 1e-9).floor();
             if n <= fit {
-                return ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step);
+                return Some(step);
             }
         }
         mag *= 10.0;
     }
-    nice_axis(lo, hi)
+    None
 }
 
 fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
@@ -358,18 +507,109 @@ fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
     let exp_unit = val(ax, "c:majorUnit").and_then(|v| v.parse::<f64>().ok()).filter(|&u| u > 0.0);
     let vmin = exp_min.unwrap_or(auto_min);
     let vmax = exp_max.unwrap_or(auto_max).max(vmin + 1e-9);
-    let step = exp_unit.unwrap_or_else(|| {
-        if exp_min.is_some() || exp_max.is_some() {
-            let span = (vmax - vmin).max(1e-9);
-            let raw = span / 5.0;
-            let mag = 10f64.powf(raw.log10().floor());
-            let norm = raw / mag;
-            mag * if norm <= 1.0 { 1.0 } else if norm <= 2.0 { 2.0 } else if norm <= 2.5 { 2.5 } else if norm <= 5.0 { 5.0 } else { 10.0 }
-        } else {
-            auto_step
-        }
-    });
+    // A fixed range keeps Excel's automatic major unit for its length.
+    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, len).unwrap_or(auto_step) } else { auto_step });
     (vmin, vmax, step)
+}
+
+/// Returns the bounds and major ticks for a logarithmic value axis. OOXML bounds remain
+/// in data units; the automatic bounds and major unit are powers/intervals in log space.
+fn log_axis_scale(
+    lo: f64,
+    hi: f64,
+    ax: Option<&El>,
+    base: f64,
+) -> (f64, f64, Vec<f64>) {
+    let log_base = base.ln();
+    let lo_data = [lo, hi]
+        .into_iter()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let hi_data = [lo, hi]
+        .into_iter()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(0.0, f64::max);
+    let lo_data = if lo_data.is_finite() { lo_data } else { 1.0 };
+    let hi_data = if hi_data > lo_data { hi_data } else { lo_data * base };
+    let min = ax
+        .and_then(|a| a.child("c:scaling"))
+        .and_then(|s| val(s, "c:min"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or_else(|| base.powf((lo_data.ln() / log_base).floor()));
+    let max = ax
+        .and_then(|a| a.child("c:scaling"))
+        .and_then(|s| val(s, "c:max"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > min)
+        .unwrap_or_else(|| base.powf((hi_data.ln() / log_base).ceil()));
+    let major = ax
+        .and_then(|a| val(a, "c:majorUnit"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(1.0);
+    let start = (min.ln() / log_base - 1e-9).ceil();
+    let end = (max.ln() / log_base + 1e-9).floor();
+    let mut ticks = Vec::new();
+    let mut power = start;
+    while power <= end && ticks.len() < 100 {
+        ticks.push(base.powf(power));
+        power += major;
+    }
+    (min, max, ticks)
+}
+
+/// A legend entry's key: a colour swatch, or a line series' line with its marker.
+enum LegendKey {
+    Swatch,
+    Line(Option<(String, f32)>),
+}
+
+/// Draws a legend key whose vertical centre is `cy` at `x` in colour `c`; returns its advance.
+fn legend_key(cv: &mut Canvas, x: f32, cy: f32, lsize: f32, c: u32, key: &LegendKey) -> f32 {
+    match key {
+        LegendKey::Swatch => {
+            cv.rect(x, cy - lsize * 0.35, lsize * 0.7, lsize * 0.7, Some(c), None);
+            lsize * 1.1
+        }
+        LegendKey::Line(marker) => {
+            cv.line(x, cy, x + lsize * 2.2, cy, c, 2.25);
+            if let Some((symbol, size)) = marker {
+                draw_marker(cv, x + lsize * 1.1, cy, symbol, *size, c);
+            }
+            lsize * 2.6
+        }
+    }
+}
+
+/// Draws a marker of `symbol` and `size` centred on (`x`, `y`).
+fn draw_marker(cv: &mut Canvas, x: f32, y: f32, symbol: &str, size: f32, fill: u32) {
+    let r = size / 2.0;
+    match symbol {
+        "square" => cv.rect(x - r, y - r, r * 2.0, r * 2.0, Some(fill), None),
+        "diamond" => cv.path(format!("M{x} {} L{} {y} L{x} {} L{} {y} Z", y - r, x + r, y + r, x - r), Some(fill), None, 0.0),
+        "triangle" => cv.path(format!("M{x} {} L{} {} L{} {} Z", y - r, x + r, y + r, x - r, y + r), Some(fill), None, 0.0),
+        "x" => {
+            cv.line(x - r, y - r, x + r, y + r, fill, 1.0);
+            cv.line(x - r, y + r, x + r, y - r, fill, 1.0);
+        }
+        "plus" => {
+            cv.line(x - r, y, x + r, y, fill, 1.0);
+            cv.line(x, y - r, x, y + r, fill, 1.0);
+        }
+        "dash" => cv.line(x - r, y, x + r, y, fill, r.max(1.0) * 0.8),
+        _ => {
+            // Circles (and symbols not drawn here): a 24-sided polygon.
+            let n = 24;
+            let mut d = String::new();
+            for k in 0..=n {
+                let a = std::f32::consts::TAU * k as f32 / n as f32;
+                d.push_str(&format!("{}{} {} ", if k == 0 { "M" } else { "L" }, x + r * a.cos(), y + r * a.sin()));
+            }
+            d.push('Z');
+            cv.path(d, Some(fill), None, 0.0);
+        }
+    }
 }
 
 /// Builds an SVG path through `pts`; when `smooth` is true and there are ≥3 points, emits
@@ -621,7 +861,20 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         let si = si + first;
         let group_smooth = group.child("c:smooth").is_some_and(|e| e.attr("val") != Some("0"))
             || matches!(val(group, "c:scatterStyle").as_deref(), Some("smooth" | "smoothMarker"));
-        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, ..Default::default() };
+        // Automatic markers follow Excel's sequence: circle, square, triangle, diamond.
+        let auto_symbol = ["circle", "square", "triangle", "diamond"][si % 4];
+        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, marker: auto_symbol.into(), marker_size: 5.0, ..Default::default() };
+        let source_num_fmt = source_num_format(s);
+        ser.num_fmt = chart_num_format(
+            s.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
+            source_num_fmt.as_deref(),
+        )
+        .or_else(|| {
+            chart_num_format(
+                group.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
+                source_num_fmt.as_deref(),
+            )
+        });
         ser.name = s
             .child("c:tx")
             .map(|t| {
@@ -634,7 +887,17 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     .unwrap_or_else(|| rich_text(t))
             })
             .unwrap_or_else(|| format!("Series {}", si + 1));
-        ser.cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
+        // Numeric categories show in their cached format, so a date column shows its dates.
+        let cat_code = s.child("c:cat").and_then(|c| c.child("c:numRef")).and_then(|r| r.child("c:numCache")).and_then(|n| n.child("c:formatCode")).map(|f| f.text());
+        ser.cats = dense(
+            cache(s.child("c:cat").or_else(|| s.child("c:xVal")))
+                .into_iter()
+                .map(|(i, v)| match (&cat_code, v.trim().parse::<f64>()) {
+                    (Some(code), Ok(serial)) if is_date_code(code) => (i, fmt_date(serial, code)),
+                    _ => (i, v),
+                })
+                .collect(),
+        );
         let vals = s.child("c:val").or_else(|| s.child("c:yVal"));
         ser.vals = dense(cache(vals).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok())).collect());
         if kind == Kind::Scatter {
@@ -665,8 +928,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 }
             }
         }
-        if s.child("c:marker").and_then(|m| val(m, "c:symbol")).as_deref() == Some("none") {
-            ser.markers = false;
+        if let Some(m) = s.child("c:marker") {
+            match val(m, "c:symbol").as_deref() {
+                Some("none") => ser.markers = false,
+                Some("auto") | None => {}
+                Some(symbol) => ser.marker = symbol.into(),
+            }
+            ser.marker_size = val(m, "c:size").and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0).clamp(2.0, 72.0);
+            ser.marker_color = m.child("c:spPr").and_then(|p| p.child("a:solidFill")).and_then(color);
         }
         if let Some(sm) = s.child("c:smooth") {
             ser.smooth = sm.attr("val") != Some("0");
@@ -690,7 +959,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     }
     series
     };
-    let series = read_series(group, kind, 0);
+    let mut series = read_series(group, kind, 0);
     // Combination charts: line groups after a column or area group share its axes.
     // Lines on another value axis than the columns' go on a secondary axis at the right.
     let val_axis = |g: &El| g.children_named("c:axId").last().and_then(|a| a.attr("val")).map(str::to_owned);
@@ -702,6 +971,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let second = val_axis(g).is_some() && val_axis(g) != val_axis(group);
             secondary.extend(std::iter::repeat_n(second, more.len()));
             overlay.extend(more);
+        }
+    }
+    // Scatter plots can be split across several chart groups while sharing the same
+    // x/y axes (for example, a measured response and its -3 dB reference line).
+    if kind == Kind::Scatter {
+        for g in groups.iter().skip(1).filter(|g| g.name == group.name) {
+            series.extend(read_series(g, kind, series.len()));
         }
     }
     if series.is_empty() {
@@ -721,7 +997,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     // Title.
     let mut top = h * 0.04;
     if let Some(t) = chart.child("c:title") {
-        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { String::new() });
+        // A title without text shows its series' name for a single series, else Word's placeholder.
+        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { "Chart Title".into() });
         let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
         let th = size * 1.4 * ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
         // A manual layout places the title's top-left corner; otherwise it's centred at the top.
@@ -729,9 +1006,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
             None => (w * 0.025, h * 0.03, w * 0.95, Align::Center),
         };
-        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold || t.child("c:tx").is_none(), italic), align);
+        // Only an unformatted default title is bold; one with text properties follows them.
+        let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
+        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold, italic), align);
         if manual(Some(t)).is_none() {
-            top = y + th + h * 0.02;
+            top = y + th + h * 0.04;
         }
     }
 
@@ -739,19 +1018,35 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     let legend = chart.child("c:legend");
     let pos = legend.and_then(|l| val(l, "c:legendPos")).unwrap_or_else(|| "r".into());
     let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
-    let entries: Vec<(String, u32)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
+    let entries: Vec<(String, u32, LegendKey)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
         let s = &series[0];
-        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]))).collect()
+        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]), LegendKey::Swatch)).collect()
     } else {
-        series.iter().chain(overlay.iter()).enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
+        // Line and scatter series (without bubble sizes) show their line and marker in the key.
+        let primary_line = matches!(kind, Kind::Line) || kind == Kind::Scatter;
+        let keyed = series.iter().map(|s| (s, primary_line && s.sizes.is_empty())).chain(overlay.iter().map(|s| (s, true)));
+        keyed
+            .enumerate()
+            .filter(|(i, _)| !deleted.contains(i))
+            .map(|(_, (s, line))| {
+                let key = if line { LegendKey::Line(s.markers.then(|| (s.marker.clone(), s.marker_size))) } else { LegendKey::Swatch };
+                (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]), key)
+            })
+            .collect()
     };
+    // The key's advance: a swatch and its gap, or a line sample.
+    let key_w = |key: &LegendKey, lsize: f32| if matches!(key, LegendKey::Swatch) { lsize * 1.1 } else { lsize * 2.6 };
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
-    let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
+    let mut plot_box = [w * 0.025, top, w * 0.95, h - top - h * 0.03];
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
         let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
         let ml = manual(legend);
-        let vertical = matches!(pos.as_str(), "r" | "l" | "tr") || ml.is_some_and(|m| m[3] > 0.0 && m[3] * h > row_h * 1.8);
+        // A manual legend's box decides: entries stack when the box is taller than it is wide.
+        let vertical = match ml {
+            Some(m) if m[2] > 0.0 && m[3] > 0.0 => m[3] * h > m[2] * w,
+            _ => matches!(pos.as_str(), "r" | "l" | "tr") || ml.is_some_and(|m| m[3] > 0.0 && m[3] * h > row_h * 1.8),
+        };
         let (lx, ly, lw) = match (ml, pos.as_str()) {
             (Some(m), _) => (m[0] * w, m[1] * h, if m[2] > 0.0 { m[2] * w } else { longest }),
             (None, "b") => (w * 0.05, h - row_h - h * 0.03, w * 0.9),
@@ -760,18 +1055,23 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             _ => (w - longest - w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
         };
         if vertical {
-            for (i, (name, c)) in entries.iter().enumerate() {
+            for (i, (name, c, key)) in entries.iter().enumerate() {
                 let y = ly + i as f32 * row_h;
-                cv.rect(lx, y + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
-                cv.text(name, lx + lsize * 1.1, y, (lw - lsize * 1.1).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+                let adv = legend_key(&mut cv, lx, y + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                cv.text(name, lx + adv, y, (lw - adv).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
             }
         } else {
-            let widths: Vec<f32> = entries.iter().map(|e| e.0.chars().count() as f32 * lsize * 0.52 + lsize * 2.2).collect();
+            // Entries sit centred across a manual box, and vertically centred in it.
+            let ly = match ml {
+                Some(m) if m[3] > 0.0 => ly + ((m[3] * h - row_h) / 2.0).max(0.0),
+                _ => ly,
+            };
+            let widths: Vec<f32> = entries.iter().map(|(name, _, key)| name.chars().count() as f32 * lsize * 0.52 + key_w(key, lsize) + lsize * 1.1).collect();
             let total: f32 = widths.iter().sum();
             let mut x = lx + ((lw - total) / 2.0).max(0.0);
-            for ((name, c), ew) in entries.iter().zip(widths) {
-                cv.rect(x, ly + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
-                cv.text(name, x + lsize * 1.1, ly, ew - lsize * 1.1, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+            for ((name, c, key), ew) in entries.iter().zip(widths) {
+                let adv = legend_key(&mut cv, x, ly + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                cv.text(name, x + adv, ly, ew - adv, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
                 x += ew;
             }
         }
@@ -839,7 +1139,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     if show_pct {
                         Some(format!("{:.0}%", v / total * 100.0))
                     } else if show_val {
-                        Some(fmt_num(v, 1.0))
+                        Some(fmt_num_fmt(v, 1.0, s.num_fmt.as_deref()))
                     } else {
                         None
                     }
@@ -875,11 +1175,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     hi = hi.max(pos);
                 }
             } else {
-                for s in &series {
-                    for v in s.vals.iter().flatten() {
-                        lo = lo.min(*v);
-                        hi = hi.max(*v);
-                    }
+                // The data's own range: the automatic axis decides whether it starts at zero.
+                let mut range: Option<(f64, f64)> = None;
+                for v in series.iter().flat_map(|s| s.vals.iter().flatten()) {
+                    range = Some(range.map_or((*v, *v), |(a, b)| (a.min(*v), b.max(*v))));
+                }
+                if let Some((a, b)) = range {
+                    (lo, hi) = (a, b);
                 }
             }
             for v in overlay.iter().zip(&secondary).filter(|(_, sec)| !**sec).flat_map(|(s, _)| s.vals.iter().flatten()) {
@@ -893,7 +1195,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 hi2 = hi2.max(*v);
             }
             let has_secondary = secondary.iter().any(|s| *s) && !horizontal;
-            if hi <= lo {
+            if hi < lo || (hi == lo && lo == 0.0) {
                 hi = lo + 1.0;
             }
             // Axes: match primary & secondary value axes by axId when present.
@@ -903,18 +1205,44 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 .as_deref()
                 .and_then(|id| val_axes.iter().copied().find(|a| val(a, "c:axId").as_deref() == Some(id)))
                 .or_else(|| val_axes.first().copied());
+            let x_ax = if kind == Kind::Scatter {
+                group
+                    .children_named("c:axId")
+                    .next()
+                    .and_then(|id| id.attr("val"))
+                    .and_then(|id| {
+                        val_axes
+                            .iter()
+                            .copied()
+                            .find(|a| val(a, "c:axId").as_deref() == Some(id))
+                    })
+            } else {
+                None
+            };
             let val_ax2 = val_axes.iter().copied().find(|&a| val_ax.is_none_or(|p| !std::ptr::eq(a, p)));
             let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
             // The value axis runs along the plot's height (its width for bar charts), less the
             // category labels'.
-            let axis_len = if horizontal { pw * 0.5 } else { ph - 9.0 * 1.8 };
+            let axis_len = if horizontal {
+                pw * 0.5
+            } else if kind == Kind::Scatter {
+                // Scatter charts commonly place eight or more vertical-axis labels in the
+                // same height; their saved manual plot area has more room than auto charts.
+                ph * 1.8
+            } else {
+                ph - 9.0 * 1.8
+            };
             let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, axis_len);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
                 .and_then(|s| val(s, "c:logBase"))
                 .and_then(|v| v.parse::<f64>().ok())
                 .filter(|&b| b > 1.0);
-            let num_fmt = val_ax.and_then(|a| a.child("c:numFmt")).and_then(|n| n.attr("formatCode")).map(str::to_owned);
+            let source_num_fmt = group.children_named("c:ser").find_map(source_num_format);
+            let num_fmt = chart_num_format(
+                val_ax.and_then(|a| a.child("c:numFmt")),
+                source_num_fmt.as_deref(),
+            );
             let (vmin, vmax, step, ticks): (f64, f64, f64, Vec<f64>) = if let Some(base) = log_base {
                 let min_pos = series
                     .iter()
@@ -926,11 +1254,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     .flat_map(|s| s.vals.iter().flatten().copied())
                     .filter(|&v| v > 0.0)
                     .fold(0.0f64, f64::max);
-                let k0 = if min_pos.is_finite() { min_pos.log(base).floor() as i32 } else { 0 };
-                let k1 = if max_pos > 0.0 { (max_pos.log(base).ceil() as i32).max(k0 + 1) } else { k0 + 2 };
-                let lo_l = base.powi(k0);
-                let hi_l = base.powi(k1);
-                let ts: Vec<f64> = (k0..=k1.min(k0 + 20)).map(|k| base.powi(k)).collect();
+                let (lo_l, hi_l, ts) = log_axis_scale(min_pos, max_pos, val_ax, base);
                 (lo_l, hi_l, 1.0, ts)
             } else {
                 // A 100%-stacked chart's axis runs exactly to 100%.
@@ -965,7 +1289,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let flip = horizontal != reversed;
             // Axis label room (and optional `c:dTable` data table beneath non-horizontal/non-scatter charts).
             let dtable = (!horizontal && kind != Kind::Scatter).then(|| plot.child("c:dTable")).flatten();
-            let asize = 9.0;
+            // Axis labels take the value (else category) axis's text size, 9pt by default.
+            let asize = text_style(
+                val_ax.and_then(|a| a.child("c:txPr"))
+                    .or_else(|| cat_ax.and_then(|a| a.child("c:txPr"))),
+                color,
+                9.0,
+            )
+            .0;
             let dt_rows = series.len() + overlay.len();
             let dt_row_h = asize * 1.55;
             let dt_label_w = if dtable.is_some() {
@@ -981,10 +1312,19 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 0.0
             };
-            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize).max(dt_label_w);
+            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 0.4).max(dt_label_w);
             let cat_h = if dtable.is_some() { (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5 } else { asize * 1.8 };
             let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
-            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
+            // A bar chart's category names run down its left side, so they set the left inset. Word
+            // wraps single-level names that would take more than a fifth of the chart's width.
+            let multi_level = group.children_named("c:ser").any(|s| s.child("c:cat").and_then(|c| c.child("c:multiLvlStrRef")).is_some());
+            let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
+            let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| c.chars().count()).max().unwrap_or(1) as f32 * asize * 0.55 + asize * 0.4).min(name_cap);
+            let left_w = if horizontal { name_w } else { label_w };
+            // Line and area points sit mid-category, or on the category ticks when the value axis
+            // crosses at the midpoints (`midCat`), where the first and last points meet the edges.
+            let on_ticks = matches!(kind, Kind::Line | Kind::Area) && val_ax.and_then(|a| val(a, "c:crossBetween")).as_deref() == Some("midCat");
+            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + left_w, py, (pw - left_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
             if has_secondary {
                 let mut v = vmin2;
@@ -1037,23 +1377,29 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let slot = if horizontal { ph } else { pw } / ncat as f32;
             // The slot index along the category axis for category `i`.
             let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
+            let cat_x = |i: usize| if on_ticks { px + pw * at(i) / (ncat - 1).max(1) as f32 } else { px + slot * (at(i) + 0.5) };
             if kind != Kind::Scatter && show_cats && dtable.is_none() {
                 for i in 0..ncat {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                     if horizontal {
                         let y = py + slot * at(i);
-                        cv.text(&name, px - label_w - w * 0.2, y + slot / 2.0 - asize * 0.75, label_w + w * 0.2 - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                        cv.text(&name, px - name_w, y + slot / 2.0 - asize * 0.75, name_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     } else {
-                        cv.text(&name, px + slot * at(i), py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
+                        cv.text(&name, cat_x(i) - slot / 2.0, py + ph + asize * 0.6, slot, asize * 1.4, asize, INK, false, Align::Center);
                     }
                 }
             }
             match kind {
                 Kind::Col | Kind::Bar => {
+                    // Bars are `bw` wide; neighbours in a cluster overlap by `overlap` of a bar, and
+                    // the gap between clusters is `gap` of a bar.
                     let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
-                    let group_w = slot / (1.0 + gap);
+                    let overlap = val(group, "c:overlap").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(-100.0, 100.0) / 100.0;
                     let nser = if stacked { 1 } else { series.len().max(1) };
-                    let bw = group_w / nser as f32;
+                    let units = nser as f32 - (nser as f32 - 1.0) * overlap;
+                    let bw = slot / (units + gap);
+                    let group_w = bw * units;
+                    let step = bw * (1.0 - overlap);
                     for i in 0..ncat {
                         let (mut pos_acc, mut neg_acc) = (0.0f64, 0.0f64);
                         let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
@@ -1068,7 +1414,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 (0.0, v)
                             };
                             let k = if flip { series.len() - 1 - si } else { si };
-                            let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { bw * k as f32 };
+                            let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { step * k as f32 };
                             let (p0, p1) = (vpos(a.clamp(vmin, vmax)), vpos(b.clamp(vmin, vmax)));
                             let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).or(s.color).unwrap_or(accents[si % 6]);
                             if horizontal {
@@ -1098,7 +1444,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 }
                             }
                             if show_val {
-                                let t = fmt_num(v, 0.1);
+                                let t = fmt_num_fmt(v, 0.1, s.num_fmt.as_deref());
                                 if horizontal {
                                     cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
                                 } else {
@@ -1133,20 +1479,88 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     }
                 }
                 Kind::Line | Kind::Area | Kind::Scatter => {
-                    let (xmin, xmax, xstep) = if kind == Kind::Scatter {
-                        let xs: Vec<f64> = series.iter().flat_map(|s| s.xs.iter().copied()).collect();
-                        nice_axis(xs.iter().copied().fold(f64::MAX, f64::min).min(0.0), xs.iter().copied().fold(f64::MIN, f64::max).max(1.0))
+                    let xs: Vec<f64> = series.iter().flat_map(|s| s.xs.iter().copied()).filter(|x| x.is_finite()).collect();
+                    let x_data_min = xs.iter().copied().fold(f64::INFINITY, f64::min);
+                    let x_data_max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let x_log_base = x_ax
+                        .and_then(|a| a.child("c:scaling"))
+                        .and_then(|s| val(s, "c:logBase"))
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|b| *b > 1.0);
+                    let (xmin, xmax, xticks, xstep) = if kind == Kind::Scatter {
+                        if let Some(base) = x_log_base {
+                            let (min, max, ticks) = log_axis_scale(x_data_min, x_data_max, x_ax, base);
+                            (min, max, ticks, 1.0)
+                        } else {
+                            let (min, max, step) = axis_scale(
+                                x_data_min,
+                                x_data_max,
+                                x_ax,
+                                pw,
+                            );
+                            let mut ticks = Vec::new();
+                            let mut x = min;
+                            while x <= max + step * 0.5 && ticks.len() < 100 {
+                                ticks.push(x);
+                                x += step;
+                            }
+                            (min, max, ticks, step)
+                        }
                     } else {
-                        (0.0, 1.0, 1.0)
+                        (0.0, 1.0, Vec::new(), 1.0)
+                    };
+                    let x_num_fmt = chart_num_format(x_ax.and_then(|a| a.child("c:numFmt")), None);
+                    let x_label_w = if x_num_fmt
+                        .as_deref()
+                        .is_some_and(|fmt| fmt.contains('E') || fmt.contains('e'))
+                    {
+                        let examples = xticks.iter().map(|&x| {
+                            fmt_num_fmt(x, xstep, x_num_fmt.as_deref()).chars().count()
+                        });
+                        examples.max().unwrap_or(1) as f32 * asize * 0.6 + asize * 1.4
+                    } else {
+                        label_w
+                    };
+                    let x_pos = |x: f64| -> f32 {
+                        let t = if let Some(base) = x_log_base {
+                            ((x.max(xmin).ln() / base.ln() - xmin.ln() / base.ln())
+                                / (xmax.ln() / base.ln() - xmin.ln() / base.ln()).max(1e-9))
+                                as f32
+                        } else {
+                            ((x - xmin) / (xmax - xmin).max(1e-9)) as f32
+                        };
+                        px + t.clamp(0.0, 1.0) * pw
                     };
                     if kind == Kind::Scatter {
-                        let mut x = xmin;
-                        let mut guard = 0;
-                        while x <= xmax + xstep * 0.5 && guard < 50 {
-                            let p = px + ((x - xmin) / (xmax - xmin)) as f32 * pw;
-                            cv.text(&fmt_num(x, xstep), p - label_w / 2.0, py + ph + asize * 0.3, label_w, asize * 1.4, asize, INK, false, Align::Center);
-                            x += xstep;
-                            guard += 1;
+                        for &x in &xticks {
+                            let p = x_pos(x);
+                            if x_ax.is_some_and(|a| a.child("c:majorGridlines").is_some()) {
+                                cv.line(p, py, p, py + ph, GRID, 0.75);
+                            }
+                            let label = fmt_num_fmt(x, xstep, x_num_fmt.as_deref());
+                            cv.text(&label, p - x_label_w / 2.0, py + ph + asize * 0.3, x_label_w, asize * 1.4, asize, INK, false, Align::Center);
+                        }
+                    }
+                    if kind == Kind::Scatter {
+                        if let Some(title) = x_ax.and_then(|a| a.child("c:title")) {
+                            cv.text(&rich_text(title), px, py + ph + asize * 2.0, pw, asize * 1.6, asize, INK, false, Align::Center);
+                        }
+                        if let Some(title) = val_ax.and_then(|a| a.child("c:title")) {
+                            let before = cv.parts.len();
+                            cv.text(
+                                &rich_text(title),
+                                px - label_w - asize * 1.5 - ph * 0.5,
+                                py + ph * 0.5 - asize * 0.8,
+                                ph,
+                                asize * 1.6,
+                                asize,
+                                INK,
+                                false,
+                                Align::Center,
+                            );
+                            if let Some(part) = cv.parts.get_mut(before) {
+                                part.rot = 270.0;
+                            }
                         }
                     }
                     // Stock charts: a line from each category's low to its high, the close ticked.
@@ -1177,7 +1591,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 } else {
                                     raw
                                 };
-                                let x = if kind == Kind::Scatter { px + ((s.xs.get(i).copied().unwrap_or(i as f64) - xmin) / (xmax - xmin)) as f32 * pw } else { px + slot * (at(i) + 0.5) };
+                                let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { cat_x(i) };
                                 Some((x, vpos(v.clamp(vmin, vmax))))
                             })
                             .collect();
@@ -1225,14 +1639,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                             cv.path(d, None, Some(c), 2.25);
                         }
                         if s.markers && kind != Kind::Area {
-                            let m = 2.5;
                             for (x, y) in &pts {
-                                cv.rect(x - m, y - m, m * 2.0, m * 2.0, Some(c), None);
+                                draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                             }
                         }
                         if show_val {
                             for ((x, y), v) in pts.iter().zip(s.vals.iter().flatten()) {
-                                let t = fmt_num(*v, 0.1);
+                                let t = fmt_num_fmt(*v, 0.1, s.num_fmt.as_deref());
                                 cv.text(&t, x - dsize * 2.0, y - dsize * 1.8, dsize * 4.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
                             }
                         }
@@ -1276,7 +1689,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                     .enumerate()
                                     .map(|(k, &(xv, yv))| {
                                         let x = if kind == Kind::Scatter {
-                                            px + ((xv - xmin) / (xmax - xmin)) as f32 * pw
+                                            x_pos(xv)
                                         } else {
                                             let fx = if flip { ncat as f32 - xv as f32 } else { xv as f32 - 1.0 };
                                             px + slot * (fx + 0.5)
@@ -1297,7 +1710,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 for (s, sec) in overlay.iter().zip(&secondary) {
                     let c = s.line.or(s.color).unwrap_or(accents[0]);
                     let y = |v: f64| if *sec { vpos2(v.clamp(vmin2, vmax2)) } else { vpos(v.clamp(vmin, vmax)) };
-                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((px + slot * (at(i) + 0.5), y(s.vals[i]?)))).collect();
+                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((cat_x(i), y(s.vals[i]?)))).collect();
                     if pts.is_empty() {
                         continue;
                     }
@@ -1305,7 +1718,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     cv.path(d, None, Some(c), 2.25);
                     if s.markers {
                         for (x, y) in &pts {
-                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                            draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                         }
                     }
                 }
@@ -1404,7 +1817,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     cv.path(d, None, Some(c), 2.0);
                     if s.markers {
                         for (x, y) in &pts {
-                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                            draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                         }
                     }
                 }
@@ -1430,6 +1843,37 @@ mod tests {
         assert_eq!(fmt_num(4.5, 0.5), "4.5");
     }
 
+    #[test]
+    fn num_formats_keep_escaped_locale_group_separator_and_source_linking() {
+        assert_eq!(fmt_num_fmt(600_000.0, 1.0, Some(r"#\٬##0")), "600٬000");
+        assert_eq!(fmt_num_fmt(600_000.0, 1.0, Some("#,##0")), "600,000");
+        let linked = crate::xml::parse(
+            br##"<c:numFmt xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" formatCode="#,##0" sourceLinked="1"/>"##,
+        )
+        .unwrap();
+        assert_eq!(
+            chart_num_format(Some(&linked), Some("0.0")),
+            Some("0.0".to_owned())
+        );
+        assert_eq!(
+            chart_num_format(Some(&linked), None),
+            Some("#,##0".to_owned())
+        );
+    }
+
+    #[test]
+    fn chart_value_axis_applies_the_saved_number_format() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let series = ser(0, "Revenue", &[200_000.0, 240_000.0, 280_000.0]);
+        let xml = format!(
+            r##"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{series}</c:barChart><c:catAx/><c:valAx><c:numFmt formatCode="#\٬##0" sourceLinked="0"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"##
+        );
+        let parts = chart_parts(&crate::xml::parse(xml.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let labels = texts(&parts);
+        assert!(labels.iter().any(|t| t == "200٬000"), "{labels:?}");
+    }
+
     use super::*;
 
     const C: &str = r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
@@ -1441,6 +1885,37 @@ mod tests {
 
     fn texts(parts: &[ShapePart]) -> Vec<String> {
         parts.iter().flat_map(|p| p.text.iter()).filter_map(|b| b.as_para()).map(|p| p.text.to_string()).collect()
+    }
+
+    #[test]
+    fn scatter_groups_share_logarithmic_axes_and_render_axis_titles() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let series = |idx: usize, name: &str, xs: &[f64], ys: &[f64]| {
+            let pts = |values: &[f64]| {
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+                    .collect::<String>()
+            };
+            format!(
+                r#"<c:ser><c:idx val="{idx}"/><c:tx><c:v>{name}</c:v></c:tx><c:xVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:yVal></c:ser>"#,
+                pts(xs),
+                pts(ys)
+            )
+        };
+        let xml = format!(
+            r##"<c:chartSpace {C}><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/>{}<c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:scatterChart><c:scatterStyle val="lineMarker"/>{}<c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:valAx><c:axId val="10"/><c:axPos val="b"/><c:scaling><c:logBase val="10"/><c:min val="10000"/><c:max val="10000000"/></c:scaling><c:numFmt formatCode="0.00E+00" sourceLinked="0"/><c:title><c:tx><c:rich><a:p><a:r><a:t>Frequency (Hz)</a:t></a:r></a:p></c:rich></c:tx></c:title><c:majorGridlines/></c:valAx><c:valAx><c:axId val="20"/><c:axPos val="l"/><c:scaling><c:min val="-35"/><c:max val="5"/></c:scaling><c:majorUnit val="5"/><c:title><c:tx><c:rich><a:p><a:r><a:t>Output Voltage (dB)</a:t></a:r></a:p></c:rich></c:tx></c:title><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="r"/></c:legend></c:chart></c:chartSpace>"##,
+            series(0, "Vout(dB)", &[10000.0, 10000000.0], &[0.0, -30.0]),
+            series(1, "(-3dB)", &[10000.0, 2850000.0, 2850000.0], &[-3.0, -3.0, -35.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(xml.as_bytes()).unwrap(), 500.0, 300.0, &none, accents);
+        let labels = texts(&parts);
+        for expected in ["Vout(dB)", "(-3dB)", "1.00E+04", "1.00E+05", "1.00E+06", "1.00E+07", "Frequency (Hz)", "Output Voltage (dB)"] {
+            assert!(labels.iter().any(|label| label == expected), "missing {expected:?}: {labels:?}");
+        }
+        assert!(parts.iter().any(|part| matches!(part.geom, Geom::Paths(..)) && part.line == Some(accents[1])));
     }
 
     /// A line group after a column group shares its axes and legend; radar charts draw a
@@ -1524,6 +1999,136 @@ mod tests {
         assert_eq!(slices, 3);
         let t = texts(&parts);
         assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn date_categories_show_their_dates() {
+        // Serial 37261 is 5 January 2002 in Excel's 1900 date system (Word's date axis labels).
+        assert_eq!(fmt_date(37261.0, "m/d/yyyy"), "1/5/2002");
+        assert_eq!(fmt_date(37262.0, "m/d/yyyy"), "1/6/2002");
+        assert_eq!(fmt_date(45292.0, r#"mmm d, yy"#), "Jan 1, 24");
+        assert_eq!(fmt_date(45292.0, r#"yyyy "y" m"#), "2024 y 1", "quoted text passes through");
+        assert!(is_date_code("d-mmm") && !is_date_code(r#"0.0 "d""#) && !is_date_code("#,##0"));
+    }
+
+    #[test]
+    fn date_category_labels_follow_midpoint_crossing_ticks() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:areaChart>{}</c:areaChart><c:catAx/><c:valAx><c:crossBetween val="midCat"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            r#"<c:ser><c:tx><c:v>Series</c:v></c:tx><c:cat><c:numRef><c:numCache><c:formatCode>m/d/yyyy</c:formatCode><c:pt idx="0"><c:v>37261</c:v></c:pt><c:pt idx="1"><c:v>37262</c:v></c:pt></c:numCache></c:numRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>5</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let label = |wanted: &str| parts.iter().find(|part| part.text.iter().any(|b| b.as_para().is_some_and(|p| p.text.to_string() == wanted))).unwrap();
+        let first = label("1/5/2002");
+        let last = label("1/6/2002");
+        assert!(first.rect[0] < 0.04, "first date sits at first category tick: {:?}", first.rect);
+        assert!(last.rect[0] + last.rect[2] > 0.95, "last date sits at final category tick: {:?}", last.rect);
+    }
+
+    #[test]
+    fn value_axis_uses_its_explicit_font_size_for_labels() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{}</c:barChart><c:catAx/><c:valAx><c:txPr><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            ser(0, "A", &[1.0, 2.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let zero = parts.iter().filter_map(|part| part.text.iter().find_map(|b| b.as_para()))
+            .find(|para| para.text.to_string() == "0").expect("zero axis label");
+        assert_eq!(zero.mark.size, Some(36), "18pt OOXML axis labels");
+    }
+
+    #[test]
+    fn automatic_value_axis_follows_the_data_range() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let labels = |x: String| {
+            let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 300.0, &none, accents);
+            texts(&parts)
+        };
+        // Data in the top sixth of their range (5 and 6): the axis starts at 4.4, as Word's does.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:areaChart>{}</c:areaChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[5.0, 6.0]));
+        let t = labels(x);
+        assert!(t.contains(&"4.4".to_string()) && t.contains(&"6.2".to_string()), "{t:?}");
+        // A fixed minimum keeps the automatic major unit for its length: -35..5 gets 5-point steps.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:lineChart>{}</c:lineChart><c:catAx/><c:valAx><c:scaling><c:min val="-35"/></c:scaling></c:valAx></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[0.0, -30.0]));
+        let t = labels(x);
+        assert!(t.contains(&"-15".to_string()) && t.contains(&"-5".to_string()) && t.contains(&"-35".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn placeholder_title_follows_its_text_properties() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        // Several series and no title text: Word shows "Chart Title", regular when its properties say so.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:title><c:txPr><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr></a:p></c:txPr></c:title><c:plotArea><c:barChart>{}{}</c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]), ser(1, "B", &[2.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let title = parts.iter().filter_map(|p| p.text.iter().find_map(|b| b.as_para())).find(|p| p.text.to_string() == "Chart Title").expect("the placeholder title");
+        assert_eq!(title.mark.bold, Some(false));
+    }
+
+    #[test]
+    fn plot_area_insets_leave_a_quarter_of_a_chart_width_at_the_right() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // One category, one column, no legend: the column is centred in the single slot and
+        // (with a gap of 150%) a bar is 1/2.5 of the slot, so the plot's right edge follows.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}</c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 300.0, &none, accents);
+        let bar = parts.iter().find(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[0])).expect("the column").rect;
+        let (slot, centre) = (bar[2] * 2.5, bar[0] + bar[2] / 2.0);
+        let right = centre + slot / 2.0;
+        assert!((right - 0.975).abs() < 0.002, "plot right edge at {right} of the chart width");
+    }
+
+    #[test]
+    fn manual_legend_box_lays_its_entries_out_across_and_centred() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        // A wide, short legend box (like Excel's full-width legend): one row of entries, centred in it.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart>{}{}{}</c:barChart><c:catAx/><c:valAx/></c:plotArea><c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0"/><c:y val="0.1"/><c:w val="1"/><c:h val="0.2"/></c:manualLayout></c:layout></c:legend></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]), ser(1, "B", &[2.0]), ser(2, "C", &[3.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let entries: Vec<&ShapePart> = ["A", "B", "C"].iter().map(|n| parts.iter().find(|p| p.text.iter().any(|b| b.as_para().is_some_and(|p| p.text.to_string() == *n))).expect(n)).collect();
+        assert!(entries.iter().all(|p| (p.rect[1] - entries[0].rect[1]).abs() < 1e-4), "one row");
+        let (first, last) = (entries[0].rect[0], entries[2].rect[0]);
+        assert!(first > 0.2 && last < 0.8, "centred across the box: {first} .. {last}");
+    }
+
+    #[test]
+    fn line_markers_follow_their_symbol_and_legend_keys_show_the_line() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // Series 1 names a diamond of 8pt; series 2 is automatic, which draws a square.
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:lineChart>{}{}</c:lineChart><c:catAx/><c:valAx/></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#,
+            ser(0, "Diamonds", &[1.0, 2.0]).replace("</c:tx>", r#"</c:tx><c:marker><c:symbol val="diamond"/><c:size val="8"/></c:marker>"#),
+            ser(1, "Auto", &[2.0, 1.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        // Diamonds are filled paths, squares are rectangles; each series has two points and a legend key.
+        let diamonds = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill == Some(accents[0]) && p.line.is_none()).count();
+        let squares = parts.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[1])).count();
+        assert_eq!((diamonds, squares), (3, 3), "{:?}", parts.iter().map(|p| (p.fill, p.line)).collect::<Vec<_>>());
+        // The series' line and its legend key's line sample, both in the series colour.
+        assert_eq!(parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(accents[0]) && p.fill.is_none()).count(), 2);
+    }
+
+    #[test]
+    fn column_overlap_and_gap_width_set_the_bar_pitch() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // Two bars per cluster overlapping by 27% of a bar, clusters 219% of a bar apart.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}{}<c:gapWidth val="219"/><c:overlap val="-27"/></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0, 2.0]), ser(1, "B", &[1.0, 2.0]));
+        let cs = crate::xml::parse(x.as_bytes()).unwrap();
+        let parts = chart_parts(&cs, 400.0, 200.0, &none, accents);
+        let bar = |fill: u32, cat: usize| parts.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(fill) && p.rect[3] > 0.05).nth(cat).map(|p| p.rect).unwrap();
+        let (a0, b0, a1) = (bar(accents[0], 0), bar(accents[1], 0), bar(accents[0], 1));
+        let bw = a0[2];
+        assert!(((b0[0] - a0[0]) / bw - 1.27).abs() < 0.01, "{a0:?} {b0:?}");
+        assert!(((a1[0] - a0[0]) / bw - 4.46).abs() < 0.02, "{a0:?} {a1:?}");
     }
 
     #[test]
