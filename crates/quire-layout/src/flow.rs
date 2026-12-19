@@ -2572,8 +2572,9 @@ impl<'a> Paginator<'a> {
                 // moving it would only leave a blank page behind it. Not one that starts below the
                 // bottom margin (after a line whose spacing hangs past it): that one moves on, and
                 // its break then starts another page (measured in Word).
-                // An empty paragraph that only ends its section stays on a full page too.
-                let section_mark = para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
+                // A section mark alone stays on a full page, including the empty final line
+                // after a manual line break. The preceding break itself must still fit.
+                let section_mark = para.section.is_some() && end + 1 == n && pl.lines[end].clusters.is_empty();
                 let room = self.bottom - self.footnote_h - notes_h - extra;
                 // (A break opening a paragraph with more to come doesn't count its space before; a
                 // paragraph that is only a break does.)

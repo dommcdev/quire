@@ -4794,6 +4794,24 @@ fn unknown_fonts_fall_back_to_calibri_metrics() {
 /// an empty paragraph ending a continuous section takes no height, even before columns; and a
 /// break on the last paragraph lays out the last section (all measured in Word).
 #[test]
+fn trailing_section_mark_does_not_make_a_blank_page() {
+    for (tail, pages) in [("", 2), ("text", 3), ("\n", 3)] {
+        let mut d = doc(&[]);
+        let mut p = Paragraph::new(&format!("First\n\n\n{tail}"), Arc::default());
+        p.props.line = Some(LineSpacing::Exact(400));
+        p.props.widow_control = Some(false);
+        p.section = Some(Arc::new(Section {
+            page_h: 1440 + 3 * 400,
+            margin_top: 720,
+            margin_bottom: 720,
+            ..Default::default()
+        }));
+        d.body = vec![Block::para(p), Block::para(Paragraph::new("Next section", Arc::default()))];
+        assert_eq!(Engine::new().layout(&d).pages.len(), pages, "tail {tail:?}");
+    }
+}
+
+#[test]
 fn page_break_lines_and_section_marks() {
     let single_tnr = |d: &mut Document| single(d, "Times New Roman", 24);
     let mut d = doc(&[]);
