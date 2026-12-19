@@ -1,5 +1,6 @@
 //! DOCX → model.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -1143,7 +1144,8 @@ impl Reader<'_> {
                     && let Some((open, close)) = wrap_xml_tags(e)
                 {
                     let start = out.len();
-                    self.read_blocks(c, out, fields, top);
+                    let bound = super::databind::bound_content(self.pkg, e, c);
+                    self.read_blocks(bound.as_ref().unwrap_or(c), out, fields, top);
                     if out.len() > start {
                         out[start].push_sdt_open(open, close);
                         if let Some(last) = out.last_mut() {
@@ -1173,11 +1175,12 @@ impl Reader<'_> {
         let props = e.child("w:tblPr").map(|p| self.read_tblpr(p)).unwrap_or_default();
         let grid = e.child("w:tblGrid").map(|g| g.children_named("w:gridCol").map(|c| c.int("w:w").unwrap_or(0) as i32).collect()).unwrap_or_default();
         let mut rows = Vec::new();
-        // Collect rows with any enclosing row-level <w:sdt>/<w:customXml> wrapper boundaries.
-        fn collect_wrapped<'a>(parent: &'a El, target: &str, out: &mut Vec<(&'a El, Option<Arc<SdtWrap>>)>) {
+        // Collect rows with any enclosing row-level <w:sdt>/<w:customXml> wrapper boundaries. A
+        // bound cell-level control yields the cell it shows.
+        fn collect_wrapped<'a>(pkg: &Package, parent: &'a El, target: &str, out: &mut Vec<(Cow<'a, El>, Option<Arc<SdtWrap>>)>) {
             for c in parent.elements() {
                 if c.name == target {
-                    out.push((c, None));
+                    out.push((Cow::Borrowed(c), None));
                 } else if matches!(c.name.as_str(), "w:sdt" | "w:customXml") {
                     let cont = if c.name == "w:sdt" {
                         match c.child("w:sdtContent") {
@@ -1188,7 +1191,14 @@ impl Reader<'_> {
                         c
                     };
                     let start = out.len();
-                    collect_wrapped(cont, target, out);
+                    let bound = match cont.child(target) {
+                        Some(tc) if target == "w:tc" && c.name == "w:sdt" => super::databind::bound_cell(pkg, c, tc),
+                        _ => None,
+                    };
+                    match bound {
+                        Some(tc) => out.push((Cow::Owned(tc), None)),
+                        None => collect_wrapped(pkg, cont, target, out),
+                    }
                     if out.len() > start
                         && let Some((open, close)) = wrap_xml_tags(c)
                     {
@@ -1201,7 +1211,7 @@ impl Reader<'_> {
             }
         }
         let mut row_els = Vec::new();
-        collect_wrapped(e, "w:tr", &mut row_els);
+        collect_wrapped(self.pkg, e, "w:tr", &mut row_els);
         for (tr, row_sdt) in row_els {
             let mut rp = RowProps { sdt: row_sdt, ..Default::default() };
             if let Some(trpr) = tr.child("w:trPr") {
@@ -1228,7 +1238,7 @@ impl Reader<'_> {
             }
             let mut cells = Vec::new();
             let mut tc_els = Vec::new();
-            collect_wrapped(tr, "w:tc", &mut tc_els);
+            collect_wrapped(self.pkg, &tr, "w:tc", &mut tc_els);
             for (tc, cell_sdt) in tc_els {
                 let mut cp = CellProps { grid_span: 1, sdt: cell_sdt, ..Default::default() };
                 if let Some(tcpr) = tc.child("w:tcPr") {
@@ -1266,7 +1276,7 @@ impl Reader<'_> {
                     cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]);
                 }
                 let mut blocks = Vec::new();
-                self.read_blocks(tc, &mut blocks, fields, false);
+                self.read_blocks(&tc, &mut blocks, fields, false);
                 if !matches!(blocks.last(), Some(Block::Para(_))) {
                     blocks.push(Block::para(Paragraph::default()));
                 }
@@ -1399,6 +1409,8 @@ impl Reader<'_> {
                 }
                 "w:sdt" => {
                     if let Some(c) = e.child("w:sdtContent") {
+                        let bound = super::databind::bound_inline(self.pkg, e, c);
+                        let c = bound.as_ref().unwrap_or(c);
                         let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
                         if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
                             let id = self.next_wrap_id;

@@ -6,6 +6,7 @@
 //! definitions and images we didn't touch are re-emitted from their original XML.
 
 mod chart;
+mod databind;
 mod read;
 pub mod validate;
 mod write;
