@@ -96,6 +96,7 @@ fn other_format(f: &str, n: u32) -> String {
         "russianLower" => repeat(&['а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'к', 'л', 'м', 'н', 'о', 'п', 'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'э', 'ю', 'я']),
         "russianUpper" => repeat(&['А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'К', 'Л', 'М', 'Н', 'О', 'П', 'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Э', 'Ю', 'Я']),
         "arabicAlpha" => repeat(&['أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي']),
+        "arabicAbjad" => repeat(&['أ', 'ب', 'ج', 'د', 'ه', 'و', 'ز', 'ح', 'ط', 'ي', 'ك', 'ل', 'م', 'ن', 'س', 'ع', 'ف', 'ص', 'ق', 'ر', 'ش', 'ت', 'ث', 'خ', 'ذ', 'ض', 'ظ', 'غ']),
         "hebrew2" => repeat(&['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת']),
         "hebrew1" if (1..1000).contains(&n) => hebrew_numeral(n),
         _ => n.to_string(),
@@ -631,6 +632,7 @@ mod tests {
         assert_eq!((f("chineseCounting", 10), f("chineseCounting", 21), f("chineseCounting", 105)), ("十".into(), "二十一".into(), "一百〇五".into()));
         assert_eq!((f("ideographLegalTraditional", 10), f("ideographLegalTraditional", 11)), ("壹拾".into(), "壹拾壹".into()));
         assert_eq!((f("ideographTraditional", 2), f("russianLower", 29), f("hebrew1", 15)), ("乙".into(), "аа".into(), "טו".into()));
+        assert_eq!((f("arabicAbjad", 1), f("arabicAbjad", 3), f("arabicAbjad", 29)), ("أ".into(), "ج".into(), "أأ".into()));
         assert_eq!(f("someFutureFormat", 7), "7");
     }
 
