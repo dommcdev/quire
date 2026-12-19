@@ -249,6 +249,10 @@ fn wp_ascent(wp: bool, m: &LineMetrics, size: f32) -> f32 {
     }
 }
 
+fn run_width_scale(scale: Option<u16>) -> f32 {
+    scale.map_or(1.0, |v| (f32::from(v) / 100.0).clamp(0.1, 6.0))
+}
+
 impl Shaper {
     pub fn new() -> Shaper {
         Shaper {
@@ -285,7 +289,7 @@ impl Shaper {
             Some((_, alt)) if !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
             _ => name,
         };
-        let family = self.fonts.resolve(&name);
+        let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
         let (size, shift) = match vert {
@@ -346,7 +350,7 @@ impl Shaper {
             line_size: full,
             raise,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
-            scale_x: c.scale.map_or(1.0, |v| (v as f32 / 100.0).clamp(0.1, 6.0)),
+            scale_x: run_width_scale(c.scale) * font_scale,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             fx: text_effects(&c, size),
             link: c.link.clone(),
@@ -432,8 +436,13 @@ impl Shaper {
                 };
                 let ea_st = ea.filter(|n| !n.is_empty() && para.text[r.clone()].chars().any(is_east_asian)).map(|n| {
                     let name = crate::metric_override::english_name(&n).to_owned();
-                    let family = self.fonts.resolve(&name);
-                    DrawStyle { family, metrics: crate::metric_override::key_for(&name, family), ..st.clone() }
+                    let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
+                    DrawStyle {
+                        family,
+                        metrics: crate::metric_override::key_for(&name, family),
+                        scale_x: run_width_scale(c.scale) * font_scale,
+                        ..st.clone()
+                    }
                 });
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
                 let latin = intern(st);
@@ -834,7 +843,7 @@ impl Shaper {
             st.css_descent = m.1;
             st.underline_pos = m.2;
             st.underline_thickness = m.3;
-            st.leader_adv = m.4;
+            st.leader_adv = m.4.map(|advance| advance * st.scale_x);
         }
         Shaped {
             text,
@@ -935,7 +944,8 @@ impl Shaper {
                     })
                     .collect::<Vec<_>>()
             })
-            .sum()
+            .sum::<f32>()
+            * st.scale_x
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the

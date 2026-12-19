@@ -4820,6 +4820,57 @@ fn unknown_fonts_fall_back_to_calibri_metrics() {
     assert_eq!(eng.shaper.fonts.resolve("CG Times"), eng.shaper.fonts.default_serif);
 }
 
+#[test]
+fn missing_arial_narrow_condenses_the_fallback_without_changing_line_height() {
+    use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride};
+    use quire_layout::fonts::BUNDLED;
+
+    let mut eng = Engine::new();
+    // Control which families are available without depending on system fonts.
+    let fonts = &mut eng.shaper.fonts.fcx.collection;
+    *fonts = Collection::new(CollectionOptions {
+        system_fonts: false,
+        ..Default::default()
+    });
+    let face = |family_name| FontInfoOverride {
+        family_name: Some(family_name),
+        ..Default::default()
+    };
+    let data = Blob::new(Arc::new(BUNDLED[0]));
+    fonts.register_fonts(data.clone(), Some(face("Arial")));
+
+    let text = "A sample of narrow text.";
+    let mut d = doc(&[(text, None)]);
+    single(&mut d, "Arial", 24);
+    let arial = first_line(&eng.layout(&d));
+    single(&mut d, "Arial Narrow", 24);
+    let fallback = first_line(&eng.layout(&d));
+    assert!((fallback.height - arial.height).abs() < 0.01);
+    let width = |line: &LineBox| line.right - line.left;
+    assert!((width(&fallback) - 0.82 * width(&arial)).abs() < 0.01);
+
+    let props = CharProps { scale: Some(125), ..Default::default() };
+    let (style, _) = eng.shaper.draw_style(&d, None, &props);
+    assert_eq!(style.family, "Arial");
+    assert!((eng.shaper.measure(text, &style) - 1.25 * width(&fallback)).abs() < 0.01);
+
+    let mut native = Engine::new();
+    let fonts = &mut native.shaper.fonts.fcx.collection;
+    *fonts = eng.shaper.fonts.fcx.collection.clone();
+    fonts.register_fonts(data.clone(), Some(face("Liberation Sans Narrow")));
+    let (style, _) = native.shaper.draw_style(&d, None, &props);
+    assert_eq!(style.family, "Liberation Sans Narrow");
+    assert_eq!(style.scale_x, 1.25);
+
+    let mut installed = Engine::new();
+    let fonts = &mut installed.shaper.fonts.fcx.collection;
+    *fonts = native.shaper.fonts.fcx.collection.clone();
+    fonts.register_fonts(data, Some(face("Arial Narrow")));
+    let (style, _) = installed.shaper.draw_style(&d, None, &props);
+    assert_eq!(style.family, "Arial Narrow");
+    assert_eq!(style.scale_x, 1.25);
+}
+
 /// A paragraph holding only a page break that starts below the bottom margin (after a
 /// double-spaced line whose spacing hangs past it) moves on, and its break starts another page;
 /// an empty paragraph ending a continuous section takes no height, even before columns; and a
