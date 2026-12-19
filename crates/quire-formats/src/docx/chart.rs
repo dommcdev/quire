@@ -196,6 +196,25 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
     };
     // Take the positive (first) section of multi-section format codes.
     let sec = raw.split(';').next().unwrap_or(raw);
+    if let Some((_, exponent)) = sec.split_once('E').or_else(|| sec.split_once('e')) {
+        let decimals = sec
+            .split_once('.')
+            .map(|(_, frac)| frac.chars().take_while(|&c| c == '0' || c == '#').count())
+            .unwrap_or(0);
+        let scientific = format!("{:.*E}", decimals, v);
+        if let Some((mantissa, exp)) = scientific.split_once('E') {
+            let power: i32 = exp.parse().unwrap_or(0);
+            let sign = if exponent.starts_with('-') {
+                if power < 0 { "-" } else { "" }
+            } else if power < 0 {
+                "-"
+            } else {
+                "+"
+            };
+            let width = exponent.chars().skip(1).take_while(|&c| c == '0').count().max(1);
+            return format!("{mantissa}E{sign}{:0width$}", power.abs(), width = width);
+        }
+    }
     let is_pct = sec.contains('%');
     let v_scaled = if is_pct { v * 100.0 } else { v };
     let currency = ["$", "€", "£", "¥"].into_iter().find(|sym| sec.contains(sym));
@@ -415,6 +434,53 @@ fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
         }
     });
     (vmin, vmax, step)
+}
+
+/// Returns the bounds and major ticks for a logarithmic value axis. OOXML bounds remain
+/// in data units; the automatic bounds and major unit are powers/intervals in log space.
+fn log_axis_scale(
+    lo: f64,
+    hi: f64,
+    ax: Option<&El>,
+    base: f64,
+) -> (f64, f64, Vec<f64>) {
+    let log_base = base.ln();
+    let lo_data = [lo, hi]
+        .into_iter()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let hi_data = [lo, hi]
+        .into_iter()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(0.0, f64::max);
+    let lo_data = if lo_data.is_finite() { lo_data } else { 1.0 };
+    let hi_data = if hi_data > lo_data { hi_data } else { lo_data * base };
+    let min = ax
+        .and_then(|a| a.child("c:scaling"))
+        .and_then(|s| val(s, "c:min"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or_else(|| base.powf((lo_data.ln() / log_base).floor()));
+    let max = ax
+        .and_then(|a| a.child("c:scaling"))
+        .and_then(|s| val(s, "c:max"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > min)
+        .unwrap_or_else(|| base.powf((hi_data.ln() / log_base).ceil()));
+    let major = ax
+        .and_then(|a| val(a, "c:majorUnit"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(1.0);
+    let start = (min.ln() / log_base - 1e-9).ceil();
+    let end = (max.ln() / log_base + 1e-9).floor();
+    let mut ticks = Vec::new();
+    let mut power = start;
+    while power <= end && ticks.len() < 100 {
+        ticks.push(base.powf(power));
+        power += major;
+    }
+    (min, max, ticks)
 }
 
 /// Builds an SVG path through `pts`; when `smooth` is true and there are ≥3 points, emits
@@ -746,7 +812,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     }
     series
     };
-    let series = read_series(group, kind, 0);
+    let mut series = read_series(group, kind, 0);
     // Combination charts: line groups after a column or area group share its axes.
     // Lines on another value axis than the columns' go on a secondary axis at the right.
     let val_axis = |g: &El| g.children_named("c:axId").last().and_then(|a| a.attr("val")).map(str::to_owned);
@@ -758,6 +824,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let second = val_axis(g).is_some() && val_axis(g) != val_axis(group);
             secondary.extend(std::iter::repeat_n(second, more.len()));
             overlay.extend(more);
+        }
+    }
+    // Scatter plots can be split across several chart groups while sharing the same
+    // x/y axes (for example, a measured response and its -3 dB reference line).
+    if kind == Kind::Scatter {
+        for g in groups.iter().skip(1).filter(|g| g.name == group.name) {
+            series.extend(read_series(g, kind, series.len()));
         }
     }
     if series.is_empty() {
@@ -959,11 +1032,33 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 .as_deref()
                 .and_then(|id| val_axes.iter().copied().find(|a| val(a, "c:axId").as_deref() == Some(id)))
                 .or_else(|| val_axes.first().copied());
+            let x_ax = if kind == Kind::Scatter {
+                group
+                    .children_named("c:axId")
+                    .next()
+                    .and_then(|id| id.attr("val"))
+                    .and_then(|id| {
+                        val_axes
+                            .iter()
+                            .copied()
+                            .find(|a| val(a, "c:axId").as_deref() == Some(id))
+                    })
+            } else {
+                None
+            };
             let val_ax2 = val_axes.iter().copied().find(|&a| val_ax.is_none_or(|p| !std::ptr::eq(a, p)));
             let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
             // The value axis runs along the plot's height (its width for bar charts), less the
             // category labels'.
-            let axis_len = if horizontal { pw * 0.5 } else { ph - 9.0 * 1.8 };
+            let axis_len = if horizontal {
+                pw * 0.5
+            } else if kind == Kind::Scatter {
+                // Scatter charts commonly place eight or more vertical-axis labels in the
+                // same height; their saved manual plot area has more room than auto charts.
+                ph * 1.8
+            } else {
+                ph - 9.0 * 1.8
+            };
             let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, axis_len);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
@@ -986,11 +1081,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     .flat_map(|s| s.vals.iter().flatten().copied())
                     .filter(|&v| v > 0.0)
                     .fold(0.0f64, f64::max);
-                let k0 = if min_pos.is_finite() { min_pos.log(base).floor() as i32 } else { 0 };
-                let k1 = if max_pos > 0.0 { (max_pos.log(base).ceil() as i32).max(k0 + 1) } else { k0 + 2 };
-                let lo_l = base.powi(k0);
-                let hi_l = base.powi(k1);
-                let ts: Vec<f64> = (k0..=k1.min(k0 + 20)).map(|k| base.powi(k)).collect();
+                let (lo_l, hi_l, ts) = log_axis_scale(min_pos, max_pos, val_ax, base);
                 (lo_l, hi_l, 1.0, ts)
             } else {
                 // A 100%-stacked chart's axis runs exactly to 100%.
@@ -1193,20 +1284,88 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     }
                 }
                 Kind::Line | Kind::Area | Kind::Scatter => {
-                    let (xmin, xmax, xstep) = if kind == Kind::Scatter {
-                        let xs: Vec<f64> = series.iter().flat_map(|s| s.xs.iter().copied()).collect();
-                        nice_axis(xs.iter().copied().fold(f64::MAX, f64::min).min(0.0), xs.iter().copied().fold(f64::MIN, f64::max).max(1.0))
+                    let xs: Vec<f64> = series.iter().flat_map(|s| s.xs.iter().copied()).filter(|x| x.is_finite()).collect();
+                    let x_data_min = xs.iter().copied().fold(f64::INFINITY, f64::min);
+                    let x_data_max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let x_log_base = x_ax
+                        .and_then(|a| a.child("c:scaling"))
+                        .and_then(|s| val(s, "c:logBase"))
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|b| *b > 1.0);
+                    let (xmin, xmax, xticks, xstep) = if kind == Kind::Scatter {
+                        if let Some(base) = x_log_base {
+                            let (min, max, ticks) = log_axis_scale(x_data_min, x_data_max, x_ax, base);
+                            (min, max, ticks, 1.0)
+                        } else {
+                            let (min, max, step) = axis_scale(
+                                x_data_min,
+                                x_data_max,
+                                x_ax,
+                                pw,
+                            );
+                            let mut ticks = Vec::new();
+                            let mut x = min;
+                            while x <= max + step * 0.5 && ticks.len() < 100 {
+                                ticks.push(x);
+                                x += step;
+                            }
+                            (min, max, ticks, step)
+                        }
                     } else {
-                        (0.0, 1.0, 1.0)
+                        (0.0, 1.0, Vec::new(), 1.0)
+                    };
+                    let x_num_fmt = chart_num_format(x_ax.and_then(|a| a.child("c:numFmt")), None);
+                    let x_label_w = if x_num_fmt
+                        .as_deref()
+                        .is_some_and(|fmt| fmt.contains('E') || fmt.contains('e'))
+                    {
+                        let examples = xticks.iter().map(|&x| {
+                            fmt_num_fmt(x, xstep, x_num_fmt.as_deref()).chars().count()
+                        });
+                        examples.max().unwrap_or(1) as f32 * asize * 0.6 + asize * 1.4
+                    } else {
+                        label_w
+                    };
+                    let x_pos = |x: f64| -> f32 {
+                        let t = if let Some(base) = x_log_base {
+                            ((x.max(xmin).ln() / base.ln() - xmin.ln() / base.ln())
+                                / (xmax.ln() / base.ln() - xmin.ln() / base.ln()).max(1e-9))
+                                as f32
+                        } else {
+                            ((x - xmin) / (xmax - xmin).max(1e-9)) as f32
+                        };
+                        px + t.clamp(0.0, 1.0) * pw
                     };
                     if kind == Kind::Scatter {
-                        let mut x = xmin;
-                        let mut guard = 0;
-                        while x <= xmax + xstep * 0.5 && guard < 50 {
-                            let p = px + ((x - xmin) / (xmax - xmin)) as f32 * pw;
-                            cv.text(&fmt_num(x, xstep), p - label_w / 2.0, py + ph + asize * 0.3, label_w, asize * 1.4, asize, INK, false, Align::Center);
-                            x += xstep;
-                            guard += 1;
+                        for &x in &xticks {
+                            let p = x_pos(x);
+                            if x_ax.is_some_and(|a| a.child("c:majorGridlines").is_some()) {
+                                cv.line(p, py, p, py + ph, GRID, 0.75);
+                            }
+                            let label = fmt_num_fmt(x, xstep, x_num_fmt.as_deref());
+                            cv.text(&label, p - x_label_w / 2.0, py + ph + asize * 0.3, x_label_w, asize * 1.4, asize, INK, false, Align::Center);
+                        }
+                    }
+                    if kind == Kind::Scatter {
+                        if let Some(title) = x_ax.and_then(|a| a.child("c:title")) {
+                            cv.text(&rich_text(title), px, py + ph + asize * 2.0, pw, asize * 1.6, asize, INK, false, Align::Center);
+                        }
+                        if let Some(title) = val_ax.and_then(|a| a.child("c:title")) {
+                            let before = cv.parts.len();
+                            cv.text(
+                                &rich_text(title),
+                                px - label_w - asize * 1.5 - ph * 0.5,
+                                py + ph * 0.5 - asize * 0.8,
+                                ph,
+                                asize * 1.6,
+                                asize,
+                                INK,
+                                false,
+                                Align::Center,
+                            );
+                            if let Some(part) = cv.parts.get_mut(before) {
+                                part.rot = 270.0;
+                            }
                         }
                     }
                     // Stock charts: a line from each category's low to its high, the close ticked.
@@ -1237,7 +1396,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 } else {
                                     raw
                                 };
-                                let x = if kind == Kind::Scatter { px + ((s.xs.get(i).copied().unwrap_or(i as f64) - xmin) / (xmax - xmin)) as f32 * pw } else { px + slot * (at(i) + 0.5) };
+                                let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { px + slot * (at(i) + 0.5) };
                                 Some((x, vpos(v.clamp(vmin, vmax))))
                             })
                             .collect();
@@ -1336,7 +1495,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                     .enumerate()
                                     .map(|(k, &(xv, yv))| {
                                         let x = if kind == Kind::Scatter {
-                                            px + ((xv - xmin) / (xmax - xmin)) as f32 * pw
+                                            x_pos(xv)
                                         } else {
                                             let fx = if flip { ncat as f32 - xv as f32 } else { xv as f32 - 1.0 };
                                             px + slot * (fx + 0.5)
@@ -1532,6 +1691,37 @@ mod tests {
 
     fn texts(parts: &[ShapePart]) -> Vec<String> {
         parts.iter().flat_map(|p| p.text.iter()).filter_map(|b| b.as_para()).map(|p| p.text.to_string()).collect()
+    }
+
+    #[test]
+    fn scatter_groups_share_logarithmic_axes_and_render_axis_titles() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let series = |idx: usize, name: &str, xs: &[f64], ys: &[f64]| {
+            let pts = |values: &[f64]| {
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+                    .collect::<String>()
+            };
+            format!(
+                r#"<c:ser><c:idx val="{idx}"/><c:tx><c:v>{name}</c:v></c:tx><c:xVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache>{}</c:numCache></c:numRef></c:yVal></c:ser>"#,
+                pts(xs),
+                pts(ys)
+            )
+        };
+        let xml = format!(
+            r##"<c:chartSpace {C}><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val="lineMarker"/>{}<c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:scatterChart><c:scatterStyle val="lineMarker"/>{}<c:axId val="10"/><c:axId val="20"/></c:scatterChart><c:valAx><c:axId val="10"/><c:axPos val="b"/><c:scaling><c:logBase val="10"/><c:min val="10000"/><c:max val="10000000"/></c:scaling><c:numFmt formatCode="0.00E+00" sourceLinked="0"/><c:title><c:tx><c:rich><a:p><a:r><a:t>Frequency (Hz)</a:t></a:r></a:p></c:rich></c:tx></c:title><c:majorGridlines/></c:valAx><c:valAx><c:axId val="20"/><c:axPos val="l"/><c:scaling><c:min val="-35"/><c:max val="5"/></c:scaling><c:majorUnit val="5"/><c:title><c:tx><c:rich><a:p><a:r><a:t>Output Voltage (dB)</a:t></a:r></a:p></c:rich></c:tx></c:title><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="r"/></c:legend></c:chart></c:chartSpace>"##,
+            series(0, "Vout(dB)", &[10000.0, 10000000.0], &[0.0, -30.0]),
+            series(1, "(-3dB)", &[10000.0, 2850000.0, 2850000.0], &[-3.0, -3.0, -35.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(xml.as_bytes()).unwrap(), 500.0, 300.0, &none, accents);
+        let labels = texts(&parts);
+        for expected in ["Vout(dB)", "(-3dB)", "1.00E+04", "1.00E+05", "1.00E+06", "1.00E+07", "Frequency (Hz)", "Output Voltage (dB)"] {
+            assert!(labels.iter().any(|label| label == expected), "missing {expected:?}: {labels:?}");
+        }
+        assert!(parts.iter().any(|part| matches!(part.geom, Geom::Paths(..)) && part.line == Some(accents[1])));
     }
 
     /// A line group after a column group shares its axes and legend; radar charts draw a
