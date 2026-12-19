@@ -2106,28 +2106,50 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             if cx <= 0 || cy <= 0 {
                 return None;
             }
-            let (ox, oy) = grp.attr("coordorigin").and_then(parse_pair_f32).unwrap_or((0.0, 0.0));
+            let (ox, oy) = grp.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
             let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
             let (sw, sh) = (sw.max(1.0), sh.max(1.0));
+            // Children, and groups inside groups, in document order (z-order). Each child's
+            // coordinates map to this group's by `[sx, tx, sy, ty]` (x' = sx * x + tx), with its
+            // parent's origin and size `[ox, oy, sw, sh]` as the defaults for missing boxes.
             let mut parts = Vec::new();
-            for ch in grp.elements() {
-                if !matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
+            let mut stack: Vec<(&El, [f32; 4], [f32; 4])> = Vec::new();
+            let ident = [1.0, 0.0, 1.0, 0.0];
+            stack.extend(grp.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, ident, [ox, oy, sw, sh])));
+            while let Some((el, [sx, tx, sy, ty], [dox, doy, dsw, dsh])) = stack.pop() {
+                if el.name == "v:group" {
+                    let cstyle = parse_css(el.attr("style"));
+                    let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
+                    // A lone `coordorigin` value is its x (Word reads the y as 0).
+                    let (cox, coy) = el.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
+                    let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
+                    let (csw, csh) = (csw.max(1.0), csh.max(1.0));
+                    // The nested group's box in its parent's coordinates, then in this group's.
+                    let (cl, ct) = (fnum("left").unwrap_or(dox), fnum("top").unwrap_or(doy));
+                    let (kx, ky) = (fnum("width").unwrap_or(csw) / csw, fnum("height").unwrap_or(csh) / csh);
+                    let map = [sx * kx, sx * (cl - cox * kx) + tx, sy * ky, sy * (ct - coy * ky) + ty];
+                    stack.extend(el.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, map, [cox, coy, csw, csh])));
                     continue;
                 }
-                if ch.name == "v:line" {
-                    let (x1, y1) = ch.attr("from").and_then(parse_pair_f32).unwrap_or((ox, oy));
-                    let (x2, y2) = ch.attr("to").and_then(parse_pair_f32).unwrap_or((ox + sw, oy));
+                if !matches!(el.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
+                    continue;
+                }
+                if el.name == "v:line" {
+                    let (x1, y1) = el.attr("from").and_then(parse_pair_f32).unwrap_or((dox, doy));
+                    let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
+                    let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
                     let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, ch, r, x2 < x1, y2 < y1));
+                    parts.push(build_part(self, el, r, x2 < x1, y2 < y1));
                 } else {
-                    let cstyle = parse_css(ch.attr("style"));
+                    let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
-                    let lx = fnum("left").unwrap_or(ox);
-                    let ty = fnum("top").unwrap_or(oy);
-                    let w = fnum("width").unwrap_or(sw);
-                    let h = fnum("height").unwrap_or(sh);
-                    let r = [(lx - ox) / sw, (ty - oy) / sh, (w / sw).max(0.002), (h / sh).max(0.002)];
-                    parts.push(build_part(self, ch, r, false, false));
+                    let lx = fnum("left").unwrap_or(dox);
+                    let ly = fnum("top").unwrap_or(doy);
+                    let w = fnum("width").unwrap_or(dsw);
+                    let h = fnum("height").unwrap_or(dsh);
+                    let (x0, y0) = (sx * lx + tx, sy * ly + ty);
+                    let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
+                    parts.push(build_part(self, el, r, false, false));
                 }
             }
             if parts.is_empty() {

@@ -1649,6 +1649,53 @@ fn vml_wordart_shape_type_names_its_warp() {
 }
 
 #[test]
+fn vml_group_inside_group_maps_into_the_outer_group() {
+    use std::io::Write as _;
+    // The inner group's origin is a lone x (Word reads y as 0): its rect starts 879 units into
+    // the outer group's 3004-unit width (a 0.29 fraction), not at the group's origin.
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:group style="position:absolute;width:150pt;height:800pt" coordorigin="9211,0" coordsize="3004,16000">
+          <v:group style="position:absolute;left:9211;top:0;width:2679;height:16000" coordorigin="9201" coordsize="2679,16000">
+            <v:rect style="position:absolute;left:10080;width:1800;height:15000" fillcolor="red"/>
+          </v:group>
+        </v:group>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "nested-group.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(sh) = &p.objects[0] else {
+        panic!("expected group shape")
+    };
+    assert_eq!(sh.parts.len(), 1);
+    let [x, _, w, _] = sh.parts[0].rect;
+    assert!((x - 879.0 / 3004.0).abs() < 1e-4, "x fraction {x}");
+    assert!((w - 1800.0 / 3004.0).abs() < 1e-4, "w fraction {w}");
+}
+
+#[test]
 fn table_cell_text_direction_roundtrip() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());
