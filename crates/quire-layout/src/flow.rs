@@ -2560,9 +2560,28 @@ impl<'a> Paginator<'a> {
                 if can_split_row && row.items.iter().any(|it| matches!(it, Item::Para(_))) {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
+                    // The lines of the row's paragraphs as (top, bottom) in row coordinates.
+                    let mut line_spans: Vec<(f32, f32)> = Vec::new();
+                    for it in &row.items {
+                        if let Item::Para(pp) = it {
+                            for li in pp.lines.start as usize..pp.lines.end as usize {
+                                let lt = pp.oy + pp.layout.lines[li].top;
+                                line_spans.push((lt, lt + pp.layout.lines[li].height));
+                            }
+                        }
+                    }
                     while remaining_h > EPS {
                         let space = (self.bottom - self.y).max(24.0);
-                        let slice_h = remaining_h.min(space);
+                        let mut slice_h = remaining_h.min(space);
+                        // A line never splits across pages (Word): a line the cut would cross
+                        // moves whole to the next page, unless it starts at the top of this one.
+                        let cut = cut_y + slice_h;
+                        if slice_h < remaining_h - EPS
+                            && let Some(top) = line_spans.iter().filter(|&&(lt, lb)| lt < cut - EPS && lb > cut + EPS).map(|&(lt, _)| lt).reduce(f32::min)
+                            && top - cut_y > EPS
+                        {
+                            slice_h = top - cut_y;
+                        }
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         for it in &row.items {

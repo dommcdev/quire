@@ -1281,6 +1281,29 @@ fn tall_table_row_splits_unless_cant_split() {
     );
 }
 
+/// A row that splits across pages breaks between its lines: no line is drawn across the bottom
+/// margin (Word moves a line that doesn't fit whole to the next page).
+#[test]
+fn split_table_row_never_cuts_a_line() {
+    let mut d = Document::default();
+    let mut t = Table::new(1, 1, 9360, Arc::default());
+    t.rows[0].cells[0].blocks = (0..70).map(|i| Block::para(Paragraph::new(&format!("Row line {i}"), Arc::default()))).collect();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    assert!(l.pages.len() >= 2);
+    for p in &l.pages {
+        let bottom = p.h - p.margin_bottom;
+        for it in &p.items {
+            if let Item::Para(pp) = it {
+                for i in 0..pp.layout.lines.len() {
+                    let b = pp.oy + pp.layout.lines[i].top + pp.layout.lines[i].height;
+                    assert!(b <= bottom + 0.01, "page {}: line bottom {b} past {bottom}", p.number);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn section_end_endnotes_and_multipage_footnote_continuation() {
     let mut d = Document::default();
