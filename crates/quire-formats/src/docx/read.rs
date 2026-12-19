@@ -20,19 +20,22 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None };
 
     let mut doc = Document::default();
-    // Theme first: fonts and colours resolve through it.
+    // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
+    // applies, whose fonts are Aptos Display and Aptos.
+    r.theme.major_latin = "Aptos Display".into();
+    r.theme.minor_latin = "Aptos".into();
     if let Some(t) = r.target_of_type(REL_THEME)
         && let Some(x) = pkg.xml(&t)
     {
         r.theme = read_theme(&x);
-        doc.theme = Arc::new(r.theme.clone());
     }
+    doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
         && let Some(x) = pkg.xml(&t)
     {
         doc.styles = Arc::new(r.read_styles(&x));
     } else {
-        doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
+        doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
     }
     if let Some(t) = r.target_of_type(REL_NUMBERING)
         && let Some(x) = pkg.xml(&t)
@@ -452,6 +455,24 @@ struct Reader<'a> {
     next_wrap_id: u32,
 }
 
+/// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
+/// part): the theme's minor font at 12pt. Measured in Word.
+fn word_default_chars(theme: &Theme) -> CharProps {
+    let font = FontRef::Name(theme.minor_latin.clone());
+    CharProps {
+        fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
+        size: Some(24),
+        ..Default::default()
+    }
+}
+
+/// Word's paragraph defaults where `w:docDefaults` has no `w:pPrDefault` (or there is no styles
+/// part): 8pt after and line spacing of 278/240 (measured in Word: the same pitch as an explicit
+/// `w:line="278"`, where 276 and 259 measure 1.15 and 1.08).
+fn word_default_para() -> ParaProps {
+    ParaProps { space_after: Some(160), line: Some(LineSpacing::Multiple(278.0 / 240.0)), ..Default::default() }
+}
+
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
 /// (`w:sdt`, `w:customXml`, or `w:smartTag`).
 fn wrap_xml_tags(e: &El) -> Option<(Arc<str>, Arc<str>)> {
@@ -573,16 +594,15 @@ impl Reader<'_> {
     // ---- styles -------------------------------------------------------------------------------
 
     fn read_styles(&self, x: &El) -> StyleSheet {
-        let mut default_chars = CharProps::default();
-        let mut default_para = ParaProps::default();
-        if let Some(dd) = x.child("w:docDefaults") {
-            if let Some(rpr) = dd.child("w:rPrDefault").and_then(|e| e.child("w:rPr")) {
-                default_chars = self.read_rpr(rpr);
-            }
-            if let Some(ppr) = dd.child("w:pPrDefault").and_then(|e| e.child("w:pPr")) {
-                default_para = self.read_ppr(ppr).0;
-            }
-        }
+        let dd = x.child("w:docDefaults");
+        let mut default_chars = match dd.and_then(|d| d.child("w:rPrDefault")) {
+            Some(rpd) => rpd.child("w:rPr").map(|rpr| self.read_rpr(rpr)).unwrap_or_default(),
+            None => word_default_chars(&self.theme),
+        };
+        let default_para = match dd.and_then(|d| d.child("w:pPrDefault")) {
+            Some(ppd) => ppd.child("w:pPr").map(|ppr| self.read_ppr(ppr).0).unwrap_or_default(),
+            None => word_default_para(),
+        };
         // Text with no size anywhere in the style chain is 10pt (ECMA-376 §17.3.2.38).
         if default_chars.size.is_none() {
             default_chars.size = Some(20);
