@@ -504,9 +504,18 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
                                 };
                                 (stop, align, leader)
                             }
-                            _ => next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge),
+                            _ => {
+                                let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
+                                // A right stop past the right edge ends the text at the edge (Word 2013+;
+                                // `tabOverMargin` lets it run out to the stop).
+                                if align == TabAlign::Right && !geom.tab_over_margin && stop > right_edge {
+                                    (right_edge.max(x), align, leader)
+                                } else {
+                                    (stop, align, leader)
+                                }
+                            }
                         };
-                        let seg = segment_width(&shaped, j + 1, align);
+                        let seg = if align == TabAlign::Right { right_tab_segment(&shaped, j + 1, stop - x) } else { segment_width(&shaped, j + 1, align) };
                         let target = match align {
                             TabAlign::Right => stop - seg,
                             TabAlign::Center => stop - seg / 2.0,
@@ -1032,6 +1041,37 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
 /// Whether `c` is a positional tab (`w:ptab`).
 fn is_ptab(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::PTab { .. })))
+}
+
+/// Width a right tab aligns to its stop: the text after the tab when it fits the `room` left before
+/// the stop. Otherwise its longest prefix ending at a word break that fits (Word wraps the rest,
+/// with the tab filling the room before the prefix); no such prefix: the whole text (measured in
+/// Word).
+fn right_tab_segment(shaped: &Shaped, from: usize, room: f32) -> f32 {
+    let full = segment_width(shaped, from, TabAlign::Right);
+    if full <= room {
+        return full;
+    }
+    let mut best = None;
+    let mut w = 0.0f32;
+    // Spaces since the last word: a prefix ends at its last word, not with its spaces.
+    let mut trailing = 0.0f32;
+    for (k, c) in shaped.clusters.iter().enumerate().skip(from) {
+        match c.kind {
+            Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => break,
+            _ if is_ptab(shaped, c) => break,
+            _ => {}
+        }
+        if k > from && c.break_before && c.hyphen == 0 {
+            if w - trailing > room {
+                break;
+            }
+            best = Some(w - trailing);
+        }
+        trailing = if c.kind == Kind::Space { trailing + c.adv } else { 0.0 };
+        w += c.adv;
+    }
+    best.unwrap_or(full)
 }
 
 /// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs).

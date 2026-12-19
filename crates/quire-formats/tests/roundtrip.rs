@@ -86,6 +86,7 @@ impl FootnoteExt for Editor {
             }),
         );
         Arc::make_mut(&mut self.doc.footnotes).push(Note {
+            mark: None,
             id,
             blocks: vec![Block::para(note)],
         });
@@ -1378,6 +1379,7 @@ fn epub_export_valid_package() {
     e.type_text("Body text with a note");
     e.insert_inline(Inline::FootnoteRef(1));
     Arc::make_mut(&mut e.doc.footnotes).push(Note {
+        mark: None,
         id: 1,
         blocks: vec![Block::para(Paragraph::new("Footnote body", Arc::default()))],
     });
@@ -1913,7 +1915,10 @@ fn text_effects_read_and_round_trip() {
     assert_eq!(stroke.color, Some(Rgb(0x0000FF)));
     assert_eq!(w.text_fill, Some(Rgb(0xFFFFFF)));
     let shadow = w.text_shadow.expect("shadow");
-    assert_eq!((shadow.dist, shadow.blur, shadow.color), (38100, 0, Rgb(0x808080)));
+    assert_eq!(
+        (shadow.dist, shadow.blur, shadow.color),
+        (38100, 0, Rgb(0x808080))
+    );
     assert!((shadow.dir - 45.0).abs() < 1e-3);
     assert!((shadow.alpha - 0.5).abs() < 1e-3);
     // The representative colour is the stop at position zero (white), not an average of the
@@ -1929,8 +1934,12 @@ fn text_effects_read_and_round_trip() {
     assert_eq!(p2.runs[1].props.text_shadow, w.text_shadow);
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
     let mut xml = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
-    assert!(xml.contains("w14:textOutline"), "text outline kept verbatim");
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(
+        xml.contains("w14:textOutline"),
+        "text outline kept verbatim"
+    );
     assert!(xml.contains("<w:emboss"), "emboss saved");
 }
 
@@ -1977,6 +1986,7 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     fn_p.insert_object(0, Inline::FootnoteRef(1), &sup);
     fn_p.insert_str(fn_p.len(), " First footnote.", &Arc::default());
     Arc::make_mut(&mut doc.footnotes).push(Note {
+        mark: None,
         id: 1,
         blocks: vec![Block::para(fn_p)],
     });
@@ -1985,6 +1995,7 @@ fn footnote_and_endnote_custom_numbering_roundtrip() {
     en_p.insert_object(0, Inline::EndnoteRef(1), &sup);
     en_p.insert_str(en_p.len(), " First endnote.", &Arc::default());
     Arc::make_mut(&mut doc.endnotes).push(Note {
+        mark: None,
         id: 1,
         blocks: vec![Block::para(en_p)],
     });
@@ -3603,27 +3614,38 @@ fn toc_pagerefs_are_fields_and_block_bookmarks_attach_to_the_next_paragraph() {
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
         for (name, body) in &files {
-            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                .unwrap();
             z.write_all(body.as_bytes()).unwrap();
         }
         z.finish().unwrap();
     }
     let doc = quire_formats::open(&bytes, "x.docx").unwrap();
     let intro = doc.para(Story::Body, &[0]).unwrap();
-    assert!(intro.markers.iter().any(|m| m.at == 0 && matches!(&m.kind, MarkerKind::BookmarkStart { name, .. } if &**name == "_Toc1")), "{:?}", intro.markers);
+    assert!(
+        intro.markers.iter().any(|m| m.at == 0
+            && matches!(&m.kind, MarkerKind::BookmarkStart { name, .. } if &**name == "_Toc1")),
+        "{:?}",
+        intro.markers
+    );
     let toc = doc.para(Story::Body, &[1]).unwrap();
     let Some(Inline::Field(f)) = toc.objects.iter().find(|o| matches!(o, Inline::Field(_))) else {
         panic!("no PAGEREF field in the TOC entry: {:?}", toc.objects)
     };
     assert_eq!((f.instr.trim(), &*f.result), ("PAGEREF _Toc1 \\h", "3"));
-    assert_eq!(toc.plain_text().trim_end_matches(['\t', '\u{FFFC}']), "Intro");
+    assert_eq!(
+        toc.plain_text().trim_end_matches(['\t', '\u{FFFC}']),
+        "Intro"
+    );
 }
 
 /// A docx whose body is `body` (a `w:body` child list), with no other parts.
 fn docx_with_body(body: &str) -> Vec<u8> {
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    let doc_xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>{body}<w:sectPr/></w:body></w:document>"#);
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    );
     let files = [
         ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
         ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
@@ -3633,7 +3655,8 @@ fn docx_with_body(body: &str) -> Vec<u8> {
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
         for (name, body) in &files {
-            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             std::io::Write::write_all(&mut z, body.as_bytes()).unwrap();
         }
         z.finish().unwrap();
@@ -3648,7 +3671,9 @@ fn macrobutton_field_is_kept_as_a_field() {
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON  AllCaps</w:instrText></w:r><w:r><w:instrText xml:space="preserve"> Hello World</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     );
     let doc = quire_formats::open(&bytes, "macro.docx").unwrap();
-    let para = doc.para(Story::Body, &doc.para_paths(Story::Body)[0]).unwrap();
+    let para = doc
+        .para(Story::Body, &doc.para_paths(Story::Body)[0])
+        .unwrap();
     let instr: Vec<String> = para
         .objects
         .iter()
@@ -3669,4 +3694,26 @@ fn unclosed_field_shows_its_instruction_as_text() {
     );
     let doc = quire_formats::open(&bytes, "unclosed.docx").unwrap();
     assert_eq!(texts(&doc), ["Form:  FORMTEXT Hi", "Next"]);
+}
+
+/// A custom footnote mark stands in for the reference's number in DOCX and survives a save.
+#[test]
+fn custom_footnote_mark_roundtrip() {
+    let mut p = Paragraph::new("Text", Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(1), &Arc::default());
+    let note = Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Star note", Arc::default()))],
+        mark: Some("*".into()),
+    };
+    let doc = Document {
+        body: vec![Block::para(p)],
+        footnotes: Arc::new(vec![note]),
+        ..Document::default()
+    };
+    let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&bytes, "x.docx").unwrap();
+    assert_eq!(back.footnotes[0].mark.as_deref(), Some("*"));
+    let p = back.para(Story::Body, &[0]).unwrap();
+    assert_eq!(p.plain_text().trim_end_matches('\u{FFFC}'), "Text");
 }

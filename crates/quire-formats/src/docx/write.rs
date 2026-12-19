@@ -1438,6 +1438,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 Inline::FootnoteRef(id) => {
                     if ctx.in_note {
                         write!(out, "<w:r>{rpr}<w:footnoteRef/></w:r>").ok();
+                    } else if let Some(mark) = ctx.doc.footnotes.iter().find(|n| n.id == *id).and_then(|n| n.mark.clone()) {
+                        // A custom mark stands in for the number, in the reference's own run.
+                        write!(out, "<w:r>{rpr}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/><w:t xml:space=\"preserve\">{}</w:t></w:r>", escape(&mark)).ok();
                     } else {
                         write!(out, "<w:r>{rpr}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
                     }

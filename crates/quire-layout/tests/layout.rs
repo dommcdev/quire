@@ -1186,7 +1186,7 @@ fn endnotes_render_at_document_end_with_roman_marks() {
     }
     let mut note_p = Paragraph::new(" Endnote body.", Arc::default());
     note_p.insert_object(0, Inline::EndnoteRef(1), &Arc::default());
-    Arc::make_mut(&mut d.endnotes).push(Note {
+    Arc::make_mut(&mut d.endnotes).push(Note { mark: None,
         id: 1,
         blocks: vec![Block::para(note_p)],
     });
@@ -1759,6 +1759,7 @@ fn document_endnotes_follow_a_final_table_paragraph() {
     table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Final table cell", Arc::default()))];
     d.body = vec![Block::Table(Arc::new(table))];
     d.endnotes = Arc::new(vec![Note {
+        mark: None,
         id: 1,
         blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))],
     }]);
@@ -1798,7 +1799,7 @@ fn section_end_endnotes_and_multipage_footnote_continuation() {
     p0.section = Some(Arc::new(Section::default()));
     let p1 = Paragraph::new("Section two text", Arc::default());
     d.body = vec![Block::para(p0), Block::para(p1)];
-    d.endnotes = Arc::new(vec![Note {
+    d.endnotes = Arc::new(vec![Note { mark: None,
         id: 1,
         blocks: vec![Block::para(Paragraph::new(
             "Section 1 endnote",
@@ -2017,11 +2018,11 @@ fn suppress_line_numbers_and_footnote_restarts() {
     let mut fn2 = Paragraph::new("Note two", Arc::default());
     fn2.insert_object(0, Inline::FootnoteRef(2), &Arc::default());
     d2.footnotes = Arc::new(vec![
-        Note {
+        Note { mark: None,
             id: 1,
             blocks: vec![Block::para(fn1)],
         },
-        Note {
+        Note { mark: None,
             id: 2,
             blocks: vec![Block::para(fn2)],
         },
@@ -2785,7 +2786,7 @@ fn compat_ul_trail_space_suppress_pgbrk_single_border_and_ww8_footnotes() {
     let mut p = Paragraph::new("Col text", Arc::default());
     p.insert_object(p.len(), Inline::FootnoteRef(1), &sup);
     d_fn.body = vec![Block::para(p)];
-    Arc::make_mut(&mut d_fn.footnotes).push(Note {
+    Arc::make_mut(&mut d_fn.footnotes).push(Note { mark: None,
         id: 1,
         blocks: vec![Block::para(Paragraph::new("Footnote body", Arc::default()))],
     });
@@ -3810,7 +3811,7 @@ fn later_note_of_a_line_moves_on_or_splits() {
         paras.push(("After", None));
         let mut d = doc(&paras);
         single(&mut d, "Arial", 22);
-        let note = |id, t: &str| Note { id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
+        let note = |id, t: &str| Note { mark: None, id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
         d.footnotes = Arc::new(vec![note(1, "Short"), note(2, note2)]);
         if let Block::Para(p) = &mut d.body[46] {
             let p = Arc::make_mut(p);
@@ -3836,7 +3837,7 @@ fn footnotes_sit_on_the_bottom_margin() {
     let mut eng = Engine::new();
     let mut d = doc(&[("Body", None)]);
     single(&mut d, "Arial", 22);
-    let note = Note { id: 1, blocks: vec![Block::para(Paragraph::new("Note text", Arc::default()))] };
+    let note = Note { mark: None, id: 1, blocks: vec![Block::para(Paragraph::new("Note text", Arc::default()))] };
     d.footnotes = Arc::new(vec![note]);
     if let Block::Para(p) = &mut d.body[0] {
         let p = Arc::make_mut(p);
@@ -4043,7 +4044,7 @@ fn endnotes_balance_the_last_sections_columns() {
     let mut d = doc(&[("One", None), ("Two", None), ("Three", None), ("Four", None)]);
     single(&mut d, "Arial", 22);
     Arc::make_mut(&mut d.final_section).columns = 2;
-    d.endnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))] }]);
+    d.endnotes = Arc::new(vec![Note { mark: None, id: 1, blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))] }]);
     if let Block::Para(p) = &mut d.body[3] {
         let p = Arc::make_mut(p);
         let at = p.len();
@@ -4141,7 +4142,7 @@ fn table_row_footnotes_go_with_the_row() {
     let mut t = Table::new(1, 1, 9360, Arc::default());
     t.rows[0].cells[0].blocks = vec![Block::para(p)];
     d.body.push(Block::Table(Arc::new(t)));
-    d.footnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("one\ntwo\nthree\nfour", Arc::default()))] }]);
+    d.footnotes = Arc::new(vec![Note { mark: None, id: 1, blocks: vec![Block::para(Paragraph::new("one\ntwo\nthree\nfour", Arc::default()))] }]);
     let l = eng.layout(&d);
     let page_of = |story: Story, cell: bool| l.pages.iter().position(|pg| pg.items.iter().any(|i| matches!(i, Item::Para(pp) if pp.story == story && (pp.path.len() > 1) == cell)));
     assert_eq!(page_of(Story::Body, true), Some(1), "the row moves to page 2");
@@ -4187,7 +4188,7 @@ fn wp_line_heights_ignore_superscript_raise() {
             q
         });
     }
-    d2.footnotes = Arc::new(vec![Note { id: 1, blocks: vec![Block::para(Paragraph::new("n", Arc::default()))] }]);
+    d2.footnotes = Arc::new(vec![Note { mark: None, id: 1, blocks: vec![Block::para(Paragraph::new("n", Arc::default()))] }]);
     let hs: Vec<f32> = para_layouts(&eng.layout(&d2)).iter().filter(|pl| pl.lines.len() == 1).map(|pl| pl.lines[0].height).collect();
     assert!((hs[0] - hs[1]).abs() < 0.01, "{hs:?}");
 }
@@ -5140,4 +5141,67 @@ fn table_style_size_yields_to_normal_not_to_other_paragraph_styles() {
     let styled_in_table = one_line_cell_height(24, Some(16), true);
     let styled_alone = one_line_cell_height(24, None, true);
     assert!((styled_in_table - styled_alone).abs() < 0.01, "{styled_in_table} vs {styled_alone}");
+}
+
+/// A right tab whose text doesn't fit the room before its stop ends the line with the longest
+/// prefix that does (the tab fills the room before it), and the rest wraps (measured in Word).
+#[test]
+fn right_tab_text_breaks_after_the_prefix_that_fits() {
+    let lines_for = |n: usize| {
+        let mut d = doc(&[(&format!("{}\tError! Bookmark not defined.", "a".repeat(n)), None)]);
+        single(&mut d, "Times New Roman", 24);
+        if let Block::Para(p) = &mut d.body[0] {
+            Arc::make_mut(p).props.tabs = Some(Arc::from([TabStop { pos: 9360, align: TabAlign::Right, leader: TabLeader::Dot }]));
+        }
+        let l = Engine::new().layout(&d);
+        let pl = para_layouts(&l).remove(0);
+        let text = d.body[0].as_para().unwrap().text.clone();
+        let texts = pl.lines.iter().map(|ln| text[ln.bytes.start as usize..ln.bytes.end as usize].trim_end().to_owned()).collect::<Vec<_>>();
+        (texts, pl.lines[0].right)
+    };
+    let (n, (texts, right)) = (1..200).map(|n| (n, lines_for(n))).find(|(_, (ls, _))| ls.len() == 2 && ls[0].ends_with("Bookmark not") && ls[1].starts_with("defined")).expect("a filler length that splits after 'not'");
+    // The prefix is right-aligned to the stop: the line ends at the margin, not at the prefix's
+    // natural end (where the tab would have no room to fill).
+    assert!((right - 468.0).abs() < 0.5, "filler {n}: {texts:?} ends at {right}");
+}
+
+/// A right stop past the right indent ends its text at the indent (Word 2013+), as a stop there would.
+#[test]
+fn right_stop_past_the_right_indent_ends_at_the_indent() {
+    let width = |pos: i32| {
+        let mut d = doc(&[("Title\tEnd", None)]);
+        if let Block::Para(p) = &mut d.body[0] {
+            let p = Arc::make_mut(p);
+            p.props.tabs = Some(Arc::from([TabStop { pos, align: TabAlign::Right, leader: TabLeader::None }]));
+            p.props.indent_right = Some(851);
+        }
+        let l = Engine::new().layout(&d);
+        para_layouts(&l).remove(0).lines[0].right
+    };
+    let text_w = Document::default().final_section.text_width();
+    let past = width(9072 + 3000);
+    let at_indent = width(text_w - 851);
+    assert!((past - at_indent).abs() < 0.1, "{past} vs {at_indent}");
+}
+
+/// A footnote with a custom reference mark (`customMarkFollows`) shows that mark in place of a
+/// number and takes none: the next note still starts at 1.
+#[test]
+fn custom_footnote_mark_takes_no_number() {
+    let mut d = Document::default();
+    let mut p = Paragraph::new("One", Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(1), &Arc::default());
+    p.insert_str(p.len(), " two", &Arc::default());
+    p.insert_object(p.len(), Inline::FootnoteRef(2), &Arc::default());
+    d.body = vec![Block::para(p)];
+    let note = |id, mark: Option<&str>| Note { id, blocks: vec![Block::para(Paragraph::new("Note", Arc::default()))], mark: mark.map(Into::into) };
+    d.footnotes = Arc::new(vec![note(1, Some("*")), note(2, None)]);
+    let l = Engine::new().layout(&d);
+    let texts: Vec<String> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| if let Item::Para(pp) = i { Some(pp.layout.shaped.object_texts()) } else { None })
+        .flatten()
+        .collect();
+    assert!(texts.contains(&"*".to_string()) && texts.contains(&"1".to_string()), "{texts:?}");
 }

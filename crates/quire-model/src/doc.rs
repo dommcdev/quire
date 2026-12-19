@@ -1130,6 +1130,9 @@ pub struct HeaderFooter {
 pub struct Note {
     pub id: u32,
     pub blocks: Vec<Block>,
+    /// The custom reference mark (`w:footnoteReference/@w:customMarkFollows`) that stands in for the
+    /// number: it takes no number of its own.
+    pub mark: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

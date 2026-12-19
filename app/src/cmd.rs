@@ -1725,7 +1725,7 @@ fn footnote(s: &mut App) {
     note.insert_object(0, Inline::FootnoteRef(id), &num);
     note.insert_str(note.len(), " ", &Arc::new(CharProps { size: Some(20), ..Default::default() }));
     note.mark = Arc::new(CharProps { size: Some(20), ..Default::default() });
-    Arc::make_mut(&mut s.ed.doc.footnotes).push(Note { id, blocks: vec![Block::para(note)] });
+    Arc::make_mut(&mut s.ed.doc.footnotes).push(Note { id, blocks: vec![Block::para(note)], mark: None });
     let after = s.ed.doc.insert_inline(&pos, Inline::FootnoteRef(id), &mark);
     let _ = after;
     // Continue typing in the note.
@@ -1746,7 +1746,7 @@ fn endnote(s: &mut App) {
     note.insert_object(0, Inline::EndnoteRef(id), &num);
     note.insert_str(note.len(), " ", &Arc::new(CharProps { size: Some(20), ..Default::default() }));
     note.mark = Arc::new(CharProps { size: Some(20), ..Default::default() });
-    Arc::make_mut(&mut s.ed.doc.endnotes).push(Note { id, blocks: vec![Block::para(note)] });
+    Arc::make_mut(&mut s.ed.doc.endnotes).push(Note { id, blocks: vec![Block::para(note)], mark: None });
     let _ = s.ed.doc.insert_inline(&pos, Inline::EndnoteRef(id), &mark);
     // Continue typing in the endnote.
     let p = Pos { story: Story::Endnote(id), path: [0u32].into_iter().collect(), offset: 4 };

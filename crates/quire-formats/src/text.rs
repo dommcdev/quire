@@ -138,7 +138,7 @@ pub fn read_markdown(s: &str) -> Document {
                         let id = (fn_list.len() + 1) as u32;
                         let mut np = Paragraph::default();
                         inline_markdown(def, &CharProps::default(), &mut np);
-                        fn_list.push(Note { id, blocks: vec![Block::para(np)] });
+                        fn_list.push(Note { mark: None, id, blocks: vec![Block::para(np)] });
                         id
                     });
                     let at = p.len();
