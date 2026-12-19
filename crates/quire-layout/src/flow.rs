@@ -2202,11 +2202,33 @@ impl<'a> Paginator<'a> {
                     let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
-            if g.keep_next
-                && let Some(Block::Para(np)) = next
-            {
-                let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
-                need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
+            if g.keep_next {
+                let mut current = g.clone();
+                let mut block = next;
+                let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
+                let mut total = before + pl.height;
+                let chain = doc.settings.compat_mode >= 15;
+                // Keep-with-next is transitive: if the next paragraph also keeps with its next,
+                // the whole chain must move together. This matters for consecutive Heading 1
+                // paragraphs (including an empty heading before a section title), as in Word.
+                for step in 0..if chain { 16 } else { 1 } {
+                    let Some(Block::Para(np)) = block else { break };
+                    let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
+                    total += nl.geom.before.max(current.after);
+                    let lines = if chain && nl.geom.keep_lines {
+                        lines_need(&nl.lines)
+                    } else {
+                        nl.lines.first().map_or(0.0, crate::LineBox::fit_height)
+                    };
+                    total += lines;
+                    if step == 0 && !chain || !nl.geom.keep_next {
+                        break;
+                    }
+                    current = nl.geom.clone();
+                    block = index.and_then(|i| doc.body.get(i + 1));
+                    index = index.map(|i| i + 1);
+                }
+                need = total;
             }
             let page_h = self.bottom - self.top;
             let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());

@@ -1304,6 +1304,40 @@ fn split_table_row_never_cuts_a_line() {
     }
 }
 
+/// Word keeps an empty Heading 1 with the following Heading 1 chain. The empty paragraph after
+/// a table must move with the title when the full chain no longer fits at the page bottom.
+#[test]
+fn empty_heading_keeps_transitive_heading_chain_together() {
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).compat_mode = 15;
+    let mut heading = Style::para("Heading1", "Heading 1");
+    heading.para.keep_next = Some(true);
+    heading.para.keep_lines = Some(true);
+    heading.para.space_before = Some(400);
+    heading.chars.size = Some(40);
+    Arc::make_mut(&mut d.styles).upsert(heading);
+    d.styles_changed();
+    for _ in 0..37 {
+        d.body.push(Block::para(Paragraph::new("Filler text on the preceding page.", Arc::default())));
+    }
+    let empty_heading = |text: &str| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.style = Some("Heading1".into());
+        Block::para(p)
+    };
+    let start = d.body.len() as u32;
+    d.body.push(empty_heading(""));
+    d.body.push(empty_heading("Kept heading"));
+    d.body.push(empty_heading(""));
+    d.body.push(Block::para(Paragraph::new("Following paragraph", Arc::default())));
+    let l = Engine::new().layout(&d);
+    let page_of = |path: &[u32]| {
+        l.pages.iter().position(|p| p.items.iter().any(|it| matches!(it, Item::Para(pp) if pp.path.as_slice() == path))).unwrap()
+    };
+    assert!(page_of(&[start]) > 0, "empty heading must move with its kept-with-next chain");
+    assert_eq!(page_of(&[start]), page_of(&[start + 1]));
+}
+
 #[test]
 fn section_end_endnotes_and_multipage_footnote_continuation() {
     let mut d = Document::default();
