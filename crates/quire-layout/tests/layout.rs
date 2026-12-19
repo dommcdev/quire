@@ -1696,11 +1696,12 @@ fn drop_cap_retains_explicit_initial_size() {
 #[test]
 fn complex_script_uses_run_cs_font_and_size() {
     let mut d = Document::default();
+    // Use bundled families so this checks script selection independently of system fonts.
     let props = Arc::new(CharProps {
         fonts: Fonts {
-            ascii: Some(FontRef::Name("Times New Roman".into())),
-            h_ansi: Some(FontRef::Name("Times New Roman".into())),
-            cs: Some(FontRef::Name("Arial".into())),
+            ascii: Some(FontRef::Name("Caladea".into())),
+            h_ansi: Some(FontRef::Name("Caladea".into())),
+            cs: Some(FontRef::Name("Carlito".into())),
             ..Fonts::default()
         },
         cs_size: Some(36),
@@ -1716,8 +1717,8 @@ fn complex_script_uses_run_cs_font_and_size() {
         _ => None,
     }).unwrap();
     let styles = &pp.layout.shaped.styles;
-    assert!(styles.iter().any(|s| s.family == "Times New Roman"));
-    assert!(styles.iter().any(|s| s.family == "Arial" && (s.size - 18.0).abs() < 0.01));
+    assert!(styles.iter().any(|s| s.family == "Caladea"));
+    assert!(styles.iter().any(|s| s.family == "Carlito" && (s.size - 18.0).abs() < 0.01));
 }
 
 #[test]

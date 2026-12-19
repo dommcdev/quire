@@ -710,6 +710,17 @@ impl MathCx<'_> {
         }
     }
 
+    /// Word's 11 pt matrix has 12.84 pt baseline spacing including the 0.03 em gap.
+    /// Shorter fallback fonts must not shrink the rows; taller content still expands them.
+    fn row_heights(rows: &[Vec<MathBox>], size: f32) -> Vec<(f32, f32)> {
+        rows.iter().map(|row| {
+            let asc = row.iter().map(|c| c.asc).fold(size * 0.7, f32::max);
+            let desc = row.iter().map(|c| c.desc).fold(size * 0.2, f32::max);
+            let extra = (1.137 * size - asc - desc).max(0.0) / 2.0;
+            (asc + extra, desc + extra)
+        }).collect()
+    }
+
     /// Rows of cells (matrices, equation arrays), centred on the math axis.
     fn grid(&mut self, rows: Vec<Vec<MathBox>>, size: f32, centre_cells: bool) -> MathBox {
         let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -722,7 +733,7 @@ impl MathCx<'_> {
         // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
         // columns, whose cells are as wide as Cambria Math's glyphs).
         let (col_gap, row_gap) = (size * if centre_cells { 1.05 } else { 1.15 }, size * 0.03);
-        let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
+        let heights = Self::row_heights(&rows, size);
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
         let mut y = -axis - total / 2.0;
@@ -784,7 +795,7 @@ impl MathCx<'_> {
         }
         let col_gap = size * 0.18;
         let row_gap = size * 0.08;
-        let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
+        let heights = Self::row_heights(&rows, size);
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         // Word centres an aligned system 0.12 em above the matrix's axis (measured in Word, fixture 11).
         let axis = size * 0.37;
