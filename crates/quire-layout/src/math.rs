@@ -148,15 +148,43 @@ fn parse(xml: &str) -> Option<Node> {
     stack.pop()?.children.into_iter().next()
 }
 
-/// Letters in mathematical italic, as Word shows equation variables.
-fn math_italic(s: &str) -> String {
+/// Letters in mathematical styles, as Word shows equation variables.
+fn math_alphabet(s: &str, style: &str, script: Option<&str>) -> String {
     s.chars()
-        .map(|c| match c {
-            'h' => 'ℎ',
-            'a'..='z' => char::from_u32(0x1D44E + (c as u32 - 'a' as u32)).unwrap_or(c),
-            'A'..='Z' => char::from_u32(0x1D434 + (c as u32 - 'A' as u32)).unwrap_or(c),
-            '-' => '−',
-            c => c,
+        .map(|c| {
+            if script == Some("double-struck") {
+                return match c {
+                    'C' => 'ℂ',
+                    'H' => 'ℍ',
+                    'N' => 'ℕ',
+                    'P' => 'ℙ',
+                    'Q' => 'ℚ',
+                    'R' => 'ℝ',
+                    'Z' => 'ℤ',
+                    'A'..='Z' => char::from_u32(0x1D538 + (c as u32 - 'A' as u32)).unwrap_or(c),
+                    'a'..='z' => char::from_u32(0x1D552 + (c as u32 - 'a' as u32)).unwrap_or(c),
+                    c => c,
+                };
+            }
+            let bold_italic = style == "bi";
+            match c {
+                'h' if !bold_italic => 'ℎ',
+                'a'..='z' => {
+                    let start = if bold_italic { 0x1D482 } else { 0x1D44E };
+                    char::from_u32(start + (c as u32 - 'a' as u32)).unwrap_or(c)
+                }
+                'A'..='Z' => {
+                    let start = if bold_italic { 0x1D468 } else { 0x1D434 };
+                    char::from_u32(start + (c as u32 - 'A' as u32)).unwrap_or(c)
+                }
+                'α'..='ω' => {
+                    let letters = "αβγδεζηθικλμνξοπρστυφχψω";
+                    let start = if bold_italic { 0x1D736 } else { 0x1D6FC };
+                    letters.chars().position(|letter| letter == c).and_then(|i| char::from_u32(start + i as u32)).unwrap_or(c)
+                }
+                '-' => '−',
+                c => c,
+            }
         })
         .collect()
 }
@@ -206,11 +234,12 @@ impl MathCx<'_> {
         let sty = rpr.and_then(|p| p.val("m:sty")).unwrap_or(if rpr.and_then(|p| p.child("m:nor")).is_some() { "p" } else { "i" });
         let plain = sty == "p" || sty == "b";
         let bold = sty == "b" || sty == "bi";
+        let script = rpr.and_then(|p| p.val("m:scr"));
         let mut out = MathBox::default();
         let mut buf = String::new();
         let flush = |cx: &mut MathCx, buf: &mut String, out: &mut MathBox| {
             if !buf.is_empty() {
-                let t = if plain { buf.replace('-', "−") } else { math_italic(buf) };
+                let t = if plain && script != Some("double-struck") { buf.replace('-', "−") } else { math_alphabet(buf, sty, script) };
                 let b = cx.text(&t, size, false, bold);
                 out.push_right(b, 0.0);
                 buf.clear();
@@ -661,7 +690,8 @@ impl MathCx<'_> {
                             cols.push(MathBox::default());
                         }
                         if !seg.is_empty() {
-                            let piece = if italic { self.text(&math_italic(seg), size, false, bold) } else { self.text(seg, size, false, bold) };
+                            let script = c.child("m:rPr").and_then(|p| p.val("m:scr"));
+                            let piece = if italic { self.text(&math_alphabet(seg, sty, script), size, false, bold) } else { self.text(seg, size, false, bold) };
                             cols.last_mut().unwrap().push_right(piece, 0.0);
                         }
                     }
@@ -790,4 +820,21 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option
     b.parts.iter_mut().for_each(|p| p.0 += pad);
     b.w += pad * 2.0;
     Some(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::math_alphabet;
+
+    #[test]
+    fn maps_omml_italic_alphabets() {
+        assert_eq!(math_alphabet("ahzA", "i", None), "𝑎ℎ𝑧𝐴");
+        assert_eq!(math_alphabet("θ", "i", None), "𝜃");
+        assert_eq!(math_alphabet("xR", "bi", None), "𝒙𝑹");
+    }
+
+    #[test]
+    fn maps_omml_double_struck_with_unicode_holes() {
+        assert_eq!(math_alphabet("RABCZ", "bi", Some("double-struck")), "ℝ𝔸𝔹ℂℤ");
+    }
 }
