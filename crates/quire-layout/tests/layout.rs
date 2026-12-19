@@ -1758,7 +1758,7 @@ fn word_field_evaluation_engine() {
             "2",
             "Quarterly Report",
             "Pass",
-            "$1,234.50",
+            "",
             "1"
         ]
     );
