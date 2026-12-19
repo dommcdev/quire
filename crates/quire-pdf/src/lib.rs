@@ -393,7 +393,6 @@ impl Ctx<'_> {
             if let Some(m) = &part.image {
                 let m = m.clone();
                 self.draw_image(s, &m, px, py, pw, ph, [0.0; 4], &Default::default());
-                continue;
             }
             let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
                 (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))

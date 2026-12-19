@@ -2349,7 +2349,11 @@ impl Reader<'_> {
         let cx = ext.int("cx").unwrap_or(0);
         let cy = ext.int("cy").unwrap_or(0);
         // A picture inside a text box's text doesn't make the text box a picture.
-        let blip = container.find_outside("a:blip", "w:txbxContent")?;
+        // Only a picture graphic (`pic:blipFill`) makes the drawing a picture; a shape's
+        // picture fill (`a:blipFill` in `wps:spPr`) keeps the shape with its text and outline.
+        let blip = container
+            .find_outside("pic:blipFill", "w:txbxContent")?
+            .child("a:blip")?;
         let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
         // A picture whose part is missing still takes its room, as in Word (it draws nothing).
         let media = self.media_for(rid).unwrap_or_else(|| "".into());
@@ -2694,7 +2698,8 @@ impl Reader<'_> {
                         let stops: Vec<&El> = c.find("a:gsLst").map(|l| l.children_named("a:gs").collect()).unwrap_or_default();
                         return stops.get(stops.len() / 2).and_then(|s| self.dml_color(s, None));
                     }
-                    "blipFill" | "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
+                    "blipFill" => return None,
+                    "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
                     _ => {}
                 }
             }
@@ -2887,6 +2892,11 @@ impl Reader<'_> {
             part.image = self.media_for(rid);
         } else {
             part.fill = self.dml_fill(sp_pr, style);
+            part.image = sp_pr
+                .and_then(|p| p.child("a:blipFill"))
+                .and_then(|b| b.child("a:blip"))
+                .and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))
+                .and_then(|rid| self.media_for(rid));
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
             if let Some(tb) = sp.find("w:txbxContent") {
@@ -2939,8 +2949,52 @@ impl Reader<'_> {
                 "wps:wsp" => (c.child("wps:spPr"), false),
                 "pic:pic" => (c.child("pic:spPr"), false),
                 "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                "wpg:graphicFrame" => (None, false),
                 _ => continue,
             };
+            if c.name == "wpg:graphicFrame" {
+                let Some(xf) = c.child("wpg:xfrm") else { continue };
+                let (ox, oy) = (v(xf.child("a:off"), "x"), v(xf.child("a:off"), "y"));
+                let (ex, ey) = (v(xf.child("a:ext"), "cx"), v(xf.child("a:ext"), "cy"));
+                let rect = [
+                    outer[0] + (ox - cox) / cex * outer[2],
+                    outer[1] + (oy - coy) / cey * outer[3],
+                    ex / cex * outer[2],
+                    ey / cey * outer[3],
+                ];
+                let Some(chart) = c.find("c:chart") else { continue };
+                let Some(path) = chart
+                    .attr("r:id")
+                    .and_then(|id| self.rel(id))
+                    .map(|r| self.pkg.resolve(&self.part, &r.target))
+                else {
+                    continue;
+                };
+                let Some(cs) = self.pkg.xml(&path) else { continue };
+                let accents: [u32; 6] =
+                    std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
+                let color = |e: &El| self.dml_color(e, None);
+                out.extend(
+                    super::chart::chart_parts(
+                        &cs,
+                        units::emu_to_pt(ex as i64),
+                        units::emu_to_pt(ey as i64),
+                        &color,
+                        accents,
+                    )
+                    .into_iter()
+                    .map(|mut part| {
+                        part.rect = [
+                            rect[0] + part.rect[0] * rect[2],
+                            rect[1] + part.rect[1] * rect[3],
+                            part.rect[2] * rect[2],
+                            part.rect[3] * rect[3],
+                        ];
+                        part
+                    }),
+                );
+                continue;
+            }
             let xf = pr.and_then(|p| p.child("a:xfrm"));
             let (ox, oy) = (v(xf.and_then(|x| x.child("a:off")), "x"), v(xf.and_then(|x| x.child("a:off")), "y"));
             let (ex, ey) = (v(xf.and_then(|x| x.child("a:ext")), "cx"), v(xf.and_then(|x| x.child("a:ext")), "cy"));
@@ -2977,7 +3031,7 @@ impl Reader<'_> {
                     }
                 }
                 "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
-                "dgm:relIds" => {
+                "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
                 }

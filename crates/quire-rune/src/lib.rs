@@ -426,7 +426,6 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
         if let Some(media) = &part.image {
             out.push(image_el(host, media, None, px, py, pw, ph, k));
-            continue;
         }
         let mut sh = rune::Shape::new();
         let contours = quire_layout::geom::part_contours(part, pw * k, ph * k);
