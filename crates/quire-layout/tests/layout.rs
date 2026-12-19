@@ -3930,20 +3930,19 @@ fn missing_fonts_take_the_font_tables_alternative() {
     assert!(!other.to_ascii_lowercase().contains("mono"), "an alternative Word lacks doesn't apply: {other}");
 }
 
-/// Quicksand and Montserrat appear in school documents but aren't guaranteed on Word. Use a
-/// metrically closer installed substitute when missing, while still honoring a DOCX font-table
-/// alternative for them.
+/// A font neither Word nor this machine has is set in Calibri (Word's substitute, measured in
+/// Word) unless its name says serif or monospace. Google fonts Word doesn't carry, like
+/// Quicksand and Montserrat, take the same path rather than a list of their own.
 #[test]
-fn missing_document_fonts_use_metric_substitutes_without_claiming_word_has_them() {
+fn unknown_fonts_fall_back_to_calibri_metrics() {
     let mut eng = Engine::new();
-    for name in ["Quicksand", "Montserrat"] {
-        let installed = eng.shaper.fonts.is_installed(name);
-        let resolved = eng.shaper.fonts.resolve(name);
-        assert!(!eng.shaper.fonts.word_has(name), "{name} is not a guaranteed Word font");
-        if !installed {
-            assert_eq!(resolved, "Carlito", "{name}");
+    for name in ["Quicksand", "Montserrat", "Zzq Missing Sans"] {
+        assert!(!eng.shaper.fonts.word_has(name), "{name} is not a Word font");
+        if !eng.shaper.fonts.is_installed(name) {
+            assert_eq!(eng.shaper.fonts.resolve(name), "Carlito", "{name}");
         }
     }
+    assert_eq!(eng.shaper.fonts.resolve("CG Times"), eng.shaper.fonts.default_serif);
 }
 
 /// A paragraph holding only a page break that starts below the bottom margin (after a

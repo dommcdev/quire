@@ -111,14 +111,6 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("liberation mono", &["Courier New"]),
 ];
 
-/// Fonts used by real documents which Quire may not have installed. Unlike `SUBSTITUTES`, these
-/// are not fonts Word itself guarantees to have, so they must not suppress a document's
-/// `w:altName`.
-const DOCUMENT_SUBSTITUTES: &[(&str, &[&str])] = &[
-    ("quicksand", &["Carlito", "Liberation Sans"]),
-    ("montserrat", &["Carlito", "Liberation Sans"]),
-];
-
 const SERIF_HINTS: &[&str] = &[
     "serif",
     "times",
@@ -279,13 +271,6 @@ impl FontSystem {
                 self.first_installed(subs)
                     .unwrap_or_else(|| self.generic_for(&lower))
             }
-        } else if let Some((_, subs)) = DOCUMENT_SUBSTITUTES.iter().find(|(n, _)| *n == lower) {
-            if self.is_installed(name) {
-                intern(name)
-            } else {
-                self.first_installed(subs)
-                    .unwrap_or_else(|| self.generic_for(&lower))
-            }
         } else if self.is_installed(name) {
             intern(name)
         } else {
@@ -295,13 +280,16 @@ impl FontSystem {
         r
     }
 
+    /// The stand-in for a font neither Word nor this machine has: a serif or monospace face when
+    /// its name says so, otherwise Calibri, which Word substitutes for a name it doesn't know
+    /// (measured in Word).
     fn generic_for(&self, lower: &str) -> &'static str {
         if MONO_HINTS.iter().any(|h| lower.contains(h)) {
             self.default_mono
         } else if SERIF_HINTS.iter().any(|h| lower.contains(h)) {
             self.default_serif
         } else {
-            self.default_sans
+            "Carlito"
         }
     }
 
