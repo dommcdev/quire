@@ -2462,6 +2462,7 @@ fn rels_xml(rels: &[Rel]) -> String {
 
 const CT_DOCUMENT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const CT_FONT_TABLE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
 const CT_NUMBERING: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
 const CT_HEADER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
 const CT_FOOTER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
@@ -2866,6 +2867,19 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     files.insert(styles_path.clone(), styles_xml(doc).into_bytes());
     ctx.add_rel(REL_STYLES, "styles.xml", false);
     content_overrides.insert(format!("/{styles_path}"), CT_STYLES.into());
+    // Imported documents can carry font substitutions without an original DOCX font table.
+    // Preserve existing font tables verbatim, including embedded font relationships.
+    if !doc.font_alts.is_empty() && !ctx.rels.iter().any(|r| r.ty == REL_FONT_TABLE) {
+        let path = format!("{word_dir}/fontTable.xml");
+        let mut xml = format!("<w:fonts xmlns:w=\"{W_NS}\">");
+        for (name, alt) in doc.font_alts.iter() {
+            write!(xml, "<w:font w:name=\"{}\"><w:altName w:val=\"{}\"/></w:font>", escape(name), escape(alt)).ok();
+        }
+        xml.push_str("</w:fonts>");
+        files.insert(path.clone(), xml.into_bytes());
+        ctx.add_rel(REL_FONT_TABLE, "fontTable.xml", false);
+        content_overrides.insert(format!("/{path}"), CT_FONT_TABLE.into());
+    }
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         let p = format!("{word_dir}/numbering.xml");
         files.insert(p.clone(), numbering_xml(&doc.numbering).into_bytes());
@@ -3069,6 +3083,5 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         }
         zw.finish().map_err(|e| Error::Format(e.to_string()))?;
     }
-    let _ = REL_FONT_TABLE;
     Ok(buf.into_inner())
 }
