@@ -402,6 +402,36 @@ fn inline_fraction_keeps_the_following_line_at_word_height() {
 }
 
 #[test]
+fn math_runs_set_their_own_size_and_colour() {
+    // A run's `w:sz` is the equation's level-0 size (Word: 11 pt here, not the 10 pt paragraph),
+    // its script scales with it, and its `w:color` applies to its glyphs.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 20);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:sSup><m:e><m:r><w:rPr><w:sz w:val="22"/><w:color w:val="FF0000"/></w:rPr><m:t>x</m:t></m:r></m:e><m:sup><m:r><w:rPr><w:sz w:val="22"/></w:rPr><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let style = |text: &str| parts.iter().find_map(|(_, _, piece)| match piece {
+        quire_layout::math::Piece::Text(t, st) if &**t == text => Some(st.clone()),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let base = style("𝑥");
+    assert!((base.size - 11.0).abs() < 0.01, "run size {}", base.size);
+    assert_eq!(base.color, Rgb::from_hex("FF0000").unwrap());
+    let sup = style("2");
+    assert!((sup.size - 7.7).abs() < 0.01, "superscript size {}", sup.size);
+}
+
+#[test]
 fn matrix_rows_and_columns_match_word_spacing() {
     let mut d = doc(&[("", None)]);
     single(&mut d, "Arial", 22);

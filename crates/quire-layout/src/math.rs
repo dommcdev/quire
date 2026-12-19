@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use quick_xml::events::Event;
+use quire_model::Rgb;
 
 use crate::shape::{DrawStyle, Shaper};
 
@@ -60,6 +61,11 @@ impl Node {
 
     fn val(&self, child: &str) -> Option<&str> {
         self.child(child)?.attrs.iter().find(|(k, _)| k == "m:val").map(|(_, v)| v.as_str())
+    }
+
+    /// The `w:val` of a WordprocessingML property child (`w:sz`, `w:color`).
+    fn wval(&self, child: &str) -> Option<&str> {
+        self.child(child)?.attrs.iter().find(|(k, _)| k == "w:val").map(|(_, v)| v.as_str())
     }
 
     fn all_text(&self) -> String {
@@ -232,8 +238,23 @@ impl MathCx<'_> {
         MathBox { w, asc: st.css_ascent, desc: st.css_descent, parts: vec![(0.0, 0.0, Piece::Text(s.into(), st))], display_align: None }
     }
 
-    /// A run of math text: variables in italic, operators spaced.
+    /// A run of math text. Its `w:rPr` sets its size and colour: the size is the run's at the
+    /// equation's own level, so a script or fraction part of it scales the same way (Word's
+    /// superscript of an 11 pt run is 8 pt).
     fn run(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
+        let wrpr = r.child("w:rPr");
+        let level = size / self.base.size;
+        let size = wrpr.and_then(|p| p.wval("w:sz")).and_then(|v| v.parse::<f32>().ok()).map_or(size, |hp| hp / 2.0 * level);
+        let saved_color = wrpr.and_then(|p| p.wval("w:color")).and_then(Rgb::from_hex).map(|c| std::mem::replace(&mut self.base.color, c));
+        let out = self.run_text(r, size, first);
+        if let Some(c) = saved_color {
+            self.base.color = c;
+        }
+        out
+    }
+
+    /// A run of math text: variables in italic, operators spaced.
+    fn run_text(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
         let text: String = r.children.iter().filter(|c| c.name == "m:t").map(|c| c.text.as_str()).collect();
         let rpr = r.child("m:rPr");
         let sty = rpr.and_then(|p| p.val("m:sty")).unwrap_or(if rpr.and_then(|p| p.child("m:nor")).is_some() { "p" } else { "i" });
@@ -829,10 +850,27 @@ fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     Some(b)
 }
 
+/// The size (pt) of the first run in `n` whose `w:rPr` sets one.
+fn explicit_run_size(n: &Node) -> Option<f32> {
+    if n.name == "m:r"
+        && let Some(hp) = n.child("w:rPr").and_then(|p| p.wval("w:sz")).and_then(|v| v.parse::<f32>().ok())
+    {
+        return Some(hp / 2.0);
+    }
+    n.children.iter().find_map(explicit_run_size)
+}
+
 /// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`.
 pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option<MathBox> {
     let root = parse(xml)?;
     let family = shaper.fonts.resolve("Cambria Math");
+    // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
+    // the paragraph's, when they say so.
+    let mut base = base.clone();
+    if let Some(size) = explicit_run_size(&root) {
+        base.size = size;
+        base.line_size = size;
+    }
     let size = base.size;
     let inline = root.name == "m:oMath";
     let mut cx = MathCx { shaper, family, base: base.clone(), inline };
