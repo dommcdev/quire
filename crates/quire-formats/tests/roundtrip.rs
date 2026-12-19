@@ -1606,6 +1606,49 @@ fn vml_wordart_picture_fill_is_outlined_in_its_stroke_colour() {
 }
 
 #[test]
+fn vml_wordart_shape_type_names_its_warp() {
+    use std::io::Write as _;
+    // `_x0000_t144` (the shape type's o:spt 144) is Word's arch-up WordArt; plain text is 136.
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:shapetype id="_x0000_t144" o:spt="144" path="m0,0"/>
+        <v:shape id="arch" type="#_x0000_t144" style="width:286pt;height:135pt" fillcolor="black">
+          <v:textpath style="font-family:&quot;Arial Black&quot;" fitshape="t" string="WORD-ART"/>
+        </v:shape>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "arch.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(sh) = &p.objects[0] else {
+        panic!("expected WordArt shape")
+    };
+    assert_eq!(sh.parts[0].warp.as_deref(), Some("textArchUp"));
+    assert!(!sh.parts[0].fit_text);
+}
+
+#[test]
 fn table_cell_text_direction_roundtrip() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());

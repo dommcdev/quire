@@ -1700,6 +1700,19 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
+/// The WordArt warp of a VML text path's shape type (its `o:spt`): Word's `_x0000_t144` is an
+/// arch up, `_x0000_t172` a slant up. Plain text (136) and the other types keep the plain fit.
+fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
+    Some(match spt {
+        144 => "textArchUp",
+        145 => "textArchDown",
+        146 => "textCircle",
+        172 => "textSlantUp",
+        173 => "textSlantDown",
+        _ => return None,
+    })
+}
+
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
     /// the shape, turned by its rotation, in its fill colour faded by the fill's opacity. Kept
     /// verbatim for saving.
@@ -1778,6 +1791,15 @@ impl Reader<'_> {
             layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
             rel_size: [None, None],
         };
+        // The shape type names the warp (`_x0000_t144` is an arch up); plain text fits the shape.
+        let mut types = Vec::new();
+        c.find_all("v:shapetype", &mut types);
+        let spt = shape
+            .attr("type")
+            .map(|t| t.trim_start_matches('#'))
+            .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
+            .and_then(|st| st.int("o:spt"));
+        let warp = spt.and_then(Self::vml_textpath_warp);
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: rot.unwrap_or(0.0),
@@ -1791,10 +1813,10 @@ impl Reader<'_> {
             text: vec![Block::para(para)],
             insets: [0.0; 4],
             v_align: VAlign::Center,
-            fit_text: true,
+            fit_text: warp.is_none(),
             no_wrap: false,
             text_rot: 0.0,
-            warp: None,
+            warp: warp.map(Into::into),
             effects: ShapeEffects::default(),
         };
         Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
