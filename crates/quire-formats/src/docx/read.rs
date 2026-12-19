@@ -2016,6 +2016,7 @@ impl Reader<'_> {
             let mut text = Vec::new();
             let mut insets = [7.2, 3.6, 7.2, 3.6];
             let mut v_align = VAlign::Top;
+            let mut text_rot = 0.0;
             if let Some(tb) = el.child("v:textbox") {
                 if let Some(ins) = tb.attr("inset") {
                     let vals: Vec<f32> = ins.split(',').filter_map(|s| units::parse_length_twips(s.trim()).map(units::twips_to_pt)).collect();
@@ -2024,11 +2025,20 @@ impl Reader<'_> {
                     }
                 }
                 let tb_style = parse_css(tb.attr("style"));
-                if let Some(va) = css_get(&tb_style, "v-text-anchor") {
+                if let Some(va) = css_get(&tb_style, "v-text-anchor").or_else(|| css_get(&style, "v-text-anchor")) {
                     v_align = match va {
                         "middle" => VAlign::Center,
                         "bottom" => VAlign::Bottom,
                         _ => VAlign::Top,
+                    };
+                }
+                // Vertical text: `mso-layout-flow-alt` wins over `layout-flow` (vertical is
+                // top-to-bottom). Rotated boxes keep their horizontal text (Word's rotation alone).
+                if rot == 0.0 {
+                    text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
+                        Some("bottom-to-top") => 270.0,
+                        Some("vertical" | "top-to-bottom") => 90.0,
+                        _ => 0.0,
                     };
                 }
                 if let Some(content) = tb.child("w:txbxContent") {
@@ -2052,7 +2062,7 @@ impl Reader<'_> {
                 v_align,
                 fit_text: false,
                 no_wrap: false,
-                text_rot: 0.0,
+                text_rot,
                 warp: None,
                 effects,
             }

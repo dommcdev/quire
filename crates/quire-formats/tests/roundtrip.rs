@@ -1503,6 +1503,60 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
 }
 
 #[test]
+fn vml_textbox_vertical_flow_turns_text_and_anchors_it() {
+    use std::io::Write as _;
+    let doc_xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:v="urn:schemas-microsoft-com:vml"
+            xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:w10="urn:schemas-microsoft-com:office:word">
+  <w:body>
+    <w:p>
+      <w:r><w:pict>
+        <v:rect style="width:57pt;height:385pt;v-text-anchor:middle">
+          <v:textbox style="layout-flow:vertical"><w:txbxContent><w:p><w:r><w:t>Top down</w:t></w:r></w:p></w:txbxContent></v:textbox>
+        </v:rect>
+      </w:pict></w:r>
+      <w:r><w:pict>
+        <v:rect style="width:57pt;height:385pt">
+          <v:textbox style="layout-flow:vertical;mso-layout-flow-alt:bottom-to-top"><w:txbxContent><w:p><w:r><w:t>Bottom up</w:t></w:r></w:p></w:txbxContent></v:textbox>
+        </v:rect>
+      </w:pict></w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"##;
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes()),
+            ("_rels/.rels", br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "vmlvert.docx").unwrap();
+    let p = doc.para(Story::Body, &[0]).unwrap();
+    let Inline::Shape(top) = &p.objects[0] else {
+        panic!("expected Shape for the top-to-bottom text box")
+    };
+    // `layout-flow:vertical` is top-to-bottom (turned 90 degrees clockwise), anchored to the
+    // middle from the shape's own `v-text-anchor`.
+    assert_eq!(top.parts[0].text_rot, 90.0);
+    assert_eq!(top.parts[0].v_align, VAlign::Center);
+    let Inline::Shape(up) = &p.objects[1] else {
+        panic!("expected Shape for the bottom-to-top text box")
+    };
+    // `mso-layout-flow-alt` wins over `layout-flow` (bottom-to-top, turned 270 degrees).
+    assert_eq!(up.parts[0].text_rot, 270.0);
+}
+
+#[test]
 fn table_cell_text_direction_roundtrip() {
     let mut doc = Document::default();
     let mut tbl = Table::new(1, 2, 9360, Arc::default());
