@@ -201,7 +201,7 @@ fn math_alphabet(s: &str, style: &str, script: Option<&str>) -> String {
 }
 
 fn is_binary_op(c: char) -> bool {
-    "+−-=<>≤≥≠×÷±∓→←⇒⇔∈∉≈≡∝∼≅⊂⊃⊆⊇∪∩∧∨·⋅".contains(c)
+    "+−-=<>≤≥≠×÷±∓→←⇒⇔∈∉≈≡∝∼≅⊂⊃⊆⊇∪∩∧∨·⋅∙".contains(c)
 }
 
 pub(crate) struct MathCx<'a> {
@@ -411,12 +411,13 @@ impl MathCx<'_> {
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
                 // The operator's size, from its ink (measured in Word, 11 pt text): a sum is 10.9 pt
-                // tall in a line of text and 18 pt displayed, an integral 14.9 pt and 18 pt.
-                let factor = match (self.inline, integral) {
-                    (true, true) => 1.25,
-                    (true, false) => 1.0,
-                    (false, true) => 1.5,
-                    (false, false) => 1.65,
+                // tall in a line of text and 18 pt displayed, a single integral 14.9 pt and 18 pt;
+                // a triple integral sits at the text's size inline.
+                let factor = match (self.inline, integral, chr.as_str()) {
+                    (true, _, "∫") => 1.25,
+                    (true, _, _) => 1.0,
+                    (false, true, _) => 1.5,
+                    (false, false, _) => 1.65,
                 };
                 let op = self.text(&chr, size * factor, false, false);
                 // Big operators sit on the baseline, raised a little so they straddle the axis.
