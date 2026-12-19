@@ -40,6 +40,10 @@ struct Series {
     labels: Vec<(usize, String)>,
     num_fmt: Option<String>,
     markers: bool,
+    /// The marker's symbol (`circle`, `square`, `x`, ...) and size in points, and its fill.
+    marker: String,
+    marker_size: f32,
+    marker_color: Option<u32>,
     smooth: bool,
     /// Bubble charts: each point's size.
     sizes: Vec<f64>,
@@ -398,6 +402,14 @@ fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
     if lo >= 0.0 && min < 0.0 {
         min = 0.0;
     }
+    match major_unit(min, max, len) {
+        Some(step) => ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step),
+        None => nice_axis(lo, hi),
+    }
+}
+
+/// The finest 1-2-5 major unit whose labels fit an axis of `len` points from `min` to `max`.
+fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
     let span = (max - min).max(1e-12);
     let fit = ((len / (9.0 * 2.2)).floor() as f64).max(1.0);
     let mut mag = 10f64.powf((span / fit).log10().floor() - 1.0);
@@ -406,12 +418,12 @@ fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
             let step = k * mag;
             let n = (max / step - 1e-9).ceil() - (min / step + 1e-9).floor();
             if n <= fit {
-                return ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step);
+                return Some(step);
             }
         }
         mag *= 10.0;
     }
-    nice_axis(lo, hi)
+    None
 }
 
 fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
@@ -422,17 +434,8 @@ fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
     let exp_unit = val(ax, "c:majorUnit").and_then(|v| v.parse::<f64>().ok()).filter(|&u| u > 0.0);
     let vmin = exp_min.unwrap_or(auto_min);
     let vmax = exp_max.unwrap_or(auto_max).max(vmin + 1e-9);
-    let step = exp_unit.unwrap_or_else(|| {
-        if exp_min.is_some() || exp_max.is_some() {
-            let span = (vmax - vmin).max(1e-9);
-            let raw = span / 5.0;
-            let mag = 10f64.powf(raw.log10().floor());
-            let norm = raw / mag;
-            mag * if norm <= 1.0 { 1.0 } else if norm <= 2.0 { 2.0 } else if norm <= 2.5 { 2.5 } else if norm <= 5.0 { 5.0 } else { 10.0 }
-        } else {
-            auto_step
-        }
-    });
+    // A fixed range keeps Excel's automatic major unit for its length.
+    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, len).unwrap_or(auto_step) } else { auto_step });
     (vmin, vmax, step)
 }
 
@@ -481,6 +484,59 @@ fn log_axis_scale(
         power += major;
     }
     (min, max, ticks)
+}
+
+/// A legend entry's key: a colour swatch, or a line series' line with its marker.
+enum LegendKey {
+    Swatch,
+    Line(Option<(String, f32)>),
+}
+
+/// Draws a legend key whose vertical centre is `cy` at `x` in colour `c`; returns its advance.
+fn legend_key(cv: &mut Canvas, x: f32, cy: f32, lsize: f32, c: u32, key: &LegendKey) -> f32 {
+    match key {
+        LegendKey::Swatch => {
+            cv.rect(x, cy - lsize * 0.35, lsize * 0.7, lsize * 0.7, Some(c), None);
+            lsize * 1.1
+        }
+        LegendKey::Line(marker) => {
+            cv.line(x, cy, x + lsize * 2.2, cy, c, 2.25);
+            if let Some((symbol, size)) = marker {
+                draw_marker(cv, x + lsize * 1.1, cy, symbol, *size, c);
+            }
+            lsize * 2.6
+        }
+    }
+}
+
+/// Draws a marker of `symbol` and `size` centred on (`x`, `y`).
+fn draw_marker(cv: &mut Canvas, x: f32, y: f32, symbol: &str, size: f32, fill: u32) {
+    let r = size / 2.0;
+    match symbol {
+        "square" => cv.rect(x - r, y - r, r * 2.0, r * 2.0, Some(fill), None),
+        "diamond" => cv.path(format!("M{x} {} L{} {y} L{x} {} L{} {y} Z", y - r, x + r, y + r, x - r), Some(fill), None, 0.0),
+        "triangle" => cv.path(format!("M{x} {} L{} {} L{} {} Z", y - r, x + r, y + r, x - r, y + r), Some(fill), None, 0.0),
+        "x" => {
+            cv.line(x - r, y - r, x + r, y + r, fill, 1.0);
+            cv.line(x - r, y + r, x + r, y - r, fill, 1.0);
+        }
+        "plus" => {
+            cv.line(x - r, y, x + r, y, fill, 1.0);
+            cv.line(x, y - r, x, y + r, fill, 1.0);
+        }
+        "dash" => cv.line(x - r, y, x + r, y, fill, r.max(1.0) * 0.8),
+        _ => {
+            // Circles (and symbols not drawn here): a 24-sided polygon.
+            let n = 24;
+            let mut d = String::new();
+            for k in 0..=n {
+                let a = std::f32::consts::TAU * k as f32 / n as f32;
+                d.push_str(&format!("{}{} {} ", if k == 0 { "M" } else { "L" }, x + r * a.cos(), y + r * a.sin()));
+            }
+            d.push('Z');
+            cv.path(d, Some(fill), None, 0.0);
+        }
+    }
 }
 
 /// Builds an SVG path through `pts`; when `smooth` is true and there are ≥3 points, emits
@@ -732,7 +788,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         let si = si + first;
         let group_smooth = group.child("c:smooth").is_some_and(|e| e.attr("val") != Some("0"))
             || matches!(val(group, "c:scatterStyle").as_deref(), Some("smooth" | "smoothMarker"));
-        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, ..Default::default() };
+        // Automatic markers follow Excel's sequence: circle, square, triangle, diamond.
+        let auto_symbol = ["circle", "square", "triangle", "diamond"][si % 4];
+        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, marker: auto_symbol.into(), marker_size: 5.0, ..Default::default() };
         let source_num_fmt = source_num_format(s);
         ser.num_fmt = chart_num_format(
             s.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
@@ -787,8 +845,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 }
             }
         }
-        if s.child("c:marker").and_then(|m| val(m, "c:symbol")).as_deref() == Some("none") {
-            ser.markers = false;
+        if let Some(m) = s.child("c:marker") {
+            match val(m, "c:symbol").as_deref() {
+                Some("none") => ser.markers = false,
+                Some("auto") | None => {}
+                Some(symbol) => ser.marker = symbol.into(),
+            }
+            ser.marker_size = val(m, "c:size").and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0).clamp(2.0, 72.0);
+            ser.marker_color = m.child("c:spPr").and_then(|p| p.child("a:solidFill")).and_then(color);
         }
         if let Some(sm) = s.child("c:smooth") {
             ser.smooth = sm.attr("val") != Some("0");
@@ -850,7 +914,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     // Title.
     let mut top = h * 0.04;
     if let Some(t) = chart.child("c:title") {
-        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { String::new() });
+        // A title without text shows its series' name for a single series, else Word's placeholder.
+        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { "Chart Title".into() });
         let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
         let th = size * 1.4 * ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
         // A manual layout places the title's top-left corner; otherwise it's centred at the top.
@@ -858,7 +923,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
             None => (w * 0.025, h * 0.03, w * 0.95, Align::Center),
         };
-        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold || t.child("c:tx").is_none(), italic), align);
+        // Only an unformatted default title is bold; one with text properties follows them.
+        let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
+        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold, italic), align);
         if manual(Some(t)).is_none() {
             top = y + th + h * 0.02;
         }
@@ -868,19 +935,35 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     let legend = chart.child("c:legend");
     let pos = legend.and_then(|l| val(l, "c:legendPos")).unwrap_or_else(|| "r".into());
     let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
-    let entries: Vec<(String, u32)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
+    let entries: Vec<(String, u32, LegendKey)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
         let s = &series[0];
-        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]))).collect()
+        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]), LegendKey::Swatch)).collect()
     } else {
-        series.iter().chain(overlay.iter()).enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, s)| (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]))).collect()
+        // Line and scatter series (without bubble sizes) show their line and marker in the key.
+        let primary_line = matches!(kind, Kind::Line) || kind == Kind::Scatter;
+        let keyed = series.iter().map(|s| (s, primary_line && s.sizes.is_empty())).chain(overlay.iter().map(|s| (s, true)));
+        keyed
+            .enumerate()
+            .filter(|(i, _)| !deleted.contains(i))
+            .map(|(_, (s, line))| {
+                let key = if line { LegendKey::Line(s.markers.then(|| (s.marker.clone(), s.marker_size))) } else { LegendKey::Swatch };
+                (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]), key)
+            })
+            .collect()
     };
+    // The key's advance: a swatch and its gap, or a line sample.
+    let key_w = |key: &LegendKey, lsize: f32| if matches!(key, LegendKey::Swatch) { lsize * 1.1 } else { lsize * 2.6 };
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
     let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
         let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
         let ml = manual(legend);
-        let vertical = matches!(pos.as_str(), "r" | "l" | "tr") || ml.is_some_and(|m| m[3] > 0.0 && m[3] * h > row_h * 1.8);
+        // A manual legend's box decides: entries stack when the box is taller than it is wide.
+        let vertical = match ml {
+            Some(m) if m[2] > 0.0 && m[3] > 0.0 => m[3] * h > m[2] * w,
+            _ => matches!(pos.as_str(), "r" | "l" | "tr") || ml.is_some_and(|m| m[3] > 0.0 && m[3] * h > row_h * 1.8),
+        };
         let (lx, ly, lw) = match (ml, pos.as_str()) {
             (Some(m), _) => (m[0] * w, m[1] * h, if m[2] > 0.0 { m[2] * w } else { longest }),
             (None, "b") => (w * 0.05, h - row_h - h * 0.03, w * 0.9),
@@ -889,18 +972,23 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             _ => (w - longest - w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
         };
         if vertical {
-            for (i, (name, c)) in entries.iter().enumerate() {
+            for (i, (name, c, key)) in entries.iter().enumerate() {
                 let y = ly + i as f32 * row_h;
-                cv.rect(lx, y + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
-                cv.text(name, lx + lsize * 1.1, y, (lw - lsize * 1.1).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+                let adv = legend_key(&mut cv, lx, y + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                cv.text(name, lx + adv, y, (lw - adv).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
             }
         } else {
-            let widths: Vec<f32> = entries.iter().map(|e| e.0.chars().count() as f32 * lsize * 0.52 + lsize * 2.2).collect();
+            // Entries sit centred across a manual box, and vertically centred in it.
+            let ly = match ml {
+                Some(m) if m[3] > 0.0 => ly + ((m[3] * h - row_h) / 2.0).max(0.0),
+                _ => ly,
+            };
+            let widths: Vec<f32> = entries.iter().map(|(name, _, key)| name.chars().count() as f32 * lsize * 0.52 + key_w(key, lsize) + lsize * 1.1).collect();
             let total: f32 = widths.iter().sum();
             let mut x = lx + ((lw - total) / 2.0).max(0.0);
-            for ((name, c), ew) in entries.iter().zip(widths) {
-                cv.rect(x, ly + row_h * 0.3, lsize * 0.7, lsize * 0.7, Some(*c), None);
-                cv.text(name, x + lsize * 1.1, ly, ew - lsize * 1.1, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+            for ((name, c, key), ew) in entries.iter().zip(widths) {
+                let adv = legend_key(&mut cv, x, ly + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                cv.text(name, x + adv, ly, ew - adv, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
                 x += ew;
             }
         }
@@ -1201,10 +1289,15 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             }
             match kind {
                 Kind::Col | Kind::Bar => {
+                    // Bars are `bw` wide; neighbours in a cluster overlap by `overlap` of a bar, and
+                    // the gap between clusters is `gap` of a bar.
                     let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
-                    let group_w = slot / (1.0 + gap);
+                    let overlap = val(group, "c:overlap").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(-100.0, 100.0) / 100.0;
                     let nser = if stacked { 1 } else { series.len().max(1) };
-                    let bw = group_w / nser as f32;
+                    let units = nser as f32 - (nser as f32 - 1.0) * overlap;
+                    let bw = slot / (units + gap);
+                    let group_w = bw * units;
+                    let step = bw * (1.0 - overlap);
                     for i in 0..ncat {
                         let (mut pos_acc, mut neg_acc) = (0.0f64, 0.0f64);
                         let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
@@ -1219,7 +1312,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 (0.0, v)
                             };
                             let k = if flip { series.len() - 1 - si } else { si };
-                            let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { bw * k as f32 };
+                            let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { step * k as f32 };
                             let (p0, p1) = (vpos(a.clamp(vmin, vmax)), vpos(b.clamp(vmin, vmax)));
                             let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).or(s.color).unwrap_or(accents[si % 6]);
                             if horizontal {
@@ -1444,9 +1537,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                             cv.path(d, None, Some(c), 2.25);
                         }
                         if s.markers && kind != Kind::Area {
-                            let m = 2.5;
                             for (x, y) in &pts {
-                                cv.rect(x - m, y - m, m * 2.0, m * 2.0, Some(c), None);
+                                draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                             }
                         }
                         if show_val {
@@ -1524,7 +1616,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     cv.path(d, None, Some(c), 2.25);
                     if s.markers {
                         for (x, y) in &pts {
-                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                            draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                         }
                     }
                 }
@@ -1623,7 +1715,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     cv.path(d, None, Some(c), 2.0);
                     if s.markers {
                         for (x, y) in &pts {
-                            cv.rect(x - 2.5, y - 2.5, 5.0, 5.0, Some(c), None);
+                            draw_marker(&mut cv, *x, *y, &s.marker, s.marker_size, s.marker_color.unwrap_or(c));
                         }
                     }
                 }
@@ -1805,6 +1897,64 @@ mod tests {
         assert_eq!(slices, 3);
         let t = texts(&parts);
         assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn placeholder_title_follows_its_text_properties() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        // Several series and no title text: Word shows "Chart Title", regular when its properties say so.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:title><c:txPr><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr></a:p></c:txPr></c:title><c:plotArea><c:barChart>{}{}</c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]), ser(1, "B", &[2.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let title = parts.iter().filter_map(|p| p.text.iter().find_map(|b| b.as_para())).find(|p| p.text.to_string() == "Chart Title").expect("the placeholder title");
+        assert_eq!(title.mark.bold, Some(false));
+    }
+
+    #[test]
+    fn manual_legend_box_lays_its_entries_out_across_and_centred() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        // A wide, short legend box (like Excel's full-width legend): one row of entries, centred in it.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart>{}{}{}</c:barChart><c:catAx/><c:valAx/></c:plotArea><c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0"/><c:y val="0.1"/><c:w val="1"/><c:h val="0.2"/></c:manualLayout></c:layout></c:legend></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0]), ser(1, "B", &[2.0]), ser(2, "C", &[3.0]));
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let entries: Vec<&ShapePart> = ["A", "B", "C"].iter().map(|n| parts.iter().find(|p| p.text.iter().any(|b| b.as_para().is_some_and(|p| p.text.to_string() == *n))).expect(n)).collect();
+        assert!(entries.iter().all(|p| (p.rect[1] - entries[0].rect[1]).abs() < 1e-4), "one row");
+        let (first, last) = (entries[0].rect[0], entries[2].rect[0]);
+        assert!(first > 0.2 && last < 0.8, "centred across the box: {first} .. {last}");
+    }
+
+    #[test]
+    fn line_markers_follow_their_symbol_and_legend_keys_show_the_line() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // Series 1 names a diamond of 8pt; series 2 is automatic, which draws a square.
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:lineChart>{}{}</c:lineChart><c:catAx/><c:valAx/></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#,
+            ser(0, "Diamonds", &[1.0, 2.0]).replace("</c:tx>", r#"</c:tx><c:marker><c:symbol val="diamond"/><c:size val="8"/></c:marker>"#),
+            ser(1, "Auto", &[2.0, 1.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        // Diamonds are filled paths, squares are rectangles; each series has two points and a legend key.
+        let diamonds = parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.fill == Some(accents[0]) && p.line.is_none()).count();
+        let squares = parts.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[1])).count();
+        assert_eq!((diamonds, squares), (3, 3), "{:?}", parts.iter().map(|p| (p.fill, p.line)).collect::<Vec<_>>());
+        // The series' line and its legend key's line sample, both in the series colour.
+        assert_eq!(parts.iter().filter(|p| matches!(p.geom, Geom::Paths(..)) && p.line == Some(accents[0]) && p.fill.is_none()).count(), 2);
+    }
+
+    #[test]
+    fn column_overlap_and_gap_width_set_the_bar_pitch() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        // Two bars per cluster overlapping by 27% of a bar, clusters 219% of a bar apart.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{}{}<c:gapWidth val="219"/><c:overlap val="-27"/></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[1.0, 2.0]), ser(1, "B", &[1.0, 2.0]));
+        let cs = crate::xml::parse(x.as_bytes()).unwrap();
+        let parts = chart_parts(&cs, 400.0, 200.0, &none, accents);
+        let bar = |fill: u32, cat: usize| parts.iter().filter(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(fill) && p.rect[3] > 0.05).nth(cat).map(|p| p.rect).unwrap();
+        let (a0, b0, a1) = (bar(accents[0], 0), bar(accents[1], 0), bar(accents[0], 1));
+        let bw = a0[2];
+        assert!(((b0[0] - a0[0]) / bw - 1.27).abs() < 0.01, "{a0:?} {b0:?}");
+        assert!(((a1[0] - a0[0]) / bw - 4.46).abs() < 0.02, "{a0:?} {a1:?}");
     }
 
     #[test]
