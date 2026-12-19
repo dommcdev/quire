@@ -954,7 +954,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     // The key's advance: a swatch and its gap, or a line sample.
     let key_w = |key: &LegendKey, lsize: f32| if matches!(key, LegendKey::Swatch) { lsize * 1.1 } else { lsize * 2.6 };
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
-    let mut plot_box = [w * 0.06, top, w * 0.88, h - top - h * 0.06];
+    let mut plot_box = [w * 0.025, top, w * 0.95, h - top - h * 0.06];
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
         let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
@@ -1092,11 +1092,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     hi = hi.max(pos);
                 }
             } else {
-                for s in &series {
-                    for v in s.vals.iter().flatten() {
-                        lo = lo.min(*v);
-                        hi = hi.max(*v);
-                    }
+                // The data's own range: the automatic axis decides whether it starts at zero.
+                let mut range: Option<(f64, f64)> = None;
+                for v in series.iter().flat_map(|s| s.vals.iter().flatten()) {
+                    range = Some(range.map_or((*v, *v), |(a, b)| (a.min(*v), b.max(*v))));
+                }
+                if let Some((a, b)) = range {
+                    (lo, hi) = (a, b);
                 }
             }
             for v in overlay.iter().zip(&secondary).filter(|(_, sec)| !**sec).flat_map(|(s, _)| s.vals.iter().flatten()) {
@@ -1110,7 +1112,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 hi2 = hi2.max(*v);
             }
             let has_secondary = secondary.iter().any(|s| *s) && !horizontal;
-            if hi <= lo {
+            if hi < lo || (hi == lo && lo == 0.0) {
                 hi = lo + 1.0;
             }
             // Axes: match primary & secondary value axes by axId when present.
@@ -1220,10 +1222,16 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 0.0
             };
-            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize).max(dt_label_w);
+            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 0.4).max(dt_label_w);
             let cat_h = if dtable.is_some() { (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5 } else { asize * 1.8 };
             let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
-            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + label_w, py, (pw - label_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
+            // A bar chart's category names run down its left side, so they set the left inset. Word
+            // wraps single-level names that would take more than a fifth of the chart's width.
+            let multi_level = group.children_named("c:ser").any(|s| s.child("c:cat").and_then(|c| c.child("c:multiLvlStrRef")).is_some());
+            let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
+            let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| c.chars().count()).max().unwrap_or(1) as f32 * asize * 0.55 + asize * 0.4).min(name_cap);
+            let left_w = if horizontal { name_w } else { label_w };
+            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + left_w, py, (pw - left_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
             if has_secondary {
                 let mut v = vmin2;
@@ -1281,7 +1289,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                     if horizontal {
                         let y = py + slot * at(i);
-                        cv.text(&name, px - label_w - w * 0.2, y + slot / 2.0 - asize * 0.75, label_w + w * 0.2 - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                        cv.text(&name, px - name_w, y + slot / 2.0 - asize * 0.75, name_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     } else {
                         cv.text(&name, px + slot * at(i), py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
                     }
@@ -1897,6 +1905,24 @@ mod tests {
         assert_eq!(slices, 3);
         let t = texts(&parts);
         assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn automatic_value_axis_follows_the_data_range() {
+        let none = |_: &El| None;
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let labels = |x: String| {
+            let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 300.0, &none, accents);
+            texts(&parts)
+        };
+        // Data in the top sixth of their range (5 and 6): the axis starts at 4.4, as Word's does.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:areaChart>{}</c:areaChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[5.0, 6.0]));
+        let t = labels(x);
+        assert!(t.contains(&"4.4".to_string()) && t.contains(&"6.2".to_string()), "{t:?}");
+        // A fixed minimum keeps the automatic major unit for its length: -35..5 gets 5-point steps.
+        let x = format!(r#"<c:chartSpace {C}><c:chart><c:plotArea><c:lineChart>{}</c:lineChart><c:catAx/><c:valAx><c:scaling><c:min val="-35"/></c:scaling></c:valAx></c:plotArea></c:chart></c:chartSpace>"#, ser(0, "A", &[0.0, -30.0]));
+        let t = labels(x);
+        assert!(t.contains(&"-15".to_string()) && t.contains(&"-5".to_string()) && t.contains(&"-35".to_string()), "{t:?}");
     }
 
     #[test]
