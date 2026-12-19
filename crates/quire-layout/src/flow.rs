@@ -2428,11 +2428,33 @@ impl<'a> Paginator<'a> {
                     let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
-            if g.keep_next
-                && let Some(Block::Para(np)) = next
-            {
-                let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
-                need = before + pl.height + nl.geom.before.max(g.after) + nl.lines.first().map_or(0.0, crate::LineBox::fit_height);
+            if g.keep_next {
+                let mut current = g.clone();
+                let mut block = next;
+                let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
+                let mut total = before + pl.height;
+                let chain = doc.settings.compat_mode >= 15;
+                // Keep-with-next is transitive: if the next paragraph also keeps with its next,
+                // the whole chain must move together. This matters for consecutive Heading 1
+                // paragraphs (including an empty heading before a section title), as in Word.
+                for step in 0..if chain { 16 } else { 1 } {
+                    let Some(Block::Para(np)) = block else { break };
+                    let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
+                    total += nl.geom.before.max(current.after);
+                    let lines = if chain && nl.geom.keep_lines {
+                        lines_need(&nl.lines)
+                    } else {
+                        nl.lines.first().map_or(0.0, crate::LineBox::fit_height)
+                    };
+                    total += lines;
+                    if step == 0 && !chain || !nl.geom.keep_next {
+                        break;
+                    }
+                    current = nl.geom.clone();
+                    block = index.and_then(|i| doc.body.get(i + 1));
+                    index = index.map(|i| i + 1);
+                }
+                need = total;
             }
             let page_h = self.bottom - self.top;
             let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
@@ -2786,9 +2808,28 @@ impl<'a> Paginator<'a> {
                 if can_split_row && row.items.iter().any(|it| matches!(it, Item::Para(_))) {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
+                    // The lines of the row's paragraphs as (top, bottom) in row coordinates.
+                    let mut line_spans: Vec<(f32, f32)> = Vec::new();
+                    for it in &row.items {
+                        if let Item::Para(pp) = it {
+                            for li in pp.lines.start as usize..pp.lines.end as usize {
+                                let lt = pp.oy + pp.layout.lines[li].top;
+                                line_spans.push((lt, lt + pp.layout.lines[li].height));
+                            }
+                        }
+                    }
                     while remaining_h > EPS {
                         let space = (self.bottom - self.y).max(24.0);
-                        let slice_h = remaining_h.min(space);
+                        let mut slice_h = remaining_h.min(space);
+                        // A line never splits across pages (Word): a line the cut would cross
+                        // moves whole to the next page, unless it starts at the top of this one.
+                        let cut = cut_y + slice_h;
+                        if slice_h < remaining_h - EPS
+                            && let Some(top) = line_spans.iter().filter(|&&(lt, lb)| lt < cut - EPS && lb > cut + EPS).map(|&(lt, _)| lt).reduce(f32::min)
+                            && top - cut_y > EPS
+                        {
+                            slice_h = top - cut_y;
+                        }
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         for it in &row.items {

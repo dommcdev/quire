@@ -1752,6 +1752,63 @@ fn tall_table_row_splits_unless_cant_split() {
     );
 }
 
+/// A row that splits across pages breaks between its lines: no line is drawn across the bottom
+/// margin (Word moves a line that doesn't fit whole to the next page).
+#[test]
+fn split_table_row_never_cuts_a_line() {
+    let mut d = Document::default();
+    let mut t = Table::new(1, 1, 9360, Arc::default());
+    t.rows[0].cells[0].blocks = (0..70).map(|i| Block::para(Paragraph::new(&format!("Row line {i}"), Arc::default()))).collect();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    assert!(l.pages.len() >= 2);
+    for p in &l.pages {
+        let bottom = p.h - p.margin_bottom;
+        for it in &p.items {
+            if let Item::Para(pp) = it {
+                for i in 0..pp.layout.lines.len() {
+                    let b = pp.oy + pp.layout.lines[i].top + pp.layout.lines[i].height;
+                    assert!(b <= bottom + 0.01, "page {}: line bottom {b} past {bottom}", p.number);
+                }
+            }
+        }
+    }
+}
+
+/// Word keeps an empty Heading 1 with the following Heading 1 chain. The empty paragraph after
+/// a table must move with the title when the full chain no longer fits at the page bottom.
+#[test]
+fn empty_heading_keeps_transitive_heading_chain_together() {
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).compat_mode = 15;
+    let mut heading = Style::para("Heading1", "Heading 1");
+    heading.para.keep_next = Some(true);
+    heading.para.keep_lines = Some(true);
+    heading.para.space_before = Some(400);
+    heading.chars.size = Some(40);
+    Arc::make_mut(&mut d.styles).upsert(heading);
+    d.styles_changed();
+    for _ in 0..37 {
+        d.body.push(Block::para(Paragraph::new("Filler text on the preceding page.", Arc::default())));
+    }
+    let empty_heading = |text: &str| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.style = Some("Heading1".into());
+        Block::para(p)
+    };
+    let start = d.body.len() as u32;
+    d.body.push(empty_heading(""));
+    d.body.push(empty_heading("Kept heading"));
+    d.body.push(empty_heading(""));
+    d.body.push(Block::para(Paragraph::new("Following paragraph", Arc::default())));
+    let l = Engine::new().layout(&d);
+    let page_of = |path: &[u32]| {
+        l.pages.iter().position(|p| p.items.iter().any(|it| matches!(it, Item::Para(pp) if pp.path.as_slice() == path))).unwrap()
+    };
+    assert!(page_of(&[start]) > 0, "empty heading must move with its kept-with-next chain");
+    assert_eq!(page_of(&[start]), page_of(&[start + 1]));
+}
+
 #[test]
 fn document_endnotes_follow_a_final_table_paragraph() {
     let mut d = Document::default();
@@ -3666,6 +3723,29 @@ fn explicit_columns_keep_positive_widths_when_other_widths_are_negative() {
     assert_eq!(sect.column_boxes_for(9166), vec![(0, 4000), (4200, 4766)]);
 }
 
+/// A table style that only sets borders (Table Grid) still takes its cell padding from the
+/// default table style it is based on (Normal Table): the text sits a cell margin in from the
+/// border.
+#[test]
+fn table_style_inherits_cell_padding_from_its_base() {
+    let mut eng = Engine::new();
+    let mut d = Document::default();
+    let mut grid = Style::para("TableGrid", "Table Grid");
+    grid.kind = StyleKind::Table;
+    grid.based_on = Some("TableNormal".into());
+    grid.table = Some(TableProps { borders: Some(Borders { top: Some(Border::single(4, Rgb(0))), ..Default::default() }), ..Default::default() });
+    Arc::make_mut(&mut d.styles).upsert(grid);
+    d.styles_changed();
+    let mut t = Table::new(1, 1, 3000, Arc::default());
+    t.props.style = Some("TableGrid".into());
+    t.props.cell_margins = Margins::default();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = eng.layout(&d);
+    let text_x = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.x) } else { None }).unwrap();
+    let border_x = l.tables[0].edges[0];
+    assert!((text_x - border_x - 5.4).abs() < 0.01, "Table Grid pads cells like Normal Table: border {border_x}, text {text_x}");
+}
+
 /// Headers and footers push the body only when the page has one: a header distance larger than
 /// the margin alone moves nothing (Word).
 #[test]
@@ -4667,6 +4747,21 @@ fn missing_fonts_take_the_font_tables_alternative() {
     assert!(mono.to_ascii_lowercase().contains("mono") || mono.to_ascii_lowercase().contains("courier"), "{mono}");
     let other = family("Zzq Also Missing");
     assert!(!other.to_ascii_lowercase().contains("mono"), "an alternative Word lacks doesn't apply: {other}");
+}
+
+/// A font neither Word nor this machine has is set in Calibri (Word's substitute, measured in
+/// Word) unless its name says serif or monospace. Google fonts Word doesn't carry, like
+/// Quicksand and Montserrat, take the same path rather than a list of their own.
+#[test]
+fn unknown_fonts_fall_back_to_calibri_metrics() {
+    let mut eng = Engine::new();
+    for name in ["Quicksand", "Montserrat", "Zzq Missing Sans"] {
+        assert!(!eng.shaper.fonts.word_has(name), "{name} is not a Word font");
+        if !eng.shaper.fonts.is_installed(name) {
+            assert_eq!(eng.shaper.fonts.resolve(name), "Carlito", "{name}");
+        }
+    }
+    assert_eq!(eng.shaper.fonts.resolve("CG Times"), eng.shaper.fonts.default_serif);
 }
 
 /// A paragraph holding only a page break that starts below the bottom margin (after a

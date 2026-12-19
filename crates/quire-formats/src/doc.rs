@@ -774,21 +774,7 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
             let cch = u16_at(lvl, xo) as usize;
             let raw: Vec<u16> = (0..cch).map(|k| u16_at(lvl, xo + 2 + k * 2)).collect();
             o += xo + 2 + cch * 2;
-            let format = match nfc {
-                0 => NumFormat::Decimal,
-                1 => NumFormat::UpperRoman,
-                2 => NumFormat::LowerRoman,
-                3 => NumFormat::UpperLetter,
-                4 => NumFormat::LowerLetter,
-                // msonfcOrdinal, msonfcCardinalText, msonfcOrdinalText
-                5 => NumFormat::parse("ordinal"),
-                6 => NumFormat::parse("cardinalText"),
-                7 => NumFormat::parse("ordinalText"),
-                22 => NumFormat::DecimalZero,
-                23 => NumFormat::Bullet,
-                255 => NumFormat::None,
-                _ => NumFormat::Decimal,
-            };
+            let format = msonfc(nfc);
             let mut text = String::new();
             for &u in &raw {
                 if u < 9 {
@@ -1616,12 +1602,48 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
     out
 }
 
+/// The number format of an MSONFC code (MS-OSHARED 2.2.1.3), as list levels and notes store it.
+fn msonfc(code: u8) -> NumFormat {
+    match code {
+        1 => NumFormat::UpperRoman,
+        2 => NumFormat::LowerRoman,
+        3 => NumFormat::UpperLetter,
+        4 => NumFormat::LowerLetter,
+        5 => NumFormat::parse("ordinal"),
+        6 => NumFormat::parse("cardinalText"),
+        7 => NumFormat::parse("ordinalText"),
+        9 => NumFormat::Chicago,
+        22 => NumFormat::DecimalZero,
+        23 => NumFormat::Bullet,
+        255 => NumFormat::None,
+        _ => NumFormat::Decimal,
+    }
+}
+
 /// Document-wide settings from the DOP: default tab, facing pages, mirror margins and the
 /// compatibility options the layout honours.
 fn read_dop(dop: &[u8]) -> Settings {
     let mut st = Settings { default_tab: 720, compat_mode: 11, ..Default::default() };
     if dop.len() < 12 {
         return st;
+    }
+    // Note numbering (DopBase): footnotes' rncFtn (2 bits) and nFtn (14 bits), endnotes' rncEdn
+    // and nEdn; then Dop97's number formats for each (nfcFtnRef, nfcEdnRef). Endnotes count in
+    // Arabic numerals unless the DOP says otherwise (not lowerRoman, which is only the OOXML default).
+    if dop.len() >= 496 {
+        let note_restart = |r: u16| match r {
+            1 => NoteRestart::EachSect,
+            2 => NoteRestart::EachPage,
+            _ => NoteRestart::Continuous,
+        };
+        let ftn = u16_at(dop, 2);
+        st.footnote_fmt = Some(msonfc(u8_at(dop, 492)));
+        st.footnote_start = (ftn >> 2).max(1) as u32;
+        st.footnote_restart = note_restart(ftn & 3);
+        let edn = u16_at(dop, 44);
+        st.endnote_fmt = Some(msonfc(u8_at(dop, 494)));
+        st.endnote_start = (edn >> 2).max(1) as u32;
+        st.endnote_restart = note_restart(edn & 3);
     }
     st.even_and_odd_headers = dop[0] & 1 != 0;
     st.mirror_margins = dop[6] & 0x20 != 0;
@@ -1813,6 +1835,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         (b > a + 1).then_some((a, b))
     };
     for (si, (_, sect)) in sections.iter_mut().enumerate() {
+        // The DOP's note number formats apply to each section that doesn't set its own.
+        sect.footnote_pr.get_or_insert_with(|| NoteProps { fmt: doc.settings.footnote_fmt.clone(), ..Default::default() });
+        sect.endnote_pr.get_or_insert_with(|| NoteProps { fmt: doc.settings.endnote_fmt.clone(), ..Default::default() });
         for (slot, kind, is_header, which) in [
             (0, HfKind::Header, true, 2),
             (1, HfKind::Header, true, 0),
@@ -2191,10 +2216,18 @@ mod tests {
         dop[8..10].copy_from_slice(&(1u16 << 2 | 1 << 7).to_le_bytes());
         dop[10..12].copy_from_slice(&567u16.to_le_bytes());
         dop[86..88].copy_from_slice(&(1u16 << 6).to_le_bytes()); // f2ptExtLeadingOnly
+        dop[2..4].copy_from_slice(&((5u16 << 2) | 2).to_le_bytes()); // nFtn, restart each page
+        dop[44..46].copy_from_slice(&((3u16 << 2) | 1).to_le_bytes()); // nEdn, restart each section
+        dop[492..494].copy_from_slice(&9u16.to_le_bytes()); // Chicago symbols
+        dop[494..496].copy_from_slice(&2u16.to_le_bytes()); // lower Roman
         dop[512..516].copy_from_slice(&(1u32 << 1 | 1 << 2 | 1 << 10 | 1 << 27).to_le_bytes());
         let st = read_dop(&dop);
         assert!(st.even_and_odd_headers && st.mirror_margins);
         assert_eq!((st.default_tab, st.compat_mode), (567, 11));
+        assert_eq!(st.footnote_fmt, Some(NumFormat::Chicago));
+        assert_eq!((st.footnote_start, st.footnote_restart), (5, NoteRestart::EachPage));
+        assert_eq!(st.endnote_fmt, Some(NumFormat::LowerRoman));
+        assert_eq!((st.endnote_start, st.endnote_restart), (3, NoteRestart::EachSect));
         assert!(st.suppress_sp_bf_after_pg_brk && st.suppress_top_spacing && st.suppress_top_spacing_wp);
         assert!(st.footnote_layout_like_ww8 && st.do_not_use_html_auto_spacing && st.dont_break_wrapped_tables && st.split_pg_break_and_para_mark);
         let st = read_dop(&dop[..88]);

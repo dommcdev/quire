@@ -156,7 +156,20 @@ impl StyleSheet {
             chain.push(st);
             cur = st.based_on.as_deref().and_then(|b| self.get(b));
         }
-        let props = chain.iter().find_map(|s| s.table.clone());
+        let mut props = chain.iter().find_map(|s| s.table.clone());
+        // Cell margins inherit side by side (Word's Normal Table pads cells 0.075" on the left
+        // and right, and a Table Grid that only sets borders keeps that padding).
+        if let Some(p) = props.as_mut() {
+            for s in &chain {
+                if let Some(t) = &s.table {
+                    let (m, d) = (&mut p.cell_margins, &t.cell_margins);
+                    m.top = m.top.or(d.top);
+                    m.left = m.left.or(d.left);
+                    m.bottom = m.bottom.or(d.bottom);
+                    m.right = m.right.or(d.right);
+                }
+            }
+        }
         let conds = chain.iter().rev().flat_map(|s| s.table_cond.iter().cloned()).collect();
         (conds, props)
     }
