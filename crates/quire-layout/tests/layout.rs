@@ -620,6 +620,76 @@ fn floating_wrap_both_sides_mid_column() {
 
 /// Non-curved WordArt warps (waves, triangles, inflations, buttons) position and scale letters
 /// along the preset's envelope.
+/// Plain WordArt (`textPlain`, a VML watermark) is fitted as Word fits it: the font's em box is
+/// the shape's height with the baseline half that height below centre less the font's descent,
+/// and the text is stretched only horizontally to the shape's width.
+#[test]
+fn wordart_plain_fit_takes_shape_height_as_em() {
+    let mut d = doc(&[("Anchor", None)]);
+    let props = Arc::new(CharProps {
+        size: Some(36),
+        ..Default::default()
+    });
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: vec![Block::para(Paragraph::new("HHHH", props))],
+        insets: [0.0; 4],
+        v_align: VAlign::Center,
+        fit_text: true,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor {
+        wrap: Wrap::None,
+        x: 12_700 * 50,
+        y: 12_700 * 50,
+        rel_x: AnchorRel::Page,
+        rel_y: AnchorRel::Page,
+        ..Default::default()
+    };
+    let drawing = Drawing {
+        cx: 12_700 * 300,
+        cy: 12_700 * 100,
+        anchor: Some(anchor),
+        parts: vec![part],
+        chart_data: None,
+        pad: [0.0; 4],
+        source_xml: "".into(),
+    };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let texts = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None })
+        .expect("shape");
+    let t = &texts[0];
+    // The shape is 100pt tall at (50, 50): centred at y = 100.
+    assert_eq!(t.cy, 100.0);
+    // Only horizontal stretch: the em box is the height.
+    assert_eq!(t.scale[1], 1.0);
+    let Item::Para(pp) = &t.items[0] else { panic!("expected text") };
+    let line = &pp.layout.lines[0];
+    let size = pp.layout.shaped.styles[pp.layout.shaped.clusters[0].style as usize].size;
+    assert!((size - 100.0).abs() < 0.5, "em should be the shape's height: {size}");
+    let baseline = pp.oy + line.top + line.baseline;
+    let want = t.cy + 50.0 - line.descent;
+    assert!((baseline - want).abs() < 0.5, "baseline {baseline} should be {want}");
+}
+
 #[test]
 fn wordart_wave_and_envelope_warps() {
     let run = |warp: &str| {
