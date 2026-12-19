@@ -2919,18 +2919,11 @@ fn odt_hyphenation_maps_to_auto_hyphenation() {
     assert!(!plain.settings.auto_hyphenation);
 }
 
-/// A MACROBUTTON field is kept as a field (Word shows its display text, not the runs inside it).
-#[test]
-fn macrobutton_field_is_kept_as_a_field() {
+/// A docx whose body is `body` (a `w:body` child list), with no other parts.
+fn docx_with_body(body: &str) -> Vec<u8> {
     let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    let doc_xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<w:document xmlns:w="{w}"><w:body>
-  <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON  AllCaps</w:instrText></w:r><w:r><w:instrText xml:space="preserve"> Hello World</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
-  <w:sectPr/>
-</w:body></w:document>"#
-    );
+    let doc_xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>{body}<w:sectPr/></w:body></w:document>"#);
     let files = [
         ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
         ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
@@ -2945,6 +2938,15 @@ fn macrobutton_field_is_kept_as_a_field() {
         }
         z.finish().unwrap();
     }
+    bytes
+}
+
+/// A MACROBUTTON field is kept as a field (Word shows its display text, not the runs inside it).
+#[test]
+fn macrobutton_field_is_kept_as_a_field() {
+    let bytes = docx_with_body(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON  AllCaps</w:instrText></w:r><w:r><w:instrText xml:space="preserve"> Hello World</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
     let doc = quire_formats::open(&bytes, "macro.docx").unwrap();
     let para = doc.para(Story::Body, &doc.para_paths(Story::Body)[0]).unwrap();
     let instr: Vec<String> = para
@@ -2956,4 +2958,15 @@ fn macrobutton_field_is_kept_as_a_field() {
         })
         .collect();
     assert_eq!(instr, ["MACROBUTTON  AllCaps Hello World"]);
+}
+
+/// A field the body never closes (its end sits in a text box) shows its instruction as text, then
+/// its result, where it began (Word).
+#[test]
+fn unclosed_field_shows_its_instruction_as_text() {
+    let bytes = docx_with_body(
+        r#"<w:p><w:r><w:t>Form: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Hi</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>"#,
+    );
+    let doc = quire_formats::open(&bytes, "unclosed.docx").unwrap();
+    assert_eq!(texts(&doc), ["Form:  FORMTEXT Hi", "Next"]);
 }

@@ -133,6 +133,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(sp) = final_sect {
         doc.final_section = Arc::new(sp);
     }
+    flush_unclosed_field(&mut fields, &mut blocks);
     resolve_rel_sizes(&mut blocks, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
@@ -428,6 +429,25 @@ struct FieldState {
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
     link: Option<Arc<str>>,
+    /// The top-level block the paragraph being read will occupy.
+    block: Option<usize>,
+    /// Where the open field began: top-level block, offset in its paragraph, run props.
+    begin: Option<(usize, usize, Arc<CharProps>)>,
+}
+
+/// A body field the story never closes: Word shows its instruction as text, then its result, where
+/// the field began.
+fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
+    if fields.depth == 0 {
+        return;
+    }
+    if let Some((bi, at, props)) = fields.begin.take()
+        && let Some(Block::Para(p)) = blocks.get_mut(bi)
+    {
+        let text = format!("{}{}", fields.instr, fields.result);
+        Arc::make_mut(p).insert_str(at, &text, &props);
+    }
+    *fields = FieldState::default();
 }
 
 struct Reader<'a> {
@@ -1111,7 +1131,9 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
+                fields.block = top.then_some(out.len());
                 let mut p = self.read_para(e, fields, top);
+                fields.block = None;
                 if let Some(ch) = self.pending_break.take() {
                     let props = p.runs.first().map(|r| r.props.clone()).unwrap_or_default();
                     p.insert_str(0, &ch.to_string(), &props);
@@ -1442,7 +1464,9 @@ impl Reader<'_> {
                         Some("begin") => {
                             fields.depth += 1;
                             if fields.depth == 1 {
-                                *fields = FieldState { depth: 1, in_instr: true, ..Default::default() };
+                                let block = fields.block;
+                                *fields = FieldState { depth: 1, in_instr: true, block, ..Default::default() };
+                                fields.begin = block.map(|b| (b, p.len(), props.clone()));
                             }
                         }
                         Some("separate") if fields.depth == 1 => {
