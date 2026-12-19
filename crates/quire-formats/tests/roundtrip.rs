@@ -2918,3 +2918,42 @@ fn odt_hyphenation_maps_to_auto_hyphenation() {
     let plain = quire_formats::open(&odt_with_page(page, "H", "", "<text:p>Body</text:p>"), "p.odt").unwrap();
     assert!(!plain.settings.auto_hyphenation);
 }
+
+/// A MACROBUTTON field is kept as a field (Word shows its display text, not the runs inside it).
+#[test]
+fn macrobutton_field_is_kept_as_a_field() {
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="{w}"><w:body>
+  <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON  AllCaps</w:instrText></w:r><w:r><w:instrText xml:space="preserve"> Hello World</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+  <w:sectPr/>
+</w:body></w:document>"#
+    );
+    let files = [
+        ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/document.xml", doc_xml),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "macro.docx").unwrap();
+    let para = doc.para(Story::Body, &doc.para_paths(Story::Body)[0]).unwrap();
+    let instr: Vec<String> = para
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            Inline::Field(f) => Some(f.instr.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(instr, ["MACROBUTTON  AllCaps Hello World"]);
+}

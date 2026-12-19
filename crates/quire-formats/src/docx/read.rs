@@ -2543,7 +2543,7 @@ fn field_kind(instr: &str) -> FieldKind {
 /// Fields whose result spans structure we keep as ordinary content.
 fn is_container_field(instr: &str) -> bool {
     let first = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    matches!(first.as_str(), "TOC" | "INDEX" | "BIBLIOGRAPHY" | "HYPERLINK" | "MACROBUTTON")
+    matches!(first.as_str(), "TOC" | "INDEX" | "BIBLIOGRAPHY" | "HYPERLINK")
 }
 
 fn hyperlink_instr(instr: &str) -> Option<String> {
