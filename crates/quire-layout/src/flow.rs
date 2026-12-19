@@ -635,7 +635,8 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             VAlign::Center => ((avail - th) / 2.0).max(0.0),
             VAlign::Bottom => (avail - th).max(0.0),
         };
-        let (ox, oy) = if turned { (cx - iw / 2.0, cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
+        // Turned text starts at the box's top inset (its lines run from there, aligned within it).
+        let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
         text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
     }

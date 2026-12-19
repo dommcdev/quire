@@ -620,6 +620,67 @@ fn floating_wrap_both_sides_mid_column() {
 
 /// Non-curved WordArt warps (waves, triangles, inflations, buttons) position and scale letters
 /// along the preset's envelope.
+/// Vertical text starts at the box's top inset, whatever the bottom inset (a text box inset 54pt
+/// at the top and 180pt at the bottom), and runs down the box.
+#[test]
+fn turned_text_starts_at_top_inset() {
+    let mut d = doc(&[("Anchor", None)]);
+    let part = ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: 0.0,
+        flip_h: false,
+        flip_v: false,
+        geom: Geom::Preset("rect".into(), Vec::new()),
+        fill: None,
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: vec![Block::para(Paragraph::new("TEXT", Arc::default()))],
+        insets: [3.6, 54.0, 3.6, 180.0],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 90.0,
+        warp: None,
+        effects: ShapeEffects::default(),
+    };
+    let anchor = Anchor {
+        wrap: Wrap::None,
+        x: 12_700 * 50,
+        y: 12_700 * 50,
+        rel_x: AnchorRel::Page,
+        rel_y: AnchorRel::Page,
+        ..Default::default()
+    };
+    let drawing = Drawing {
+        cx: 12_700 * 60,
+        cy: 12_700 * 400,
+        anchor: Some(anchor),
+        parts: vec![part],
+        chart_data: None,
+        pad: [0.0; 4],
+        source_xml: "".into(),
+    };
+    if let Block::Para(p) = &mut d.body[0] {
+        Arc::make_mut(p).insert_object(0, Inline::Shape(Arc::new(drawing)), &Arc::default());
+    }
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let texts = l.pages[0]
+        .items
+        .iter()
+        .find_map(|i| if let Item::Shape { text, .. } = i { Some(text.clone()) } else { None })
+        .expect("shape");
+    let t = &texts[0];
+    assert_eq!(t.rot, 90.0);
+    // Turned a quarter, the text's line runs down from the box's top inset: unturned, its left
+    // edge sits at the box's top (cx - height / 2) plus that inset.
+    let Item::Para(pp) = &t.items[0] else { panic!("expected text") };
+    let x0 = pp.x + pp.layout.lines[0].left;
+    let want = t.cx - 400.0 / 2.0 + 54.0;
+    assert!((x0 - want).abs() < 0.5, "text should start at {want}: x0 {x0}");
+}
+
 /// Plain WordArt (`textPlain`, a VML watermark) is fitted as Word fits it: the font's em box is
 /// the shape's height with the baseline half that height below centre less the font's descent,
 /// and the text is stretched only horizontally to the shape's width.
