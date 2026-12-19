@@ -967,11 +967,139 @@ pub(crate) fn layout_unpaged(
     let mut box_excl: Vec<Excl> = Vec::new();
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
     let mut float_bottom = 0.0f32;
+    let mut skip_until = 0usize;
     for (i, b) in blocks.iter().enumerate() {
+        if i < skip_until {
+            continue;
+        }
         let mut path = prefix.clone();
         path.push(i as u32);
         match b {
             Block::Para(p) => {
+                // Header/footer text frames are not part of the ordinary body paginator. In
+                // particular, a framed inline image sits at its page anchor and later header
+                // paragraphs wrap beside it; treating the image as ordinary inline content makes
+                // the image's line height push all the header text below the frame.
+                if matches!(story, Story::HeaderFooter(_))
+                    && let Some(tf) = TextFrame::of(doc, p, true)
+                {
+                    let mut end = i + 1;
+                    while end < blocks.len()
+                        && matches!(&blocks[end], Block::Para(q) if TextFrame::of(doc, q, true).is_some_and(|next| next.raw == tf.raw))
+                    {
+                        end += 1;
+                    }
+                    let framed: Vec<Block> = blocks[i..end]
+                        .iter()
+                        .cloned()
+                        .map(|mut block| {
+                            if let Block::Para(p) = &mut block {
+                                Arc::make_mut(p).props.extra = None;
+                            }
+                            block
+                        })
+                        .collect();
+                    let mut frame_items = Vec::new();
+                    let mut frame_width = if tf.w > 0.0 { tf.w } else { 20_000.0 };
+                    let mut probe = counter.clone();
+                    let mut content_h = layout_unpaged(
+                        eng,
+                        doc,
+                        &framed,
+                        story,
+                        &Path::new(),
+                        frame_width,
+                        &mut probe,
+                        page_info,
+                        frame,
+                        &mut frame_items,
+                    );
+                    if tf.w <= 0.0 {
+                        let widest = frame_items
+                            .iter()
+                            .filter_map(|item| match item {
+                                Item::Para(pp) => pp
+                                    .layout
+                                    .lines
+                                    .iter()
+                                    .map(|line| line.right)
+                                    .reduce(f32::max),
+                                _ => None,
+                            })
+                            .fold(0.0f32, f32::max);
+                        if widest > 0.0 && widest < width - 0.5 {
+                            frame_width = widest.ceil();
+                            frame_items.clear();
+                            content_h = layout_unpaged(
+                                eng,
+                                doc,
+                                &framed,
+                                story,
+                                &Path::new(),
+                                frame_width,
+                                counter,
+                                page_info,
+                                frame,
+                                &mut frame_items,
+                            );
+                        } else {
+                            frame_width = width;
+                            *counter = probe;
+                        }
+                    } else {
+                        *counter = probe;
+                    }
+                    let h = match tf.h_rule {
+                        HeightRule::Exact if tf.h > 0.0 => tf.h,
+                        HeightRule::AtLeast => tf.h.max(content_h),
+                        _ => content_h,
+                    };
+                    let (xlo, xhi) = match tf.h_anchor.as_str() {
+                        "margin" => (fr.ml, fr.w - fr.mr),
+                        "text" => (fr.ox, fr.ox + frame_width),
+                        _ => (0.0, fr.w),
+                    };
+                    let x = match tf.x_align.as_str() {
+                        "center" => xlo + (xhi - xlo - frame_width) / 2.0,
+                        "right" | "outside" => xhi - frame_width,
+                        "left" | "inside" => xlo,
+                        _ => xlo + tf.x,
+                    };
+                    let (ylo, yhi) = match tf.v_anchor.as_str() {
+                        "margin" => (fr.mt, fr.h - fr.mb),
+                        "text" => (fr.oy, fr.oy),
+                        _ => (0.0, fr.h),
+                    };
+                    let y = match tf.y_align.as_str() {
+                        "center" => ylo + (yhi - ylo - h) / 2.0,
+                        "bottom" | "outside" => yhi - h,
+                        "top" | "inside" => ylo,
+                        "inline" => fr.oy,
+                        _ => ylo + tf.y,
+                    };
+                    for mut item in frame_items {
+                        match &mut item {
+                            Item::Para(pp) => pp.path[0] += i as u32,
+                            Item::Image { src: Some(src), .. }
+                            | Item::Shape { src: Some(src), .. } => src.path[0] += i as u32,
+                            _ => {}
+                        }
+                        items.push(offset(&item, x - fr.ox, y - fr.oy));
+                    }
+                    if tf.wrap != "none" {
+                        box_excl.push(Excl {
+                            x0: x - tf.h_space,
+                            y0: y - tf.v_space,
+                            x1: x + frame_width + tf.h_space,
+                            y1: y + h + tf.v_space,
+                            full: tf.wrap == "notBeside",
+                            side: WrapSide::BothSides,
+                            poly: false,
+                        });
+                    }
+                    skip_until = end;
+                    continue;
+                }
                 let label = label_for(eng, doc, p, counter);
                 let mut pl = eng.para_layout(doc, p, width, label.clone(), page_info);
                 let gap = if i == 0 {
