@@ -432,6 +432,30 @@ fn matrix_rows_and_columns_match_word_spacing() {
     assert!(eqx > bx + 13.0, "equation array x {} after matrix b x {bx}", eqx);
 }
 
+#[test]
+fn multiple_omml_objects_in_a_math_only_paragraph_are_centered() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    let p = Arc::make_mut(p);
+    p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    p.insert_object(p.len(), Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(pp.layout.geom.align, Align::Center);
+}
+
 /// Paragraph borders keep their width and padding clear of the text, and consecutive
 /// paragraphs with the same borders share one box: one top and bottom border, `between`
 /// lines inside, dashed borders drawn in pieces.

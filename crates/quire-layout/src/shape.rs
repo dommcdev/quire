@@ -543,8 +543,8 @@ impl Shaper {
             });
         }
         if math_para_align.is_none()
-            && objects.len() == 1
-            && matches!(objects.first(), Some(ObjBox::Math { .. }))
+            && !objects.is_empty()
+            && objects.iter().all(|object| matches!(object, ObjBox::Math { .. }))
             && text.chars().all(|c| c == OBJ || c.is_whitespace())
         {
             // Word centers a standalone equation even when imported as inline `m:oMath` rather
