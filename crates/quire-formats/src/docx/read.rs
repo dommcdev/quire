@@ -1658,6 +1658,7 @@ impl Reader<'_> {
                 Some("square") => Wrap::Square,
                 _ => Wrap::None,
             };
+            let wrap_polygon = shape.attr("wrapcoords").and_then(parse_vml_wrapcoords);
             let wrap_side = match shape.find("w10:wrap").and_then(|w| w.attr("side")) {
                 Some("left") => WrapSide::Left,
                 Some("right") => WrapSide::Right,
@@ -1672,6 +1673,13 @@ impl Reader<'_> {
                 y: len("margin-top").or(len("top")).unwrap_or(0),
                 rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
                 rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
+                dist: [
+                    len("mso-wrap-distance-top").unwrap_or(0),
+                    len("mso-wrap-distance-bottom").unwrap_or(0),
+                    len("mso-wrap-distance-left").unwrap_or(0),
+                    len("mso-wrap-distance-right").unwrap_or(0),
+                ],
+                wrap_polygon,
                 allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 ..Default::default()
@@ -1874,7 +1882,7 @@ impl Reader<'_> {
                 align_x: align("mso-position-horizontal"),
                 align_y: align("mso-position-vertical"),
                 dist,
-                wrap_polygon: None,
+                wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
                 allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 rel_size: [None, None],
@@ -2999,6 +3007,40 @@ impl Reader<'_> {
 }
 
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
+/// VML wrap coordinates use the shape's 21600-unit coordinate space, like DrawingML
+/// `wp:wrapPolygon`. Preserve the contour so tight/through-wrapped legacy pictures do not
+/// unnecessarily exclude text from the whole rectangular image box.
+fn parse_vml_wrapcoords(s: &str) -> Option<Vec<(i32, i32)>> {
+    let values: Vec<i32> = s
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|v| !v.is_empty())
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if values.len() < 6 || values.len() % 2 != 0 {
+        return None;
+    }
+    Some(values.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+}
+
+#[cfg(test)]
+mod vml_wrap_tests {
+    use super::parse_vml_wrapcoords;
+
+    #[test]
+    fn parses_vml_tight_wrap_contour() {
+        assert_eq!(
+            parse_vml_wrapcoords("-212 0 -212 21273 21600 21273 21600 0"),
+            Some(vec![(-212, 0), (-212, 21273), (21600, 21273), (21600, 0)])
+        );
+        assert_eq!(
+            parse_vml_wrapcoords("0,0 21600,0 21600,21600"),
+            Some(vec![(0, 0), (21600, 0), (21600, 21600)])
+        );
+        assert_eq!(parse_vml_wrapcoords("0 0 21600 0"), None);
+    }
+}
+
 fn vml_color(v: &str) -> Option<u32> {
     let v = v.split_whitespace().next()?.to_ascii_lowercase();
     if let Some(h) = v.strip_prefix('#') {

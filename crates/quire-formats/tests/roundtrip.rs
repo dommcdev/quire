@@ -1969,8 +1969,9 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
   <w:body>
     <w:p>
       <w:r><w:pict>
-        <v:roundrect style="width:160pt;height:48pt" arcsize="0.25" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt">
+        <v:roundrect style="position:absolute;left:10pt;top:10pt;width:160pt;height:48pt;mso-wrap-distance-top:8pt;mso-wrap-distance-right:9pt;mso-wrap-distance-bottom:6pt;mso-wrap-distance-left:7pt" wrapcoords="0 0 21600 0 21600 21600 0 21600" arcsize="0.25" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt">
           <v:textbox style="v-text-anchor:middle"><w:txbxContent><w:p><w:r><w:t>Hello VML Box</w:t></w:r></w:p></w:txbxContent></v:textbox>
+          <w10:wrap type="tight"/>
         </v:roundrect>
       </w:pict></w:r>
       <w:r><w:pict>
@@ -2017,6 +2018,21 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
         "Hello VML Box"
     );
     assert_eq!(s0.parts[0].v_align, VAlign::Center);
+    let anchor = s0.anchor.as_ref().expect("positioned VML shape");
+    assert_eq!(anchor.wrap, Wrap::Tight);
+    assert_eq!(
+        anchor.wrap_polygon.as_deref(),
+        Some(&[(0, 0), (21600, 0), (21600, 21600), (0, 21600)][..])
+    );
+    assert_eq!(
+        anchor.dist,
+        [
+            units::twips_to_emu(160),
+            units::twips_to_emu(120),
+            units::twips_to_emu(140),
+            units::twips_to_emu(180),
+        ]
+    );
     // 2. Line with dash and arrow
     let Inline::Shape(s1) = &p.objects[1] else {
         panic!("expected Shape for v:line")
