@@ -38,6 +38,7 @@ struct Series {
     line: Option<u32>,
     points: Vec<(usize, u32)>,
     labels: Vec<(usize, String)>,
+    num_fmt: Option<String>,
     markers: bool,
     smooth: bool,
     /// Bubble charts: each point's size.
@@ -198,7 +199,8 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
     let is_pct = sec.contains('%');
     let v_scaled = if is_pct { v * 100.0 } else { v };
     let currency = ["$", "€", "£", "¥"].into_iter().find(|sym| sec.contains(sym));
-    let grouping = sec.contains(',');
+    let group_sep = format_group_separator(sec);
+    let grouping = group_sep.is_some();
     let dec = sec
         .split_once('.')
         .map(|(_, frac)| frac.chars().take_while(|&c| c == '0' || c == '#').count())
@@ -211,7 +213,7 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
         let mut grouped = String::with_capacity(int_p.len() + int_p.len() / 3);
         for (i, ch) in int_p.chars().rev().enumerate() {
             if i > 0 && i % 3 == 0 {
-                grouped.push(',');
+                grouped.push(group_sep.unwrap_or(','));
             }
             grouped.push(ch);
         }
@@ -232,6 +234,49 @@ fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
         out.push('%');
     }
     out
+}
+
+/// A comma outside an escape is Excel's grouping placeholder; an escaped separator is literal
+/// (for example, Word's `#\٬##0` format uses U+066C in its saved chart XML).
+fn format_group_separator(code: &str) -> Option<char> {
+    let mut escaped = false;
+    let mut quoted = false;
+    for ch in code.chars() {
+        if escaped {
+            escaped = false;
+            if matches!(ch, ',' | '٬' | '\u{00A0}' | '\u{202F}' | ' ') {
+                return Some(ch);
+            }
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted && ch == ',' {
+            return Some(',');
+        }
+    }
+    None
+}
+
+fn chart_num_format(num_fmt: Option<&El>, source_code: Option<&str>) -> Option<String> {
+    let num_fmt = num_fmt?;
+    let code = num_fmt.attr("formatCode")?;
+    if num_fmt.attr("sourceLinked") == Some("0") {
+        Some(code.to_owned())
+    } else {
+        Some(source_code.unwrap_or(code).to_owned())
+    }
+}
+
+fn source_num_format(series: &El) -> Option<String> {
+    series
+        .child("c:val")
+        .or_else(|| series.child("c:yVal"))
+        .and_then(|v| v.child("c:numRef"))
+        .and_then(|r| r.child("c:numCache"))
+        .and_then(|c| c.child("c:formatCode"))
+        .map(El::text)
+        .filter(|s| !s.is_empty())
 }
 
 /// Computes `(minus, plus)` half-widths for error bars at index `i` of `s`.
@@ -622,6 +667,17 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         let group_smooth = group.child("c:smooth").is_some_and(|e| e.attr("val") != Some("0"))
             || matches!(val(group, "c:scatterStyle").as_deref(), Some("smooth" | "smoothMarker"));
         let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, ..Default::default() };
+        let source_num_fmt = source_num_format(s);
+        ser.num_fmt = chart_num_format(
+            s.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
+            source_num_fmt.as_deref(),
+        )
+        .or_else(|| {
+            chart_num_format(
+                group.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
+                source_num_fmt.as_deref(),
+            )
+        });
         ser.name = s
             .child("c:tx")
             .map(|t| {
@@ -839,7 +895,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     if show_pct {
                         Some(format!("{:.0}%", v / total * 100.0))
                     } else if show_val {
-                        Some(fmt_num(v, 1.0))
+                        Some(fmt_num_fmt(v, 1.0, s.num_fmt.as_deref()))
                     } else {
                         None
                     }
@@ -914,7 +970,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 .and_then(|s| val(s, "c:logBase"))
                 .and_then(|v| v.parse::<f64>().ok())
                 .filter(|&b| b > 1.0);
-            let num_fmt = val_ax.and_then(|a| a.child("c:numFmt")).and_then(|n| n.attr("formatCode")).map(str::to_owned);
+            let source_num_fmt = group.children_named("c:ser").find_map(source_num_format);
+            let num_fmt = chart_num_format(
+                val_ax.and_then(|a| a.child("c:numFmt")),
+                source_num_fmt.as_deref(),
+            );
             let (vmin, vmax, step, ticks): (f64, f64, f64, Vec<f64>) = if let Some(base) = log_base {
                 let min_pos = series
                     .iter()
@@ -1098,7 +1158,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 }
                             }
                             if show_val {
-                                let t = fmt_num(v, 0.1);
+                                let t = fmt_num_fmt(v, 0.1, s.num_fmt.as_deref());
                                 if horizontal {
                                     cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
                                 } else {
@@ -1232,7 +1292,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         }
                         if show_val {
                             for ((x, y), v) in pts.iter().zip(s.vals.iter().flatten()) {
-                                let t = fmt_num(*v, 0.1);
+                                let t = fmt_num_fmt(*v, 0.1, s.num_fmt.as_deref());
                                 cv.text(&t, x - dsize * 2.0, y - dsize * 1.8, dsize * 4.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
                             }
                         }
@@ -1428,6 +1488,37 @@ mod tests {
         assert_eq!(excel_axis(1.0, 3.0, 60.0), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
         assert_eq!(fmt_num(4.0, 0.5), "4");
         assert_eq!(fmt_num(4.5, 0.5), "4.5");
+    }
+
+    #[test]
+    fn num_formats_keep_escaped_locale_group_separator_and_source_linking() {
+        assert_eq!(fmt_num_fmt(600_000.0, 1.0, Some(r"#\٬##0")), "600٬000");
+        assert_eq!(fmt_num_fmt(600_000.0, 1.0, Some("#,##0")), "600,000");
+        let linked = crate::xml::parse(
+            br##"<c:numFmt xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" formatCode="#,##0" sourceLinked="1"/>"##,
+        )
+        .unwrap();
+        assert_eq!(
+            chart_num_format(Some(&linked), Some("0.0")),
+            Some("0.0".to_owned())
+        );
+        assert_eq!(
+            chart_num_format(Some(&linked), None),
+            Some("#,##0".to_owned())
+        );
+    }
+
+    #[test]
+    fn chart_value_axis_applies_the_saved_number_format() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let series = ser(0, "Revenue", &[200_000.0, 240_000.0, 280_000.0]);
+        let xml = format!(
+            r##"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{series}</c:barChart><c:catAx/><c:valAx><c:numFmt formatCode="#\٬##0" sourceLinked="0"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"##
+        );
+        let parts = chart_parts(&crate::xml::parse(xml.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let labels = texts(&parts);
+        assert!(labels.iter().any(|t| t == "200٬000"), "{labels:?}");
     }
 
     use super::*;
