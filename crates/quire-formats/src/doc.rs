@@ -87,6 +87,47 @@ fn decode_colorref(b: &[u8]) -> Option<Rgb> {
     Some(Rgb((b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32))
 }
 
+/// A shading from its foreground and background (0xRRGGBB) and pattern: the pattern's share of the
+/// foreground over the background, which is how Word's halftone patterns look. `None` where that
+/// is white (unshaded).
+fn shade(fore: u32, back: u32, ipat: u16) -> Option<Rgb> {
+    let pct = match ipat {
+        0 => 0,
+        1 => 100,
+        2 => 5,
+        3 => 10,
+        4 => 20,
+        5 => 25,
+        6 => 30,
+        7 => 40,
+        8 => 50,
+        9 => 60,
+        10 => 70,
+        11 => 75,
+        12 => 80,
+        13 => 90,
+        _ => 50,
+    };
+    let mix = |sh: u32| ((((fore >> sh) & 0xFF) * pct + ((back >> sh) & 0xFF) * (100 - pct) + 50) / 100) << sh;
+    let c = mix(16) | mix(8) | mix(0);
+    (c != 0xFFFFFF).then_some(Rgb(c))
+}
+
+/// A COLORREF (0x00BBGGRR) as 0xRRGGBB, or `auto` when it is the auto colour.
+fn colorref_rgb(c: u32, auto: u32) -> u32 {
+    if c & 0xFF00_0000 != 0 { auto } else { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) }
+}
+
+/// A palette shading (Shd80: fore 5 bits, back 5 bits, pattern 6 bits).
+fn shade80(v: u16) -> Option<Rgb> {
+    let fore = ICO[((v & 0x1F) as usize).min(16)];
+    let back = match ((v >> 5) & 0x1F) as usize {
+        0 => 0xFFFFFF,
+        i => ICO[i.min(16)],
+    };
+    shade(fore, back, v >> 10)
+}
+
 fn decode_brc_type(ty: u8) -> BorderStyle {
     match ty {
         0 | 255 => BorderStyle::None,
@@ -360,12 +401,10 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             }
             // Paragraph shading (Shd80 / 10-byte SHDOperand).
             0x442D => {
-                let v = u16_at(s.arg, 0);
-                let back = ((v >> 5) & 0x1F) as usize;
-                p.props.shading = (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]));
+                p.props.shading = shade80(u16_at(s.arg, 0));
             }
             0xC64D if s.arg.len() >= 8 => {
-                p.props.shading = decode_colorref(&s.arg[4..8]).filter(|c| c.0 != 0xFFFFFF);
+                p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
             }
             0x260A => p.ilvl = b.min(8),
             0x460B => p.ilfo = u16_at(s.arg, 0),
@@ -519,30 +558,25 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     tc.v_align = va;
                 }
             }
-            // SHDOperand per cell: foreground, background (COLORREF), pattern.
-            0xD612 | 0xD616 | 0xD60C => {
+            // SHDOperand per cell (the raw variants too): foreground, background (COLORREF), pattern.
+            0xD612 | 0xD616 | 0xD60C | 0xD670 | 0xD671 | 0xD672 => {
                 let first = match s.op {
-                    0xD612 => 0,
-                    0xD616 => 22,
+                    0xD612 | 0xD670 => 0,
+                    0xD616 | 0xD671 => 22,
                     _ => 44,
                 };
                 for (k, e) in s.arg.chunks_exact(10).enumerate() {
-                    let back = u32_at(e, 4);
-                    let c = (back & 0xFF00_0000 == 0).then(|| Rgb((back & 0xFF) << 16 | (back & 0xFF00) | (back >> 16 & 0xFF)));
+                    let c = shade(colorref_rgb(u32_at(e, 0), 0), colorref_rgb(u32_at(e, 4), 0xFFFFFF), u16_at(e, 8));
                     let i = first + k;
                     if p.shd.len() <= i {
                         p.shd.resize(i + 1, None);
                     }
-                    p.shd[i] = c.filter(|c| c.0 != 0xFFFFFF);
+                    p.shd[i] = c;
                 }
             }
             // Shd80 per cell: palette indexes.
             0xD609 if p.shd.is_empty() => {
-                p.shd = s.arg.chunks_exact(2).map(|e| {
-                    let v = u16_at(e, 0);
-                    let back = ((v >> 5) & 0x1F) as usize;
-                    (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]))
-                }).collect();
+                p.shd = s.arg.chunks_exact(2).map(|e| shade80(u16_at(e, 0))).collect();
             }
             _ => {}
         }
@@ -2077,6 +2111,15 @@ mod tests {
         assert_eq!(resolve_cell_margins(&pap, &Margins::default()).left, Some(2835));
         pap.gap_half = Some(108);
         assert_eq!(resolve_cell_margins(&pap, &Margins::default()).right, Some(108));
+    }
+
+    #[test]
+    fn shading_patterns_blend_fore_and_back() {
+        // A 10% pattern of black on white is light grey; solid takes the foreground, clear the back.
+        assert_eq!(shade(0, 0xFFFFFF, 3), Some(Rgb(0xE6E6E6)));
+        assert_eq!(shade(0xFF0000, 0x0000FF, 1), Some(Rgb(0xFF0000)));
+        assert_eq!(shade(0xFF0000, 0x0000FF, 0), Some(Rgb(0x0000FF)));
+        assert_eq!(shade(0, 0xFFFFFF, 0), None);
     }
 
     #[test]
