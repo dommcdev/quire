@@ -428,7 +428,7 @@ impl Shaper {
                     floating: d.anchor.is_some(),
                 },
                 Inline::Field(f) => {
-                    let t = crate::fields::eval_field(
+                    let mut t = crate::fields::eval_field(
                         f,
                         para.rev,
                         k as u16,
@@ -436,8 +436,15 @@ impl Shaper {
                         input.page_info,
                         false,
                     );
-                    // Word sets a field's error message in bold.
-                    let style = if t.starts_with("Error! ") {
+                    // Word sets a field's error message in bold, in the caps of the run it sits in.
+                    let is_error = t.starts_with("Error! ");
+                    if is_error
+                        && let Some((pos, _)) = para.text.char_indices().filter(|&(_, c)| c == OBJ).nth(k)
+                        && doc.styles.resolve_char(input.para_style, &para.props_at(pos)).caps == Some(true)
+                    {
+                        t = t.to_uppercase().into();
+                    }
+                    let style = if is_error {
                         let mut b = styles[style_at as usize].clone();
                         b.bold = true;
                         match styles.iter().position(|x| *x == b) {

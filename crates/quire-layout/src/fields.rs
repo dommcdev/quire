@@ -13,6 +13,8 @@ use std::sync::Arc;
 use quire_model::*;
 use rustc_hash::{FxHashMap, FxHasher};
 
+use crate::LineBox;
+
 /// Per-page context passed when laying out headers, footers, or updating fields.
 #[derive(Clone, Copy, Debug)]
 pub struct PageInfo<'a> {
@@ -48,6 +50,8 @@ pub struct FieldState {
     pub bookmarks: FxHashMap<String, String>,
     /// Bookmark name (lowercased) -> 1-based rendered page number.
     pub bookmark_pages: FxHashMap<String, u32>,
+    /// Bookmark name (lowercased) -> the page number as its section formats it (`pgNumType`).
+    pub bookmark_labels: FxHashMap<String, String>,
     /// `(para.rev, obj_idx)` -> sequence number (`None` if hidden with `\h`).
     pub seq_values: FxHashMap<(u64, u16), Option<u32>>,
     /// Core & custom document properties (lowercased key -> value).
@@ -72,6 +76,7 @@ impl FieldState {
         self.bookmark_names.clear();
         self.pages_ready = false;
         self.bookmark_pages.clear();
+        self.bookmark_labels.clear();
         self.seq_values.clear();
         self.doc_props.clear();
         self.num_words = 0;
@@ -107,7 +112,10 @@ impl FieldState {
                                 let cmd = field_cmd(&f.instr);
                                 match cmd.as_str() {
                                     "STYLEREF" => *has_styleref = true,
-                                    "PAGEREF" => *has_pageref = true,
+                                    "PAGEREF" => {
+                                        *has_pageref = true;
+                                        *need_bookmarks = true;
+                                    }
                                     "REF" => *need_bookmarks = true,
                                     "SEQ" => *need_seq = true,
                                     "TITLE" | "AUTHOR" | "SUBJECT" | "KEYWORDS" | "COMMENTS"
@@ -151,6 +159,7 @@ impl FieldState {
             self.load_doc_props(doc);
         }
         if need_bookmarks {
+            // Bookmarks anywhere a REF can point: every story and text boxes inside drawings.
             fn names(blocks: &[Block], out: &mut rustc_hash::FxHashSet<String>) {
                 for b in blocks {
                     match b {
@@ -158,6 +167,13 @@ impl FieldState {
                             for m in &p.markers {
                                 if let MarkerKind::BookmarkStart { name, .. } = &m.kind {
                                     out.insert(name.to_ascii_lowercase());
+                                }
+                            }
+                            for o in &p.objects {
+                                if let Inline::Shape(d) = o {
+                                    for part in &d.parts {
+                                        names(&part.text, out);
+                                    }
                                 }
                             }
                         }
@@ -171,7 +187,11 @@ impl FieldState {
                     }
                 }
             }
-            names(&doc.body, &mut self.bookmark_names);
+            for story in doc.stories() {
+                if let Some(blocks) = doc.story(story) {
+                    names(blocks, &mut self.bookmark_names);
+                }
+            }
         }
         if need_bookmarks || need_seq || need_counts {
             let mut open_bm: Vec<(u32, String, String)> = Vec::new();
@@ -188,11 +208,13 @@ impl FieldState {
 
     /// Populates rendered-page lookups (`STYLEREF`, `PAGEREF`) after body pagination finishes
     /// and before headers/footers are stamped.
-    pub fn finish_pages(&mut self, doc: &Document, pages: &[crate::Page]) {
+    /// `labels[i]` is page `i`'s number as printed (see [`page_number_text`]).
+    pub fn finish_pages(&mut self, doc: &Document, pages: &[crate::Page], labels: &[String]) {
         if !self.active || (!self.has_styleref && !self.has_pageref) {
             return;
         }
         self.bookmark_pages.clear();
+        self.bookmark_labels.clear();
         self.page_stylerefs.clear();
         self.pages_ready = self.has_pageref;
         if self.has_styleref {
@@ -207,8 +229,12 @@ impl FieldState {
                 let Some(para) = doc.para(pp.story, &pp.path) else { continue };
                 if self.has_pageref {
                     for m in &para.markers {
-                        if let MarkerKind::BookmarkStart { name, .. } = &m.kind {
-                            self.bookmark_pages.entry(name.to_ascii_lowercase()).or_insert(page.number);
+                        if let MarkerKind::BookmarkStart { name, .. } = &m.kind
+                            && bookmark_line(&para.text, &pp.layout.lines, m.at as usize).is_some_and(|i| pp.lines.contains(&(i as u32)))
+                        {
+                            let key = name.to_ascii_lowercase();
+                            self.bookmark_pages.entry(key.clone()).or_insert(page.number);
+                            self.bookmark_labels.entry(key).or_insert_with(|| labels.get(pi).cloned().unwrap_or_else(|| page.number.to_string()));
                         }
                     }
                 }
@@ -466,12 +492,11 @@ pub fn eval_field(
     if cmd == "PAGEREF"
         && state.pages_ready
         && let Some(bm) = parsed.args.first()
-        && !state.bookmark_pages.contains_key(&bm.to_ascii_lowercase())
+        && !state.bookmark_names.contains(&bm.to_ascii_lowercase())
     {
         return "Error! Bookmark not defined.".into();
     }
     if cmd == "REF"
-        && !state.bookmark_names.is_empty()
         && let Some(bm) = parsed.args.first()
         && !state.bookmark_names.contains(&bm.to_ascii_lowercase())
     {
@@ -498,11 +523,13 @@ pub fn eval_field(
         "IF" => eval_if(&parsed.args),
         "REF" => parsed.args.first().and_then(|bm| state.bookmarks.get(&bm.to_ascii_lowercase()).cloned()),
         "PAGEREF" => parsed.args.first().and_then(|bm| {
-            let pnum = *state.bookmark_pages.get(&bm.to_ascii_lowercase())?;
+            let key = bm.to_ascii_lowercase();
+            let pnum = *state.bookmark_pages.get(&key)?;
             let mut s = parsed
                 .format_switch
                 .as_deref()
                 .and_then(|sw| format_number_switch(pnum, sw))
+                .or_else(|| state.bookmark_labels.get(&key).cloned())
                 .unwrap_or_else(|| pnum.to_string());
             if parsed.has_flag('p') && let Some(cur) = page {
                 if pnum < cur.page_num {
@@ -547,6 +574,31 @@ pub fn eval_field(
         Some(s) => apply_case_switch(s, parsed.format_switch.as_deref()).into(),
         None => field.result.clone(),
     }
+}
+
+/// Page `n` as a section with page-number format `fmt` prints it (`w:pgNumType/@w:fmt`).
+pub fn page_number_text(n: u32, fmt: NumberFormatKind) -> String {
+    use quire_model::numbering::NumFormat;
+    match fmt {
+        NumberFormatKind::Decimal => n.to_string(),
+        NumberFormatKind::LowerRoman => NumFormat::LowerRoman.format(n),
+        NumberFormatKind::UpperRoman => NumFormat::UpperRoman.format(n),
+        NumberFormatKind::LowerLetter => NumFormat::LowerLetter.format(n),
+        NumberFormatKind::UpperLetter => NumFormat::UpperLetter.format(n),
+    }
+}
+
+/// Index of the line a bookmark at byte `at` of `text` sits on. A line holding only page or column
+/// breaks is passed over: the bookmark is on the text after the break, which Word puts on the
+/// next page.
+fn bookmark_line(text: &str, lines: &[LineBox], at: usize) -> Option<usize> {
+    let last = lines.len().checked_sub(1)?;
+    lines.iter().enumerate().find_map(|(i, l)| {
+        let (s, e) = (l.bytes.start as usize, l.bytes.end as usize);
+        let hit = if s == e { s == at || (i == last && at >= s) } else { at < e || i == last };
+        let breaks_only = s < e && text.get(s..e).is_some_and(|t| t.chars().all(|c| c == PAGE_BREAK || c == COLUMN_BREAK));
+        (hit && !(breaks_only && i != last)).then_some(i)
+    })
 }
 
 fn style_keys(doc: &Document, sid: &str) -> Vec<String> {

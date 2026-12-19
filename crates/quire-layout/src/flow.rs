@@ -2781,18 +2781,25 @@ impl<'a> Paginator<'a> {
             }
         }
         let doc = self.doc;
-        eng.field_state.finish_pages(doc, &self.out.pages);
+        let sections = doc.sections();
+        // A section's page-number format (`pgNumType`) applies to its pages.
+        let page_fmt = |sect: u32| sections.get(sect as usize).map_or(NumberFormatKind::Decimal, |s| s.1.page_num_format);
+        let labels: Vec<String> = if eng.field_state.has_pageref {
+            self.out.pages.iter().map(|p| crate::fields::page_number_text(p.number, page_fmt(p.section))).collect()
+        } else {
+            Vec::new()
+        };
+        eng.field_state.finish_pages(doc, &self.out.pages, &labels);
         let total_pages = self.out.pages.len() as u32;
         let total = total_pages.to_string();
         let mut sect_counts: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
         for p in &self.out.pages {
             *sect_counts.entry(p.section).or_insert(0) += 1;
         }
-        let sections = doc.sections();
         for pi in 0..self.out.pages.len() {
             let page = &self.out.pages[pi];
             let (page_num, page_sect, header, footer) = (page.number, page.section, page.header, page.footer);
-            let number = page_num.to_string();
+            let number = crate::fields::page_number_text(page_num, page_fmt(page_sect));
             let pinfo = crate::fields::PageInfo {
                 page: &number,
                 num_pages: &total,
