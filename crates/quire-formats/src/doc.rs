@@ -87,6 +87,47 @@ fn decode_colorref(b: &[u8]) -> Option<Rgb> {
     Some(Rgb((b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32))
 }
 
+/// A shading from its foreground and background (0xRRGGBB) and pattern: the pattern's share of the
+/// foreground over the background, which is how Word's halftone patterns look. `None` where that
+/// is white (unshaded).
+fn shade(fore: u32, back: u32, ipat: u16) -> Option<Rgb> {
+    let pct = match ipat {
+        0 => 0,
+        1 => 100,
+        2 => 5,
+        3 => 10,
+        4 => 20,
+        5 => 25,
+        6 => 30,
+        7 => 40,
+        8 => 50,
+        9 => 60,
+        10 => 70,
+        11 => 75,
+        12 => 80,
+        13 => 90,
+        _ => 50,
+    };
+    let mix = |sh: u32| ((((fore >> sh) & 0xFF) * pct + ((back >> sh) & 0xFF) * (100 - pct) + 50) / 100) << sh;
+    let c = mix(16) | mix(8) | mix(0);
+    (c != 0xFFFFFF).then_some(Rgb(c))
+}
+
+/// A COLORREF (0x00BBGGRR) as 0xRRGGBB, or `auto` when it is the auto colour.
+fn colorref_rgb(c: u32, auto: u32) -> u32 {
+    if c & 0xFF00_0000 != 0 { auto } else { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) }
+}
+
+/// A palette shading (Shd80: fore 5 bits, back 5 bits, pattern 6 bits).
+fn shade80(v: u16) -> Option<Rgb> {
+    let fore = ICO[((v & 0x1F) as usize).min(16)];
+    let back = match ((v >> 5) & 0x1F) as usize {
+        0 => 0xFFFFFF,
+        i => ICO[i.min(16)],
+    };
+    shade(fore, back, v >> 10)
+}
+
 fn decode_brc_type(ty: u8) -> BorderStyle {
     match ty {
         0 | 255 => BorderStyle::None,
@@ -231,6 +272,30 @@ struct Tc {
     /// Merged into the previous cell (legacy horizontal merge).
     h_merged: bool,
     margins: Margins,
+    text_dir: TextDirection,
+}
+
+/// A TextFlow (grpfTFtbrl 1, grpfTFbtlr 3; the `v` forms rotate only East Asian text, so their
+/// Latin text is unrotated (lrtbv 4) or rotated like tbrl (tbrlv 5)).
+fn text_flow(tf: u16) -> TextDirection {
+    match tf & 7 {
+        1 | 5 => TextDirection::TbRl,
+        3 => TextDirection::BtLr,
+        _ => TextDirection::Horizontal,
+    }
+}
+
+/// A cell's margins: its own sides (sprmTCellPadding) over its row's defaults
+/// (sprmTCellPaddingDefault, top and bottom 0 and sides the half gap when unset). Each row has
+/// its own defaults, so they can't be taken from the table's first row alone.
+fn resolve_cell_margins(row: &Pap, own: &Margins) -> Margins {
+    let gap = row.gap_half.unwrap_or(0);
+    Margins {
+        top: own.top.or(row.cell_mar.top.or(Some(0))),
+        bottom: own.bottom.or(row.cell_mar.bottom.or(Some(0))),
+        left: own.left.or(row.cell_mar.left.or(Some(gap))),
+        right: own.right.or(row.cell_mar.right.or(Some(gap))),
+    }
 }
 
 /// A cell border from a BRC80MayBeNil: `None` when nil or zeroed (unspecified), an invisible
@@ -336,19 +401,18 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             }
             // Paragraph shading (Shd80 / 10-byte SHDOperand).
             0x442D => {
-                let v = u16_at(s.arg, 0);
-                let back = ((v >> 5) & 0x1F) as usize;
-                p.props.shading = (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]));
+                p.props.shading = shade80(u16_at(s.arg, 0));
             }
             0xC64D if s.arg.len() >= 8 => {
-                p.props.shading = decode_colorref(&s.arg[4..8]).filter(|c| c.0 != 0xFFFFFF);
+                p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
             }
             0x260A => p.ilvl = b.min(8),
             0x460B => p.ilfo = u16_at(s.arg, 0),
             0x2416 => p.in_table = b != 0,
             0x2417 => p.ttp = b != 0,
             0x6649 => p.in_table = u32_at(s.arg, 0) > 0,
-            0x3403 => p.row_props.cant_split = b != 0,
+            // sprmTFCantSplit90 (Word 97) and sprmTFCantSplit (Word 2000 on).
+            0x3403 | 0x3466 => p.row_props.cant_split = b != 0,
             0x3404 => p.row_props.header = b != 0,
             0x9407 => {
                 let dya = i16_at(s.arg, 0) as i32;
@@ -385,6 +449,7 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                                 _ => VAlign::Top,
                             },
                             margins: Margins::default(),
+                            text_dir: text_flow(grf >> 2),
                         }
                     })
                     .collect();
@@ -476,6 +541,13 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     };
                 }
             }
+            // sprmTTextFlow: cells itcFirst..itcLim and a TextFlow (grpfTFtbrl 1, grpfTFbtlr 3).
+            0x7629 if s.arg.len() >= 4 => {
+                let dir = text_flow(u16_at(s.arg, 2));
+                for tc in p.tcs.iter_mut().take(s.arg[1] as usize).skip(s.arg[0] as usize) {
+                    tc.text_dir = dir;
+                }
+            }
             0xD62C if s.arg.len() >= 3 => {
                 let va = match s.arg[2] {
                     1 => VAlign::Center,
@@ -486,30 +558,25 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     tc.v_align = va;
                 }
             }
-            // SHDOperand per cell: foreground, background (COLORREF), pattern.
-            0xD612 | 0xD616 | 0xD60C => {
+            // SHDOperand per cell (the raw variants too): foreground, background (COLORREF), pattern.
+            0xD612 | 0xD616 | 0xD60C | 0xD670 | 0xD671 | 0xD672 => {
                 let first = match s.op {
-                    0xD612 => 0,
-                    0xD616 => 22,
+                    0xD612 | 0xD670 => 0,
+                    0xD616 | 0xD671 => 22,
                     _ => 44,
                 };
                 for (k, e) in s.arg.chunks_exact(10).enumerate() {
-                    let back = u32_at(e, 4);
-                    let c = (back & 0xFF00_0000 == 0).then(|| Rgb((back & 0xFF) << 16 | (back & 0xFF00) | (back >> 16 & 0xFF)));
+                    let c = shade(colorref_rgb(u32_at(e, 0), 0), colorref_rgb(u32_at(e, 4), 0xFFFFFF), u16_at(e, 8));
                     let i = first + k;
                     if p.shd.len() <= i {
                         p.shd.resize(i + 1, None);
                     }
-                    p.shd[i] = c.filter(|c| c.0 != 0xFFFFFF);
+                    p.shd[i] = c;
                 }
             }
             // Shd80 per cell: palette indexes.
             0xD609 if p.shd.is_empty() => {
-                p.shd = s.arg.chunks_exact(2).map(|e| {
-                    let v = u16_at(e, 0);
-                    let back = ((v >> 5) & 0x1F) as usize;
-                    (back != 0 && back != 8).then(|| Rgb(ICO[back.min(16)]))
-                }).collect();
+                p.shd = s.arg.chunks_exact(2).map(|e| shade80(u16_at(e, 0))).collect();
             }
             _ => {}
         }
@@ -1384,7 +1451,8 @@ impl Ctx<'_> {
                     c.props.shading = pap.shd.get(k).copied().flatten();
                     c.props.v_merge = tc.v_merge;
                     c.props.v_align = tc.v_align;
-                    c.props.margins = tc.margins;
+                    c.props.margins = resolve_cell_margins(&pap, &tc.margins);
+                    c.props.text_dir = tc.text_dir;
                     let [top, left, bottom, right] = tc.borders;
                     c.props.borders = Borders { top, left, bottom, right, between: None, inside_v: None };
                     row.cells.push(c);
@@ -1440,6 +1508,23 @@ impl Ctx<'_> {
     }
 }
 
+/// `Section::v_align` reads a section's `w:vAlign` from its preserved `extra` XML.
+fn v_align_extra(code: u8) -> Extra {
+    match code {
+        1 => Some("<w:vAlign w:val=\"center\"/>".into()),
+        2 => Some("<w:vAlign w:val=\"both\"/>".into()),
+        3 => Some("<w:vAlign w:val=\"bottom\"/>".into()),
+        _ => None,
+    }
+}
+
+/// DOC negative top/bottom margins are exact: a header/footer that extends past the margin
+/// overlaps the body instead of pushing it down/up.
+fn exact_margin(raw: u16) -> (i32, bool) {
+    let twips = raw as i16 as i32;
+    (twips.abs(), twips < 0)
+}
+
 fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Section)> {
     let plc = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     if plc.len() < 16 {
@@ -1455,6 +1540,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut s = Section { margin_left: 1800, margin_right: 1800, ..Default::default() };
         let mut pgn_restart = false;
         let mut pgn_start = 1u32;
+        let mut v_align = 0u8;
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
             let cb = i16_at(word, fc_sepx as usize).max(0) as usize;
@@ -1467,8 +1553,12 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0xB020 => s.page_h = w,
                     0xB021 => s.margin_left = w,
                     0xB022 => s.margin_right = w,
-                    0x9023 => s.margin_top = (w as i16 as i32).abs(),
-                    0x9024 => s.margin_bottom = (w as i16 as i32).abs(),
+                    0x9023 => {
+                        (s.margin_top, s.exact_top) = exact_margin(w as u16);
+                    }
+                    0x9024 => {
+                        (s.margin_bottom, s.exact_bottom) = exact_margin(w as u16);
+                    }
                     0xB017 => s.header_dist = w,
                     0xB018 => s.footer_dist = w,
                     0xB025 => s.gutter = w,
@@ -1507,10 +1597,13 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                             _ => SectionStart::NextPage,
                         }
                     }
+                    // sprmSVerticalAlign: top, centre, justified, bottom.
+                    0x301A => v_align = b,
                     _ => {}
                 }
             }
         }
+        s.extra = v_align_extra(v_align);
         if pgn_restart {
             s.page_num_start = Some(pgn_start);
         }
@@ -2026,6 +2119,68 @@ mod tests {
         assert_eq!(tbl.bottom, None);
         assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
         assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
+    }
+
+    /// sprmTTextFlow turns a range of cells vertical: grpfTFtbrl rotates clockwise, grpfTFbtlr
+    /// counter-clockwise.
+    #[test]
+    fn text_flow_sprm_sets_cell_direction() {
+        let mut def = vec![3u8];
+        for x in [0i16, 1000, 2000, 3000] {
+            def.extend_from_slice(&x.to_le_bytes());
+        }
+        def.extend_from_slice(&[0u8; 60]);
+        let mut g = Vec::new();
+        g.extend_from_slice(&0xD608u16.to_le_bytes());
+        g.extend_from_slice(&(def.len() as u16 + 1).to_le_bytes());
+        g.extend_from_slice(&def);
+        g.extend_from_slice(&0x7629u16.to_le_bytes());
+        g.extend_from_slice(&[1, 2, 1, 0]);
+        g.extend_from_slice(&0x7629u16.to_le_bytes());
+        g.extend_from_slice(&[2, 3, 3, 0]);
+        let mut p = Pap::default();
+        apply_pap(&mut p, &g);
+        let dirs: Vec<TextDirection> = p.tcs.iter().map(|t| t.text_dir).collect();
+        assert_eq!(dirs, vec![TextDirection::Horizontal, TextDirection::TbRl, TextDirection::BtLr]);
+    }
+
+    /// Each row's default margins fill the cells' sides that have no explicit margin (Word:
+    /// tdf73056), so two rows with different defaults get different margins.
+    #[test]
+    fn row_default_cell_margins_fill_unset_sides() {
+        let mut pap = Pap::default();
+        pap.cell_mar.left = Some(2835);
+        pap.cell_mar.top = Some(113);
+        let own = Margins { left: Some(0), ..Default::default() };
+        let m = resolve_cell_margins(&pap, &own);
+        assert_eq!((m.left, m.right, m.top, m.bottom), (Some(0), Some(0), Some(113), Some(0)));
+        assert_eq!(resolve_cell_margins(&pap, &Margins::default()).left, Some(2835));
+        pap.gap_half = Some(108);
+        assert_eq!(resolve_cell_margins(&pap, &Margins::default()).right, Some(108));
+    }
+
+    #[test]
+    fn shading_patterns_blend_fore_and_back() {
+        // A 10% pattern of black on white is light grey; solid takes the foreground, clear the back.
+        assert_eq!(shade(0, 0xFFFFFF, 3), Some(Rgb(0xE6E6E6)));
+        assert_eq!(shade(0xFF0000, 0x0000FF, 1), Some(Rgb(0xFF0000)));
+        assert_eq!(shade(0xFF0000, 0x0000FF, 0), Some(Rgb(0x0000FF)));
+        assert_eq!(shade(0, 0xFFFFFF, 0), None);
+    }
+
+    #[test]
+    fn section_vertical_alignment_maps_to_w_valign() {
+        let sect = |code| Section { extra: v_align_extra(code), ..Default::default() };
+        assert_eq!(sect(0).v_align(), None);
+        assert_eq!(sect(1).v_align(), Some("center"));
+        assert_eq!(sect(2).v_align(), Some("both"));
+        assert_eq!(sect(3).v_align(), Some("bottom"));
+    }
+
+    #[test]
+    fn negative_doc_page_margins_are_exact() {
+        assert_eq!(exact_margin(142), (142, false));
+        assert_eq!(exact_margin((-142i16) as u16), (142, true));
     }
 
     #[test]

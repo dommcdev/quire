@@ -791,7 +791,10 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
         } else {
             shaped.mark_ascent + shaped.mark_descent
         };
-        let (height, baseline) = line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat);
+        // An empty paragraph whose mark is hidden takes no height (Word). Hidden text in a
+        // paragraph with text still takes its line.
+        let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
+        let (height, baseline) = if hidden_empty { (0.0, 0.0) } else { line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat) };
         last_h = height;
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
