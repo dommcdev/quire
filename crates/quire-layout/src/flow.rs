@@ -547,7 +547,13 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             continue;
         }
         let [rx, ry, rw, rh] = part.rect;
-        let (px, py, pw, ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
+        let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
+        if let Some([l, t, r, b]) = crate::geom::preset_text_rect(&part.geom, pw, ph) {
+            px += l * pw;
+            py += t * ph;
+            pw *= r - l;
+            ph *= b - t;
+        }
         let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         // Text sits inside the outline too: half its width adds to each inset (Word).
         let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
