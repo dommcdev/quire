@@ -713,6 +713,10 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
                 2 => NumFormat::LowerRoman,
                 3 => NumFormat::UpperLetter,
                 4 => NumFormat::LowerLetter,
+                // msonfcOrdinal, msonfcCardinalText, msonfcOrdinalText
+                5 => NumFormat::parse("ordinal"),
+                6 => NumFormat::parse("cardinalText"),
+                7 => NumFormat::parse("ordinalText"),
                 22 => NumFormat::DecimalZero,
                 23 => NumFormat::Bullet,
                 255 => NumFormat::None,
@@ -1644,6 +1648,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         }
         if pap.ilfo > 0 && pap.ilfo < 0xF000 {
             st.para.numbering = Some(Some(NumRef { num_id: pap.ilfo as i32, level: pap.ilvl }));
+        } else if pap.ilfo == 0 && sprms(&d.papx).iter().any(|s| s.op == 0x460B) {
+            // A style list of 0 cancels the numbering it inherits.
+            st.para.numbering = Some(None);
         }
         apply_chp(&mut st.chars, &d.chpx, &fonts);
         st.is_default = d.sti == 0 && kind == StyleKind::Paragraph;
@@ -1896,6 +1903,34 @@ mod tests {
         assert_eq!(lvl.format, NumFormat::LowerLetter);
         assert_eq!(&*lvl.text, "%1.)");
         assert_eq!(n.nums[0].abstract_id, 0);
+    }
+
+    #[test]
+    fn ordinal_level_formats_read_as_word_formats() {
+        // The same one-level list with nfc 5 (ordinal): "1st", "2nd", …
+        let mut t = vec![0u8; 4];
+        let fc_lst = t.len() as u32;
+        t.extend_from_slice(&1i16.to_le_bytes());
+        let mut lstf = [0u8; 28];
+        lstf[..4].copy_from_slice(&7i32.to_le_bytes());
+        lstf[26] = 1;
+        t.extend_from_slice(&lstf);
+        let lcb_lst = t.len() as u32 - fc_lst;
+        let mut lvlf = [0u8; 28];
+        lvlf[..4].copy_from_slice(&1i32.to_le_bytes());
+        lvlf[4] = 5;
+        t.extend_from_slice(&lvlf);
+        t.extend_from_slice(&2u16.to_le_bytes());
+        for c in [0u16, b'.' as u16] {
+            t.extend_from_slice(&c.to_le_bytes());
+        }
+        let fc_lfo = t.len() as u32;
+        t.extend_from_slice(&1i32.to_le_bytes());
+        let mut lfo = [0u8; 16];
+        lfo[..4].copy_from_slice(&7i32.to_le_bytes());
+        t.extend_from_slice(&lfo);
+        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[]);
+        assert_eq!(n.abstracts[0].levels[0].format, NumFormat::parse("ordinal"));
     }
 
     #[test]
