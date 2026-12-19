@@ -196,6 +196,48 @@ fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps)
     out
 }
 
+/// The table style's character formatting for a run, less what the paragraph's style and the run's
+/// character style set: the same precedence as paragraph formatting, except that the built-in Normal
+/// style's character formatting counts as the document defaults, which the table style overrides
+/// (measured in Word: a `TableGrid`-style 8pt inside Normal's 12pt is 8pt, inside a 14pt paragraph
+/// style 14pt, and inside a custom default paragraph style 12pt).
+fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<&str>, table: &CharProps) -> CharProps {
+    let mut style = CharProps::default();
+    for id in [para, run_style].into_iter().flatten() {
+        for s in styles.chain(id) {
+            if s.id.eq_ignore_ascii_case("Normal") || s.name.eq_ignore_ascii_case("Normal") {
+                continue;
+            }
+            style.merge_from(&s.chars);
+        }
+    }
+    let mut out = table.clone();
+    macro_rules! clear_if_styled {
+        ($($f:ident),*) => {
+            $(if style.$f.is_some() {
+                out.$f = None;
+            })*
+        };
+    }
+    clear_if_styled!(
+        size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden, vert_align, color, highlight, shading,
+        border, spacing, scale, kern, outline, shadow, rtl, position, lang
+    );
+    if style.fonts.ascii.is_some() {
+        out.fonts.ascii = None;
+    }
+    if style.fonts.h_ansi.is_some() {
+        out.fonts.h_ansi = None;
+    }
+    if style.fonts.east_asia.is_some() {
+        out.fonts.east_asia = None;
+    }
+    if style.fonts.cs.is_some() {
+        out.fonts.cs = None;
+    }
+    out
+}
+
 /// A cell's paragraphs with the table style's run and paragraph formatting underneath their
 /// own, revisioned apart from the originals by `key`.
 fn styled_blocks(styles: &StyleSheet, blocks: &[Block], c: &TableCond, key: u64) -> Option<Vec<Block>> {
@@ -214,12 +256,13 @@ fn styled_blocks(styles: &StyleSheet, blocks: &[Block], c: &TableCond, key: u64)
                     let mut pp = table_under_style(styles, &q.props, &c.para);
                     pp.merge_from(&q.props);
                     q.props = pp;
+                    let para_id = styles.para_style_id(&q.props).map(str::to_owned);
                     for r in &mut q.runs {
-                        let mut ch = c.chars.clone();
+                        let mut ch = chars_under_style(styles, para_id.as_deref(), r.props.style.as_deref(), &c.chars);
                         ch.merge_from(&r.props);
                         r.props = std::sync::Arc::new(ch);
                     }
-                    let mut m = c.chars.clone();
+                    let mut m = chars_under_style(styles, para_id.as_deref(), None, &c.chars);
                     m.merge_from(&q.mark);
                     q.mark = std::sync::Arc::new(m);
                     q.rev = p.rev ^ salt;

@@ -4682,3 +4682,66 @@ fn form_checkbox_box_follows_its_size_and_checked_state() {
     assert!(asc16 > asc, "a larger box rises higher");
     assert!(quire_layout::fields::is_checkbox(&Field { kind: FieldKind::Other, instr: "FORMCHECKBOX".into(), result: "".into(), form: None }));
 }
+
+/// Height of a one-cell table whose cell holds one line: Normal at `normal_size` (half-points), inside
+/// a table style at `table_size` if given, with the cell in a 14pt paragraph style if `big`.
+fn one_line_cell_height(normal_size: u16, table_size: Option<u16>, big: bool) -> f32 {
+    let mut normal = Style::para("Normal", "Normal");
+    normal.is_default = true;
+    normal.chars.size = Some(normal_size);
+    let mut bigs = Style::para("Big", "Big");
+    bigs.chars.size = Some(28);
+    let mut grid = Style::para("TG", "TG Table");
+    grid.kind = StyleKind::Table;
+    grid.table = Some(TableProps::default());
+    if let Some(sz) = table_size {
+        grid.table_cond.push(TableCond {
+            kind: Some(CondKind::WholeTable),
+            chars: CharProps {
+                size: Some(sz),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let mut d = Document::default();
+    d.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), vec![normal, bigs, grid]));
+    let mut p = Paragraph::new("One", Arc::default());
+    if big {
+        p.props.style = Some("Big".into());
+    }
+    let cell = Cell {
+        props: CellProps {
+            grid_span: 1,
+            ..Default::default()
+        },
+        blocks: vec![Block::para(p)],
+    };
+    let props = TableProps {
+        style: table_size.map(|_| "TG".into()),
+        ..Default::default()
+    };
+    d.body = vec![Block::Table(Arc::new(Table {
+        props,
+        grid: vec![4000],
+        rows: vec![Row {
+            props: RowProps::default(),
+            cells: vec![cell],
+        }],
+        rev: 1,
+    }))];
+    let l = Engine::new().layout(&d);
+    l.tables[0].bottom - l.tables[0].top
+}
+
+/// A table style's character formatting yields to the Normal style's but not to another paragraph
+/// style's (measured in Word: 8pt table text inside Normal's 12pt is 8pt; inside a 14pt style, 14pt).
+#[test]
+fn table_style_size_yields_to_normal_not_to_other_paragraph_styles() {
+    let normal_in_table = one_line_cell_height(24, Some(16), false);
+    let eight_point = one_line_cell_height(16, None, false);
+    assert!((normal_in_table - eight_point).abs() < 0.01, "{normal_in_table} vs {eight_point}");
+    let styled_in_table = one_line_cell_height(24, Some(16), true);
+    let styled_alone = one_line_cell_height(24, None, true);
+    assert!((styled_in_table - styled_alone).abs() < 0.01, "{styled_in_table} vs {styled_alone}");
+}

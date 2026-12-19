@@ -233,6 +233,9 @@ const WINGDINGS: &[(u8, char)] = &[
     (0xFE, '☑'),
 ];
 
+/// Wingdings 2: the boxes documents use for check boxes (0xA3 is an empty box; measured in Word).
+const WINGDINGS2: &[(u8, char)] = &[(0xA3, '□')];
+
 /// Advance widths (1/1000 em) of the Symbol and Wingdings fonts' glyphs 0x20–0xFF, so their
 /// stand-ins take the room the real glyphs do when those fonts aren't installed.
 const SYMBOL_W: [u16; 224] = [
@@ -352,6 +355,8 @@ pub fn symbol_to_unicode(font: &str, c: char) -> Option<char> {
         SYMBOL
     } else if font.eq_ignore_ascii_case("Wingdings") {
         WINGDINGS
+    } else if font.eq_ignore_ascii_case("Wingdings 2") {
+        WINGDINGS2
     } else {
         return None;
     };
@@ -394,5 +399,13 @@ mod tests {
         assert_eq!(symbol_text_width("Symbol", "\u{F0B7}"), Some(0.46));
         assert_eq!(symbol_text_width("Wingdings 2", "\u{F097}"), Some(0.554));
         assert!(is_symbol_font("wingdings 3") && !is_symbol_font("Arial"));
+    }
+
+    /// A Wingdings 2 check box (`w:sym` F0A3) draws an empty box, not the Latin character on its code
+    /// point (measured in Word).
+    #[test]
+    fn wingdings_2_check_box_is_a_box() {
+        assert_eq!(symbol_to_unicode("Wingdings 2", '\u{F0A3}'), Some('□'));
+        assert_eq!(symbol_to_unicode("wingdings 2", '\u{00A3}'), Some('□'));
     }
 }
