@@ -2902,3 +2902,36 @@ fn odt_hyphenation_maps_to_auto_hyphenation() {
     let plain = quire_formats::open(&odt_with_page(page, "H", "", "<text:p>Body</text:p>"), "p.odt").unwrap();
     assert!(!plain.settings.auto_hyphenation);
 }
+
+/// A TOC's `PAGEREF`s read as live fields (Word refreshes them), and a bookmark written before a
+/// paragraph (a content control's first paragraph) lands on that paragraph.
+#[test]
+fn toc_pagerefs_are_fields_and_block_bookmarks_attach_to_the_next_paragraph() {
+    use std::io::Write as _;
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let files = [
+        ("[Content_Types].xml".to_owned(), r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels".to_owned(), r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
+        ("word/document.xml".to_owned(), format!(
+            r#"<?xml version="1.0"?><w:document xmlns:w="{w}"><w:body><w:sdt><w:sdtContent><w:bookmarkStart w:id="2" w:name="_Toc1"/><w:p><w:r><w:t>Intro</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:hyperlink w:anchor="_Toc1"><w:r><w:t>Intro</w:t></w:r><w:r><w:tab/></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGEREF _Toc1 \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:hyperlink></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:sectPr/></w:body></w:document>"#
+        )),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let doc = quire_formats::open(&bytes, "x.docx").unwrap();
+    let intro = doc.para(Story::Body, &[0]).unwrap();
+    assert!(intro.markers.iter().any(|m| m.at == 0 && matches!(&m.kind, MarkerKind::BookmarkStart { name, .. } if &**name == "_Toc1")), "{:?}", intro.markers);
+    let toc = doc.para(Story::Body, &[1]).unwrap();
+    let Some(Inline::Field(f)) = toc.objects.iter().find(|o| matches!(o, Inline::Field(_))) else {
+        panic!("no PAGEREF field in the TOC entry: {:?}", toc.objects)
+    };
+    assert_eq!((f.instr.trim(), &*f.result), ("PAGEREF _Toc1 \\h", "3"));
+    assert_eq!(toc.plain_text().trim_end_matches(['\t', '\u{FFFC}']), "Intro");
+}
