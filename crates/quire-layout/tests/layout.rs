@@ -3039,6 +3039,29 @@ fn table_indent_by_compat_mode_and_default_table_style_padding() {
     assert!((t - b).abs() < 0.01, "no default table style: no cell padding ({b}, text {t})");
 }
 
+/// A table style that only sets borders (Table Grid) still takes its cell padding from the
+/// default table style it is based on (Normal Table): the text sits a cell margin in from the
+/// border.
+#[test]
+fn table_style_inherits_cell_padding_from_its_base() {
+    let mut eng = Engine::new();
+    let mut d = Document::default();
+    let mut grid = Style::para("TableGrid", "Table Grid");
+    grid.kind = StyleKind::Table;
+    grid.based_on = Some("TableNormal".into());
+    grid.table = Some(TableProps { borders: Some(Borders { top: Some(Border::single(4, Rgb(0))), ..Default::default() }), ..Default::default() });
+    Arc::make_mut(&mut d.styles).upsert(grid);
+    d.styles_changed();
+    let mut t = Table::new(1, 1, 3000, Arc::default());
+    t.props.style = Some("TableGrid".into());
+    t.props.cell_margins = Margins::default();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = eng.layout(&d);
+    let text_x = l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.x) } else { None }).unwrap();
+    let border_x = l.tables[0].edges[0];
+    assert!((text_x - border_x - 5.4).abs() < 0.01, "Table Grid pads cells like Normal Table: border {border_x}, text {text_x}");
+}
+
 /// Headers and footers push the body only when the page has one: a header distance larger than
 /// the margin alone moves nothing (Word).
 #[test]
