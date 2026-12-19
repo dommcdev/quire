@@ -1470,6 +1470,16 @@ impl Ctx<'_> {
     }
 }
 
+/// `Section::v_align` reads a section's `w:vAlign` from its preserved `extra` XML.
+fn v_align_extra(code: u8) -> Extra {
+    match code {
+        1 => Some("<w:vAlign w:val=\"center\"/>".into()),
+        2 => Some("<w:vAlign w:val=\"both\"/>".into()),
+        3 => Some("<w:vAlign w:val=\"bottom\"/>".into()),
+        _ => None,
+    }
+}
+
 fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Section)> {
     let plc = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     if plc.len() < 16 {
@@ -1485,6 +1495,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut s = Section { margin_left: 1800, margin_right: 1800, ..Default::default() };
         let mut pgn_restart = false;
         let mut pgn_start = 1u32;
+        let mut v_align = 0u8;
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
             let cb = i16_at(word, fc_sepx as usize).max(0) as usize;
@@ -1537,10 +1548,13 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                             _ => SectionStart::NextPage,
                         }
                     }
+                    // sprmSVerticalAlign: top, centre, justified, bottom.
+                    0x301A => v_align = b,
                     _ => {}
                 }
             }
         }
+        s.extra = v_align_extra(v_align);
         if pgn_restart {
             s.page_num_start = Some(pgn_start);
         }
@@ -2063,6 +2077,15 @@ mod tests {
         assert_eq!(resolve_cell_margins(&pap, &Margins::default()).left, Some(2835));
         pap.gap_half = Some(108);
         assert_eq!(resolve_cell_margins(&pap, &Margins::default()).right, Some(108));
+    }
+
+    #[test]
+    fn section_vertical_alignment_maps_to_w_valign() {
+        let sect = |code| Section { extra: v_align_extra(code), ..Default::default() };
+        assert_eq!(sect(0).v_align(), None);
+        assert_eq!(sect(1).v_align(), Some("center"));
+        assert_eq!(sect(2).v_align(), Some("both"));
+        assert_eq!(sect(3).v_align(), Some("bottom"));
     }
 
     #[test]
