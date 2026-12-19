@@ -372,6 +372,211 @@ fn equations_lay_out_as_math() {
     );
 }
 
+#[test]
+fn inline_fraction_keeps_the_following_line_at_word_height() {
+    let mut d = doc(&[("Quadratic formula: ", None), ("Following line", None)]);
+    single(&mut d, "Arial", 22);
+    Arc::make_mut(&mut d.styles).default_para.line = Some(LineSpacing::Multiple(1.15));
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x = </m:t></m:r><m:f><m:num><m:r><m:t>-b ± </m:t></m:r><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:sSup><m:e><m:r><m:t>b</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup><m:r><m:t> - 4ac</m:t></m:r></m:e></m:rad></m:num><m:den><m:r><m:t>2a</m:t></m:r></m:den></m:f></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    let p = Arc::make_mut(p);
+    let at = p.len();
+    p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
+
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let paras: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paras.len(), 2);
+    let first = &paras[0].layout.lines[0];
+    assert!(first.height < 24.0, "inline fraction line height: {}", first.height);
+    assert!(paras[1].line_top(0) < 24.0 + 72.0, "following line top: {}", paras[1].line_top(0));
+}
+
+#[test]
+fn math_runs_set_their_own_size_and_colour() {
+    // A run's `w:sz` is the equation's level-0 size (Word: 11 pt here, not the 10 pt paragraph),
+    // its script scales with it, and its `w:color` applies to its glyphs.
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 20);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:sSup><m:e><m:r><w:rPr><w:sz w:val="22"/><w:color w:val="FF0000"/></w:rPr><m:t>x</m:t></m:r></m:e><m:sup><m:r><w:rPr><w:sz w:val="22"/></w:rPr><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let style = |text: &str| parts.iter().find_map(|(_, _, piece)| match piece {
+        quire_layout::math::Piece::Text(t, st) if &**t == text => Some(st.clone()),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let base = style("𝑥");
+    assert!((base.size - 11.0).abs() < 0.01, "run size {}", base.size);
+    assert_eq!(base.color, Rgb::from_hex("FF0000").unwrap());
+    let sup = style("2");
+    assert!((sup.size - 7.7).abs() < 0.01, "superscript size {}", sup.size);
+}
+
+#[test]
+fn inline_sum_keeps_its_size_and_limits_beside_it() {
+    // In a line of text Word sets a sum's limits beside it, whatever `m:limLoc` says, and keeps
+    // the sum at the text's size (measured in Word: 10.9 pt tall, as 11 pt Cambria Math).
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let piece = |text: &str| parts.iter().find_map(|(x, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, st) if &**t == text => Some((*x, *y, st.size)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (sx, _, size) = piece("∑");
+    assert!((size - 11.0).abs() < 0.01, "sum size {size}");
+    let (nx, ny, _) = piece("𝑛");
+    let (_, iy, _) = piece("𝑖");
+    assert!(nx > sx + 4.0, "superscript should sit beside the sum: {nx} vs {sx}");
+    assert!(ny < 0.0 && iy > 0.0, "limits sit above and below the baseline: {ny}, {iy}");
+}
+
+#[test]
+fn inline_triple_integral_is_text_size_and_dot_operator_is_spaced() {
+    // Word's inline triple integral is no taller than the text (its box is text-height), and a
+    // middle dot (U+2219) is a binary operator, spaced either side (measured in Word).
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∭"/></m:naryPr><m:sub><m:r><m:t>V</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>F∙n</m:t></m:r></m:e></m:nary></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let piece = |text: &str| parts.iter().find_map(|(x, _, piece)| match piece {
+        quire_layout::math::Piece::Text(t, st) if &**t == text => Some((*x, st.size)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (ox, size) = piece("∭");
+    assert!((size - 11.0).abs() < 0.01, "triple integral size {size}");
+    let (fx, _) = piece("𝐹");
+    let (dx, _) = piece("∙");
+    assert!(dx - fx > 6.0, "middle dot should be spaced from F: {fx} vs {dx} (integral at {ox})");
+}
+
+#[test]
+fn math_glyphs_advance_by_cambria_math_widths() {
+    // Equations keep Word's glyph widths: an italic x is 0.532 em in Cambria Math, and a binary
+    // operator takes 0.22 em of space either side of it (measured in Word on 11 pt text).
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x+y</m:t></m:r></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(x, _, piece)| match piece {
+        quire_layout::math::Piece::Text(t, _) if &**t == text => Some(*x),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (x, plus) = (at("𝑥"), at("+"));
+    let expected = (0.5322 + 0.22) * 11.0;
+    assert!((plus - x - expected).abs() < 0.15, "operator after x at {} (expected {expected})", plus - x);
+}
+
+#[test]
+fn matrix_rows_and_columns_match_word_spacing() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d><m:eqArr><m:e><m:r><m:t>x+y&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>2x-y&amp;=5</m:t></m:r></m:e></m:eqArr></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(x, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, _) if &**t == text => Some((*x, *y)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (ax, ay) = at("𝑎");
+    let (bx, _) = at("𝑏");
+    let (_, cy) = at("𝑐");
+    let (eqx, eqy) = at("𝑥");
+    assert!((bx - ax - 17.76).abs() < 1.0, "matrix column gap: {}", bx - ax);
+    assert!((cy - ay - 12.84).abs() < 0.5, "matrix row gap: {}", cy - ay);
+    assert!(eqy < ay + 1.0, "equation array should share the matrix math axis: {eqy} vs {ay}");
+    // Word sets the aligned system's first row 1.56 pt above the matrix's first row (measured in Word).
+    assert!((ay - eqy - 1.56).abs() < 0.5, "aligned system offset from the matrix: {}", ay - eqy);
+    assert!(eqx > bx + 13.0, "equation array x {} after matrix b x {bx}", eqx);
+}
+
+#[test]
+fn multiple_omml_objects_in_a_math_only_paragraph_are_centered() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    let p = Arc::make_mut(p);
+    p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    p.insert_object(p.len(), Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0]
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Para(_)))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(pp.layout.geom.align, Align::Center);
+}
+
 /// Paragraph borders keep their width and padding clear of the text, and consecutive
 /// paragraphs with the same borders share one box: one top and bottom border, `between`
 /// lines inside, dashed borders drawn in pieces.

@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use quick_xml::events::Event;
+use quire_model::Rgb;
 
 use crate::shape::{DrawStyle, Shaper};
 
@@ -26,6 +27,7 @@ pub struct MathBox {
     pub asc: f32,
     pub desc: f32,
     pub parts: Vec<(f32, f32, Piece)>,
+    pub display_align: Option<quire_model::Align>,
 }
 
 impl MathBox {
@@ -61,12 +63,21 @@ impl Node {
         self.child(child)?.attrs.iter().find(|(k, _)| k == "m:val").map(|(_, v)| v.as_str())
     }
 
+    /// The `w:val` of a WordprocessingML property child (`w:sz`, `w:color`).
+    fn wval(&self, child: &str) -> Option<&str> {
+        self.child(child)?.attrs.iter().find(|(k, _)| k == "w:val").map(|(_, v)| v.as_str())
+    }
+
     fn all_text(&self) -> String {
         let mut s = self.text.clone();
         for c in &self.children {
             s.push_str(&c.all_text());
         }
         s
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.name == name || self.children.iter().any(|child| child.contains(name))
     }
 }
 
@@ -148,21 +159,49 @@ fn parse(xml: &str) -> Option<Node> {
     stack.pop()?.children.into_iter().next()
 }
 
-/// Letters in mathematical italic, as Word shows equation variables.
-fn math_italic(s: &str) -> String {
+/// Letters in mathematical styles, as Word shows equation variables.
+fn math_alphabet(s: &str, style: &str, script: Option<&str>) -> String {
     s.chars()
-        .map(|c| match c {
-            'h' => 'ℎ',
-            'a'..='z' => char::from_u32(0x1D44E + (c as u32 - 'a' as u32)).unwrap_or(c),
-            'A'..='Z' => char::from_u32(0x1D434 + (c as u32 - 'A' as u32)).unwrap_or(c),
-            '-' => '−',
-            c => c,
+        .map(|c| {
+            if script == Some("double-struck") {
+                return match c {
+                    'C' => 'ℂ',
+                    'H' => 'ℍ',
+                    'N' => 'ℕ',
+                    'P' => 'ℙ',
+                    'Q' => 'ℚ',
+                    'R' => 'ℝ',
+                    'Z' => 'ℤ',
+                    'A'..='Z' => char::from_u32(0x1D538 + (c as u32 - 'A' as u32)).unwrap_or(c),
+                    'a'..='z' => char::from_u32(0x1D552 + (c as u32 - 'a' as u32)).unwrap_or(c),
+                    c => c,
+                };
+            }
+            let bold_italic = style == "bi";
+            match c {
+                'h' if !bold_italic => 'ℎ',
+                'a'..='z' => {
+                    let start = if bold_italic { 0x1D482 } else { 0x1D44E };
+                    char::from_u32(start + (c as u32 - 'a' as u32)).unwrap_or(c)
+                }
+                'A'..='Z' => {
+                    let start = if bold_italic { 0x1D468 } else { 0x1D434 };
+                    char::from_u32(start + (c as u32 - 'A' as u32)).unwrap_or(c)
+                }
+                'α'..='ω' => {
+                    let letters = "αβγδεζηθικλμνξοπρστυφχψω";
+                    let start = if bold_italic { 0x1D736 } else { 0x1D6FC };
+                    letters.chars().position(|letter| letter == c).and_then(|i| char::from_u32(start + i as u32)).unwrap_or(c)
+                }
+                '-' => '−',
+                c => c,
+            }
         })
         .collect()
 }
 
 fn is_binary_op(c: char) -> bool {
-    "+−-=<>≤≥≠×÷±∓→←⇒⇔∈∉≈≡∝∼≅⊂⊃⊆⊇∪∩∧∨·⋅".contains(c)
+    "+−-=<>≤≥≠×÷±∓→←⇒⇔∈∉≈≡∝∼≅⊂⊃⊆⊇∪∩∧∨·⋅∙".contains(c)
 }
 
 pub(crate) struct MathCx<'a> {
@@ -195,22 +234,50 @@ impl MathCx<'_> {
 
     fn text(&mut self, s: &str, size: f32, italic: bool, bold: bool) -> MathBox {
         let st = self.style(size, italic, bold);
-        let w = self.shaper.measure(s, &st);
-        MathBox { w, asc: st.css_ascent, desc: st.css_descent, parts: vec![(0.0, 0.0, Piece::Text(s.into(), st))] }
+        let mut b = MathBox { asc: st.css_ascent, desc: st.css_descent, ..Default::default() };
+        // Each glyph sits at Word's advance for it (Cambria Math's, not the stand-in's), so an
+        // equation keeps Word's widths and spacing.
+        let mut buf = [0u8; 4];
+        for c in s.chars() {
+            let t: &str = c.encode_utf8(&mut buf);
+            let w = match crate::math_metrics::advance(c) {
+                Some(em) => em * size,
+                None => self.shaper.measure(t, &st),
+            };
+            b.parts.push((b.w, 0.0, Piece::Text(t.into(), st.clone())));
+            b.w += w;
+        }
+        b
+    }
+
+    /// A run of math text. Its `w:rPr` sets its size and colour: the size is the run's at the
+    /// equation's own level, so a script or fraction part of it scales the same way (Word's
+    /// superscript of an 11 pt run is 8 pt).
+    fn run(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
+        let wrpr = r.child("w:rPr");
+        let level = size / self.base.size;
+        let size = wrpr.and_then(|p| p.wval("w:sz")).and_then(|v| v.parse::<f32>().ok()).map_or(size, |hp| hp / 2.0 * level);
+        let saved_color = wrpr.and_then(|p| p.wval("w:color")).and_then(Rgb::from_hex).map(|c| std::mem::replace(&mut self.base.color, c));
+        let out = self.run_text(r, size, first);
+        if let Some(c) = saved_color {
+            self.base.color = c;
+        }
+        out
     }
 
     /// A run of math text: variables in italic, operators spaced.
-    fn run(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
+    fn run_text(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
         let text: String = r.children.iter().filter(|c| c.name == "m:t").map(|c| c.text.as_str()).collect();
         let rpr = r.child("m:rPr");
         let sty = rpr.and_then(|p| p.val("m:sty")).unwrap_or(if rpr.and_then(|p| p.child("m:nor")).is_some() { "p" } else { "i" });
         let plain = sty == "p" || sty == "b";
         let bold = sty == "b" || sty == "bi";
+        let script = rpr.and_then(|p| p.val("m:scr"));
         let mut out = MathBox::default();
         let mut buf = String::new();
         let flush = |cx: &mut MathCx, buf: &mut String, out: &mut MathBox| {
             if !buf.is_empty() {
-                let t = if plain { buf.replace('-', "−") } else { math_italic(buf) };
+                let t = if plain && script != Some("double-struck") { buf.replace('-', "−") } else { math_alphabet(buf, sty, script) };
                 let b = cx.text(&t, size, false, bold);
                 out.push_right(b, 0.0);
                 buf.clear();
@@ -351,10 +418,20 @@ impl MathCx<'_> {
                 let pr = n.child("m:naryPr");
                 let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("∫").to_owned();
                 let integral = matches!(chr.as_str(), "∫" | "∬" | "∭" | "∮" | "∯" | "∰");
-                let lim_loc = pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" });
+                // In a line of text Word sets limits beside the operator whatever `m:limLoc` says.
+                let lim_loc = if self.inline { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
-                let op = self.text(&chr, size * if integral { 1.5 } else { 1.35 }, false, false);
+                // The operator's size, from its ink (measured in Word, 11 pt text): a sum is 10.9 pt
+                // tall in a line of text and 18 pt displayed, a single integral 14.9 pt and 18 pt;
+                // a triple integral sits at the text's size inline.
+                let factor = match (self.inline, integral, chr.as_str()) {
+                    (true, _, "∫") => 1.25,
+                    (true, _, _) => 1.0,
+                    (false, true, _) => 1.5,
+                    (false, false, _) => 1.65,
+                };
+                let op = self.text(&chr, size * factor, false, false);
                 // Big operators sit on the baseline, raised a little so they straddle the axis.
                 let oy = size * 0.12;
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
@@ -471,6 +548,22 @@ impl MathCx<'_> {
                     let lw = (size * 0.05).max(0.5);
                     b.parts.push((0.0, -b.asc - lw, Piece::Rule(b.w, lw)));
                     b.asc += lw * 2.0;
+                    return b;
+                }
+                if b.parts.len() == 1
+                    && let Piece::Text(base, st) = &b.parts[0].2
+                {
+                    // A single math atom uses a combining accent, not a separately spaced glyph.
+                    // Keeping the mark in the same shaped run matches Word's anchored accent
+                    // placement and preserves text extraction as (for example) `𝑎́`.
+                    let combined: Arc<str> = format!("{base}{chr}").into();
+                    let st = st.clone();
+                    let w = self.shaper.measure(&combined, &st);
+                    let metrics = self.shaper.style_metrics_pub(&st);
+                    b.w = w;
+                    b.asc = b.asc.max(metrics.0);
+                    b.desc = b.desc.max(metrics.1);
+                    b.parts[0].2 = Piece::Text(combined, st);
                     return b;
                 }
                 let a = self.text(&shown, size * 0.9, false, false);
@@ -601,6 +694,7 @@ impl MathCx<'_> {
                     asc: if flag("m:zeroAsc", false) { 0.0 } else { e.asc },
                     desc: if flag("m:zeroDesc", false) { 0.0 } else { e.desc },
                     parts: if show { e.parts } else { Vec::new() },
+                    display_align: None,
                 }
             }
             "m:oMathPara" => {
@@ -625,13 +719,17 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
-        let (col_gap, row_gap) = (size * 0.6, size * 0.25);
+        // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
+        // columns, whose cells are as wide as Cambria Math's glyphs).
+        let (col_gap, row_gap) = (size * if centre_cells { 1.05 } else { 1.15 }, size * 0.03);
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
         let mut y = -axis - total / 2.0;
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
-        let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
+        // A matrix occupies the full rows above the centred layout axis; Word leaves extra
+        // ascent above its top row (measured in Word on fixture 11).
+        let mut b = MathBox { w, asc: axis + total / 2.0 + if centre_cells { size * 0.2 } else { 0.0 }, desc: total / 2.0 - axis, ..Default::default() };
         for (r, (asc, desc)) in rows.into_iter().zip(heights) {
             let base = y + asc;
             let mut x = 0.0;
@@ -661,7 +759,8 @@ impl MathCx<'_> {
                             cols.push(MathBox::default());
                         }
                         if !seg.is_empty() {
-                            let piece = if italic { self.text(&math_italic(seg), size, false, bold) } else { self.text(seg, size, false, bold) };
+                            let script = c.child("m:rPr").and_then(|p| p.val("m:scr"));
+                            let piece = if italic { self.text(&math_alphabet(seg, sty, script), size, false, bold) } else { self.text(seg, size, false, bold) };
                             cols.last_mut().unwrap().push_right(piece, 0.0);
                         }
                     }
@@ -684,10 +783,11 @@ impl MathCx<'_> {
             }
         }
         let col_gap = size * 0.18;
-        let row_gap = size * 0.25;
+        let row_gap = size * 0.08;
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
-        let axis = size * 0.25;
+        // Word centres an aligned system 0.12 em above the matrix's axis (measured in Word, fixture 11).
+        let axis = size * 0.37;
         let mut y = -axis - total / 2.0;
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
         let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
@@ -711,7 +811,7 @@ fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     let bot = desc + size * 0.04;
     let h = bot - top;
     let lw = (size * 0.055).max(0.6);
-    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new() };
+    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new(), display_align: None };
     match ch {
         "[" => {
             let w = size * 0.28;
@@ -777,17 +877,66 @@ fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     Some(b)
 }
 
+/// The size (pt) of the first run in `n` whose `w:rPr` sets one.
+fn explicit_run_size(n: &Node) -> Option<f32> {
+    if n.name == "m:r"
+        && let Some(hp) = n.child("w:rPr").and_then(|p| p.wval("w:sz")).and_then(|v| v.parse::<f32>().ok())
+    {
+        return Some(hp / 2.0);
+    }
+    n.children.iter().find_map(explicit_run_size)
+}
+
 /// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`.
 pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option<MathBox> {
     let root = parse(xml)?;
     let family = shaper.fonts.resolve("Cambria Math");
+    // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
+    // the paragraph's, when they say so.
+    let mut base = base.clone();
+    if let Some(size) = explicit_run_size(&root) {
+        base.size = size;
+        base.line_size = size;
+    }
     let size = base.size;
     let inline = root.name == "m:oMath";
     let mut cx = MathCx { shaper, family, base: base.clone(), inline };
     let mut b = cx.node(&root, size, true);
+    if inline && root.contains("m:f") {
+        // Word keeps an inline fraction's glyphs at the math baseline, but its line box is
+        // tighter than the full Cambria Math ascent/descent span. Without this correction the
+        // next paragraph (and inline objects anchored there) starts about 5 pt too low.
+        b.asc = (b.asc - size * 0.12).max(size * 0.7);
+        b.desc = (b.desc - size * 0.30).max(size * 0.2);
+    }
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
     b.parts.iter_mut().for_each(|p| p.0 += pad);
     b.w += pad * 2.0;
+    if root.name == "m:oMathPara" {
+        let jc = root.child("m:oMathParaPr").and_then(|p| p.val("m:jc")).unwrap_or("center");
+        b.display_align = Some(match jc {
+            "left" => quire_model::Align::Left,
+            "right" | "end" => quire_model::Align::Right,
+            _ => quire_model::Align::Center,
+        });
+    }
     Some(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::math_alphabet;
+
+    #[test]
+    fn maps_omml_italic_alphabets() {
+        assert_eq!(math_alphabet("ahzA", "i", None), "𝑎ℎ𝑧𝐴");
+        assert_eq!(math_alphabet("θ", "i", None), "𝜃");
+        assert_eq!(math_alphabet("xR", "bi", None), "𝒙𝑹");
+    }
+
+    #[test]
+    fn maps_omml_double_struck_with_unicode_holes() {
+        assert_eq!(math_alphabet("RABCZ", "bi", Some("double-struck")), "ℝ𝔸𝔹ℂℤ");
+    }
 }
