@@ -4244,3 +4244,33 @@ fn a_tab_wraps_with_the_text_after_it() {
     let second = (1..200).filter_map(second_line).find(|s| s.contains("XQ")).unwrap();
     assert!(second.starts_with("\tXQ"), "{second:?}");
 }
+
+/// SET assigns a bookmark's text and shows nothing: its cached result stays in the model only.
+#[test]
+fn set_field_shows_nothing_but_keeps_its_result() {
+    let mut p = Paragraph::new("Hello ", Arc::default());
+    p.insert_object(
+        p.len(),
+        Inline::Field(Field {
+            kind: FieldKind::Other,
+            instr: "SET praun \"Praun et al.\"".into(),
+            result: "Praun et al.".into(),
+        }),
+        &Arc::default(),
+    );
+    p.insert_str(p.len(), "world", &Arc::default());
+    let mut d = Document::default();
+    d.body = vec![Block::para(p)];
+    let mut eng = Engine::new();
+    let l = eng.layout(&d);
+    let texts: Vec<String> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Para(pp) => Some(pp),
+            _ => None,
+        })
+        .flat_map(|pp| pp.layout.shaped.object_texts())
+        .collect();
+    assert!(texts.iter().all(|t| !t.contains("Praun")), "{texts:?}");
+}

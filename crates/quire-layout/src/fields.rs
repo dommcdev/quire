@@ -461,6 +461,11 @@ pub fn eval_field(
         return field.result.clone();
     }
 
+    // SET assigns a bookmark's text and shows nothing (its cached result stays in the model).
+    if cmd == "SET" {
+        return "".into();
+    }
+
     // 2. Word refreshes cross-references when it prints (and exports): page references from the
     //    laid-out pages, and either kind to its error when the bookmark is gone.
     if cmd == "PAGEREF"
