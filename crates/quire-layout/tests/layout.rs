@@ -1735,6 +1735,43 @@ fn tall_table_row_splits_unless_cant_split() {
 }
 
 #[test]
+fn document_endnotes_follow_a_final_table_paragraph() {
+    let mut d = Document::default();
+    let mut table = Table::new(1, 1, 9360, Arc::default());
+    table.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Final table cell", Arc::default()))];
+    d.body = vec![Block::Table(Arc::new(table))];
+    d.endnotes = Arc::new(vec![Note {
+        id: 1,
+        blocks: vec![Block::para(Paragraph::new("Endnote text", Arc::default()))],
+    }]);
+
+    let layout = Engine::new().layout(&d);
+    let cell_bottom = layout.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Para(para) if para.story == Story::Body => {
+                Some(para.bottom())
+            }
+            _ => None,
+        })
+        .fold(0.0_f32, f32::max);
+    let endnote_top = layout.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Para(para) if para.story == Story::Endnote(1) => Some(para.oy),
+            _ => None,
+        })
+        .expect("endnote paragraph");
+
+    assert!(
+        endnote_top - cell_bottom > 25.0,
+        "Word leaves room for the paragraph after a final table: cell bottom {cell_bottom}, endnote top {endnote_top}"
+    );
+}
+
+#[test]
 fn section_end_endnotes_and_multipage_footnote_continuation() {
     let mut d = Document::default();
     Arc::make_mut(&mut d.settings).endnotes_at_section_end = true;
@@ -2215,7 +2252,7 @@ fn word_field_evaluation_engine() {
             "2",
             "Quarterly Report",
             "Pass",
-            "$1,234.50",
+            "",
             "1"
         ]
     );
@@ -3489,11 +3526,105 @@ fn table_indent_by_compat_mode_and_default_table_style_padding() {
         (l.tables[0].edges[0], text_x)
     };
     let (b15, t15) = left(15, true, &mut eng);
-    assert!((b15 - 108.0).abs() < 0.01 && (t15 - 113.4).abs() < 0.01, "mode 15: border at the indent ({b15}, text {t15})");
+    assert!((b15 - 108.25).abs() < 0.01 && (t15 - 113.65).abs() < 0.01, "mode 15: border centre at the indent plus half its width ({b15}, text {t15})");
     let (b14, t14) = left(14, true, &mut eng);
     assert!((b14 - 102.6).abs() < 0.01 && (t14 - 108.0).abs() < 0.01, "mode 14: text at the indent ({b14}, text {t14})");
     let (b, t) = left(15, false, &mut eng);
-    assert!((t - b).abs() < 0.01, "no default table style: no cell padding ({b}, text {t})");
+    assert!((t - b - 0.25).abs() < 0.01, "no default table style: no cell padding, text half a border past the border ({b}, text {t})");
+}
+
+/// From Word 2013 on, a table's left border is centred half its width inside `w:tblInd`, and the
+/// cell text starts at least that far past the border's centre (measured in Word). Without
+/// `w:tblInd` the border sits on the margin, which is where the default table style's zero indent
+/// puts it too.
+#[test]
+fn table_left_border_centres_half_its_width_inside_the_indent() {
+    let mut eng = Engine::new();
+    let text_x = |compat: u8, indent: Option<i32>, cell_left: i32, eng: &mut Engine| {
+        let mut d = Document::default();
+        Arc::make_mut(&mut d.settings).compat_mode = compat;
+        let mut t = Table::new(1, 1, 3000, Arc::default());
+        t.props.cell_margins = Margins { left: Some(cell_left), ..Default::default() };
+        t.props.indent = indent;
+        let b = Border { style: BorderStyle::Single, size: 4, space: 0, color: Color::Auto }; // 0.5pt
+        t.props.borders = Some(Borders { left: Some(b), ..Default::default() });
+        d.body = vec![Block::Table(Arc::new(t))];
+        let l = eng.layout(&d);
+        l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { Some(pp.x) } else { None }).unwrap()
+    };
+    // Border centre at 108.25pt; text at centre + max(cell margin, half border).
+    assert!((text_x(15, Some(720), 100, &mut eng) - 113.25).abs() < 0.01);
+    assert!((text_x(15, Some(720), 0, &mut eng) - 108.5).abs() < 0.01);
+    // No indent (the default table style's zero applies): border centre on the margin, text at the
+    // margin plus half the border plus the cell margin; before 2013 the text sits on the margin.
+    assert!((text_x(15, None, 100, &mut eng) - 77.25).abs() < 0.01);
+    assert!((text_x(14, None, 100, &mut eng) - 72.0).abs() < 0.01, "mode 14 without tblInd: text at the margin");
+}
+
+/// A table style's paragraph formatting sits under the paragraph's own style: a paragraph with a
+/// style that sets its alignment keeps it, and one that doesn't takes the table style's (measured
+/// in Word).
+#[test]
+fn table_style_paragraph_formatting_sits_under_the_paragraph_style() {
+    let mut d = Document::default();
+    let mut body = Style::para("BodyLeft", "Body Left");
+    body.para.align = Some(Align::Left);
+    let mut ts = Style::para("TRight", "T Right");
+    ts.kind = StyleKind::Table;
+    ts.table = Some(TableProps::default());
+    ts.table_cond.push(TableCond { kind: Some(CondKind::WholeTable), para: ParaProps { align: Some(Align::Right), ..Default::default() }, ..Default::default() });
+    let mut styles = d.styles.styles.clone();
+    styles.push(body);
+    styles.push(ts);
+    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    d.styles_rev += 1;
+    let mut t = Table::new(1, 2, 6000, Arc::default());
+    t.props.style = Some("TRight".into());
+    for (ci, style) in [(0, Some("BodyLeft")), (1, None)] {
+        let mut p = Paragraph::new("A", Arc::default());
+        p.props.style = style.map(Into::into);
+        t.rows[0].cells[ci].blocks = vec![Block::para(p)];
+    }
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    let aligns: Vec<Align> = l.pages[0].items.iter().filter_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.layout.geom.align) } else { None }).collect();
+    assert_eq!(aligns, vec![Align::Left, Align::Right]);
+}
+
+/// A table without its own `w:tblInd` takes the indent of its table style.
+#[test]
+fn table_without_tblind_takes_its_table_styles_indent() {
+    let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).compat_mode = 15;
+    let mut ts = Style::para("Indented", "Indented");
+    ts.kind = StyleKind::Table;
+    ts.table = Some(TableProps { indent: Some(720), ..Default::default() });
+    let mut styles = d.styles.styles.clone();
+    styles.push(ts);
+    d.styles = Arc::new(StyleSheet::new(d.styles.default_chars.clone(), d.styles.default_para.clone(), styles));
+    d.styles_rev += 1;
+    let mut t = Table::new(1, 1, 3000, Arc::default());
+    t.props.style = Some("Indented".into());
+    t.props.borders = None;
+    t.props.cell_margins = Margins { left: Some(0), ..Default::default() };
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    assert!((l.tables[0].edges[0] - 108.0).abs() < 0.01, "style indent 720 twips: {}", l.tables[0].edges[0]);
+}
+
+/// Word honours a positive explicit section-column width even if another width or the spacing is
+/// negative (as in tdf76683_negativeTwipsMeasure); invalid columns get only the remaining space.
+#[test]
+fn explicit_columns_keep_positive_widths_when_other_widths_are_negative() {
+    let sect = Section {
+        columns: 2,
+        column_space: 794,
+        column_widths: vec![(9406, -1), (-1, 0)],
+        ..Default::default()
+    };
+    assert_eq!(sect.column_boxes_for(9166), vec![(0, 9406), (9406, 0)]);
+    let sect = Section { column_widths: vec![(4000, 200), (-1, 200)], ..sect };
+    assert_eq!(sect.column_boxes_for(9166), vec![(0, 4000), (4200, 4766)]);
 }
 
 /// Headers and footers push the body only when the page has one: a header distance larger than
@@ -4252,7 +4383,8 @@ fn shape_running_past_the_page_takes_its_paragraph_along() {
 }
 
 /// Word places a table's first cell text at `w:tblInd` before mode 15 and in DOCX files with no
-/// compatibility mode; from mode 15 the left border sits there (measured in Word).
+/// compatibility mode; from mode 15 the left border sits there, centred half its width further in
+/// (measured in Word).
 #[test]
 fn table_indent_by_compat_mode() {
     let text_x = |mode: u8, none: bool| {
@@ -4268,7 +4400,7 @@ fn table_indent_by_compat_mode() {
         let l = Engine::new().layout(&d);
         l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.x) } else { None }).unwrap()
     };
-    assert!((text_x(15, false) - 77.4).abs() < 0.05, "{}", text_x(15, false));
+    assert!((text_x(15, false) - 77.65).abs() < 0.05, "{}", text_x(15, false));
     assert!((text_x(14, false) - 72.0).abs() < 0.05, "{}", text_x(14, false));
     assert!((text_x(15, true) - 72.0).abs() < 0.05, "{}", text_x(15, true));
 }

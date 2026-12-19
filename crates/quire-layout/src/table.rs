@@ -488,7 +488,18 @@ fn layout_table_inner(
     // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
     // over the table's.
     let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
-    let x = match t.rows.first().and_then(|r| r.props.align).or(t.props.align) {
+    // A table without its own `w:tblInd` takes its table style's. From Word 2013 on the left border
+    // is centred half its width inside the indent, and the cell text starts at least that far past
+    // the border's centre (measured in Word).
+    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent));
+    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align);
+    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) {
+        0.0
+    } else {
+        let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
+        first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| b.width_pt() / 2.0)
+    };
+    let x = match align {
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
         // Before Word 2013 the right margin lines up with the last cell's text, not its border.
         Some(Align::Right) => {
@@ -499,7 +510,7 @@ fn layout_table_inner(
         // text, so its border sits one cell margin further left; from 15 on, the border.
         _ => {
             let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, pt);
-            t.props.indent.map_or(0.0, pt) - if legacy { first_ml } else { 0.0 }
+            indent.map_or(0.0, |i| pt(i) - if legacy { first_ml } else { 0.0 }) + edge_s
         }
     };
 
@@ -583,7 +594,7 @@ fn layout_table_inner(
                     );
                     items = items
                         .iter()
-                        .map(|it| offset(it, col_x[col] + ml, mt))
+                        .map(|it| offset(it, col_x[col] + ml.max(edge_s), mt))
                         .collect();
                     // `w:hideMark`: an empty cell's paragraph mark adds no height to the row.
                     let hidden_mark = cell.props.hide_mark

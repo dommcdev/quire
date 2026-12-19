@@ -413,7 +413,8 @@ impl FieldState {
 /// - Page-dependent fields (`PAGE`, `NUMPAGES`, `SECTION`, `SECTIONPAGES`, `STYLEREF`) always
 ///   evaluate live when `page` is supplied.
 /// - Other fields evaluate live when `force` is true or `field.result` is empty, preserving Word's
-///   saved cached result otherwise.
+///   saved cached result otherwise. Formula (`=`) fields always preserve the cached result, even
+///   when it is empty: Word does not calculate them while opening or printing.
 pub fn eval_field(
     field: &Field,
     para_rev: u64,
@@ -433,6 +434,13 @@ pub fn eval_field(
 
     let parsed = parse_instr(instr);
     let cmd = parsed.cmd.as_str();
+
+    // Word preserves the cached result of formula fields when it opens or prints a document,
+    // including an empty cached result. Unlike IF, references, and date fields, a formula field
+    // with no saved result is not evaluated as part of layout.
+    if cmd == "=" && !force {
+        return field.result.clone();
+    }
 
     // 1. Always-live page-dependent fields.
     if let Some(p) = page {
