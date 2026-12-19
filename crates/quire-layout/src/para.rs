@@ -352,7 +352,12 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
 }
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
-pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
+pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
+    if let Some(align) = shaped.math_para_align
+        && shaped.clusters.iter().filter(|c| !matches!(c.kind, Kind::Space)).count() == 1
+    {
+        geom.align = align;
+    }
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];

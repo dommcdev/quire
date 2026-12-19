@@ -372,6 +372,66 @@ fn equations_lay_out_as_math() {
     );
 }
 
+#[test]
+fn inline_fraction_keeps_the_following_line_at_word_height() {
+    let mut d = doc(&[("Quadratic formula: ", None), ("Following line", None)]);
+    single(&mut d, "Arial", 22);
+    Arc::make_mut(&mut d.styles).default_para.line = Some(LineSpacing::Multiple(1.15));
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x = </m:t></m:r><m:f><m:num><m:r><m:t>-b ± </m:t></m:r><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:sSup><m:e><m:r><m:t>b</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup><m:r><m:t> - 4ac</m:t></m:r></m:e></m:rad></m:num><m:den><m:r><m:t>2a</m:t></m:r></m:den></m:f></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    let p = Arc::make_mut(p);
+    let at = p.len();
+    p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
+
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let paras: Vec<_> = l.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Para(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paras.len(), 2);
+    let first = &paras[0].layout.lines[0];
+    assert!(first.height < 24.0, "inline fraction line height: {}", first.height);
+    assert!(paras[1].line_top(0) < 24.0 + 72.0, "following line top: {}", paras[1].line_top(0));
+}
+
+#[test]
+fn matrix_rows_and_columns_match_word_spacing() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr><m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m></m:e></m:d><m:eqArr><m:e><m:r><m:t>x+y&amp;=1</m:t></m:r></m:e><m:e><m:r><m:t>2x-y&amp;=5</m:t></m:r></m:e></m:eqArr></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(x, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, _) if &**t == text => Some((*x, *y)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (ax, ay) = at("𝑎");
+    let (bx, _) = at("𝑏");
+    let (_, cy) = at("𝑐");
+    let (eqx, eqy) = at("𝑥+𝑦");
+    assert!((bx - ax - 17.76).abs() < 1.0, "matrix column gap: {}", bx - ax);
+    assert!((cy - ay - 12.84).abs() < 0.5, "matrix row gap: {}", cy - ay);
+    assert!(eqy < ay + 1.0, "equation array should share the matrix math axis: {eqy} vs {ay}");
+    assert!(eqx > bx + 13.0, "equation array x {} after matrix b x {bx}", eqx);
+}
+
 /// Paragraph borders keep their width and padding clear of the text, and consecutive
 /// paragraphs with the same borders share one box: one top and bottom border, `between`
 /// lines inside, dashed borders drawn in pieces.

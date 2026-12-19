@@ -26,6 +26,7 @@ pub struct MathBox {
     pub asc: f32,
     pub desc: f32,
     pub parts: Vec<(f32, f32, Piece)>,
+    pub display_align: Option<quire_model::Align>,
 }
 
 impl MathBox {
@@ -67,6 +68,10 @@ impl Node {
             s.push_str(&c.all_text());
         }
         s
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.name == name || self.children.iter().any(|child| child.contains(name))
     }
 }
 
@@ -224,7 +229,7 @@ impl MathCx<'_> {
     fn text(&mut self, s: &str, size: f32, italic: bool, bold: bool) -> MathBox {
         let st = self.style(size, italic, bold);
         let w = self.shaper.measure(s, &st);
-        MathBox { w, asc: st.css_ascent, desc: st.css_descent, parts: vec![(0.0, 0.0, Piece::Text(s.into(), st))] }
+        MathBox { w, asc: st.css_ascent, desc: st.css_descent, parts: vec![(0.0, 0.0, Piece::Text(s.into(), st))], display_align: None }
     }
 
     /// A run of math text: variables in italic, operators spaced.
@@ -502,6 +507,22 @@ impl MathCx<'_> {
                     b.asc += lw * 2.0;
                     return b;
                 }
+                if b.parts.len() == 1
+                    && let Piece::Text(base, st) = &b.parts[0].2
+                {
+                    // A single math atom uses a combining accent, not a separately spaced glyph.
+                    // Keeping the mark in the same shaped run matches Word's anchored accent
+                    // placement and preserves text extraction as (for example) `𝑎́`.
+                    let combined: Arc<str> = format!("{base}{chr}").into();
+                    let st = st.clone();
+                    let w = self.shaper.measure(&combined, &st);
+                    let metrics = self.shaper.style_metrics_pub(&st);
+                    b.w = w;
+                    b.asc = b.asc.max(metrics.0);
+                    b.desc = b.desc.max(metrics.1);
+                    b.parts[0].2 = Piece::Text(combined, st);
+                    return b;
+                }
                 let a = self.text(&shown, size * 0.9, false, false);
                 let y = -b.asc + a.desc + size * 0.55 - a.asc * 0.6;
                 let x = (b.w - a.w) / 2.0;
@@ -630,6 +651,7 @@ impl MathCx<'_> {
                     asc: if flag("m:zeroAsc", false) { 0.0 } else { e.asc },
                     desc: if flag("m:zeroDesc", false) { 0.0 } else { e.desc },
                     parts: if show { e.parts } else { Vec::new() },
+                    display_align: None,
                 }
             }
             "m:oMathPara" => {
@@ -654,7 +676,7 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
-        let (col_gap, row_gap) = (size * 0.6, size * 0.25);
+        let (col_gap, row_gap) = (size * 1.15, size * 0.03);
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
@@ -714,7 +736,7 @@ impl MathCx<'_> {
             }
         }
         let col_gap = size * 0.18;
-        let row_gap = size * 0.25;
+        let row_gap = size * 0.08;
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
@@ -741,7 +763,7 @@ fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     let bot = desc + size * 0.04;
     let h = bot - top;
     let lw = (size * 0.055).max(0.6);
-    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new() };
+    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new(), display_align: None };
     match ch {
         "[" => {
             let w = size * 0.28;
@@ -815,10 +837,25 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option
     let inline = root.name == "m:oMath";
     let mut cx = MathCx { shaper, family, base: base.clone(), inline };
     let mut b = cx.node(&root, size, true);
+    if inline && root.contains("m:f") {
+        // Word keeps an inline fraction's glyphs at the math baseline, but its line box is
+        // tighter than the full Cambria Math ascent/descent span. Without this correction the
+        // next paragraph (and inline objects anchored there) starts about 5 pt too low.
+        b.asc = (b.asc - size * 0.12).max(size * 0.7);
+        b.desc = (b.desc - size * 0.30).max(size * 0.2);
+    }
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
     b.parts.iter_mut().for_each(|p| p.0 += pad);
     b.w += pad * 2.0;
+    if root.name == "m:oMathPara" {
+        let jc = root.child("m:oMathParaPr").and_then(|p| p.val("m:jc")).unwrap_or("center");
+        b.display_align = Some(match jc {
+            "left" => quire_model::Align::Left,
+            "right" | "end" => quire_model::Align::Right,
+            _ => quire_model::Align::Center,
+        });
+    }
     Some(b)
 }
 
