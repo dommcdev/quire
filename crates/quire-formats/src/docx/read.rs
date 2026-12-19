@@ -1724,7 +1724,15 @@ impl Reader<'_> {
         let opacity = shape.find("v:fill").and_then(|f| f.attr("opacity")).and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0);
         let rgb = vml_color(shape.attr("fillcolor").unwrap_or("black")).unwrap_or(0);
         let fade = |shift: u32| (((rgb >> shift) & 0xFF) as f32 * opacity + 255.0 * (1.0 - opacity)).round() as u32;
-        let color = fade(16) << 16 | fade(8) << 8 | fade(0);
+        // A picture fill (a texture, `v:fill r:id`) isn't drawn on WordArt: the text is outlined
+        // in its stroke colour (black by default) over the page.
+        let outlined = shape.find("v:fill").is_some_and(|f| f.attr("r:id").is_some());
+        let color = if outlined {
+            let stroke = shape.find("v:stroke").and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor"));
+            stroke.and_then(vml_color).unwrap_or(0)
+        } else {
+            fade(16) << 16 | fade(8) << 8 | fade(0)
+        };
         let tstyle = css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
@@ -1734,6 +1742,7 @@ impl Reader<'_> {
             color: Some(Color::Rgb(Rgb(color))),
             bold: tget("font-weight").map(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600)),
             italic: tget("font-style").map(|s| s == "italic"),
+            outline: outlined.then_some(true),
             ..Default::default()
         };
         let mut para = Paragraph::new(string, Arc::new(props.clone()));
