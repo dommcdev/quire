@@ -2225,8 +2225,9 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
   <w:body>
     <w:p>
       <w:r><w:pict>
-        <v:roundrect style="width:160pt;height:48pt" arcsize="0.25" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt">
+        <v:roundrect style="position:absolute;left:10pt;top:10pt;width:160pt;height:48pt;mso-wrap-distance-top:8pt;mso-wrap-distance-right:9pt;mso-wrap-distance-bottom:6pt;mso-wrap-distance-left:7pt" wrapcoords="0 0 21600 0 21600 21600 0 21600" arcsize="0.25" fillcolor="#e8f0fe" strokecolor="#1a73e8" strokeweight="1.5pt">
           <v:textbox style="v-text-anchor:middle"><w:txbxContent><w:p><w:r><w:t>Hello VML Box</w:t></w:r></w:p></w:txbxContent></v:textbox>
+          <w10:wrap type="tight"/>
         </v:roundrect>
       </w:pict></w:r>
       <w:r><w:pict>
@@ -2273,6 +2274,21 @@ fn vml_shapes_lines_groups_and_textboxes_parse_and_roundtrip() {
         "Hello VML Box"
     );
     assert_eq!(s0.parts[0].v_align, VAlign::Center);
+    let anchor = s0.anchor.as_ref().expect("positioned VML shape");
+    assert_eq!(anchor.wrap, Wrap::Tight);
+    assert_eq!(
+        anchor.wrap_polygon.as_deref(),
+        Some(&[(0, 0), (21600, 0), (21600, 21600), (0, 21600)][..])
+    );
+    assert_eq!(
+        anchor.dist,
+        [
+            units::twips_to_emu(160),
+            units::twips_to_emu(120),
+            units::twips_to_emu(140),
+            units::twips_to_emu(180),
+        ]
+    );
     // 2. Line with dash and arrow
     let Inline::Shape(s1) = &p.objects[1] else {
         panic!("expected Shape for v:line")
@@ -3425,4 +3441,56 @@ fn toc_pagerefs_are_fields_and_block_bookmarks_attach_to_the_next_paragraph() {
     };
     assert_eq!((f.instr.trim(), &*f.result), ("PAGEREF _Toc1 \\h", "3"));
     assert_eq!(toc.plain_text().trim_end_matches(['\t', '\u{FFFC}']), "Intro");
+}
+
+/// A docx whose body is `body` (a `w:body` child list), with no other parts.
+fn docx_with_body(body: &str) -> Vec<u8> {
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let doc_xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>{body}<w:sectPr/></w:body></w:document>"#);
+    let files = [
+        ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels", format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/document.xml", doc_xml),
+    ];
+    let mut bytes = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        for (name, body) in &files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    bytes
+}
+
+/// A MACROBUTTON field is kept as a field (Word shows its display text, not the runs inside it).
+#[test]
+fn macrobutton_field_is_kept_as_a_field() {
+    let bytes = docx_with_body(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MACROBUTTON  AllCaps</w:instrText></w:r><w:r><w:instrText xml:space="preserve"> Hello World</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let doc = quire_formats::open(&bytes, "macro.docx").unwrap();
+    let para = doc.para(Story::Body, &doc.para_paths(Story::Body)[0]).unwrap();
+    let instr: Vec<String> = para
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            Inline::Field(f) => Some(f.instr.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(instr, ["MACROBUTTON  AllCaps Hello World"]);
+}
+
+/// A field the body never closes (its end sits in a text box) shows its instruction as text, then
+/// its result, where it began (Word).
+#[test]
+fn unclosed_field_shows_its_instruction_as_text() {
+    let bytes = docx_with_body(
+        r#"<w:p><w:r><w:t>Form: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Hi</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>"#,
+    );
+    let doc = quire_formats::open(&bytes, "unclosed.docx").unwrap();
+    assert_eq!(texts(&doc), ["Form:  FORMTEXT Hi", "Next"]);
 }

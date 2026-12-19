@@ -137,6 +137,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(sp) = final_sect {
         doc.final_section = Arc::new(sp);
     }
+    flush_unclosed_field(&mut fields, &mut blocks);
     resolve_rel_sizes(&mut blocks, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
@@ -434,6 +435,10 @@ struct FieldState {
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
     link: Option<Arc<str>>,
+    /// The top-level block the paragraph being read will occupy.
+    block: Option<usize>,
+    /// Where the open field began: top-level block, offset in its paragraph, run props.
+    begin: Option<(usize, usize, Arc<CharProps>)>,
     /// Serial number of the paragraph being read (nested fields must end where they began).
     para: u32,
     /// Fields nested inside this one (a TOC's `PAGEREF`s), innermost last.
@@ -449,6 +454,21 @@ struct NestedField {
     result: String,
     result_props: Option<Arc<CharProps>>,
     para: u32,
+}
+
+/// A body field the story never closes: Word shows its instruction as text, then its result, where
+/// the field began.
+fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
+    if fields.depth == 0 {
+        return;
+    }
+    if let Some((bi, at, props)) = fields.begin.take()
+        && let Some(Block::Para(p)) = blocks.get_mut(bi)
+    {
+        let text = format!("{}{}", fields.instr, fields.result);
+        Arc::make_mut(p).insert_str(at, &text, &props);
+    }
+    *fields = FieldState::default();
 }
 
 struct Reader<'a> {
@@ -1245,7 +1265,9 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
+                fields.block = top.then_some(out.len());
                 let mut p = self.read_para(e, fields, top);
+                fields.block = None;
                 if let Some(ch) = self.pending_break.take() {
                     let props = p.runs.first().map(|r| r.props.clone()).unwrap_or_default();
                     p.insert_str(0, &ch.to_string(), &props);
@@ -1604,7 +1626,9 @@ impl Reader<'_> {
                             fields.depth += 1;
                             if fields.depth == 1 {
                                 let para = fields.para;
-                                *fields = FieldState { depth: 1, in_instr: true, para, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
+                                let block = fields.block;
+                                *fields = FieldState { depth: 1, in_instr: true, para, block, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
+                                fields.begin = block.map(|b| (b, p.len(), props.clone()));
                             } else {
                                 let para = fields.para;
                                 fields.nested.push(NestedField { in_instr: true, para, ..Default::default() });
@@ -1860,6 +1884,7 @@ impl Reader<'_> {
                 Some("square") => Wrap::Square,
                 _ => Wrap::None,
             };
+            let wrap_polygon = shape.attr("wrapcoords").and_then(parse_vml_wrapcoords);
             let wrap_side = match shape.find("w10:wrap").and_then(|w| w.attr("side")) {
                 Some("left") => WrapSide::Left,
                 Some("right") => WrapSide::Right,
@@ -1874,6 +1899,13 @@ impl Reader<'_> {
                 y: len("margin-top").or(len("top")).unwrap_or(0),
                 rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
                 rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
+                dist: [
+                    len("mso-wrap-distance-top").unwrap_or(0),
+                    len("mso-wrap-distance-bottom").unwrap_or(0),
+                    len("mso-wrap-distance-left").unwrap_or(0),
+                    len("mso-wrap-distance-right").unwrap_or(0),
+                ],
+                wrap_polygon,
                 allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 ..Default::default()
@@ -2107,7 +2139,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 align_x: align("mso-position-horizontal"),
                 align_y: align("mso-position-vertical"),
                 dist,
-                wrap_polygon: None,
+                wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
                 allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 rel_size: [None, None],
@@ -2800,7 +2832,7 @@ fn field_kind(instr: &str) -> FieldKind {
 /// Fields whose result spans structure we keep as ordinary content.
 fn is_container_field(instr: &str) -> bool {
     let first = instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-    matches!(first.as_str(), "TOC" | "INDEX" | "BIBLIOGRAPHY" | "HYPERLINK" | "MACROBUTTON")
+    matches!(first.as_str(), "TOC" | "INDEX" | "BIBLIOGRAPHY" | "HYPERLINK")
 }
 
 fn hyperlink_instr(instr: &str) -> Option<String> {
@@ -3264,6 +3296,40 @@ impl Reader<'_> {
 }
 
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
+/// VML wrap coordinates use the shape's 21600-unit coordinate space, like DrawingML
+/// `wp:wrapPolygon`. Preserve the contour so tight/through-wrapped legacy pictures do not
+/// unnecessarily exclude text from the whole rectangular image box.
+fn parse_vml_wrapcoords(s: &str) -> Option<Vec<(i32, i32)>> {
+    let values: Vec<i32> = s
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|v| !v.is_empty())
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if values.len() < 6 || values.len() % 2 != 0 {
+        return None;
+    }
+    Some(values.chunks_exact(2).map(|p| (p[0], p[1])).collect())
+}
+
+#[cfg(test)]
+mod vml_wrap_tests {
+    use super::parse_vml_wrapcoords;
+
+    #[test]
+    fn parses_vml_tight_wrap_contour() {
+        assert_eq!(
+            parse_vml_wrapcoords("-212 0 -212 21273 21600 21273 21600 0"),
+            Some(vec![(-212, 0), (-212, 21273), (21600, 21273), (21600, 0)])
+        );
+        assert_eq!(
+            parse_vml_wrapcoords("0,0 21600,0 21600,21600"),
+            Some(vec![(0, 0), (21600, 0), (21600, 21600)])
+        );
+        assert_eq!(parse_vml_wrapcoords("0 0 21600 0"), None);
+    }
+}
+
 fn vml_color(v: &str) -> Option<u32> {
     let v = v.split_whitespace().next()?.to_ascii_lowercase();
     if let Some(h) = v.strip_prefix('#') {
