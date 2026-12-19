@@ -192,12 +192,85 @@ fn fmt_num(v: f64, step: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s }
 }
 
+/// Whether a format code shows dates: a day, month or year letter outside quotes and escapes.
+fn is_date_code(code: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' => {
+                chars.next();
+            }
+            'd' | 'D' | 'm' | 'M' | 'y' | 'Y' if !quoted => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Formats an Excel date serial (1900 system) with a date format code's day, month and year.
+fn fmt_date(serial: f64, code: &str) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    // Days since 1970-01-01 (serial 25569), then the civil date (Hinnant's algorithm).
+    let z = serial.floor() as i64 - 25569 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let mut out = String::new();
+    let mut chars = code.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            out.push(c);
+            continue;
+        }
+        let lower = c.to_ascii_lowercase();
+        if c == '\\' {
+            out.extend(chars.next());
+            continue;
+        }
+        if !matches!(lower, 'd' | 'm' | 'y') {
+            out.push(c);
+            continue;
+        }
+        // A run of the same letter: its length picks the form (m, mm, mmm, mmmm; yy, yyyy).
+        let mut run = 1;
+        while chars.peek().is_some_and(|n| n.to_ascii_lowercase() == lower) {
+            chars.next();
+            run += 1;
+        }
+        match (lower, run) {
+            ('d', 1) => out.push_str(&d.to_string()),
+            ('d', _) => out.push_str(&format!("{d:02}")),
+            ('m', 1) => out.push_str(&m.to_string()),
+            ('m', 2) => out.push_str(&format!("{m:02}")),
+            ('m', 3) => out.push_str(&MONTHS[m as usize - 1][..3]),
+            ('m', _) => out.push_str(MONTHS[m as usize - 1]),
+            ('y', 1 | 2) => out.push_str(&format!("{:02}", y.rem_euclid(100))),
+            _ => out.push_str(&y.to_string()),
+        }
+    }
+    out
+}
+
 /// Formats an axis value using an Excel/OOXML `c:numFmt/@formatCode` (currency, percent,
 /// thousands separators, fixed decimals), falling back to `fmt_num` for `General`.
 fn fmt_num_fmt(v: f64, step: f64, code: Option<&str>) -> String {
     let Some(raw) = code.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("general")) else {
         return fmt_num(v, step);
     };
+    if is_date_code(raw) {
+        return fmt_date(v, raw);
+    }
     // Take the positive (first) section of multi-section format codes.
     let sec = raw.split(';').next().unwrap_or(raw);
     if let Some((_, exponent)) = sec.split_once('E').or_else(|| sec.split_once('e')) {
@@ -814,7 +887,17 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     .unwrap_or_else(|| rich_text(t))
             })
             .unwrap_or_else(|| format!("Series {}", si + 1));
-        ser.cats = dense(cache(s.child("c:cat").or_else(|| s.child("c:xVal"))));
+        // Numeric categories show in their cached format, so a date column shows its dates.
+        let cat_code = s.child("c:cat").and_then(|c| c.child("c:numRef")).and_then(|r| r.child("c:numCache")).and_then(|n| n.child("c:formatCode")).map(|f| f.text());
+        ser.cats = dense(
+            cache(s.child("c:cat").or_else(|| s.child("c:xVal")))
+                .into_iter()
+                .map(|(i, v)| match (&cat_code, v.trim().parse::<f64>()) {
+                    (Some(code), Ok(serial)) if is_date_code(code) => (i, fmt_date(serial, code)),
+                    _ => (i, v),
+                })
+                .collect(),
+        );
         let vals = s.child("c:val").or_else(|| s.child("c:yVal"));
         ser.vals = dense(cache(vals).into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok())).collect());
         if kind == Kind::Scatter {
@@ -1206,7 +1289,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let flip = horizontal != reversed;
             // Axis label room (and optional `c:dTable` data table beneath non-horizontal/non-scatter charts).
             let dtable = (!horizontal && kind != Kind::Scatter).then(|| plot.child("c:dTable")).flatten();
-            let asize = 9.0;
+            // Axis labels take the value (else category) axis's text size, 9pt by default.
+            let asize = text_style(
+                val_ax.and_then(|a| a.child("c:txPr"))
+                    .or_else(|| cat_ax.and_then(|a| a.child("c:txPr"))),
+                color,
+                9.0,
+            )
+            .0;
             let dt_rows = series.len() + overlay.len();
             let dt_row_h = asize * 1.55;
             let dt_label_w = if dtable.is_some() {
@@ -1231,6 +1321,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
             let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| c.chars().count()).max().unwrap_or(1) as f32 * asize * 0.55 + asize * 0.4).min(name_cap);
             let left_w = if horizontal { name_w } else { label_w };
+            // Line and area points sit mid-category, or on the category ticks when the value axis
+            // crosses at the midpoints (`midCat`), where the first and last points meet the edges.
+            let on_ticks = matches!(kind, Kind::Line | Kind::Area) && val_ax.and_then(|a| val(a, "c:crossBetween")).as_deref() == Some("midCat");
             let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + left_w, py, (pw - left_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
             if has_secondary {
@@ -1284,6 +1377,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let slot = if horizontal { ph } else { pw } / ncat as f32;
             // The slot index along the category axis for category `i`.
             let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
+            let cat_x = |i: usize| if on_ticks { px + pw * at(i) / (ncat - 1).max(1) as f32 } else { px + slot * (at(i) + 0.5) };
             if kind != Kind::Scatter && show_cats && dtable.is_none() {
                 for i in 0..ncat {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
@@ -1291,7 +1385,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         let y = py + slot * at(i);
                         cv.text(&name, px - name_w, y + slot / 2.0 - asize * 0.75, name_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     } else {
-                        cv.text(&name, px + slot * at(i), py + ph + asize * 0.6, slot, asize * 1.4, asize, INK, false, Align::Center);
+                        cv.text(&name, cat_x(i) - slot / 2.0, py + ph + asize * 0.6, slot, asize * 1.4, asize, INK, false, Align::Center);
                     }
                 }
             }
@@ -1497,7 +1591,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 } else {
                                     raw
                                 };
-                                let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { px + slot * (at(i) + 0.5) };
+                                let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { cat_x(i) };
                                 Some((x, vpos(v.clamp(vmin, vmax))))
                             })
                             .collect();
@@ -1616,7 +1710,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 for (s, sec) in overlay.iter().zip(&secondary) {
                     let c = s.line.or(s.color).unwrap_or(accents[0]);
                     let y = |v: f64| if *sec { vpos2(v.clamp(vmin2, vmax2)) } else { vpos(v.clamp(vmin, vmax)) };
-                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((px + slot * (at(i) + 0.5), y(s.vals[i]?)))).collect();
+                    let pts: Vec<(f32, f32)> = (0..s.vals.len()).filter_map(|i| Some((cat_x(i), y(s.vals[i]?)))).collect();
                     if pts.is_empty() {
                         continue;
                     }
@@ -1905,6 +1999,46 @@ mod tests {
         assert_eq!(slices, 3);
         let t = texts(&parts);
         assert!(t.contains(&"50%".to_string()) && t.contains(&"25%".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn date_categories_show_their_dates() {
+        // Serial 37261 is 5 January 2002 in Excel's 1900 date system (Word's date axis labels).
+        assert_eq!(fmt_date(37261.0, "m/d/yyyy"), "1/5/2002");
+        assert_eq!(fmt_date(37262.0, "m/d/yyyy"), "1/6/2002");
+        assert_eq!(fmt_date(45292.0, r#"mmm d, yy"#), "Jan 1, 24");
+        assert_eq!(fmt_date(45292.0, r#"yyyy "y" m"#), "2024 y 1", "quoted text passes through");
+        assert!(is_date_code("d-mmm") && !is_date_code(r#"0.0 "d""#) && !is_date_code("#,##0"));
+    }
+
+    #[test]
+    fn date_category_labels_follow_midpoint_crossing_ticks() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:areaChart>{}</c:areaChart><c:catAx/><c:valAx><c:crossBetween val="midCat"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            r#"<c:ser><c:tx><c:v>Series</c:v></c:tx><c:cat><c:numRef><c:numCache><c:formatCode>m/d/yyyy</c:formatCode><c:pt idx="0"><c:v>37261</c:v></c:pt><c:pt idx="1"><c:v>37262</c:v></c:pt></c:numCache></c:numRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>5</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let label = |wanted: &str| parts.iter().find(|part| part.text.iter().any(|b| b.as_para().is_some_and(|p| p.text.to_string() == wanted))).unwrap();
+        let first = label("1/5/2002");
+        let last = label("1/6/2002");
+        assert!(first.rect[0] < 0.04, "first date sits at first category tick: {:?}", first.rect);
+        assert!(last.rect[0] + last.rect[2] > 0.95, "last date sits at final category tick: {:?}", last.rect);
+    }
+
+    #[test]
+    fn value_axis_uses_its_explicit_font_size_for_labels() {
+        let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
+        let none = |_: &El| None;
+        let x = format!(
+            r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{}</c:barChart><c:catAx/><c:valAx><c:txPr><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
+            ser(0, "A", &[1.0, 2.0]),
+        );
+        let parts = chart_parts(&crate::xml::parse(x.as_bytes()).unwrap(), 400.0, 200.0, &none, accents);
+        let zero = parts.iter().filter_map(|part| part.text.iter().find_map(|b| b.as_para()))
+            .find(|para| para.text.to_string() == "0").expect("zero axis label");
+        assert_eq!(zero.mark.size, Some(36), "18pt OOXML axis labels");
     }
 
     #[test]
