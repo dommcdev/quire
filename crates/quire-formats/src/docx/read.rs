@@ -728,7 +728,8 @@ impl Reader<'_> {
         let text = if format == NumFormat::Bullet { quire_model::symbols::bullet_text(font.as_deref(), raw) } else { raw.to_owned() };
         let mut lv = Level::new(ilvl, format.clone(), &text, 0, 0);
         lv.para = ParaProps::default();
-        lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(1).max(0) as u32;
+        // An omitted start is zero (ECMA-376; Word counts a level that has none from 0).
+        lv.start = l.child("w:start").and_then(|e| e.int("w:val")).unwrap_or(0).max(0) as u32;
         lv.align = l.child("w:lvlJc").and_then(|e| e.val()).map_or(Align::Left, Align::parse_ooxml);
         lv.suffix = match l.child("w:suff").and_then(|e| e.val()) {
             Some("space") => Suffix::Space,
