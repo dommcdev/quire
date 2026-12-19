@@ -313,7 +313,14 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
     let min_w = need.max(18.0).min(hi - lo);
     for _ in 0..16 {
         let t = top + gap;
-        let over: Vec<&Band> = bands.iter().filter(|b| b.top < t + h - EPS && b.bottom > t + EPS && b.right > lo && b.left < hi).collect();
+        let over: Vec<&Band> = bands.iter().filter(|b| {
+            let hits_line = if b.poly {
+                b.top < t + h * 0.5 && b.bottom > t + h * 0.5
+            } else {
+                b.top < t + h - EPS && b.bottom > t + EPS
+            };
+            hits_line && b.right > lo && b.left < hi
+        }).collect();
         if over.is_empty() {
             return (gap, vec![(lo, hi)]);
         }
@@ -870,6 +877,28 @@ pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Optio
     }
     let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute);
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polygon_wrap_uses_the_line_center_for_tight_clearance() {
+        let bands = [Band {
+            top: 0.0,
+            bottom: 3.0,
+            left: 80.0,
+            right: 110.0,
+            largest_only: false,
+            poly: true,
+        }];
+        // Word places a line beside a tight contour according to its vertical center, rather than
+        // treating any polygon that clips the line box's top or bottom as a full-height obstacle.
+        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 0.0, 200.0, 20.0);
+        assert_eq!(gap, 0.0);
+        assert_eq!(spans, vec![(0.0, 200.0)]);
+    }
 }
 
 /// Word's line height rules: (height, baseline from top).
