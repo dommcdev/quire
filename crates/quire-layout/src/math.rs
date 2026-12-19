@@ -406,10 +406,19 @@ impl MathCx<'_> {
                 let pr = n.child("m:naryPr");
                 let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("∫").to_owned();
                 let integral = matches!(chr.as_str(), "∫" | "∬" | "∭" | "∮" | "∯" | "∰");
-                let lim_loc = pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" });
+                // In a line of text Word sets limits beside the operator whatever `m:limLoc` says.
+                let lim_loc = if self.inline { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
-                let op = self.text(&chr, size * if integral { 1.5 } else { 1.35 }, false, false);
+                // The operator's size, from its ink (measured in Word, 11 pt text): a sum is 10.9 pt
+                // tall in a line of text and 18 pt displayed, an integral 14.9 pt and 18 pt.
+                let factor = match (self.inline, integral) {
+                    (true, true) => 1.25,
+                    (true, false) => 1.0,
+                    (false, true) => 1.5,
+                    (false, false) => 1.65,
+                };
+                let op = self.text(&chr, size * factor, false, false);
                 // Big operators sit on the baseline, raised a little so they straddle the axis.
                 let oy = size * 0.12;
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
