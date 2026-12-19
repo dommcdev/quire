@@ -376,8 +376,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             let cur = s.ed.doc.para_at(&s.ed.sel.focus).and_then(|p| p.props.drop_cap);
             vec![
                 MenuEntry::item(item("None", Cmd::DropCap(None)).check(cur.is_none())),
-                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3 }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
-                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3 }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
+                MenuEntry::item(item("Dropped (3 lines)", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Drop, lines: 3, h_space: None }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Drop))),
+                MenuEntry::item(item("In margin", Cmd::DropCap(Some(DropCap { kind: DropCapKind::Margin, lines: 3, h_space: None }))).check(cur.is_some_and(|d| d.kind == DropCapKind::Margin))),
             ]
         }).ico(&ic::FORMAT_SIZE))
         .separator()

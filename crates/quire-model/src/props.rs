@@ -559,6 +559,8 @@ pub enum DropCapKind {
 pub struct DropCap {
     pub kind: DropCapKind,
     pub lines: u8,
+    /// Horizontal space around the frame (`w:framePr/@w:hSpace`).
+    pub h_space: Option<Twips>,
 }
 
 /// Paragraph properties. `None` = inherit.

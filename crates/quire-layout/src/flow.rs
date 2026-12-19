@@ -2080,7 +2080,7 @@ impl<'a> Paginator<'a> {
         // Drop cap: split off the leading character, emit its framed Label, and exclude its box.
         let drop_cap_opt = doc.styles.resolve_para(&para.props, &doc.numbering).drop_cap;
         let mut drop_cap_para: Option<Paragraph> = None;
-        let mut drop_cap_draw: Option<(Arc<str>, crate::DrawStyle, f32, f32, DropCapKind)> = None;
+        let mut drop_cap_draw: Option<(Arc<str>, crate::DrawStyle, f32, f32, f32, DropCapKind)> = None;
         if let Some(dc) = drop_cap_opt
             && let Some(ch) = para.text.chars().next()
             && !ch.is_whitespace()
@@ -2093,6 +2093,7 @@ impl<'a> Paginator<'a> {
             // the glyph. Producers that want a large initial encode its size on the run; the
             // frame's wrap height follows that glyph size rather than multiplying it by w:lines.
             let cap_h = (cap_style.size * 1.15).max(12.0);
+            let cap_space = units::twips_to_pt(dc.h_space.unwrap_or(120));
             let cap_txt: Arc<str> = if para.text.len() == first_len {
                 para.text.as_str().into()
             } else {
@@ -2103,14 +2104,14 @@ impl<'a> Paginator<'a> {
                 // Standalone Word-style 1-char drop cap paragraph: place it and let the next paragraph wrap around it.
                 let cap_x = match dc.kind {
                     DropCapKind::Drop => self.col_x,
-                    DropCapKind::Margin => (self.col_x - cap_w - 6.0).max(4.0),
+                    DropCapKind::Margin => (self.col_x - cap_w - cap_space).max(4.0),
                 };
                 let baseline = self.y + cap_h * 0.82;
                 self.push(Item::Label { x: cap_x, baseline, text: cap_txt, style: cap_style });
                 if dc.kind == DropCapKind::Drop {
                     self.excl.push(Excl {
                         x0: cap_x,
-                        x1: cap_x + cap_w + 5.0,
+                        x1: cap_x + cap_w + cap_space,
                         y0: self.y - 1.0,
                         y1: self.y + cap_h - 1.0,
                         full: false,
@@ -2124,7 +2125,7 @@ impl<'a> Paginator<'a> {
             rest.remove_range(0, first_len);
             rest.touch();
             drop_cap_para = Some(rest);
-            drop_cap_draw = Some((cap_txt, cap_style, cap_w, cap_h, dc.kind));
+            drop_cap_draw = Some((cap_txt, cap_style, cap_w, cap_h, cap_space, dc.kind));
         }
         let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_for(eng, doc, para, counter);
@@ -2214,17 +2215,17 @@ impl<'a> Paginator<'a> {
         self.y += before;
         let join = if has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
         self.y += join.top_pad;
-        if let Some((cap_txt, cap_style, cap_w, cap_h, kind)) = drop_cap_draw {
+        if let Some((cap_txt, cap_style, cap_w, cap_h, cap_space, kind)) = drop_cap_draw {
             let cap_x = match kind {
                 DropCapKind::Drop => self.col_x + g.left,
-                DropCapKind::Margin => (self.col_x - cap_w - 6.0).max(4.0),
+                DropCapKind::Margin => (self.col_x - cap_w - cap_space).max(4.0),
             };
             let baseline = self.y + cap_h * 0.82;
             self.push(Item::Label { x: cap_x, baseline, text: cap_txt, style: cap_style });
             if kind == DropCapKind::Drop {
                 self.excl.push(Excl {
                     x0: cap_x,
-                    x1: cap_x + cap_w + 5.0,
+                    x1: cap_x + cap_w + cap_space,
                     y0: self.y - 1.0,
                     y1: self.y + cap_h - 1.0,
                     full: false,

@@ -309,8 +309,9 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         k.push((
             "w:framePr",
             format!(
-                "<w:framePr w:dropCap=\"{kind}\" w:lines=\"{}\" w:hSpace=\"120\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
-                dc.lines.clamp(2, 10)
+                "<w:framePr w:dropCap=\"{kind}\" w:lines=\"{}\" w:hSpace=\"{}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
+                dc.lines.clamp(2, 10),
+                dc.h_space.unwrap_or(120)
             ),
         ));
     }

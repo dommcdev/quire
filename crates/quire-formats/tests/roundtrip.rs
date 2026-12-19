@@ -1297,6 +1297,7 @@ fn drop_cap_roundtrip() {
     p.props.drop_cap = Some(DropCap {
         kind: DropCapKind::Drop,
         lines: 3,
+        h_space: Some(720),
     });
     doc.body = vec![Block::para(p)];
     let bytes = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
@@ -1305,7 +1306,8 @@ fn drop_cap_roundtrip() {
         back.para(Story::Body, &[0]).unwrap().props.drop_cap,
         Some(DropCap {
             kind: DropCapKind::Drop,
-            lines: 3
+            lines: 3,
+            h_space: Some(720),
         })
     );
 }
@@ -1464,6 +1466,7 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
     dc.props.drop_cap = Some(DropCap {
         kind: DropCapKind::Drop,
         lines: 3,
+        h_space: Some(120),
     });
     doc.body = vec![Block::para(dc), Block::Table(Arc::new(tbl))];
 
@@ -1486,7 +1489,8 @@ fn table_diagonal_borders_roundtrip_and_word_drop_cap_two_para_xml() {
         p0.props.drop_cap,
         Some(DropCap {
             kind: DropCapKind::Drop,
-            lines: 3
+            lines: 3,
+            h_space: Some(120),
         })
     );
     let Block::Table(t) = &back.body[1] else {

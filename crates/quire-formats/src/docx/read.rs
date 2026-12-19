@@ -943,7 +943,11 @@ impl Reader<'_> {
                         };
                         if let Some(kind) = kind {
                             let lines = e.int("w:lines").unwrap_or(3).clamp(2, 10) as u8;
-                            p.drop_cap = Some(DropCap { kind, lines });
+                            p.drop_cap = Some(DropCap {
+                                kind,
+                                lines,
+                                h_space: e.int("w:hSpace").map(|v| v as i32),
+                            });
                         }
                     }
                 }

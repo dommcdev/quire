@@ -1223,6 +1223,7 @@ fn drop_cap_emits_label_and_wraps_first_lines() {
     p.props.drop_cap = Some(DropCap {
         kind: DropCapKind::Drop,
         lines: 3,
+        h_space: Some(720),
     });
     d.body = vec![Block::para(p)];
     let mut e = Engine::new();
@@ -1243,8 +1244,8 @@ fn drop_cap_emits_label_and_wraps_first_lines() {
         })
         .unwrap();
     assert!(
-        pp.layout.lines[0].left > 10.0,
-        "first line should wrap right of drop cap: {}",
+        pp.layout.lines[0].left > 40.0,
+        "first line should include the 36pt frame hSpace: {}",
         pp.layout.lines[0].left
     );
     assert_eq!(pp.layout.lines[1].left, 0.0, "normal-size initial only fills line one");
@@ -1260,7 +1261,7 @@ fn drop_cap_retains_explicit_initial_size() {
         Run { end: 1, props: cap },
         Run { end: p.text.len() as u32, props: Arc::default() },
     ];
-    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3, h_space: None });
     d.body = vec![Block::para(p)];
     let mut e = Engine::new();
     let l = e.layout(&d);

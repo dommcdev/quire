@@ -430,7 +430,7 @@ pub fn generate_fixtures(dir: &Path) {
             &format!("Once upon a time {}", "drop caps wrapped the opening lines cleanly around an enlarged initial letter while keeping every subsequent line aligned with the left text margin. ".repeat(4)),
             Arc::default(),
         );
-        dc_p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+        dc_p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3, h_space: None });
         doc.body.push(Block::para(dc_p));
 
         let mut scaled = CharProps::default();

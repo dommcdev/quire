@@ -630,10 +630,12 @@ pub fn parse(name: &str, args: &Value) -> Result<Cmd, String> {
             "drop" => Some(DropCap {
                 kind: DropCapKind::Drop,
                 lines: 3,
+                h_space: None,
             }),
             "margin" => Some(DropCap {
                 kind: DropCapKind::Margin,
                 lines: 3,
+                h_space: None,
             }),
             x => return Err(format!("unknown drop cap {x:?}")),
         }),
