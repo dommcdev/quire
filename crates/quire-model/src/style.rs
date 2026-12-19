@@ -299,7 +299,8 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
         if let Some(cs) = &direct.style {
             // OOXML §17.7.3 toggle-property XOR semantics: a character style toggling on
             // bold/italic/caps/smallCaps/strike when the paragraph style already has it on flips it off
-            // (e.g. Emphasis italic inside an italic blockquote becomes upright).
+            // (e.g. Emphasis italic inside an italic blockquote becomes upright). The other toggle
+            // properties (strike, outline, shadow, emboss, imprint, vanish) do the same.
             let mut char_style = CharProps::default();
             for s in self.chain(cs) {
                 char_style.merge_from(&s.chars);
@@ -316,6 +317,12 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
             xor_toggle!(caps);
             xor_toggle!(small_caps);
             xor_toggle!(strike);
+            xor_toggle!(dstrike);
+            xor_toggle!(outline);
+            xor_toggle!(shadow);
+            xor_toggle!(emboss);
+            xor_toggle!(imprint);
+            xor_toggle!(hidden);
             out.merge_from(&char_style);
         }
         let mut d = direct.clone();

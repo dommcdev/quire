@@ -935,19 +935,24 @@ impl Reader<'_> {
         Some((rgb, alpha))
     }
 
-    /// The colour of a `w14:textFill`'s solid fill, or the average of a gradient's stops.
+    /// The colour of a `w14:textFill`'s solid fill, or the first gradient stop as a representative
+    /// colour. Word's PDF renderer favours the start stop over an unweighted stop average.
     fn text_fill_color(&self, e: &El) -> Option<Rgb> {
         if let Some(solid) = e.child("w14:solidFill") {
             return solid.elements().find_map(|c| self.w14_color(c)).map(|(c, _)| c);
         }
         let grad = e.child("w14:gradFill")?;
-        let stops: Vec<Rgb> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| gs.elements().find_map(|c| self.w14_color(c))).map(|(c, _)| c).collect();
+        let mut stops: Vec<(u32, Rgb)> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| {
+            let pos = gs.int("w14:pos")?.clamp(0, 100_000) as u32;
+            let color = gs.elements().find_map(|c| self.w14_color(c))?.0;
+            Some((pos, color))
+        }).collect();
         if stops.is_empty() {
             return None;
         }
-        let n = stops.len() as u32;
-        let avg = |shift: u32| stops.iter().map(|c| (c.0 >> shift) & 0xFF).sum::<u32>() / n;
-        Some(Rgb((avg(16) << 16) | (avg(8) << 8) | avg(0)))
+        stops.sort_by_key(|(pos, _)| *pos);
+        let (_, color) = stops.first()?;
+        Some(*color)
     }
 
     /// A `w14:textOutline`: its width (EMU, 0 when `noFill`) and the colour of its fill. A solid

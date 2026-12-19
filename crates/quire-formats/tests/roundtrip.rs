@@ -1884,6 +1884,7 @@ fn text_effects_read_and_round_trip() {
     <w:p>
       <w:r><w:rPr><w:color w:val="FF0000"/><w:emboss/></w:rPr><w:t>E</w:t></w:r>
       <w:r><w:rPr><w:color w:val="000000"/><w14:textOutline w14:w="25400"><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textOutline><w14:textFill><w14:solidFill><w14:srgbClr w14:val="FFFFFF"/></w14:solidFill></w14:textFill><w14:shadow w14:blurRad="0" w14:dist="38100" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="tl"><w14:srgbClr w14:val="808080"><w14:alpha w14:val="50000"/></w14:srgbClr></w14:shadow></w:rPr><w:t>W</w:t></w:r>
+      <w:r><w:rPr><w14:textOutline w14:w="25400"><w14:gradFill><w14:gsLst><w14:gs w14:pos="70000"><w14:srgbClr w14:val="000000"/></w14:gs><w14:gs w14:pos="0"><w14:srgbClr w14:val="FFFFFF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textOutline></w:rPr><w:t>G</w:t></w:r>
     </w:p>
     <w:sectPr/>
   </w:body>
@@ -1915,6 +1916,10 @@ fn text_effects_read_and_round_trip() {
     assert_eq!((shadow.dist, shadow.blur, shadow.color), (38100, 0, Rgb(0x808080)));
     assert!((shadow.dir - 45.0).abs() < 1e-3);
     assert!((shadow.alpha - 0.5).abs() < 1e-3);
+    // The representative colour is the stop at position zero (white), not an average of the
+    // differently positioned stops.
+    let gradient = p.runs[2].props.text_stroke.expect("gradient outline");
+    assert_eq!(gradient.color, Some(Rgb(0xFFFFFF)));
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
     let back = quire_formats::open(&saved, "effects.docx").unwrap();
