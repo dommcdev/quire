@@ -927,7 +927,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
         cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold, italic), align);
         if manual(Some(t)).is_none() {
-            top = y + th + h * 0.02;
+            top = y + th + h * 0.04;
         }
     }
 
@@ -954,7 +954,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     // The key's advance: a swatch and its gap, or a line sample.
     let key_w = |key: &LegendKey, lsize: f32| if matches!(key, LegendKey::Swatch) { lsize * 1.1 } else { lsize * 2.6 };
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
-    let mut plot_box = [w * 0.025, top, w * 0.95, h - top - h * 0.06];
+    let mut plot_box = [w * 0.025, top, w * 0.95, h - top - h * 0.03];
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
         let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
@@ -1291,7 +1291,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         let y = py + slot * at(i);
                         cv.text(&name, px - name_w, y + slot / 2.0 - asize * 0.75, name_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     } else {
-                        cv.text(&name, px + slot * at(i), py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
+                        cv.text(&name, px + slot * at(i), py + ph + asize * 0.6, slot, asize * 1.4, asize, INK, false, Align::Center);
                     }
                 }
             }
