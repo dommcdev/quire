@@ -231,6 +231,17 @@ struct Tc {
     /// Merged into the previous cell (legacy horizontal merge).
     h_merged: bool,
     margins: Margins,
+    text_dir: TextDirection,
+}
+
+/// A TextFlow (grpfTFtbrl 1, grpfTFbtlr 3; the `v` forms rotate only East Asian text, so their
+/// Latin text is unrotated (lrtbv 4) or rotated like tbrl (tbrlv 5)).
+fn text_flow(tf: u16) -> TextDirection {
+    match tf & 7 {
+        1 | 5 => TextDirection::TbRl,
+        3 => TextDirection::BtLr,
+        _ => TextDirection::Horizontal,
+    }
 }
 
 /// A cell's margins: its own sides (sprmTCellPadding) over its row's defaults
@@ -361,7 +372,8 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
             0x2416 => p.in_table = b != 0,
             0x2417 => p.ttp = b != 0,
             0x6649 => p.in_table = u32_at(s.arg, 0) > 0,
-            0x3403 => p.row_props.cant_split = b != 0,
+            // sprmTFCantSplit90 (Word 97) and sprmTFCantSplit (Word 2000 on).
+            0x3403 | 0x3466 => p.row_props.cant_split = b != 0,
             0x3404 => p.row_props.header = b != 0,
             0x9407 => {
                 let dya = i16_at(s.arg, 0) as i32;
@@ -398,6 +410,7 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                                 _ => VAlign::Top,
                             },
                             margins: Margins::default(),
+                            text_dir: text_flow(grf >> 2),
                         }
                     })
                     .collect();
@@ -487,6 +500,13 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                         3 => VMerge::Restart,
                         _ => VMerge::None,
                     };
+                }
+            }
+            // sprmTTextFlow: cells itcFirst..itcLim and a TextFlow (grpfTFtbrl 1, grpfTFbtlr 3).
+            0x7629 if s.arg.len() >= 4 => {
+                let dir = text_flow(u16_at(s.arg, 2));
+                for tc in p.tcs.iter_mut().take(s.arg[1] as usize).skip(s.arg[0] as usize) {
+                    tc.text_dir = dir;
                 }
             }
             0xD62C if s.arg.len() >= 3 => {
@@ -1394,6 +1414,7 @@ impl Ctx<'_> {
                     c.props.v_merge = tc.v_merge;
                     c.props.v_align = tc.v_align;
                     c.props.margins = resolve_cell_margins(&pap, &tc.margins);
+                    c.props.text_dir = tc.text_dir;
                     let [top, left, bottom, right] = tc.borders;
                     c.props.borders = Borders { top, left, bottom, right, between: None, inside_v: None };
                     row.cells.push(c);
@@ -2004,6 +2025,29 @@ mod tests {
         assert_eq!(tbl.bottom, None);
         assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
         assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
+    }
+
+    /// sprmTTextFlow turns a range of cells vertical: grpfTFtbrl rotates clockwise, grpfTFbtlr
+    /// counter-clockwise.
+    #[test]
+    fn text_flow_sprm_sets_cell_direction() {
+        let mut def = vec![3u8];
+        for x in [0i16, 1000, 2000, 3000] {
+            def.extend_from_slice(&x.to_le_bytes());
+        }
+        def.extend_from_slice(&[0u8; 60]);
+        let mut g = Vec::new();
+        g.extend_from_slice(&0xD608u16.to_le_bytes());
+        g.extend_from_slice(&(def.len() as u16 + 1).to_le_bytes());
+        g.extend_from_slice(&def);
+        g.extend_from_slice(&0x7629u16.to_le_bytes());
+        g.extend_from_slice(&[1, 2, 1, 0]);
+        g.extend_from_slice(&0x7629u16.to_le_bytes());
+        g.extend_from_slice(&[2, 3, 3, 0]);
+        let mut p = Pap::default();
+        apply_pap(&mut p, &g);
+        let dirs: Vec<TextDirection> = p.tcs.iter().map(|t| t.text_dir).collect();
+        assert_eq!(dirs, vec![TextDirection::Horizontal, TextDirection::TbRl, TextDirection::BtLr]);
     }
 
     /// Each row's default margins fill the cells' sides that have no explicit margin (Word:
