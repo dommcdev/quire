@@ -4274,3 +4274,60 @@ fn set_field_shows_nothing_but_keeps_its_result() {
         .collect();
     assert!(texts.iter().all(|t| !t.contains("Praun")), "{texts:?}");
 }
+
+/// Height of a one-cell table whose cell holds two paragraphs, with the given Normal and table
+/// style `after` spacing (twips; `None` = not set).
+fn cell_height(normal_after: Option<i32>, table_after: Option<i32>) -> f32 {
+    let mut normal = Style::para("Normal", "Normal");
+    normal.is_default = true;
+    normal.para.space_after = normal_after;
+    let mut grid = Style::para("GridX", "Grid X");
+    grid.kind = StyleKind::Table;
+    grid.table = Some(TableProps::default());
+    grid.table_cond.push(TableCond {
+        kind: Some(CondKind::WholeTable),
+        para: ParaProps {
+            space_after: table_after,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut d = Document::default();
+    d.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), vec![normal, grid]));
+    let cell = Cell {
+        props: CellProps {
+            grid_span: 1,
+            ..Default::default()
+        },
+        blocks: vec![Block::para(Paragraph::new("One", Arc::default())), Block::para(Paragraph::new("Two", Arc::default()))],
+    };
+    let props = TableProps {
+        style: Some("GridX".into()),
+        ..Default::default()
+    };
+    let row = Row {
+        props: RowProps::default(),
+        cells: vec![cell],
+    };
+    d.body = vec![Block::Table(Arc::new(Table {
+        props,
+        grid: vec![4000],
+        rows: vec![row],
+        rev: 1,
+    }))];
+    let l = Engine::new().layout(&d);
+    l.tables[0].bottom - l.tables[0].top
+}
+
+/// Table style paragraph spacing sits between the document defaults and the paragraph's own style
+/// (ECMA-376 §17.7.2; measured in Word: a 5pt-after Normal keeps 5pt inside a 10pt-after table).
+#[test]
+fn table_style_spacing_sits_under_the_paragraph_style() {
+    let with_normal = cell_height(Some(100), Some(200));
+    let normal_only = cell_height(Some(100), None);
+    assert!((with_normal - normal_only).abs() < 0.01, "{with_normal} vs {normal_only}");
+    // With no spacing from the paragraph style, the table style's 10pt after applies in each cell paragraph.
+    let table_only = cell_height(None, Some(200));
+    let none = cell_height(None, None);
+    assert!((table_only - none - 20.0).abs() < 0.5, "{table_only} vs {none}");
+}

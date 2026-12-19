@@ -646,7 +646,9 @@ impl Reader<'_> {
                         }
                     }
                 };
-                let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para: st.para.clone(), ..Default::default() };
+                // Word's built-in "Normal Table" (by name) ignores its own paragraph formatting (measured in Word).
+                let para = if name.eq_ignore_ascii_case("Normal Table") { ParaProps::default() } else { st.para.clone() };
+                let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para, ..Default::default() };
                 cell(s.child("w:tcPr"), &mut whole);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {

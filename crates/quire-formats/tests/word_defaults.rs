@@ -126,3 +126,20 @@ fn missing_ppr_default_is_8pt_after_and_278_line_spacing() {
     assert_eq!(d.styles.default_para.space_after, Some(160));
     assert!(is_line(&d.styles.default_para.line, 278.0 / 240.0));
 }
+
+/// Word's built-in "Normal Table" (matched by name) ignores its own paragraph formatting; another
+/// table style keeps it, whatever its ID (measured in Word).
+#[test]
+fn built_in_normal_table_ignores_its_paragraph_formatting_by_name() {
+    let table = |id: &str, name: &str| {
+        format!(r#"<w:style w:type="table" w:default="1" w:styleId="{id}"><w:name w:val="{name}"/><w:pPr><w:spacing w:after="200"/></w:pPr><w:tblPr/></w:style>"#)
+    };
+    let space_after = |s: &str| {
+        let d = quire_formats::open(&docx(Some(&styles(s)), None), "d.docx").unwrap();
+        let (conds, _) = d.styles.table_style(d.styles.default_of(quire_model::StyleKind::Table).map(|s| &*s.id).unwrap());
+        conds.iter().find(|c| c.kind == Some(quire_model::CondKind::WholeTable)).unwrap().para.space_after
+    };
+    assert_eq!(space_after(&table("TableNormal", "Normal Table")), None);
+    assert_eq!(space_after(&table("TableNormal", "My Table")), Some(200));
+    assert_eq!(space_after(&table("MyTable", "Normal Table")), None);
+}
