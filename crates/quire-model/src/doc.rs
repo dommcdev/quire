@@ -1085,12 +1085,21 @@ impl Section {
 
     /// Column `(x offset, width)` in twips for an explicit total text width.
     pub fn column_boxes_for(&self, total: Twips) -> Vec<(Twips, Twips)> {
-        if !self.column_widths.is_empty() && self.column_widths.iter().map(|c| c.0 + c.1).sum::<i32>() <= total + 20 {
+        // Word keeps explicitly-sized columns even when a malformed width/spacing value makes
+        // their sum exceed the text area. Negative width means an unspecified column; give those
+        // columns the remaining space, clamped at zero.
+        if !self.column_widths.is_empty() && self.column_widths.iter().any(|c| c.0 > 0) {
+            let spaces: Vec<_> = self.column_widths.iter().map(|&(_, s)| s.max(0)).collect();
+            let used: i32 = self.column_widths.iter().filter(|c| c.0 > 0).map(|c| c.0).sum::<i32>() + spaces.iter().sum::<i32>();
+            let missing = self.column_widths.iter().filter(|c| c.0 <= 0).count() as i32;
+            let fill = ((total - used).max(0) / missing.max(1)).max(0);
             let mut x = 0;
             return self
                 .column_widths
                 .iter()
-                .map(|&(w, sp)| {
+                .zip(spaces)
+                .map(|(&(w, _), sp)| {
+                    let w = if w > 0 { w } else { fill };
                     let b = (x, w);
                     x += w + sp;
                     b

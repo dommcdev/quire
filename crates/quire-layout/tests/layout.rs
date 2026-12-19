@@ -3155,6 +3155,21 @@ fn table_without_tblind_takes_its_table_styles_indent() {
     assert!((l.tables[0].edges[0] - 108.0).abs() < 0.01, "style indent 720 twips: {}", l.tables[0].edges[0]);
 }
 
+/// Word honours a positive explicit section-column width even if another width or the spacing is
+/// negative (as in tdf76683_negativeTwipsMeasure); invalid columns get only the remaining space.
+#[test]
+fn explicit_columns_keep_positive_widths_when_other_widths_are_negative() {
+    let sect = Section {
+        columns: 2,
+        column_space: 794,
+        column_widths: vec![(9406, -1), (-1, 0)],
+        ..Default::default()
+    };
+    assert_eq!(sect.column_boxes_for(9166), vec![(0, 9406), (9406, 0)]);
+    let sect = Section { column_widths: vec![(4000, 200), (-1, 200)], ..sect };
+    assert_eq!(sect.column_boxes_for(9166), vec![(0, 4000), (4200, 4766)]);
+}
+
 /// Headers and footers push the body only when the page has one: a header distance larger than
 /// the margin alone moves nothing (Word).
 #[test]
