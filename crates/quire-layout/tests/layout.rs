@@ -2884,6 +2884,37 @@ fn para_layouts(l: &DocLayout) -> Vec<Arc<ParaLayout>> {
 }
 
 #[test]
+fn page_bottom_moves_the_hyphenated_word_not_the_entire_line() {
+    let mut d = doc(&[("First\nexcept that it has an atmosphere. The Earth is no different to any other celestial body.", None)]);
+    single(&mut d, "Times New Roman", 98);
+    let settings = Arc::make_mut(&mut d.settings);
+    settings.auto_hyphenation = true;
+    settings.compat_mode = 15;
+    settings.hyphenation_zone = Some(560);
+    let section = Arc::make_mut(&mut d.final_section);
+    section.page_w = section.margin_left + section.margin_right + 9532;
+    section.page_h = section.margin_top + section.margin_bottom + 2400;
+    let Block::Para(p) = &mut d.body[0] else { unreachable!() };
+    Arc::make_mut(p).props.widow_control = Some(false);
+    for (allow, reflow) in [(true, true), (false, true), (false, false)] {
+        let settings = Arc::make_mut(&mut d.settings);
+        settings.allow_hyphenation_at_track_bottom = allow;
+        settings.reflow_track_bottom_word = reflow;
+        let layout = Engine::new().layout(&d);
+        let Item::Para(first) = layout.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else { unreachable!() };
+        if !reflow {
+            assert_eq!(first.lines, 0..1);
+            continue;
+        }
+        assert_eq!(first.lines, 0..2);
+        let line = &first.layout.lines[1];
+        assert_eq!(line.hyphen, allow);
+        let text = &first.layout.shaped.text[line.bytes.start as usize..line.bytes.end as usize];
+        assert_eq!(text.trim_end(), if allow { "except that it has an at" } else { "except that it has an" });
+    }
+}
+
+#[test]
 fn auto_hyphenation_zone_limit_and_soft_hyphens() {
     let text = "Internationalization considerations notwithstanding, extraordinarily comprehensive documentation characteristically accompanies institutionalized telecommunications infrastructure.";
     let mk = |auto: bool, zone: i32, suppress: bool| {

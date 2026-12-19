@@ -2508,6 +2508,7 @@ impl<'a> Paginator<'a> {
         // Where floating images were placed for: (page count, column, excl len, placed_floats len).
         let mut floats_at: Option<(usize, usize, usize, usize)> = None;
         let mut floats: Vec<Item> = Vec::new();
+        let mut page_ends = Vec::new();
         loop {
             if start == 0 && floats_at.is_none_or(|(pg, col, _, _)| (pg, col) != (self.out.pages.len(), self.col)) {
                 if let Some((pg, _, mark, pmark)) = floats_at
@@ -2517,6 +2518,7 @@ impl<'a> Paginator<'a> {
                     self.placed_floats.truncate(pmark);
                 }
                 floats.clear();
+                page_ends.clear();
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
                 pl = self.wrap_para(eng, para, &path, &base, label.clone(), &mut floats);
             }
@@ -2635,9 +2637,22 @@ impl<'a> Paginator<'a> {
                     }
                 }
             }
-            // Word 2013+ doesn't end a page inside a hyphenated word: that line moves on too.
+            // Word normally moves the whole hyphenated line. With the 2013 behaviour
+            // explicitly disabled, rebreak just the word and refit for widows and notes.
             if end < n && !doc.settings.allow_hyphenation_at_track_bottom && (doc.settings.compat_mode == 0 || doc.settings.compat_mode >= 15) {
                 if end > start + 1 && pl.lines[end - 1].hyphen {
+                    let last = &pl.lines[end - 1];
+                    if doc.settings.reflow_track_bottom_word
+                        && (Arc::ptr_eq(&pl, &base) || !page_ends.is_empty())
+                        && !page_ends.contains(&(end - 1))
+                        && pl.shaped.clusters[last.clusters.end as usize].hyphen == crate::shape::HYPH_AUTO
+                    {
+                        page_ends.push(end - 1);
+                        pl = Arc::new(crate::para::break_lines_at_page_ends(
+                            pl.shaped.clone(), g.clone(), pl.width, label.clone(), &[], &page_ends,
+                        ));
+                        continue;
+                    }
                     end -= 1;
                 }
             }
@@ -2744,7 +2759,7 @@ impl<'a> Paginator<'a> {
             start = end;
             // Lines wrapped around the last page's floats go on unwrapped where a line of the
             // plain layout starts at the same place (after a break, say).
-            if !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {
+            if page_ends.is_empty() && !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {
                 let at = pl.lines[end].bytes.start;
                 let fresh = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
                 if let Some(k) = fresh.lines.iter().position(|l| l.bytes.start == at).filter(|&k| k > 0) {
