@@ -3463,30 +3463,133 @@ fn table_page_break_before_and_oversized_header_rows() {
     let l = e.layout(&d);
     assert!(l.pages.len() <= 3, "{} pages", l.pages.len());
 
-    // Header rows that don't fit below the text above move the table to the next page; more
-    // than ten header rows are ignored (the table starts right away).
-    let header_table = |rows: usize| {
-        let mut t = Table::new(rows, 1, 9000, Arc::default());
-        for r in t.rows.iter_mut() {
-            r.props.header = true;
-            r.props.height = Some((1200, HeightRule::Exact));
+    // Header rows that don't fit below the text above move the table to the next page.
+    let header_table = |headers: usize, height: i32, body_rows: usize, space_after: i32| {
+        let mut t = Table::new(headers + body_rows, 1, 9000, Arc::default());
+        for (i, r) in t.rows.iter_mut().enumerate() {
+            r.props.header = i < headers;
+            r.props.height = Some((if r.props.header { height } else { 2000 }, HeightRule::Exact));
         }
         let mut d = Document::default();
         let mut p = Paragraph::new("Some text", Arc::default());
-        p.props.space_after = Some(10_000);
+        p.props.space_after = Some(space_after);
         d.body = vec![Block::para(p), Block::Table(Arc::new(t))];
         d
     };
-    let l = e.layout(&header_table(8));
-    assert_eq!(
-        l.tables[0].page, 1,
-        "8 header rows (480pt) don't fit under the text"
-    );
-    let l = e.layout(&header_table(12));
-    assert_eq!(
-        l.tables[0].page, 0,
-        "more than 10 header rows aren't header rows"
-    );
+    let l = e.layout(&header_table(8, 1200, 0, 10_000));
+    assert_eq!(l.tables[0].page, 1);
+    // The 480pt header fits below the preceding paragraph, but its first 100pt body row
+    // doesn't. The table starts on the next page, where both fit.
+    let l = e.layout(&header_table(8, 1200, 1, 1600));
+    assert_eq!(l.tables[0].page, 1);
+    assert_eq!(l.pages.len(), 2);
+
+    let l = e.layout(&header_table(12, 1200, 0, 0));
+    assert_eq!(l.pages.len(), 3);
+    assert_eq!(l.tables[0].page, 1);
+    assert!(!l.pages[2].items.iter().any(|it| matches!(it, Item::Para(p) if p.path.as_slice() == [1, 0, 0, 0])));
+
+    // More than ten header rows can still repeat if there's room.
+    let l = e.layout(&header_table(17, 480, 4, 0));
+    assert_eq!(l.pages.len(), 2);
+    let repeated = l.pages[1].items.iter().filter(|it| matches!(it, Item::Para(p) if p.path[1] < 17)).count();
+    assert_eq!(repeated, 17);
+}
+
+#[test]
+fn inline_table_header_omission_is_local_to_the_continuation() {
+    let mut e = Engine::new();
+    for height in [80, 300] {
+        let mut t = Table::new(3, 1, 9000, Arc::default());
+        t.rows[0].props.header = true;
+        // The first body row fits a page by itself; it cannot share one with the header.
+        for (r, h) in t.rows.iter_mut().zip([300, 400, height]) {
+            r.props.height = Some((20 * h, HeightRule::Exact));
+        }
+        let mut d = Document::default();
+        d.body = vec![
+            Block::Table(Arc::new(t)),
+            Block::para(Paragraph::new("After the table", Arc::default())),
+        ];
+        let l = e.layout(&d);
+        let paths = |page: usize| {
+            l.pages[page].items.iter().filter_map(|it| match it {
+                Item::Para(p) => Some(p.path.to_vec()),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(l.pages.len(), 3);
+        assert_eq!(paths(0), vec![vec![0, 0, 0, 0]]);
+        if height == 80 {
+            assert_eq!(paths(1), vec![vec![0, 1, 0, 0], vec![0, 2, 0, 0]]);
+            assert_eq!(paths(2), vec![vec![1]]);
+        } else {
+            assert_eq!(paths(1), vec![vec![0, 1, 0, 0]]);
+            assert_eq!(paths(2), vec![vec![0, 0, 0, 0], vec![0, 2, 0, 0], vec![1]]);
+        }
+    }
+}
+
+#[test]
+fn inline_table_header_repeats_over_split_body_rows() {
+    let mut t = Table::new(2, 1, 9000, Arc::default());
+    t.rows[0].props.header = true;
+    t.rows[0].props.height = Some((12_600, HeightRule::Exact));
+    t.rows[1].cells[0].blocks = ["First line", "Second line"].into_iter().map(|text| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.line = Some(LineSpacing::Exact(280));
+        p.props.space_after = Some(0);
+        Block::para(p)
+    }).collect();
+    let mut d = Document::default();
+    d.body = vec![Block::Table(Arc::new(t))];
+    let l = Engine::new().layout(&d);
+    assert_eq!(l.pages.len(), 2);
+    for (i, page) in l.pages.iter().enumerate() {
+        let paths = page.items.iter().filter_map(|it| match it {
+            Item::Para(p) => Some(p.path.to_vec()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(paths, vec![vec![0, 0, 0, 0], vec![0, 1, 0, i as u32]]);
+        assert!(l.tables[i].bottom <= page.h - page.margin_bottom + 0.01);
+    }
+}
+
+#[test]
+fn inline_table_split_does_not_repeat_body_lines_from_adjacent_cells() {
+    let mut e = Engine::new();
+    for height in [600, 630] {
+        let mut t = Table::new(2, 2, 9000, Arc::default());
+        t.rows[0].props.header = true;
+        t.rows[0].props.height = Some((20 * height, HeightRule::Exact));
+        for (c, line) in t.rows[1].cells.iter_mut().zip([280, 400]) {
+            c.blocks = (1..=3).map(|i| {
+                let mut p = Paragraph::new(&format!("Line {i}"), Arc::default());
+                p.props.line = Some(LineSpacing::Exact(line));
+                p.props.space_after = Some(0);
+                Block::para(p)
+            }).collect();
+        }
+        let mut d = Document::default();
+        d.body = vec![Block::Table(Arc::new(t))];
+        let l = e.layout(&d);
+        let body_lines = |page: usize| {
+            l.pages[page].items.iter().filter_map(|it| match it {
+                Item::Para(p) if p.path[1] == 1 => Some((p.path[2], p.path[3])),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(l.pages.len(), 2);
+        if height == 600 {
+            assert_eq!(body_lines(0), vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+            assert_eq!(body_lines(1), vec![(1, 2)]);
+        } else {
+            // The short line would fit under the header, but the first line in the other
+            // cell would not. The whole row starts on a headerless continuation.
+            assert!(body_lines(0).is_empty());
+            assert_eq!(body_lines(1), vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]);
+        }
+    }
 }
 
 #[test]

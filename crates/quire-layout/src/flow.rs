@@ -1229,6 +1229,38 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
     }
 }
 
+/// The space needed for the first remaining line in each cell. Row items are
+/// emitted in cell order.
+fn table_row_first_lines_height(row: &crate::table::RowOut, cell_depth: usize, from: f32) -> Option<f32> {
+    let mut seen_cell = None;
+    let mut height: Option<f32> = None;
+    for it in &row.items {
+        let Item::Para(p) = it else { continue };
+        let Some(&cell) = p.path.get(cell_depth) else { continue };
+        if seen_cell == Some(cell) {
+            continue;
+        }
+        let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
+        if let Some(line) = lines.iter().find(|l| p.oy + l.top >= from - EPS) {
+            let end = p.oy + line.top + line.height - from;
+            height = Some(height.map_or(end, |h| h.max(end)));
+            seen_cell = Some(cell);
+        }
+    }
+    height
+}
+
+/// The least space that can start a row: either the whole row or its minimum
+/// height with enough room for the first lines.
+fn table_row_min_height(row: &crate::table::RowOut, props: &RowProps, cell_depth: usize) -> f32 {
+    if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
+        return row.height;
+    }
+    let line_end = table_row_first_lines_height(row, cell_depth, 0.0);
+    let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h));
+    row.height.min(line_end.unwrap_or(row.height).max(specified))
+}
+
 /// Which header/footer a page shows.
 fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, even_odd: bool) -> Option<u32> {
     if first_of_section && title_page {
@@ -2803,27 +2835,52 @@ impl<'a> Paginator<'a> {
             self.place_floating_table(eng, &tl, f, path, grid_scale);
             return;
         }
-        let mut header_rows: Vec<usize> = tl.rows.iter().take_while(|r| r.header).enumerate().map(|(i, _)| i).collect();
-        // Word ignores header rows altogether past ten of them.
-        if header_rows.len() > 10 {
-            header_rows.clear();
+        let mut header_count = tl.rows.iter().take_while(|r| r.header).count();
+        let inline_header = t.props.float.is_none() && header_count > 0 && self.pageless_w.is_none();
+        if !inline_header && header_count > 10 {
+            header_count = 0;
         }
-        // Header rows that leave no room for a body row on a page aren't repeated (Word and
-        // LibreOffice drop the repeat rather than lay out pages of nothing but headers).
-        let header_h: f32 = header_rows.iter().map(|&i| tl.rows[i].height).sum();
-        let first_body_h = tl.rows.get(header_rows.len()).map_or(0.0, |r| r.height);
-        // Word doesn't break inside a table's header rows where it starts: when they don't fit
-        // in what's left of the page, the table moves to the next page.
-        if !header_rows.is_empty() && !self.at_top && self.pageless_w.is_none() && self.y + header_h > self.bottom + EPS {
+        let header_h: f32 = tl.rows[..header_count].iter().map(|r| r.height).sum();
+        let first_body = tl.rows.get(header_count);
+        let cell_depth = path.len() + 1;
+        // At the start of an inline table Word keeps the headers with the first placeable
+        // part of the body, if they can fit together in a fresh column.
+        let mut start_h = header_h;
+        if inline_header && let Some(row) = first_body {
+            let first_h = table_row_min_height(row, &t.rows[header_count].props, cell_depth);
+            if header_h + first_h <= page_h + EPS {
+                start_h += first_h;
+            }
+        }
+        let start_bottom = if inline_header { self.bottom - self.footnote_h } else { self.bottom };
+        if header_count > 0 && !self.at_top && self.pageless_w.is_none() && self.y + start_h > start_bottom + EPS {
             self.new_page(eng, false);
         }
-        if !header_rows.is_empty() && header_h + first_body_h > self.bottom - self.top + EPS {
-            header_rows.clear();
+        if !inline_header && header_h + first_body.map_or(0.0, |r| r.height) > self.bottom - self.top + EPS {
+            header_count = 0;
         }
+        let repeat_header = |s: &mut Self, ri: usize, min_body_h: f32, notes_h: f32| {
+            if header_count == 0 || ri < header_count {
+                return false;
+            }
+            // A continuation can omit the header to fit a body row or line. Try again on
+            // the next continuation; the required space can differ from one row to the next.
+            if inline_header && s.y + header_h + min_body_h + notes_h > s.bottom - s.footnote_h + EPS {
+                return true;
+            }
+            for r in &tl.rows[..header_count] {
+                for it in &r.items {
+                    s.push(offset(it, s.col_x + tl.x, s.y));
+                }
+                s.y += r.height;
+            }
+            false
+        };
+        let mut header_omitted = false;
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
-            let cant_split = t.rows.get(ri).is_some_and(|r| r.props.cant_split);
+            let props = &t.rows[ri].props;
             // The row's notes go on the page with it.
             let ids = self.row_footnotes(&row.items);
             let notes_h = |s: &mut Self, eng: &mut Engine| {
@@ -2834,13 +2891,35 @@ impl<'a> Paginator<'a> {
                 h
             };
             let mut extra = notes_h(self, eng);
-            let avail = self.bottom - self.y;
-            if self.y + row.height > self.bottom - self.footnote_h - extra + EPS {
-                let page_h = self.bottom - self.top;
-                // Split tall rows across pages when `!cant_split` and either the row exceeds a full page
-                // or enough room (>= 40pt) remains on the current page.
-                let can_split_row = !cant_split && (row.height > page_h - EPS || (avail >= 40.0 && !self.at_top));
-                if can_split_row && row.items.iter().any(|it| matches!(it, Item::Para(_))) {
+            let overflows = |s: &Self, extra: f32| s.y + row.height > s.bottom - s.footnote_h - extra + EPS;
+            if overflows(self, extra) {
+                let min_h = if inline_header && (ri >= header_count || row.height > self.bottom - self.top + EPS) {
+                    table_row_min_height(row, props, cell_depth)
+                } else {
+                    row.height
+                };
+                let can_split_row = |s: &Self, extra: f32| {
+                    let avail = s.bottom - s.y;
+                    if inline_header {
+                        min_h < row.height - EPS && min_h <= avail - s.footnote_h - extra + EPS
+                    } else {
+                        !props.cant_split
+                            && (row.height > s.bottom - s.top - EPS || (avail >= 40.0 && !s.at_top))
+                            && row.items.iter().any(|it| matches!(it, Item::Para(_)))
+                    }
+                };
+                let mut split = can_split_row(self, extra);
+                if !split && !self.at_top {
+                    let e = edges(self);
+                    let pg = self.page_no();
+                    self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+                    self.advance(eng, false);
+                    seg_top = self.y;
+                    extra = notes_h(self, eng);
+                    header_omitted = repeat_header(self, ri, min_h, extra);
+                    split = inline_header && overflows(self, extra) && can_split_row(self, extra);
+                }
+                if split {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
                     // The lines of the row's paragraphs as (top, bottom) in row coordinates.
@@ -2854,7 +2933,12 @@ impl<'a> Paginator<'a> {
                         }
                     }
                     while remaining_h > EPS {
-                        let space = (self.bottom - self.y).max(24.0);
+                        let space = if inline_header {
+                            let available = self.bottom - self.y - self.footnote_h - extra;
+                            if available > EPS { available } else { remaining_h }
+                        } else {
+                            (self.bottom - self.y).max(24.0)
+                        };
                         let mut slice_h = remaining_h.min(space);
                         // A line never splits across pages (Word): a line the cut would cross
                         // moves whole to the next page, unless it starts at the top of this one.
@@ -2875,7 +2959,10 @@ impl<'a> Paginator<'a> {
                                     for li in pp.lines.start as usize..pp.lines.end as usize {
                                         let lt = pp.oy + pp.layout.lines[li].top;
                                         let lb = lt + pp.layout.lines[li].height;
-                                        if lb > y_lo + EPS && lt < y_hi - EPS {
+                                        // Other cells may have a line that straddles the cut.
+                                        // A line placed in this fragment must not reappear in the next.
+                                        let starts_here = if inline_header { lt >= y_lo - EPS } else { lb > y_lo + EPS };
+                                        if starts_here && lt < y_hi - EPS {
                                             s_l.get_or_insert(li);
                                             e_l = li + 1;
                                         }
@@ -2923,39 +3010,17 @@ impl<'a> Paginator<'a> {
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
                             self.advance(eng, false);
                             seg_top = self.y;
-                            if !header_rows.contains(&ri) {
-                                for &hr in &header_rows {
-                                    let r = &tl.rows[hr];
-                                    for it in &r.items {
-                                        self.push(offset(it, self.col_x + tl.x, self.y));
-                                    }
-                                    self.y += r.height;
-                                }
+                            let mut next_h = 0.0;
+                            if inline_header {
+                                extra = notes_h(self, eng);
+                                next_h = table_row_first_lines_height(row, cell_depth, cut_y).unwrap_or(remaining_h);
                             }
+                            header_omitted = repeat_header(self, ri, next_h, extra);
                         }
                     }
                     self.footnote_h += extra;
                     self.footnotes.extend(ids);
                     continue;
-                }
-                if !self.at_top {
-                    let e = edges(self);
-                    let pg = self.page_no();
-                    self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
-                    self.advance(eng, false);
-                    seg_top = self.y;
-                    // Repeat header rows.
-                    if !header_rows.contains(&ri) {
-                        for &hr in &header_rows {
-                            let r = &tl.rows[hr];
-                            for it in &r.items {
-                                let it = offset(it, self.col_x + tl.x, self.y);
-                                self.push(it);
-                            }
-                            self.y += r.height;
-                        }
-                    }
-                    extra = notes_h(self, eng);
                 }
             }
             for it in &row.items {
@@ -2970,6 +3035,11 @@ impl<'a> Paginator<'a> {
         let e = edges(self);
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+        // Word can place more rows on a headerless continuation, but content following
+        // the table starts in the next column/page if the final continuation omitted its header.
+        if header_omitted {
+            self.y = self.y.max(self.bottom - self.footnote_h);
+        }
     }
 
     /// A floating table: placed at its position (on this page) without taking part in the flow;
