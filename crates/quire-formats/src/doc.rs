@@ -233,6 +233,19 @@ struct Tc {
     margins: Margins,
 }
 
+/// A cell's margins: its own sides (sprmTCellPadding) over its row's defaults
+/// (sprmTCellPaddingDefault, top and bottom 0 and sides the half gap when unset). Each row has
+/// its own defaults, so they can't be taken from the table's first row alone.
+fn resolve_cell_margins(row: &Pap, own: &Margins) -> Margins {
+    let gap = row.gap_half.unwrap_or(0);
+    Margins {
+        top: own.top.or(row.cell_mar.top.or(Some(0))),
+        bottom: own.bottom.or(row.cell_mar.bottom.or(Some(0))),
+        left: own.left.or(row.cell_mar.left.or(Some(gap))),
+        right: own.right.or(row.cell_mar.right.or(Some(gap))),
+    }
+}
+
 /// A cell border from a BRC80MayBeNil: `None` when nil or zeroed (unspecified), an invisible
 /// border when it explicitly says none.
 fn cell_brc80(b: &[u8]) -> Option<Border> {
@@ -1380,7 +1393,7 @@ impl Ctx<'_> {
                     c.props.shading = pap.shd.get(k).copied().flatten();
                     c.props.v_merge = tc.v_merge;
                     c.props.v_align = tc.v_align;
-                    c.props.margins = tc.margins;
+                    c.props.margins = resolve_cell_margins(&pap, &tc.margins);
                     let [top, left, bottom, right] = tc.borders;
                     c.props.borders = Borders { top, left, bottom, right, between: None, inside_v: None };
                     row.cells.push(c);
@@ -1991,6 +2004,21 @@ mod tests {
         assert_eq!(tbl.bottom, None);
         assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
         assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
+    }
+
+    /// Each row's default margins fill the cells' sides that have no explicit margin (Word:
+    /// tdf73056), so two rows with different defaults get different margins.
+    #[test]
+    fn row_default_cell_margins_fill_unset_sides() {
+        let mut pap = Pap::default();
+        pap.cell_mar.left = Some(2835);
+        pap.cell_mar.top = Some(113);
+        let own = Margins { left: Some(0), ..Default::default() };
+        let m = resolve_cell_margins(&pap, &own);
+        assert_eq!((m.left, m.right, m.top, m.bottom), (Some(0), Some(0), Some(113), Some(0)));
+        assert_eq!(resolve_cell_margins(&pap, &Margins::default()).left, Some(2835));
+        pap.gap_half = Some(108);
+        assert_eq!(resolve_cell_margins(&pap, &Margins::default()).right, Some(108));
     }
 
     #[test]
