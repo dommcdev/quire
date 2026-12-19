@@ -48,15 +48,6 @@ fn is_wmf(b: &[u8]) -> bool {
 
 /// Converts a WMF or EMF to an SVG document.
 pub fn to_svg(b: &[u8]) -> Option<String> {
-    convert(b).map(|(svg, _)| svg)
-}
-
-/// Text represented by GDI text-output records in a metafile preview.
-pub fn text_content(b: &[u8]) -> Option<Vec<String>> {
-    convert(b).map(|(_, text)| text)
-}
-
-fn convert(b: &[u8]) -> Option<(String, Vec<String>)> {
     if is_emf(b) {
         emf(b)
     } else if is_wmf(b) {
@@ -176,7 +167,6 @@ struct Gdi {
     saved: Vec<Dc>,
     objects: Vec<Option<Obj>>,
     out: String,
-    text: Vec<String>,
     /// Path being built between BeginPath and EndPath (device-space SVG path data).
     path: Option<String>,
     /// Device units per logical unit for mapping modes other than text/anisotropic.
@@ -214,7 +204,6 @@ impl Gdi {
             saved: Vec::new(),
             objects: Vec::new(),
             out: String::new(),
-            text: Vec::new(),
             path: None,
             dev_per_mm,
         }
@@ -655,7 +644,6 @@ impl Gdi {
         if s.trim().is_empty() {
             return;
         }
-        self.text.push(s.to_owned());
         let f = self.dc.font.clone();
         let m = self.m();
         let (sx, sy) = (
@@ -756,17 +744,16 @@ impl Gdi {
 
     /// The SVG document: `view` is the picture's box in device space, `size` its natural size in
     /// CSS pixels (96 per inch).
-    fn finish(self, view: (f64, f64, f64, f64), size: (f64, f64)) -> (String, Vec<String>) {
+    fn finish(self, view: (f64, f64, f64, f64), size: (f64, f64)) -> String {
         let (x, y, w, h) = view;
         let w = w.max(1.0);
         let h = h.max(1.0);
-        let svg = format!(
+        format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" width=\"{:.1}\" height=\"{:.1}\" preserveAspectRatio=\"none\">\n{}</svg>",
             size.0.max(1.0),
             size.1.max(1.0),
             self.out
-        );
-        (svg, self.text)
+        )
     }
 }
 
@@ -829,7 +816,7 @@ pub(crate) fn dib_png(bmi: &[u8], bits: &[u8]) -> Option<Vec<u8>> {
 
 // ---- WMF ----------------------------------------------------------------------------------
 
-fn wmf(b: &[u8]) -> Option<(String, Vec<String>)> {
+fn wmf(b: &[u8]) -> Option<String> {
     let mut o = 0;
     let mut bbox: Option<(f64, f64, f64, f64)> = None;
     let mut inch = 1440.0;
@@ -1086,7 +1073,7 @@ fn decode_ansi(b: &[u8]) -> String {
 
 // ---- EMF ----------------------------------------------------------------------------------
 
-fn emf(b: &[u8]) -> Option<(String, Vec<String>)> {
+fn emf(b: &[u8]) -> Option<String> {
     let bounds = (
         i32_at(b, 8) as f64,
         i32_at(b, 12) as f64,
@@ -1494,11 +1481,7 @@ pub fn rasterize(svg: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec
 /// Decodes a raster image the image crate reads here (BMP, PNG) to straight RGBA.
 /// A raster picture's size in pixels, from its header.
 pub fn raster_size(data: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(std::io::Cursor::new(data))
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
+    image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
 }
 
 pub fn decode_raster(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
@@ -1550,25 +1533,5 @@ mod tests {
         assert!(svg.contains("viewBox=\"0.00 0.00 100.00 50.00\""), "{svg}");
         assert!(svg.contains("fill=\"#ff0000\""), "{svg}");
         assert!(svg.contains("M10.00 10.00 L90.00 10.00"), "{svg}");
-    }
-
-    #[test]
-    fn exposes_text_from_wmf_textout_records() {
-        let mut b = Vec::new();
-        b.extend_from_slice(&[1, 0, 9, 0, 0, 3]);
-        b.extend_from_slice(&[0; 12]);
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&[0, 0, 0, 0]); // y, x
-        payload.extend_from_slice(&5u16.to_le_bytes());
-        payload.extend_from_slice(&0u16.to_le_bytes()); // options
-        payload.extend_from_slice(b"Hello ");
-        b.extend_from_slice(&(((6 + payload.len()) / 2) as u32).to_le_bytes());
-        b.extend_from_slice(&0x0A32u16.to_le_bytes()); // META_EXTTEXTOUT
-        b.extend_from_slice(&payload);
-        b.extend_from_slice(&3u32.to_le_bytes());
-        b.extend_from_slice(&0u16.to_le_bytes()); // META_EOF
-
-        assert_eq!(text_content(&b), Some(vec!["Hello".into()]));
-        assert!(to_svg(&b).unwrap().contains(">Hello</text>"));
     }
 }
