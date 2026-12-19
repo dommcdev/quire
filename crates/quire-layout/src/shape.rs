@@ -42,12 +42,14 @@ pub struct ShadowCopy {
 }
 
 /// Emboss (raised) or imprint (sunken) letters: copies in black and grey offset to either side.
+/// Both at once draw their copies in both directions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Relief {
     #[default]
     None,
     Emboss,
     Imprint,
+    Both,
 }
 
 /// Everything needed to draw a stretch of text.
@@ -1359,9 +1361,12 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
         hollow: c.outline == Some(true),
         stroke: c.text_stroke.filter(|s| s.width > 0).map(|s| OutlineStroke { width: s.width as f32 / 12_700.0, color: s.color, alpha: s.alpha }),
         shadow,
-        relief: match (c.emboss, c.imprint) {
-            (Some(true), _) => Relief::Emboss,
-            (_, Some(true)) => Relief::Imprint,
+        // Word draws no emboss or imprint on text with a shadow.
+        relief: match (c.emboss == Some(true), c.imprint == Some(true)) {
+            _ if c.shadow == Some(true) || c.text_shadow.is_some() => Relief::None,
+            (true, true) => Relief::Both,
+            (true, false) => Relief::Emboss,
+            (false, true) => Relief::Imprint,
             _ => Relief::None,
         },
         fill: c.text_fill,

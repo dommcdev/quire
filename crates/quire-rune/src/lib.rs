@@ -216,6 +216,12 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
             out.push(make(1.0, 1.0, Color::BLACK));
             out.push(make(-1.0, -1.0, Color::srgb(0x999999)));
         }
+        quire_layout::Relief::Both => {
+            out.push(make(1.0, 1.0, Color::srgb(0x999999)));
+            out.push(make(-1.0, -1.0, Color::srgb(0x999999)));
+            out.push(make(-1.0, -1.0, Color::BLACK));
+            out.push(make(1.0, 1.0, Color::BLACK));
+        }
     }
     if fx.hollow {
         let o = (st.size * 0.01).clamp(0.2, 0.5);

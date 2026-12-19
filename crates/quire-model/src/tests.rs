@@ -402,6 +402,28 @@ fn drag_drop_move_selection_and_undo() {
     );
 }
 
+/// The other toggle properties (outline, shadow, emboss, imprint, vanish) flip the same way, so a
+/// character style identical to its paragraph style shows plain text (Word, tdf154370).
+#[test]
+fn toggle_property_xor_covers_effects_and_vanish() {
+    let mut para = Style::para("PS", "PS");
+    para.chars.emboss = Some(true);
+    para.chars.hidden = Some(true);
+    let mut ch = Style::para("CS", "CS");
+    ch.kind = StyleKind::Character;
+    ch.chars.emboss = Some(true);
+    ch.chars.hidden = Some(true);
+    let mut shadow = Style::para("CSShadow", "CSShadow");
+    shadow.kind = StyleKind::Character;
+    shadow.chars.shadow = Some(true);
+    let ss = StyleSheet::new(CharProps::default(), ParaProps::default(), vec![para, ch, shadow]);
+    let r = ss.resolve_char(Some("PS"), &CharProps { style: Some("CS".into()), ..Default::default() });
+    assert_eq!((r.emboss, r.hidden), (Some(false), Some(false)));
+    // A character style that adds an effect the paragraph lacks keeps it.
+    let r = ss.resolve_char(None, &CharProps { style: Some("CSShadow".into()), ..Default::default() });
+    assert_eq!(r.shadow, Some(true));
+}
+
 #[test]
 fn toggle_property_xor_in_char_style() {
     let mut quote = Style::para("Quote", "Quote");

@@ -164,16 +164,18 @@ impl Ctx<'_> {
             draw_pass(s, sh.dx, sh.dy, fill(sh.color, sh.alpha), None, true);
         }
         let grey = Rgb(0x999999);
-        match fx.relief {
-            Relief::None => {}
-            Relief::Emboss => {
-                draw_pass(s, -RELIEF, -RELIEF, fill(Rgb::BLACK, 1.0), None, true);
-                draw_pass(s, RELIEF, RELIEF, fill(grey, 1.0), None, true);
-            }
-            Relief::Imprint => {
-                draw_pass(s, RELIEF, RELIEF, fill(Rgb::BLACK, 1.0), None, true);
-                draw_pass(s, -RELIEF, -RELIEF, fill(grey, 1.0), None, true);
-            }
+        // Grey copies first, then black ones over them.
+        let (grey_at, black_at): (&[f32], &[f32]) = match fx.relief {
+            Relief::None => (&[], &[]),
+            Relief::Emboss => (&[RELIEF], &[-RELIEF]),
+            Relief::Imprint => (&[-RELIEF], &[RELIEF]),
+            Relief::Both => (&[RELIEF, -RELIEF], &[-RELIEF, RELIEF]),
+        };
+        for &d in grey_at {
+            draw_pass(s, d, d, fill(grey, 1.0), None, true);
+        }
+        for &d in black_at {
+            draw_pass(s, d, d, fill(Rgb::BLACK, 1.0), None, true);
         }
         // The letters: hollow ones are white inside an outline in their colour; otherwise their
         // colour, with any text outline stroked over it (centred on the outline).

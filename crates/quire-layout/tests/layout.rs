@@ -687,6 +687,24 @@ fn vertical_frame_text_runs_down_its_height() {
     assert_eq!(shape.3[0].items.len(), 1);
 }
 
+/// Word draws no emboss or imprint on text that has a shadow, and draws both copies of emboss
+/// and imprint together.
+#[test]
+fn shadow_suppresses_relief() {
+    let fx = |props: CharProps| -> TextEffects {
+        let mut d = Document::default();
+        d.body = vec![Block::para(Paragraph::new("Ab", Arc::new(props)))];
+        let mut e = Engine::new();
+        let l = e.layout(&d);
+        let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).expect("para") else { unreachable!() };
+        pp.layout.shaped.styles[0].fx
+    };
+    let base = CharProps { size: Some(24), ..Default::default() };
+    assert_eq!(fx(CharProps { emboss: Some(true), shadow: Some(true), ..base.clone() }).relief, Relief::None);
+    assert_eq!(fx(CharProps { imprint: Some(true), shadow: Some(true), ..base.clone() }).relief, Relief::None);
+    assert_eq!(fx(CharProps { emboss: Some(true), imprint: Some(true), ..base.clone() }).relief, Relief::Both);
+}
+
 /// Vertical text starts at the box's top inset, whatever the bottom inset (a text box inset 54pt
 /// at the top and 180pt at the bottom), and runs down the box.
 #[test]
