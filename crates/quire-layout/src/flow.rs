@@ -2077,7 +2077,7 @@ impl<'a> Paginator<'a> {
 
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
         let doc = self.doc;
-        // Drop cap: split off the leading character, emit a large Label, and exclude its box for `Drop`.
+        // Drop cap: split off the leading character, emit its framed Label, and exclude its box.
         let drop_cap_opt = doc.styles.resolve_para(&para.props, &doc.numbering).drop_cap;
         let mut drop_cap_para: Option<Paragraph> = None;
         let mut drop_cap_draw: Option<(Arc<str>, crate::DrawStyle, f32, f32, DropCapKind)> = None;
@@ -2088,21 +2088,17 @@ impl<'a> Paginator<'a> {
         {
             let first_len = ch.len_utf8();
             let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
-            let mut cap_style = eng.shaper.draw_style(doc, para_style.as_deref(), &para.props_at(first_len)).0;
-            let old_size = cap_style.size.max(1.0);
-            let base_lh = (old_size * 1.15).max(12.0);
-            let lines = dc.lines.clamp(2, 10) as f32;
-            cap_style.size = base_lh * lines * 1.08;
-            let ratio = cap_style.size / old_size;
-            cap_style.css_ascent *= ratio;
-            cap_style.css_descent *= ratio;
+            let cap_style = eng.shaper.draw_style(doc, para_style.as_deref(), &para.props_at(first_len)).0;
+            // Word treats framePr as a frame around the run, not as an instruction to enlarge
+            // the glyph. Producers that want a large initial encode its size on the run; the
+            // frame's wrap height follows that glyph size rather than multiplying it by w:lines.
+            let cap_h = (cap_style.size * 1.15).max(12.0);
             let cap_txt: Arc<str> = if para.text.len() == first_len {
                 para.text.as_str().into()
             } else {
                 ch.to_string().into()
             };
             let cap_w = eng.shaper.measure(&cap_txt, &cap_style);
-            let cap_h = base_lh * lines;
             if para.text.len() == first_len {
                 // Standalone Word-style 1-char drop cap paragraph: place it and let the next paragraph wrap around it.
                 let cap_x = match dc.kind {

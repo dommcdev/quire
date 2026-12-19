@@ -814,6 +814,7 @@ impl Reader<'_> {
                 "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
+                "w:szCs" => c.cs_size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:lang" => c.lang = e.val().map(Into::into),
                 "w:rPrChange" => {
                     let prev = e.child("w:rPr").map(|pr| self.read_rpr(pr)).unwrap_or_default();

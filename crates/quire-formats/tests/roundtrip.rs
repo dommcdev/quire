@@ -2364,6 +2364,31 @@ fn char_border_roundtrips() {
 }
 
 #[test]
+fn complex_script_size_roundtrips() {
+    let mut doc = Document::default();
+    let mut p = Paragraph::new(
+        "مرحبا",
+        Arc::new(CharProps {
+            fonts: Fonts {
+                cs: Some(FontRef::Name("Arial".into())),
+                ..Fonts::default()
+            },
+            size: Some(22),
+            cs_size: Some(36),
+            rtl: Some(true),
+            ..CharProps::default()
+        }),
+    );
+    p.props.bidi = Some(true);
+    doc.body = vec![Block::para(p)];
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let back = quire_formats::open(&saved, "cs-size.docx").unwrap();
+    let run = &back.para(Story::Body, &[0]).unwrap().runs[0];
+    assert_eq!(run.props.size, Some(22));
+    assert_eq!(run.props.cs_size, Some(36));
+}
+
+#[test]
 fn positional_tab_roundtrips_verbatim() {
     let ptab = r#"<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="dot"/>"#;
     let mut doc = Document::default();

@@ -1233,7 +1233,7 @@ fn drop_cap_emits_label_and_wraps_first_lines() {
     });
     let (txt, sz) = label.expect("drop cap label should be emitted");
     assert_eq!(txt, "O");
-    assert!(sz > 24.0, "drop cap should be enlarged, got {sz}");
+    assert!(sz < 20.0, "Word keeps the default run size, got {sz}");
     let pp = l.pages[0]
         .items
         .iter()
@@ -1247,6 +1247,55 @@ fn drop_cap_emits_label_and_wraps_first_lines() {
         "first line should wrap right of drop cap: {}",
         pp.layout.lines[0].left
     );
+    assert_eq!(pp.layout.lines[1].left, 0.0, "normal-size initial only fills line one");
+}
+
+#[test]
+fn drop_cap_retains_explicit_initial_size() {
+    let mut d = Document::default();
+    let cap = Arc::new(CharProps { size: Some(115), ..CharProps::default() });
+    let mut p = Paragraph::new("L", cap.clone());
+    p.text.push_str(&"orem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(8));
+    p.runs = vec![
+        Run { end: 1, props: cap },
+        Run { end: p.text.len() as u32, props: Arc::default() },
+    ];
+    p.props.drop_cap = Some(DropCap { kind: DropCapKind::Drop, lines: 3 });
+    d.body = vec![Block::para(p)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let size = l.pages[0].items.iter().find_map(|it| match it {
+        Item::Label { text, style, .. } if text.as_ref() == "L" => Some(style.size),
+        _ => None,
+    }).unwrap();
+    assert!((size - 57.5).abs() < 0.01, "explicit 57.5pt initial should stay 57.5pt: {size}");
+}
+
+#[test]
+fn complex_script_uses_run_cs_font_and_size() {
+    let mut d = Document::default();
+    let props = Arc::new(CharProps {
+        fonts: Fonts {
+            ascii: Some(FontRef::Name("Times New Roman".into())),
+            h_ansi: Some(FontRef::Name("Times New Roman".into())),
+            cs: Some(FontRef::Name("Arial".into())),
+            ..Fonts::default()
+        },
+        cs_size: Some(36),
+        ..CharProps::default()
+    });
+    let mut p = Paragraph::new("Latin العربية", props);
+    p.props.bidi = Some(true);
+    d.body = vec![Block::para(p)];
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let pp = l.pages[0].items.iter().find_map(|it| match it {
+        Item::Para(pp) => Some(pp),
+        _ => None,
+    }).unwrap();
+    let styles = &pp.layout.shaped.styles;
+    assert!(styles.iter().any(|s| s.family == "Times New Roman"));
+    assert!(styles.iter().any(|s| s.family == "Arial" && (s.size - 18.0).abs() < 0.01));
 }
 
 #[test]

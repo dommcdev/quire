@@ -257,6 +257,8 @@ pub struct CharProps {
     pub style: Option<Arc<str>>,
     pub fonts: Fonts,
     pub size: Option<HalfPt>,
+    /// Complex-script size (`w:szCs`), falling back to `size` when absent.
+    pub cs_size: Option<HalfPt>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub underline: Option<Underline>,
@@ -337,6 +339,7 @@ impl CharProps {
         take!(
             style,
             size,
+            cs_size,
             bold,
             italic,
             underline,

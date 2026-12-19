@@ -371,6 +371,15 @@ impl Shaper {
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
+                // Complex-script text uses w:rFonts/@cs (and w:szCs) independently of
+                // the ascii/hAnsi font slots, including when mixed into one run.
+                let cs_st = c.fonts.cs.as_ref().map(|font| {
+                    let mut cp = (*run.props).clone();
+                    cp.fonts.ascii = Some(font.clone());
+                    cp.fonts.h_ansi = Some(font.clone());
+                    cp.size = c.cs_size.or(c.size);
+                    self.draw_style(doc, input.para_style, &cp).0
+                });
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
                 let ea = match c.fonts.east_asia.as_ref() {
                     Some(FontRef::Name(n)) => Some(n.to_string()),
@@ -382,22 +391,37 @@ impl Shaper {
                     let family = self.fonts.resolve(&name);
                     DrawStyle { family, metrics: crate::metric_override::key_for(&name, family), ..st.clone() }
                 });
-                match ea_st.filter(|e| *e != st) {
-                    Some(ea_st) => {
-                        let (latin, east) = (intern(st), intern(ea_st));
-                        let mut start = r.start;
-                        let mut cur: Option<bool> = None;
-                        for (ci, ch) in para.text[r.clone()].char_indices() {
-                            let e = is_east_asian(ch);
-                            if cur.is_some_and(|c| c != e) {
-                                segs.push((start..r.start + ci, ResolvedRun { style: if cur == Some(true) { east } else { latin }, size }));
-                                start = r.start + ci;
-                            }
-                            cur = Some(e);
-                        }
-                        segs.push((start..r.end, ResolvedRun { style: if cur == Some(true) { east } else { latin }, size }));
+                let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
+                let latin = intern(st);
+                let complex = cs_st.map(|style| {
+                    let size = style.size;
+                    (intern(style), size)
+                });
+                let east = if east_is_latin { None } else {
+                    ea_st.map(|style| {
+                        let size = style.size;
+                        (intern(style), size)
+                    })
+                };
+                let mut start = r.start;
+                let mut current: Option<(u16, f32)> = None;
+                for (ci, ch) in para.text[r.clone()].char_indices() {
+                    let resolved = if is_east_asian(ch) {
+                        east.unwrap_or((latin, size))
+                    } else if is_complex_script(ch) {
+                        complex.unwrap_or((latin, size))
+                    } else {
+                        (latin, size)
+                    };
+                    if current.is_some_and(|old| old.0 != resolved.0) {
+                        let (style, size) = current.unwrap();
+                        segs.push((start..r.start + ci, ResolvedRun { style, size }));
+                        start = r.start + ci;
                     }
-                    None => segs.push((r, ResolvedRun { style: intern(st), size })),
+                    current = Some(resolved);
+                }
+                if let Some((style, size)) = current {
+                    segs.push((start..r.end, ResolvedRun { style, size }));
                 }
             }
         }
@@ -1260,4 +1284,8 @@ fn family_stack(primary: &'static str) -> FontFamily<'static> {
 /// full-width forms.
 fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+fn is_complex_script(ch: char) -> bool {
+    matches!(ch as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }

@@ -154,6 +154,8 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     }
     if let Some(sz) = c.size {
         k.push(("w:sz", format!("<w:sz w:val=\"{sz}\"/>")));
+    }
+    if let Some(sz) = c.cs_size.or(c.size) {
         k.push(("w:szCs", format!("<w:szCs w:val=\"{sz}\"/>")));
     }
     let mut shd = c.shading;
