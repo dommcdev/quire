@@ -2921,11 +2921,19 @@ impl Reader<'_> {
     }
 
     /// The parts of a group, mapped from its child coordinates into `outer` (fractions).
-    fn dml_group(&mut self, g: &El, outer: [f32; 4], out: &mut Vec<ShapePart>) {
-        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("wpg:grpSpPr")).and_then(|p| p.child("a:xfrm"));
+    /// `emu` is the drawing's own size, which is the child coordinate space of a canvas
+    /// (`wpc:wpc` has no `grpSpPr`, so its shapes are placed in the drawing's coordinates).
+    fn dml_group(&mut self, g: &El, outer: [f32; 4], emu: (f32, f32), out: &mut Vec<ShapePart>) {
+        let xf = g.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm"));
         let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
-        let (cox, coy) = (v(xf.and_then(|x| x.child("a:chOff")), "x"), v(xf.and_then(|x| x.child("a:chOff")), "y"));
-        let (cex, cey) = (v(xf.and_then(|x| x.child("a:chExt")), "cx").max(1.0), v(xf.and_then(|x| x.child("a:chExt")), "cy").max(1.0));
+        let (cox, coy) = match xf {
+            Some(x) => (v(x.child("a:chOff"), "x"), v(x.child("a:chOff"), "y")),
+            None => (0.0, 0.0),
+        };
+        let (cex, cey) = match xf {
+            Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
+            None => (emu.0.max(1.0), emu.1.max(1.0)),
+        };
         for c in g.elements() {
             let (pr, is_group) = match c.name.as_str() {
                 "wps:wsp" => (c.child("wps:spPr"), false),
@@ -2940,7 +2948,7 @@ impl Reader<'_> {
             let rot = xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
             let flips = (xf.and_then(|x| x.attr("flipH")) == Some("1"), xf.and_then(|x| x.attr("flipV")) == Some("1"));
             if is_group {
-                self.dml_group(c, rect, out);
+                self.dml_group(c, rect, emu, out);
             } else if let Some(p) = self.dml_part(c, rect, rot, flips) {
                 out.push(p);
             }
@@ -2968,7 +2976,7 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], &mut parts),
+                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
                 "dgm:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
