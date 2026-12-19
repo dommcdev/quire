@@ -3930,6 +3930,22 @@ fn missing_fonts_take_the_font_tables_alternative() {
     assert!(!other.to_ascii_lowercase().contains("mono"), "an alternative Word lacks doesn't apply: {other}");
 }
 
+/// Quicksand and Montserrat appear in school documents but aren't guaranteed on Word. Use a
+/// metrically closer installed substitute when missing, while still honoring a DOCX font-table
+/// alternative for them.
+#[test]
+fn missing_document_fonts_use_metric_substitutes_without_claiming_word_has_them() {
+    let mut eng = Engine::new();
+    for name in ["Quicksand", "Montserrat"] {
+        let installed = eng.shaper.fonts.is_installed(name);
+        let resolved = eng.shaper.fonts.resolve(name);
+        assert!(!eng.shaper.fonts.word_has(name), "{name} is not a guaranteed Word font");
+        if !installed {
+            assert_eq!(resolved, "Carlito", "{name}");
+        }
+    }
+}
+
 /// A paragraph holding only a page break that starts below the bottom margin (after a
 /// double-spaced line whose spacing hangs past it) moves on, and its break starts another page;
 /// an empty paragraph ending a continuous section takes no height, even before columns; and a

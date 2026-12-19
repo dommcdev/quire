@@ -30,7 +30,17 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("calibri", &["Carlito"]),
     ("calibri light", &["Carlito"]),
     ("cambria", &["Caladea"]),
-    ("cambria math", &["STIX Two Math", "Latin Modern Math", "Libertinus Math", "DejaVu Math TeX Gyre", "Noto Sans Math", "Caladea"]),
+    (
+        "cambria math",
+        &[
+            "STIX Two Math",
+            "Latin Modern Math",
+            "Libertinus Math",
+            "DejaVu Math TeX Gyre",
+            "Noto Sans Math",
+            "Caladea",
+        ],
+    ),
     ("aptos", &["Carlito", "Liberation Sans"]),
     ("aptos display", &["Carlito", "Liberation Sans"]),
     ("aptos serif", &["Caladea", "Liberation Serif"]),
@@ -51,23 +61,44 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("courier new", &["Liberation Mono", "Cousine"]),
     ("courier", &["Courier New", "Liberation Mono"]),
     ("consolas", &["Liberation Mono", "DejaVu Sans Mono"]),
-    ("segoe ui", &["Selawik", "Noto Sans", "DejaVu Sans", "Liberation Sans"]),
+    (
+        "segoe ui",
+        &["Selawik", "Noto Sans", "DejaVu Sans", "Liberation Sans"],
+    ),
     ("tahoma", &["DejaVu Sans", "Liberation Sans"]),
     ("verdana", &["DejaVu Sans", "Liberation Sans"]),
     ("georgia", &["Gelasio", "Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
-    ("book antiqua", &["TeX Gyre Pagella", "P052", "Liberation Serif"]),
-    ("bookman old style", &["URW Bookman", "Caladea", "Liberation Serif"]),
-    ("century schoolbook", &["C059", "Caladea", "Liberation Serif"]),
-    ("palatino", &["TeX Gyre Pagella", "URW Palladio L", "P052", "Caladea"]),
+    (
+        "book antiqua",
+        &["TeX Gyre Pagella", "P052", "Liberation Serif"],
+    ),
+    (
+        "bookman old style",
+        &["URW Bookman", "Caladea", "Liberation Serif"],
+    ),
+    (
+        "century schoolbook",
+        &["C059", "Caladea", "Liberation Serif"],
+    ),
+    (
+        "palatino",
+        &["TeX Gyre Pagella", "URW Palladio L", "P052", "Caladea"],
+    ),
     (
         "palatino linotype",
         &["TeX Gyre Pagella", "P052", "Liberation Serif"],
     ),
-    ("century gothic", &["TeX Gyre Adventor", "URW Gothic", "Liberation Sans"]),
+    (
+        "century gothic",
+        &["TeX Gyre Adventor", "URW Gothic", "Liberation Sans"],
+    ),
     ("trebuchet ms", &["Liberation Sans"]),
     ("lucida console", &["Liberation Mono"]),
-    ("symbol", &["OpenSymbol", "Noto Sans Symbols", "DejaVu Sans"]),
+    (
+        "symbol",
+        &["OpenSymbol", "Noto Sans Symbols", "DejaVu Sans"],
+    ),
     ("wingdings", &["Noto Sans Symbols 2", "DejaVu Sans"]),
     ("wingdings 2", &["Noto Sans Symbols 2", "DejaVu Sans"]),
     ("wingdings 3", &["Noto Sans Symbols 2", "DejaVu Sans"]),
@@ -78,6 +109,14 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("liberation sans", &["Arial"]),
     ("liberation serif", &["Times New Roman"]),
     ("liberation mono", &["Courier New"]),
+];
+
+/// Fonts used by real documents which Quire may not have installed. Unlike `SUBSTITUTES`, these
+/// are not fonts Word itself guarantees to have, so they must not suppress a document's
+/// `w:altName`.
+const DOCUMENT_SUBSTITUTES: &[(&str, &[&str])] = &[
+    ("quicksand", &["Carlito", "Liberation Sans"]),
+    ("montserrat", &["Carlito", "Liberation Sans"]),
 ];
 
 const SERIF_HINTS: &[&str] = &[
@@ -221,7 +260,8 @@ impl FontSystem {
     /// document's alternative for it never applies.
     pub fn word_has(&self, name: &str) -> bool {
         let lower = name.trim().to_ascii_lowercase();
-        SUBSTITUTES.iter().any(|(n, _)| *n == lower) || crate::metric_tables::KEYS.contains(&lower.as_str())
+        SUBSTITUTES.iter().any(|(n, _)| *n == lower)
+            || crate::metric_tables::KEYS.contains(&lower.as_str())
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
@@ -233,6 +273,13 @@ impl FontSystem {
             self.default_sans
         } else if let Some((_, subs)) = SUBSTITUTES.iter().find(|(n, _)| *n == lower) {
             // Prefer the real font when installed.
+            if self.is_installed(name) {
+                intern(name)
+            } else {
+                self.first_installed(subs)
+                    .unwrap_or_else(|| self.generic_for(&lower))
+            }
+        } else if let Some((_, subs)) = DOCUMENT_SUBSTITUTES.iter().find(|(n, _)| *n == lower) {
             if self.is_installed(name) {
                 intern(name)
             } else {
@@ -291,7 +338,9 @@ impl FontSystem {
         if !self.embedded.insert(id) {
             return false;
         }
-        self.fcx.collection.register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        self.fcx
+            .collection
+            .register_fonts(Blob::new(Arc::new(data.to_vec())), None);
         self.resolved.clear();
         true
     }
@@ -307,7 +356,9 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         hhea.line_gap().to_i16() as f32,
     );
     let os2 = f.os2().ok();
-    let use_typo = os2.as_ref().is_some_and(|o| o.fs_selection().bits() & (1 << 7) != 0);
+    let use_typo = os2
+        .as_ref()
+        .is_some_and(|o| o.fs_selection().bits() & (1 << 7) != 0);
     // Word ([MS-OI29500]): when OS/2 fsSelection bit 7 (USE_TYPO_METRICS) is set, use
     // sTypoAscender + (-sTypoDescender) + sTypoLineGap; otherwise use usWinAscent + usWinDescent
     // (taking the larger of that and hhea's ascent + descent + line gap), placing external leading
@@ -318,11 +369,9 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
             -(o.s_typo_descender() as f32),
             o.s_typo_line_gap().max(0) as f32,
         ),
-        Some(o) if o.us_win_ascent() > 0 || o.us_win_descent() > 0 => (
-            o.us_win_ascent() as f32,
-            o.us_win_descent() as f32,
-            0.0,
-        ),
+        Some(o) if o.us_win_ascent() > 0 || o.us_win_descent() > 0 => {
+            (o.us_win_ascent() as f32, o.us_win_descent() as f32, 0.0)
+        }
         _ => (h_asc, h_desc, h_gap.max(0.0)),
     };
     let mut total = if use_typo {
@@ -333,7 +382,12 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
     // A font for Chinese, Japanese or Korean (OS/2 code page bits 17-21) gets 1.3 times its win
     // height, the extra split evenly above and below (measured in Word).
     let mut base_desc = base_desc;
-    if !use_typo && os2.as_ref().and_then(|o| o.ul_code_page_range_1()).is_some_and(|r| r & (0x1F << 17) != 0) {
+    if !use_typo
+        && os2
+            .as_ref()
+            .and_then(|o| o.ul_code_page_range_1())
+            .is_some_and(|r| r & (0x1F << 17) != 0)
+    {
         let win = base_asc + base_desc;
         total = win * 1.3;
         base_desc += win * 0.15;
