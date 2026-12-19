@@ -493,6 +493,34 @@ fn inline_triple_integral_is_text_size_and_dot_operator_is_spaced() {
 }
 
 #[test]
+fn math_glyphs_advance_by_cambria_math_widths() {
+    // Equations keep Word's glyph widths: an italic x is 0.532 em in Cambria Math, and a binary
+    // operator takes 0.22 em of space either side of it (measured in Word on 11 pt text).
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x+y</m:t></m:r></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
+        unreachable!()
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(x, _, piece)| match piece {
+        quire_layout::math::Piece::Text(t, _) if &**t == text => Some(*x),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math piece {text}"));
+    let (x, plus) = (at("𝑥"), at("+"));
+    let expected = (0.5322 + 0.22) * 11.0;
+    assert!((plus - x - expected).abs() < 0.15, "operator after x at {} (expected {expected})", plus - x);
+}
+
+#[test]
 fn matrix_rows_and_columns_match_word_spacing() {
     let mut d = doc(&[("", None)]);
     single(&mut d, "Arial", 22);
@@ -516,7 +544,7 @@ fn matrix_rows_and_columns_match_word_spacing() {
     let (ax, ay) = at("𝑎");
     let (bx, _) = at("𝑏");
     let (_, cy) = at("𝑐");
-    let (eqx, eqy) = at("𝑥+𝑦");
+    let (eqx, eqy) = at("𝑥");
     assert!((bx - ax - 17.76).abs() < 1.0, "matrix column gap: {}", bx - ax);
     assert!((cy - ay - 12.84).abs() < 0.5, "matrix row gap: {}", cy - ay);
     assert!(eqy < ay + 1.0, "equation array should share the matrix math axis: {eqy} vs {ay}");

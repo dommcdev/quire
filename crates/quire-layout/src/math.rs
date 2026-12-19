@@ -234,8 +234,20 @@ impl MathCx<'_> {
 
     fn text(&mut self, s: &str, size: f32, italic: bool, bold: bool) -> MathBox {
         let st = self.style(size, italic, bold);
-        let w = self.shaper.measure(s, &st);
-        MathBox { w, asc: st.css_ascent, desc: st.css_descent, parts: vec![(0.0, 0.0, Piece::Text(s.into(), st))], display_align: None }
+        let mut b = MathBox { asc: st.css_ascent, desc: st.css_descent, ..Default::default() };
+        // Each glyph sits at Word's advance for it (Cambria Math's, not the stand-in's), so an
+        // equation keeps Word's widths and spacing.
+        let mut buf = [0u8; 4];
+        for c in s.chars() {
+            let t: &str = c.encode_utf8(&mut buf);
+            let w = match crate::math_metrics::advance(c) {
+                Some(em) => em * size,
+                None => self.shaper.measure(t, &st),
+            };
+            b.parts.push((b.w, 0.0, Piece::Text(t.into(), st.clone())));
+            b.w += w;
+        }
+        b
     }
 
     /// A run of math text. Its `w:rPr` sets its size and colour: the size is the run's at the
@@ -707,7 +719,9 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
-        let (col_gap, row_gap) = (size * 1.15, size * 0.03);
+        // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
+        // columns, whose cells are as wide as Cambria Math's glyphs).
+        let (col_gap, row_gap) = (size * if centre_cells { 1.05 } else { 1.15 }, size * 0.03);
         let heights: Vec<(f32, f32)> = rows.iter().map(|r| (r.iter().map(|c| c.asc).fold(size * 0.7, f32::max), r.iter().map(|c| c.desc).fold(size * 0.2, f32::max))).collect();
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         let axis = size * 0.25;
