@@ -104,6 +104,11 @@ pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
 pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, counter: &mut Counter) -> Option<Label> {
     let props = doc.styles.resolve_para(&para.props, &doc.numbering);
     let nr = props.numbering.flatten()?;
+    // An empty paragraph that ends a section (its mark holds the section break) shows no number
+    // and takes none: the next paragraph is the section's first (Word).
+    if para.section.is_some() && para.is_empty() {
+        return None;
+    }
     let text = counter.next(&doc.numbering, nr)?;
     let level = doc.numbering.level(nr.num_id, nr.level)?;
     let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);

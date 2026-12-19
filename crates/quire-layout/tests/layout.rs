@@ -3686,6 +3686,31 @@ fn references_without_bookmarks_and_page_formats() {
     assert!(first.contains(&"ii".to_string()), "the bookmark after the break is on page 2: {first:?}");
 }
 
+/// Word numbers no empty paragraph that ends a section: its mark holds the break, and the next
+/// paragraph is the list's first.
+#[test]
+fn section_mark_paragraph_takes_no_number() {
+    let mut d = Document::default();
+    let id = Arc::make_mut(&mut d.numbering).add_list(quire_model::numbering::ListKind::Numbered);
+    let numbered = |text: &str| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.numbering = Some(Some(NumRef { num_id: id, level: 0 }));
+        p
+    };
+    let mut mark = numbered("");
+    mark.section = Some(Arc::new(Section::default()));
+    d.body = vec![Block::para(mark), Block::para(numbered("foo"))];
+    let l = Engine::new().layout(&d);
+    // The mark's section starts the next page; the labels of the paragraphs in order.
+    let labels: Vec<String> = l
+        .pages
+        .iter()
+        .flat_map(|pg| pg.items.iter())
+        .filter_map(|it| if let Item::Para(pp) = it { Some(pp.layout.label.as_ref().map_or(String::new(), |(lb, _)| lb.text.to_string())) } else { None })
+        .collect();
+    assert_eq!(labels, vec![String::new(), "1.".to_string()]);
+}
+
 /// Distributed alignment spreads a line's room between all its characters, last line too.
 #[test]
 fn distributed_lines_spread_between_characters() {
