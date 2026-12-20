@@ -3911,6 +3911,53 @@ fn later_note_of_a_line_moves_on_or_splits() {
     assert_eq!(run("one\ntwo\nthree\nfour\nfive"), (2, 3), "a 5-line note splits 2 + 3");
 }
 
+/// With a note already on the page Word keeps a later reference even if its note
+/// must move on whole. A page break and a next-page section break differ here:
+/// the latter starts the new section *after* the carried note.
+#[test]
+fn footnote_deferred_across_a_break_stays_in_its_section() {
+    for section in [false, true] {
+        let next = if section { "Next".to_owned() } else { format!("{PAGE_BREAK}Next") };
+        let mut d = doc(&[("Start", None), ("Filler", None), ("Ref", None), (&next, None)]);
+        Arc::make_mut(&mut d.settings).compat_mode = 11;
+        for (i, height) in [14, 578, 14].into_iter().enumerate() {
+            let Block::Para(p) = &mut d.body[i] else { unreachable!() };
+            let p = Arc::make_mut(p);
+            p.props.line = Some(LineSpacing::Exact(height * 20));
+            if i != 1 {
+                p.insert_object(p.len(), Inline::FootnoteRef(if i == 0 { 1 } else { 2 }), &Arc::default());
+            }
+            if i == 2 && section {
+                p.section = Some(d.final_section.clone());
+            }
+        }
+        let mut note = Paragraph::new("Note", Arc::default());
+        note.props.line = Some(LineSpacing::Exact(24 * 20));
+        d.footnotes = Arc::new((1..=2).map(|id| Note { mark: None, id, blocks: vec![Block::para(note.clone())] }).collect());
+        let l = Engine::new().layout(&d);
+        assert_eq!(l.pages.len(), if section { 3 } else { 2 });
+        assert!(l.pages[0].items.iter().any(|i| matches!(i, Item::Para(p) if p.story == Story::Body && p.path.as_slice() == [2])));
+        assert!(l.pages[1].items.iter().any(|i| matches!(i, Item::Para(p) if p.story == Story::Footnote(2))));
+        assert_eq!(l.pages[1].section, 0);
+        assert_eq!(l.pages.last().unwrap().section, section as u32);
+    }
+}
+
+#[test]
+fn split_footnote_precedes_following_paragraphs() {
+    let mut d = doc(&[("Filler", None), ("Ref", None), ("After", None)]);
+    let Block::Para(fill) = &mut d.body[0] else { unreachable!() };
+    Arc::make_mut(fill).props.line = Some(LineSpacing::Exact(580 * 20));
+    let Block::Para(p) = &mut d.body[1] else { unreachable!() };
+    Arc::make_mut(p).insert_object(3, Inline::FootnoteRef(1), &Arc::default());
+    let mut note = Paragraph::new("Note", Arc::default());
+    note.props.line = Some(LineSpacing::Exact(12 * 20));
+    d.footnotes = Arc::new(vec![Note { mark: None, id: 1, blocks: vec![Block::para(note); 5] }]);
+    let l = Engine::new().layout(&d);
+    assert_eq!(l.pages[0].items.iter().filter(|i| matches!(i, Item::Para(p) if p.story == Story::Footnote(1))).count(), 3);
+    assert!(l.pages[1].items.iter().any(|i| matches!(i, Item::Para(p) if p.story == Story::Body && p.path.as_slice() == [2])));
+}
+
 /// Footnotes end flush with the bottom margin and the separator sits 5pt above the first note,
 /// as Word places them.
 #[test]

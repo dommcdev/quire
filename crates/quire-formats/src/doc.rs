@@ -339,7 +339,7 @@ fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))
     }
 }
 
-fn apply_pap(p: &mut Pap, g: &[u8]) {
+fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
     for s in sprms(g) {
         let b = s.arg.first().copied().unwrap_or(0);
         let w = i16_at(s.arg, 0) as i32;
@@ -370,9 +370,10 @@ fn apply_pap(p: &mut Pap, g: &[u8]) {
                     LineSpacing::AtLeast(dya)
                 });
             }
-            // sprmPFDyaBeforeAuto / sprmPFDyaAfterAuto: HTML auto spacing.
-            0x245B => p.props.before_auto = Some(b != 0),
-            0x245C => p.props.after_auto = Some(b != 0),
+            // With HTML spacing disabled, Word uses the DOC's stored dyaBefore/After
+            // even when the corresponding auto flag is set.
+            0x245B if !settings.do_not_use_html_auto_spacing => p.props.before_auto = Some(b != 0),
+            0x245C if !settings.do_not_use_html_auto_spacing => p.props.after_auto = Some(b != 0),
             0x2405 => p.props.keep_lines = Some(b != 0),
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
@@ -741,7 +742,7 @@ fn style_id(def: &StyleDef) -> String {
 }
 
 /// Lists: (abstract definitions by lsid, ilfo → lsid).
-fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32, fonts: &[String]) -> Numbering {
+fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32, fonts: &[String], settings: &Settings) -> Numbering {
     let mut num = Numbering::default();
     if lcb_lst == 0 {
         return num;
@@ -806,7 +807,7 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
                 _ => Suffix::Tab,
             };
             let mut pap = Pap::default();
-            apply_pap(&mut pap, papx);
+            apply_pap(&mut pap, papx, settings);
             lv.para = pap.props;
             lv.chars = lvl_chars;
             if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
@@ -1102,14 +1103,14 @@ impl Ctx<'_> {
         let mut p = Pap::default();
         if let Some(r) = self.papx.at(fc) {
             p.istd = r.3;
-            apply_pap(&mut p, &r.2);
+            apply_pap(&mut p, &r.2, &self.xml_doc.settings);
             // sprmPHugePapx: the paragraph's (typically a table row's) properties are too big
             // for the FKP and live in the Data stream as a length-prefixed grpprl.
             if let Some(h) = sprms(&r.2).iter().find(|s| s.op == 0x6646) {
                 let at = u32_at(h.arg, 0) as usize;
                 let cb = u16_at(self.pics.data, at) as usize;
                 if let Some(g) = self.pics.data.get(at + 2..at + 2 + cb) {
-                    apply_pap(&mut p, g);
+                    apply_pap(&mut p, g, &self.xml_doc.settings);
                 }
             }
         }
@@ -1736,6 +1737,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
 
     let mut doc = Document::default();
+    doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
     let mut default_chars = CharProps { size: Some(20), ..Default::default() };
     if let Some(f) = fonts.get(default_ftc as usize) {
@@ -1756,7 +1758,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         st.based_on = style_ids.get(d.base as usize).cloned().flatten().filter(|_| d.base != 0x0FFF).map(Into::into);
         st.next = style_ids.get(d.next as usize).cloned().flatten().map(Into::into);
         let mut pap = Pap::default();
-        apply_pap(&mut pap, &d.papx);
+        apply_pap(&mut pap, &d.papx, &doc.settings);
         st.para = pap.props;
         if (1..=9).contains(&d.sti) {
             st.para.outline_level = Some(d.sti as u8 - 1);
@@ -1783,8 +1785,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         styles.push(h.clone());
     }
     doc.styles = Arc::new(StyleSheet::new(default_chars, ParaProps { widow_control: Some(true), ..Default::default() }, styles));
-    doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts));
-    doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
+    doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts, &doc.settings));
 
     // Footnotes & endnotes: references in the main text and their text ranges.
     let mut footnote_refs = HashMap::new();
@@ -1815,6 +1816,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         ..Default::default()
     };
     let mut xml_doc = Document::default();
+    xml_doc.settings = doc.settings.clone();
     xml_doc.styles = doc.styles.clone();
     xml_doc.numbering = doc.numbering.clone();
     let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, txbx, xml_doc };
@@ -1977,7 +1979,7 @@ mod tests {
         pg.push(1);
         pg.extend_from_slice(&0x9407u16.to_le_bytes());
         pg.extend_from_slice(&(-400i16).to_le_bytes());
-        apply_pap(&mut pap, &pg);
+        apply_pap(&mut pap, &pg, &Settings::default());
         assert_eq!(pap.props.bidi, Some(true));
         let top = pap.props.borders.as_ref().and_then(|b| b.top).expect("top border");
         assert_eq!(top.size, 8);
@@ -2015,7 +2017,7 @@ mod tests {
         let mut lfo = [0u8; 16];
         lfo[..4].copy_from_slice(&7i32.to_le_bytes());
         t.extend_from_slice(&lfo);
-        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[]);
+        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[], &Settings::default());
         let lvl = &n.abstracts[0].levels[0];
         assert_eq!(lvl.start, 3);
         assert_eq!(lvl.format, NumFormat::LowerLetter);
@@ -2047,7 +2049,7 @@ mod tests {
         let mut lfo = [0u8; 16];
         lfo[..4].copy_from_slice(&7i32.to_le_bytes());
         t.extend_from_slice(&lfo);
-        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[]);
+        let n = read_lists(&t, fc_lst, lcb_lst, fc_lfo, 20, &[], &Settings::default());
         assert_eq!(n.abstracts[0].levels[0].format, NumFormat::parse("ordinal"));
     }
 
@@ -2131,7 +2133,7 @@ mod tests {
         // sprmTVertMerge: cell 1 continues a merge.
         sprm(&mut g, 0xD62B, &[2, 1, 1]);
         let mut p = Pap::default();
-        apply_pap(&mut p, &g);
+        apply_pap(&mut p, &g, &Settings::default());
         assert_eq!(p.cells, vec![-108, 2000, 5000]);
         assert_eq!(p.tcs.len(), 2);
         assert_eq!((p.tcs[0].v_merge, p.tcs[0].v_align), (VMerge::Restart, VAlign::Center));
@@ -2164,7 +2166,7 @@ mod tests {
         g.extend_from_slice(&0x7629u16.to_le_bytes());
         g.extend_from_slice(&[2, 3, 3, 0]);
         let mut p = Pap::default();
-        apply_pap(&mut p, &g);
+        apply_pap(&mut p, &g, &Settings::default());
         let dirs: Vec<TextDirection> = p.tcs.iter().map(|t| t.text_dir).collect();
         assert_eq!(dirs, vec![TextDirection::Horizontal, TextDirection::TbRl, TextDirection::BtLr]);
     }
@@ -2246,7 +2248,7 @@ mod tests {
         put(0x940F, &30i16.to_le_bytes());
         put(0x941E, &180i16.to_le_bytes());
         let mut p = Pap::default();
-        apply_pap(&mut p, &g);
+        apply_pap(&mut p, &g, &Settings::default());
         let f = p.tbl_float.expect("floating");
         assert_eq!((f.h_anchor, f.v_anchor, f.x_align, f.y, f.dist[1]), (AnchorRel::Margin, AnchorRel::Paragraph, Some(PosAlign::Center), 30, 180));
     }
