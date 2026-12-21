@@ -542,7 +542,8 @@ def cmd_next(a):
         try:
             z = zipfile.ZipFile(f"{CORPUS}/{doc}")
             # The main part can have another name: take it from the package relationships.
-            m = re.search(r'Target="/?(word/[^"]*document[^"]*\.xml)"', z.read("_rels/.rels").decode("utf8", "ignore"))
+            rel = next((r for r in re.findall(r"<Relationship [^>]*>", z.read("_rels/.rels").decode("utf8", "ignore")) if "/officeDocument\"" in r), "")
+            m = re.search(r'Target="/?([^"]+)"', rel)
             x = z.read(m[1] if m else "word/document.xml").decode("utf8", "ignore")
         except (KeyError, zipfile.BadZipFile) as e:
             x = f"(could not read the main part: {e}; list the archive with unzip -l)"
