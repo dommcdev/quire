@@ -433,7 +433,10 @@ fn floating_images(
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let front = a.wrap == Wrap::None && !a.behind;
         match obj {
-            Inline::Image(img) => out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front }),
+            Inline::Image(img) => {
+                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front });
+                out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, front));
+            }
             Inline::Shape(d) => out.push(drawing_item(eng, doc, grown.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), front)),
             _ => {}
         }
@@ -552,6 +555,48 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)]
     if excl.len() == start_len {
         excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: false, side, poly: true });
     }
+}
+
+/// What Word prints for a picture it can't load: a hairline frame, a small icon and a message
+/// saying why, drawn at 600 dpi whatever the picture's size (measured in Word). `None` when the
+/// picture has its data.
+fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32, front: bool) -> Option<Item> {
+    const PX: f32 = 72.0 / 600.0;
+    let source = img.source_xml.as_deref().filter(|_| img.media.is_empty())?;
+    let message = if source.contains("r:link=") {
+        "The linked image cannot be displayed.  The file may have been moved, renamed, or deleted. Verify that the link points to the correct file and location."
+    } else {
+        "The picture can't be displayed."
+    };
+    let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+    let line = |x: f32, y: f32, w: f32, h: f32| Item::Line { x, y, w, h, color: Rgb::BLACK, style: BorderStyle::Single };
+    let mut items = vec![line(x, y, w, PX), line(x, y + h - PX, w, PX), line(x, y, PX, h), line(x + w - PX, y, PX, h)];
+    // The icon's top-left corner: 4 by 5 cells of a page with a red cross.
+    let (ix, iy, cw, ch) = (x + 7.0 * PX, y + 7.0 * PX, 3.5 * PX, 3.2 * PX);
+    for (cx, cy, nx, ny, color) in [(0.0, 0.0, 4.0, 1.0, 0x808080), (0.0, 1.0, 1.0, 4.0, 0x808080), (2.0, 2.0, 1.0, 1.0, 0xFF0000), (1.0, 3.0, 1.0, 1.0, 0xFFCCCC)] {
+        items.push(Item::Rect { x: ix + cx * cw, y: iy + cy * ch, w: nx * cw, h: ny * ch, color: Rgb(color) });
+    }
+    let props = CharProps { fonts: Fonts::all("Tahoma"), ..Default::default() };
+    let mut style = eng.shaper.draw_style(doc, None, &props).0;
+    style.size = 10.0 * PX;
+    // Lines wrap in the room right of the icon and stop at the frame's bottom.
+    let (tx, room) = (x + 27.0 * PX, w - 34.0 * PX);
+    let mut baseline = y + 17.0 * PX;
+    let mut rest = message;
+    while !rest.is_empty() && baseline < y + h {
+        let mut end = rest.find(' ').unwrap_or(rest.len());
+        for (i, _) in rest.match_indices(' ').chain([(rest.len(), "")]) {
+            if eng.shaper.measure(rest[..i].trim_end(), &style) <= room {
+                end = end.max(i);
+            }
+        }
+        items.push(Item::Label { x: tx, baseline, text: rest[..end].trim_end().into(), style: style.clone() });
+        rest = rest[end..].trim_start();
+        baseline += 12.07 * PX;
+    }
+    let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0] }];
+    Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front })
 }
 
 /// A drawing at `(x, y)` with each part's text laid out inside it.
@@ -914,21 +959,26 @@ fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
         .collect()
 }
 
-/// Inline drawings on a placed paragraph's lines `lines`, as page items.
+/// Inline drawings (and stand-ins for missing pictures) on a placed paragraph's lines `lines`, as page items.
 fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Paragraph, story: Story, path: &Path, x: f32, oy: f32, lines: std::ops::Range<usize>, out: &mut Vec<Item>) {
-    if !para.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.anchor.is_none())) {
+    if !para.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.anchor.is_none()) || matches!(o, Inline::Image(i) if i.anchor.is_none() && i.media.is_empty())) {
         return;
     }
     for o in &pl.objs {
         if !lines.contains(&(o.line as usize)) {
             continue;
         }
-        let Some(Inline::Shape(d)) = para.objects.get(o.index as usize) else { continue };
-        if d.anchor.is_some() {
-            continue;
-        }
         let l = &pl.lines[o.line as usize];
         let baseline = oy + l.top + l.baseline;
+        let d = match para.objects.get(o.index as usize) {
+            Some(Inline::Shape(d)) if d.anchor.is_none() => d,
+            Some(Inline::Image(img)) if img.anchor.is_none() => {
+                let pad = img.adjust.pad;
+                out.extend(missing_picture(eng, doc, img, x + o.x + pad[0], baseline - units::emu_to_pt(img.cy) - pad[3], true));
+                continue;
+            }
+            _ => continue,
+        };
         let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         // Inside the room its effects take (`pad`).
