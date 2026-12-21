@@ -880,7 +880,7 @@ pub fn toolbar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let size = caret.size.map_or(11.0, units::half_pt_to_pt);
     let list = para.numbering.flatten().and_then(|nr| s.ed.doc.numbering.kind_of(nr.num_id));
-    let align = para.align.unwrap_or_default();
+    let align = para.align.unwrap_or_default().mirrored(para.bidi == Some(true));
 
     let zoom_entries = [50, 75, 90, 100, 125, 150, 200]
         .iter()

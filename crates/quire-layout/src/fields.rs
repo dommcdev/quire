@@ -496,9 +496,18 @@ pub fn eval_field(
         return field.result.clone();
     }
 
-    // SET assigns a bookmark's text and shows nothing (its cached result stays in the model).
-    if cmd == "SET" {
+    // Fields that only assign a bookmark's text, mark an entry or instruct the printer show
+    // nothing, whatever result was saved (measured in Word; it stays in the model).
+    if matches!(cmd, "SET" | "ASK" | "TC" | "XE" | "TA" | "RD" | "PRIVATE" | "PRINT") {
         return "".into();
+    }
+    // { MACROBUTTON macro display text }: Word shows the display text, not a saved result.
+    if matches!(cmd, "MACROBUTTON" | "GOTOBUTTON") {
+        let rest = field.instr.trim_start().trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
+        let display = rest.trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
+        if !display.is_empty() {
+            return display.into();
+        }
     }
     // A drop-down shows the list entry it's set to (its result, else its default, else the first),
     // whatever result text was saved (measured in Word).
@@ -587,12 +596,6 @@ pub fn eval_field(
         "NUMCHARS" => Some(format_int_with_switches(state.num_chars as u32, &parsed)),
         "CREATEDATE" => state.doc_props.get("createdate").map(|iso| format_iso_date(iso, parsed.date_pic.as_deref())),
         "SAVEDATE" => state.doc_props.get("savedate").map(|iso| format_iso_date(iso, parsed.date_pic.as_deref())),
-        // { MACROBUTTON macro display text }: Word shows the display text, whatever follows the name.
-        "MACROBUTTON" => {
-            let rest = instr.trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
-            let display = rest.trim_start_matches(|c: char| !c.is_whitespace()).trim();
-            Some(display.to_owned())
-        }
         "DATE" | "TIME" => {
             let default_pic = if cmd == "TIME" { "h:mm AM/PM" } else { "M/d/yyyy" };
             let pic = parsed.date_pic.as_deref().unwrap_or(default_pic);
@@ -1604,7 +1607,7 @@ mod tests {
     fn macrobutton_shows_its_display_text() {
         let state = FieldState::default();
         let shown = |instr: &str| eval_field(&field(instr), 0, 0, &state, None, false).to_string();
-        assert_eq!(shown(" MACROBUTTON  AllCaps Hello World "), "Hello World");
+        assert_eq!(shown(" MACROBUTTON  AllCaps Hello World "), "Hello World ");
         assert_eq!(shown(" MACROBUTTON  AllCaps "), "");
     }
 }
