@@ -1531,6 +1531,9 @@ pub struct Document {
     pub settings: Arc<Settings>,
     pub header_footers: Arc<Vec<HeaderFooter>>,
     pub footnotes: Arc<Vec<Note>>,
+    /// The paragraphs above the footnotes, and above those carried over to a further page
+    /// (`w:footnote/@w:type` `separator` and `continuationSeparator`).
+    pub footnote_separators: Arc<[Vec<Block>; 2]>,
     pub endnotes: Arc<Vec<Note>>,
     /// The paragraphs above the endnotes, and above those carried over to a further page
     /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
@@ -1548,6 +1551,16 @@ pub struct Document {
     pub styles_rev: u64,
 }
 
+fn default_note_separators() -> Arc<[Vec<Block>; 2]> {
+    Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
+        let mut p = Paragraph::default();
+        p.props.space_after = Some(0);
+        p.props.line = Some(LineSpacing::Multiple(1.0));
+        p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+        vec![Block::para(p)]
+    }))
+}
+
 impl Default for Document {
     fn default() -> Self {
         let styles = StyleSheet::google_docs_defaults();
@@ -1560,14 +1573,9 @@ impl Default for Document {
             settings: Arc::new(Settings { default_tab: 720, ..Default::default() }),
             header_footers: Arc::default(),
             footnotes: Arc::default(),
+            footnote_separators: default_note_separators(),
             endnotes: Arc::default(),
-            endnote_separators: Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
-                let mut p = Paragraph::default();
-                p.props.space_after = Some(0);
-                p.props.line = Some(LineSpacing::Multiple(1.0));
-                p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
-                vec![Block::para(p)]
-            })),
+            endnote_separators: default_note_separators(),
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),
