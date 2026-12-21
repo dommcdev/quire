@@ -3532,7 +3532,7 @@ impl<'a> Paginator<'a> {
             AnchorRel::Margin => (ml, pw - mr),
             _ => (self.col_x, self.col_x + self.col_w),
         };
-        let x = place(h0, h1, width, f.x_align, pt(f.x) + if f.x_align.is_none() && f.h_anchor == AnchorRel::Column { tl.x } else { 0.0 });
+        let x = place(h0, h1, width, f.x_align, pt(f.x)) + tl.float_shift;
         let (v0, v1) = match f.v_anchor {
             AnchorRel::Page => (0.0, ph),
             AnchorRel::Margin => (mt, ph - mb),
