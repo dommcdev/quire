@@ -5,7 +5,7 @@
 # user's interactive session, kills Word when a file hangs (password prompts, dialogs),
 # and copies the PDFs back.
 #
-# Usage: tools/word-render-remote.sh HOST LOCAL_DIR [REMOTE_DIR] [HANG_SECONDS]
+# Usage: [POLL=SECONDS] tools/word-render-remote.sh HOST LOCAL_DIR [REMOTE_DIR] [HANG_SECONDS]
 set -euo pipefail
 
 host=$1
@@ -31,7 +31,7 @@ start_task() { rs "schtasks /Run /TN $task | Out-Null"; }
 start_task
 last="" since=$(date +%s)
 while true; do
-    sleep 15
+    sleep "${POLL:-15}"
     state=$(rs "\$t = (Get-ScheduledTask $task).State; \$c = Get-Content '$remote\\word-render.current' -ErrorAction SilentlyContinue; \$n = (Get-ChildItem '$remote\\*.word.pdf').Count; \"\$t|\$c|\$n\"" | tr -d '\r')
     IFS='|' read -r tstate cur n <<<"$state"
     echo "$(date +%T) $tstate pdfs=$n current=$cur"
