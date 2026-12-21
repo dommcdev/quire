@@ -4,6 +4,8 @@
   swarm.py score [FILE|NAME...]   build this worktree, score documents (default: the visible corpus)
   swarm.py look NAME [PAGE]       side-by-side PNG (Word | Quire | differences) + words that differ
   swarm.py word FILE...           render probe documents with real Word -> FILE.word.pdf (batched, cached)
+  swarm.py probe FILE...          `word`, then every word's position in Word and in Quire, side by side
+  swarm.py roundtrip NAME...      does open -> save -> open still give the same pages? (the gate checks this)
   swarm.py submit -m MSG          commit this worktree, gate it on the whole corpus, merge or reject
   swarm.py baseline               score the integration branch and store the result
   swarm.py summary                totals for the stored baseline
@@ -17,8 +19,8 @@ Error is the share of a document's ink that is missing, extra, misplaced or the 
 percent. Words both PDFs place within 2pt count as matching, whatever font draws them. OK is <= 3%.
 """
 
-import argparse, collections, contextlib, fcntl, glob, hashlib, html, json, os, re, shutil
-import subprocess, sys, tempfile, time, unicodedata
+import argparse, collections, contextlib, difflib, fcntl, glob, hashlib, html, json, os, re, shutil
+import signal, subprocess, sys, tempfile, time, unicodedata
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import numpy as np
@@ -53,6 +55,38 @@ def lock(name, slots=1):
             except BlockingIOError:
                 pass
         time.sleep(0.5)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+@contextlib.contextmanager
+def queue(check):
+    """The gate, first come first served. `check` runs while waiting and may exit early."""
+    d = STATE + "/queue"
+    os.makedirs(d, exist_ok=True)
+    me = f"{time.time():.3f}-{os.getpid()}"
+    open(f"{d}/{me}", "w").close()
+    try:
+        while True:
+            for t in os.listdir(d):
+                if not alive(int(t.rsplit("-", 1)[1])):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(f"{d}/{t}")
+            if min(os.listdir(d), key=lambda t: float(t.rsplit("-", 1)[0])) == me:
+                break
+            check()
+            time.sleep(1)
+        with lock("gate"):
+            yield
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{d}/{me}")
 
 
 def sha(p):
@@ -301,6 +335,16 @@ def base():
     return json.load(open(STATE + "/baseline.json"))
 
 
+def own_base():
+    """The scores of the version this worktree started from, so others' merges don't show up."""
+    fork = run("git", "merge-base", "HEAD", BRANCH).stdout.strip()
+    p = f"{STATE}/baselines/{fork}.json"
+    if os.path.exists(p):
+        n = run("git", "rev-list", "--count", "--first-parent", f"{fork}..{BRANCH}")
+        return json.load(open(p))["scores"], f"compared with the version you started from ({n.stdout.strip()} merges ago)"
+    return base()["scores"], f"compared with the newest {BRANCH}: other people's merges show up as differences"
+
+
 def totals(scores):
     v = [s[0] for s in scores.values()]
     return dict(
@@ -316,7 +360,8 @@ def totals(scores):
 
 def cmd_score(a):
     cli = build(root())
-    b = base()["scores"] if os.path.exists(STATE + "/baseline.json") else {}
+    b, against = own_base()
+    print(against)
     names = []
     for f in a.files:
         p = resolve(f)
@@ -354,7 +399,7 @@ def cmd_look(a):
             im = [x[i] if i < len(x) else blank for x in (wi, qi)]
             t = [x[i] if i < len(x) else [] for x in (ww, qw)]
             res.append((im, t, page_error(*im, *t)))
-        i = a.page - 1 if a.page else max(range(len(res)), key=lambda i: res[i][2][0])
+        i = min(a.page, len(res)) - 1 if a.page else max(range(len(res)), key=lambda i: res[i][2][0])
         print(
             "unmatched ink per page:",
             " ".join(f"{k + 1}:{int(r[2][0] / 255)}" for k, r in enumerate(res)),
@@ -389,39 +434,83 @@ def cmd_look(a):
             )
         )
         out = Image.new(
-            "RGB", (sum(x.width + 6 for x in ims), max(x.height for x in ims)), "black"
+            "RGB", (sum(x.width + 6 for x in ims), max(x.height for x in ims) + 22), "black"
         )
         x = 0
-        for q in ims:
-            out.paste(q, (x, 0))
+        for q, label in zip(ims, ("WORD (correct)", "QUIRE", "DIFFERENCE red=missing blue=extra")):
+            ImageDraw.Draw(out).text((x + 8, 3), label, fill="yellow", font_size=14)
+            out.paste(q, (x, 22))
             x += q.width + 6
         p = f"/tmp/look-{os.path.basename(root())}-{os.getpid()}-{re.sub(r'\W+', '_', os.path.basename(doc))}-p{i + 1}.png"
         out.save(p)
         print(f"page {i + 1}: {p}  (Word | Quire | red = missing, blue = extra)")
-        _, wo, qo = pair(*t)
-        rest = list(qo)
+        both, wo, qo = align(*t)
+        off = [(w, q) for w, q in both if max(abs(w[k] - q[k]) for k in (0, 2, 3)) > 1]
         print(
-            "words Word has that Quire doesn't put in the same place (x, baseline-ish y in pt):"
+            f"{len(both) - len(off)} of {len(t[0])} words are in place. Out of place, in reading order (points; x from the left, y down the page):"
         )
-        for w in wo[: a.n]:
-            c = min(
-                (q for q in rest if q[4] == w[4]),
-                key=lambda q: abs(q[0] - w[0]) + abs(q[3] - w[3]),
+        for w, q in off[: a.n]:
+            print(f"  {w[4][:30]:30} Word x {w[0]:.1f} y {w[3]:.1f} width {w[2] - w[0]:.1f}  Quire off by {delta(w, q)}")
+        for label, l in (("only in Word: ", wo), ("only in Quire:", qo)):
+            if l:
+                print(label, " ".join(f"{w[4]}@({w[0]:.0f},{w[3]:.0f})" for w in l[: a.n]))
+
+
+def delta(w, q):
+    return f"dx {q[0] - w[0]:+.1f} dy {q[3] - w[3]:+.1f} dwidth {q[2] - q[0] - w[2] + w[0]:+.1f}"
+
+
+def align(a, b):
+    """Matches two pages' words by text and order, so repeated text can't pair with the wrong copy."""
+    a, b = ([w for w in x if w[4].strip()] for x in (a, b))
+    both, ub = {}, set(range(len(b)))
+    m = difflib.SequenceMatcher(None, [w[4] for w in a], [w[4] for w in b], False)
+    for i, j, n in m.get_matching_blocks():
+        both.update((i + k, j + k) for k in range(n))
+    ub -= set(both.values())
+    # The rest was extracted in another order: nearest word of the same text.
+    for i in range(len(a)):
+        if i not in both:
+            j = min(
+                (j for j in ub if b[j][4] == a[i][4]),
+                key=lambda j: abs(b[j][0] - a[i][0]) + abs(b[j][3] - a[i][3]),
                 default=None,
             )
-            if c:
-                rest.remove(c)
-            print(
-                f"  {w[4][:30]:30} Word ({w[0]:.1f}, {w[3]:.1f}) w {w[2] - w[0]:.1f}"
-                + (
-                    f"  Quire off by dx {c[0] - w[0]:+.1f} dy {c[3] - w[3]:+.1f} dw {c[2] - c[0] - w[2] + w[0]:+.1f}"
-                    if c
-                    else "  MISSING in Quire"
-                )
-            )
-        extra_w = [w for w in rest if w[4].strip()]
-        if extra_w:
-            print("only in Quire:", " ".join(w[4] for w in extra_w[: a.n]))
+            if j is not None:
+                both[i] = j
+                ub.discard(j)
+    return (
+        [(a[i], b[both[i]]) for i in sorted(both)],
+        [w for i, w in enumerate(a) if i not in both],
+        [b[j] for j in sorted(ub)],
+    )
+
+
+def cmd_probe(a):
+    cmd_word(a)
+    cli = build(root())
+    for f in a.files:
+        if not os.path.exists(ref(f)):
+            continue
+        with tempfile.TemporaryDirectory() as d:
+            to_pdf(cli, f, d + "/q.pdf")
+            ww, qw = words(ref(f)), words(d + "/q.pdf")
+        print(f"\n== {f}: pages Quire {len(qw)} / Word {len(ww)}")
+        for p in range(max(len(ww), len(qw))):
+            both, wo, qo = align(*(x[p] if p < len(x) else [] for x in (ww, qw)))
+            for w, q in both[: a.n]:
+                print(f"  p{p + 1} {w[4][:24]:24} Word x {w[0]:.2f}..{w[2]:.2f} y {w[3]:.2f}  Quire {delta(w, q)}")
+            for label, l in (("only in Word", wo), ("only in Quire", qo)):
+                for w in l[: a.n]:
+                    print(f"  p{p + 1} {w[4][:24]:24} {label}: x {w[0]:.2f}..{w[2]:.2f} y {w[3]:.2f}")
+
+
+def cmd_roundtrip(a):
+    cli = build(root())
+    for f in a.files:
+        n = os.path.relpath(resolve(f), CORPUS)
+        before = "" if roundtrip_ok(STATE + "/base-cli", n) else " (already so before your fix)"
+        print("same   " if roundtrip_ok(cli, n) else "CHANGED" + before, n)
 
 
 def cmd_word(a):
@@ -508,7 +597,7 @@ def diag():
 
 def show_rules(d, tag, limit=40):
     sc = base()["scores"]
-    r = [x for x in d["rules"] if not tag or tag in x["tags"]]
+    r = [x for x in d["rules"] if (not tag or tag in x["tags"]) and not x.get("dup") and x.get("state") in (None, "open")]
     r.sort(key=lambda x: -sum(sc[n][0] for n in x["docs"]))
     for x in r[:limit]:
         print(f"  {x['id']} [{len(x['docs'])} docs, {'/'.join(x['tags'])}] {x['rule'][:220]}")
@@ -519,6 +608,8 @@ QUOTA = 12
 
 def cmd_next(a):
     with diag() as d:
+        sc = base()["scores"]
+        d["todo"] = [x for x in d["todo"] if sc[x[0]][0] > OK]
         me = d["agents"].setdefault(a.agent, dict(doc=None, tag=None, done=0, t=time.time()))
         if not me["doc"]:
             if me["done"] >= QUOTA or not d["todo"]:
@@ -563,6 +654,11 @@ def cmd_report(a):
             if a.rule not in by:
                 sys.exit(f"no rule {a.rule}")
             r = by[a.rule]
+            if r.get("dup") in by:
+                r = by[r["dup"]]
+            if r.get("dup") or r.get("state") in ("merged", "skipped"):
+                sys.exit(f"{r['id']} is {r.get('dup') or r['state']}: report what is still wrong with --new")
+            r.setdefault("reports", []).append([doc, a.agent])
             r["docs"].append(doc)
             r["evidence"].append(f"{doc}: {a.evidence or ''}")
             if me["tag"] not in r["tags"]:
@@ -624,11 +720,18 @@ def cmd_task(a):
     print("\nEvidence:\n  " + "\n  ".join(x[:600] for x in r["evidence"][:8]))
 
 
-def close(agent, state, **k):
+def close(agent, state, left=None, **k):
     with diag() as d:
         r = next((r for r in d["rules"] if r.get("owner") == agent and r.get("state") == "open"), None)
         if r:
             r.update(state=state, end=time.time(), **k)
+            if left:
+                sc = base()["scores"]
+                new = {k: r[k] for k in ("quire", "code", "size", "tags")}
+                new.update(id=f"R{len(d['rules']) + 1}", rule=left, by=agent, evidence=r["evidence"][:3])
+                new["docs"] = [n for n in dict.fromkeys(r["docs"]) if sc[n][0] > OK]
+                new["note"] = f"Left over from {r['id']}, whose main part is merged as {k.get('commit')}."
+                d["rules"].append(new)
         return r
 
 
@@ -657,6 +760,9 @@ def cmd_baseline(_):
 def save_base(commit, h, s, cli):
     shutil.copy(cli, STATE + "/base-cli.new")
     os.replace(STATE + "/base-cli.new", STATE + "/base-cli")
+    os.makedirs(STATE + "/baselines", exist_ok=True)
+    with open(f"{STATE}/baselines/{commit}.json", "w") as f:
+        json.dump(dict(scores=s), f)
     with open(STATE + "/baseline.new", "w") as f:
         json.dump(dict(commit=commit, hashes=h, scores=s), f)
     os.replace(STATE + "/baseline.new", STATE + "/baseline.json")
@@ -691,29 +797,52 @@ def cmd_submit(a):
         if r.returncode:
             sys.exit(r.stdout + r.stderr)
     head = run("git", "rev-parse", "HEAD").stdout.strip()
+    t0 = time.time()
+    rec = dict(t=t0, wait=0, agent=os.path.basename(wt), commit=head[:9], msg=a.m)
+
+    def done(ok, why):
+        rec.update(ok=ok, why=why.splitlines()[0], secs=round(time.time() - rec["t"], 1))
+        with open(STATE + "/gate.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        print(("MERGED: " if ok else "REJECTED: ") + why)
+        if ok:
+            r = close(rec["agent"], "merged", a.left, commit=rec["commit"], gain=rec["gain"])
+            print(f"Now run `swarm.py task {rec['agent']}`." if r else "")
+        sys.exit(0 if ok else 1)
+
+    conflict = f"run `git merge {BRANCH}`, resolve, submit again (conflicts don't count as rejections)"
+    seen = set()
+
+    def conflicts():
+        """Fails at once, not after the wait, when this can't merge into what is there now."""
+        tip = run("git", "rev-parse", BRANCH).stdout.strip()
+        if tip not in seen:
+            seen.add(tip)
+            r = run("git", "merge-tree", "--write-tree", "--name-only", "--no-messages", tip, head)
+            if r.returncode == 1:
+                rec["early"] = True
+                done(False, f"merge conflict in {' '.join(r.stdout.split()[1:])}: {conflict}")
+
+    files = run("git", "diff", "--name-only", f"{BRANCH}...{head}").stdout.split()
+    if any(
+        f.startswith(("tools/", "tests/compat/", "."))
+        or f.endswith(("Cargo.toml", "Cargo.lock", "AGENTS.md"))
+        for f in files
+    ):
+        done(False, "touches tools, fixtures or manifests: " + " ".join(files))
+    if not any("/src/" in f for f in files):
+        done(False, "no source change")
+    if not any(
+        re.match(r"crates/[^/]+/tests/\w+\.rs$", f)
+        and run("git", "cat-file", "-e", f"{BRANCH}:{f}").returncode
+        for f in files
+    ):
+        done(False, "no regression test (add a NEW file in crates/<crate>/tests/)")
+    conflicts()
     build(wt)  # fail before queueing
-    t_queue = time.time()
     ensure_gate()
-    with lock("gate"):
-        t0 = time.time()
-        rec = dict(
-            t=t0,
-            wait=round(t0 - t_queue, 1),
-            agent=os.path.basename(wt),
-            commit=head[:9],
-            msg=a.m,
-        )
-
-        def done(ok, why):
-            rec.update(ok=ok, why=why.splitlines()[0], secs=round(time.time() - t0, 1))
-            with open(STATE + "/gate.jsonl", "a") as f:
-                f.write(json.dumps(rec) + "\n")
-            print(("MERGED: " if ok else "REJECTED: ") + why)
-            if ok:
-                r = close(rec["agent"], "merged", commit=rec["commit"], gain=rec["gain"])
-                print(f"Now run `swarm.py task {rec['agent']}`." if r else "")
-            sys.exit(0 if ok else 1)
-
+    with queue(conflicts):
+        rec.update(t=time.time(), wait=round(time.time() - t0, 1))
         git = lambda *x: run("git", *x, cwd=GATE_WT)
         git("merge", "--abort")
         git("checkout", "-q", "-f", "--detach", BRANCH)
@@ -722,92 +851,90 @@ def cmd_submit(a):
         b = base()
         if b["commit"] != old:
             done(False, "the baseline is stale; tell the coordinator")
-        files = git("diff", "--name-only", f"{old}...{head}").stdout.split()
-        if any(
-            f.startswith(("tools/", "tests/compat/", "."))
-            or f in ("Cargo.toml", "Cargo.lock", "AGENTS.md")
-            for f in files
-        ):
-            done(False, "touches tools, fixtures or manifests: " + " ".join(files))
-        if not any("/src/" in f for f in files):
-            done(False, "no source change")
-        if not any("/tests/" in f for f in files):
-            done(False, "no regression test (add a new file in crates/<crate>/tests/)")
         if git("merge", "-q", "--no-ff", "-m", a.m, head).returncode:
             c = git("diff", "--name-only", "--diff-filter=U").stdout.split()
             git("merge", "--abort")
-            done(
-                False,
-                f"merge conflict in {' '.join(c)}: run `git merge {BRANCH}`, resolve, submit again",
-            )
-        r = run(
-            "cargo", "build", "-q", "--profile", "fast", "-p", "quire-cli", cwd=GATE_WT
-        )
+            done(False, f"merge conflict in {' '.join(c)}: {conflict}")
+        r = run("cargo", "build", "-q", "--profile", "fast", "-p", "quire-cli", cwd=GATE_WT)
         if r.returncode:
             done(False, "doesn't build after merging\n" + r.stderr[-3000:])
         cli = GATE_WT + "/target/fast/quire-cli"
-        h = render(cli, list(b["hashes"]))
-        ch = {n: x for n, x in h.items() if x != b["hashes"][n]}
-        new = score_all(ch)
-        d = {n: min(b["scores"][n][0], 100) - min(v[0], 100) for n, v in new.items()}
-        gain = sum(x for x in d.values() if x > 0.3)
-        loss = -sum(x for x in d.values() if x < -0.3)
-        fixed = [n for n in new if b["scores"][n][0] > OK >= new[n][0]]
-        broke = [n for n in new if b["scores"][n][0] <= OK < new[n][0]]
-        rec.update(
-            changed=len(ch),
-            better=sum(x > 0.3 for x in d.values()),
-            worse=sum(x < -0.3 for x in d.values()),
-            gain=round(gain, 1),
-            loss=round(loss, 1),
-            fixed=len(fixed),
-            broke=len(broke),
-            hidden_gain=round(sum(x for n, x in d.items() if hidden(n) and x > 0.3), 1),
-            hidden_loss=round(
-                -sum(x for n, x in d.items() if hidden(n) and x < -0.3), 1
-            ),
+        # The tests run beside the scoring.
+        log = tempfile.TemporaryFile("w+")
+        tests = subprocess.Popen(
+            ["cargo", "test", "--workspace", "-q"],
+            cwd=GATE_WT, stdout=log, stderr=log, start_new_session=True,
         )
-        rep = [
-            f"changed {len(ch)} documents: {rec['better']} better (+{gain:.1f}), {rec['worse']} worse (-{loss:.1f}); {len(fixed)} now OK, {len(broke)} no longer OK"
-        ]
-        for n, x in sorted(d.items(), key=lambda x: x[1]):
-            if x < -0.3:
-                rep.append(
-                    f"  worse {b['scores'][n][0]:.1f}% -> {new[n][0]:.1f}%  "
-                    + ("(a hidden document)" if hidden(n) else n)
-                )
-        rep = "\n".join(rep[:16])
-        if gain < 1:
-            done(False, "no measurable improvement; " + rep)
-        if loss > gain / 3 or len(broke) > len(fixed) / 4 + (gain > 20 * loss):
-            done(False, "too many regressions; " + rep)
-        some = sorted(ch)[:: max(1, len(ch) // 80)]
-        with ThreadPoolExecutor(WORKERS) as e:
-            bad = [
-                n
-                for n, ok in zip(some, e.map(lambda n: roundtrip_ok(cli, n), some))
-                if not ok
-            ]
-        bad = [n for n in bad if roundtrip_ok(STATE + "/base-cli", n)]
-        if bad:
-            done(
-                False,
-                "saving and reopening now changes: "
-                + " ".join("(hidden)" if hidden(n) else n for n in bad[:5]),
-            )
-        r = run("cargo", "test", "--workspace", "-q", cwd=GATE_WT)
-        if r.returncode:
-            done(
-                False,
-                "cargo test fails after merging\n" + (r.stdout + r.stderr)[-4000:],
-            )
+        try:
+            rep, h, new = judge(a, rec, b, cli, done)
+            if tests.wait():
+                log.seek(0)
+                done(False, "cargo test fails after merging\n" + log.read()[-4000:])
+        finally:
+            if tests.poll() is None:
+                os.killpg(tests.pid, signal.SIGKILL)
+                tests.wait()
         rev = git("rev-parse", "HEAD").stdout.strip()
         # update-ref, not `branch -f`: that refuses while another worktree has the branch checked out.
         if git("update-ref", f"refs/heads/{BRANCH}", rev, old).returncode:
             done(False, f"could not move {BRANCH}; tell the coordinator")
-        b["hashes"].update(ch), b["scores"].update({n: list(v) for n, v in new.items()})
+        b["hashes"].update(h), b["scores"].update({n: list(v) for n, v in new.items()})
         save_base(rev, b["hashes"], b["scores"], cli)
         done(True, rep)
+
+
+def judge(a, rec, b, cli, done):
+    """Scores the whole corpus; returns (report, changed hashes, their scores) or rejects."""
+    h = {n: x for n, x in render(cli, list(b["hashes"])).items() if x != b["hashes"][n]}
+    new = score_all(h)
+    was = lambda n: min(b["scores"][n][0], 100)
+    d = {n: was(n) - min(v[0], 100) for n, v in new.items()}
+    up = lambda f=lambda n: True: sum(x for n, x in d.items() if x > 0.3 and f(n))
+    down = lambda f=lambda n: True: -sum(x for n, x in d.items() if x < -0.3 and f(n))
+    gain, loss = up(), down()
+    fixed = [n for n in new if was(n) > OK >= new[n][0]]
+    broke = [n for n in new if was(n) <= OK < new[n][0]]
+    rec.update(
+        changed=len(h),
+        better=sum(x > 0.3 for x in d.values()),
+        worse=sum(x < -0.3 for x in d.values()),
+        gain=round(gain, 1),
+        loss=round(loss, 1),
+        fixed=len(fixed),
+        broke=len(broke),
+        hidden_gain=round(up(hidden), 1),
+        hidden_loss=round(down(hidden), 1),
+    )
+    rep = [
+        f"changed {len(h)} documents: {rec['better']} better (+{gain:.1f}), {rec['worse']} worse (-{loss:.1f}); {len(fixed)} now OK, {len(broke)} no longer OK"
+    ]
+    for n, x in sorted(d.items(), key=lambda x: x[1]):
+        if x < -0.3:
+            rep.append(f"  worse {was(n):.1f}% -> {new[n][0]:.1f}%  " + ("(a hidden document)" if hidden(n) else n))
+    rep = "\n".join(rep[:16])
+    if gain < 1:
+        done(False, "no measurable improvement; " + rep)
+    if loss > gain / 4:
+        done(False, "too many regressions; " + rep)
+    # A document that breaks or clearly worsens has to be understood, however large the gain.
+    hurt = [n for n in new if d[n] < -5 or n in broke and d[n] < -0.5]
+    if any(map(hidden, hurt)) and down(hidden) > up(hidden):
+        done(False, "hidden documents get worse: the rule is probably narrower than your fix; " + rep)
+    stem = lambda n: os.path.splitext(os.path.basename(n))[0]
+    ask = [n for n in hurt if not hidden(n) and stem(n) not in (a.worse or "")]
+    if ask:
+        done(
+            False,
+            f"these break or lose over 5 points: {' '.join(ask)}\n`look` at each. If your fix is wrong for them, narrow it. Only if they were already wrong for another reason, submit again with --worse 'NAME: that reason' for each.\n{rep}",
+        )
+    rec["excuse"] = a.worse
+    some = sorted(h)[:: max(1, len(h) // 80)]
+    with ThreadPoolExecutor(WORKERS) as e:
+        bad = [n for n, ok in zip(some, e.map(lambda n: roundtrip_ok(cli, n), some)) if not ok]
+    bad = [n for n in bad if roundtrip_ok(STATE + "/base-cli", n)]
+    if bad:
+        done(False, "saving and reopening now changes: " + " ".join("(hidden)" if hidden(n) else n for n in bad[:5]))
+    return rep, h, new
 
 
 p = argparse.ArgumentParser(
@@ -824,8 +951,14 @@ x = sp.add_parser("look")
 )
 x = sp.add_parser("word")
 x.add_argument("files", nargs="+")
+x = sp.add_parser("probe")
+x.add_argument("files", nargs="+"), x.add_argument("-n", type=int, default=60)
+x = sp.add_parser("roundtrip")
+x.add_argument("files", nargs="+")
 x = sp.add_parser("submit")
 x.add_argument("-m", required=True)
+x.add_argument("--worse", help="'NAME: why' for each document that breaks or loses over 5 points")
+x.add_argument("--left", help="what Word does that this fix doesn't cover yet: goes back on the list")
 x = sp.add_parser("next")
 x.add_argument("agent")
 x = sp.add_parser("report")
@@ -842,4 +975,6 @@ x.add_argument("feature", nargs="?")
 sp.add_parser("baseline"), sp.add_parser("summary")
 if __name__ == "__main__":
     a = p.parse_args()
+    if a.cmd not in ("submit", "baseline"):
+        os.nice(10)  # the gate is what everybody waits for
     globals()["cmd_" + a.cmd](a)
