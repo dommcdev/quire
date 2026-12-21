@@ -1594,6 +1594,7 @@ fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, eve
 }
 
 struct Paginator<'a> {
+    vertical: bool,
     doc: &'a Document,
     out: DocLayout,
     sect: Arc<Section>,
@@ -1696,7 +1697,11 @@ impl<'a> Paginator<'a> {
             return;
         }
         let (left, total_twips) = if let Some(p) = self.out.pages.last() {
-            (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+            if p.vertical {
+                (p.margin_top, ((p.h - p.margin_top - p.margin_bottom) * 20.0).round() as i32)
+            } else {
+                (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+            }
         } else {
             let (ml, mr, _, _) = self.sect.effective_margins(false, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
             (pt(ml), self.sect.page_w - ml - mr)
@@ -2204,8 +2209,17 @@ impl<'a> Paginator<'a> {
                 page.items.push(Item::Line { x: (x1 - tw).max(0.0), y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
             }
         }
+        // Word's strict "rl" and transitional "tbRl" use the same clockwise body
+        // axes. Borders and running heads stay in physical page coordinates.
+        page.vertical = self.vertical;
+        if page.vertical {
+            page.margin_top = top;
+            page.margin_bottom = h - bottom;
+            top = pt(mr);
+            bottom = w - pt(ml);
+            page.hf_items = std::mem::take(&mut page.items);
+        }
         self.out.pages.push(page);
-        let _ = text_w;
         self.set_columns();
         self.top = top;
         self.bottom = bottom.max(top + 36.0);
@@ -3640,7 +3654,7 @@ impl<'a> Paginator<'a> {
             let pt = units::twips_to_pt;
             let x = page.margin_left;
             let w = (page.w - page.margin_left - page.margin_right).max(1.0);
-            let mut hf_items = Vec::new();
+            let mut hf_items = std::mem::take(&mut self.out.pages[pi].hf_items);
             if let Some(i) = header
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {
@@ -3678,6 +3692,7 @@ impl<'a> Paginator<'a> {
 
 pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
     let mut p = Paginator {
+        vertical: false,
         doc,
         out: DocLayout::default(),
         sect: doc.final_section.clone(),
@@ -3724,7 +3739,16 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         if p.stopped_early {
             break;
         }
+        // A quarter turn handles sideways text. Upright East Asian glyphs need
+        // vertical advances and substitutions before the page can be turned.
+        p.vertical = pageless_w.is_none()
+            && sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
+                .and_then(|(_, tail)| tail.split_once('>'))
+                .is_some_and(|(tag, _)| tag.contains("w:val=\"rl\"") || tag.contains("w:val=\"tbRl\""))
+            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para)
+                if para.objects.is_empty() && !para.text.chars().any(crate::shape::is_east_asian)));
         p.begin_section(eng, si as u32, sect);
+        eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
         // (Into a section of columns too: measured in Word.)
@@ -3737,6 +3761,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         } else {
             p.place_range(eng, range.clone(), &mut counter);
         }
+        eng.shaper.vertical = false;
         if !p.stopped_early && doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty() {
             let mut ids = Vec::new();
             for bi in range.clone() {

@@ -541,7 +541,15 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
         }
         ctx.items(&mut s, &page.hf_items);
+        if page.vertical {
+            s.push_transform(&Transform::from_translate(page.w, 0.0));
+            s.push_transform(&Transform::from_rotate(90.0));
+        }
         ctx.items(&mut s, &page.items);
+        if page.vertical {
+            s.pop();
+            s.pop();
+        }
         s.finish();
         p.finish();
     }

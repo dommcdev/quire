@@ -548,7 +548,18 @@ pub fn page_content(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f3
         out.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
     }
     draw_items(host, &page.hf_items, k, out, !editing_hf);
-    draw_items(host, &page.items, k, out, editing_hf);
+    draw_body(host, page, k, out, editing_hf);
+}
+
+fn draw_body(host: &dyn Host, page: &Page, k: f32, out: &mut Vec<El>, fade: bool) {
+    if page.vertical {
+        let mut body = Vec::new();
+        draw_items(host, &page.items, k, &mut body, fade);
+        // Turn around (w/2, w/2) so the origin lands at the top right.
+        out.push(el().absolute(0.0, 0.0).size(page.w * k, page.w * k).rotate(std::f32::consts::FRAC_PI_2).children(body).inert());
+    } else {
+        draw_items(host, &page.items, k, out, fade);
+    }
 }
 
 /// A whole page as one element `page.w * k` by `page.h * k`, for viewing (as printed: nothing faded).
@@ -558,7 +569,7 @@ pub fn page_el(host: &dyn Host, page: &Page, page_color: Option<Rgb>, k: f32) ->
         kids.push(rect(0.0, 0.0, page.w, page.h, fill_rgb(bg), k));
     }
     draw_items(host, &page.hf_items, k, &mut kids, false);
-    draw_items(host, &page.items, k, &mut kids, false);
+    draw_body(host, page, k, &mut kids, false);
     el().size(page.w * k, page.h * k).fill(self::page(page_color.map(|c| c.0))).clip_soft(0.0).children(kids)
 }
 
