@@ -457,9 +457,9 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
 fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
     for part in &d.parts {
         let [rx, ry, rw, rh] = part.rect;
-        let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+        let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
         if let Some(media) = &part.image {
-            out.push(image_el(host, media, None, px, py, pw, ph, k));
+            out.push(image_el(host, media, None, px, py, pw.max(0.1), ph.max(0.1), k));
         }
         let mut sh = rune::Shape::new();
         let contours = quire_layout::geom::part_contours(part, pw * k, ph * k);

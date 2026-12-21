@@ -416,6 +416,7 @@ pub fn geom(s: &Shape, w: f32, h: f32) -> Geom {
     let vals: Vec<f32> = match s.kind {
         2 => vec![adj(0, 3600)],
         5 => vec![adj(0, 10800)],
+        9 => vec![adj(0, 5400) * w / short],
         // Arrows: where the head starts along the arrow, and the shaft's edge across it.
         13 => vec![1.0 - 2.0 * adj(1, 5400), (1.0 - adj(0, 16200)) * w / short],
         66 => vec![1.0 - 2.0 * adj(1, 5400), adj(0, 5400) * w / short],
