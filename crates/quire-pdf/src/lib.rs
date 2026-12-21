@@ -537,7 +537,7 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let settings = PageSettings::from_wh(page.w, page.h).ok_or("bad page size")?;
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
-        if let Some(bg) = doc.settings.page_color() {
+        if let Some(bg) = doc.settings.print_page_color() {
             fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
         }
         ctx.items(&mut s, &page.hf_items);
