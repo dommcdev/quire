@@ -167,8 +167,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
 #[allow(clippy::too_many_arguments)]
 fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
-    let left = x + g.left;
-    let w = (pl.width - g.left - g.right).max(0.0);
+    // A hanging first line (and its label) sits inside the box (Word).
+    let hang = g.first.min(0.0);
+    let left = x + g.left + if g.bidi { 0.0 } else { hang };
+    let w = (pl.width - g.left - g.right - hang).max(0.0);
     let b = &g.borders;
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
@@ -2744,8 +2746,14 @@ impl<'a> Paginator<'a> {
         } else {
             0.0
         };
+        // How far up a paragraph that is only a break draws its bare line, though its space before
+        // still counts for what fits on the page.
+        let bare = self.pageless_w.is_none() && !pl.lines.is_empty() && only_break(&pl, 0);
+        let bare_up = if self.at_top { before } else { before - gap_with(self.prev.as_ref(), &pl, 0.0) };
         let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
-        self.y += join.top_pad;
+        if !bare {
+            self.y += join.top_pad;
+        }
         if let Some((cap_txt, cap_style, cap_w, cap_h, cap_space, kind)) = drop_cap_draw {
             let cap_x = match kind {
                 DropCapKind::Drop => self.col_x + g.left,
@@ -2925,9 +2933,10 @@ impl<'a> Paginator<'a> {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
-                if start < lead {
+                if start < lead || (start == 0 && bare) {
                     if let Some(color) = g.shading {
-                        decor.push(Item::Rect { x: self.col_x + g.left, y: self.y, w: (pl.width - g.left - g.right).max(0.0), h: bottom_y - self.y, color });
+                        let left = g.left + g.first.min(0.0);
+                        decor.push(Item::Rect { x: self.col_x + left, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0), h: bottom_y - self.y, color });
                     }
                 } else {
                     para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, &join, &mut decor);
