@@ -275,6 +275,14 @@ pub(crate) struct Excl {
     poly: bool,
 }
 
+impl Excl {
+    /// Lines starting above this keep clear. A line whose top is right at the object's bottom still
+    /// goes beside it, one a twip lower doesn't (measured in Word).
+    fn wrap_bottom(&self) -> f32 {
+        if self.full || self.poly { self.y1 } else { self.y1 + units::twips_to_pt(1) / 2.0 }
+    }
+}
+
 /// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
 /// paragraph's `extra` and read here. Lengths in points.
 pub(crate) struct TextFrame {
@@ -683,10 +691,7 @@ fn floating_images(
                 // (A wrap polygon already takes in the effects.)
                 polygon_excls(x, y, w, h, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
             } else {
-                // A line whose top is right at the object's bottom still goes beside it, one a twip
-                // lower doesn't (measured in Word).
-                let touch = if a.wrap == Wrap::TopBottom { 0.0 } else { units::twips_to_pt(1) / 2.0 };
-                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1] + touch, full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
         }
     }
@@ -1374,10 +1379,10 @@ fn layout_unpaged_impl(
                     let span = pl.height + 1.0;
                     let bands: Vec<Band> = box_excl
                         .iter()
-                        .filter(|e| e.y1 > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
+                        .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                         .map(|e| Band {
                             top: e.y0 - py,
-                            bottom: e.y1 - py,
+                            bottom: e.wrap_bottom() - py,
                             left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
                             right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
                             largest_only: e.side == WrapSide::Largest,
@@ -2208,10 +2213,10 @@ impl<'a> Paginator<'a> {
             let bands: Vec<Band> = self
                 .excl
                 .iter()
-                .filter(|e| e.y1 > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+                .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
                 .map(|e| Band {
                     top: e.y0 - y,
-                    bottom: e.y1 - y,
+                    bottom: e.wrap_bottom() - y,
                     left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
                     right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
                     largest_only: e.side == WrapSide::Largest,
