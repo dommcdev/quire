@@ -2487,10 +2487,17 @@ impl<'a> Paginator<'a> {
             return;
         }
         self.page_in_section = 0;
-        if matches!(sect.start, SectionStart::EvenPage | SectionStart::OddPage) && !self.out.pages.is_empty() {
+        if matches!(sect.start, SectionStart::EvenPage | SectionStart::OddPage) {
             let want_even = sect.start == SectionStart::EvenPage;
             if (self.next_number % 2 == 0) != want_even {
-                self.new_page(eng, true);
+                // On the first section Word doesn't emit a leading blank page; it bumps the first
+                // page's number to match the requested parity, which also drives mirrored margins
+                // and even/odd headers/footers (measured in Word).
+                if self.out.pages.is_empty() {
+                    self.next_number += 1;
+                } else {
+                    self.new_page(eng, true);
+                }
             }
         }
         self.new_page(eng, true);
