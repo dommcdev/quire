@@ -744,6 +744,8 @@ pub struct RowProps {
     pub grid_after: u16,
     /// Row alignment (`w:trPr/w:jc`; kept in `extra` verbatim).
     pub align: Option<Align>,
+    /// Row cell spacing (`w:trPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
@@ -762,6 +764,8 @@ pub struct TableProps {
     pub align: Option<Align>,
     pub indent: Option<Twips>,
     pub borders: Option<Borders>,
+    /// Cell spacing (`w:tblPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     pub cell_margins: Margins,
     pub fixed_layout: bool,
     pub shading: Option<Rgb>,
