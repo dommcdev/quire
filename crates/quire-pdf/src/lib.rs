@@ -225,8 +225,10 @@ impl Ctx<'_> {
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
-                if let Some(h) = st.highlight {
-                    fill_rect(s, x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, h);
+                if let Some(c) = st.highlight
+                    && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
+                {
+                    fill_rect(s, pp.x + x, baseline + y, w, h, c);
                 }
                 let t = sh.text[f.bytes.start as usize..f.bytes.end as usize].to_owned();
                 self.text(s, &t, st, x, baseline);

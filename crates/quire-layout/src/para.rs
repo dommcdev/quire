@@ -799,8 +799,10 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             if shaped.styles[c.style as usize].hidden {
                 continue;
             }
+            // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
+            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
             match c.kind {
-                Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
+                _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;

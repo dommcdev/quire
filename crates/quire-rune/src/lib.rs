@@ -282,8 +282,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
-            if let Some(h) = st.highlight {
-                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, fill_rgb(h), k));
+            if let Some(c) = st.highlight
+                && let Some((x, y, w, h)) = quire_layout::highlight_box(pl, f)
+            {
+                out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
             }
             let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
             let s = &sh.text[fa..fb];
