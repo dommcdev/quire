@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
-    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false };
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), default_graphic: None, lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false };
     r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
     r.doc.numbering = Arc::new(Numbering::default());
     if let Some(st) = &styles {
@@ -117,6 +117,8 @@ struct Reader<'a> {
     parts: &'a HashMap<String, Blob>,
     auto: HashMap<String, OdfStyle>,
     named: HashMap<String, OdfStyle>,
+    /// The default graphic style's properties.
+    default_graphic: Option<El>,
     lists: HashMap<String, El>,
     doc: Document,
     /// List style name → numId.
@@ -249,6 +251,9 @@ impl Reader<'_> {
                         let st = self.read_style(e);
                         self.named.insert(n.to_owned(), st);
                     }
+                }
+                "style:default-style" if e.attr("style:family") == Some("graphic") => {
+                    self.default_graphic = e.child("style:graphic-properties").cloned();
                 }
                 "style:default-style" if e.attr("style:family") == Some("paragraph") => {
                     let st = self.read_style(e);
@@ -799,20 +804,24 @@ impl Reader<'_> {
                                     fill = Some(None);
                                 }
                             }
-                            if let (Some(a), Some((rad, tx, ty))) = (dr.anchor.as_mut(), c.attr("draw:transform").and_then(parse_rotate_translate)) {
-                                // ODF turns the frame about its top-left corner, then moves it; the
-                                // model keeps the unturned box, turned clockwise about its centre.
-                                let (w, h) = (w_pt as f64, h_pt as f64);
-                                let (sn, cs) = (rad.sin(), rad.cos());
-                                let (cx, cy) = (w / 2.0 * cs + h / 2.0 * sn + tx, -w / 2.0 * sn + h / 2.0 * cs + ty);
-                                a.x = ((cx - w / 2.0) * 12_700.0) as i64;
-                                a.y = ((cy - h / 2.0) * 12_700.0) as i64;
-                                a.align_x = None;
-                                a.align_y = None;
-                                let deg = (-rad.to_degrees()).rem_euclid(360.0) as f32;
-                                dr.parts[0].rot = deg;
-                                dr.source_xml = dr.source_xml.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{}\">", (deg * 60_000.0).round() as i64), 1).into();
-                            }
+                            // Word pads the text only as told, and lets a "no-wrap" frame (LibreOffice's
+                            // default style) be as wide as its text instead of `svg:width`.
+                            let chain = self.graphic_props(c);
+                            let g = |n: &str| chain.iter().find_map(|g| g.attr(n));
+                            let pad = |side: &str| g(&format!("fo:padding-{side}")).or_else(|| g("fo:padding")).and_then(parse_length_twips).map_or(0.0, |t| t as f32 / 20.0);
+                            dr.parts[0].insets = ["left", "top", "right", "bottom"].map(pad);
+                            dr.parts[0].no_wrap = g("fo:wrap-option") == Some("no-wrap");
+                            let [l, t, r, b] = dr.parts[0].insets.map(units::pt_to_emu);
+                            let wrap = if dr.parts[0].no_wrap { "none" } else { "square" };
+                            dr.source_xml = dr
+                                .source_xml
+                                .replacen(
+                                    "<wps:bodyPr lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" wrap=\"square\"",
+                                    &format!("<wps:bodyPr lIns=\"{l}\" tIns=\"{t}\" rIns=\"{r}\" bIns=\"{b}\" wrap=\"{wrap}\""),
+                                    1,
+                                )
+                                .into();
+                            turn_frame(c, &mut dr);
                             // The saved XML takes the anchor and fill too.
                             crate::docx::patch_shape_geometry(&mut dr, fill);
                             let p = paras.last_mut().expect("paragraph");
@@ -830,6 +839,7 @@ impl Reader<'_> {
                                 Some("ellipse") => "ellipse",
                                 Some("diamond") => "diamond",
                                 Some("right-arrow") => "rightArrow",
+                                Some("down-arrow") => "downArrow",
                                 Some("star5") => "star5",
                                 _ => "rect",
                             },
@@ -841,7 +851,10 @@ impl Reader<'_> {
                         let mut box_blocks = Vec::new();
                         self.read_blocks(c, &mut box_blocks, None);
                         let label: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
-                        let dr = crate::docx::preset_shape(prst, &label.join("\n"), w_pt, h_pt, fill, stroke, 1.0);
+                        let mut dr = crate::docx::preset_shape(prst, &label.join("\n"), w_pt, h_pt, fill, stroke, 1.0);
+                        dr.anchor = self.frame_anchor(c);
+                        turn_frame(c, &mut dr);
+                        crate::docx::patch_shape_geometry(&mut dr, None);
                         let p = paras.last_mut().expect("paragraph");
                         let at = p.len();
                         p.insert_object(at, Inline::Shape(Arc::new(dr)), &Arc::new(base.clone()));
@@ -870,15 +883,22 @@ impl Reader<'_> {
         ))
     }
 
-    /// A frame's anchored placement (`None`: in line with text).
-    fn frame_anchor(&self, f: &El) -> Option<Anchor> {
-        // Graphic properties inherit from the parent styles ("Graphics", "Frame").
+    /// A frame's graphic properties, nearest first: its style's, the parent styles' ("Graphics",
+    /// "Frame") and the default style's.
+    fn graphic_props(&self, f: &El) -> Vec<&El> {
         let mut chain = Vec::new();
         let mut st = f.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n)));
         while let Some(s) = st.filter(|_| chain.len() < 8) {
-            chain.extend(s.graphic.clone());
+            chain.extend(s.graphic.as_ref());
             st = s.parent.as_deref().and_then(|n| self.named.get(n));
         }
+        chain.extend(self.default_graphic.as_ref());
+        chain
+    }
+
+    /// A frame's anchored placement (`None`: in line with text).
+    fn frame_anchor(&self, f: &El) -> Option<Anchor> {
+        let chain = self.graphic_props(f);
         let g = |n: &str| chain.iter().find_map(|g| g.attr(n)).map(str::to_owned);
         match f.attr("text:anchor-type") {
             Some("as-char") | None => None,
@@ -1366,6 +1386,23 @@ fn mathml_to_omml(e: &El, out: &mut String) {
             }
         }
     }
+}
+
+/// Turns and moves an anchored frame as its `draw:transform` says. ODF turns the frame about its
+/// top-left corner, then moves it; the model keeps the unturned box, turned clockwise about its
+/// centre.
+fn turn_frame(f: &El, dr: &mut Drawing) {
+    let (w, h) = (units::emu_to_pt(dr.cx) as f64, units::emu_to_pt(dr.cy) as f64);
+    let (Some(a), Some((rad, tx, ty))) = (dr.anchor.as_mut(), f.attr("draw:transform").and_then(parse_rotate_translate)) else { return };
+    let (sn, cs) = (rad.sin(), rad.cos());
+    let (cx, cy) = (w / 2.0 * cs + h / 2.0 * sn + tx, -w / 2.0 * sn + h / 2.0 * cs + ty);
+    a.x = ((cx - w / 2.0) * 12_700.0) as i64;
+    a.y = ((cy - h / 2.0) * 12_700.0) as i64;
+    a.align_x = None;
+    a.align_y = None;
+    let deg = (-rad.to_degrees()).rem_euclid(360.0) as f32;
+    dr.parts[0].rot = deg;
+    dr.source_xml = dr.source_xml.replacen("<a:xfrm>", &format!("<a:xfrm rot=\"{}\">", (deg * 60_000.0).round() as i64), 1).into();
 }
 
 /// `draw:transform="rotate (a) translate (x y)"`: the angle (radians, counter-clockwise) and the
