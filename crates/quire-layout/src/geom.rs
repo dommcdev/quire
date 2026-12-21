@@ -529,11 +529,20 @@ fn flatten(d: &str, sx: f32, sy: f32) -> Vec<(Vec<[f32; 2]>, bool)> {
 
 /// The part's contours in a `w`×`h` box at the origin, rotated and flipped about its centre.
 pub fn part_contours(part: &ShapePart, w: f32, h: f32) -> Vec<Contour> {
-    let mut cs: Vec<Contour> = match &part.geom {
-        Geom::Preset(name, adj) => eval_preset(name, adj, w, h),
+    part_paths(part, w, h).into_iter().flatten().collect()
+}
+
+/// Custom subpaths share an even-odd fill within one source path. Preset contours
+/// retain their individual fills and shading.
+pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
+    let mut paths: Vec<Vec<Contour>> = match &part.geom {
+        Geom::Preset(name, adj) => eval_preset(name, adj, w, h)
+            .into_iter()
+            .map(|c| vec![c])
+            .collect(),
         Geom::Paths(paths) => paths
             .iter()
-            .flat_map(|(pw, ph, d, fill, stroke)| {
+            .map(|(pw, ph, d, fill, stroke)| {
                 let (sx, sy) = (
                     if *pw > 0.0 { w / pw } else { 1.0 },
                     if *ph > 0.0 { h / ph } else { 1.0 },
@@ -547,12 +556,13 @@ pub fn part_contours(part: &ShapePart, w: f32, h: f32) -> Vec<Contour> {
                         stroke: *stroke,
                         fill_mod: FillMod::Norm,
                     })
+                    .collect()
             })
             .collect(),
     };
     let (cx, cy) = (w / 2.0, h / 2.0);
     let (sin, cos) = part.rot.to_radians().sin_cos();
-    for c in &mut cs {
+    for c in paths.iter_mut().flatten() {
         for p in &mut c.points {
             let (mut x, mut y) = (p[0] - cx, p[1] - cy);
             if part.flip_h {
@@ -564,7 +574,19 @@ pub fn part_contours(part: &ShapePart, w: f32, h: f32) -> Vec<Contour> {
             *p = [cx + x * cos - y * sin, cy + x * sin + y * cos];
         }
     }
-    cs
+    paths
+}
+
+/// Take a solid compound fill once, leaving the individual outlines for stroking.
+pub fn take_compound_fill(part: &ShapePart, contours: &mut [Contour]) -> Option<u32> {
+    let color = part.fill?;
+    if contours.len() < 2 || !contours[0].fill || part.effects.gradient.is_some() {
+        return None;
+    }
+    for c in contours {
+        c.fill = false;
+    }
+    Some(color)
 }
 
 /// Samples a `LinearGradient` at `t` in `0.0..=1.0`, returning `0xRRGGBBAA`.
