@@ -1409,6 +1409,11 @@ impl Settings {
     pub fn page_color(&self) -> Option<Rgb> {
         self.background.filter(|_| !self.hide_background)
     }
+
+    /// Word exports the page colour to PDF even when `w:displayBackgroundShape` is off.
+    pub fn print_page_color(&self) -> Option<Rgb> {
+        self.background
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
