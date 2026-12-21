@@ -23,6 +23,35 @@ pub(crate) struct Prev {
     after_auto: bool,
 }
 
+impl Prev {
+    /// The mark ending a table row, for the text after the table: contextual spacing goes by the
+    /// paragraph before in the document, and row marks have the default style (measured in Word).
+    fn row_mark(doc: &Document) -> Prev {
+        Prev { style: row_mark_style(doc), ..Default::default() }
+    }
+}
+
+/// The style of the mark that ends each table row: the default paragraph style.
+pub(crate) fn row_mark_style(doc: &Document) -> Option<Arc<str>> {
+    doc.styles.para_style_id(&ParaProps::default()).map(Into::into)
+}
+
+/// The style of a block's first paragraph, a table's being its first cell's.
+pub(crate) fn first_style(doc: &Document, b: Option<&Block>) -> Option<Arc<str>> {
+    match b? {
+        Block::Para(p) => doc.styles.para_style_id(&p.props).map(Into::into),
+        Block::Table(t) => first_style(doc, t.rows.first()?.cells.first()?.blocks.first()),
+    }
+}
+
+/// The style of a block's last paragraph, a table's being the mark of its last row.
+pub(crate) fn last_style(doc: &Document, b: Option<&Block>) -> Option<Arc<str>> {
+    match b? {
+        Block::Para(p) => doc.styles.para_style_id(&p.props).map(Into::into),
+        Block::Table(_) => row_mark_style(doc),
+    }
+}
+
 /// How a bordered paragraph sits in its box: Word draws one box around consecutive paragraphs
 /// with the same borders, `between` lines inside it, and keeps each border's width and padding
 /// clear of the text. `gap_above` is the spacing to the previous paragraph of the box, which its
@@ -1090,7 +1119,27 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None])
+}
+
+/// Lays out a table cell's text. `around` has the styles of the paragraphs just before and after
+/// it in the document, whatever cell or row they're in: contextual spacing goes by them (measured
+/// in Word).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_cell(
+    eng: &mut Engine,
+    doc: &Document,
+    blocks: &[Block],
+    story: Story,
+    prefix: &Path,
+    width: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    frame: Option<&Frame>,
+    items: &mut Vec<Item>,
+    around: [Option<Arc<str>>; 2],
+) -> f32 {
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around)
 }
 
 fn layout_unpaged_impl(
@@ -1105,12 +1154,13 @@ fn layout_unpaged_impl(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
     allow_text_frames: bool,
+    [style_before, style_after]: [Option<Arc<str>>; 2],
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
     let in_cell = prefix.len() >= 3;
     let mut y = 0.0f32;
-    let mut prev: Option<Prev> = None;
+    let mut prev = style_before.is_some().then(|| Prev { style: style_before.clone(), ..Default::default() });
     let mut pending_after = 0.0f32;
     let mut box_excl: Vec<Excl> = Vec::new();
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
@@ -1163,6 +1213,7 @@ fn layout_unpaged_impl(
                         frame,
                         &mut frame_items,
                         false,
+                        [None, None],
                     );
                     if tf.w <= 0.0 {
                         let widest = frame_items
@@ -1192,6 +1243,7 @@ fn layout_unpaged_impl(
                                 frame,
                                 &mut frame_items,
                                 false,
+                                [None, None],
                             );
                         } else {
                             frame_width = width;
@@ -1256,7 +1308,7 @@ fn layout_unpaged_impl(
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
                 let gap = if i == 0 {
                     // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
-                    if pl.geom.before_auto && in_cell { 0.0 } else { pl.geom.before }
+                    if pl.geom.before_auto && in_cell { 0.0 } else { gap_before(prev.as_ref(), &pl) }
                 } else {
                     gap_before(prev.as_ref(), &pl)
                 };
@@ -1300,7 +1352,11 @@ fn layout_unpaged_impl(
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
                 y += pl.height + join.bottom_pad;
                 // ...and auto spacing after its last one.
-                pending_after = if pl.geom.after_auto && in_cell && i + 1 == blocks.len() { 0.0 } else { pl.geom.after };
+                let last = i + 1 == blocks.len();
+                // A table or another cell follows: contextual spacing has no gap to share with it.
+                let next = if last { style_after.clone() } else { first_style(doc, blocks.get(i + 1).filter(|b| matches!(b, Block::Table(_)))) };
+                let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
+                pending_after = if joined || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if in_cell && t.props.float.is_some() => {
@@ -1308,7 +1364,7 @@ fn layout_unpaged_impl(
                 // margin anchors to it) and the cell's text wraps around it.
                 let f = t.props.float.as_ref().expect("float");
                 let pt = units::twips_to_pt;
-                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame);
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
                 let x = match f.x_align {
@@ -1336,14 +1392,14 @@ fn layout_unpaged_impl(
             Block::Table(t) => {
                 y += pending_after;
                 pending_after = 0.0;
-                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame);
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 for row in &tl.rows {
                     for it in &row.items {
                         items.push(offset(it, tl.x, y));
                     }
                     y += row.height;
                 }
-                prev = None;
+                prev = Some(Prev::row_mark(doc));
             }
         }
     }
@@ -1720,6 +1776,9 @@ impl<'a> Paginator<'a> {
                 Block::Table(t) => {
                     self.carry = None;
                     self.place_table(eng, t, path, counter);
+                    if t.props.float.is_none() && !self.at_top {
+                        self.prev = Some(Prev::row_mark(doc));
+                    }
                 }
             }
             i += 1;
@@ -3149,13 +3208,15 @@ impl<'a> Paginator<'a> {
             self.new_page(eng, true);
             self.after_pg_brk = true;
         }
-        if !self.at_top {
+        let joined = |p: &Prev| p.contextual && p.style == first_style(doc, t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.blocks.first()));
+        if !self.at_top && !self.prev.as_ref().is_some_and(joined) {
             self.y += self.pending_after;
         }
         self.pending_after = 0.0;
         self.prev = None;
         let fr = self.frame();
-        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr));
+        let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
+        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the
         // text (Word), so it takes the flow's path.

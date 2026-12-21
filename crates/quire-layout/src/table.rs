@@ -1,9 +1,11 @@
 //! Table layout: grid columns, cell content laid out unpaged, row heights, vertical merges,
 //! shading and borders. Rows are returned separately so pagination can move them as units.
 
+use std::sync::Arc;
+
 use quire_model::*;
 
-use crate::flow::{Frame, layout_unpaged, offset};
+use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, offset, row_mark_style};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -291,9 +293,10 @@ pub(crate) fn layout_table(
     counter: &mut Counter,
     page_info: Option<&crate::fields::PageInfo>,
     page_frame: Option<&Frame>,
+    style_before: Option<Arc<str>>,
 ) -> TableOut {
     let was_in_cell = std::mem::replace(&mut eng.in_cell, true);
-    let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame);
+    let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame, style_before);
     eng.in_cell = was_in_cell;
     out
 }
@@ -309,6 +312,7 @@ fn layout_table_inner(
     counter: &mut Counter,
     page_info: Option<&crate::fields::PageInfo>,
     page_frame: Option<&Frame>,
+    style_before: Option<Arc<str>>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
     let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
@@ -546,6 +550,7 @@ fn layout_table_inner(
         let mut cells = Vec::new();
         let mut col = row.props.grid_before as usize;
         let mut row_h: f32 = 0.0;
+        let mark = row_mark_style(doc);
         for (ci, cell) in row.cells.iter().enumerate() {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             let cw = col_x[(col + span).min(ncols)] - col_x[col.min(ncols)];
@@ -590,7 +595,13 @@ fn layout_table_inner(
                     content_h = layout_unpaged(eng, doc, blocks, story, &prefix, avail_len, counter, page_info, None, &mut items);
                     row_h = row_h.max(avail_len + mt + mb);
                 } else {
-                    content_h = layout_unpaged(
+                    let before = match (ri, ci) {
+                        (0, 0) => style_before.clone(),
+                        (_, 0) => mark.clone(),
+                        _ => last_style(doc, row.cells[ci - 1].blocks.last()),
+                    };
+                    let after = row.cells.get(ci + 1).map_or(mark.clone(), |c| first_style(doc, c.blocks.first()));
+                    content_h = layout_cell(
                         eng,
                         doc,
                         blocks,
@@ -601,6 +612,7 @@ fn layout_table_inner(
                         page_info,
                         page_frame,
                         &mut items,
+                        [before, after],
                     );
                     items = items
                         .iter()
