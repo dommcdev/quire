@@ -539,7 +539,13 @@ def cmd_next(a):
     if doc.endswith(".docx"):
         import zipfile
 
-        x = zipfile.ZipFile(f"{CORPUS}/{doc}").read("word/document.xml").decode("utf8", "ignore")
+        try:
+            z = zipfile.ZipFile(f"{CORPUS}/{doc}")
+            # The main part can have another name: take it from the package relationships.
+            m = re.search(r'Target="/?(word/[^"]*document[^"]*\.xml)"', z.read("_rels/.rels").decode("utf8", "ignore"))
+            x = z.read(m[1] if m else "word/document.xml").decode("utf8", "ignore")
+        except (KeyError, zipfile.BadZipFile) as e:
+            x = f"(could not read the main part: {e}; list the archive with unzip -l)"
         x = re.sub(r"<\?xml.*?\?>|\s(xmlns:\w+|mc:Ignorable|w:rsid\w*|w14:\w+Id)=(\"[^\"]*\"|'[^']*')", "", x)
         print(f"\ndocument.xml, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > 5000 else ''}):\n{x[:5000]}")
     print("\nNow open the PNG with the read tool, find the root cause, then run `swarm.py report`.")
@@ -795,7 +801,9 @@ def cmd_submit(a):
                 "cargo test fails after merging\n" + (r.stdout + r.stderr)[-4000:],
             )
         rev = git("rev-parse", "HEAD").stdout.strip()
-        git("branch", "-f", BRANCH, rev)
+        # update-ref, not `branch -f`: that refuses while another worktree has the branch checked out.
+        if git("update-ref", f"refs/heads/{BRANCH}", rev, old).returncode:
+            done(False, f"could not move {BRANCH}; tell the coordinator")
         b["hashes"].update(ch), b["scores"].update({n: list(v) for n, v in new.items()})
         save_base(rev, b["hashes"], b["scores"], cli)
         done(True, rep)
