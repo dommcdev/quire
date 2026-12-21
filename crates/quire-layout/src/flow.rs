@@ -521,6 +521,7 @@ fn floating_images(
     path: &Path,
     col: (f32, f32),
     top: f32,
+    before_up: f32,
     fr: &Frame,
     cell_w: Option<f32>,
     out: &mut Vec<Item>,
@@ -607,7 +608,8 @@ fn floating_images(
             }
         }
         let in_cell_box = cell_w.filter(|_| a.layout_in_cell);
-        let (rx0, rx1) = if let Some(cw) = in_cell_box {
+        let para_top = top - before_up;
+        let (rx0, mut rx1) = if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
             // horizontal references to the enclosing table cell box.
             (fr.ox, fr.ox + cw)
@@ -626,7 +628,7 @@ fn floating_images(
             (y, y)
         } else if in_cell_box.is_some() {
             // Page and margin offsets start at the cell top, even on a later paragraph.
-            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { top };
+            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { para_top };
             (origin, origin)
         } else {
             match a.rel_y {
@@ -634,13 +636,13 @@ fn floating_images(
                 AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
                 AnchorRel::StartMargin => (0.0, fr.mt),
                 AnchorRel::EndMargin => (fr.h - fr.mb, fr.h),
-                _ => (top, top),
+                _ => (para_top, para_top),
             }
         };
         // Before Word 2013 an offset from the column counts from where the anchor paragraph's
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
         let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
-        let rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) {
+        let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) {
             let mut left = rx0;
             loop {
                 let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
@@ -652,13 +654,35 @@ fn floating_images(
         } else {
             rx0
         };
+        // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
+        // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
+        if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End)) {
+            let ppr = doc.styles.resolve_para(&para.props, &doc.numbering);
+            rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
+            rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
+        }
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
             Some(PosAlign::End) => hi - size,
             None => lo + units::emu_to_pt(off),
         };
-        let mut x = place(rx0, rx1, w, a.align_x, a.x) + turned.0;
+        // Word has no alignment to a paragraph: the object starts at its top (measured in Word).
+        let align_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+        // Aligned anchors position the outer box including `wp:effectExtent`; before Word 2013,
+        // aligning either axis shifts both axes by `effectExtent` (measured in Word).
+        let pad = match obj {
+            Inline::Image(img) => img.adjust.pad,
+            Inline::Shape(s) => s.pad,
+            _ => [0.0; 4],
+        };
+        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && align_y.is_some()));
+        let eff_y = a.rel_size[1].is_none() && (align_y.is_some() || (legacy && a.align_x.is_some()));
+        let mut x = if eff_x {
+            place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + pad[0]
+        } else {
+            place(rx0, rx1, w, a.align_x, a.x)
+        } + turned.0;
         if let Some(cw) = in_cell_box {
             // An unwrapped offset can extend into the next cell.
             let max_x = fr.ox + (cw - w).max(0.0);
@@ -666,9 +690,11 @@ fn floating_images(
                 x = x.clamp(fr.ox, max_x);
             }
         }
-        // Word has no alignment to a paragraph: the object starts at its top (measured in Word).
-        let align_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
-        let mut y = place(ry0, ry1, h, align_y, a.y) + turned.1;
+        let mut y = if eff_y {
+            place(ry0, ry1, h + pad[1] + pad[3], align_y, a.y) + pad[1]
+        } else {
+            place(ry0, ry1, h, align_y, a.y)
+        } + turned.1;
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
@@ -1435,7 +1461,8 @@ fn layout_unpaged_impl(
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
-                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, fr, in_cell.then_some(width), items, &mut box_excl, &mut box_placed);
+                let before_up = if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
+                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, before_up, fr, in_cell.then_some(width), items, &mut box_excl, &mut box_placed);
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
                     // its effects and bottom wrap distance, even for an empty anchor line.
@@ -2380,9 +2407,9 @@ impl<'a> Paginator<'a> {
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
     /// text wraps around) and lays it out around everything on the page that it overlaps.
-    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
+    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
-        floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+        floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
         if self.excl.is_empty() {
             return base.clone();
         }
@@ -3141,8 +3168,9 @@ impl<'a> Paginator<'a> {
                 }
                 floats.clear();
                 page_ends.clear();
+                let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, &mut floats);
             }
             let n = pl.lines.len();
             // A paragraph continuing at the top of a new page drops the space its first line kept
