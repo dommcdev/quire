@@ -1996,6 +1996,11 @@ impl<'a> Paginator<'a> {
         let mut carried = Vec::new();
         if continuous {
             self.finish_column_seps();
+        } else if !next_col && (self.note_split || !self.footnote_defer.is_empty() || !self.footnote_cont.is_empty()) {
+            // A new-page section starts after the preceding section's notes, even when
+            // that means a page of just notes with the old margins and headers (Word).
+            self.finish_footnotes(eng);
+            self.drain_footnotes(eng);
         } else if self.at_top
             && self.after_pg_brk
             && self.out.pages.len() > 1
@@ -2255,6 +2260,16 @@ impl<'a> Paginator<'a> {
             let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + 12.0;
             self.footnote_cont = next_overflow;
             self.footnote_h = cont_h;
+        }
+    }
+
+    fn drain_footnotes(&mut self, eng: &mut Engine) {
+        for _ in 0..16 {
+            if self.footnote_cont.is_empty() {
+                break;
+            }
+            self.new_page(eng, false);
+            self.finish_footnotes(eng);
         }
     }
 
@@ -2575,8 +2590,9 @@ impl<'a> Paginator<'a> {
                 }
                 // Notes go beside their line whole, or split when at least their head fits (a
                 // widow-controlled note paragraph doesn't split under 2+2 lines): only the head
-                // is kept free and the notes fill what the text leaves. A later note of the line
-                // that can't start here moves to the next page whole and the page ends (Word).
+                // is kept free and the notes fill what the text leaves. If a note already starts
+                // on this page (even on an earlier line), a later note that can't start here
+                // moves on whole without taking its reference with it (Word).
                 let room = self.bottom - self.footnote_h - notes_h - yy - fit_h + EPS;
                 let mut deferred = Vec::new();
                 let split_before = self.note_split || line_notes.iter().any(|l| l.3);
@@ -2594,7 +2610,7 @@ impl<'a> Paginator<'a> {
                         split = true;
                         deferred = ids.split_off(k + 1);
                         break;
-                    } else if k > 0 {
+                    } else if k > 0 || !self.footnotes.is_empty() || line_notes.iter().any(|l| !l.0.is_empty()) {
                         deferred = ids.split_off(k);
                         break;
                     } else {
@@ -2755,6 +2771,11 @@ impl<'a> Paginator<'a> {
                     self.footnotes.extend(ids);
                     self.footnote_defer.extend(deferred);
                     self.note_split |= split;
+                    // For a single-line reference paragraph, the rest of the page belongs
+                    // to its split note. Multi-line paragraphs still use the widow fit above.
+                    if split && n == 1 {
+                        self.footnote_h = self.footnote_h.max(self.bottom - self.y);
+                    }
                 }
                 self.at_top = false;
             }
@@ -3152,13 +3173,7 @@ impl<'a> Paginator<'a> {
         self.finish_column_seps();
         self.finish_footnotes(eng);
         self.valign_page();
-        // Drain any overflowing multi-page footnote continuation onto trailing pages.
-        let mut guard = 0;
-        while !self.footnote_cont.is_empty() && guard < 16 {
-            guard += 1;
-            self.new_page(eng, false);
-            self.finish_footnotes(eng);
-        }
+        self.drain_footnotes(eng);
         for (pi, page) in self.out.pages.iter().enumerate() {
             for (k, it) in page.items.iter().enumerate() {
                 if let Item::Para(pp) = it {
