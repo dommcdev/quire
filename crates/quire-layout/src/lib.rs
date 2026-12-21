@@ -126,6 +126,8 @@ pub struct ShapeText {
     pub cy: f32,
     pub rot: f32,
     pub scale: [f32; 2],
+    /// Cut off at the shape's box (a turned table cell's text).
+    pub clip: bool,
 }
 
 impl ShapeText {
@@ -516,6 +518,7 @@ impl DocLayout {
 struct ShapeKey {
     rev: u64,
     styles: u64,
+    vertical: bool,
     page_info: u64,
     note_labels: u64,
     field_state: u64,
@@ -629,6 +632,7 @@ impl Engine {
         let skey = ShapeKey {
             rev: para.rev,
             styles: doc.styles_rev,
+            vertical: self.shaper.vertical,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
             field_state: if has_any_field { self.field_state.hash } else { 0 },

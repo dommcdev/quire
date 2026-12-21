@@ -662,7 +662,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         baseline += 12.07 * PX;
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
-    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0] }];
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false }];
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front })
 }
 
@@ -740,7 +740,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     })
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert] });
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert], clip: false });
             }
             continue;
         }
@@ -772,7 +772,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         // Turned text starts at the box's top inset (its lines run from there, aligned within it).
         let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
-        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
+        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0], clip: false });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }
@@ -907,7 +907,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
                 let rot = (slope * (ph / pw.max(1.0))).atan().to_degrees().clamp(-45.0, 45.0);
                 let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
                 let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy] });
+                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy], clip: false });
             }
         }
         return out;
@@ -978,7 +978,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let (gx, gy) = (cx + ex * theta.cos(), cy + ey * theta.sin());
         let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
         let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0], clip: false });
     }
     // For textButton with 2+ lines, lay out the middle line flat across the centre and the third
     // along the bottom arch.
@@ -988,7 +988,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let th = layout_unpaged(eng, doc, &[Block::Para(Arc::new(mid_para.clone()))], Story::Comment(u32::MAX), &Path::new(), (pw * 0.7).max(4.0), &mut Counter::default(), None, None, &mut tmp);
         let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max);
         let items = tmp.iter().map(|it| offset(it, cx - tw / 2.0, cy - th / 2.0)).collect();
-        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0], clip: false });
         if let Some(bot_para) = paras.get(2) {
             let mut bot_part = part.clone();
             bot_part.text = vec![Block::Para(Arc::new((*bot_para).clone()))];
@@ -1351,7 +1351,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale }).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip }).collect(),
             src: src.clone(),
             front: *front,
         },

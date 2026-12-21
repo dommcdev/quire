@@ -498,12 +498,16 @@ impl Ctx<'_> {
                 self.items(s, &t.items);
                 continue;
             }
+            let clip = t.clip.then(|| Rect::from_xywh(*x, *y, *w, *h).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+            if let Some(c) = &clip {
+                s.push_clip_path(c, &FillRule::NonZero);
+            }
             // Turned and stretched about the part's centre.
             for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {
                 s.push_transform(&tr);
             }
             self.items(s, &t.items);
-            for _ in 0..4 {
+            for _ in 0..4 + clip.is_some() as usize {
                 s.pop();
             }
         }
