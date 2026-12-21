@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, offset, row_mark_style};
+use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, row_mark_style, table_offset};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -601,7 +601,7 @@ fn layout_table_inner(
                     );
                     items = items
                         .iter()
-                        .map(|it| offset(it, col_x[col] + ml.max(edge_s), mt))
+                        .map(|it| table_offset(doc, it, col_x[col] + ml.max(edge_s), mt))
                         .collect();
                     // `w:hideMark`: an empty cell's paragraph mark adds no height to the row.
                     let hidden_mark = cell.props.hide_mark
@@ -662,7 +662,7 @@ fn layout_table_inner(
             .fold(0.0f32, f32::max);
         if top_w > 0.0 {
             for c in &mut cells {
-                c.items = c.items.iter().map(|it| offset(it, 0.0, top_w)).collect();
+                c.items = c.items.iter().map(|it| table_offset(doc, it, 0.0, top_w)).collect();
                 c.mt += top_w;
             }
             row_h += top_w;
@@ -779,7 +779,7 @@ fn layout_table_inner(
                         VAlign::Bottom => spare,
                     };
                     let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + across + dy);
-                    let rotated: Vec<Item> = text.iter().map(|it| offset(it, ox, oy)).collect();
+                    let rotated: Vec<Item> = text.iter().map(|it| table_offset(doc, it, ox, oy)).collect();
                     let drawing = std::sync::Arc::new(Drawing {
                         cx: units::pt_to_emu(cw),
                         cy: units::pt_to_emu(ch),
@@ -805,7 +805,7 @@ fn layout_table_inner(
                         VAlign::Center => ((span_h - c.content_h - c.mt - c.mb) / 2.0).max(0.0),
                         VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
                     };
-                    items.extend(c.items.iter().map(|it| offset(it, 0.0, dy)));
+                    items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
                 }
                 // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
                 for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
