@@ -1912,6 +1912,8 @@ impl Reader<'_> {
         let cy = len("height").or_else(|| c.int("w:dyaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
         let anchor = (get("position") == Some("absolute")).then(|| {
             let rel = |k: &str, para: AnchorRel| match get(k) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("text") => para,
@@ -2045,6 +2047,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             _ => None,
         };
         let rel = |k: &str, para: AnchorRel| match get(k) {
+            Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+            Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
             Some("page") => AnchorRel::Page,
             Some("margin") => AnchorRel::Margin,
             _ => para,
@@ -2137,6 +2141,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             }
             let wrap_el = el.find("w10:wrap");
             let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("column") => AnchorRel::Column,
@@ -2457,6 +2463,11 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
+    fn dml_image_fill(&mut self, sp_pr: Option<&El>) -> Option<Arc<str>> {
+        let blip = sp_pr?.child("a:blipFill")?.child("a:blip")?;
+        self.media_for(blip.attr("r:embed").or_else(|| blip.attr("r:link"))?)
+    }
+
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
     /// through the data part's `dsp:dataModelExt`), in a frame `cx`×`cy` EMUs.
     fn smartart_parts(&mut self, rel_ids: &El, cx: f32, cy: f32) -> Vec<ShapePart> {
@@ -2466,7 +2477,14 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             // Without the extension, the drawing that pairs with the data part by number.
             self.rels.iter().find(|r| r.ty.ends_with("/diagramDrawing")).map(|r| self.pkg.resolve(&self.part, &r.target))
         });
-        let Some(tree) = drawing.and_then(|p| self.pkg.xml(&p)).and_then(|x| x.find("dsp:spTree").cloned()) else { return Vec::new() };
+        let Some(path) = drawing else { return Vec::new() };
+        let Some(xml) = self.pkg.xml(&path) else { return Vec::new() };
+        let Some(tree) = xml.find("dsp:spTree") else { return Vec::new() };
+        // Picture fills refer to relationships owned by the saved drawing.
+        self.with_part(&path, |r| r.smartart_tree(tree, cx, cy))
+    }
+
+    fn smartart_tree(&mut self, tree: &El, cx: f32, cy: f32) -> Vec<ShapePart> {
         let (cx, cy) = (cx.max(1.0), cy.max(1.0));
         let mut out = Vec::new();
         let mut shapes = Vec::new();
@@ -2491,7 +2509,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 fill: self.dml_fill(sp_pr, style),
                 line,
                 line_w,
-                image: None,
+                image: self.dml_image_fill(sp_pr),
                 text: Vec::new(),
                 insets: [7.2, 3.6, 7.2, 3.6],
                 v_align: VAlign::Center,
@@ -2519,7 +2537,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             match rect_of(sp.child("dsp:txXfrm")) {
                 Some((trect, trot)) if trect != rect => {
                     out.push(part);
-                    let mut t = ShapePart { rect: trect, rot: trot, geom: Geom::Preset("rect".into(), Vec::new()), fill: None, line: None, line_w: 0.0, ..out.last().cloned().unwrap() };
+                    let mut t = ShapePart { rect: trect, rot: trot, geom: Geom::Preset("rect".into(), Vec::new()), fill: None, image: None, line: None, line_w: 0.0, ..out.last().cloned().unwrap() };
                     (t.text, t.insets, t.v_align) = (blocks, insets, v_align);
                     out.push(t);
                 }
@@ -2603,7 +2621,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
-                    Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+                    Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
+                    Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
+                    Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
                     Some("paragraph" | "line") => AnchorRel::Paragraph,
                     _ => AnchorRel::Column,
                 };
@@ -3227,11 +3247,7 @@ impl Reader<'_> {
             part.image = self.media_for(rid);
         } else {
             part.fill = self.dml_fill(sp_pr, style);
-            part.image = sp_pr
-                .and_then(|p| p.child("a:blipFill"))
-                .and_then(|b| b.child("a:blip"))
-                .and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))
-                .and_then(|rid| self.media_for(rid));
+            part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
             if let Some(tb) = sp.find("w:txbxContent") {

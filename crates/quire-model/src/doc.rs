@@ -362,6 +362,10 @@ pub enum PosAlign {
 pub enum AnchorRel {
     Page,
     Margin,
+    /// The strip between the page edge and text area (left or top).
+    StartMargin,
+    /// The corresponding right or bottom strip.
+    EndMargin,
     Column,
     Paragraph,
 }

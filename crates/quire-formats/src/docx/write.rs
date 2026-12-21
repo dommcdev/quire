@@ -927,6 +927,8 @@ pub fn anchor_drawing(d: &mut Drawing, a: Anchor, id: u32) {
 fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
     // wp:anchor wants extent before wrap, but positions and simplePos first.
     let rel = |r: AnchorRel, horiz: bool| match r {
+        AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
+        AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
@@ -1014,7 +1016,9 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
     set_bool_attr(e, "allowOverlap", a.allow_overlap);
     let rel_of = |v: Option<&str>, horiz: bool| match v {
         Some("page") => AnchorRel::Page,
-        Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+        Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
+        Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
+        Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
         Some("paragraph" | "line") => AnchorRel::Paragraph,
         _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
     };
@@ -1026,6 +1030,8 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                 let (rel, off, al) = if horiz { (a.rel_x, a.x, a.align_x) } else { (a.rel_y, a.y, a.align_y) };
                 if rel_of(c.attr("relativeFrom"), horiz) != rel {
                     let v = match rel {
+                        AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
+                        AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
                         AnchorRel::Page => "page",
                         AnchorRel::Margin => "margin",
                         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
@@ -2392,6 +2398,8 @@ fn set_attr(el: &mut El, key: &str, val: String) {
 
 fn rel_from_h(r: AnchorRel) -> &'static str {
     match r {
+        AnchorRel::StartMargin => "leftMargin",
+        AnchorRel::EndMargin => "rightMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
         AnchorRel::Column | AnchorRel::Paragraph => "column",
@@ -2400,6 +2408,8 @@ fn rel_from_h(r: AnchorRel) -> &'static str {
 
 fn rel_from_v(r: AnchorRel) -> &'static str {
     match r {
+        AnchorRel::StartMargin => "topMargin",
+        AnchorRel::EndMargin => "bottomMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin | AnchorRel::Column => "margin",
         AnchorRel::Paragraph => "paragraph",

@@ -878,9 +878,17 @@ impl MathCx<'_> {
         let axis = size * 0.25;
         let mut y = -axis - total / 2.0;
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
-        // A matrix occupies the full rows above the centred layout axis; Word leaves extra
-        // ascent above its top row (measured in Word on fixture 11).
-        let mut b = MathBox { w, asc: axis + total / 2.0 + if centre_cells { size * 0.2 } else { 0.0 }, desc: total / 2.0 - axis, ..Default::default() };
+        // Word's 12 pt matrices (2–4 rows) start with the first baseline 9.7–10.2 pt
+        // below the line top, including the enclosing fence's 0.04 em clearance.
+        let mut b = MathBox { w, asc: -y, desc: total / 2.0 - axis, ..Default::default() };
+        if centre_cells && rows.len() > 1 {
+            // Keep full row heights between baselines, but only reserve space for
+            // the first row's ink and clearance above it (as for a numerator).
+            let ink = rows[0].iter().map(|cell| self.ink(cell).0).fold(0.0, f32::max);
+            b.asc += (size * 0.77).max(ink + size * 0.17) - heights[0].0;
+        } else if centre_cells {
+            b.asc += size * 0.2;
+        }
         for (r, (asc, desc)) in rows.into_iter().zip(heights) {
             let base = y + asc;
             let mut x = 0.0;

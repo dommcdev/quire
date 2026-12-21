@@ -342,8 +342,12 @@ fn layout_table_inner(
         .max()
         .unwrap_or(1)
         .max(1);
+    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+    // Before Word 2013 the outside cell margins may extend past the text area.
+    // This wider measure also supplies the base for percentage table widths.
+    let grid_avail = if legacy { avail + margins.1 + margins.3 } else { avail };
     let table_target = match t.props.width.kind {
-        WidthType::Pct if t.props.width.w > 0 => Some(avail * (t.props.width.w as f32 / 5000.0)),
+        WidthType::Pct if t.props.width.w > 0 => Some(grid_avail * (t.props.width.w as f32 / 5000.0)),
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
@@ -373,7 +377,7 @@ fn layout_table_inner(
                     }
                 }
             }
-            let room = grid.iter().sum::<f32>().max(avail);
+            let room = grid.iter().sum::<f32>().max(grid_avail);
             let mut widened = vec![false; ncols];
             for i in 0..ncols {
                 if min_w[i] > grid[i] + 0.01 {
@@ -472,8 +476,8 @@ fn layout_table_inner(
     let total: f32 = grid.iter().sum();
     let target = if shrunk_to_words { total } else { table_target.unwrap_or(total) };
     let allow_overflow = t.props.fixed_layout || (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0);
-    let scale = if !allow_overflow && target > avail + 0.5 {
-        avail / target
+    let scale = if !allow_overflow && target > grid_avail + 0.5 {
+        grid_avail / target
     } else {
         1.0
     } * (target / total.max(1.0));
@@ -487,7 +491,6 @@ fn layout_table_inner(
     }
     // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
     // over the table's.
-    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
     // A table without its own `w:tblInd` takes its table style's. From Word 2013 on the left border
     // is centred half its width inside the indent, and the cell text starts at least that far past
     // the border's centre (measured in Word).
