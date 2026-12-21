@@ -161,7 +161,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         doc.final_section = Arc::new(sp);
     }
     flush_unclosed_field(&mut fields, &mut blocks);
-    resolve_rel_sizes(&mut blocks, &doc.final_section);
+    resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
@@ -2343,6 +2343,32 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 css_emu(style, "mso-wrap-distance-left").unwrap_or(114_300),
                 css_emu(style, "mso-wrap-distance-right").unwrap_or(114_300),
             ];
+            let fits = el.child("v:textbox").is_some_and(|tb| {
+                let tb_style = parse_css(tb.attr("style"));
+                css_get(&tb_style, "mso-fit-shape-to-text").is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"))
+            });
+            let css_last = |k: &str| style.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+            let rel_size_dim = |pct_k: &str, rel_k: &str| -> Option<(RelSizeFrom, u32)> {
+                let pct = css_last(pct_k)?.trim().parse::<u32>().ok().filter(|&v| v > 0)?;
+                // VML `mso-{width,height}-percent` is in tenths of a percent; Anchor stores
+                // thousandths of a percent (`wp14:pctWidth`). When omitted, VML relative sizing
+                // defaults to the page (measured in Word).
+                let from = match css_last(rel_k) {
+                    Some("margin") => RelSizeFrom::Margin,
+                    Some("left-margin-area") => RelSizeFrom::LeftMargin,
+                    Some("right-margin-area") => RelSizeFrom::RightMargin,
+                    Some("top-margin-area") => RelSizeFrom::TopMargin,
+                    Some("bottom-margin-area") => RelSizeFrom::BottomMargin,
+                    Some("inner-margin-area") => RelSizeFrom::InsideMargin,
+                    Some("outer-margin-area") => RelSizeFrom::OutsideMargin,
+                    _ => RelSizeFrom::Page,
+                };
+                Some((from, pct.saturating_mul(100)))
+            };
+            let rel_size = [
+                rel_size_dim("mso-width-percent", "mso-width-relative"),
+                rel_size_dim("mso-height-percent", "mso-height-relative").filter(|_| !fits),
+            ];
             Some(Anchor {
                 wrap,
                 wrap_side,
@@ -2357,7 +2383,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
                 allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                rel_size: [None, None],
+                rel_size,
             })
         };
         let parse_arrow = |v: Option<&str>| -> ArrowEnd {
@@ -4069,7 +4095,16 @@ pub fn is_watermark(d: &Drawing) -> bool {
 
 /// Sizes drawings given as a share of a page measure (`wp14:sizeRelH`/`sizeRelV`) from the page
 /// geometry of the section each sits in, as Word does.
-fn resolve_rel_sizes(blocks: &mut [Block], final_sect: &Section) {
+fn resolve_rel_sizes(blocks: &mut [Block], hfs: &mut [HeaderFooter], final_sect: &Section) {
+    let resolve_hf = |hfs: &mut [HeaderFooter], sect: &Section| {
+        for idx in [sect.headers.default, sect.headers.first, sect.headers.even, sect.footers.default, sect.footers.first, sect.footers.even].into_iter().flatten() {
+            if let Some(hf) = hfs.get_mut(idx as usize) {
+                for b in &mut hf.blocks {
+                    rel_size_block(b, sect);
+                }
+            }
+        }
+    };
     // A paragraph carrying a section's properties ends that section.
     let mut start = 0;
     for i in 0..blocks.len() {
@@ -4081,12 +4116,14 @@ fn resolve_rel_sizes(blocks: &mut [Block], final_sect: &Section) {
             for b in &mut blocks[start..=i] {
                 rel_size_block(b, &sect);
             }
+            resolve_hf(hfs, &sect);
             start = i + 1;
         }
     }
     for b in &mut blocks[start..] {
         rel_size_block(b, final_sect);
     }
+    resolve_hf(hfs, final_sect);
 }
 
 fn rel_size_block(b: &mut Block, sect: &Section) {

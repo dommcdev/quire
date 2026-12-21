@@ -322,7 +322,9 @@ fn layout_table_inner(
     style_before: Option<Arc<str>>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
-    let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
+    let tbl_style_id = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id));
+    let has_tbl_style = tbl_style_id.and_then(|id| doc.styles.get(id)).is_some();
+    let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
     // Table-level borders override the style's side by side.
     let borders = {
@@ -360,7 +362,11 @@ fn layout_table_inner(
         .max()
         .unwrap_or(1)
         .max(1);
-    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+    // Before Word 2013, top-level tables (including top-level tables in textboxes) outdent by the
+    // outer cell margins; nested tables inside cells never do, aligning their border to the parent
+    // cell's text edge just like Word 2013+ (measured in Word).
+    let nested = path.len() > 1;
+    let legacy = !nested && ((doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode);
     // Before Word 2013 the outside cell margins may extend past the text area.
     // This wider measure also supplies the base for percentage table widths.
     let grid_avail = if legacy { avail + margins.1 + margins.3 } else { avail };
@@ -512,7 +518,9 @@ fn layout_table_inner(
     // A table without its own `w:tblInd` takes its table style's. From Word 2013 on the left border
     // is centred half its width inside the indent, and the cell text starts at least that far past
     // the border's centre (measured in Word).
-    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent));
+    // A table without its own `w:tblInd` takes its table style's (defaulting to 0 when a table
+    // style applies; without a table style or explicit `w:tblInd`, legacy Word does not outdent).
+    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0));
     let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align);
     let cell_sp = t
         .props
@@ -552,8 +560,9 @@ fn layout_table_inner(
         Some(Align::Right) => {
             avail - width + if legacy { last_mr } else { 0.0 }
         }
-        // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
-        // text, so its border sits one cell margin further left; from 15 on, the border.
+        // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places a top-level table's
+        // first cell's text, so its border sits one cell margin further left; from 15 on (and for
+        // nested tables in any mode), it places the border.
         _ => {
             indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml + first_sep_shift } else { 0.0 }) + edge_s
         }
