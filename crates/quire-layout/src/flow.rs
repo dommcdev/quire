@@ -3644,41 +3644,41 @@ impl<'a> Paginator<'a> {
             Some(PosAlign::End) => hi - size,
             None => lo + off,
         };
-        let compute_y0 = |s: &Self, mt: f32, mb: f32, ph: f32| {
+        let compute_y0 = |s: &Self, mt: f32, mb: f32, ph: f32| -> (f32, usize) {
             let (v0, v1) = match f.v_anchor {
                 AnchorRel::Page => (0.0, ph),
                 AnchorRel::Margin => (mt, ph - mb),
                 _ => (s.y, s.y),
             };
             let mut y0 = place(v0, v1, height, f.y_align, pt(f.y));
-            if s.pageless_w.is_none() && f.y_align.is_none() {
-                // Word clamps a floating table whose first-page rows would extend past the bottom
-                // edge of the page up so those rows end at the page edge. The first-page chunk is
-                // all rows when unbroken, or the prefix of rows (at least one) fitting in the
-                // remaining body height `bottom - y` (measured in Word).
-                let chunk_h = if dont_break || tl.rows.len() <= 1 {
-                    height
-                } else {
-                    let avail = (s.bottom - s.y).max(0.0);
-                    let mut h = first_h;
-                    for r in &tl.rows[1..] {
-                        if h + r.height <= avail + EPS {
-                            h += r.height;
-                        } else {
-                            break;
-                        }
+            // First-page chunk: all rows when unbroken, or the prefix of rows (at least one)
+            // fitting in the remaining body height `bottom - y` (or `bottom - y0` for text-anchored
+            // tables). Word clamps `y0` up so this chunk doesn't run past the page's bottom edge
+            // (measured in Word).
+            let (chunk_rows, chunk_h) = if dont_break || tl.rows.len() <= 1 {
+                (tl.rows.len(), height)
+            } else {
+                let avail = (s.bottom - if f.v_anchor == AnchorRel::Paragraph { y0 } else { s.y }).max(0.0);
+                let mut n = 1usize;
+                let mut h = first_h;
+                for r in &tl.rows[1..] {
+                    if h + r.height <= avail + EPS {
+                        h += r.height;
+                        n += 1;
+                    } else {
+                        break;
                     }
-                    h
-                };
-                if y0 + chunk_h > ph + EPS {
-                    y0 = (ph - chunk_h).max(0.0);
                 }
+                (n, h)
+            };
+            if s.pageless_w.is_none() && f.y_align.is_none() && y0 + chunk_h > ph + EPS {
+                y0 = (ph - chunk_h).max(0.0);
             }
-            y0
+            (y0, chunk_rows)
         };
         let Some(page) = self.out.pages.last() else { return };
         let (mut pw, mut ph, mut ml, mut mr, mut mt, mut mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
-        let mut y0 = compute_y0(self, mt, mb, ph);
+        let (mut y0, mut chunk_rows) = compute_y0(self, mt, mb, ph);
         // In Word 2013+ (compatMode >= 15), a page/margin-anchored floating table whose first row
         // still extends past the bottom margin moves to the next page when content already sits on
         // this page (measured in Word).
@@ -3686,7 +3686,7 @@ impl<'a> Paginator<'a> {
             self.advance(eng, false);
             let Some(page) = self.out.pages.last() else { return };
             (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
-            y0 = compute_y0(self, mt, mb, ph);
+            (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
         }
         let (h0, h1) = match f.h_anchor {
             AnchorRel::Page => (0.0, pw),
@@ -3695,10 +3695,14 @@ impl<'a> Paginator<'a> {
         };
         let x = place(h0, h1, width, f.x_align, pt(f.x)) + tl.float_shift;
         let d = f.dist.map(pt);
-        // Before Word 2013, rows on a floating table's starting page may extend into the bottom
-        // margin down to the page edge; from Word 2013 on they split at the bottom margin.
-        let first_limit = if legacy { ph } else { self.bottom };
-        let can_split = !dont_break && tl.rows.len() > 1 && self.pageless_w.is_none() && y0 + height > first_limit + EPS;
+        // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
+        // rows together even when they extend into the bottom margin, splitting remaining rows onto
+        // the next page; text-anchored tables and Word 2013+ split at `self.bottom`.
+        let legacy_chunk = legacy && f.v_anchor != AnchorRel::Paragraph;
+        let can_split = !dont_break
+            && tl.rows.len() > 1
+            && self.pageless_w.is_none()
+            && if legacy_chunk { chunk_rows < tl.rows.len() } else { y0 + height > self.bottom + EPS };
         if !can_split {
             let mut y = y0;
             for row in &tl.rows {
@@ -3718,16 +3722,21 @@ impl<'a> Paginator<'a> {
         let mut seg_top = y0;
         let mut y = y0;
         let mut placed_any = false;
-        let mut page_limit = first_limit;
-        for row in &tl.rows {
-            if placed_any && y + row.height > page_limit + EPS {
+        let mut on_first_page = true;
+        for (ri, row) in tl.rows.iter().enumerate() {
+            let split_here = if on_first_page && legacy_chunk {
+                ri == chunk_rows
+            } else {
+                placed_any && y + row.height > self.bottom + EPS
+            };
+            if split_here {
                 self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
                 self.advance(eng, false);
                 y = self.top;
                 seg_top = y;
-                page_limit = self.bottom;
+                on_first_page = false;
                 for &hi in &header_rows {
                     let hr = &tl.rows[hi];
                     for it in &hr.items {
