@@ -1345,10 +1345,13 @@ impl Ctx<'_> {
         part.fill = shape.fill.filter(|_| !line).map(|c| rgb(c, 0xFFFF_FF00) | (shape.fill_opacity.min(0x10000) * 255 / 0x10000));
         part.line = shape.line.map(|c| rgb(c, 0) | 0xFF);
         part.line_w = shape.line_w as f32 / 12700.0;
-        let shadow = shape.shadow.map(|(c, opacity, dx, dy)| ShapeShadow {
-            dx: dx as f32 / 12700.0,
-            dy: dy as f32 / 12700.0,
-            color: rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000),
+        // Its offset as DrawingML has it (whole EMUs along a direction in 60000ths of a degree), so
+        // that saving keeps it exactly.
+        let shadow = shape.shadow.map(|(c, opacity, dx, dy)| {
+            let (dx, dy) = (dx as f32, dy as f32);
+            let dist = dx.hypot(dy).round() / 12_700.0;
+            let dir = ((dy.atan2(dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() / 60_000.0).to_radians();
+            ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000) }
         });
         part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
