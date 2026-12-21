@@ -3,6 +3,7 @@
 
   swarm.py score [FILE|NAME...]   build this worktree, score documents (default: the visible corpus)
   swarm.py look NAME [PAGE]       side-by-side PNG (Word | Quire | differences) + words that differ
+  swarm.py xml NAME [PART]        a document's XML part (styles.xml, settings.xml, ...), also for .doc and .odt
   swarm.py word FILE...           render probe documents with real Word -> FILE.word.pdf (batched, cached)
   swarm.py probe FILE...          `word`, then every word's position in Word and in Quire, side by side
   swarm.py roundtrip NAME...      does open -> save -> open still give the same pages? (the gate checks this)
@@ -441,7 +442,7 @@ def cmd_look(a):
             ImageDraw.Draw(out).text((x + 8, 3), label, fill="yellow", font_size=14)
             out.paste(q, (x, 22))
             x += q.width + 6
-        p = f"/tmp/look-{os.path.basename(root())}-{os.getpid()}-{re.sub(r'\W+', '_', os.path.basename(doc))}-p{i + 1}.png"
+        p = f"/tmp/look-{os.path.basename(root())}-{os.getpid()}.png"
         out.save(p)
         print(f"page {i + 1}: {p}  (Word | Quire | red = missing, blue = extra)")
         both, wo, qo = align(*t)
@@ -631,29 +632,38 @@ def cmd_next(a):
     print("\nNow open the PNG with the read tool, find the root cause, then run `swarm.py report`.")
 
 
-def show_xml(doc):
-    """The start of the main XML part; a .doc's is what Quire makes of it."""
+def show_xml(doc, part=None, limit=5000):
+    """A part of the document (default: the main one); a .doc's is what Quire makes of it."""
     import zipfile
 
-    src, part, what = f"{CORPUS}/{doc}", "word/document.xml", "document.xml"
+    src, what = f"{CORPUS}/{doc}", ""
     with tempfile.TemporaryDirectory() as d:
         if doc.lower().endswith(".doc"):
             run(STATE + "/base-cli", "convert", src, d + "/x.docx")
-            src, what = d + "/x.docx", "the .doc AS QUIRE READS IT, saved as document.xml: what is missing or wrong here was lost reading the file"
+            src, what = d + "/x.docx", " of the .doc AS QUIRE READS IT (what is missing or wrong here was lost reading the file)"
         try:
             z = zipfile.ZipFile(src)
-            if doc.lower().endswith(".odt"):
-                part = what = "content.xml"
+            names = z.namelist()
+            if part:
+                part = min((n for n in names if n == part or n.endswith("/" + part)), key=len, default=part)
+            elif doc.lower().endswith(".odt"):
+                part = "content.xml"
             else:
                 # The main part can have another name: take it from the package relationships.
                 rel = next((r for r in re.findall(r"<Relationship [^>]*>", z.read("_rels/.rels").decode("utf8", "ignore")) if "/officeDocument\"" in r), "")
                 m = re.search(r'Target="/?([^"]+)"', rel)
-                part = m[1] if m else part
+                part = m[1] if m else "word/document.xml"
             x = z.read(part).decode("utf8", "ignore")
         except (OSError, KeyError, zipfile.BadZipFile) as e:
-            x = f"(could not read the main part: {e}; list the archive with unzip -l)"
+            sys.stdout.write(f"\ncould not read {part}: {e}\n")
+            return
     x = re.sub(r"<\?xml.*?\?>|\s(xmlns:\w+|mc:Ignorable|w:rsid\w*|w14:\w+Id)=(\"[^\"]*\"|'[^']*')", "", x)
-    print(f"\n{what}, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > 5000 else ''}):\n{x[:5000]}")
+    print("\nparts:", " ".join(n for n in names if n.endswith(".xml") and not n.startswith(("docProps", "customXml", "["))))
+    print(f"{part}{what}, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > limit else ''}):\n{x[:limit]}")
+
+
+def cmd_xml(a):
+    show_xml(os.path.relpath(resolve(a.name), CORPUS), a.part, 10**7)
 
 
 def cmd_report(a):
@@ -962,6 +972,8 @@ x = sp.add_parser("look")
     x.add_argument("page", nargs="?", type=int),
     x.add_argument("-n", type=int, default=25),
 )
+x = sp.add_parser("xml")
+x.add_argument("name"), x.add_argument("part", nargs="?")
 x = sp.add_parser("word")
 x.add_argument("files", nargs="+")
 x = sp.add_parser("probe")
