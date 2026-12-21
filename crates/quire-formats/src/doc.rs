@@ -1528,6 +1528,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut pgn_restart = false;
         let mut pgn_start = 1u32;
         let mut v_align = 0u8;
+        let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
             let cb = i16_at(word, fc_sepx as usize).max(0) as usize;
@@ -1584,6 +1585,21 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                             _ => SectionStart::NextPage,
                         }
                     }
+                    // sprmSBrc{Top,Left,Bottom,Right}80, then their newer full-colour forms.
+                    0x702B => pgb.borders.top = decode_brc80(sp.arg),
+                    0x702C => pgb.borders.left = decode_brc80(sp.arg),
+                    0x702D => pgb.borders.bottom = decode_brc80(sp.arg),
+                    0x702E => pgb.borders.right = decode_brc80(sp.arg),
+                    0xD234 => pgb.borders.top = decode_brc(sp.arg),
+                    0xD235 => pgb.borders.left = decode_brc(sp.arg),
+                    0xD236 => pgb.borders.bottom = decode_brc(sp.arg),
+                    0xD237 => pgb.borders.right = decode_brc(sp.arg),
+                    // sprmSPgbProp: which pages (3 bits), depth (2), measured from text or page (3).
+                    0x522F => {
+                        pgb.first_page_only = b & 7 == 1;
+                        pgb.not_first_page = b & 7 == 2;
+                        pgb.offset_from = if b >> 5 == 1 { PageBorderOffset::Page } else { PageBorderOffset::Text };
+                    }
                     // sprmSVerticalAlign: top, centre, justified, bottom.
                     0x301A => v_align = b,
                     _ => {}
@@ -1591,6 +1607,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
             }
         }
         s.extra = v_align_extra(v_align);
+        s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
         if pgn_restart {
             s.page_num_start = Some(pgn_start);
         }
@@ -2097,6 +2114,28 @@ mod tests {
         let ln = s[1].1.line_numbers.expect("line numbers");
         assert_eq!((ln.count_by, ln.start, ln.restart), (1, 1, LineNumberRestart::NewSection));
         assert_eq!(s[1].1.page_num_start, Some(5));
+    }
+
+    #[test]
+    fn section_page_borders() {
+        // A 6pt top border in the old form, a 1pt red left one in the new, from the page edge, not on
+        // the first page.
+        let g: &[u8] = &[
+            0x2B, 0x70, 48, 1, 0, 24, //
+            0x35, 0xD2, 8, 0xFF, 0, 0, 0, 8, 1, 20, 0, //
+            0x2F, 0x52, 0x22, 0,
+        ];
+        let mut word = (g.len() as i16).to_le_bytes().to_vec();
+        word.extend_from_slice(g);
+        // One section of 10 characters whose properties are at offset 0.
+        let mut plc = vec![0u8; 20];
+        plc[4] = 10;
+        let s = read_sections(&word, &plc, 0, plc.len() as u32);
+        let pb = s[0].1.page_borders.expect("page borders");
+        let edge = |size, space, color| Some(Border { style: BorderStyle::Single, size, space, color });
+        assert_eq!(pb.borders.top, edge(48, 24, Color::Auto));
+        assert_eq!(pb.borders.left, edge(8, 20, Color::Rgb(Rgb(0xFF0000))));
+        assert_eq!((pb.offset_from, pb.first_page_only, pb.not_first_page), (PageBorderOffset::Page, false, true));
     }
 
     #[test]

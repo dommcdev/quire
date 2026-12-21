@@ -1879,11 +1879,12 @@ impl<'a> Paginator<'a> {
                     t.map_or(24.0, |e| e.space as f32),
                     h - bt.map_or(24.0, |e| e.space as f32),
                 ),
+                // The spacing lies between the text area and the line, so the line is outside it.
                 PageBorderOffset::Text => (
-                    (page.margin_left - l.map_or(0.0, |e| e.space as f32)).max(0.0),
-                    (w - page.margin_right + r.map_or(0.0, |e| e.space as f32)).min(w),
-                    (page.margin_top - t.map_or(0.0, |e| e.space as f32)).max(0.0),
-                    (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32)).min(h),
+                    (page.margin_left - l.map_or(0.0, |e| e.space as f32 + e.width_pt())).max(0.0),
+                    (w - page.margin_right + r.map_or(0.0, |e| e.space as f32 + e.width_pt())).min(w),
+                    (page.margin_top - t.map_or(0.0, |e| e.space as f32 + e.width_pt())).max(0.0),
+                    (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32 + e.width_pt())).min(h),
                 ),
             };
             if let Some(e) = t {
