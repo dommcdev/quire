@@ -1707,6 +1707,8 @@ fn read_dop(dop: &[u8]) -> Settings {
     let copts60 = u16_at(dop, 8);
     st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
     st.suppress_top_spacing = copts60 & 1 << 7 != 0;
+    // iGutterPos: the gutter is at the top of the page rather than its side.
+    st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;
     if dop.len() >= 88 {
         st.suppress_top_spacing_wp = u16_at(dop, 86) & 1 << 6 != 0;
     }
@@ -2281,6 +2283,16 @@ mod tests {
     fn negative_doc_page_margins_are_exact() {
         assert_eq!(exact_margin(142), (142, false));
         assert_eq!(exact_margin((-142i16) as u16), (142, true));
+    }
+
+    #[test]
+    fn dop_gutter_position() {
+        // The word with the zoom level and iGutterPos, as Word saved it for each gutter position.
+        for (word, top) in [(0x0321u16, false), (0x8321, true)] {
+            let mut dop = vec![0u8; 84];
+            dop[82..84].copy_from_slice(&word.to_le_bytes());
+            assert_eq!(read_dop(&dop).gutter_at_top, top);
+        }
     }
 
     #[test]
