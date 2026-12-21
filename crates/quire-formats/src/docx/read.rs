@@ -100,6 +100,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                         settings.no_compat_mode = false;
                     }
                     Some("allowHyphenationAtTrackBottom") => settings.allow_hyphenation_at_track_bottom = s.int("w:val").unwrap_or(0) != 0,
+                    Some("useWord2013TrackBottomHyphenation") => settings.reflow_track_bottom_word = !s.on(),
                     _ => {}
                 }
             }

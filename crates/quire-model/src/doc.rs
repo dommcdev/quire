@@ -1425,6 +1425,8 @@ pub struct Settings {
     /// `w:compat/w:allowHyphenationAtTrackBottom`: a page may end in a hyphenated word (Word
     /// 2013+ otherwise moves that line to the next page).
     pub allow_hyphenation_at_track_bottom: bool,
+    /// `useWord2013TrackBottomHyphenation=0`: move just the split word, not its entire line.
+    pub reflow_track_bottom_word: bool,
     /// `w:autoHyphenation`: hyphenate words automatically at line ends.
     pub auto_hyphenation: bool,
     /// `w:hyphenationZone` (twips; `None` = Word's default 360): only hyphenate when the gap left

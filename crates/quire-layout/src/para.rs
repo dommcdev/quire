@@ -359,7 +359,11 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
 }
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
-pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
+pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
+    break_lines_at_page_ends(shaped, geom, width, label, bands, &[])
+}
+
+pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize]) -> ParaLayout {
     let math_only = !shaped.clusters.is_empty()
         && shaped
             .clusters
@@ -455,7 +459,7 @@ pub fn break_lines(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: O
             let mut last_break: Option<usize> = None;
             // The last break between words (not a hyphenation point).
             let mut last_plain: Option<usize> = None;
-            let auto_hyph_ok = geom.hyph_limit == 0 || consec_hyph < geom.hyph_limit;
+            let auto_hyph_ok = (geom.hyph_limit == 0 || consec_hyph < geom.hyph_limit) && !page_ends.contains(&lines.len());
             let mut seg_end = n;
             let mut j = i;
             let has_more_segs = si + 1 < spans.len();
