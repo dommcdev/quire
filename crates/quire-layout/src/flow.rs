@@ -23,6 +23,35 @@ pub(crate) struct Prev {
     after_auto: bool,
 }
 
+impl Prev {
+    /// The mark ending a table row, for the text after the table: contextual spacing goes by the
+    /// paragraph before in the document, and row marks have the default style (measured in Word).
+    fn row_mark(doc: &Document) -> Prev {
+        Prev { style: row_mark_style(doc), ..Default::default() }
+    }
+}
+
+/// The style of the mark that ends each table row: the default paragraph style.
+pub(crate) fn row_mark_style(doc: &Document) -> Option<Arc<str>> {
+    doc.styles.para_style_id(&ParaProps::default()).map(Into::into)
+}
+
+/// The style of a block's first paragraph, a table's being its first cell's.
+pub(crate) fn first_style(doc: &Document, b: Option<&Block>) -> Option<Arc<str>> {
+    match b? {
+        Block::Para(p) => doc.styles.para_style_id(&p.props).map(Into::into),
+        Block::Table(t) => first_style(doc, t.rows.first()?.cells.first()?.blocks.first()),
+    }
+}
+
+/// The style of a block's last paragraph, a table's being the mark of its last row.
+pub(crate) fn last_style(doc: &Document, b: Option<&Block>) -> Option<Arc<str>> {
+    match b? {
+        Block::Para(p) => doc.styles.para_style_id(&p.props).map(Into::into),
+        Block::Table(_) => row_mark_style(doc),
+    }
+}
+
 /// How a bordered paragraph sits in its box: Word draws one box around consecutive paragraphs
 /// with the same borders, `between` lines inside it, and keeps each border's width and padding
 /// clear of the text. `gap_above` is the spacing to the previous paragraph of the box, which its
@@ -176,6 +205,21 @@ fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
     (side(b.left), side(b.right))
 }
 
+/// How far text wrapped around a text frame `width` wide keeps clear of it for its paragraphs'
+/// side borders (left, right).
+fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
+    items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
+        Item::Para(pp) if pp.path.len() == 1 => {
+            let g = &pp.layout.geom;
+            let (rl, rr) = side_reach(&g.borders, true);
+            let hang = g.first.min(0.0);
+            let (hl, hr) = if g.bidi { (0.0, hang) } else { (hang, 0.0) };
+            (l.max(rl - g.left - hl), r.max(rr + pp.layout.width - g.right - hr - width))
+        }
+        _ => (l, r),
+    })
+}
+
 /// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
 /// to `bottom`; the box reaches past them by the borders' padding (and, joined to the paragraph
 /// above, through the gap between them).
@@ -187,11 +231,11 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     let left = x + g.left + if g.bidi { 0.0 } else { hang };
     let w = (pl.width - g.left - g.right - hang).max(0.0);
     let b = &g.borders;
-    let (reach_l, reach_r) = side_reach(b, framed);
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
+    let (reach_l, reach_r) = side_reach(b, framed);
     let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
     if let Some(c) = g.shading {
         let (lx, rx) = (hx + l.map_or(0.0, |l| l.width_pt()), hx + hw - r.map_or(0.0, |r| r.width_pt()));
@@ -234,6 +278,9 @@ pub(crate) struct Frame {
     pub oy: f32,
     /// The line grid pitch in points the box's own paragraphs snap to, 0 for none.
     pub grid: f32,
+    /// The box is a text frame at least this high: its last paragraph's borders and shading reach
+    /// its bottom, past the space after (measured in Word).
+    pub text_frame: Option<f32>,
 }
 
 impl Frame {
@@ -259,7 +306,8 @@ pub(crate) struct Excl {
 /// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
 /// paragraph's `extra` and read here. Lengths in points.
 pub(crate) struct TextFrame {
-    raw: String,
+    /// The attributes it's made of: neighbours with the same ones share a frame.
+    attrs: std::collections::BTreeMap<String, String>,
     w: f32,
     h: f32,
     h_rule: HeightRule,
@@ -283,26 +331,50 @@ impl TextFrame {
         if !styles_have_frames && !para.props.extra.as_deref().is_some_and(|x| x.contains("<w:framePr")) {
             return None;
         }
-        let props = doc.styles.resolve_para(&para.props, &doc.numbering);
-        let x = props.extra.as_deref()?;
-        let at = x.find("<w:framePr")?;
-        let raw = &x[at..at + x[at..].find('>')? + 1];
-        if raw.contains("w:dropCap") {
+        // The paragraph's attributes add to its styles' one by one (measured in Word).
+        let chain = doc.styles.para_style_id(&para.props).map(|id| doc.styles.chain(id)).unwrap_or_default();
+        let extras = || chain.iter().map(|s| &s.para).chain([&para.props]).filter_map(|p| p.extra.as_deref());
+        let mut attrs = std::collections::BTreeMap::new();
+        for x in extras() {
+            let Some((_, tag)) = x.split_once("<w:framePr") else { continue };
+            let mut parts = tag.split('>').next()?.split('"');
+            let mut own = std::collections::BTreeMap::new();
+            while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+                own.insert(name.trim().trim_end_matches('=').to_owned(), value.to_owned());
+            }
+            // An offset and an alignment are one property: either replaces an inherited other, and
+            // an offset, even of 0, wins over an alignment beside it.
+            for [offset, align] in [["w:x", "w:xAlign"], ["w:y", "w:yAlign"]] {
+                if own.contains_key(offset) {
+                    own.remove(align);
+                    attrs.remove(align);
+                } else if own.contains_key(align) {
+                    attrs.remove(offset);
+                }
+            }
+            attrs.append(&mut own);
+        }
+        if attrs.contains_key("w:dropCap") {
             return None;
         }
-        let attr = |name: &str| -> Option<&str> {
-            let i = raw.find(&format!(" {name}=\""))? + name.len() + 3;
-            Some(&raw[i..i + raw[i..].find('"')?])
-        };
+        let attr = |name: &str| attrs.get(name).map(String::as_str);
+        // Attributes that say no more than the defaults (or nothing Word knows) leave the paragraph
+        // in the text (measured in Word).
+        let set = |name: &str| attr(name).and_then(|v| v.parse::<i32>().ok()).is_some_and(|v| v != 0);
+        let is = |name: &str, values: &[&str]| attr(name).is_some_and(|v| values.contains(&v));
+        if !(["w:w", "w:h", "w:x", "w:y"].into_iter().any(set)
+            || is("w:xAlign", &["center", "right", "inside", "outside"])
+            || is("w:yAlign", &["top", "center", "bottom", "inside", "outside"])
+            || is("w:wrap", &["around", "tight", "through", "none"])
+            || is("w:hAnchor", &["margin", "page"])
+            || is("w:vAnchor", &["text"]))
+        {
+            return None;
+        }
         let tw = |name: &str| attr(name).and_then(|v| v.parse::<i32>().ok()).map_or(0.0, units::twips_to_pt);
         let s = |name: &str| attr(name).unwrap_or("").to_owned();
-        let default_h = if attr("w:vAnchor") == Some("text") && attr("w:x").is_none() && attr("w:xAlign").is_none() {
-            "text"
-        } else {
-            "page"
-        };
         Some(TextFrame {
-            raw: raw.to_owned(),
+            attrs: attrs.clone(),
             w: tw("w:w"),
             h: tw("w:h"),
             h_rule: match attr("w:hRule") {
@@ -316,12 +388,12 @@ impl TextFrame {
             y: tw("w:y"),
             x_align: s("w:xAlign"),
             y_align: s("w:yAlign"),
-            h_anchor: attr("w:hAnchor").unwrap_or(default_h).to_owned(),
-            v_anchor: attr("w:vAnchor").unwrap_or(if attr("w:yAlign").is_some() { "margin" } else { "page" }).to_owned(),
+            h_anchor: attr("w:hAnchor").unwrap_or("text").to_owned(),
+            v_anchor: attr("w:vAnchor").unwrap_or("margin").to_owned(),
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
             v_space: tw("w:vSpace"),
-            turn: match x.find("<w:textDirection").and_then(|i| x[i..].find("w:val=\"").map(|j| &x[i + j + 7..])).and_then(|v| v.split('"').next()) {
+            turn: match extras().filter_map(|x| x.split_once("<w:textDirection")?.1.split('"').nth(1)).last() {
                 Some("tbRl" | "tbRlV") => 90.0,
                 Some("btLr" | "btLrV") => 270.0,
                 _ => 0.0,
@@ -329,29 +401,91 @@ impl TextFrame {
         })
     }
 
-    /// The frame's height around content `content_h` tall.
-    fn height(&self, content_h: f32) -> f32 {
-        match self.h_rule {
-            HeightRule::Exact if self.h > 0.0 => self.h,
-            HeightRule::AtLeast => self.h.max(content_h),
-            _ => content_h,
+    /// The frame `block` is in: a table's when all its paragraphs are in the same one.
+    fn of_block(doc: &Document, block: &Block, styles_have_frames: bool) -> Option<TextFrame> {
+        match block {
+            Block::Para(p) => TextFrame::of(doc, p, styles_have_frames),
+            Block::Table(t) if t.props.float.is_some() => None,
+            Block::Table(t) => {
+                let mut blocks = t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks);
+                let first = TextFrame::of_block(doc, blocks.next()?, styles_have_frames)?;
+                blocks.all(|b| TextFrame::of_block(doc, b, styles_have_frames).is_some_and(|f| f.attrs == first.attrs)).then_some(first)
+            }
         }
     }
-}
 
-/// How far text wrapped around a text frame `width` wide keeps clear of it for its paragraphs'
-/// side borders (left, right).
-fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
-    items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
-        Item::Para(pp) if pp.path.len() == 1 => {
-            let g = &pp.layout.geom;
-            let (rl, rr) = side_reach(&g.borders, true);
-            let hang = g.first.min(0.0);
-            let (hl, hr) = if g.bidi { (0.0, hang) } else { (hang, 0.0) };
-            (l.max(rl - g.left - hl), r.max(rr + pp.layout.width - g.right - hr - width))
+    /// Lays out the frame's `blocks` into `items` (relative to its corner) in a column `col_w`
+    /// wide, and returns its width and height.
+    #[allow(clippy::too_many_arguments)]
+    fn layout(&self, eng: &mut Engine, doc: &Document, blocks: &[Block], story: Story, col_w: f32, counter: &mut Counter, page_info: Option<&crate::fields::PageInfo>, frame: Option<&Frame>, items: &mut Vec<Item>) -> (f32, f32) {
+        let mut width = if self.w > 0.0 { self.w } else { col_w };
+        let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
+        let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
+        let mut probe = counter.clone();
+        let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None]);
+        // A frame with no width takes its table's, or fits a paragraph of a single line; anything
+        // longer fills the column (measured in Word).
+        if self.w <= 0.0 {
+            if blocks.iter().any(|b| matches!(b, Block::Table(_))) {
+                let right = |it: &Item| if let Item::Line { x, w, .. } | Item::Rect { x, w, .. } = it { Some(x + w) } else { None };
+                width = items.iter().filter_map(right).reduce(f32::max).unwrap_or(width);
+            } else if let [Block::Para(_)] = blocks
+                && let Some(pl) = items.iter().find_map(|it| if let Item::Para(pp) = it { Some(pp.layout.clone()) } else { None })
+                && let [line] = &pl.lines[..]
+            {
+                let mut text_w = line.right - line.left;
+                if text_w <= 0.0 {
+                    // An empty one is as wide as its paragraph mark.
+                    text_w = eng.shaper.measure("\u{b6}", &pl.shaped.styles[pl.shaped.mark_style as usize]);
+                }
+                let left = if pl.geom.align == Align::Left { line.left } else { pl.geom.left };
+                let fitted = (left + text_w + pl.geom.right).ceil();
+                if fitted < width - 0.5 {
+                    width = fitted;
+                    items.clear();
+                    probe = counter.clone();
+                    h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None]);
+                }
+            }
         }
-        _ => (l, r),
-    })
+        *counter = probe;
+        (width, if self.h_rule == HeightRule::Exact && self.h > 0.0 { self.h } else { h.max(least) })
+    }
+
+    /// Where a frame `w` by `h` goes on page `fr`, for a column at `col` (x, width) with the text
+    /// so far ending at `flow_y`. Without a vertical offset or alignment the
+    /// frame is in line with the text whatever its anchor (measured in Word).
+    fn position(&self, w: f32, h: f32, fr: &Frame, col: (f32, f32), flow_y: f32) -> (f32, f32) {
+        let (lo, hi) = match self.h_anchor.as_str() {
+            "margin" => (fr.ml, fr.w - fr.mr),
+            "page" => (0.0, fr.w),
+            _ => (col.0, col.0 + col.1),
+        };
+        let x = match self.x_align.as_str() {
+            "center" => lo + (hi - lo - w) / 2.0,
+            "right" | "outside" => hi - w,
+            _ => lo + self.x,
+        };
+        let (lo, hi) = match self.v_anchor.as_str() {
+            "margin" => (fr.mt, fr.h - fr.mb),
+            "page" => (0.0, fr.h),
+            _ => (flow_y, flow_y),
+        };
+        let y = match self.y_align.as_str() {
+            _ if self.y != 0.0 => lo + self.y,
+            // With a text anchor Word treats the legacy alignment codes as signed twip offsets from
+            // the next line (measured in Word, 0.2 pt per code).
+            align if self.v_anchor == "text" => {
+                let code = ["top", "center", "bottom", "inside", "outside"].iter().position(|a| *a == align);
+                flow_y - code.map_or(0.0, |c| 0.2 * (c + 1) as f32)
+            }
+            "center" => lo + (hi - lo - h) / 2.0,
+            "bottom" | "outside" => hi - h,
+            "top" | "inside" => lo,
+            _ => flow_y,
+        };
+        (x, y)
+    }
 }
 
 /// Bounding box of an already-placed floating object on the current page/cell, used to enforce
@@ -1127,7 +1261,27 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, None)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None])
+}
+
+/// Lays out a table cell's text. `around` has the styles of the paragraphs just before and after
+/// it in the document, whatever cell or row they're in: contextual spacing goes by them (measured
+/// in Word).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_cell(
+    eng: &mut Engine,
+    doc: &Document,
+    blocks: &[Block],
+    story: Story,
+    prefix: &Path,
+    width: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    frame: Option<&Frame>,
+    items: &mut Vec<Item>,
+    around: [Option<Arc<str>>; 2],
+) -> f32 {
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around)
 }
 
 fn layout_unpaged_impl(
@@ -1141,13 +1295,14 @@ fn layout_unpaged_impl(
     page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
-    text_frame: Option<&TextFrame>,
+    allow_text_frames: bool,
+    [style_before, style_after]: [Option<Arc<str>>; 2],
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
     let in_cell = prefix.len() >= 3;
     let mut y = 0.0f32;
-    let mut prev: Option<Prev> = None;
+    let mut prev = style_before.is_some().then(|| Prev { style: style_before.clone(), ..Default::default() });
     let mut pending_after = 0.0f32;
     let mut box_excl: Vec<Excl> = Vec::new();
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
@@ -1165,13 +1320,13 @@ fn layout_unpaged_impl(
                 // particular, a framed inline image sits at its page anchor and later header
                 // paragraphs wrap beside it; treating the image as ordinary inline content makes
                 // the image's line height push all the header text below the frame.
-                if text_frame.is_none()
+                if allow_text_frames
                     && matches!(story, Story::HeaderFooter(_))
                     && let Some(tf) = TextFrame::of(doc, p, true)
                 {
                     let mut end = i + 1;
                     while end < blocks.len()
-                        && matches!(&blocks[end], Block::Para(q) if TextFrame::of(doc, q, true).is_some_and(|next| next.raw == tf.raw))
+                        && matches!(&blocks[end], Block::Para(q) if TextFrame::of(doc, q, true).is_some_and(|next| next.attrs == tf.attrs))
                     {
                         end += 1;
                     }
@@ -1186,82 +1341,9 @@ fn layout_unpaged_impl(
                         })
                         .collect();
                     let mut frame_items = Vec::new();
-                    let mut frame_width = if tf.w > 0.0 { tf.w } else { 20_000.0 };
-                    let mut probe = counter.clone();
-                    let mut content_h = layout_unpaged_impl(
-                        eng,
-                        doc,
-                        &framed,
-                        story,
-                        &Path::new(),
-                        frame_width,
-                        &mut probe,
-                        page_info,
-                        frame,
-                        &mut frame_items,
-                        Some(&tf),
-                    );
-                    if tf.w <= 0.0 {
-                        let widest = frame_items
-                            .iter()
-                            .filter_map(|item| match item {
-                                Item::Para(pp) => pp
-                                    .layout
-                                    .lines
-                                    .iter()
-                                    .map(|line| line.right)
-                                    .reduce(f32::max),
-                                _ => None,
-                            })
-                            .fold(0.0f32, f32::max);
-                        if widest > 0.0 && widest < width - 0.5 {
-                            frame_width = widest.ceil();
-                            frame_items.clear();
-                            content_h = layout_unpaged_impl(
-                                eng,
-                                doc,
-                                &framed,
-                                story,
-                                &Path::new(),
-                                frame_width,
-                                counter,
-                                page_info,
-                                frame,
-                                &mut frame_items,
-                                Some(&tf),
-                            );
-                        } else {
-                            frame_width = width;
-                            *counter = probe;
-                        }
-                    } else {
-                        *counter = probe;
-                    }
-                    let h = tf.height(content_h);
+                    let (frame_width, h) = tf.layout(eng, doc, &framed, story, width, counter, page_info, frame, &mut frame_items);
+                    let (x, y) = tf.position(frame_width, h, fr, (fr.ox, width), fr.oy + y + pending_after);
                     let (reach_l, reach_r) = frame_reach(&frame_items, frame_width);
-                    let (xlo, xhi) = match tf.h_anchor.as_str() {
-                        "margin" => (fr.ml, fr.w - fr.mr),
-                        "text" => (fr.ox, fr.ox + frame_width),
-                        _ => (0.0, fr.w),
-                    };
-                    let x = match tf.x_align.as_str() {
-                        "center" => xlo + (xhi - xlo - frame_width) / 2.0,
-                        "right" | "outside" => xhi - frame_width,
-                        "left" | "inside" => xlo,
-                        _ => xlo + tf.x,
-                    };
-                    let (ylo, yhi) = match tf.v_anchor.as_str() {
-                        "margin" => (fr.mt, fr.h - fr.mb),
-                        "text" => (fr.oy, fr.oy),
-                        _ => (0.0, fr.h),
-                    };
-                    let y = match tf.y_align.as_str() {
-                        "center" => ylo + (yhi - ylo - h) / 2.0,
-                        "bottom" | "outside" => yhi - h,
-                        "top" | "inside" => ylo,
-                        "inline" => fr.oy,
-                        _ => ylo + tf.y,
-                    };
                     for mut item in frame_items {
                         match &mut item {
                             Item::Para(pp) => pp.path[0] += i as u32,
@@ -1290,7 +1372,7 @@ fn layout_unpaged_impl(
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
                 let gap = if i == 0 {
                     // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
-                    if pl.geom.before_auto && in_cell { 0.0 } else { pl.geom.before }
+                    if pl.geom.before_auto && in_cell { 0.0 } else { gap_before(prev.as_ref(), &pl) }
                 } else {
                     gap_before(prev.as_ref(), &pl)
                 };
@@ -1328,20 +1410,22 @@ fn layout_unpaged_impl(
                 }
                 let n = pl.lines.len() as u32;
                 let mut decor = Vec::new();
-                // The last paragraph's box fills its text frame, space after included (Word).
                 let mut bottom = top + pl.height;
-                if let Some(tf) = text_frame
-                    && i + 1 == blocks.len()
-                {
-                    bottom = (bottom + pl.geom.after).max(tf.height(0.0) - join.bottom_pad);
+                let framed = fr.text_frame.filter(|_| !in_cell && i + 1 == blocks.len());
+                if let Some(least) = framed {
+                    bottom = (bottom + pl.geom.after).max(least - join.bottom_pad);
                 }
-                para_decor(&pl, 0.0, top, bottom, true, true, text_frame.is_some(), &join, &mut decor);
+                para_decor(&pl, 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
-                y += pl.height + join.bottom_pad;
+                y = bottom + join.bottom_pad;
                 // ...and auto spacing after its last one.
-                pending_after = if pl.geom.after_auto && in_cell && i + 1 == blocks.len() { 0.0 } else { pl.geom.after };
+                let last = i + 1 == blocks.len();
+                // A table or another cell follows: contextual spacing has no gap to share with it.
+                let next = if last { style_after.clone() } else { first_style(doc, blocks.get(i + 1).filter(|b| matches!(b, Block::Table(_)))) };
+                let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
+                pending_after = if joined || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if in_cell && t.props.float.is_some() => {
@@ -1349,7 +1433,7 @@ fn layout_unpaged_impl(
                 // margin anchors to it) and the cell's text wraps around it.
                 let f = t.props.float.as_ref().expect("float");
                 let pt = units::twips_to_pt;
-                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame);
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
                 let x = match f.x_align {
@@ -1377,14 +1461,14 @@ fn layout_unpaged_impl(
             Block::Table(t) => {
                 y += pending_after;
                 pending_after = 0.0;
-                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame);
+                let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 for row in &tl.rows {
                     for it in &row.items {
                         items.push(offset(it, tl.x, y));
                     }
                     y += row.height;
                 }
-                prev = None;
+                prev = Some(Prev::row_mark(doc));
             }
         }
     }
@@ -1713,11 +1797,10 @@ impl<'a> Paginator<'a> {
             }
             // Consecutive paragraphs with the same `w:framePr` form one positioned text frame.
             if self.pageless_w.is_none()
-                && let Block::Para(para) = &doc.body[i]
-                && let Some(tf) = TextFrame::of(doc, para, self.styles_have_frames)
+                && let Some(tf) = TextFrame::of_block(doc, &doc.body[i], self.styles_have_frames)
             {
                 let mut j = i + 1;
-                while j < range.end && matches!(&doc.body[j], Block::Para(q) if TextFrame::of(doc, q, self.styles_have_frames).is_some_and(|f| f.raw == tf.raw)) {
+                while j < range.end && TextFrame::of_block(doc, &doc.body[j], self.styles_have_frames).is_some_and(|f| f.attrs == tf.attrs) {
                     j += 1;
                 }
                 self.place_frame(eng, i..j, &tf, counter);
@@ -1761,6 +1844,9 @@ impl<'a> Paginator<'a> {
                 Block::Table(t) => {
                     self.carry = None;
                     self.place_table(eng, t, path, counter);
+                    if t.props.float.is_none() && !self.at_top {
+                        self.prev = Some(Prev::row_mark(doc));
+                    }
                 }
             }
             i += 1;
@@ -1773,9 +1859,8 @@ impl<'a> Paginator<'a> {
     fn place_frame(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, tf: &TextFrame, counter: &mut Counter) {
         let doc = self.doc;
         let fr = self.frame();
-        let mut width = if tf.w > 0.0 { tf.w } else { self.col_w };
+        let width = if tf.w > 0.0 { tf.w } else { self.col_w };
         let mut items = Vec::new();
-        let mut probe = counter.clone();
         // Vertical text in an exact-height frame is laid out like a vertical text box: its lines
         // run down the frame's height and stack across its width.
         if tf.turn != 0.0 && tf.h > 0.0 && tf.h_rule == HeightRule::Exact {
@@ -1807,63 +1892,20 @@ impl<'a> Paginator<'a> {
                 source_xml: "".into(),
             };
             items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, false));
-            *counter = probe;
             return self.place_frame_items(fr, tf, width, tf.h, items, range);
         }
-        let mut content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items, Some(tf));
-        if tf.w <= 0.0 {
-            // A frame with no width fits its text (Word): its widest line.
-            let widest = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right).reduce(f32::max) } else { None }).fold(0.0f32, f32::max);
-            if widest > 0.0 && widest < width - 0.5 {
-                width = widest.ceil();
-                items.clear();
-                content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items, Some(tf));
-            } else {
-                *counter = probe;
-            }
-        } else {
-            *counter = probe;
-        }
-        let h = tf.height(content_h);
+        let (width, h) = tf.layout(eng, doc, &doc.body[range.clone()], Story::Body, self.col_w, counter, None, None, &mut items);
         self.place_frame_items(fr, tf, width, h, items, range)
     }
 
     /// Places a frame's laid-out `items` (`width` by `h`, page-relative to the frame's anchor).
     fn place_frame_items(&mut self, fr: Frame, tf: &TextFrame, width: f32, h: f32, items: Vec<Item>, range: std::ops::Range<usize>) {
-        let (lo, hi) = match tf.h_anchor.as_str() {
-            "margin" => (fr.ml, fr.w - fr.mr),
-            "text" => (self.col_x, self.col_x + self.col_w),
-            _ => (0.0, fr.w),
-        };
-        let x = match tf.x_align.as_str() {
-            "center" => lo + (hi - lo - width) / 2.0,
-            "right" | "outside" => hi - width,
-            "left" | "inside" => lo,
-            _ => lo + tf.x,
-        };
-        let (vlo, vhi) = match tf.v_anchor.as_str() {
-            "margin" => (fr.mt, fr.h - fr.mb),
-            "text" => (self.y, self.y),
-            _ => (0.0, fr.h),
-        };
-        let y = match tf.y_align.as_str() {
-            // With a text anchor Word treats the legacy alignment codes as signed
-            // twip offsets from the next line (measured in Word, 0.2 pt per code).
-            align if tf.v_anchor == "text" && !align.is_empty() => self.y + self.pending_after + match align {
-                "inline" => 0.0,
-                "top" => -0.2,
-                "center" => -0.4,
-                "bottom" => -0.6,
-                "inside" => -0.8,
-                "outside" => -1.0,
-                _ => tf.y,
-            },
-            "center" => vlo + (vhi - vlo - h) / 2.0,
-            "bottom" | "outside" => vhi - h,
-            "top" | "inside" => vlo,
-            "inline" => self.y,
-            _ => vlo + tf.y,
-        };
+        // The text the frame is anchored to starts below frames nothing goes beside.
+        let mut flow_y = if self.at_top { self.y } else { self.y + self.pending_after };
+        while let Some(e) = self.excl.iter().find(|e| e.full && e.y0 <= flow_y && flow_y < e.y1 && e.x0 < self.col_x + self.col_w && self.col_x < e.x1) {
+            flow_y = e.y1;
+        }
+        let (x, y) = tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y);
         let (reach_l, reach_r) = frame_reach(&items, width);
         for mut it in items {
             let (mut dx, mut dy) = (x, y);
@@ -2169,7 +2211,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0, text_frame: None }).unwrap_or_default()
     }
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
@@ -3187,13 +3229,15 @@ impl<'a> Paginator<'a> {
             self.new_page(eng, true);
             self.after_pg_brk = true;
         }
-        if !self.at_top {
+        let joined = |p: &Prev| p.contextual && p.style == first_style(doc, t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.blocks.first()));
+        if !self.at_top && !self.prev.as_ref().is_some_and(joined) {
             self.y += self.pending_after;
         }
         self.pending_after = 0.0;
         self.prev = None;
         let fr = self.frame();
-        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr));
+        let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
+        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the
         // text (Word), so it takes the flow's path.
@@ -3571,7 +3615,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0 };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0, text_frame: None };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -3580,7 +3624,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0 };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0, text_frame: None };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
