@@ -462,12 +462,12 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
             out.push(image_el(host, media, None, px, py, pw, ph, k));
         }
         let mut sh = rune::Shape::new();
-        let contours = quire_layout::geom::part_contours(part, pw * k, ph * k);
+        let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
         let lw = (part.line_w * k).max(0.75);
         // Drop shadow behind the shape.
         if let Some(shadow) = part.effects.shadow {
             let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
-            for c in &contours {
+            for c in paths.iter().flatten() {
                 let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + sdx, p[1] + sdy]).collect();
                 if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
                     sh = sh.fill(shifted, rgba(shadow.color));
@@ -476,32 +476,48 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 }
             }
         }
-        for c in contours {
-            if c.fill && c.points.len() >= 3 {
-                if let Some(grad) = &part.effects.gradient {
-                    for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                        sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
+        for mut contours in paths {
+            if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
+                let mut path = rune::Path::new();
+                for c in &contours {
+                    if c.points.len() < 3 {
+                        continue;
                     }
-                } else if let Some(f) = part.fill {
-                    sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
+                    path = path.move_to(c.points[0]);
+                    for &p in &c.points[1..] {
+                        path = path.line_to(p);
+                    }
+                    path = path.close();
                 }
+                sh = sh.fill_path_with(&path, rune::FillRule::EvenOdd, rgba(f));
             }
-            if c.stroke
-                && let Some(l) = part.line
-            {
-                if part.effects.line_dash == LineDash::Solid {
-                    sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l));
-                } else {
-                    for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
-                        sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
+            for c in contours {
+                if c.fill && c.points.len() >= 3 {
+                    if let Some(grad) = &part.effects.gradient {
+                        for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
+                            sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
+                        }
+                    } else if let Some(f) = part.fill {
+                        sh = sh.fill(c.points.clone(), rgba(c.fill_mod.apply(f)));
                     }
                 }
-                if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
-                    for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                        if ah.fill && ah.closed {
-                            sh = sh.fill(ah.points, rgba(l));
-                        } else if ah.stroke {
-                            sh = sh.stroke_with(ah.points, ah.closed, lw, rune::LineCap::Butt, rgba(l));
+                if c.stroke
+                    && let Some(l) = part.line
+                {
+                    if part.effects.line_dash == LineDash::Solid {
+                        sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l));
+                    } else {
+                        for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
+                            sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
+                        }
+                    }
+                    if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
+                        for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
+                            if ah.fill && ah.closed {
+                                sh = sh.fill(ah.points, rgba(l));
+                            } else if ah.stroke {
+                                sh = sh.stroke_with(ah.points, ah.closed, lw, rune::LineCap::Butt, rgba(l));
+                            }
                         }
                     }
                 }

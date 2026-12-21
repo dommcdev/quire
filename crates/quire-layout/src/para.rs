@@ -545,6 +545,11 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                         let seg = if align == TabAlign::Right { right_tab_segment(&shaped, j + 1, stop - x) } else { segment_width(&shaped, j + 1, align) };
                         let target = match align {
                             TabAlign::Right => stop - seg,
+                            // Word shifts a centred segment left to fit the right indent.
+                            // If it still wraps, the last word that fits ends at the indent.
+                            TabAlign::Center if c.kind == Kind::Tab && stop <= right_edge && stop + seg / 2.0 > right_edge => {
+                                right_edge - right_tab_segment(&shaped, j + 1, right_edge - x)
+                            }
                             TabAlign::Center => stop - seg / 2.0,
                             TabAlign::Decimal => stop - seg,
                             _ => stop,

@@ -116,12 +116,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut blocks = Vec::new();
     let mut fields = FieldState::default();
     let mut final_sect: Option<Section> = None;
+    let mut background_rid = None;
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
                 settings.background = Some(c);
                 settings.hide_background = !display_background;
+                if let Some(vml) = bg.child("v:background") {
+                    settings.background_vml = Some(vml.to_xml().into());
+                    if let Some(fill) = vml.child("v:fill")
+                        && fill.attr("type") == Some("frame")
+                    {
+                        background_rid = fill.attr("r:id").map(str::to_owned);
+                    }
+                }
             }
         },
         |el| {
@@ -137,6 +146,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     .map_err(|_| Error::Format("unreadable document.xml".into()))?;
     if !saw_body {
         return Err(Error::Format("no body".into()));
+    }
+    if let Some(rid) = background_rid
+        && let Some(name) = r.media_for(&rid)
+        && let Some(media) = r.media.iter().find(|m| m.name == name)
+        && let Some((w, h)) = crate::metafile::raster_size(&media.data)
+    {
+        // Word prints VML frame backgrounds at 600 pixels/inch, regardless of embedded DPI.
+        settings.background_tile = Some((name, w as f32 * 0.12, h as f32 * 0.12));
     }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {
@@ -849,7 +866,7 @@ impl Reader<'_> {
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
             "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
-            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
+            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
@@ -857,6 +874,8 @@ impl Reader<'_> {
                 // A paragraph mark's tracked insertion or deletion.
                 "w:ins" => c.rev = Some(revision(e, RevKind::Insert)),
                 "w:del" => c.rev = Some(revision(e, RevKind::Delete)),
+                "w:moveFrom" => c.mark_move = Some(revision(e, RevKind::Delete)),
+                "w:moveTo" => c.mark_move = Some(revision(e, RevKind::Insert)),
                 "w:rFonts" => {
                     let f = |name: &str, theme: &str| -> Option<FontRef> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
@@ -1184,7 +1203,7 @@ impl Reader<'_> {
                 }
             }
         }
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
         if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
@@ -1860,7 +1879,9 @@ impl Reader<'_> {
                 }
                 "w:drawing" => {
                     let at = p.len();
-                    if let Some(img) = self.read_drawing(c) {
+                    if drawing_hidden(c) {
+                        p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                    } else if let Some(img) = self.read_drawing(c) {
                         p.insert_object(at, Inline::Image(img), &props);
                     } else if let Some(sh) = self.read_shape_drawing(c, c) {
                         p.insert_object(at, Inline::Shape(Arc::new(sh)), &props);
@@ -1887,6 +1908,9 @@ impl Reader<'_> {
                     let fallback = c.child("mc:Fallback");
                     let mut read_branch = |branch: &El| -> Option<Inline> {
                         if let Some(d) = branch.find("w:drawing") {
+                            if drawing_hidden(d) {
+                                return Some(Inline::Opaque(c.to_xml().into()));
+                            }
                             if let Some(mut img) = self.read_drawing(d) {
                                 img.source_xml = Some(c.to_xml().into());
                                 return Some(Inline::Image(img));
@@ -2009,6 +2033,9 @@ impl Reader<'_> {
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
         self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
@@ -2110,6 +2137,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     fn read_vml_textpath(c: &El) -> Option<Drawing> {
         let shape = c.find("v:shape")?;
         let tp = shape.find("v:textpath")?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
         let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
         let style = css(shape.attr("style"));
@@ -2526,6 +2556,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
 
         // 1. VML group (`v:group`) containing multiple child shapes.
         if let Some(grp) = c.elements().find(|ch| ch.name == "v:group") {
+            if vml_hidden(grp) {
+                return None;
+            }
             let style = parse_css(grp.attr("style"));
             let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
             if cx <= 0 || cy <= 0 {
@@ -2550,6 +2583,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     .map(|ch| (ch, (gw0 / 2.0, gh0 / 2.0), (gw0, gh0), [ox, oy, sw, sh], root_orient)),
             );
             while let Some((el, (gcx, gcy), (gw, gh), [dox, doy, dsw, dsh], orient)) = stack.pop() {
+                if vml_hidden(el) {
+                    continue;
+                }
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2624,6 +2660,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let shape = c
             .elements()
             .find(|ch| matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let style = parse_css(shape.attr("style"));
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
@@ -3010,6 +3049,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
         }
         s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+        s.rtl_gutter = e.child("w:rtlGutter").is_some_and(|t| t.on());
         if let Some(fp) = e.child("w:footnotePr") {
             s.footnote_pr = Some(read_note_props(fp));
         }
@@ -3403,8 +3443,8 @@ impl Reader<'_> {
 
     /// One `wps:wsp` (or `pic:pic`) as a part placed at `rect` in the drawing.
     fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool)) -> Option<ShapePart> {
-        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr"));
-        let style = sp.child("wps:style");
+        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr")).or_else(|| sp.child("a:spPr"));
+        let style = sp.child("wps:style").or_else(|| sp.child("a:style"));
         let mut part = ShapePart {
             rect,
             rot,
@@ -3432,12 +3472,16 @@ impl Reader<'_> {
             part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
+            let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
                 self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);
                 part.text = blocks;
+            } else if let Some(body) = body {
+                let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
+                part.text = self.dml_text(body, ink);
             }
-            if let Some(b) = sp.child("wps:bodyPr") {
+            if let Some(b) = sp.child("wps:bodyPr").or_else(|| body.and_then(|t| t.child("a:bodyPr"))) {
                 let ins = |n: &str, d: f32| b.int(n).map_or(d, |v| v as f32 / 12_700.0);
                 part.insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
                 part.v_align = match b.attr("anchor") {
@@ -3467,13 +3511,19 @@ impl Reader<'_> {
     /// `emu` is the drawing's own size, which is the child coordinate space of a canvas
     /// (`wpc:wpc` has no `grpSpPr`, so its shapes are placed in the drawing's coordinates).
     fn dml_group(&mut self, g: &El, outer: [f32; 4], emu: (f32, f32), out: &mut Vec<ShapePart>) {
-        let xf = g.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm"));
+        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("a:grpSpPr")).and_then(|p| p.child("a:xfrm"));
         let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
         let (cox, coy) = match xf {
             Some(x) => (v(x.child("a:chOff"), "x"), v(x.child("a:chOff"), "y")),
             None => (0.0, 0.0),
         };
-        let (cex, cey) = match xf {
+        // With a zero-sized locked canvas Word uses wp:extent and places the
+        // top-left of the flattened shapes at the drawing origin.
+        let auto_origin = g.local() == "lockedCanvas" && xf.is_some_and(|x| {
+            v(x.child("a:chExt"), "cx") == 0.0 && v(x.child("a:chExt"), "cy") == 0.0
+        });
+        let start = out.len();
+        let (cex, cey) = match xf.filter(|_| !auto_origin) {
             Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };
@@ -3482,6 +3532,8 @@ impl Reader<'_> {
                 "wps:wsp" => (c.child("wps:spPr"), false),
                 "pic:pic" => (c.child("pic:spPr"), false),
                 "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                "a:grpSp" => (c.child("a:grpSpPr"), true),
+                "a:sp" | "a:cxnSp" | "a:pic" => (c.child("a:spPr"), false),
                 "wpg:graphicFrame" => (None, false),
                 _ => continue,
             };
@@ -3540,6 +3592,14 @@ impl Reader<'_> {
                 out.push(p);
             }
         }
+        if auto_origin {
+            for axis in 0..2 {
+                let min = out[start..].iter().map(|p| p.rect[axis]).fold(f32::INFINITY, f32::min);
+                for p in &mut out[start..] {
+                    p.rect[axis] -= min;
+                }
+            }
+        }
     }
 
     /// A drawing that isn't a single picture: a shape, text box, group or canvas.
@@ -3563,7 +3623,7 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
+                "wpg:wgp" | "wpc:wpc" | "lc:lockedCanvas" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
                 "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
@@ -3591,6 +3651,19 @@ impl Reader<'_> {
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
     }
+}
+
+fn drawing_hidden(d: &El) -> bool {
+    let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
+    matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+// Hidden VML stays in the original XML for round-trip, without a painted object.
+fn vml_hidden(el: &El) -> bool {
+    el.attr("style").unwrap_or("").rsplit(';')
+        .filter_map(|kv| kv.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("visibility"))
+        .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("hidden"))
 }
 
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.

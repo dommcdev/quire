@@ -367,7 +367,8 @@ def cmd_score(a):
     for f in a.files:
         p = resolve(f)
         names.append(os.path.relpath(p, CORPUS) if p.startswith(CORPUS + "/") else p)
-    with lock("cpu", 3):
+    # Only runs over the whole corpus wait for each other.
+    with lock("cpu", 3) if not names else contextlib.nullcontext():
         if names and all(os.path.isabs(n) for n in names):
             for n in names:
                 t = tempfile.mktemp(suffix=".pdf")
