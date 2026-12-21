@@ -309,7 +309,9 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
                 out.merge_from(&s.chars);
             }
         }
-        if let Some(cs) = &direct.style {
+        if let Some(cs) = &direct.style
+            && !(direct.toc_link && cs.eq_ignore_ascii_case("Hyperlink"))
+        {
             // OOXML §17.7.3 toggle-property XOR semantics: a character style toggling on
             // bold/italic/caps/smallCaps/strike when the paragraph style already has it on flips it off
             // (e.g. Emphasis italic inside an italic blockquote becomes upright). The other toggle

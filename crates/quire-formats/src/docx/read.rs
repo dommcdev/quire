@@ -1670,6 +1670,8 @@ impl Reader<'_> {
         }
         if let Some(l) = link.or(fields.link.as_ref()) {
             props.link = Some(l.clone());
+            props.toc_link = fields.in_result
+                && fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC"));
         }
         let props = Arc::new(props);
         // The custom footnote mark a `customMarkFollows` reference leaves for the run's next symbol.
