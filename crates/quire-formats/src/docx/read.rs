@@ -849,7 +849,7 @@ impl Reader<'_> {
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
             "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
-            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
+            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
@@ -857,6 +857,8 @@ impl Reader<'_> {
                 // A paragraph mark's tracked insertion or deletion.
                 "w:ins" => c.rev = Some(revision(e, RevKind::Insert)),
                 "w:del" => c.rev = Some(revision(e, RevKind::Delete)),
+                "w:moveFrom" => c.mark_move = Some(revision(e, RevKind::Delete)),
+                "w:moveTo" => c.mark_move = Some(revision(e, RevKind::Insert)),
                 "w:rFonts" => {
                     let f = |name: &str, theme: &str| -> Option<FontRef> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
