@@ -47,8 +47,6 @@ def lock(name, slots=1):
                 return
             except BlockingIOError:
                 pass
-            finally:
-                pass
         time.sleep(0.5)
 
 
@@ -238,7 +236,7 @@ def build(wt):
 
 def to_pdf(cli, doc, out):
     try:
-        r = subprocess.run([cli, "pdf", doc, out], capture_output=True, timeout=60)
+        r = subprocess.run([cli, "pdf", doc, out, "--accept"], capture_output=True, timeout=60)
         if r.returncode == 0:
             return True
     except subprocess.TimeoutExpired:
