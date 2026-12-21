@@ -1075,9 +1075,10 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalon
         base.line_size = size;
     }
     let size = base.size;
-    // Word displays a standalone operator template even without an oMathPara wrapper.
-    let template = standalone && root.child("m:nary").and_then(|op| op.child("m:e")).is_some_and(|e| e.children.is_empty());
-    let inline = root.name == "m:oMath" && !template;
+    // A standalone fraction or operator template uses display sizing even without oMathPara.
+    let display = standalone && (root.child("m:f").is_some()
+        || root.child("m:nary").and_then(|op| op.child("m:e")).is_some_and(|e| e.children.is_empty()));
+    let inline = root.name == "m:oMath" && !display;
     let mut cx = MathCx { shaper, family, base: base.clone(), inline, cramped: false };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
