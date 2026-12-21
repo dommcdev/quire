@@ -41,11 +41,15 @@ fn only_links_inside_toc_results_suppress_hyperlink_style() {
     }
     let doc = quire_formats::open(&zip.finish().unwrap().into_inner(), "toc.docx").unwrap();
     // Word renders the TOC result at 12 pt and the ordinary link at 20 pt.
-    for (index, size) in [(0, 24), (1, 40)] {
-        let p = doc.para(Story::Body, &[index]).unwrap();
-        let props = p.props_at(0);
-        assert_eq!(props.style.as_deref(), Some("Hyperlink"));
-        assert_eq!(props.link.as_deref(), Some("#Target"));
-        assert_eq!(doc.styles.resolve_char(None, &props).size, Some(size));
+    let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
+    let reopened = quire_formats::open(&saved, "toc.docx").unwrap();
+    for doc in [&doc, &reopened] {
+        for (index, size) in [(0, 24), (1, 40)] {
+            let p = doc.para(Story::Body, &[index]).unwrap();
+            let props = p.props_at(0);
+            assert_eq!(props.style.as_deref(), Some("Hyperlink"));
+            assert_eq!(props.link.as_deref(), Some("#Target"));
+            assert_eq!(doc.styles.resolve_char(None, &props).size, Some(size));
+        }
     }
 }

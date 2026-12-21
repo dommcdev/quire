@@ -441,6 +441,8 @@ struct FieldState {
     instr: String,
     /// Collecting the result.
     in_result: bool,
+    toc_result: bool,
+    locked: bool,
     result: String,
     result_props: Option<Arc<CharProps>>,
     depth: u32,
@@ -1670,8 +1672,7 @@ impl Reader<'_> {
         }
         if let Some(l) = link.or(fields.link.as_ref()) {
             props.link = Some(l.clone());
-            props.toc_link = fields.in_result
-                && fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC"));
+            props.toc_link = fields.toc_result;
         }
         let props = Arc::new(props);
         // The custom footnote mark a `customMarkFollows` reference leaves for the run's next symbol.
@@ -1688,6 +1689,7 @@ impl Reader<'_> {
                                 let block = fields.block;
                                 *fields = FieldState { depth: 1, in_instr: true, para, block, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
                                 fields.begin = block.map(|b| (b, p.len(), props.clone()));
+                                fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
                                 let para = fields.para;
                                 fields.nested.push(NestedField { in_instr: true, para, ..Default::default() });
@@ -1696,6 +1698,15 @@ impl Reader<'_> {
                         Some("separate") if fields.depth == 1 => {
                             fields.in_instr = false;
                             fields.in_result = true;
+                            // Keep the TOC around its editable result: flattening it on save
+                            // would turn its links into ordinary styled hyperlinks on reopen.
+                            if fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC")) {
+                                fields.toc_result = true;
+                                let lock = if fields.locked { r#" w:fldLock="1""# } else { "" };
+                                let instr = xml::escape(&fields.instr);
+                                let xml = format!(r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#);
+                                p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
+                            }
                             if let Some(url) = hyperlink_instr(&fields.instr) {
                                 fields.link = Some(url.into());
                             }
@@ -1713,6 +1724,10 @@ impl Reader<'_> {
                         }
                         Some("end") => {
                             if fields.depth == 1 {
+                                if fields.toc_result {
+                                    let xml = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
+                                }
                                 let kind = field_kind(fields.instr.trim());
                                 let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
                                 if !keep_text && !fields.instr.trim().is_empty() {
