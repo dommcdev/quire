@@ -225,6 +225,8 @@ pub struct Shaper {
     /// WordPerfect line heights (`suppressTopSpacingWP` before Word 2013): a single line is the
     /// font size plus 2pt, or just the size for fixed-pitch fonts, over the font's own descent.
     pub wp_line_height: bool,
+    /// Shaping text of a turned table cell, whose lines are a little taller (`VERTICAL_LEADING`).
+    pub vertical: bool,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
@@ -242,6 +244,10 @@ struct ResolvedRun {
     style: u16,
     size: f32,
 }
+
+/// What each line of turned table-cell text has above and below it beyond the font's own height,
+/// per em (measured in Word: 1/32 em in all, whatever the font and size).
+const VERTICAL_LEADING: f32 = 1.0 / 64.0;
 
 /// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
 /// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
@@ -262,6 +268,7 @@ impl Shaper {
         Shaper {
             fonts: FontSystem::new(),
             wp_line_height: false,
+            vertical: false,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
             metric_cache: Default::default(),
@@ -744,6 +751,13 @@ impl Shaper {
             }
             clusters.sort_by_key(|c| c.start);
         }
+        if self.vertical {
+            for c in &mut clusters {
+                let extra = styles[c.style as usize].size * VERTICAL_LEADING;
+                c.ascent += extra;
+                c.descent += extra;
+            }
+        }
         // Objects: their advance and height come from the object.
         for c in &mut clusters {
             if let Kind::Object(k) = c.kind {
@@ -980,6 +994,10 @@ impl Shaper {
                 wp_ascent(self.wp_line_height, &m, size) + st.shift.max(0.0),
                 m.descent * size - st.shift.min(0.0),
             );
+        }
+        if self.vertical {
+            out.0 += st.size * VERTICAL_LEADING;
+            out.1 += st.size * VERTICAL_LEADING;
         }
         out
     }

@@ -88,7 +88,8 @@ fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
 fn next_borders(doc: &Document, next: Option<&Block>) -> Option<Borders> {
     match next {
-        Some(Block::Para(np)) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
+        // A paragraph opening with a break has a bare line there, outside its borders.
+        Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
         _ => None,
     }
 }
@@ -106,8 +107,11 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
 /// spacing between same-style paragraphs dropping both.
 pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
+    gap_with(prev, pl, pl.geom.before)
+}
+
+fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     let g = &pl.geom;
-    let mut before = g.before;
     let Some(prev) = prev else { return before };
     let same = prev.style == g.style;
     if g.contextual && same {
@@ -163,8 +167,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
 #[allow(clippy::too_many_arguments)]
 fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
-    let left = x + g.left;
-    let w = (pl.width - g.left - g.right).max(0.0);
+    // A hanging first line (and its label) sits inside the box (Word).
+    let hang = g.first.min(0.0);
+    let left = x + g.left + if g.bidi { 0.0 } else { hang };
+    let w = (pl.width - g.left - g.right - hang).max(0.0);
     let b = &g.borders;
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
@@ -406,10 +412,16 @@ impl TextFrame {
         let (lo, hi) = match self.v_anchor.as_str() {
             "margin" => (fr.mt, fr.h - fr.mb),
             "page" => (0.0, fr.h),
-            _ => (flow_y, flow_y + h),
+            _ => (flow_y, flow_y),
         };
         let y = match self.y_align.as_str() {
             _ if self.y != 0.0 => lo + self.y,
+            // With a text anchor Word treats the legacy alignment codes as signed twip offsets from
+            // the next line (measured in Word, 0.2 pt per code).
+            align if self.v_anchor == "text" => {
+                let code = ["top", "center", "bottom", "inside", "outside"].iter().position(|a| *a == align);
+                flow_y - code.map_or(0.0, |c| 0.2 * (c + 1) as f32)
+            }
             "center" => lo + (hi - lo - h) / 2.0,
             "bottom" | "outside" => hi - h,
             "top" | "inside" => lo,
@@ -775,7 +787,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         baseline += 12.07 * PX;
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
-    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0] }];
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false }];
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front })
 }
 
@@ -853,7 +865,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     })
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert] });
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert], clip: false });
             }
             continue;
         }
@@ -885,7 +897,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         // Turned text starts at the box's top inset (its lines run from there, aligned within it).
         let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
-        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
+        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0], clip: false });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }
@@ -1020,7 +1032,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
                 let rot = (slope * (ph / pw.max(1.0))).atan().to_degrees().clamp(-45.0, 45.0);
                 let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
                 let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy] });
+                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy], clip: false });
             }
         }
         return out;
@@ -1091,7 +1103,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let (gx, gy) = (cx + ex * theta.cos(), cy + ey * theta.sin());
         let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
         let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0], clip: false });
     }
     // For textButton with 2+ lines, lay out the middle line flat across the centre and the third
     // along the bottom arch.
@@ -1101,7 +1113,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let th = layout_unpaged(eng, doc, &[Block::Para(Arc::new(mid_para.clone()))], Story::Comment(u32::MAX), &Path::new(), (pw * 0.7).max(4.0), &mut Counter::default(), None, None, &mut tmp);
         let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max);
         let items = tmp.iter().map(|it| offset(it, cx - tw / 2.0, cy - th / 2.0)).collect();
-        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0], clip: false });
         if let Some(bot_para) = paras.get(2) {
             let mut bot_part = part.clone();
             bot_part.text = vec![Block::Para(Arc::new((*bot_para).clone()))];
@@ -1392,7 +1404,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale }).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip }).collect(),
             src: src.clone(),
             front: *front,
         },
@@ -2693,8 +2705,13 @@ impl<'a> Paginator<'a> {
             }
         }
         let n0 = pl.lines.len();
+        // Breaks opening the paragraph stand on bare lines: its space before, borders, label and
+        // first-line indent go with the text after them (measured in Word).
+        let lead = if self.pageless_w.is_none() { pl.lead } else { 0 };
         let gap = |s: &Self| -> f32 {
-            if s.at_top {
+            if lead > 0 {
+                if s.at_top { 0.0 } else { gap_with(s.prev.as_ref(), &pl, 0.0) }
+            } else if s.at_top {
                 // Space before is dropped at the top of a page the text flowed onto, under
                 // `suppressTopSpacing`, or after an explicit page break under `suppressSpBfAfterPgBrk`.
                 let drop = !s.explicit_top
@@ -2773,8 +2790,22 @@ impl<'a> Paginator<'a> {
         }
         let before = gap(self);
         self.y += before;
-        let join = if has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
-        self.y += join.top_pad;
+        // Before Word 2013, text after an opening break keeps the paragraph's space before, less the
+        // previous paragraph's space after.
+        let lead_before = if lead > 0 && doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15 && !doc.settings.suppress_top_spacing {
+            let after = gap_with(self.prev.as_ref(), &pl, 0.0);
+            (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
+        } else {
+            0.0
+        };
+        // How far up a paragraph that is only a break draws its bare line, though its space before
+        // still counts for what fits on the page.
+        let bare = self.pageless_w.is_none() && !pl.lines.is_empty() && only_break(&pl, 0);
+        let bare_up = if self.at_top { before } else { before - gap_with(self.prev.as_ref(), &pl, 0.0) };
+        let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
+        if !bare {
+            self.y += join.top_pad;
+        }
         if let Some((cap_txt, cap_style, cap_w, cap_h, cap_space, kind)) = drop_cap_draw {
             let cap_x = match kind {
                 DropCapKind::Drop => self.col_x + g.left,
@@ -2954,7 +2985,14 @@ impl<'a> Paginator<'a> {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
-                para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &join, &mut decor);
+                if start < lead || (start == 0 && bare) {
+                    if let Some(color) = g.shading {
+                        let left = g.left + g.first.min(0.0);
+                        decor.push(Item::Rect { x: self.col_x + left, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0), h: bottom_y - self.y, color });
+                    }
+                } else {
+                    para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, &join, &mut decor);
+                }
                 for d in decor {
                     self.push(d);
                 }
@@ -2991,8 +3029,8 @@ impl<'a> Paginator<'a> {
                             let text: Arc<str> = num.to_string().into();
                             let w = eng.shaper.measure(&text, &style);
                             // A line pushed right by a wrapped float takes its number along (Word).
-                            let indent = pl.geom.left + if li == 0 { pl.geom.first } else { 0.0 };
-                            let pushed = if li == 0 && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
+                            let indent = pl.geom.left + if li == pl.lead { pl.geom.first } else { 0.0 };
+                            let pushed = if li == pl.lead && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
                             let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(4.0);
                             let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
                             self.push(Item::Label { x: lx, baseline, text, style });
@@ -3067,6 +3105,15 @@ impl<'a> Paginator<'a> {
             }
             // The rest of the paragraph may now be in a narrower or wider column.
             start = end;
+            if lead > 0 && start == lead {
+                if !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
+                    self.y += lead_before;
+                }
+                if has_borders(&g.borders) {
+                    join = border_join(&g.borders, None, next_borders(doc, next).as_ref(), 0.0);
+                    self.y += join.top_pad;
+                }
+            }
             // Lines wrapped around the last page's floats go on unwrapped where a line of the
             // plain layout starts at the same place (after a break, say).
             if page_ends.is_empty() && !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {

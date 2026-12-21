@@ -198,7 +198,7 @@ impl Ctx<'_> {
             let li = li as usize;
             let line = &pl.lines[li];
             let baseline = pp.line_top(li) + line.baseline;
-            if li == 0
+            if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
@@ -225,8 +225,10 @@ impl Ctx<'_> {
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
-                if let Some(h) = st.highlight {
-                    fill_rect(s, x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, h);
+                if let Some(c) = st.highlight
+                    && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
+                {
+                    fill_rect(s, pp.x + x, baseline + y, w, h, c);
                 }
                 let t = sh.text[f.bytes.start as usize..f.bytes.end as usize].to_owned();
                 self.text(s, &t, st, x, baseline);
@@ -498,12 +500,16 @@ impl Ctx<'_> {
                 self.items(s, &t.items);
                 continue;
             }
+            let clip = t.clip.then(|| Rect::from_xywh(*x, *y, *w, *h).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+            if let Some(c) = &clip {
+                s.push_clip_path(c, &FillRule::NonZero);
+            }
             // Turned and stretched about the part's centre.
             for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {
                 s.push_transform(&tr);
             }
             self.items(s, &t.items);
-            for _ in 0..4 {
+            for _ in 0..4 + clip.is_some() as usize {
                 s.pop();
             }
         }

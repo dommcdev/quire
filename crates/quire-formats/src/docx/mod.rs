@@ -18,7 +18,7 @@ use quire_model::{Blob, Document, PreservedPart};
 pub use read::{is_watermark, read, watermark};
 pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{
-    chart_drawing, patch_shape_geometry, preset_shape, set_shape_text, text_box, rich_text_box, anchor_drawing,
+    chart_drawing, patch_shape_geometry, preset_shape, set_shape_text, text_box, rich_text_box, sp_pr_xml, anchor_drawing,
     update_chart_drawing, write,
 };
 

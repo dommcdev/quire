@@ -2,6 +2,9 @@
 //! tables, and the BLIP records holding the image bytes (MS-ODRAW).
 
 use std::io::Read;
+use std::sync::Arc;
+
+use quire_model::{ArrowEnd, Geom, LineDash};
 
 /// One OfficeArt record: version, instance, type and body.
 #[derive(Clone, Copy)]
@@ -191,7 +194,7 @@ pub fn fopt(r: &Rec) -> Vec<(u16, u32)> {
 
 /// A shape found in a drawing: its id, the BLIP store index of its picture (1-based), and for
 /// text boxes the story link and paint.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Shape {
     pub spid: u32,
     pub pib: Option<u32>,
@@ -205,8 +208,26 @@ pub struct Shape {
     pub fill: Option<u32>,
     pub line: Option<u32>,
     pub line_w: u32,
+    /// Opacity of the fill (16.16 fixed point).
+    pub fill_opacity: u32,
+    pub dash: LineDash,
+    /// An offset shadow: its colour (`COLORREF`), opacity (16.16) and offset in EMUs, if it's on.
+    pub shadow: Option<(u32, u32, i32, i32)>,
+    pub head_end: ArrowEnd,
+    pub tail_end: ArrowEnd,
+    /// Clockwise rotation in degrees, and mirroring before it.
+    pub rot: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub hidden: bool,
+    /// The shape's adjust handles, where they're not at their defaults.
+    pub adj: [Option<i32>; 8],
+    /// A freeform's outline: path width and height, and SVG path data.
+    pub path: Option<(f32, f32, String)>,
     /// Text insets (left, top, right, bottom) in EMUs.
     pub insets: [u32; 4],
+    /// `anchorText`: 0 top, 1 middle, 2 bottom (3-5 the same, centred).
+    pub text_anchor: u32,
     /// Word 2000+ placement over the `FSPA` box (tertiary options): `posh`/`posv` alignment
     /// (1 left/top, 2 centre, 3 right/bottom, 4 inside, 5 outside; 0 = absolute) and what it's
     /// relative to (`posrelh`: 0 margin, 1 page, 2 column, 3 character; `posrelv`: 0 margin,
@@ -217,23 +238,237 @@ pub struct Shape {
     pub posrelv: Option<u32>,
 }
 
+/// `MSOLINEDASHING`.
+fn dash(v: u32) -> LineDash {
+    match v {
+        1 => LineDash::SysDash,
+        2 => LineDash::SysDot,
+        3 => LineDash::SysDashDot,
+        4 => LineDash::SysDashDotDot,
+        5 => LineDash::Dot,
+        6 => LineDash::Dash,
+        7 => LineDash::LongDash,
+        8 => LineDash::DashDot,
+        9 => LineDash::LongDashDot,
+        10 => LineDash::LongDashDotDot,
+        _ => LineDash::Solid,
+    }
+}
+
+/// `MSOLINEEND`.
+fn arrow(v: u32) -> ArrowEnd {
+    match v {
+        1 => ArrowEnd::Triangle,
+        2 => ArrowEnd::Stealth,
+        3 => ArrowEnd::Diamond,
+        4 => ArrowEnd::Oval,
+        5 => ArrowEnd::Open,
+        _ => ArrowEnd::None,
+    }
+}
+
+/// A freeform's outline from its `pVertices` and `pSegmentInfo` arrays, within its
+/// `geoLeft`/`geoTop`/`geoRight`/`geoBottom` box.
+fn freeform(r: &Rec) -> Option<(f32, f32, String)> {
+    let props = fopt(r);
+    // Arrays follow the fixed part, in the order of their properties; their value is their size.
+    let mut at = props.len() * 6;
+    let (mut verts, mut segs) = (None, None);
+    for (i, &(id, v)) in props.iter().enumerate() {
+        if u16_at(r.body, i * 6) & 0x8000 == 0 {
+            continue;
+        }
+        let data = r.body.get(at..at.saturating_add(v as usize)).unwrap_or(&[]);
+        at = at.saturating_add(v as usize);
+        match id {
+            0x0145 => verts = Some(data),
+            0x0146 => segs = Some(data),
+            _ => {}
+        }
+    }
+    let (verts, segs) = (verts?, segs?);
+    let geo = |id: u16, dflt: i32| props.iter().find(|p| p.0 == id).map_or(dflt, |p| p.1 as i32) as f32;
+    let (l, t) = (geo(0x0140, 0), geo(0x0141, 0));
+    let (w, h) = (geo(0x0142, 21600) - l, geo(0x0143, 21600) - t);
+    // An `IMsoArray`: count, allocated count, element size (0xFFF0: points of two 16-bit numbers).
+    let wide = u16_at(verts, 4) == 8;
+    let mut pts = (0..u16_at(verts, 0) as usize).map(|i| {
+        if wide {
+            (u32_at(verts, 6 + i * 8) as i32 as f32 - l, u32_at(verts, 10 + i * 8) as i32 as f32 - t)
+        } else {
+            (u16_at(verts, 6 + i * 4) as i16 as f32 - l, u16_at(verts, 8 + i * 4) as i16 as f32 - t)
+        }
+    });
+    let mut d = String::new();
+    for i in 0..u16_at(segs, 0) as usize {
+        let s = u16_at(segs, 6 + i * 2);
+        let n = s & 0x1FFF;
+        match s >> 13 {
+            0 => {
+                for _ in 0..n.max(1) {
+                    let (x, y) = pts.next()?;
+                    d.push_str(&format!("L{x} {y} "));
+                }
+            }
+            1 => {
+                for _ in 0..n.max(1) {
+                    let (a, b, c) = (pts.next()?, pts.next()?, pts.next()?);
+                    d.push_str(&format!("C{} {} {} {} {} {} ", a.0, a.1, b.0, b.1, c.0, c.1));
+                }
+            }
+            2 => {
+                let (x, y) = pts.next()?;
+                d.push_str(&format!("M{x} {y} "));
+            }
+            3 => d.push_str("Z "),
+            _ => {}
+        }
+    }
+    (!d.is_empty() && w > 0.0 && h > 0.0).then_some((w, h, d))
+}
+
+/// The DrawingML preset for a shape type (`MSOSPT`, VML's `o:spt`); a rectangle if there's none.
+pub fn preset_name(kind: u16) -> &'static str {
+    match kind {
+        2 => "roundRect",
+        3 => "ellipse",
+        4 => "diamond",
+        5 => "triangle",
+        6 => "rtTriangle",
+        7 => "parallelogram",
+        8 => "trapezoid",
+        9 => "hexagon",
+        10 => "octagon",
+        11 => "plus",
+        12 => "star5",
+        13 => "rightArrow",
+        15 => "homePlate",
+        16 => "cube",
+        20 | 32 => "line",
+        21 => "plaque",
+        22 => "can",
+        23 => "donut",
+        33 => "bentConnector2",
+        34 => "bentConnector3",
+        35 => "bentConnector4",
+        36 => "bentConnector5",
+        37 => "curvedConnector2",
+        38 => "curvedConnector3",
+        39 => "curvedConnector4",
+        40 => "curvedConnector5",
+        41 => "callout1",
+        42 => "callout2",
+        43 => "callout3",
+        44 => "accentCallout1",
+        45 => "accentCallout2",
+        46 => "accentCallout3",
+        47 => "borderCallout1",
+        48 => "borderCallout2",
+        49 => "borderCallout3",
+        50 => "accentBorderCallout1",
+        51 => "accentBorderCallout2",
+        52 => "accentBorderCallout3",
+        55 => "chevron",
+        56 => "pentagon",
+        61 => "wedgeRectCallout",
+        62 => "wedgeRoundRectCallout",
+        63 => "wedgeEllipseCallout",
+        66 => "leftArrow",
+        67 => "downArrow",
+        68 => "upArrow",
+        69 => "leftRightArrow",
+        70 => "upDownArrow",
+        74 => "heart",
+        84 => "bevel",
+        85 => "leftBracket",
+        86 => "rightBracket",
+        87 => "leftBrace",
+        88 => "rightBrace",
+        96 => "smileyFace",
+        109 => "flowChartProcess",
+        110 => "flowChartDecision",
+        111 => "flowChartInputOutput",
+        112 => "flowChartPredefinedProcess",
+        114 => "flowChartDocument",
+        116 => "flowChartTerminator",
+        120 => "flowChartConnector",
+        176 => "flowChartAlternateProcess",
+        183 => "sun",
+        184 => "moon",
+        185 => "bracketPair",
+        186 => "bracePair",
+        187 => "star4",
+        _ => "rect",
+    }
+}
+
+/// A shape's geometry in a `w` by `h` box. Its adjust handles are in 21600ths of the box;
+/// DrawingML's are in 100000ths, in another order or measured from elsewhere for some shapes.
+pub fn geom(s: &Shape, w: f32, h: f32) -> Geom {
+    if let (0, Some((pw, ph, d))) = (s.kind, &s.path) {
+        return Geom::Paths(vec![(*pw, *ph, d.as_str().into(), true, true)]);
+    }
+    let adj = |i: usize, dflt: i32| s.adj[i].unwrap_or(dflt) as f32 / 21600.0;
+    let short = w.min(h).max(1.0);
+    let vals: Vec<f32> = match s.kind {
+        2 => vec![adj(0, 3600)],
+        5 => vec![adj(0, 10800)],
+        // Arrows: where the head starts along the arrow, and the shaft's edge across it.
+        13 => vec![1.0 - 2.0 * adj(1, 5400), (1.0 - adj(0, 16200)) * w / short],
+        66 => vec![1.0 - 2.0 * adj(1, 5400), adj(0, 5400) * w / short],
+        67 => vec![1.0 - 2.0 * adj(1, 5400), (1.0 - adj(0, 16200)) * h / short],
+        68 => vec![1.0 - 2.0 * adj(1, 5400), adj(0, 5400) * h / short],
+        // Line callouts: the line's points as (x, y) from the far end; DrawingML has (y, x) from
+        // the near end.
+        41..=52 => {
+            let dflt: &[i32] = match (s.kind - 41) % 3 {
+                0 => &[-8280, 24300, -1800, 4050],
+                1 => &[-10080, 24300, -3600, 4050, -1800, 4050],
+                _ => &[23400, 24400, 25200, 21600, 25200, 4050, 23400, 4050],
+            };
+            dflt.iter().enumerate().rev().map(|(i, &d)| adj(i, d)).collect()
+        }
+        // Speech bubbles: the tip, from the middle.
+        61..=63 => vec![adj(0, 1350) - 0.5, adj(1, 25920) - 0.5],
+        _ => Vec::new(),
+    };
+    let one = vals.len() == 1;
+    let name = |i: usize| -> Arc<str> { if one { "adj".into() } else { format!("adj{}", i + 1).into() } };
+    Geom::Preset(preset_name(s.kind).into(), vals.iter().enumerate().map(|(i, v)| (name(i), (v * 100_000.0).round() as i64)).collect())
+}
+
 /// All shapes in a drawing container (recursing into groups).
 pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
     for r in records(b) {
         match r.ty {
             0xF004 => {
-                let mut s = Shape { line_w: 9525, insets: [91440, 45720, 91440, 45720], ..Default::default() };
+                let mut s = Shape { line_w: 9525, fill_opacity: 0x10000, insets: [91440, 45720, 91440, 45720], ..Default::default() };
                 let (mut fill, mut line) = (0x00FF_FFFFu32, 0u32);
                 let (mut filled, mut lined) = (true, true);
+                let (mut shadow, mut shadowed, mut shadow_kind) = ((0x0080_8080, 0x10000, 25400, 25400), false, 0);
                 for c in records(r.body) {
                     match c.ty {
                         0xF00A => {
                             s.spid = u32_at(c.body, 0);
                             s.kind = c.inst;
+                            let flags = u32_at(c.body, 4);
+                            s.flip_h = flags & 0x40 != 0;
+                            s.flip_v = flags & 0x80 != 0;
                         }
                         0xF00B | 0xF121 | 0xF122 => {
+                            if c.ty == 0xF00B {
+                                s.path = freeform(&c);
+                            }
                             for (id, v) in fopt(&c) {
                                 match id {
+                                    0x0004 => s.rot = (v as i32 as f32 / 65536.0).rem_euclid(360.0),
+                                    0x0147..=0x014E => s.adj[(id - 0x0147) as usize] = Some(v as i32),
+                                    0x0087 => s.text_anchor = v,
+                                    0x0182 => s.fill_opacity = v,
+                                    0x01CE => s.dash = dash(v),
+                                    0x01D0 => s.head_end = arrow(v),
+                                    0x01D1 => s.tail_end = arrow(v),
+                                    0x03BF if v & 0x0002_0000 != 0 => s.hidden = v & 0x02 != 0,
                                     0x0104 => s.pib = Some(v),
                                     0x0100 => s.crop[1] = v as i32,
                                     0x0101 => s.crop[3] = v as i32,
@@ -244,6 +479,12 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0181 => fill = v,
                                     0x01C0 => line = v,
                                     0x01CB => s.line_w = v,
+                                    0x0200 => shadow_kind = v,
+                                    0x0201 => shadow.0 = v,
+                                    0x0204 => shadow.1 = v,
+                                    0x0205 => shadow.2 = v as i32,
+                                    0x0206 => shadow.3 = v as i32,
+                                    0x023F if v & 0x0002_0000 != 0 => shadowed = v & 0x02 != 0,
                                     0x038F => s.posh = Some(v),
                                     0x0390 => s.posrelh = Some(v),
                                     0x0391 => s.posv = Some(v),
@@ -260,10 +501,71 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 }
                 s.fill = filled.then_some(fill);
                 s.line = lined.then_some(line);
+                s.shadow = (shadowed && shadow_kind == 0).then_some(shadow);
                 out.push(s);
             }
             0xF002 | 0xF003 => shapes(r.body, out),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record: version, instance, type, body.
+    fn record(ver: u16, inst: u16, ty: u16, body: &[u8]) -> Vec<u8> {
+        let mut b = (inst << 4 | ver).to_le_bytes().to_vec();
+        b.extend(ty.to_le_bytes());
+        b.extend((body.len() as u32).to_le_bytes());
+        b.extend(body);
+        b
+    }
+
+    fn shape(kind: u16, flags: u32, props: &[(u16, u32)], arrays: &[u8]) -> Shape {
+        let mut fsp = 1026u32.to_le_bytes().to_vec();
+        fsp.extend(flags.to_le_bytes());
+        let mut opt: Vec<u8> = props.iter().flat_map(|(id, v)| [&id.to_le_bytes()[..], &v.to_le_bytes()].concat()).collect();
+        opt.extend(arrays);
+        let body = [record(2, kind, 0xF00A, &fsp), record(3, props.len() as u16, 0xF00B, &opt)].concat();
+        let mut out = Vec::new();
+        shapes(&record(0xF, 0, 0xF004, &body), &mut out);
+        out.remove(0)
+    }
+
+    fn preset(g: Geom) -> (String, Vec<i64>) {
+        let Geom::Preset(n, adj) = g else { panic!("a preset") };
+        (n.to_string(), adj.iter().map(|a| a.1).collect())
+    }
+
+    #[test]
+    fn shapes_keep_geometry_rotation_flips_and_dashes() {
+        let s = shape(6, 0xA40, &[(0x0004, 240 << 16), (0x01CE, 10), (0x01D1, 1)], &[]);
+        assert_eq!((s.rot, s.flip_h, s.flip_v), (240.0, true, false));
+        assert_eq!((s.dash, s.tail_end), (LineDash::LongDashDotDot, ArrowEnd::Triangle));
+        assert_eq!(preset(geom(&s, 170.0, 85.0)), ("rtTriangle".into(), vec![]));
+    }
+
+    #[test]
+    fn callout_lines_and_arrow_heads_convert_their_handles() {
+        // Word draws a 204 by 36.75pt callout's line from 6pt left of its box to 75.75pt left.
+        let s = shape(47, 0xA00, &[(0x0147, -8021i32 as u32), (0x0148, 17633), (0x0149, -635i32 as u32), (0x014A, 5290)], &[]);
+        assert_eq!(preset(geom(&s, 204.0, 36.75)), ("borderCallout1".into(), vec![24491, -2940, 81634, -37134]));
+        // The head takes a quarter of the arrow's length, whatever its height.
+        assert_eq!(preset(geom(&shape(13, 0xA00, &[], &[]), 100.0, 20.0)), ("rightArrow".into(), vec![50000, 125000]));
+    }
+
+    #[test]
+    fn freeform_outlines_become_paths() {
+        let array = |size: u16, vals: &[u16]| -> Vec<u8> {
+            let n = if size == 0xFFF0 { vals.len() / 2 } else { vals.len() } as u16;
+            [n, n, size].iter().chain(vals).flat_map(|v| v.to_le_bytes()).collect()
+        };
+        let verts = array(0xFFF0, &[10, 0, 110, 0, 110, 50]);
+        let segs = array(2, &[0x4000, 0x0002, 0x6001, 0x8000]);
+        let props = [(0x0140, 10), (0x0142, 110), (0x0143, 50), (0xC145, verts.len() as u32), (0xC146, segs.len() as u32)];
+        let s = shape(0, 0xA00, &props, &[verts, segs].concat());
+        assert_eq!(s.path, Some((100.0, 50.0, "M0 0 L100 0 L100 50 Z ".into())));
     }
 }

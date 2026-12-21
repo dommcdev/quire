@@ -265,7 +265,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         let line = &pl.lines[li];
         let top = pp.line_top(li);
         let baseline = top + line.baseline;
-        if li == 0
+        if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
             frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
@@ -282,8 +282,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
-            if let Some(h) = st.highlight {
-                out.push(rect(x, baseline - st.css_ascent - st.shift, f.w, st.css_ascent + st.css_descent, fill_rgb(h), k));
+            if let Some(c) = st.highlight
+                && let Some((x, y, w, h)) = quire_layout::highlight_box(pl, f)
+            {
+                out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
             }
             let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
             let s = &sh.text[fa..fb];
@@ -429,7 +431,12 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     let mut els = Vec::new();
                     draw_items(host, &t.items, k, &mut els, false);
                     // A box centred on the turning point, so its default origin is that point.
-                    target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
+                    let turned = |left: f32, top: f32| el().absolute(left, top).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert();
+                    target.push(if t.clip {
+                        el().absolute(x * k, y * k).size(w * k, h * k).clip_soft(0.0).children(vec![turned(-x * k, -y * k)]).inert()
+                    } else {
+                        turned(0.0, 0.0)
+                    });
                 }
             }
             Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),

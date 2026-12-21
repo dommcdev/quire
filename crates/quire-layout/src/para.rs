@@ -210,7 +210,11 @@ pub struct ParaLayout {
     pub frags: Vec<Frag>,
     pub objs: Vec<ObjPlace>,
     pub leaders: Vec<TabLeaderPlace>,
+    /// Drawn on line `lead`.
     pub label: Option<(Label, f32)>,
+    /// Lines holding the page and column breaks that open a paragraph with text after them: the
+    /// label and first-line indent come after those (Word).
+    pub lead: usize,
     /// Total height of the lines (no paragraph spacing).
     pub height: f32,
 }
@@ -403,7 +407,8 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
     let mut label_place = None;
 
     let mut i = 0usize;
-    let mut first = true;
+    let lead = cl.iter().position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak)).unwrap_or(0);
+    let mut first = lead == 0;
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
     // Width of the hyphen drawn when breaking before cluster `k`.
@@ -794,8 +799,10 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             if shaped.styles[c.style as usize].hidden {
                 continue;
             }
+            // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
+            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
             match c.kind {
-                Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
+                _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;
@@ -887,7 +894,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             gap,
         });
         top += height;
-        first = false;
+        first = lead > 0 && range.end == lead;
         i = range.end.max(line_start + usize::from(range.is_empty() && line_start < n));
         if i >= n {
             // A paragraph ending in a hard line break (or a page break under legacy
@@ -964,7 +971,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
         }
     }
     let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute);
-    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
+    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, lead, height: top }
 }
 
 #[cfg(test)]

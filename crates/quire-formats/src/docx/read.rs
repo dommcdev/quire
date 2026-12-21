@@ -2307,31 +2307,6 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 rel_size: [None, None],
             })
         };
-        let spt_preset = |spt: i64| -> &'static str {
-            match spt {
-                2 => "roundRect",
-                3 => "ellipse",
-                4 => "diamond",
-                5 => "triangle",
-                6 => "rtTriangle",
-                7 => "parallelogram",
-                8 => "trapezoid",
-                9 => "hexagon",
-                10 => "octagon",
-                11 => "plus",
-                12 => "star5",
-                13 => "rightArrow",
-                16 => "cube",
-                20 | 32..=39 => "line",
-                61 => "wedgeRectCallout",
-                62 => "wedgeRoundRectCallout",
-                63 => "wedgeEllipseCallout",
-                66 => "leftArrow",
-                67 => "downArrow",
-                68 => "upArrow",
-                _ => "rect",
-            }
-        };
         let parse_arrow = |v: Option<&str>| -> ArrowEnd {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
                 "block" | "classic" => ArrowEnd::Triangle,
@@ -2343,11 +2318,16 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
         let parse_dash = |v: Option<&str>| -> LineDash {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
-                "dot" | "shortdot" => LineDash::Dot,
-                "dash" | "shortdash" => LineDash::Dash,
-                "dashdot" | "shortdashdot" => LineDash::DashDot,
+                "dot" => LineDash::Dot,
+                "dash" => LineDash::Dash,
+                "dashdot" => LineDash::DashDot,
                 "longdash" => LineDash::LongDash,
-                "longdashdot" | "longdashdotdot" => LineDash::LongDashDot,
+                "longdashdot" => LineDash::LongDashDot,
+                "longdashdotdot" => LineDash::LongDashDotDot,
+                "shortdot" | "1 1" => LineDash::SysDot,
+                "shortdash" | "3 1" => LineDash::SysDash,
+                "shortdashdot" => LineDash::SysDashDot,
+                "shortdashdotdot" => LineDash::SysDashDotDot,
                 _ => LineDash::Solid,
             }
         };
@@ -2381,7 +2361,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    vml_path(el).unwrap_or_else(|| Geom::Preset(spt_preset(this.vml_spt(el).unwrap_or(1)).into(), Vec::new()))
+                    vml_path(el).unwrap_or_else(|| Geom::Preset(crate::officeart::preset_name(this.vml_spt(el).unwrap_or(1) as u16).into(), Vec::new()))
                 }
             };
 
@@ -2984,6 +2964,9 @@ fn read_width(e: &El) -> TblWidth {
         Some("dxa") => WidthType::Dxa,
         Some("pct") => WidthType::Pct,
         Some("nil") => WidthType::Nil,
+        // Without a type the width is in twips, or a percentage when it says so (Word).
+        None if e.attr("w:w").is_some_and(|v| v.trim().ends_with('%')) => WidthType::Pct,
+        None if e.attr("w:w").is_some() => WidthType::Dxa,
         _ => WidthType::Auto,
     };
     let mut w = e.attr("w:w").map_or(0, |v| {
@@ -3240,11 +3223,16 @@ impl Reader<'_> {
         if let Some(ln) = p.child("a:ln") {
             if let Some(d) = ln.child("a:prstDash").and_then(|e| e.attr("val")) {
                 eff.line_dash = match d {
-                    "dot" | "sysDot" => LineDash::Dot,
-                    "dash" | "sysDash" => LineDash::Dash,
-                    "dashDot" | "sysDashDot" => LineDash::DashDot,
+                    "dot" => LineDash::Dot,
+                    "dash" => LineDash::Dash,
+                    "dashDot" => LineDash::DashDot,
                     "lgDash" => LineDash::LongDash,
-                    "lgDashDot" | "lgDashDotDot" | "sysDashDotDot" => LineDash::LongDashDot,
+                    "lgDashDot" => LineDash::LongDashDot,
+                    "lgDashDotDot" => LineDash::LongDashDotDot,
+                    "sysDot" => LineDash::SysDot,
+                    "sysDash" => LineDash::SysDash,
+                    "sysDashDot" => LineDash::SysDashDot,
+                    "sysDashDotDot" => LineDash::SysDashDotDot,
                     _ => LineDash::Solid,
                 };
             }

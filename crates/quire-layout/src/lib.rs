@@ -126,6 +126,8 @@ pub struct ShapeText {
     pub cy: f32,
     pub rot: f32,
     pub scale: [f32; 2],
+    /// Cut off at the shape's box (a turned table cell's text).
+    pub clip: bool,
 }
 
 impl ShapeText {
@@ -200,6 +202,25 @@ pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32,
         out.push((x + w, y0, t, y1 - y0 + t, c, b.style));
     }
     out
+}
+
+/// The box `(x, y, w, h)` a highlighted or shaded fragment fills, x relative to the column and y to
+/// the baseline: as tall as the line's text whatever its own size, without the extra of
+/// proportional or at-least line spacing, and not under spaces ending the line (measured in Word).
+pub fn highlight_box(pl: &ParaLayout, f: &Frag) -> Option<(f32, f32, f32, f32)> {
+    let line = pl.lines.get(f.line as usize)?;
+    let cl = &pl.shaped.clusters;
+    let last = line.clusters.clone().rev().find(|&k| matches!(cl[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_)))? as usize;
+    if f.bytes.start >= cl[last].end {
+        return None;
+    }
+    let w = if f.bytes.end > cl[last].end { pl.xs[last] + pl.advs[last] - f.x } else { f.w };
+    let (mut above, mut below) = (line.baseline - line.gap, line.height - line.baseline);
+    if !matches!(pl.geom.line, LineSpacing::Exact(_)) {
+        above = above.min(line.ascent);
+        below = below.min(line.descent);
+    }
+    Some((f.x, -above, w, above + below))
 }
 
 /// Column-relative `(x, w)` underline spans for `frag`: a single span normally, or one span per
@@ -516,6 +537,7 @@ impl DocLayout {
 struct ShapeKey {
     rev: u64,
     styles: u64,
+    vertical: bool,
     page_info: u64,
     note_labels: u64,
     field_state: u64,
@@ -629,6 +651,7 @@ impl Engine {
         let skey = ShapeKey {
             rev: para.rev,
             styles: doc.styles_rev,
+            vertical: self.shaper.vertical,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
             field_state: if has_any_field { self.field_state.hash } else { 0 },
