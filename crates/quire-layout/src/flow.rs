@@ -277,6 +277,11 @@ impl TextFrame {
         };
         let tw = |name: &str| attr(name).and_then(|v| v.parse::<i32>().ok()).map_or(0.0, units::twips_to_pt);
         let s = |name: &str| attr(name).unwrap_or("").to_owned();
+        let default_h = if attr("w:vAnchor") == Some("text") && attr("w:x").is_none() && attr("w:xAlign").is_none() {
+            "text"
+        } else {
+            "page"
+        };
         Some(TextFrame {
             raw: raw.to_owned(),
             w: tw("w:w"),
@@ -292,7 +297,7 @@ impl TextFrame {
             y: tw("w:y"),
             x_align: s("w:xAlign"),
             y_align: s("w:yAlign"),
-            h_anchor: attr("w:hAnchor").unwrap_or("page").to_owned(),
+            h_anchor: attr("w:hAnchor").unwrap_or(default_h).to_owned(),
             v_anchor: attr("w:vAnchor").unwrap_or("page").to_owned(),
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
@@ -1756,6 +1761,17 @@ impl<'a> Paginator<'a> {
             _ => (0.0, fr.h),
         };
         let y = match tf.y_align.as_str() {
+            // With a text anchor Word treats the legacy alignment codes as signed
+            // twip offsets from the next line (measured in Word, 0.2 pt per code).
+            align if tf.v_anchor == "text" && !align.is_empty() => self.y + self.pending_after + match align {
+                "inline" => 0.0,
+                "top" => -0.2,
+                "center" => -0.4,
+                "bottom" => -0.6,
+                "inside" => -0.8,
+                "outside" => -1.0,
+                _ => tf.y,
+            },
             "center" => vlo + (vhi - vlo - h) / 2.0,
             "bottom" | "outside" => vhi - h,
             "top" | "inside" => vlo,
