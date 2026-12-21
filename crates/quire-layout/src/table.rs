@@ -536,6 +536,9 @@ fn layout_table_inner(
         v_merge: VMerge,
         v_align: VAlign,
         text_dir: TextDirection,
+        /// Turned text, laid out once the height its lines run along is known: the list numbers
+        /// before it, its blocks where the table style changes them, and its tallest line.
+        turned: Option<(Counter, Option<Vec<Block>>, f32)>,
         shading: Option<Rgb>,
         borders: Borders,
         diag_down: Option<Border>,
@@ -545,6 +548,7 @@ fn layout_table_inner(
         mb: f32,
         mr: f32,
     }
+    let mut last_bottom_w = 0.0;
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
         let mut cells = Vec::new();
@@ -563,6 +567,7 @@ fn layout_table_inner(
             );
             let mut items = Vec::new();
             let mut content_h = 0.0;
+            let mut turned = None;
             // The table style's formatting for this cell's part of the table.
             let cnf = row.props.cnf_style | cell.props.cnf_style;
             let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
@@ -574,26 +579,20 @@ fn layout_table_inner(
                 prefix.push(ci as u32);
                 let vertical = cell.props.text_dir != TextDirection::Horizontal;
                 if vertical {
-                    // Lay out vertical cell text along the row height (or natural text width if auto).
-                    let row_target = row.props.height.map(|(h, _)| (pt(h) - mt - mb).max(16.0));
-                    let avail_len = match row_target {
-                        Some(h) => h,
-                        None => {
-                            let mut probe = Vec::new();
-                            layout_unpaged(eng, doc, blocks, story, &prefix, 20_000.0, counter, page_info, None, &mut probe);
-                            probe
-                                .iter()
-                                .filter_map(|it| match it {
-                                    Item::Para(pp) => Some(pp.layout.lines.iter().map(|l| l.right - l.left).fold(0.0f32, f32::max)),
-                                    _ => None,
-                                })
-                                .fold(24.0f32, f32::max)
-                                .min(360.0)
-                                + 2.0
-                        }
-                    };
-                    content_h = layout_unpaged(eng, doc, blocks, story, &prefix, avail_len, counter, page_info, None, &mut items);
-                    row_h = row_h.max(avail_len + mt + mb);
+                    // This pass only moves the list numbers on and measures the lines.
+                    let before = counter.clone();
+                    let mut probe = Vec::new();
+                    eng.shaper.vertical = true;
+                    layout_unpaged(eng, doc, blocks, story, &prefix, 20_000.0, counter, page_info, None, &mut probe);
+                    eng.shaper.vertical = false;
+                    let line = probe
+                        .iter()
+                        .filter_map(|it| match it {
+                            Item::Para(pp) => Some(pp.layout.lines.iter().map(|l| l.height).fold(0.0f32, f32::max)),
+                            _ => None,
+                        })
+                        .fold(0.0f32, f32::max);
+                    turned = Some((before, None, line));
                 } else {
                     let before = match (ri, ci) {
                         (0, 0) => style_before.clone(),
@@ -627,6 +626,9 @@ fn layout_table_inner(
                     row_h = row_h.max(content_h + mt + mb);
                 }
             }
+            if let Some((_, own, _)) = &mut turned {
+                *own = styled;
+            }
             cells.push(CellOut {
                 col,
                 span,
@@ -635,6 +637,7 @@ fn layout_table_inner(
                 v_merge: cell.props.v_merge,
                 v_align: cell.props.v_align,
                 text_dir: cell.props.text_dir,
+                turned,
                 shading: cell.props.shading.or(cond.shading),
                 borders: Borders {
                     top: cell.props.borders.top.or(cond.borders.top),
@@ -653,6 +656,11 @@ fn layout_table_inner(
                 mr,
             });
             col += span;
+        }
+        // Turned text runs along whatever height the row's other cells give it. A row of nothing
+        // else is one line high (measured in Word).
+        if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
+            row_h = cells.iter().filter_map(|c| Some(c.turned.as_ref()?.2 + c.mt + c.mb)).fold(row_h, f32::max);
         }
         // Word lays horizontal borders out as space of their own: a row's text starts below the
         // thickest border on its top edge (its cells', else the table's top or inside one, or
@@ -690,11 +698,12 @@ fn layout_table_inner(
             };
         }
         rows.push((cells, row_h.max(1.0)));
+        last_bottom_w = bottom_w;
     }
     // Vertically merged cells: make the merged rows tall enough for the first cell's content.
     for ri in 0..rows.len() {
         for ci in 0..rows[ri].0.len() {
-            if rows[ri].0[ci].v_merge != VMerge::Restart {
+            if rows[ri].0[ci].v_merge != VMerge::Restart || rows[ri].0[ci].turned.is_some() {
                 continue;
             }
             let col = rows[ri].0[ci].col;
@@ -722,11 +731,11 @@ fn layout_table_inner(
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let mut items = Vec::new();
         let mut lines = Vec::new();
-        for c in &cells {
+        for (ci, c) in cells.iter().enumerate() {
             // Height of the merged block this cell starts (for shading and vertical alignment).
             let mut span_h = row_h;
+            let mut k = ri + 1;
             if c.v_merge == VMerge::Restart {
-                let mut k = ri + 1;
                 while k < nrows
                     && t.rows[k]
                         .cells
@@ -753,22 +762,33 @@ fn layout_table_inner(
                         color: s,
                     });
                 }
-                if c.text_dir != TextDirection::Horizontal {
+                if let Some((before, own, _)) = &c.turned {
                     let cw = (x1 - x0).max(1.0);
                     let ch = span_h.max(1.0);
                     let cx = x0 + cw / 2.0;
                     let cy = ch / 2.0;
-                    let iw = (ch - c.mt - c.mb).max(4.0);
-                    let avail = (cw - c.ml - c.mr).max(4.0);
+                    let (left, mb) = (c.ml.max(edge_s), c.mb + if k == nrows { last_bottom_w } else { 0.0 });
+                    // Lines run up from the bottom and stack rightwards, or down from the top and
+                    // stack leftwards.
+                    let (rot, along, across) = if c.text_dir == TextDirection::TbRl { (90.0, c.mt, c.mr) } else { (270.0, mb, left) };
+                    let mut prefix = path.clone();
+                    prefix.push(ri as u32);
+                    prefix.push(ci as u32);
+                    let blocks = own.as_deref().unwrap_or(&t.rows[ri].cells[ci].blocks);
+                    let mut text = Vec::new();
+                    eng.shaper.vertical = true;
+                    let content_h = layout_unpaged(eng, doc, blocks, story, &prefix, (ch - c.mt - mb).max(1.0), &mut before.clone(), page_info, None, &mut text);
+                    eng.shaper.vertical = false;
+                    // The far side's margin doesn't count, and lines that don't fit stick out past
+                    // both sides of a centered cell, where they're cut off (measured in Word).
+                    let spare = cw - across - content_h;
                     let dy = match c.v_align {
                         VAlign::Top => 0.0,
-                        VAlign::Center => ((avail - c.content_h) / 2.0).max(0.0),
-                        VAlign::Bottom => (avail - c.content_h).max(0.0),
+                        VAlign::Center => spare / 2.0,
+                        VAlign::Bottom => spare,
                     };
-                    let ox = cx - iw / 2.0;
-                    let oy = cy - avail / 2.0 + dy;
-                    let rot = if c.text_dir == TextDirection::TbRl { 90.0 } else { 270.0 };
-                    let rotated: Vec<Item> = c.items.iter().map(|it| offset(it, ox, oy)).collect();
+                    let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + across + dy);
+                    let rotated: Vec<Item> = text.iter().map(|it| offset(it, ox, oy)).collect();
                     let drawing = std::sync::Arc::new(Drawing {
                         cx: units::pt_to_emu(cw),
                         cy: units::pt_to_emu(ch),
@@ -784,7 +804,7 @@ fn layout_table_inner(
                         w: cw,
                         h: ch,
                         drawing,
-                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0] }],
+                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true }],
                         src: None,
                         front: false,
                     });

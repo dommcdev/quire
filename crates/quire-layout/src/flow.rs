@@ -333,7 +333,7 @@ impl TextFrame {
             x_align: s("w:xAlign"),
             y_align: s("w:yAlign"),
             h_anchor: attr("w:hAnchor").unwrap_or(default_h).to_owned(),
-            v_anchor: attr("w:vAnchor").unwrap_or("page").to_owned(),
+            v_anchor: attr("w:vAnchor").unwrap_or(if attr("w:yAlign").is_some() { "margin" } else { "page" }).to_owned(),
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
             v_space: tw("w:vSpace"),
@@ -702,7 +702,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         baseline += 12.07 * PX;
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
-    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0] }];
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false }];
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front })
 }
 
@@ -780,7 +780,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     })
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert] });
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert], clip: false });
             }
             continue;
         }
@@ -812,7 +812,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         // Turned text starts at the box's top inset (its lines run from there, aligned within it).
         let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
-        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0] });
+        text.push(ShapeText { items, cx, cy, rot: part.rot + if turned { part.text_rot } else { 0.0 }, scale: [1.0, 1.0], clip: false });
     }
     Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
 }
@@ -947,7 +947,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
                 let rot = (slope * (ph / pw.max(1.0))).atan().to_degrees().clamp(-45.0, 45.0);
                 let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
                 let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy] });
+                out.push(ShapeText { items, cx: gx, cy: gy, rot: part.rot + rot, scale: [sx, sy], clip: false });
             }
         }
         return out;
@@ -1018,7 +1018,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let (gx, gy) = (cx + ex * theta.cos(), cy + ey * theta.sin());
         let left = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.left) } else { None }).next().unwrap_or(0.0);
         let items = items.iter().map(|it| offset(it, gx - w / 2.0 - left, gy - h / 2.0)).collect();
-        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx: gx, cy: gy, rot: rot.to_degrees(), scale: [1.0, 1.0], clip: false });
     }
     // For textButton with 2+ lines, lay out the middle line flat across the centre and the third
     // along the bottom arch.
@@ -1028,7 +1028,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
         let th = layout_unpaged(eng, doc, &[Block::Para(Arc::new(mid_para.clone()))], Story::Comment(u32::MAX), &Path::new(), (pw * 0.7).max(4.0), &mut Counter::default(), None, None, &mut tmp);
         let tw = tmp.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.first().map(|l| l.right - l.left) } else { None }).fold(0.0f32, f32::max);
         let items = tmp.iter().map(|it| offset(it, cx - tw / 2.0, cy - th / 2.0)).collect();
-        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0] });
+        out.push(ShapeText { items, cx, cy, rot: part.rot, scale: [1.0, 1.0], clip: false });
         if let Some(bot_para) = paras.get(2) {
             let mut bot_part = part.clone();
             bot_part.text = vec![Block::Para(Arc::new((*bot_para).clone()))];
@@ -1119,7 +1119,7 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None])
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, None, [None, None])
 }
 
 /// Lays out a table cell's text. `around` has the styles of the paragraphs just before and after
@@ -1139,7 +1139,7 @@ pub(crate) fn layout_cell(
     items: &mut Vec<Item>,
     around: [Option<Arc<str>>; 2],
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, None, around)
 }
 
 fn layout_unpaged_impl(
@@ -1153,7 +1153,7 @@ fn layout_unpaged_impl(
     page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
-    allow_text_frames: bool,
+    text_frame: Option<&TextFrame>,
     [style_before, style_after]: [Option<Arc<str>>; 2],
 ) -> f32 {
     let own = Frame::of_box(width);
@@ -1178,7 +1178,7 @@ fn layout_unpaged_impl(
                 // particular, a framed inline image sits at its page anchor and later header
                 // paragraphs wrap beside it; treating the image as ordinary inline content makes
                 // the image's line height push all the header text below the frame.
-                if allow_text_frames
+                if text_frame.is_none()
                     && matches!(story, Story::HeaderFooter(_))
                     && let Some(tf) = TextFrame::of(doc, p, true)
                 {
@@ -1212,7 +1212,7 @@ fn layout_unpaged_impl(
                         page_info,
                         frame,
                         &mut frame_items,
-                        false,
+                        Some(&tf),
                         [None, None],
                     );
                     if tf.w <= 0.0 {
@@ -1242,7 +1242,7 @@ fn layout_unpaged_impl(
                                 page_info,
                                 frame,
                                 &mut frame_items,
-                                false,
+                                Some(&tf),
                                 [None, None],
                             );
                         } else {
@@ -1346,7 +1346,14 @@ fn layout_unpaged_impl(
                 }
                 let n = pl.lines.len() as u32;
                 let mut decor = Vec::new();
-                para_decor(&pl, 0.0, top, top + pl.height, true, true, &join, &mut decor);
+                // Word extends the final paragraph's border to the exact frame
+                // height, including its bottom padding, without moving the text.
+                let bottom = match text_frame {
+                    Some(tf) if i + 1 == blocks.len() && tf.h_rule == HeightRule::Exact && tf.h > 0.0 =>
+                        (tf.h - join.bottom_pad).max(top + pl.height),
+                    _ => top + pl.height,
+                };
+                para_decor(&pl, 0.0, top, bottom, true, true, &join, &mut decor);
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
@@ -1418,7 +1425,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale }).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip }).collect(),
             src: src.clone(),
             front: *front,
         },
@@ -1828,14 +1835,14 @@ impl<'a> Paginator<'a> {
             *counter = probe;
             return self.place_frame_items(fr, tf, width, tf.h, items, range);
         }
-        let mut content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items);
+        let mut content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items, Some(tf), [None, None]);
         if tf.w <= 0.0 {
             // A frame with no width fits its text (Word): its widest line.
             let widest = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right).reduce(f32::max) } else { None }).fold(0.0f32, f32::max);
             if widest > 0.0 && widest < width - 0.5 {
                 width = widest.ceil();
                 items.clear();
-                content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items);
+                content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items, Some(tf), [None, None]);
             } else {
                 *counter = probe;
             }

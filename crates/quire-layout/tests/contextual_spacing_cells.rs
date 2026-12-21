@@ -10,7 +10,24 @@ use quire_model::*;
 /// "Normal" and "Other", both with contextual spacing.
 fn sheet() -> StyleSheet {
     let para = ParaProps { space_before: Some(200), space_after: Some(360), line: Some(LineSpacing::Exact(240)), contextual_spacing: Some(true), ..Default::default() };
-    let style = |id: &str, default| Style { id: id.into(), name: id.into(), kind: StyleKind::Paragraph, is_default: default, para: para.clone(), ..Default::default() };
+    let style = |id: &str, is_default| Style {
+        id: id.into(),
+        name: id.into(),
+        kind: StyleKind::Paragraph,
+        based_on: None,
+        next: None,
+        link: None,
+        para: para.clone(),
+        chars: CharProps::default(),
+        table: None,
+        table_cond: Vec::new(),
+        is_default,
+        hidden: false,
+        ui_priority: None,
+        q_format: true,
+        source_xml: None,
+        dirty: false,
+    };
     StyleSheet::new(CharProps::default(), ParaProps::default(), vec![style("Normal", true), style("Other", false)])
 }
 
