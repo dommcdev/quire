@@ -3,8 +3,8 @@
 //! Covers text (piece table, 8-bit and UTF-16), character and paragraph formatting (CHPX/PAPX
 //! FKPs), the style sheet, fonts, sections and page setup, lists, tables, fields (results, links),
 //! footnotes, headers/footers, pictures (inline ones from the Data stream, floating ones from
-//! the OfficeArt drawing layer), text boxes and positioned tables. Other drawing objects
-//! (plain shapes, lines) are not imported.
+//! the OfficeArt drawing layer), text boxes, shapes and positioned tables. Groups of shapes are not
+//! imported.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1283,7 +1283,7 @@ impl Ctx<'_> {
                         c.link = None;
                         p.insert_object(at, Inline::Image(img), &Arc::new(c));
                     } else if ch == 0x08
-                        && let Some(d) = self.textbox(cp as u32)
+                        && let Some(d) = self.shape(cp as u32)
                     {
                         flush(&mut p, &mut buf, &cur);
                         let at = p.len();
@@ -1313,36 +1313,70 @@ impl Ctx<'_> {
         p
     }
 
-    /// The floating text box anchored at `cp`: its story's paragraphs in the shape's box, paint
-    /// and insets.
-    fn textbox(&self, cp: u32) -> Option<Drawing> {
-        let (spa, shape) = self.pics.spa(cp)?;
-        let idx = (shape.txid? >> 16).checked_sub(1)? as usize;
-        let &(a, b) = self.txbx.get(idx)?;
-        let blocks = self.blocks(a, b.saturating_sub(1).max(a), &[]);
+    /// The floating shape anchored at `cp`: its geometry, paint, and (for text boxes) its story's
+    /// paragraphs and insets.
+    fn shape(&self, cp: u32) -> Option<Drawing> {
+        let (mut spa, shape) = self.pics.spa(cp)?;
+        let story = shape.txid.and_then(|t| self.txbx.get(((t >> 16) as usize).checked_sub(1)?));
+        // Groups, pictures and form controls (without their picture) have no outline of their own,
+        // and WordArt's (136-175) is its text's.
+        if shape.hidden || (story.is_none() && (matches!(shape.kind, 75 | 136..=175 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()))) {
+            return None;
+        }
+        // Turned nearer to upright than to level, the FSPA has the box lying as it's seen.
+        if (45.0..135.0).contains(&(shape.rot % 180.0)) {
+            let (w, h) = (spa.right - spa.left, spa.bottom - spa.top);
+            spa.left += (w - h) / 2;
+            spa.top += (h - w) / 2;
+            (spa.right, spa.bottom) = (spa.left + h, spa.top + w);
+        }
+        let blocks = story.map(|&(a, b)| self.blocks(a, b.saturating_sub(1).max(a), &[])).unwrap_or_default();
         let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
         let mut d = crate::docx::rich_text_box(&self.xml_doc, blocks, w, h);
         // COLORREF 0x00BBGGRR (palette/scheme/system colours fall back to black or white).
-        let rgba = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) | 0xFF };
+        let rgb = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
+        let line = matches!(shape.kind, 20 | 32..=40);
         let part = &mut d.parts[0];
-        part.fill = shape.fill.map(|c| rgba(c, 0xFFFF_FFFF));
-        part.line = shape.line.map(|c| rgba(c, 0x0000_00FF));
+        part.geom = officeart::geom(shape, w, h);
+        part.rot = shape.rot;
+        part.flip_h = shape.flip_h;
+        // (The legacy trapezoid is wide at the top.)
+        part.flip_v = shape.flip_v != (shape.kind == 8);
+        part.fill = shape.fill.filter(|_| !line).map(|c| rgb(c, 0xFFFF_FF00) | (shape.fill_opacity.min(0x10000) * 255 / 0x10000));
+        part.line = shape.line.map(|c| rgb(c, 0) | 0xFF);
         part.line_w = shape.line_w as f32 / 12700.0;
+        // Its offset as DrawingML has it (whole EMUs along a direction in 60000ths of a degree), so
+        // that saving keeps it exactly.
+        let shadow = shape.shadow.map(|(c, opacity, dx, dy)| {
+            let (dx, dy) = (dx as f32, dy as f32);
+            let dist = dx.hypot(dy).round() / 12_700.0;
+            let dir = ((dy.atan2(dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() / 60_000.0).to_radians();
+            ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000) }
+        });
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
-        let hex = |c: u32| format!("{:06X}", c >> 8);
-        let paint = format!(
-            "{}{}",
-            part.fill.map_or("<a:noFill/>".to_owned(), |c| format!("<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>", hex(c))),
-            match part.line {
-                Some(c) => format!("<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill></a:ln>", shape.line_w, hex(c)),
-                None => "<a:ln><a:noFill/></a:ln>".to_owned(),
-            }
-        );
+        let (v_align, anchor) = match shape.text_anchor {
+            1 | 4 => (VAlign::Center, "ctr"),
+            2 | 5 => (VAlign::Bottom, "b"),
+            _ => (VAlign::Top, "t"),
+        };
+        part.v_align = v_align;
         let ins = shape.insets;
-        let x = d
+        let mut x = d
             .source_xml
-            .replace("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"5F6368\"/></a:solidFill></a:ln>", &paint)
-            .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]));
+            .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]))
+            .replace("anchor=\"t\"/>", &format!("anchor=\"{anchor}\"/>"));
+        let span = |x: &str, open: &str, close: &str| Some(x.find(open)? + open.len()..x.find(close)?);
+        if let Some(r) = span(&x, "<wps:spPr>", "</wps:spPr>") {
+            x.replace_range(r, &crate::docx::sp_pr_xml(part, d.cx, d.cy));
+        }
+        if story.is_none() {
+            part.text.clear();
+            x = x.replace("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>");
+            if let Some(r) = span(&x, "<wps:txbx>", "</wps:txbx>") {
+                x.replace_range(r.start - "<wps:txbx>".len()..r.end + "</wps:txbx>".len(), "");
+            }
+        }
         d.source_xml = x.into();
         crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
         Some(d)
