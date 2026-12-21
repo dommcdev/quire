@@ -506,7 +506,7 @@ fn layout_table_inner(
         0.0
     } else {
         let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
-        first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| b.width_pt() / 2.0)
+        first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| edge_width(b) / 2.0)
     };
     let x = match align {
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
@@ -643,7 +643,7 @@ fn layout_table_inner(
         // Word lays horizontal borders out as space of their own: a row's text starts below the
         // thickest border on its top edge (its cells', else the table's top or inside one, or
         // the bottom of the row above), and the last row makes room for the bottom border.
-        let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, |b| b.width_pt());
+        let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
         let mut top_w = cells
             .iter()
             .filter(|c| c.v_merge != VMerge::Continue)
@@ -912,7 +912,24 @@ fn layout_table_inner(
             } else {
                 c.borders.bottom
             };
-            if let Some(b) = top.filter(|b| b.style != BorderStyle::None) {
+            for (edge, horizontal, pos) in [(top, true, 0.0), (bottom, true, row_h), (left, false, x0), (right, false, x1)] {
+                let Some(b) = edge else { continue };
+                let Some([first, gap, second]) = compound(b) else { continue };
+                let width = first + gap + second;
+                let start = if horizontal { (pos - width).max(0.0) } else { pos - width / 2.0 };
+                for (at, thickness) in [(start, first), (start + first + gap, second)] {
+                    lines.push(Item::Line {
+                        x: if horizontal { x0 } else { at },
+                        y: if horizontal { at } else { 0.0 },
+                        w: if horizontal { x1 - x0 } else { thickness },
+                        h: if horizontal { thickness } else { row_h },
+                        color: rgb(b.color),
+                        style: BorderStyle::Single,
+                    });
+                }
+            }
+            let simple = |b: &Border| b.style != BorderStyle::None && compound(*b).is_none();
+            if let Some(b) = top.filter(simple) {
                 let w = b.width_pt();
                 lines.push(Item::Line {
                     x: x0 - w / 2.0,
@@ -923,7 +940,7 @@ fn layout_table_inner(
                     style: b.style,
                 });
             }
-            if let Some(b) = left.filter(|b| b.style != BorderStyle::None) {
+            if let Some(b) = left.filter(simple) {
                 let w = b.width_pt();
                 lines.push(Item::Line {
                     x: x0 - w / 2.0,
@@ -934,7 +951,7 @@ fn layout_table_inner(
                     style: b.style,
                 });
             }
-            if let Some(b) = right.filter(|b| b.style != BorderStyle::None) {
+            if let Some(b) = right.filter(simple) {
                 let w = b.width_pt();
                 lines.push(Item::Line {
                     x: x1 - w / 2.0,
@@ -945,7 +962,7 @@ fn layout_table_inner(
                     style: b.style,
                 });
             }
-            if let Some(b) = bottom.filter(|b| b.style != BorderStyle::None) {
+            if let Some(b) = bottom.filter(simple) {
                 let w = b.width_pt();
                 lines.push(Item::Line {
                     x: x0 - w / 2.0,
@@ -968,6 +985,27 @@ fn layout_table_inner(
         });
     }
     TableOut { x, rows: out, edges: col_x, scale }
+}
+
+// First stroke, gap and second stroke in page order. Word's thickThin top
+// edge starts with the thin stroke. Large gaps use w:sz for the gap itself.
+fn compound(b: Border) -> Option<[f32; 3]> {
+    use BorderStyle::*;
+    let w = b.width_pt();
+    Some(match b.style {
+        Double => [w, w, w],
+        ThickThinSmallGap => [0.75, 0.75, w],
+        ThinThickSmallGap => [w, 0.75, 0.75],
+        ThickThinMediumGap => [w / 2.0, w / 2.0, w],
+        ThinThickMediumGap => [w, w / 2.0, w / 2.0],
+        ThickThinLargeGap => [0.75, w, 1.5],
+        ThinThickLargeGap => [1.5, w, 0.75],
+        _ => return Option::None,
+    })
+}
+
+fn edge_width(b: Border) -> f32 {
+    compound(b).map_or_else(|| b.width_pt(), |parts| parts.iter().sum())
 }
 
 // Word reads table indents and side margins as signed 16-bit twips, then
