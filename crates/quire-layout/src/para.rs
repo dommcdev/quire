@@ -68,18 +68,13 @@ impl ParaGeom {
     pub fn from_props_settings(p: &ParaProps, settings: &Settings) -> ParaGeom {
         use units::twips_to_pt as pt;
         let bidi = p.bidi.unwrap_or(false);
-        let (left, right) = if bidi {
-            (pt(p.indent_right.unwrap_or(0)), pt(p.indent_left.unwrap_or(0)))
-        } else {
-            (pt(p.indent_left.unwrap_or(0)), pt(p.indent_right.unwrap_or(0)))
-        };
         // Auto spacing is HTML's 14pt; with `doNotUseHTMLParagraphAutoSpacing` it's nothing at
         // all (measured in modes 11, 14 and 15).
         let auto_sp = if settings.do_not_use_html_auto_spacing { 0.0 } else { 14.0 };
-        ParaGeom {
-            align: p.align.unwrap_or(if bidi { Align::Right } else { Align::Left }),
-            left,
-            right,
+        let mut geom = ParaGeom {
+            align: p.align.unwrap_or_default(),
+            left: pt(p.indent_left.unwrap_or(0)),
+            right: pt(p.indent_right.unwrap_or(0)),
             first: pt(p.indent_first.unwrap_or(0)),
             before: if p.before_auto == Some(true) { auto_sp } else { pt(p.space_before.unwrap_or(0)) },
             after: if p.after_auto == Some(true) { auto_sp } else { pt(p.space_after.unwrap_or(0)) },
@@ -109,7 +104,18 @@ impl ParaGeom {
             tab_over_margin: settings.tab_over_margin || (settings.compat_mode != 0 && settings.compat_mode < 15),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
+        };
+        // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
+        if bidi {
+            geom.mirror();
         }
+        geom
+    }
+
+    /// Swaps between physical left/right and a right-to-left paragraph's start/end.
+    fn mirror(&mut self) {
+        std::mem::swap(&mut self.left, &mut self.right);
+        self.align = self.align.mirrored(true);
     }
 }
 
@@ -260,7 +266,10 @@ impl ParaLayout {
         let Some(l) = self.lines.get(li) else { return 0 };
         let cl = &self.shaped.clusters;
         let mut last = l.bytes.start as usize;
-        for c in l.clusters.clone() {
+        // Tabs run right to left in a right-to-left paragraph: only look at the nearest stretch.
+        let dist = |c: u32| (self.xs[c as usize] - x).max(x - self.xs[c as usize] - self.advs[c as usize]).max(0.0);
+        let near = if self.geom.bidi { l.clusters.clone().min_by(|&a, &b| dist(a).total_cmp(&dist(b))) } else { None };
+        for c in near.map_or(l.clusters.clone(), |c| c..c + 1) {
             let k = &cl[c as usize];
             if matches!(k.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
                 return k.start as usize;
@@ -375,6 +384,15 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
     {
         geom.align = align;
     }
+    // A right-to-left paragraph is laid out from its start edge, then each line is mirrored.
+    let mirrored: Vec<Band>;
+    let bands = if geom.bidi {
+        geom.mirror();
+        mirrored = bands.iter().map(|b| Band { left: width - b.right, right: width - b.left, ..*b }).collect();
+        &mirrored[..]
+    } else {
+        bands
+    };
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
@@ -753,6 +771,13 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                 right = right.max(seg_right);
             }
         }
+        let mut left = if range.is_empty() { first_start_x } else { xs[range.start] };
+        if geom.bidi {
+            for &(a, b, _, _) in &seg_ranges {
+                mirror_segment(&shaped, &mut xs, &advs, a..b, width);
+            }
+            (left, right) = (width - right, width - left);
+        }
         // Height.
         let mut text_asc = 0.0f32;
         let mut text_desc = 0.0f32;
@@ -854,7 +879,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             baseline,
             ascent: asc,
             descent: desc,
-            left: if range.is_empty() { first_start_x } else { xs[range.start] },
+            left,
             right,
             page_break_after,
             column_break_after,
@@ -872,6 +897,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                 && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak))
             {
                 let (h, b) = empty_line(&shaped, &geom);
+                let x = if geom.bidi { width - geom.left } else { geom.left };
                 lines.push(LineBox {
                     clusters: n as u32..n as u32,
                     bytes: shaped.text.len() as u32..shaped.text.len() as u32,
@@ -880,8 +906,8 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                     baseline: b,
                     ascent: shaped.mark_ascent,
                     descent: shaped.mark_descent,
-                    left: geom.left,
-                    right: geom.left,
+                    left: x,
+                    right: x,
                     page_break_after: false,
                     column_break_after: false,
                     hyphen: false,
@@ -908,6 +934,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             Align::Right => right_edge,
             _ => lx,
         };
+        let lx = if geom.bidi { width - lx } else { lx };
         let (a, d) = match &label {
             Some(lb) => (shaped.mark_ascent.max(lb.ascent), shaped.mark_descent.max(lb.descent)),
             None => (shaped.mark_ascent, shaped.mark_descent),
@@ -929,6 +956,12 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             gap: 0.0,
         });
         top = h;
+    }
+    if geom.bidi {
+        geom.mirror();
+        if let Some((lb, x)) = &mut label_place {
+            *x = width - *x - lb.width;
+        }
     }
     let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute);
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, height: top }
@@ -1068,6 +1101,31 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
         p = p.min(right_edge.max(x));
     }
     (p, TabAlign::Left, TabLeader::None)
+}
+
+/// Mirrors a line segment laid out from a right-to-left paragraph's start edge into physical x:
+/// tabs and trailing spaces run right to left, the text between them keeps its own order.
+fn mirror_segment(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<usize>, width: f32) {
+    let cl = &shaped.clusters;
+    let mut text_end = seg.end;
+    while text_end > seg.start && !matches!(cl[text_end - 1].kind, Kind::Text | Kind::Object(_)) {
+        text_end -= 1;
+    }
+    let mut k = seg.start;
+    while k < seg.end {
+        let from = k;
+        k += 1;
+        let single = |k: usize| k >= text_end || cl[k].kind == Kind::Tab || is_ptab(shaped, &cl[k]);
+        if !single(from) {
+            while k < text_end && !single(k) {
+                k += 1;
+            }
+        }
+        let shift = width - (xs[k - 1] + advs[k - 1]) - xs[from];
+        for x in &mut xs[from..k] {
+            *x += shift;
+        }
+    }
 }
 
 /// Whether `c` is a positional tab (`w:ptab`).

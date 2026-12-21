@@ -2,9 +2,12 @@
 //! charts, pasted drawings) can be shown and printed. Covers the GDI drawing records documents
 //! use: lines, polygons, beziers, paths, rectangles, ellipses, arcs, text and bitmaps, with
 //! window/viewport mapping and world transforms. EMF+ records are skipped (dual files carry GDI
-//! records too); clipping is ignored.
+//! records too); clipping is ignored, and of the raster operations only the ones icons use work.
 
 use std::fmt::Write as _;
+
+use quire_model::fonts::{BUNDLED, SUBSTITUTES};
+use quire_model::symbols::symbol_to_unicode;
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
     if o + 2 <= b.len() {
@@ -99,7 +102,50 @@ struct Font {
     strike: bool,
     escapement: f64,
     face: String,
+    /// `lfPitchAndFamily`: what kind of font to use when the face isn't there.
+    family: u8,
 }
+
+impl Font {
+    /// The CSS family list: the face, its stand-ins, then the kind of font GDI would pick.
+    fn families(&self) -> String {
+        let lower = self.face.to_ascii_lowercase();
+        let subs = SUBSTITUTES.iter().find(|(n, _)| *n == lower).map_or(&[][..], |(_, s)| s);
+        let generic = match self.family >> 4 {
+            1 => "Times New Roman",
+            3 => "Courier New",
+            _ => "Arial",
+        };
+        let generic_subs = SUBSTITUTES.iter().find(|(n, _)| generic.eq_ignore_ascii_case(n)).map_or(&[][..], |(_, s)| s);
+        let quoted = |n: &str| format!("'{}'", n.replace('\'', ""));
+        std::iter::once(self.face.as_str()).chain(subs.iter().copied()).chain([generic]).chain(generic_subs.iter().copied()).map(quoted).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// How a bitmap goes onto what's already drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blit {
+    Copy,
+    /// `SRCAND`: white leaves the picture as it is (the mask half of an icon).
+    And,
+    /// `SRCPAINT`, `SRCINVERT`: black leaves the picture as it is (the colour half).
+    Or,
+    /// `AlphaBlend` with premultiplied pixels, all faded by this much.
+    Alpha(u8),
+}
+
+impl Blit {
+    fn from_rop(rop: u32) -> Blit {
+        match rop {
+            0x0088_00C6 => Blit::And,
+            0x00EE_0086 | 0x0066_0046 => Blit::Or,
+            _ => Blit::Copy,
+        }
+    }
+}
+
+/// The raster operation that leaves the picture alone.
+const ROP_NOP: u32 = 0x00AA_0029;
 
 #[derive(Clone, Debug)]
 enum Obj {
@@ -121,6 +167,7 @@ struct Dc {
     brush: Brush,
     font: Font,
     text_color: u32,
+    back_color: u32,
     text_align: u32,
     fill_rule_winding: bool,
     pos: (f64, f64),
@@ -152,8 +199,10 @@ impl Default for Dc {
                 strike: false,
                 escapement: 0.0,
                 face: "Arial".into(),
+                family: 0,
             },
             text_color: 0,
+            back_color: 0xFFFFFF,
             text_align: 0,
             fill_rule_winding: false,
             pos: (0.0, 0.0),
@@ -645,6 +694,7 @@ impl Gdi {
             return;
         }
         let f = self.dc.font.clone();
+        let s: String = s.chars().map(|c| symbol_to_unicode(&f.face, c).unwrap_or(c)).collect();
         let m = self.m();
         let (sx, sy) = (
             (m[0] * m[0] + m[1] * m[1]).sqrt(),
@@ -702,11 +752,11 @@ impl Gdi {
         writeln!(
             self.out,
             "<text x=\"{xs}\" y=\"{py:.2}\" font-family=\"{}\" font-size=\"{size:.2}\" font-weight=\"{}\"{} fill=\"{}\" text-anchor=\"{anchor}\"{baseline}{deco}{rot} xml:space=\"preserve\">{}</text>",
-            xml_escape(&f.face),
+            xml_escape(&f.families()),
             (f.weight.clamp(100, 900) / 100) * 100,
             if f.italic { " font-style=\"italic\"" } else { "" },
             rgb(self.dc.text_color),
-            xml_escape(s)
+            xml_escape(&s)
         )
         .ok();
         if align & 1 != 0 {
@@ -714,13 +764,21 @@ impl Gdi {
         }
     }
 
-    /// A DIB drawn into the logical box.
-    fn bitmap(&mut self, bmi: &[u8], bits: &[u8], x: f64, y: f64, w: f64, h: f64) {
-        let Some(png) = dib_png(bmi, bits) else {
+    /// Fills a logical box, without an outline.
+    fn fill_box(&mut self, l: f64, t: f64, r: f64, b: f64, brush: Brush) {
+        let dc = (self.dc.pen, self.dc.brush);
+        self.dc.pen.style = 5;
+        self.dc.brush = brush;
+        self.rect(l, t, r, b, 0.0, 0.0);
+        (self.dc.pen, self.dc.brush) = dc;
+    }
+
+    /// A DIB, or its part `src` (left, top, width, height), drawn into the logical box.
+    fn bitmap(&mut self, bmi: &[u8], bits: &[u8], [x, y, w, h]: [f64; 4], src: Option<[i32; 4]>, op: Blit) {
+        let Some(png) = blit_png(bmi, bits, src, op) else {
             return;
         };
         let m = self.m();
-        let (w, h) = (w, h);
         writeln!(
             self.out,
             "<image x=\"{x:.2}\" y=\"{y:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"none\" transform=\"matrix({:.6} {:.6} {:.6} {:.6} {:.3} {:.3}){}\" href=\"data:image/png;base64,{}\"/>",
@@ -780,8 +838,45 @@ fn base64(b: &[u8]) -> String {
     o
 }
 
-/// A DIB (header + optional palette in `bmi`, pixels in `bits`) as PNG bytes.
-pub(crate) fn dib_png(bmi: &[u8], bits: &[u8]) -> Option<Vec<u8>> {
+fn png(img: &image::DynamicImage) -> Option<Vec<u8>> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// The PNG that has `op`'s effect when drawn over the picture.
+fn blit_png(bmi: &[u8], bits: &[u8], src: Option<[i32; 4]>, op: Blit) -> Option<Vec<u8>> {
+    let mut img = dib_image(bmi, bits)?;
+    if op != Blit::Copy {
+        let mut px = img.into_rgba8();
+        let (w, h) = px.dimensions();
+        let alpha32 = u16_at(bmi, 14) == 32;
+        let bottom_up = i32_at(bmi, 8) > 0;
+        for (x, y, p) in px.enumerate_pixels_mut() {
+            match op {
+                Blit::And if p.0[..3] == [255; 3] => p.0[3] = 0,
+                Blit::Or if p.0[..3] == [0; 3] => p.0[3] = 0,
+                Blit::Alpha(fade) => {
+                    let row = if bottom_up { h - 1 - y } else { y };
+                    let a = if alpha32 { *bits.get((row as usize * w as usize + x as usize) * 4 + 3)? } else { 255 };
+                    for c in &mut p.0[..3] {
+                        *c = (*c as u32 * 255 / (a as u32).max(1)).min(255) as u8;
+                    }
+                    p.0[3] = (a as u32 * fade as u32 / 255) as u8;
+                }
+                _ => {}
+            }
+        }
+        img = px.into();
+    }
+    if let Some([x, y, w, h]) = src.filter(|s| s[0] >= 0 && s[1] >= 0 && s[2] > 0 && s[3] > 0) {
+        img = img.crop_imm(x as u32, y as u32, w as u32, h as u32);
+    }
+    png(&img)
+}
+
+/// A DIB: header and optional palette in `bmi`, pixels in `bits`.
+fn dib_image(bmi: &[u8], bits: &[u8]) -> Option<image::DynamicImage> {
     let mut dib = bmi.to_vec();
     dib.extend_from_slice(bits);
     let hs = u32_at(&dib, 0) as usize;
@@ -808,10 +903,7 @@ pub(crate) fn dib_png(bmi: &[u8], bits: &[u8]) -> Option<Vec<u8>> {
     file.extend_from_slice(&[0; 4]);
     file.extend_from_slice(&(off as u32).to_le_bytes());
     file.extend_from_slice(&dib);
-    let img = image::load_from_memory_with_format(&file, image::ImageFormat::Bmp).ok()?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
-    Some(out.into_inner())
+    image::load_from_memory_with_format(&file, image::ImageFormat::Bmp).ok()
 }
 
 // ---- WMF ----------------------------------------------------------------------------------
@@ -865,6 +957,7 @@ fn wmf(b: &[u8]) -> Option<String> {
             0x020D => g.dc.vp_org = (s(1), s(0)),
             0x020E => g.dc.vp_ext = (s(1), s(0)),
             0x0103 => {}
+            0x0201 => g.dc.back_color = u32_at(p, 0),
             0x0209 => g.dc.text_color = u32_at(p, 0),
             0x012E => g.dc.text_align = u16_at(p, 0) as u32,
             0x0106 => g.dc.fill_rule_winding = u16_at(p, 0) == 2,
@@ -906,6 +999,7 @@ fn wmf(b: &[u8]) -> Option<String> {
                     } else {
                         face
                     },
+                    family: p.get(17).copied().unwrap_or(0),
                 }));
             }
             0x00F7 | 0x01F9 | 0x0142 | 0x06FF => {
@@ -972,6 +1066,9 @@ fn wmf(b: &[u8]) -> Option<String> {
                 let opts = u16_at(p, 6);
                 let mut k = 8;
                 if opts & 0x0006 != 0 {
+                    if opts & 0x0002 != 0 {
+                        g.fill_box(s(4), s(5), s(6), s(7), Brush { style: 0, color: g.dc.back_color });
+                    }
                     k += 8;
                 }
                 let txt = decode_ansi(p.get(k..k + n).unwrap_or(&[]));
@@ -983,29 +1080,25 @@ fn wmf(b: &[u8]) -> Option<String> {
                 };
                 g.text(x, y, &txt, &dx);
             }
-            0x0F43 => {
-                // StretchDIB: rop, usage, srcH, srcW, ySrc, xSrc, destH, destW, yDest, xDest, DIB.
-                let (dh, dw, dy, dx) = (s(6), s(7), s(8), s(9));
-                let dib = p.get(22..).unwrap_or(&[]);
-                let (bmi, bits) = split_dib(dib);
-                g.bitmap(bmi, bits, dx, dy, dw, dh);
-            }
-            0x0B41 => {
-                // DIBStretchBlt: rop, srcH, srcW, ySrc, xSrc, destH, destW, yDest, xDest, DIB.
-                let (dh, dw, dy, dx) = (s(5), s(6), s(7), s(8));
-                if size > 26 + 6 {
-                    let dib = p.get(20..).unwrap_or(&[]);
-                    let (bmi, bits) = split_dib(dib);
-                    g.bitmap(bmi, bits, dx, dy, dw, dh);
+            0x061D => {
+                // PatBlt: rop, height, width, y, x.
+                if u32_at(p, 0) != ROP_NOP && g.dc.brush.style != 1 {
+                    g.fill_box(s(5), s(4), s(5) + s(3), s(4) + s(2), g.dc.brush);
                 }
             }
-            0x0940 => {
-                // DIBBitBlt: rop, ySrc, xSrc, height, width, yDest, xDest, DIB.
-                let (h, w, dy, dx) = (s(3), s(4), s(5), s(6));
-                if size > 22 + 6 {
-                    let dib = p.get(16..).unwrap_or(&[]);
-                    let (bmi, bits) = split_dib(dib);
-                    g.bitmap(bmi, bits, dx, dy, w, h);
+            // StretchDIB: rop, usage, srcH, srcW, ySrc, xSrc, destH, destW, yDest, xDest, DIB.
+            // DIBStretchBlt: the same without usage. DIBBitBlt: rop, ySrc, xSrc, height, width,
+            // yDest, xDest, DIB.
+            0x0F43 | 0x0B41 | 0x0940 => {
+                let k = match func {
+                    0x0F43 => 7,
+                    0x0B41 => 6,
+                    _ => 4,
+                };
+                let dest = [s(k + 3), s(k + 2), s(k + 1), s(k)];
+                let (bmi, bits) = split_dib(p.get(k * 2 + 8..).unwrap_or(&[]));
+                if !bmi.is_empty() {
+                    g.bitmap(bmi, bits, dest, None, Blit::from_rop(u32_at(p, 0)));
                 }
             }
             _ => {}
@@ -1193,6 +1286,7 @@ fn emf(b: &[u8]) -> Option<String> {
             19 => g.dc.fill_rule_winding = u32_at(p, 0) == 2,
             22 => g.dc.text_align = u32_at(p, 0),
             24 => g.dc.text_color = u32_at(p, 0),
+            25 => g.dc.back_color = u32_at(p, 0),
             27 => g.move_to(l(0), l(1)),
             33 => g.saved.push(g.dc.clone()),
             34 => {
@@ -1309,6 +1403,7 @@ fn emf(b: &[u8]) -> Option<String> {
                         } else {
                             face
                         },
+                        family: lf.get(27).copied().unwrap_or(0),
                     }),
                 );
             }
@@ -1348,6 +1443,10 @@ fn emf(b: &[u8]) -> Option<String> {
                 let (x, y) = (i32_at(t, 0) as f64, i32_at(t, 4) as f64);
                 let n = u32_at(t, 8) as usize;
                 let off = u32_at(t, 12) as usize;
+                if u32_at(t, 16) & 0x0002 != 0 {
+                    let e = |i: usize| i32_at(t, 20 + i * 4) as f64;
+                    g.fill_box(e(0), e(1), e(2), e(3), Brush { style: 0, color: g.dc.back_color });
+                }
                 let off_dx = u32_at(t, 36) as usize;
                 let s = if ty == 84 {
                     char::decode_utf16((0..n).map(|k| u16_at(r, off + k * 2)))
@@ -1375,29 +1474,30 @@ fn emf(b: &[u8]) -> Option<String> {
                     r.get(off_bmi..off_bmi + cb_bmi),
                     r.get(off_bits..off_bits + cb_bits),
                 ) {
-                    g.bitmap(bmi, bits, xd, yd, cxd, cyd);
+                    g.bitmap(bmi, bits, [xd, yd, cxd, cyd], None, Blit::from_rop(u32_at(p, 60)));
                 }
             }
-            76 | 77 => {
-                // BitBlt / StretchBlt.
+            76 | 77 | 114 => {
+                // BitBlt / StretchBlt / AlphaBlend.
                 let (xd, yd, cxd, cyd) = (l(4), l(5), l(6), l(7));
-                let off_bmi = u32_at(p, 64) as usize;
-                let cb_bmi = u32_at(p, 68) as usize;
-                let off_bits = u32_at(p, 72) as usize;
-                let cb_bits = u32_at(p, 76) as usize;
+                let rop = u32_at(p, 32);
+                let off_bmi = u32_at(p, 76) as usize;
+                let cb_bmi = u32_at(p, 80) as usize;
+                let off_bits = u32_at(p, 84) as usize;
+                let cb_bits = u32_at(p, 88) as usize;
                 if cb_bmi > 0 {
+                    // The blend's opacity is the third byte of its function.
+                    let op = if ty == 114 { Blit::Alpha((rop >> 16) as u8) } else { Blit::from_rop(rop) };
+                    let src = (ty != 76).then(|| [36, 40, 92, 96].map(|o| i32_at(p, o)));
                     if let (Some(bmi), Some(bits)) = (
                         r.get(off_bmi..off_bmi + cb_bmi),
                         r.get(off_bits..off_bits + cb_bits),
                     ) {
-                        g.bitmap(bmi, bits, xd, yd, cxd, cyd);
+                        g.bitmap(bmi, bits, [xd, yd, cxd, cyd], src, op);
                     }
-                } else if g.dc.brush.style != 1 {
+                } else if rop != ROP_NOP && g.dc.brush.style != 1 {
                     // A pattern blit fills with the brush.
-                    let pen = g.dc.pen;
-                    g.dc.pen.style = 5;
-                    g.rect(xd, yd, xd + cxd, yd + cyd, 0.0, 0.0);
-                    g.dc.pen = pen;
+                    g.fill_box(xd, yd, xd + cxd, yd + cyd, g.dc.brush);
                 }
             }
             _ => {}
@@ -1437,6 +1537,9 @@ fn fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
     DB.get_or_init(|| {
         let mut db = resvg::usvg::fontdb::Database::new();
         db.load_system_fonts();
+        for f in BUNDLED {
+            db.load_font_source(resvg::usvg::fontdb::Source::Binary(std::sync::Arc::new(*f)));
+        }
         db.set_serif_family("Liberation Serif");
         db.set_sans_serif_family("Liberation Sans");
         std::sync::Arc::new(db)

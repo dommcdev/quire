@@ -5,6 +5,7 @@ pub mod compare;
 mod doc;
 mod edit;
 pub mod editor;
+pub mod fonts;
 pub mod numbering;
 mod pos;
 pub mod props;

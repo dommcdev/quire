@@ -432,6 +432,16 @@ pub enum Align {
 }
 
 impl Align {
+    /// Paragraph alignment counts from the paragraph's start, so in a right-to-left paragraph
+    /// `Left` is the right-hand side. Converts to the side on the page, or back.
+    pub fn mirrored(self, bidi: bool) -> Align {
+        match self {
+            Align::Left if bidi => Align::Right,
+            Align::Right if bidi => Align::Left,
+            other => other,
+        }
+    }
+
     pub fn parse_ooxml(s: &str) -> Align {
         match s {
             "center" => Align::Center,

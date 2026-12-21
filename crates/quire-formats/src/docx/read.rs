@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -93,8 +93,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
             settings.footnote_layout_like_ww8 |= c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
             settings.tab_over_margin |= c.child("w:tabOverMargin").is_some_and(|e| e.on());
+            let mut override_table = None;
             for s in c.children_named("w:compatSetting") {
                 match s.attr("w:name") {
+                    Some("overrideTableStyleFontSizeAndJustification") => override_table = Some(s.on()),
                     Some("compatibilityMode") => {
                         settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
                         settings.no_compat_mode = false;
@@ -104,6 +106,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     _ => {}
                 }
             }
+            settings.override_table_style_font_size_and_justification =
+                override_table.unwrap_or(!settings.no_compat_mode && settings.compat_mode >= 15);
         }
     }
     let raw_doc = pkg
@@ -154,6 +158,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 doc.footnotes = Arc::new(notes);
             } else {
                 doc.endnotes = Arc::new(notes);
+                for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
+                    if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
+                        let mut blocks = Vec::new();
+                        r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                        Arc::make_mut(&mut doc.endnote_separators)[i] = blocks;
+                    }
+                }
             }
         }
     }
@@ -446,6 +457,13 @@ struct FieldState {
     nested: Vec<NestedField>,
 }
 
+impl FieldState {
+    /// Whether what's read next is part of a field's instruction (its own or a nested one's).
+    fn in_instruction(&self) -> bool {
+        self.in_instr || self.nested.iter().any(|n| n.in_instr)
+    }
+}
+
 #[derive(Default)]
 struct NestedField {
     in_instr: bool,
@@ -494,6 +512,8 @@ struct Reader<'a> {
     pending_markers: Vec<MarkerKind>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
+    /// VML shape types (`v:shapetype`) by id: later shapes use them too.
+    vml_types: HashMap<String, El>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
 }
@@ -717,6 +737,12 @@ impl Reader<'_> {
             st.source_xml = Some(s.to_xml().into());
             st.dirty = false;
             styles.push(st);
+        }
+        // Word still uses Normal for unstyled paragraphs when no default is marked.
+        if !styles.iter().any(|s| s.kind == StyleKind::Paragraph && s.is_default)
+            && let Some(normal) = styles.iter_mut().find(|s| s.kind == StyleKind::Paragraph && s.name.eq_ignore_ascii_case("Normal"))
+        {
+            normal.is_default = true;
         }
         let mut sheet = StyleSheet::new(default_chars, default_para, styles);
         sheet.defaults_xml = x.child("w:docDefaults").map(|d| d.to_xml().into());
@@ -1274,6 +1300,9 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
+                // A paragraph mark inside a field's instruction is hidden with it: this paragraph
+                // carries on the one before, which keeps its own formatting (measured in Word).
+                let joins = fields.in_instruction() && matches!(out.last(), Some(Block::Para(p)) if p.section.is_none());
                 fields.block = top.then_some(out.len());
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
@@ -1292,6 +1321,16 @@ impl Reader<'_> {
                     let mut markers: Vec<Marker> = self.pending_markers.drain(..).map(|kind| Marker { at: 0, kind }).collect();
                     markers.append(&mut p.markers);
                     p.markers = markers;
+                }
+                if joins && let Some(Block::Para(previous)) = out.last_mut() {
+                    let base = previous.len();
+                    Arc::make_mut(previous).append(&p);
+                    if let Some((block, at, _)) = &mut fields.begin
+                        && *block == out.len()
+                    {
+                        (*block, *at) = (*block - 1, *at + base);
+                    }
+                    return;
                 }
                 out.push(Block::para(p));
             }
@@ -1503,7 +1542,7 @@ impl Reader<'_> {
                 p.section = Some(Arc::new(self.read_section(sp)));
             }
         }
-        if fields.depth > 0 {
+        if fields.in_result {
             fields.spans_paragraphs = true;
         }
         fields.para = fields.para.wrapping_add(1);
@@ -1871,6 +1910,10 @@ impl Reader<'_> {
                     let at = p.len();
                     p.insert_object(at, Inline::EndnoteRef(c.int("w:id").unwrap_or(0) as u32), &props);
                 }
+                "w:separator" | "w:continuationSeparator" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                }
                 "w:commentReference" => {
                     let at = p.len();
                     p.insert_object(at, Inline::CommentRef(c.int("w:id").unwrap_or(0) as u32), &props);
@@ -1892,9 +1935,50 @@ impl Reader<'_> {
         }
     }
 
+    /// Remembers the VML shape types `c` defines.
+    fn note_vml_types(&mut self, c: &El) {
+        let mut types = Vec::new();
+        c.find_all("v:shapetype", &mut types);
+        for t in types {
+            if let Some(id) = t.attr("id") {
+                self.vml_types.insert(id.to_owned(), t.clone());
+            }
+        }
+    }
+
+    /// The id of a VML shape's type. Only `v:shape` has one: Word ignores it on the others, like
+    /// `v:rect` (measured in Word).
+    fn vml_type(shape: &El) -> Option<&str> {
+        shape.attr("type").filter(|_| shape.name == "v:shape").map(|t| t.trim_start_matches('#'))
+    }
+
+    /// A VML shape's type number: its own `o:spt`, its type's, or the one in a built-in type's
+    /// name (`_x0000_t75` is a picture).
+    fn vml_spt(&self, shape: &El) -> Option<i64> {
+        shape.int("o:spt").or_else(|| {
+            let id = Self::vml_type(shape)?;
+            self.vml_types.get(id).and_then(|t| t.int("o:spt")).or_else(|| id.strip_prefix("_x0000_t")?.parse().ok())
+        })
+    }
+
+    /// A VML shape's own attribute, or its shape type's.
+    fn vml_attr<'e>(&'e self, shape: &'e El, name: &str) -> Option<&'e str> {
+        shape.attr(name).or_else(|| self.vml_types.get(Self::vml_type(shape)?)?.attr(name))
+    }
+
+    /// Whether a VML shape is `filled` or `stroked`. Without a word from it or its type it is,
+    /// except the built-in picture type (measured in Word).
+    fn vml_on(&self, shape: &El, name: &str) -> bool {
+        match self.vml_attr(shape, name) {
+            Some(v) => !(v == "f" || v.eq_ignore_ascii_case("false")),
+            None => self.vml_spt(shape) != Some(75),
+        }
+    }
+
     /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
     /// `v:imagedata`. Kept verbatim for saving; positioned shapes become floating images.
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
+        self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
@@ -1912,6 +1996,8 @@ impl Reader<'_> {
         let cy = len("height").or_else(|| c.int("w:dyaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
         let anchor = (get("position") == Some("absolute")).then(|| {
             let rel = |k: &str, para: AnchorRel| match get(k) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("text") => para,
@@ -1970,7 +2056,9 @@ impl Reader<'_> {
             Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
             None => v.parse::<f32>().ok(),
         });
-        let adjust = ImageAdjust { transparency: 0.0, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        // The picture shows its fill through transparent parts, but never its outline (measured in Word).
+        let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
+        let adjust = ImageAdjust { transparency: 0.0, back, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2045,6 +2133,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             _ => None,
         };
         let rel = |k: &str, para: AnchorRel| match get(k) {
+            Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+            Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
             Some("page") => AnchorRel::Page,
             Some("margin") => AnchorRel::Margin,
             _ => para,
@@ -2100,6 +2190,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     /// `v:line`, `v:shape`, `v:group` inside `w:pict`). Kept verbatim in `source_xml` for lossless
     /// round-trip while rendering geometry, fill/stroke/dash/arrows, and `v:textbox/w:txbxContent`.
     fn read_vml_shape(&mut self, c: &El) -> Option<Drawing> {
+        self.note_vml_types(c);
         let parse_css = |s: Option<&str>| -> Vec<(String, String)> {
             s.unwrap_or("")
                 .split(';')
@@ -2137,6 +2228,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             }
             let wrap_el = el.find("w10:wrap");
             let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("column") => AnchorRel::Column,
@@ -2242,7 +2335,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
 
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], flip_h: bool, flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, flip_h: bool, flip_v: bool| -> ShapePart {
             let style = parse_css(el.attr("style"));
             let rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
@@ -2259,24 +2352,18 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    let spt = el.int("o:spt").or_else(|| {
-                        let ty = el.attr("type")?.trim_start_matches('#');
-                        c.elements()
-                            .find(|ch| ch.name == "v:shapetype" && ch.attr("id") == Some(ty))
-                            .and_then(|st| st.int("o:spt"))
-                    });
-                    vml_path(el).unwrap_or_else(|| Geom::Preset(spt_preset(spt.unwrap_or(1)).into(), Vec::new()))
+                    vml_path(el).unwrap_or_else(|| Geom::Preset(spt_preset(this.vml_spt(el).unwrap_or(1)).into(), Vec::new()))
                 }
             };
 
             let fill_el = el.child("v:fill");
             let filled = !is_line
-                && !el.attr("filled").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+                && this.vml_on(el, "filled")
                 && !fill_el.and_then(|f| f.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
             let fill = if filled {
                 let rgb = fill_el
                     .and_then(|f| f.attr("color"))
-                    .or_else(|| el.attr("fillcolor"))
+                    .or_else(|| this.vml_attr(el, "fillcolor"))
                     .and_then(vml_color)
                     .unwrap_or(0xFFFFFF);
                 let alpha = (fill_el.and_then(|f| f.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -2286,12 +2373,12 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
 
             let stroke_el = el.child("v:stroke");
-            let stroked = !el.attr("stroked").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+            let stroked = this.vml_on(el, "stroked")
                 && !stroke_el.and_then(|s| s.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
             let line = if stroked {
                 let rgb = stroke_el
                     .and_then(|s| s.attr("color"))
-                    .or_else(|| el.attr("strokecolor"))
+                    .or_else(|| this.vml_attr(el, "strokecolor"))
                     .and_then(vml_color)
                     .unwrap_or(0x000000);
                 let alpha = (stroke_el.and_then(|s| s.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -2302,7 +2389,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let line_w = if stroked {
                 stroke_el
                     .and_then(|s| s.attr("weight"))
-                    .or_else(|| el.attr("strokeweight"))
+                    .or_else(|| this.vml_attr(el, "strokeweight"))
                     .and_then(units::parse_length_twips)
                     .map(units::twips_to_pt)
                     .unwrap_or(0.75)
@@ -2310,8 +2397,30 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 0.0
             };
 
+            let gradient = fill_el.filter(|f| f.attr("type") == Some("gradient")).and_then(|f| {
+                let start = fill?;
+                // VML zero runs upwards, ±90 runs left. Word scales the direction
+                // to the shape: at -45 the two opposite corners are equally mixed.
+                let a = f.attr("angle").and_then(parse_frac).unwrap_or(0.0).rem_euclid(180.0).to_radians();
+                let angle = (-a.cos() * aspect * rect[2]).atan2(-a.sin() * rect[3]).to_degrees();
+                let mut stops: Vec<_> = f.attr("colors").unwrap_or("").split(';').filter_map(|s| {
+                    let (pos, color) = s.trim().split_once(char::is_whitespace)?;
+                    let t = parse_frac(pos)?;
+                    let rgb = vml_color(color)?;
+                    (0.0..=1.0).contains(&t).then_some((t, (rgb << 8) | (start & 255)))
+                }).collect();
+                if stops.len() >= 2 {
+                    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+                } else {
+                    let rgb = vml_color(f.attr("color2").unwrap_or("white"))?;
+                    let opacity = f.attr("o:opacity2").and_then(parse_frac).unwrap_or(1.0);
+                    let end = (rgb << 8) | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                    stops = vec![(0.0, start), (1.0, end)];
+                }
+                Some(LinearGradient { angle, stops })
+            });
             let effects = ShapeEffects {
-                gradient: None,
+                gradient,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
@@ -2413,7 +2522,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
                     let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
                     let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, x2 < x1, y2 < y1));
+                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, x2 < x1, y2 < y1));
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2423,7 +2532,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let h = fnum("height").unwrap_or(dsh);
                     let (x0, y0) = (sx * lx + tx, sy * ly + ty);
                     let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, false, false));
+                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, false, false));
                 }
             }
             if parts.is_empty() {
@@ -2453,8 +2562,13 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             (cx, cy, 0, 0, false, false)
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
-        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], flip_h, flip_v);
+        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], cx as f32 / cy as f32, flip_h, flip_v);
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
+    }
+
+    fn dml_image_fill(&mut self, sp_pr: Option<&El>) -> Option<Arc<str>> {
+        let blip = sp_pr?.child("a:blipFill")?.child("a:blip")?;
+        self.media_for(blip.attr("r:embed").or_else(|| blip.attr("r:link"))?)
     }
 
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
@@ -2466,7 +2580,14 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             // Without the extension, the drawing that pairs with the data part by number.
             self.rels.iter().find(|r| r.ty.ends_with("/diagramDrawing")).map(|r| self.pkg.resolve(&self.part, &r.target))
         });
-        let Some(tree) = drawing.and_then(|p| self.pkg.xml(&p)).and_then(|x| x.find("dsp:spTree").cloned()) else { return Vec::new() };
+        let Some(path) = drawing else { return Vec::new() };
+        let Some(xml) = self.pkg.xml(&path) else { return Vec::new() };
+        let Some(tree) = xml.find("dsp:spTree") else { return Vec::new() };
+        // Picture fills refer to relationships owned by the saved drawing.
+        self.with_part(&path, |r| r.smartart_tree(tree, cx, cy))
+    }
+
+    fn smartart_tree(&mut self, tree: &El, cx: f32, cy: f32) -> Vec<ShapePart> {
         let (cx, cy) = (cx.max(1.0), cy.max(1.0));
         let mut out = Vec::new();
         let mut shapes = Vec::new();
@@ -2491,7 +2612,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 fill: self.dml_fill(sp_pr, style),
                 line,
                 line_w,
-                image: None,
+                image: self.dml_image_fill(sp_pr),
                 text: Vec::new(),
                 insets: [7.2, 3.6, 7.2, 3.6],
                 v_align: VAlign::Center,
@@ -2519,7 +2640,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             match rect_of(sp.child("dsp:txXfrm")) {
                 Some((trect, trot)) if trect != rect => {
                     out.push(part);
-                    let mut t = ShapePart { rect: trect, rot: trot, geom: Geom::Preset("rect".into(), Vec::new()), fill: None, line: None, line_w: 0.0, ..out.last().cloned().unwrap() };
+                    let mut t = ShapePart { rect: trect, rot: trot, geom: Geom::Preset("rect".into(), Vec::new()), fill: None, image: None, line: None, line_w: 0.0, ..out.last().cloned().unwrap() };
                     (t.text, t.insets, t.v_align) = (blocks, insets, v_align);
                     out.push(t);
                 }
@@ -2603,7 +2724,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
-                    Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+                    Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
+                    Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
+                    Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
                     Some("paragraph" | "line") => AnchorRel::Paragraph,
                     _ => AnchorRel::Column,
                 };
@@ -2930,7 +3053,11 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
     let (mut r, mut g, mut b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
     let mut alpha = 1.0f32;
     for m in e.elements() {
-        let v = m.int("val").unwrap_or(100_000) as f32 / 100_000.0;
+        // Strict DrawingML writes percentages like "85%" instead of "85000".
+        let v = match m.attr("val").and_then(|s| s.strip_suffix('%')) {
+            Some(p) => p.parse::<f32>().unwrap_or(100.0) / 100.0,
+            None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
+        };
         match m.local() {
             "lumMod" | "lumOff" => {
                 // In HSL.
@@ -3227,11 +3354,7 @@ impl Reader<'_> {
             part.image = self.media_for(rid);
         } else {
             part.fill = self.dml_fill(sp_pr, style);
-            part.image = sp_pr
-                .and_then(|p| p.child("a:blipFill"))
-                .and_then(|b| b.child("a:blip"))
-                .and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))
-                .and_then(|rid| self.media_for(rid));
+            part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
             if let Some(tb) = sp.find("w:txbxContent") {

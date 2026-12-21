@@ -202,6 +202,8 @@ pub struct ImageAdjust {
     pub contrast: f32,
     pub gray: bool,
     pub duotone: Option<[Rgb; 2]>,
+    /// The colour behind the picture's transparent parts (a VML picture's fill).
+    pub back: Option<Rgb>,
     /// Turned clockwise (degrees) and mirrored about its centre (`a:xfrm` `rot`, `flipH`,
     /// `flipV`); drawn so, not part of the colour adjustments.
     pub rot: f32,
@@ -221,7 +223,7 @@ impl ImageAdjust {
 
     /// Whether it changes the colours (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -245,6 +247,14 @@ impl ImageAdjust {
             for i in 0..3 {
                 p[i] = (rgb[i] * 255.0).round() as u8;
             }
+            if let Some(Rgb(back)) = self.back {
+                let a = p[3] as f32 / 255.0;
+                for i in 0..3 {
+                    let under = ((back >> (16 - 8 * i)) & 255) as f32;
+                    p[i] = (p[i] as f32 * a + under * (1.0 - a)).round() as u8;
+                }
+                p[3] = 255;
+            }
             if alpha {
                 p[3] = (p[3] as f32 * (1.0 - self.transparency.clamp(0.0, 1.0))).round() as u8;
             }
@@ -259,7 +269,7 @@ impl ImageAdjust {
     }
 
     pub fn key(&self) -> String {
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]))
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
     }
 }
 
@@ -362,6 +372,10 @@ pub enum PosAlign {
 pub enum AnchorRel {
     Page,
     Margin,
+    /// The strip between the page edge and text area (left or top).
+    StartMargin,
+    /// The corresponding right or bottom strip.
+    EndMargin,
     Column,
     Paragraph,
 }
@@ -1378,6 +1392,8 @@ pub struct Settings {
     pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
     pub compat_mode: u8,
+    /// `overrideTableStyleFontSizeAndJustification`: Normal's 12pt and left alignment win in tables.
+    pub override_table_style_font_size_and_justification: bool,
     /// `w:endnotePr/w:pos w:val="sectEnd"`: place endnotes at each section end instead of doc end.
     pub endnotes_at_section_end: bool,
     /// Custom footnote numbering format (`w:footnotePr/w:numFmt`), defaulting to decimal.
@@ -1482,6 +1498,9 @@ pub struct Document {
     pub header_footers: Arc<Vec<HeaderFooter>>,
     pub footnotes: Arc<Vec<Note>>,
     pub endnotes: Arc<Vec<Note>>,
+    /// The paragraphs above the endnotes, and above those carried over to a further page
+    /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
+    pub endnote_separators: Arc<[Vec<Block>; 2]>,
     pub comments: Arc<Vec<Comment>>,
     pub media: Arc<Vec<Media>>,
     /// Fonts embedded in the package (deobfuscated `.odttf`/`.ttf`/`.otf` blobs).
@@ -1508,6 +1527,13 @@ impl Default for Document {
             header_footers: Arc::default(),
             footnotes: Arc::default(),
             endnotes: Arc::default(),
+            endnote_separators: Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
+                let mut p = Paragraph::default();
+                p.props.space_after = Some(0);
+                p.props.line = Some(LineSpacing::Multiple(1.0));
+                p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+                vec![Block::para(p)]
+            })),
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),
