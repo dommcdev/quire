@@ -304,7 +304,7 @@ impl TextFrame {
             x_align: s("w:xAlign"),
             y_align: s("w:yAlign"),
             h_anchor: attr("w:hAnchor").unwrap_or(default_h).to_owned(),
-            v_anchor: attr("w:vAnchor").unwrap_or("page").to_owned(),
+            v_anchor: attr("w:vAnchor").unwrap_or(if attr("w:yAlign").is_some() { "margin" } else { "page" }).to_owned(),
             wrap: attr("w:wrap").unwrap_or("around").to_owned(),
             h_space: tw("w:hSpace"),
             v_space: tw("w:vSpace"),
@@ -1090,7 +1090,7 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, None)
 }
 
 fn layout_unpaged_impl(
@@ -1104,7 +1104,7 @@ fn layout_unpaged_impl(
     page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
-    allow_text_frames: bool,
+    text_frame: Option<&TextFrame>,
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
@@ -1128,7 +1128,7 @@ fn layout_unpaged_impl(
                 // particular, a framed inline image sits at its page anchor and later header
                 // paragraphs wrap beside it; treating the image as ordinary inline content makes
                 // the image's line height push all the header text below the frame.
-                if allow_text_frames
+                if text_frame.is_none()
                     && matches!(story, Story::HeaderFooter(_))
                     && let Some(tf) = TextFrame::of(doc, p, true)
                 {
@@ -1162,7 +1162,7 @@ fn layout_unpaged_impl(
                         page_info,
                         frame,
                         &mut frame_items,
-                        false,
+                        Some(&tf),
                     );
                     if tf.w <= 0.0 {
                         let widest = frame_items
@@ -1191,7 +1191,7 @@ fn layout_unpaged_impl(
                                 page_info,
                                 frame,
                                 &mut frame_items,
-                                false,
+                                Some(&tf),
                             );
                         } else {
                             frame_width = width;
@@ -1294,7 +1294,14 @@ fn layout_unpaged_impl(
                 }
                 let n = pl.lines.len() as u32;
                 let mut decor = Vec::new();
-                para_decor(&pl, 0.0, top, top + pl.height, true, true, &join, &mut decor);
+                // Word extends the final paragraph's border to the exact frame
+                // height, including its bottom padding, without moving the text.
+                let bottom = match text_frame {
+                    Some(tf) if i + 1 == blocks.len() && tf.h_rule == HeightRule::Exact && tf.h > 0.0 =>
+                        (tf.h - join.bottom_pad).max(top + pl.height),
+                    _ => top + pl.height,
+                };
+                para_decor(&pl, 0.0, top, bottom, true, true, &join, &mut decor);
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
@@ -1769,14 +1776,14 @@ impl<'a> Paginator<'a> {
             *counter = probe;
             return self.place_frame_items(fr, tf, width, tf.h, items, range);
         }
-        let mut content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items);
+        let mut content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, &mut probe, None, None, &mut items, Some(tf));
         if tf.w <= 0.0 {
             // A frame with no width fits its text (Word): its widest line.
             let widest = items.iter().filter_map(|it| if let Item::Para(pp) = it { pp.layout.lines.iter().map(|l| l.right).reduce(f32::max) } else { None }).fold(0.0f32, f32::max);
             if widest > 0.0 && widest < width - 0.5 {
                 width = widest.ceil();
                 items.clear();
-                content_h = layout_unpaged(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items);
+                content_h = layout_unpaged_impl(eng, doc, &doc.body[range.clone()], Story::Body, &Path::new(), width, counter, None, None, &mut items, Some(tf));
             } else {
                 *counter = probe;
             }
