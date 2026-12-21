@@ -700,7 +700,7 @@ fn paragraph_borders_pad_and_join() {
                 left: Some(b),
                 right: Some(b),
                 between: Some(b),
-                inside_v: None,
+                ..Default::default()
             });
             p.props.shading = Some(Rgb(0xE8F0FE));
         }
@@ -4109,7 +4109,7 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     let mut d = doc(&[("First", None), ("Second", None)]);
     single(&mut d, "Arial", 22);
     let b = |space| Some(Border { style: BorderStyle::Single, size: 8, space, color: Color::Auto });
-    let borders = Borders { top: b(4), bottom: b(4), left: b(4), right: b(4), between: b(3), inside_v: None };
+    let borders = Borders { top: b(4), bottom: b(4), left: b(4), right: b(4), between: b(3), ..Default::default() };
     for bl in &mut d.body {
         if let Block::Para(p) = bl {
             Arc::make_mut(p).props.borders = Some(borders);
@@ -4356,7 +4356,7 @@ fn table_borders_take_vertical_space() {
         single(&mut d, "Arial", 22);
         let mut t = Table::new(2, 1, 3000, Arc::default());
         let b = Border::single(size, Rgb::BLACK);
-        t.props.borders = Some(Borders { top: Some(b), bottom: Some(b), left: None, right: None, between: Some(b), inside_v: None });
+        t.props.borders = Some(Borders { top: Some(b), bottom: Some(b), left: None, right: None, between: Some(b), ..Default::default() });
         t.props.cell_margins = Margins::default();
         d.body = vec![Block::Table(Arc::new(t))];
         let l = eng.layout(&d);

@@ -235,6 +235,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     right: Some(bdr),
                     between: Some(bdr),
                     inside_v: Some(bdr),
+                    ..Default::default()
                 }),
                 cell_margins: Margins { top: None, left: Some(100), bottom: None, right: Some(100) },
                 ..Default::default()

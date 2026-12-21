@@ -1029,7 +1029,19 @@ impl Reader<'_> {
             right: get(&["w:right", "w:end"]),
             between: get(&["w:between", "w:insideH"]),
             inside_v: get(&["w:insideV"]),
+            shadow: Self::borders_shadow(e),
         }
+    }
+
+    /// Whether every side a border element draws has a shadow.
+    fn borders_shadow(e: &El) -> bool {
+        let mut sides = ["w:top", "w:left", "w:start", "w:bottom", "w:right", "w:end"]
+            .iter()
+            .filter_map(|n| e.child(n))
+            .filter(|b| !matches!(b.val(), None | Some("nil" | "none")))
+            .map(|b| b.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")))
+            .peekable();
+        sides.peek().is_some() && sides.all(|s| s)
     }
 
     /// Paragraph properties, plus the paragraph mark's run properties and a section break.
@@ -2893,6 +2905,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 bottom: pb.child("w:bottom").and_then(|x| self.border(x)),
                 left: pb.child("w:left").and_then(|x| self.border(x)),
                 right: pb.child("w:right").and_then(|x| self.border(x)),
+                shadow: Self::borders_shadow(pb),
                 ..Default::default()
             };
             if !borders.is_empty() {

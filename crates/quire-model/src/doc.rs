@@ -783,6 +783,7 @@ impl Table {
                     right: Some(border),
                     between: Some(border),
                     inside_v: Some(border),
+                    ..Default::default()
                 }),
                 cell_margins: Margins { top: None, left: Some(100), bottom: None, right: Some(100) },
                 ..Default::default()
