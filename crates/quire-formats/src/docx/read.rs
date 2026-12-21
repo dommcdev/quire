@@ -453,6 +453,13 @@ struct FieldState {
     nested: Vec<NestedField>,
 }
 
+impl FieldState {
+    /// Whether what's read next is part of a field's instruction (its own or a nested one's).
+    fn in_instruction(&self) -> bool {
+        self.in_instr || self.nested.iter().any(|n| n.in_instr)
+    }
+}
+
 #[derive(Default)]
 struct NestedField {
     in_instr: bool,
@@ -1281,6 +1288,9 @@ impl Reader<'_> {
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
             "w:p" => {
+                // A paragraph mark inside a field's instruction is hidden with it: this paragraph
+                // carries on the one before, which keeps its own formatting (measured in Word).
+                let joins = fields.in_instruction() && matches!(out.last(), Some(Block::Para(p)) if p.section.is_none());
                 fields.block = top.then_some(out.len());
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
@@ -1299,6 +1309,16 @@ impl Reader<'_> {
                     let mut markers: Vec<Marker> = self.pending_markers.drain(..).map(|kind| Marker { at: 0, kind }).collect();
                     markers.append(&mut p.markers);
                     p.markers = markers;
+                }
+                if joins && let Some(Block::Para(previous)) = out.last_mut() {
+                    let base = previous.len();
+                    Arc::make_mut(previous).append(&p);
+                    if let Some((block, at, _)) = &mut fields.begin
+                        && *block == out.len()
+                    {
+                        (*block, *at) = (*block - 1, *at + base);
+                    }
+                    return;
                 }
                 out.push(Block::para(p));
             }
@@ -1510,7 +1530,7 @@ impl Reader<'_> {
                 p.section = Some(Arc::new(self.read_section(sp)));
             }
         }
-        if fields.depth > 0 {
+        if fields.in_result {
             fields.spans_paragraphs = true;
         }
         fields.para = fields.para.wrapping_add(1);
