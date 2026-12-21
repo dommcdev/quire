@@ -431,7 +431,12 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     let mut els = Vec::new();
                     draw_items(host, &t.items, k, &mut els, false);
                     // A box centred on the turning point, so its default origin is that point.
-                    target.push(el().absolute(0.0, 0.0).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert());
+                    let turned = |left: f32, top: f32| el().absolute(left, top).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert();
+                    target.push(if t.clip {
+                        el().absolute(x * k, y * k).size(w * k, h * k).clip_soft(0.0).children(vec![turned(-x * k, -y * k)]).inert()
+                    } else {
+                        turned(0.0, 0.0)
+                    });
                 }
             }
             Item::Label { x, baseline, text, style } => frag(text, style, *x, *baseline, k, &mut text_layer),
