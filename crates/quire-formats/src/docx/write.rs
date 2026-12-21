@@ -934,6 +934,7 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         AnchorRel::Margin => "margin",
         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
         AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
+        AnchorRel::Line => if horiz { "character" } else { "line" },
     };
     let pos = |tag: &str, r: AnchorRel, off: i64, al: Option<PosAlign>, horiz: bool| {
         let inner = match al {
@@ -1020,7 +1021,8 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
         Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
         Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
         Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
-        Some("paragraph" | "line") => AnchorRel::Paragraph,
+        Some("paragraph") => AnchorRel::Paragraph,
+        Some("line") => AnchorRel::Line,
         _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
     };
     for n in &mut e.children {
@@ -1037,6 +1039,7 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                         AnchorRel::Margin => "margin",
                         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
                         AnchorRel::Paragraph => if horiz { "character" } else { "paragraph" },
+                        AnchorRel::Line => if horiz { "character" } else { "line" },
                     };
                     match c.attrs.iter_mut().find(|(k, _)| k == "relativeFrom") {
                         Some((_, x)) => *x = v.into(),
@@ -2464,7 +2467,7 @@ fn rel_from_h(r: AnchorRel) -> &'static str {
         AnchorRel::EndMargin => "rightMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
-        AnchorRel::Column | AnchorRel::Paragraph => "column",
+        AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => "column",
     }
 }
 
@@ -2475,6 +2478,7 @@ fn rel_from_v(r: AnchorRel) -> &'static str {
         AnchorRel::Page => "page",
         AnchorRel::Margin | AnchorRel::Column => "margin",
         AnchorRel::Paragraph => "paragraph",
+        AnchorRel::Line => "line",
     }
 }
 

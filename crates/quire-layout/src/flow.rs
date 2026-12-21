@@ -303,6 +303,14 @@ pub(crate) struct Excl {
     poly: bool,
 }
 
+impl Excl {
+    /// Lines starting above this keep clear. A line whose top is right at the object's bottom still
+    /// goes beside it, one a twip lower doesn't (measured in Word).
+    fn wrap_bottom(&self) -> f32 {
+        if self.full || self.poly { self.y1 } else { self.y1 + units::twips_to_pt(1) / 2.0 }
+    }
+}
+
 /// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
 /// paragraph's `extra` and read here. Lengths in points.
 pub(crate) struct TextFrame {
@@ -609,10 +617,14 @@ fn floating_images(
                 AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
                 AnchorRel::StartMargin => (0.0, fr.ml),
                 AnchorRel::EndMargin => (fr.w - fr.mr, fr.w),
-                AnchorRel::Column | AnchorRel::Paragraph => (col.0, col.0 + col.1),
+                AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => (col.0, col.0 + col.1),
             }
         };
-        let (ry0, ry1) = if in_cell_box.is_some() {
+        let (ry0, ry1) = if a.rel_y == AnchorRel::Line {
+            let pl = eng.para_layout(doc, para, col.1, None, None);
+            let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
+            (y, y)
+        } else if in_cell_box.is_some() {
             (top, top)
         } else {
             match a.rel_y {
@@ -652,7 +664,9 @@ fn floating_images(
                 x = x.clamp(fr.ox, max_x);
             }
         }
-        let mut y = place(ry0, ry1, h, a.align_y, a.y) + turned.1;
+        // Word has no alignment to a paragraph: the object starts at its top (measured in Word).
+        let align_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+        let mut y = place(ry0, ry1, h, align_y, a.y) + turned.1;
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
@@ -1394,10 +1408,10 @@ fn layout_unpaged_impl(
                     let span = pl.height + 1.0;
                     let bands: Vec<Band> = box_excl
                         .iter()
-                        .filter(|e| e.y1 > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
+                        .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                         .map(|e| Band {
                             top: e.y0 - py,
-                            bottom: e.y1 - py,
+                            bottom: e.wrap_bottom() - py,
                             left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
                             right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
                             largest_only: e.side == WrapSide::Largest,
@@ -2229,10 +2243,10 @@ impl<'a> Paginator<'a> {
             let bands: Vec<Band> = self
                 .excl
                 .iter()
-                .filter(|e| e.y1 > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+                .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
                 .map(|e| Band {
                     top: e.y0 - y,
-                    bottom: e.y1 - y,
+                    bottom: e.wrap_bottom() - y,
                     left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
                     right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
                     largest_only: e.side == WrapSide::Largest,
