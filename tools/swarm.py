@@ -7,6 +7,9 @@
   swarm.py submit -m MSG          commit this worktree, gate it on the whole corpus, merge or reject
   swarm.py baseline               score the integration branch and store the result
   swarm.py summary                totals for the stored baseline
+  swarm.py next AGENT             diagnosis: hand out the next failing document with its evidence
+  swarm.py report AGENT ...       diagnosis: record its cause (an existing --rule ID, a new one, or unknown)
+  swarm.py rules [FEATURE]        rules found so far, by how much they explain
 
 Error is the share of a document's ink that is missing, extra, misplaced or the wrong colour, in
 percent. Words both PDFs place within 2pt count as matching, whatever font draws them. OK is <= 3%.
@@ -390,7 +393,7 @@ def cmd_look(a):
         for q in ims:
             out.paste(q, (x, 0))
             x += q.width + 6
-        p = f"/tmp/look-{os.path.basename(root())}-{re.sub(r'\W+', '_', os.path.basename(doc))}-p{i + 1}.png"
+        p = f"/tmp/look-{os.path.basename(root())}-{os.getpid()}-{re.sub(r'\W+', '_', os.path.basename(doc))}-p{i + 1}.png"
         out.save(p)
         print(f"page {i + 1}: {p}  (Word | Quire | red = missing, blue = extra)")
         _, wo, qo = pair(*t)
@@ -485,6 +488,98 @@ def cmd_word(a):
             print("ok     ", ref(f))
         else:
             print("FAILED ", f, "(Word could not open it: the XML is probably invalid)")
+
+
+# Diagnosis state: {"todo": [[doc, feature]], "agents": {id: {"doc", "tag", "done"}}, "rules": [...], "unknown": [...]}
+
+
+@contextlib.contextmanager
+def diag():
+    with lock("diag"):
+        p = STATE + "/diag.json"
+        d = json.load(open(p))
+        yield d
+        with open(p + ".new", "w") as f:
+            json.dump(d, f, indent=1)
+        os.replace(p + ".new", p)
+
+
+def show_rules(d, tag, limit=40):
+    sc = base()["scores"]
+    r = [x for x in d["rules"] if not tag or tag in x["tags"]]
+    r.sort(key=lambda x: -sum(sc[n][0] for n in x["docs"]))
+    for x in r[:limit]:
+        print(f"  {x['id']} [{len(x['docs'])} docs, {'/'.join(x['tags'])}] {x['rule'][:220]}")
+
+
+QUOTA = 12
+
+
+def cmd_next(a):
+    with diag() as d:
+        me = d["agents"].setdefault(a.agent, dict(doc=None, tag=None, done=0, t=time.time()))
+        if not me["doc"]:
+            if me["done"] >= QUOTA or not d["todo"]:
+                print("ALL DONE: finish with your final message.")
+                return
+            busy = collections.Counter(x["tag"] for x in d["agents"].values() if x["doc"])
+            left = collections.Counter(t for _, t in d["todo"])
+            tag = me["tag"] if left[me["tag"]] else max(left, key=lambda t: left[t] / (1 + 12 * busy[t]))
+            i = next(i for i, x in enumerate(d["todo"]) if x[1] == tag)
+            me["doc"], me["tag"] = d["todo"].pop(i)
+        doc, tag, n = me["doc"], me["tag"], me["done"] + 1
+        print(f"DOCUMENT {n} of {QUOTA}: {doc}   (feature: {tag})\n\nRules already found for '{tag}':")
+        show_rules(d, tag)
+    print()
+    sys.stdout.flush()
+    os.environ.setdefault("QUIRE_CLI", STATE + "/base-cli")
+    cmd_look(argparse.Namespace(name=f"{CORPUS}/{doc}", page=None, n=14))
+    if doc.endswith(".docx"):
+        import zipfile
+
+        x = zipfile.ZipFile(f"{CORPUS}/{doc}").read("word/document.xml").decode("utf8", "ignore")
+        x = re.sub(r"<\?xml.*?\?>|\s(xmlns:\w+|mc:Ignorable|w:rsid\w*|w14:\w+Id)=(\"[^\"]*\"|'[^']*')", "", x)
+        print(f"\ndocument.xml, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > 5000 else ''}):\n{x[:5000]}")
+    print("\nNow open the PNG with the read tool, find the root cause, then run `swarm.py report`.")
+
+
+def cmd_report(a):
+    with diag() as d:
+        me = d["agents"].get(a.agent)
+        if not me or not me["doc"]:
+            sys.exit("no document handed out: run `swarm.py next` first")
+        doc = me["doc"]
+        by = {r["id"]: r for r in d["rules"]}
+        if a.rule:
+            if a.rule not in by:
+                sys.exit(f"no rule {a.rule}")
+            r = by[a.rule]
+            r["docs"].append(doc)
+            r["evidence"].append(f"{doc}: {a.evidence or ''}")
+            if me["tag"] not in r["tags"]:
+                r["tags"].append(me["tag"])
+        elif a.new:
+            if not (a.quire and a.evidence and a.code) or not re.search(r"\d", a.evidence):
+                sys.exit("--new needs --quire, --code and --evidence with the numbers (XML value, Word's position, Quire's position)")
+            r = dict(id=f"R{len(d['rules']) + 1}", rule=a.new, quire=a.quire, evidence=[f"{doc}: {a.evidence}"], code=a.code, size=a.size, docs=[doc], tags=[me["tag"]], by=a.agent)
+            d["rules"].append(r)
+            print("recorded", r["id"])
+        elif a.unknown:
+            if len(a.unknown) < 60:
+                sys.exit("--unknown needs what you saw and at least two causes you ruled out")
+            d["unknown"].append([doc, a.unknown, a.agent])
+        else:
+            sys.exit("give --rule ID, --new RULE or --unknown WHY")
+        me["doc"] = None
+        me["done"] += 1
+        left = QUOTA - me["done"]
+    print(f"saved. {left} documents left: run `swarm.py next {a.agent}` now." if left else "saved. You are done: write your final message.")
+
+
+def cmd_rules(a):
+    d = json.load(open(STATE + "/diag.json"))
+    show_rules(d, a.feature, 400)
+    print(len(d["rules"]), "rules,", sum(len(r["docs"]) for r in d["rules"]), "documents explained,", len(d["unknown"]), "unknown,", len(d["todo"]), "to do")
 
 
 def cmd_baseline(_):
@@ -667,6 +762,15 @@ x = sp.add_parser("word")
 x.add_argument("files", nargs="+")
 x = sp.add_parser("submit")
 x.add_argument("-m", required=True)
+x = sp.add_parser("next")
+x.add_argument("agent")
+x = sp.add_parser("report")
+x.add_argument("agent")
+for o in ("--rule", "--new", "--quire", "--evidence", "--code", "--unknown"):
+    x.add_argument(o)
+x.add_argument("--size", choices=("small", "medium", "large"), default="medium")
+x = sp.add_parser("rules")
+x.add_argument("feature", nargs="?")
 sp.add_parser("baseline"), sp.add_parser("summary")
 if __name__ == "__main__":
     a = p.parse_args()
