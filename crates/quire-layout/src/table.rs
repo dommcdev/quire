@@ -612,6 +612,7 @@ fn layout_table_inner(
                         page_frame,
                         &mut items,
                         [before, after],
+                        (ml.max(edge_s), cw),
                     );
                     items = items
                         .iter()
