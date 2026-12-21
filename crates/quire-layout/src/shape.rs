@@ -203,6 +203,10 @@ impl Shaped {
 }
 
 /// What shaping needs from the document for one paragraph.
+pub(crate) fn is_note_separator(xml: &str) -> bool {
+    xml.starts_with("<w:separator") || xml.starts_with("<w:continuationSeparator")
+}
+
 pub struct ShapeInput<'a> {
     pub para: &'a Paragraph,
     pub para_style: Option<&'a str>,
@@ -593,7 +597,7 @@ impl Shaper {
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
-                    match crate::math::layout(self, xml, &base) {
+                    match crate::math::layout(self, xml, &base, text.len() == OBJ.len_utf8()) {
                         Some(b) => {
                             math_para_align = b.display_align.or(math_para_align);
                             ObjBox::Math {
@@ -625,6 +629,8 @@ impl Shaper {
                     }
                 }
                 Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
+                // The line above notes is a 2in wide character (measured in Word).
+                Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },
                 _ => ObjBox::Empty,
             });
         }
@@ -639,7 +645,9 @@ impl Shaper {
         }
         // Object text gets measured with its own small layout below.
         for k in 0..objects.len() {
-            if let ObjBox::Text { text: t, style, .. } = &objects[k] {
+            if let ObjBox::Text { text: t, style, .. } = &objects[k]
+                && !t.is_empty()
+            {
                 let (t, style) = (t.clone(), *style);
                 let w = self.measure(&t, &styles[style as usize].clone());
                 if let ObjBox::Text { w: ow, .. } = &mut objects[k] {
@@ -977,6 +985,17 @@ impl Shaper {
     }
 
     /// (css ascent, css descent, underline position, underline thickness, leader advances) of `st`'s font, cached.
+    /// The strikeout position (above the baseline) and thickness of `st`'s font, in points.
+    pub(crate) fn strikeout(&mut self, st: &DrawStyle) -> (f32, f32) {
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, " ", 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, " ");
+        self.layout.break_all_lines(None);
+        let font = self.layout.lines().next().and_then(|l| l.runs().next()).map(|r| r.font().clone());
+        let m = font.map_or(crate::fonts::LineMetrics::FALLBACK, |f| self.fonts.metrics(&f));
+        (m.strike_pos * st.size, m.strike_thickness * st.size)
+    }
+
     pub(crate) fn style_metrics_pub(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
         self.style_metrics(st)
     }

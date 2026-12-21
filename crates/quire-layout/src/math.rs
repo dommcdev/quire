@@ -564,12 +564,18 @@ impl MathCx<'_> {
                     (false, true, _) => 1.5,
                     (false, false, _) => 1.65,
                 };
-                let op = self.text(&chr, size * factor, false, false);
+                let mut op = self.text(&chr, size * factor, false, false);
                 // Big operators sit on the baseline, raised a little so they straddle the axis.
                 let oy = size * 0.12;
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
                 let sup = if hide_sup { MathBox::default() } else { self.sub(n, "m:sup", script) };
                 let e = self.sub(n, "m:e", size);
+                let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
+                if empty_operand && chr == "∑" {
+                    // Cambria Math's display variant at 12 pt, without the upper slot.
+                    op.w = size * 15.9 / 12.0;
+                    op.asc = size * 16.70 / 12.0 + oy;
+                }
                 let (op_asc, op_desc) = (op.asc - oy, op.desc + oy);
                 let mut b = MathBox::default();
                 if lim_loc == "undOvr" {
@@ -578,6 +584,16 @@ impl MathCx<'_> {
                     b.w = w;
                     b.asc = op_asc + if sup.w > 0.0 { sup.asc + sup.desc + size * 0.05 } else { 0.0 };
                     b.desc = op_desc + if sub.w > 0.0 { sub.asc + sub.desc + size * 0.05 } else { 0.0 };
+                    if empty_operand {
+                        // Word at 12 pt: hiding the empty upper slot moves the baseline
+                        // from 26.18 to 16.70 pt below the line top.
+                        if sup.w == 0.0 && !hide_sup {
+                            b.asc += size * 9.48 / 12.0;
+                        }
+                        if sub.w == 0.0 && !hide_sub {
+                            b.desc += size * 9.48 / 12.0;
+                        }
+                    }
                     let (sup_y, sub_y) = (-op_asc - size * 0.05 - sup.desc, op_desc + size * 0.05 + sub.asc);
                     b.add(op, (w - ow) / 2.0, oy);
                     b.add(sup, (w - uw) / 2.0, sup_y);
@@ -594,7 +610,8 @@ impl MathCx<'_> {
                     let sub_y = down + sub.asc * 0.3;
                     b.add(sub, x - if integral { size * 0.15 } else { 0.0 }, sub_y);
                 }
-                b.push_right(e, size * 0.12);
+                // The sum and empty operand together span 28.94 pt at 12 pt.
+                b.push_right(e, size * if empty_operand { (28.94 - 15.9) / 12.0 } else { 0.12 });
                 b
             }
             "m:d" => {
@@ -1047,7 +1064,7 @@ fn run_size(run: &Node) -> Option<f32> {
 }
 
 /// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`.
-pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option<MathBox> {
+pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalone: bool) -> Option<MathBox> {
     let root = parse(xml)?;
     let family = shaper.fonts.resolve("Cambria Math");
     // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
@@ -1058,7 +1075,9 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle) -> Option
         base.line_size = size;
     }
     let size = base.size;
-    let inline = root.name == "m:oMath";
+    // Word displays a standalone operator template even without an oMathPara wrapper.
+    let template = standalone && root.child("m:nary").and_then(|op| op.child("m:e")).is_some_and(|e| e.children.is_empty());
+    let inline = root.name == "m:oMath" && !template;
     let mut cx = MathCx { shaper, family, base: base.clone(), inline, cramped: false };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
