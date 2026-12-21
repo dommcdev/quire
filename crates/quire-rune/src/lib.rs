@@ -265,7 +265,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         let line = &pl.lines[li];
         let top = pp.line_top(li);
         let baseline = top + line.baseline;
-        if li == 0
+        if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
             frag(&label.text, &label.style, pp.x + lx, baseline, k, out);

@@ -66,7 +66,8 @@ fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, ga
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
 fn next_borders(doc: &Document, next: Option<&Block>) -> Option<Borders> {
     match next {
-        Some(Block::Para(np)) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
+        // A paragraph opening with a break has a bare line there, outside its borders.
+        Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
         _ => None,
     }
 }
@@ -84,8 +85,11 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
 /// spacing between same-style paragraphs dropping both.
 pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
+    gap_with(prev, pl, pl.geom.before)
+}
+
+fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     let g = &pl.geom;
-    let mut before = g.before;
     let Some(prev) = prev else { return before };
     let same = prev.style == g.style;
     if g.contextual && same {
@@ -2622,8 +2626,13 @@ impl<'a> Paginator<'a> {
             }
         }
         let n0 = pl.lines.len();
+        // Breaks opening the paragraph stand on bare lines: its space before, borders, label and
+        // first-line indent go with the text after them (measured in Word).
+        let lead = if self.pageless_w.is_none() { pl.lead } else { 0 };
         let gap = |s: &Self| -> f32 {
-            if s.at_top {
+            if lead > 0 {
+                if s.at_top { 0.0 } else { gap_with(s.prev.as_ref(), &pl, 0.0) }
+            } else if s.at_top {
                 // Space before is dropped at the top of a page the text flowed onto, under
                 // `suppressTopSpacing`, or after an explicit page break under `suppressSpBfAfterPgBrk`.
                 let drop = !s.explicit_top
@@ -2702,7 +2711,15 @@ impl<'a> Paginator<'a> {
         }
         let before = gap(self);
         self.y += before;
-        let join = if has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
+        // Before Word 2013, text after an opening break keeps the paragraph's space before, less the
+        // previous paragraph's space after.
+        let lead_before = if lead > 0 && doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15 && !doc.settings.suppress_top_spacing {
+            let after = gap_with(self.prev.as_ref(), &pl, 0.0);
+            (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
+        } else {
+            0.0
+        };
+        let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
         self.y += join.top_pad;
         if let Some((cap_txt, cap_style, cap_w, cap_h, cap_space, kind)) = drop_cap_draw {
             let cap_x = match kind {
@@ -2883,7 +2900,13 @@ impl<'a> Paginator<'a> {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
                 let mut decor = Vec::new();
-                para_decor(&pl, self.col_x, self.y, bottom_y, start == 0, end == n, &join, &mut decor);
+                if start < lead {
+                    if let Some(color) = g.shading {
+                        decor.push(Item::Rect { x: self.col_x + g.left, y: self.y, w: (pl.width - g.left - g.right).max(0.0), h: bottom_y - self.y, color });
+                    }
+                } else {
+                    para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, &join, &mut decor);
+                }
                 for d in decor {
                     self.push(d);
                 }
@@ -2920,8 +2943,8 @@ impl<'a> Paginator<'a> {
                             let text: Arc<str> = num.to_string().into();
                             let w = eng.shaper.measure(&text, &style);
                             // A line pushed right by a wrapped float takes its number along (Word).
-                            let indent = pl.geom.left + if li == 0 { pl.geom.first } else { 0.0 };
-                            let pushed = if li == 0 && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
+                            let indent = pl.geom.left + if li == pl.lead { pl.geom.first } else { 0.0 };
+                            let pushed = if li == pl.lead && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
                             let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(4.0);
                             let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
                             self.push(Item::Label { x: lx, baseline, text, style });
@@ -2996,6 +3019,15 @@ impl<'a> Paginator<'a> {
             }
             // The rest of the paragraph may now be in a narrower or wider column.
             start = end;
+            if lead > 0 && start == lead {
+                if !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
+                    self.y += lead_before;
+                }
+                if has_borders(&g.borders) {
+                    join = border_join(&g.borders, None, next_borders(doc, next).as_ref(), 0.0);
+                    self.y += join.top_pad;
+                }
+            }
             // Lines wrapped around the last page's floats go on unwrapped where a line of the
             // plain layout starts at the same place (after a break, say).
             if page_ends.is_empty() && !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {
