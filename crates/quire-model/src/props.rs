@@ -319,6 +319,8 @@ pub struct CharProps {
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
     pub link: Option<Arc<str>>,
+    /// Link in a TOC field result. Word retains its Hyperlink style but does not apply it.
+    pub toc_link: bool,
     pub lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
@@ -401,6 +403,9 @@ impl CharProps {
             format_change,
             extra
         );
+        if o.link.is_some() {
+            self.toc_link = o.toc_link;
+        }
         self.fonts.merge_from(&o.fonts);
     }
 
@@ -414,6 +419,7 @@ impl CharProps {
         let style = self.style.clone().filter(|s| &**s != "Hyperlink");
         CharProps {
             link: None,
+            toc_link: false,
             style,
             ..self.clone()
         }
