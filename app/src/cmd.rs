@@ -2048,7 +2048,7 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
         && let Some((w, c)) = d.border
     {
         let b = if w == 0 { Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto } } else { Border::single(w, c) };
-        t.props.borders = Some(Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: Some(b), inside_v: Some(b) });
+        t.props.borders = Some(Borders { top: Some(b), left: Some(b), bottom: Some(b), right: Some(b), between: Some(b), inside_v: Some(b), ..Default::default() });
         for row in &mut t.rows {
             for cell in &mut row.cells {
                 cell.props.borders = Borders::default();
