@@ -789,7 +789,7 @@ fn layout_table_inner(
                             Color::Auto => Rgb::BLACK,
                         };
                         let dash = match b.style {
-                            BorderStyle::Dotted => LineDash::Dot,
+                            BorderStyle::Dotted => LineDash::SysDot,
                             BorderStyle::Dashed => LineDash::Dash,
                             _ => LineDash::Solid,
                         };

@@ -143,6 +143,30 @@ pub enum LineDash {
     DashDot,
     LongDash,
     LongDashDot,
+    LongDashDotDot,
+    SysDot,
+    SysDash,
+    SysDashDot,
+    SysDashDotDot,
+}
+
+impl LineDash {
+    /// The `a:prstDash` value.
+    pub fn name(self) -> &'static str {
+        match self {
+            LineDash::Solid => "solid",
+            LineDash::Dot => "dot",
+            LineDash::Dash => "dash",
+            LineDash::DashDot => "dashDot",
+            LineDash::LongDash => "lgDash",
+            LineDash::LongDashDot => "lgDashDot",
+            LineDash::LongDashDotDot => "lgDashDotDot",
+            LineDash::SysDot => "sysDot",
+            LineDash::SysDash => "sysDash",
+            LineDash::SysDashDot => "sysDashDot",
+            LineDash::SysDashDotDot => "sysDashDotDot",
+        }
+    }
 }
 
 /// DrawingML line/connector arrow head (`a:headEnd` / `a:tailEnd`).

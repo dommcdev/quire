@@ -1959,6 +1959,118 @@ pub fn update_chart_drawing(d: &mut Drawing, kind: &str, title: &str, categories
     });
 }
 
+/// A geometry as `a:prstGeom` or `a:custGeom`.
+fn geom_xml(geom: &Geom) -> String {
+    match geom {
+        Geom::Preset(name, adj) => {
+            if adj.is_empty() {
+                format!("<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>", escape(name))
+            } else {
+                let mut s = format!("<a:prstGeom prst=\"{}\"><a:avLst>", escape(name));
+                for (k, v) in adj {
+                    write!(s, "<a:gd name=\"{}\" fmla=\"val {v}\"/>", escape(k)).ok();
+                }
+                s.push_str("</a:avLst></a:prstGeom>");
+                s
+            }
+        }
+        Geom::Paths(paths) => {
+            let mut pl = String::from("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>");
+            for (pw, ph, d, fill, stroke) in paths {
+                let iw = (*pw * 100.0).round().max(1.0) as i64;
+                let ih = (*ph * 100.0).round().max(1.0) as i64;
+                let fa = if *fill { "" } else { " fill=\"none\"" };
+                let sa = if *stroke { "" } else { " stroke=\"0\"" };
+                write!(pl, "<a:path w=\"{iw}\" h=\"{ih}\"{fa}{sa}>").ok();
+                // Parse M/L/C/Z tokens cleanly into OOXML a:moveTo / a:lnTo / a:cubicBezTo / a:close.
+                let mut it = d.split_whitespace().peekable();
+                let mut mode = 'M';
+                while let Some(t) = it.next() {
+                    if t == "Z" {
+                        pl.push_str("<a:close/>");
+                        continue;
+                    }
+                    let (cmd, rest) = if t.starts_with(['M', 'L', 'C']) {
+                        (t.chars().next().unwrap(), &t[1..])
+                    } else {
+                        (mode, t)
+                    };
+                    mode = cmd;
+                    let mut nums = (!rest.is_empty()).then_some(rest).into_iter().chain(&mut it);
+                    let mut n = || (nums.next().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * 100.0).round() as i64;
+                    let mut pt = || format!("<a:pt x=\"{}\" y=\"{}\"/>", n(), n());
+                    match cmd {
+                        'M' => {
+                            write!(pl, "<a:moveTo>{}</a:moveTo>", pt()).ok();
+                            mode = 'L';
+                        }
+                        'C' => {
+                            write!(pl, "<a:cubicBezTo>{}{}{}</a:cubicBezTo>", pt(), pt(), pt()).ok();
+                        }
+                        _ => {
+                            write!(pl, "<a:lnTo>{}</a:lnTo>", pt()).ok();
+                        }
+                    }
+                }
+                pl.push_str("</a:path>");
+            }
+            pl.push_str("</a:pathLst></a:custGeom>");
+            pl
+        }
+    }
+}
+
+/// The contents of a lone shape's `wps:spPr`: its box turned and flipped, geometry and paint.
+pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
+    let color = |c: u32| {
+        let alpha = match c & 0xFF {
+            0xFF => String::new(),
+            a => format!("<a:alpha val=\"{}\"/>", a * 100_000 / 255),
+        };
+        format!("<a:srgbClr val=\"{:06X}\">{alpha}</a:srgbClr>", c >> 8)
+    };
+    let solid = |c: u32| format!("<a:solidFill>{}</a:solidFill>", color(c));
+    let mut xfrm = String::new();
+    if p.rot != 0.0 {
+        write!(xfrm, " rot=\"{}\"", (p.rot * 60_000.0).round() as i64).ok();
+    }
+    if p.flip_h {
+        xfrm.push_str(" flipH=\"1\"");
+    }
+    if p.flip_v {
+        xfrm.push_str(" flipV=\"1\"");
+    }
+    let end = |tag: &str, a: ArrowEnd| match a {
+        ArrowEnd::None => String::new(),
+        ArrowEnd::Triangle => format!("<a:{tag} type=\"triangle\"/>"),
+        ArrowEnd::Stealth => format!("<a:{tag} type=\"stealth\"/>"),
+        ArrowEnd::Open => format!("<a:{tag} type=\"arrow\"/>"),
+        ArrowEnd::Diamond => format!("<a:{tag} type=\"diamond\"/>"),
+        ArrowEnd::Oval => format!("<a:{tag} type=\"oval\"/>"),
+    };
+    let ln = match p.line {
+        Some(c) => {
+            let dash = match p.effects.line_dash {
+                LineDash::Solid => String::new(),
+                d => format!("<a:prstDash val=\"{}\"/>", d.name()),
+            };
+            let w = (p.line_w * 12_700.0).round() as i64;
+            format!("<a:ln w=\"{w}\">{}{dash}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end), end("tailEnd", p.effects.tail_end))
+        }
+        None => "<a:ln><a:noFill/></a:ln>".to_owned(),
+    };
+    let effects = p.effects.shadow.map_or(String::new(), |s| {
+        let dist = (s.dx.hypot(s.dy) * 12_700.0).round() as i64;
+        let dir = (s.dy.atan2(s.dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() as i64;
+        format!("<a:effectLst><a:outerShdw dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" rotWithShape=\"0\">{}</a:outerShdw></a:effectLst>", color(s.color))
+    });
+    format!(
+        "<a:xfrm{xfrm}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{}{}{ln}{effects}",
+        geom_xml(&p.geom),
+        p.fill.map_or("<a:noFill/>".to_owned(), solid)
+    )
+}
+
 /// Serializes a list of [`ShapePart`]s into a valid WordprocessingML grouped drawing (`wpg:wgp`).
 fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
     let mut children = String::new();
@@ -1967,58 +2079,7 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
         let oy = (p.rect[1] * cy as f32).round() as i64;
         let ex = (p.rect[2] * cx as f32).round().max(1.0) as i64;
         let ey = (p.rect[3] * cy as f32).round().max(1.0) as i64;
-        let geom_xml = match &p.geom {
-            Geom::Preset(name, adj) => {
-                if adj.is_empty() {
-                    format!("<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>", escape(name))
-                } else {
-                    let mut s = format!("<a:prstGeom prst=\"{}\"><a:avLst>", escape(name));
-                    for (k, v) in adj {
-                        write!(s, "<a:gd name=\"{}\" fmla=\"val {v}\"/>", escape(k)).ok();
-                    }
-                    s.push_str("</a:avLst></a:prstGeom>");
-                    s
-                }
-            }
-            Geom::Paths(paths) => {
-                let mut pl = String::from("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>");
-                for (pw, ph, d, fill, stroke) in paths {
-                    let iw = (*pw * 100.0).round().max(1.0) as i64;
-                    let ih = (*ph * 100.0).round().max(1.0) as i64;
-                    let fa = if *fill { "" } else { " fill=\"none\"" };
-                    let sa = if *stroke { "" } else { " stroke=\"0\"" };
-                    write!(pl, "<a:path w=\"{iw}\" h=\"{ih}\"{fa}{sa}>").ok();
-                    // Parse M/L/Z tokens cleanly into OOXML a:moveTo / a:lnTo / a:close.
-                    let mut it = d.split_whitespace().peekable();
-                    let mut mode = 'M';
-                    while let Some(t) = it.next() {
-                        if t == "Z" {
-                            pl.push_str("<a:close/>");
-                            continue;
-                        }
-                        let (cmd, rest) = if t.starts_with(['M', 'L']) {
-                            (t.chars().next().unwrap(), &t[1..])
-                        } else {
-                            (mode, t)
-                        };
-                        mode = cmd;
-                        let xs = if rest.is_empty() { it.next().unwrap_or("0") } else { rest };
-                        let ys = it.next().unwrap_or("0");
-                        let x = (xs.parse::<f32>().unwrap_or(0.0) * 100.0).round() as i64;
-                        let y = (ys.parse::<f32>().unwrap_or(0.0) * 100.0).round() as i64;
-                        if cmd == 'M' {
-                            write!(pl, "<a:moveTo><a:pt x=\"{x}\" y=\"{y}\"/></a:moveTo>").ok();
-                            mode = 'L';
-                        } else {
-                            write!(pl, "<a:lnTo><a:pt x=\"{x}\" y=\"{y}\"/></a:lnTo>").ok();
-                        }
-                    }
-                    pl.push_str("</a:path>");
-                }
-                pl.push_str("</a:pathLst></a:custGeom>");
-                pl
-            }
-        };
+        let geom_xml = geom_xml(&p.geom);
         let fill_xml = match p.fill {
             Some(c) => format!("<a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill>", c >> 8),
             None => "<a:noFill/>".into(),

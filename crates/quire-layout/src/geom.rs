@@ -675,19 +675,25 @@ pub fn dash_polyline(
         return vec![pts.to_vec()];
     }
     let w = line_w.max(0.75);
+    // Dashes and gaps in line widths (measured in Word).
     let pattern: &[f32] = match dash {
         LineDash::Solid => return vec![pts.to_vec()],
-        LineDash::Dot => &[w, w * 2.0],
-        LineDash::Dash => &[w * 4.0, w * 3.0],
-        LineDash::DashDot => &[w * 4.0, w * 2.5, w, w * 2.5],
-        LineDash::LongDash => &[w * 8.0, w * 3.0],
-        LineDash::LongDashDot => &[w * 8.0, w * 2.5, w, w * 2.5],
+        LineDash::Dot => &[1.0, 3.0],
+        LineDash::Dash => &[4.0, 3.0],
+        LineDash::DashDot => &[4.0, 3.0, 1.0, 3.0],
+        LineDash::LongDash => &[8.0, 3.0],
+        LineDash::LongDashDot => &[8.0, 3.0, 1.0, 3.0],
+        LineDash::LongDashDotDot => &[8.0, 3.0, 1.0, 3.0, 1.0, 3.0],
+        LineDash::SysDot => &[1.0, 1.0],
+        LineDash::SysDash => &[3.0, 1.0],
+        LineDash::SysDashDot => &[3.0, 1.0, 1.0, 1.0],
+        LineDash::SysDashDotDot => &[3.0, 1.0, 1.0, 1.0, 1.0, 1.0],
     };
     let n_segs = if closed { pts.len() } else { pts.len() - 1 };
     let mut out = Vec::new();
     let mut cur: Vec<[f32; 2]> = Vec::new();
     let mut pi = 0usize;
-    let mut rem = pattern[0];
+    let mut rem = pattern[0] * w;
     let mut drawing = true;
     for s in 0..n_segs {
         let a = pts[s];
@@ -717,7 +723,7 @@ pub fn dash_polyline(
                     out.push(std::mem::take(&mut cur));
                 }
                 pi = (pi + 1) % pattern.len();
-                rem = pattern[pi];
+                rem = pattern[pi] * w;
                 drawing = pi % 2 == 0;
             }
         }
