@@ -9,6 +9,8 @@
   swarm.py summary                totals for the stored baseline
   swarm.py next AGENT             diagnosis: hand out the next failing document with its evidence
   swarm.py report AGENT ...       diagnosis: record its cause (an existing --rule ID, a new one, or unknown)
+  swarm.py task AGENT             fixing: hand out the most valuable open rule, move to the latest integration branch
+  swarm.py skip AGENT --why WHY   fixing: give the rule up
   swarm.py rules [FEATURE]        rules found so far, by how much they explain
 
 Error is the share of a document's ink that is missing, extra, misplaced or the wrong colour, in
@@ -582,6 +584,56 @@ def cmd_rules(a):
     print(len(d["rules"]), "rules,", sum(len(r["docs"]) for r in d["rules"]), "documents explained,", len(d["unknown"]), "unknown,", len(d["todo"]), "to do")
 
 
+def value(r, sc):
+    """What fixing a rule could gain: error of its documents that are still wrong."""
+    return sum(min(sc[n][0], 100) for n in set(r["docs"]) if sc[n][0] > OK)
+
+
+TASKS = 4
+
+
+def cmd_task(a):
+    if os.path.basename(root()) != a.agent:
+        sys.exit(f"run this inside your own worktree ({a.agent})")
+    if run("git", "status", "--porcelain").stdout.strip():
+        sys.exit("uncommitted changes: submit, or `skip`, first")
+    sc = base()["scores"]
+    with diag() as d:
+        r = next((r for r in d["rules"] if r.get("owner") == a.agent and r.get("state") == "open"), None)
+        if not r:
+            mine = sum(r.get("owner") == a.agent for r in d["rules"])
+            free = [r for r in d["rules"] if not r.get("owner") and not r.get("dup") and value(r, sc) >= 5]
+            if mine >= TASKS or not free:
+                print("ALL DONE: finish with your final message.")
+                return
+            # Keep agents off a source file somebody is already changing where possible.
+            hot = {re.split(r"[:, ]", r["code"])[0] for r in d["rules"] if r.get("state") == "open"}
+            r = max(free, key=lambda r: value(r, sc) * (0.5 if re.split(r"[:, ]", r["code"])[0] in hot else 1))
+            r.update(owner=a.agent, state="open", start=time.time())
+            run("git", "checkout", "-q", "-B", a.agent, BRANCH)
+    print(f"RULE {r['id']}  (your worktree is at the latest {BRANCH})\n\nWord:  {r['rule']}\nQuire: {r['quire']}\nCode:  {r['code']}\nNote:  {r.get('note', '-')}\n\nDocuments:")
+    for n in sorted(set(r["docs"]), key=lambda n: -sc[n][0]):
+        print(f"  {sc[n][0]:6.2f}%  {n}")
+    print("\nEvidence:\n  " + "\n  ".join(x[:600] for x in r["evidence"][:8]))
+
+
+def close(agent, state, **k):
+    with diag() as d:
+        r = next((r for r in d["rules"] if r.get("owner") == agent and r.get("state") == "open"), None)
+        if r:
+            r.update(state=state, end=time.time(), **k)
+        return r
+
+
+def cmd_skip(a):
+    r = close(a.agent, "skipped", why=a.why)
+    if not r:
+        sys.exit("you have no open rule")
+    run("git", "add", "-A"), run("git", "commit", "-qm", f"WIP {r['id']} (skipped)")
+    run("git", "branch", "-f", f"skipped/{r['id']}")
+    print(f"{r['id']} skipped. Run `swarm.py task {a.agent}`.")
+
+
 def cmd_baseline(_):
     ensure_gate()
     with lock("gate"):
@@ -650,6 +702,9 @@ def cmd_submit(a):
             with open(STATE + "/gate.jsonl", "a") as f:
                 f.write(json.dumps(rec) + "\n")
             print(("MERGED: " if ok else "REJECTED: ") + why)
+            if ok:
+                r = close(rec["agent"], "merged", commit=rec["commit"], gain=rec["gain"])
+                print(f"Now run `swarm.py task {rec['agent']}`." if r else "")
             sys.exit(0 if ok else 1)
 
         git = lambda *x: run("git", *x, cwd=GATE_WT)
@@ -769,6 +824,10 @@ x.add_argument("agent")
 for o in ("--rule", "--new", "--quire", "--evidence", "--code", "--unknown"):
     x.add_argument(o)
 x.add_argument("--size", choices=("small", "medium", "large"), default="medium")
+x = sp.add_parser("task")
+x.add_argument("agent")
+x = sp.add_parser("skip")
+x.add_argument("agent"), x.add_argument("--why", required=True)
 x = sp.add_parser("rules")
 x.add_argument("feature", nargs="?")
 sp.add_parser("baseline"), sp.add_parser("summary")
