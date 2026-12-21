@@ -2984,6 +2984,9 @@ fn read_width(e: &El) -> TblWidth {
         Some("dxa") => WidthType::Dxa,
         Some("pct") => WidthType::Pct,
         Some("nil") => WidthType::Nil,
+        // Without a type the width is in twips, or a percentage when it says so (Word).
+        None if e.attr("w:w").is_some_and(|v| v.trim().ends_with('%')) => WidthType::Pct,
+        None if e.attr("w:w").is_some() => WidthType::Dxa,
         _ => WidthType::Auto,
     };
     let mut w = e.attr("w:w").map_or(0, |v| {
