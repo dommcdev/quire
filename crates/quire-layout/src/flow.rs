@@ -3024,6 +3024,22 @@ impl<'a> Paginator<'a> {
             self.place_floating_table(eng, &tl, f, path, grid_scale);
             return;
         }
+        // An inline table directly following a text-anchored floating table
+        // clears its occupied band, including bottomFromText.
+        if t.props.float.is_none()
+            && path.len() == 1 && path[0] > 0
+            && let Block::Table(prev) = &doc.body[path[0] as usize - 1]
+            && prev.props.float.as_ref().is_some_and(|f| f.v_anchor == AnchorRel::Paragraph)
+            && let Some(e) = self.excl.last()
+        {
+            let left = self.col_x + tl.x;
+            let right = left + tl.edges.last().copied().unwrap_or(0.0);
+            let first_h = tl.rows.first().map_or(0.0, |row| row.height);
+            if left < e.x1 && right > e.x0 && self.y < e.y1 && self.y + first_h > e.y0 {
+                self.y = e.y1;
+                self.at_top = false;
+            }
+        }
         let mut header_count = tl.rows.iter().take_while(|r| r.header).count();
         let inline_header = t.props.float.is_none() && header_count > 0 && self.pageless_w.is_none();
         if !inline_header && header_count > 10 {
