@@ -2739,6 +2739,9 @@ fn default_settings(doc: &Document) -> String {
     if !st.no_compat_mode {
         write!(compat, "<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"{mode}\"/>").ok();
     }
+    if st.reflow_track_bottom_word {
+        compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
+    }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}</w:compat></w:settings>"
     )

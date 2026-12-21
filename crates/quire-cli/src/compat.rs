@@ -1105,7 +1105,7 @@ fn extract_pdf_lines(pdf: &Path) -> Option<Vec<Vec<PdfLineBox>>> {
             // private-use code points where Quire shows a Unicode stand-in.
             let w: String = decode_xml_entities(&l[gt + 1..gt + 1 + lt])
                 .chars()
-                .filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c) && !"•◦▪▫●○■□◆◇❖❑❒➢✓✔⬧⧫⬥◻·".contains(*c))
+                .filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c) && !"•◦▪▫●○■□◆◇❖❑❒➢✓✔⬧⧫⬥◻·⦁".contains(*c))
                 .collect();
             if !w.trim().is_empty() {
                 words.push(w);

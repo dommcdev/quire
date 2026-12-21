@@ -52,10 +52,7 @@ const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("arial", &["Liberation Sans", "Arimo"]),
     ("helvetica", &["Liberation Sans", "Arial", "Arimo"]),
     ("helvetica neue", &["Liberation Sans", "Arial"]),
-    (
-        "arial narrow",
-        &["Liberation Sans Narrow", "Liberation Sans"],
-    ),
+    ("arial narrow", &["Liberation Sans Narrow"]),
     ("times new roman", &["Liberation Serif", "Tinos"]),
     ("times", &["Times New Roman", "Liberation Serif"]),
     ("courier new", &["Liberation Mono", "Cousine"]),
@@ -257,10 +254,11 @@ impl FontSystem {
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
+        let name = name.trim();
         if let Some(r) = self.resolved.get(name) {
             return r;
         }
-        let lower = name.trim().to_ascii_lowercase();
+        let lower = name.to_ascii_lowercase();
         let r = if lower.is_empty() {
             self.default_sans
         } else if let Some((_, subs)) = SUBSTITUTES.iter().find(|(n, _)| *n == lower) {
@@ -269,7 +267,10 @@ impl FontSystem {
                 intern(name)
             } else {
                 self.first_installed(subs)
-                    .unwrap_or_else(|| self.generic_for(&lower))
+                    .unwrap_or_else(|| match lower.as_str() {
+                        "arial narrow" => self.resolve("Arial"),
+                        _ => self.generic_for(&lower),
+                    })
             }
         } else if self.is_installed(name) {
             intern(name)
@@ -278,6 +279,21 @@ impl FontSystem {
         };
         self.resolved.insert(name.to_owned(), r);
         r
+    }
+
+    pub(crate) fn resolve_for_shaping(&mut self, name: &str) -> (&'static str, f32) {
+        let family = self.resolve(name);
+        // Arial Narrow's Latin advances are about 82% of Arial's, at the same line height.
+        // Condense the Arial substitute only when neither native narrow face is installed.
+        let scale = if name.trim().eq_ignore_ascii_case("Arial Narrow")
+            && !family.eq_ignore_ascii_case("Arial Narrow")
+            && !family.eq_ignore_ascii_case("Liberation Sans Narrow")
+        {
+            0.82
+        } else {
+            1.0
+        };
+        (family, scale)
     }
 
     /// The stand-in for a font neither Word nor this machine has: a serif or monospace face when

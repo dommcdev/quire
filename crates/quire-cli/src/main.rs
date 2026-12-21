@@ -112,7 +112,11 @@ fn main() {
             std::fs::write(&args[2], svg).expect("write");
         }
         Some("pdf") => {
-            let doc = open(&args[1]);
+            let mut doc = open(&args[1]);
+            // Word exports PDFs without revision marks: compare documents with their changes accepted.
+            if args.iter().any(|a| a == "--accept") {
+                doc.resolve_changes(None, true);
+            }
             let mut eng = Engine::new();
             let l = eng.layout(&doc);
             let t = Instant::now();

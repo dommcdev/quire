@@ -3,6 +3,27 @@ Quire — Overarching TODO
 ================================================================================
 1. DOCX PIXEL-PERFECT COMPATIBILITY & TESTING (MATCHING MICROSOFT WORD)
 ================================================================================
+Unfinished compatibility work (2026-12-20)
+    Four local branches contain unverified snapshots based on v0.5.1 (8206f41).
+    Resume one at a time in a fresh worktree, merge current main into it, then
+    check the targeted Word PDFs, cargo test --workspace and both corpora.
+[ ] word2/doc (b0f71a7): DOC footnote continuation and section breaks. School
+    285 still has 8 pages vs 7; guard 053 against the previous regression.
+[ ] word2/floats (c09885f): nested floating tables and clearance above footers.
+    Check both layout__floattable-footer-object cases and tdf170381, tdf170620,
+    tdf170630.
+    Reconcile with main's new inline-table header handling in flow.rs.
+[ ] word2/math (aeafec2): OMML operator spacing, scripts and radicals. Compare
+    fixtures 08 and 11, math-subscripts and math-mso2k7 visually against Word.
+[ ] word2/rtl (ffb8638): mixed Hebrew/English runs, justification and theme fonts.
+    Review the dependency change and check fixture 12, tdf87533 and tdf119143.
+[ ] ODT (no pending patch): 582 and 588 are identical, 41 vs 45 pages. Word
+    substituted Calibri for missing Noto Mono in ODT probes, even with fixed
+    pitch, while Quire used Liberation Mono. Test an ODT-specific fallback;
+    forcing soft page breaks regressed 324. Check 413's title-only first page.
+[ ] Floating shapes: tdf134114_allowOverlap and tdf162541_notLayoutInCell_paraLeft
+    still paginate differently. Check staggered line heights in split table rows.
+
 [ ] Build and expand a real Microsoft Word ground-truth fixture corpus:
     - Generate <name>.word.pdf references from real Word (tools/word-render.ps1)
       covering typography, spacing, pagination, tables, floats, borders, columns,
