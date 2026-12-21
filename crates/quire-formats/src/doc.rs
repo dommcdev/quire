@@ -986,7 +986,7 @@ impl Pictures<'_> {
             alt: None,
             // OfficeArt crops are 16.16 fractions.
             crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
-            adjust: Default::default(),
+            adjust: shape.adjust,
             anchor: Some(Self::anchor(&spa, shape)),
             source_xml: None,
         })
