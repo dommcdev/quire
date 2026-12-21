@@ -430,7 +430,7 @@ impl TextFrame {
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
         let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
-        let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None);
+        let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None);
         // A frame with no width takes its table's, or fits a paragraph of a single line; anything
         // longer fills the column (measured in Word).
         if self.w <= 0.0 {
@@ -452,7 +452,7 @@ impl TextFrame {
                     width = fitted;
                     items.clear();
                     probe = counter.clone();
-                    h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None);
+                    h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None);
                 }
             }
         }
@@ -1294,7 +1294,7 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], None)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1311,7 +1311,7 @@ fn layout_unpaged_excl(
     items: &mut Vec<Item>,
     hf_excl: Option<&mut Vec<Excl>>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], hf_excl)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], hf_excl, None)
 }
 
 /// Lays out a table cell's text. `around` has the styles of the paragraphs just before and after
@@ -1329,9 +1329,10 @@ pub(crate) fn layout_cell(
     page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
+    fixed_items: &mut Vec<Item>,
     around: [Option<Arc<str>>; 2],
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1349,6 +1350,7 @@ fn layout_unpaged_impl(
     allow_text_frames: bool,
     [style_before, style_after]: [Option<Arc<str>>; 2],
     mut hf_excl: Option<&mut Vec<Excl>>,
+    mut fixed_items: Option<&mut Vec<Item>>,
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
@@ -1534,15 +1536,22 @@ fn layout_unpaged_impl(
                     Some(PosAlign::Center) => (width - tw) / 2.0,
                     Some(PosAlign::End) => width - tw,
                     None => pt(f.x),
-                };
+                } + tl.float_shift;
                 let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
                     None => pt(f.y),
                 };
+                let dst: &mut Vec<Item> = if f.v_anchor != AnchorRel::Paragraph
+                    && let Some(out) = fixed_items.as_deref_mut()
+                {
+                    out
+                } else {
+                    items
+                };
                 let mut ry = y0;
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(table_offset(doc, it, x, ry));
+                        dst.push(table_offset(doc, it, x, ry));
                     }
                     ry += row.height;
                 }
