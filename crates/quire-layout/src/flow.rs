@@ -188,6 +188,8 @@ pub(crate) struct Frame {
     pub mb: f32,
     pub ox: f32,
     pub oy: f32,
+    /// The line grid pitch in points the box's own paragraphs snap to, 0 for none.
+    pub grid: f32,
 }
 
 impl Frame {
@@ -1174,7 +1176,8 @@ fn layout_unpaged_impl(
                     continue;
                 }
                 let label = label_for(eng, doc, p, counter);
-                let mut pl = eng.para_layout(doc, p, width, label.clone(), page_info);
+                let grid = if in_cell { 0.0 } else { fr.grid };
+                let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
                 let gap = if i == 0 {
                     // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
                     if pl.geom.before_auto && in_cell { 0.0 } else { pl.geom.before }
@@ -1202,7 +1205,7 @@ fn layout_unpaged_impl(
                         })
                         .collect();
                     if !bands.is_empty() {
-                        pl = eng.para_layout_wrapped(doc, p, width, label, page_info, &bands);
+                        pl = eng.para_layout_grid(doc, p, width, label, page_info, &bands, grid);
                     }
                 }
                 let n = pl.lines.len() as u32;
@@ -1281,6 +1284,30 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         },
         Item::Label { x, baseline, text, style } => Item::Label { x: x + dx, baseline: baseline + dy, text: text.clone(), style: style.clone() },
     }
+}
+
+/// How many of a paragraph's lines from `from` on go on a page with `room` left, leaving no
+/// single first or last line alone under widow control.
+fn lines_fitting(pp: &ParaPlace, from: usize, room: f32) -> usize {
+    let lines = &pp.layout.lines[from..pp.lines.end as usize];
+    let mut h = 0.0;
+    let mut n = lines
+        .iter()
+        .take_while(|l| {
+            let fits = h + l.fit_height() <= room;
+            h += l.height;
+            fits
+        })
+        .count();
+    if pp.layout.geom.widow_control && n < lines.len() {
+        if lines.len() - n == 1 {
+            n = n.saturating_sub(1);
+        }
+        if n == 1 && from == 0 {
+            n = 0;
+        }
+    }
+    n
 }
 
 /// The space needed for the first remaining line in each cell. Row items are
@@ -1996,7 +2023,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0 }).unwrap_or_default()
     }
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
@@ -2372,25 +2399,14 @@ impl<'a> Paginator<'a> {
         }
         // Word leaves the mandatory paragraph after a final table before document-end endnotes.
         if ids.is_none() && matches!(self.doc.body.last(), Some(Block::Table(_))) {
-            self.y += 9.2;
+            let empty = [Block::para(Paragraph::default())];
+            self.y += layout_unpaged(eng, self.doc, &empty, Story::Body, &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut Vec::new());
         }
-        if self.y + 18.0 > self.bottom - self.footnote_h && !self.at_top {
-            self.new_page(eng, false);
-        }
-        // The separator line sits a line below the text and the first note 5pt below it (measured
-        // in Word).
-        self.push(Item::Line {
-            x: self.col_x,
-            y: self.y + 13.0,
-            w: 144.0_f32.min(self.col_w),
-            h: 0.5,
-            color: Rgb::BLACK,
-            style: BorderStyle::Single,
-        });
-        self.y += 18.2;
-        self.at_top = false;
         let doc = self.doc;
-        for note in notes {
+        // Notes snap to the section's line grid, the separator doesn't (measured in Word).
+        let frame = Frame { grid: self.grid, ..Frame::of_box(self.col_w) };
+        let (sep_h, sep) = self.endnote_separator(eng, false);
+        for (i, note) in notes.into_iter().enumerate() {
             let mut tmp = Vec::new();
             let h = layout_unpaged(
                 eng,
@@ -2401,28 +2417,111 @@ impl<'a> Paginator<'a> {
                 self.col_w,
                 &mut Counter::default(),
                 None,
-                None,
+                Some(&frame),
                 &mut tmp,
             );
-            if self.y + h > self.bottom - self.footnote_h + EPS && !self.at_top {
-                self.new_page(eng, false);
-                self.push(Item::Line {
-                    x: self.col_x,
-                    y: self.y + 4.0,
-                    w: self.col_w,
-                    h: 0.5,
-                    color: Rgb::BLACK,
-                    style: BorderStyle::Single,
-                });
-                self.y += 10.0;
-                self.at_top = false;
+            // Notes of plain text run over to the next page line by line, others move whole.
+            let split = tmp.iter().all(|it| matches!(it, Item::Para(_)));
+            let limit = self.bottom - self.footnote_h + EPS;
+            let first_h = match tmp.first() {
+                Some(Item::Para(pp)) if split => {
+                    let least = match pp.layout.lines.len() {
+                        n if !pp.layout.geom.widow_control => n.min(1),
+                        n @ 0..=3 => n,
+                        _ => 2,
+                    };
+                    pp.oy + pp.layout.lines[..least].iter().map(|l| l.height).sum::<f32>()
+                }
+                _ => h,
+            };
+            if i == 0 {
+                // The separator stays with the first line of the notes.
+                if self.y + sep_h + first_h > limit && !self.at_top {
+                    self.new_page(eng, false);
+                }
+                self.push_separator(sep_h, &sep);
+            } else if self.y + first_h > limit && !self.at_top {
+                self.continue_endnotes(eng);
             }
+            let mut dy = self.y;
             for it in &tmp {
-                self.push(offset(it, self.col_x, self.y));
+                let Item::Para(pp) = it else {
+                    self.push(offset(it, self.col_x, dy));
+                    continue;
+                };
+                let (mut from, n) = (pp.lines.start as usize, pp.lines.end as usize);
+                while split && from < n {
+                    let room = self.bottom - self.footnote_h + EPS - (dy + pp.oy + pp.layout.lines[from].top);
+                    let take = lines_fitting(pp, from, room);
+                    if from + take >= n {
+                        break;
+                    }
+                    if take > 0 {
+                        let mut piece = pp.clone();
+                        piece.lines = from as u32..(from + take) as u32;
+                        self.push(offset(&Item::Para(piece), self.col_x, dy));
+                        from += take;
+                    }
+                    self.continue_endnotes(eng);
+                    dy = self.y - pp.oy - pp.layout.lines[from].top;
+                    if lines_fitting(pp, from, self.bottom - self.footnote_h + EPS - self.y) == 0 {
+                        break;
+                    }
+                }
+                let mut piece = pp.clone();
+                piece.lines = from as u32..n as u32;
+                self.push(offset(&Item::Para(piece), self.col_x, dy));
             }
-            self.y += h;
+            self.y = dy + h;
             self.at_top = false;
         }
+    }
+
+    /// Starts the next page of endnotes beneath the continuation separator.
+    fn continue_endnotes(&mut self, eng: &mut Engine) {
+        self.new_page(eng, false);
+        let (h, sep) = self.endnote_separator(eng, true);
+        self.push_separator(h, &sep);
+    }
+
+    fn push_separator(&mut self, h: f32, items: &[Item]) {
+        for it in items {
+            self.push(offset(it, self.col_x, self.y));
+        }
+        self.y += h;
+        self.at_top = false;
+    }
+
+    /// The height of the separator paragraphs above endnotes and the lines they draw. Word lays
+    /// them out as ordinary paragraphs, without the first one's space before. The line has the
+    /// position and thickness of the font's strikeout (measured in Word); the continuation
+    /// separator's spans the column.
+    fn endnote_separator(&self, eng: &mut Engine, continued: bool) -> (f32, Vec<Item>) {
+        let blocks = &self.doc.endnote_separators[continued as usize];
+        let mut tmp = Vec::new();
+        let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp);
+        let before = match tmp.first() {
+            Some(Item::Para(pp)) => pp.layout.geom.before,
+            _ => 0.0,
+        };
+        let mut lines = Vec::new();
+        for it in &tmp {
+            let Item::Para(pp) = it else { continue };
+            let Some(Block::Para(para)) = blocks.get(pp.path[0] as usize) else { continue };
+            for o in &pp.layout.objs {
+                if !matches!(para.objects.get(o.index as usize), Some(Inline::Opaque(xml)) if crate::shape::is_note_separator(xml)) {
+                    continue;
+                }
+                let line = &pp.layout.lines[o.line as usize];
+                let sh = &pp.layout.shaped;
+                let Some(c) = sh.clusters[line.clusters.start as usize..line.clusters.end as usize].iter().find(|c| c.kind == crate::shape::Kind::Object(o.index)) else { continue };
+                let st = &sh.styles[c.style as usize];
+                let (up, thick) = eng.shaper.strikeout(st);
+                let (x, w) = if continued { (0.0, self.col_w) } else { (o.x, o.w.min(self.col_w)) };
+                lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: BorderStyle::Single });
+            }
+        }
+        (h - before, lines)
     }
 
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
@@ -3275,7 +3374,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist) };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0 };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -3284,7 +3383,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0 };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0 };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;

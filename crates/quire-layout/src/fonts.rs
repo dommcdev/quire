@@ -148,6 +148,7 @@ pub struct LineMetrics {
     pub underline_pos: f32,
     pub underline_thickness: f32,
     pub strike_pos: f32,
+    pub strike_thickness: f32,
     /// `post.isFixedPitch`: a monospaced font.
     pub fixed_pitch: bool,
     /// Ascent without the external leading (what a list label adds to its line).
@@ -163,6 +164,7 @@ impl LineMetrics {
         underline_pos: -0.1,
         underline_thickness: 0.07,
         strike_pos: 0.26,
+        strike_thickness: 0.05,
         fixed_pitch: false,
         bare_ascent: 0.905,
     };
@@ -410,9 +412,9 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
             )
         })
         .unwrap_or((-0.1 * upem, 0.05 * upem));
-    let strike = os2
+    let (strike, strike_thick) = os2
         .as_ref()
-        .map_or(0.26 * upem, |o| o.y_strikeout_position() as f32);
+        .map_or((0.26 * upem, 0.05 * upem), |o| (o.y_strikeout_position() as f32, o.y_strikeout_size() as f32));
     Some(LineMetrics {
         ascent: (total - base_desc) / upem,
         descent: base_desc / upem,
@@ -421,6 +423,7 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         underline_pos: ul_pos / upem,
         underline_thickness: (ul_thick / upem).max(0.04),
         strike_pos: strike / upem,
+        strike_thickness: strike_thick / upem,
         fixed_pitch,
         bare_ascent: base_asc / upem,
     })

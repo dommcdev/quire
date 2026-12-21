@@ -1486,6 +1486,9 @@ pub struct Document {
     pub header_footers: Arc<Vec<HeaderFooter>>,
     pub footnotes: Arc<Vec<Note>>,
     pub endnotes: Arc<Vec<Note>>,
+    /// The paragraphs above the endnotes, and above those carried over to a further page
+    /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
+    pub endnote_separators: Arc<[Vec<Block>; 2]>,
     pub comments: Arc<Vec<Comment>>,
     pub media: Arc<Vec<Media>>,
     /// Fonts embedded in the package (deobfuscated `.odttf`/`.ttf`/`.otf` blobs).
@@ -1512,6 +1515,13 @@ impl Default for Document {
             header_footers: Arc::default(),
             footnotes: Arc::default(),
             endnotes: Arc::default(),
+            endnote_separators: Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
+                let mut p = Paragraph::default();
+                p.props.space_after = Some(0);
+                p.props.line = Some(LineSpacing::Multiple(1.0));
+                p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+                vec![Block::para(p)]
+            })),
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),

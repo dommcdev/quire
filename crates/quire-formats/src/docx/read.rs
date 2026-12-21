@@ -154,6 +154,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 doc.footnotes = Arc::new(notes);
             } else {
                 doc.endnotes = Arc::new(notes);
+                for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
+                    if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
+                        let mut blocks = Vec::new();
+                        r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                        Arc::make_mut(&mut doc.endnote_separators)[i] = blocks;
+                    }
+                }
             }
         }
     }
@@ -1870,6 +1877,10 @@ impl Reader<'_> {
                 "w:endnoteReference" => {
                     let at = p.len();
                     p.insert_object(at, Inline::EndnoteRef(c.int("w:id").unwrap_or(0) as u32), &props);
+                }
+                "w:separator" | "w:continuationSeparator" => {
+                    let at = p.len();
+                    p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
                 }
                 "w:commentReference" => {
                     let at = p.len();
