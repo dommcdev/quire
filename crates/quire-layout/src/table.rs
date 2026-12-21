@@ -519,11 +519,12 @@ fn layout_table_inner(
         first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| edge_width(b) / 2.0)
     };
     let x = match align {
-        Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
+        // A table wider than the text area runs past its margins (measured in Word).
+        Some(Align::Center) => (avail - width) / 2.0,
         // Before Word 2013 the right margin lines up with the last cell's text, not its border.
         Some(Align::Right) => {
             let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
-            (avail - width).max(0.0) + if legacy { last_mr } else { 0.0 }
+            avail - width + if legacy { last_mr } else { 0.0 }
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
