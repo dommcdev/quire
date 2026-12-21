@@ -330,12 +330,14 @@ fn floating_images(
             _ => continue,
         };
         let (w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
-        // A text box sized to its text (`a:spAutoFit`) grows to hold it as laid out (Word).
-        let mut grown: Option<Arc<Drawing>> = None;
+        // Word fits the box to its laid-out text, even when the saved extent is taller.
+        let mut fitted: Option<Arc<Drawing>> = None;
         if let Inline::Shape(d) = obj
             && d.parts.len() == 1
             && !d.parts[0].text.is_empty()
-            && d.source_xml.contains("<a:spAutoFit")
+            && (d.source_xml.contains("<a:spAutoFit")
+                || d.source_xml.split_once("<v:textbox").and_then(|(_, tail)| tail.split_once('>'))
+                    .is_some_and(|(attrs, _)| attrs.contains("mso-fit-shape-to-text:t")))
             && !d.source_xml.contains("vert=\"vert")
         {
             let part = &d.parts[0];
@@ -344,11 +346,14 @@ fn floating_images(
             let iw = (w * part.rect[2] - ins[0] - ins[2]).max(4.0);
             let th = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new());
             let need = th + ins[1] + ins[3];
-            if need > h + 0.5 {
+            // Only shrink top-anchored, wrapped text. Other alignments also
+            // require adjusting the shape's origin or width.
+            let shrink = part.v_align == VAlign::Top && !part.no_wrap && part.text_rot == 0.0;
+            if need > h + 0.5 || (shrink && need < h - 0.5) {
                 h = need;
                 let mut g = (**d).clone();
                 g.cy = units::pt_to_emu(h);
-                grown = Some(Arc::new(g));
+                fitted = Some(Arc::new(g));
             }
         }
         let in_cell_box = cell_w.filter(|_| a.layout_in_cell);
@@ -439,7 +444,7 @@ fn floating_images(
                 out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front });
                 out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, front));
             }
-            Inline::Shape(d) => out.push(drawing_item(eng, doc, grown.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), front)),
+            Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), front)),
             _ => {}
         }
         if a.wrap != Wrap::None {
