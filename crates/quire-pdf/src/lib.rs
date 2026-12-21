@@ -198,7 +198,7 @@ impl Ctx<'_> {
             let li = li as usize;
             let line = &pl.lines[li];
             let baseline = pp.line_top(li) + line.baseline;
-            if li == 0
+            if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
