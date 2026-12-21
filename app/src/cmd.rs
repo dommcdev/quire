@@ -591,7 +591,10 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.ed.set_style(id);
         }
         Cmd::UpdateStyle(id) => update_style_to_match(s, id),
-        Cmd::Align(a) => s.ed.set_align(a),
+        Cmd::Align(a) => {
+            let bidi = current_para_props(s).bidi == Some(true);
+            s.ed.set_align(a.mirrored(bidi));
+        }
         Cmd::LineSpacing(m) => s.ed.set_line_spacing(LineSpacing::Multiple(m)),
         Cmd::ToggleSpaceBefore => {
             let has = current_para_props(s).space_before.unwrap_or(0) > 0;
