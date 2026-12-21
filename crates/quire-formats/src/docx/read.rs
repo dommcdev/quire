@@ -172,16 +172,18 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             && let Some(x) = pkg.xml(&t)
         {
             let notes = r.with_part(&t, |r| r.read_notes(&x));
-            if id_type {
+            let seps = if id_type {
                 doc.footnotes = Arc::new(notes);
+                Arc::make_mut(&mut doc.footnote_separators)
             } else {
                 doc.endnotes = Arc::new(notes);
-                for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
-                    if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
-                        let mut blocks = Vec::new();
-                        r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
-                        Arc::make_mut(&mut doc.endnote_separators)[i] = blocks;
-                    }
+                Arc::make_mut(&mut doc.endnote_separators)
+            };
+            for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
+                if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
+                    let mut blocks = Vec::new();
+                    r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                    seps[i] = blocks;
                 }
             }
         }

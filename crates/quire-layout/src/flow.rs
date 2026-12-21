@@ -1663,6 +1663,10 @@ struct Paginator<'a> {
     notes_done: bool,
     /// A note on this page continues on the next: the notes fill the page below the text.
     note_split: bool,
+    /// The section starting this page places footnotes beneath text (`w:footnotePr/w:pos="beneathText"`).
+    footnotes_beneath_text: bool,
+    /// The mandatory empty paragraph after a final table has been accounted for before notes.
+    table_tail_done: bool,
     /// Column boxes (x, width) on the current page, the current column, where the column set
     /// starts on this page, and the lowest point any column reached.
     cols: Vec<(f32, f32)>,
@@ -2269,8 +2273,10 @@ impl<'a> Paginator<'a> {
         self.prev = None;
         self.notes_done = false;
         self.note_split = false;
+        self.footnotes_beneath_text = s.footnote_pr.as_ref().and_then(|p| p.pos.as_deref()) == Some("beneathText");
         // Notes carried over from the previous page sit at the bottom of this one.
-        self.footnote_h = if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + 12.0 };
+        let sep_h = self.footnote_sep_h(eng, true);
+        self.footnote_h = if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + sep_h };
         self.excl.clear();
         self.placed_floats.clear();
         if let Some(ln) = self.sect.line_numbers
@@ -2473,8 +2479,26 @@ impl<'a> Paginator<'a> {
         v
     }
 
-    /// Draws this page's footnotes above the bottom margin, carrying any multi-page overflow onto
-    /// the next page beneath a full-width continuation separator.
+    fn footnote_sep_h(&self, eng: &mut Engine, continued: bool) -> f32 {
+        if self.footnotes_beneath_text {
+            self.note_separator(eng, &self.doc.footnote_separators[continued as usize], self.col_w, continued, false).0
+        } else {
+            12.0
+        }
+    }
+
+    /// Word leaves the mandatory paragraph after a final table before document-end notes.
+    fn add_final_table_gap(&mut self, eng: &mut Engine) {
+        if !self.table_tail_done && matches!(self.doc.body.last(), Some(Block::Table(_))) {
+            let empty = [Block::para(Paragraph::default())];
+            self.y += layout_unpaged(eng, self.doc, &empty, Story::Body, &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut Vec::new());
+            self.table_tail_done = true;
+        }
+    }
+
+    /// Draws this page's footnotes above the bottom margin (or immediately below the body text
+    /// when `w:footnotePr/w:pos="beneathText"`), carrying any multi-page overflow onto the next
+    /// page beneath a full-width continuation separator.
     fn finish_footnotes(&mut self, eng: &mut Engine) {
         self.notes_done = true;
         if (self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) || self.out.pages.is_empty() {
@@ -2495,15 +2519,25 @@ impl<'a> Paginator<'a> {
                 .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
                 .unwrap_or((self.col_x, self.col_w))
         };
-        let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
-        // A note running over to the next page fills the page from just below the text.
-        let avail_h = if self.note_split { self.footnote_h.max(self.bottom - self.max_y.max(self.y)) } else { self.footnote_h.min(max_fn_h) };
-        // The notes end flush with the bottom margin below the 12pt separator reserve, the
-        // separator line 5pt above the first (measured in Word).
-        let mut y = (self.bottom - avail_h + 12.0).max(self.top + 12.0);
+        let mut y = if self.footnotes_beneath_text {
+            let base = self.max_y.max(self.y + if !self.at_top { self.pending_after } else { 0.0 });
+            let (sep_h, sep) = self.note_separator(eng, &self.doc.footnote_separators[is_cont as usize], fn_w, is_cont, false);
+            for it in &sep {
+                self.push(offset(it, x, base));
+            }
+            base + sep_h
+        } else {
+            let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
+            // A note running over to the next page fills the page from just below the text.
+            let avail_h = if self.note_split { self.footnote_h.max(self.bottom - self.max_y.max(self.y)) } else { self.footnote_h.min(max_fn_h) };
+            // The notes end flush with the bottom margin below the 12pt separator reserve, the
+            // separator line 5pt above the first (measured in Word).
+            let y = (self.bottom - avail_h + 12.0).max(self.top + 12.0);
+            let sep_w = if is_cont { fn_w } else { 144.0_f32.min(fn_w) };
+            self.push(Item::Line { x, y: y - 5.1, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
+            y
+        };
         let limit_y = self.bottom;
-        let sep_w = if is_cont { fn_w } else { 144.0_f32.min(fn_w) };
-        self.push(Item::Line { x, y: y - 5.1, w: sep_w, h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
             if y + ih <= limit_y + EPS || y <= self.top + 18.0 {
@@ -2599,9 +2633,17 @@ impl<'a> Paginator<'a> {
             }
         }
         if !next_overflow.is_empty() {
-            let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + 12.0;
+            let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true);
             self.footnote_cont = next_overflow;
             self.footnote_h = cont_h;
+        } else if self.footnotes_beneath_text {
+            self.footnote_h = 0.0;
+        }
+        if self.footnotes_beneath_text {
+            self.y = y;
+            self.max_y = self.max_y.max(y);
+            self.pending_after = 0.0;
+            self.at_top = false;
         }
     }
 
@@ -2658,9 +2700,8 @@ impl<'a> Paginator<'a> {
             (self.col_x, self.col_w) = self.cols[0];
         }
         // Word leaves the mandatory paragraph after a final table before document-end endnotes.
-        if ids.is_none() && matches!(self.doc.body.last(), Some(Block::Table(_))) {
-            let empty = [Block::para(Paragraph::default())];
-            self.y += layout_unpaged(eng, self.doc, &empty, Story::Body, &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut Vec::new());
+        if ids.is_none() {
+            self.add_final_table_gap(eng);
         }
         let doc = self.doc;
         // Notes snap to the section's line grid, the separator doesn't (measured in Word).
@@ -2733,6 +2774,7 @@ impl<'a> Paginator<'a> {
                 self.push(offset(&Item::Para(piece), self.col_x, dy));
             }
             self.y = dy + h;
+            self.max_y = self.max_y.max(self.y);
             self.at_top = false;
         }
     }
@@ -2757,12 +2799,19 @@ impl<'a> Paginator<'a> {
     /// position and thickness of the font's strikeout (measured in Word); the continuation
     /// separator's spans the column.
     fn endnote_separator(&self, eng: &mut Engine, continued: bool) -> (f32, Vec<Item>) {
-        let blocks = &self.doc.endnote_separators[continued as usize];
+        self.note_separator(eng, &self.doc.endnote_separators[continued as usize], self.col_w, continued, true)
+    }
+
+    fn note_separator(&self, eng: &mut Engine, blocks: &[Block], width: f32, continued: bool, drop_before: bool) -> (f32, Vec<Item>) {
         let mut tmp = Vec::new();
-        let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), self.col_w, &mut Counter::default(), None, None, &mut tmp);
-        let before = match tmp.first() {
-            Some(Item::Para(pp)) => pp.layout.geom.before,
-            _ => 0.0,
+        let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), width, &mut Counter::default(), None, None, &mut tmp);
+        let before = if drop_before {
+            match tmp.first() {
+                Some(Item::Para(pp)) => pp.layout.geom.before,
+                _ => 0.0,
+            }
+        } else {
+            0.0
         };
         let mut lines = Vec::new();
         for it in &tmp {
@@ -2777,7 +2826,7 @@ impl<'a> Paginator<'a> {
                 let Some(c) = sh.clusters[line.clusters.start as usize..line.clusters.end as usize].iter().find(|c| c.kind == crate::shape::Kind::Object(o.index)) else { continue };
                 let st = &sh.styles[c.style as usize];
                 let (up, thick) = eng.shaper.strikeout(st);
-                let (x, w) = if continued { (0.0, self.col_w) } else { (o.x, o.w.min(self.col_w)) };
+                let (x, w) = if continued { (0.0, width) } else { (o.x, o.w.min(width)) };
                 lines.push(Item::Line { x, y: pp.oy - before + line.top + line.baseline - st.shift - up, w, h: thick, color: st.color, style: BorderStyle::Single });
             }
         }
@@ -3019,7 +3068,7 @@ impl<'a> Paginator<'a> {
                 let mut ids = Self::line_footnotes(&pl, para, end);
                 let mut extra = 0.0;
                 if !ids.is_empty() && self.footnotes.is_empty() && self.footnote_cont.is_empty() && line_notes.iter().all(|l| l.0.is_empty()) {
-                    extra += 12.0;
+                    extra += self.footnote_sep_h(eng, false);
                 }
                 // Notes go beside their line whole, or split when at least their head fits (a
                 // widow-controlled note paragraph doesn't split under 2+2 lines): only the head
@@ -3386,7 +3435,7 @@ impl<'a> Paginator<'a> {
             // The row's notes go on the page with it.
             let ids = self.row_footnotes(&row.items);
             let notes_h = |s: &mut Self, eng: &mut Engine| {
-                let mut h = if ids.is_empty() || !(s.footnotes.is_empty() && s.footnote_cont.is_empty()) { 0.0 } else { 12.0 };
+                let mut h = if ids.is_empty() || !(s.footnotes.is_empty() && s.footnote_cont.is_empty()) { 0.0 } else { s.footnote_sep_h(eng, false) };
                 for id in &ids {
                     h += s.footnote_heights(eng, *id).0;
                 }
@@ -3638,6 +3687,9 @@ impl<'a> Paginator<'a> {
             self.bottom = p.h - 36.0;
         }
         self.finish_column_seps();
+        if self.footnotes_beneath_text && !self.notes_done && !(self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
+            self.add_final_table_gap(eng);
+        }
         self.finish_footnotes(eng);
         self.valign_page();
         self.drain_footnotes(eng);
@@ -3764,6 +3816,8 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footnote_defer: Vec::new(),
         notes_done: false,
         note_split: false,
+        footnotes_beneath_text: false,
+        table_tail_done: false,
         cols: Vec::new(),
         col: 0,
         region_top: 0.0,
@@ -3819,6 +3873,12 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
                 }
             }
             if !ids.is_empty() {
+                // In Word 2010 and older (compatibilityMode < 15), beneathText footnotes come
+                // before endnotes; Word 2013+ places endnotes before beneathText footnotes.
+                if doc.settings.compat_mode < 15 && p.footnotes_beneath_text && !(p.footnotes.is_empty() && p.footnote_cont.is_empty() && p.footnote_defer.is_empty()) {
+                    p.finish_footnotes(eng);
+                    p.drain_footnotes(eng);
+                }
                 p.place_endnotes_for(eng, Some(&ids));
             }
         }
@@ -3828,6 +3888,11 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.begin_section(eng, 0, &s);
     }
     if !p.stopped_early && !doc.settings.endnotes_at_section_end {
+        if doc.settings.compat_mode < 15 && p.footnotes_beneath_text && !doc.endnotes.is_empty() && !(p.footnotes.is_empty() && p.footnote_cont.is_empty() && p.footnote_defer.is_empty()) {
+            p.add_final_table_gap(eng);
+            p.finish_footnotes(eng);
+            p.drain_footnotes(eng);
+        }
         p.place_endnotes_for(eng, None);
     }
     p.finish(eng)
