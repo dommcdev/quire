@@ -597,7 +597,7 @@ impl Shaper {
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
-                    match crate::math::layout(self, xml, &base) {
+                    match crate::math::layout(self, xml, &base, text.len() == OBJ.len_utf8()) {
                         Some(b) => {
                             math_para_align = b.display_align.or(math_para_align);
                             ObjBox::Math {
