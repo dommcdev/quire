@@ -1193,7 +1193,15 @@ fn layout_unpaged_impl(
                 let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
                 y += join.top_pad;
                 let top = y;
+                let first_float = box_excl.len();
                 floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, fr, in_cell.then_some(width), items, &mut box_excl, &mut box_placed);
+                if in_cell {
+                    // Word grows the cell to the bottom of a wrapped drawing, including
+                    // its effects and bottom wrap distance, even for an empty anchor line.
+                    for e in &box_excl[first_float..] {
+                        float_bottom = float_bottom.max(e.y1 - fr.oy);
+                    }
+                }
                 if !box_excl.is_empty() {
                     let py = fr.oy + top;
                     let span = pl.height + 1.0;
