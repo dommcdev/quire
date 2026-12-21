@@ -1049,6 +1049,74 @@ impl Pictures<'_> {
     }
 }
 
+/// What a character typed in a symbol font (Wingdings' `o` is an empty box) looks like.
+fn symbol_char(props: &CharProps, c: u16) -> Option<char> {
+    let Some(FontRef::Name(font)) = &props.fonts.ascii else { return None };
+    char::from_u32(c as u32).filter(|c| !c.is_whitespace()).and_then(|c| quire_model::symbols::symbol_to_unicode(font, c))
+}
+
+/// Fields that show what's in their instruction or form settings when they have no result.
+fn is_shown_from_instr(cmd: &str) -> bool {
+    ["FORMCHECKBOX", "FORMDROPDOWN", "MACROBUTTON", "GOTOBUTTON"].iter().any(|c| cmd.eq_ignore_ascii_case(c))
+}
+
+/// A checkbox's or drop-down's settings (`FFData`, after a `PICF`-sized header at `at` in the Data
+/// stream) as `w:ffData`.
+fn form_data(data: &[u8], at: usize) -> Option<String> {
+    let end = at.checked_add(u32_at(data, at) as usize)?;
+    let b = data.get(at + u16_at(data, at + 4) as usize..end)?;
+    if u32_at(b, 0) != 0xFFFF_FFFF {
+        return None;
+    }
+    // Type (2 bits), result (5; 25 is none), and whether a checkbox has a size of its own.
+    let bits = u16_at(b, 4);
+    let (kind, res, sized) = (bits & 3, bits >> 2 & 31, bits & 1 << 10 != 0);
+    // A length and that many UTF-16 units.
+    let string = |o: &mut usize| {
+        let n = u16_at(b, *o) as usize;
+        let s: Vec<u16> = (0..n).map(|i| u16_at(b, *o + 2 + i * 2)).collect();
+        *o += 2 + n * 2;
+        crate::xml::escape(&String::from_utf16_lossy(&s))
+    };
+    let mut o = 10;
+    let mut x = format!("<w:ffData><w:name w:val=\"{}\"/><w:enabled/>", string(&mut o));
+    o += 2;
+    let default = u16_at(b, o);
+    o += 2;
+    match kind {
+        1 => {
+            x.push_str(&if sized { format!("<w:checkBox><w:size w:val=\"{}\"/>", u16_at(b, 8)) } else { "<w:checkBox><w:sizeAuto/>".to_owned() });
+            x.push_str(&format!("<w:default w:val=\"{}\"/>", default.min(1)));
+            if res != 25 {
+                x.push_str(&format!("<w:checked w:val=\"{}\"/>", res.min(1)));
+            }
+            x.push_str("</w:checkBox>");
+        }
+        2 => {
+            x.push_str("<w:ddList>");
+            if res != 25 {
+                x.push_str(&format!("<w:result w:val=\"{res}\"/>"));
+            }
+            x.push_str(&format!("<w:default w:val=\"{default}\"/>"));
+            // Its format, help, status, and entry and exit macros; then the list: a marker, the
+            // count, no extra data, and the entries.
+            for _ in 0..5 {
+                string(&mut o);
+                o += 2;
+            }
+            let n = u16_at(b, o + 2);
+            o += 6;
+            for _ in 0..n {
+                x.push_str(&format!("<w:listEntry w:val=\"{}\"/>", string(&mut o)));
+            }
+            x.push_str("</w:ddList>");
+        }
+        _ => return None,
+    }
+    x.push_str("</w:ffData>");
+    Some(x)
+}
+
 fn read_spa(table: &[u8], fc: u32, lcb: u32) -> HashMap<u32, Fspa> {
     let plc = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
     let mut out = HashMap::new();
@@ -1143,6 +1211,14 @@ impl Ctx<'_> {
         c
     }
 
+    /// Where the picture or form field settings of the character at `fc` are in the Data stream
+    /// (sprmCPicLocation), unless it's an OLE object's.
+    fn pic_location(&self, fc: u32) -> Option<u32> {
+        let sp = sprms(&self.chpx.at(fc)?.2);
+        let ole = sp.iter().any(|s| s.op == 0x080A && s.arg.first().is_some_and(|&v| v != 0));
+        sp.iter().find(|s| s.op == 0x6A03).filter(|_| !ole).map(|s| u32_at(s.arg, 0))
+    }
+
     /// A paragraph from CPs `a..b` (the mark excluded).
     fn para(&self, a: usize, b: usize, pap: &Pap) -> Paragraph {
         let mut p = Paragraph { props: pap.props.clone(), ..Default::default() };
@@ -1154,8 +1230,11 @@ impl Ctx<'_> {
         let mut in_instr: Vec<bool> = Vec::new();
         let mut instr = String::new();
         let mut link: Option<Arc<str>> = None;
-        // A PAGE/NUMPAGES field: its result is skipped and a live field inserted at the end.
-        let mut page_field: Option<(FieldKind, Arc<CharProps>)> = None;
+        // The instruction's own look (a MACROBUTTON's text is in it), and a form field's settings.
+        let mut instr_props = Arc::new(CharProps::default());
+        let mut form: Option<Arc<str>> = None;
+        // A PAGE/NUMPAGES or form field: its result is skipped and a live field inserted at the end.
+        let mut live_field: Option<(FieldKind, Arc<CharProps>)> = None;
         let mut buf = String::new();
         let mut cur: Option<CharProps> = None;
         let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
@@ -1173,6 +1252,7 @@ impl Ctx<'_> {
                     in_instr.push(true);
                     if field_depth == 1 {
                         instr.clear();
+                        form = None;
                     }
                     continue;
                 }
@@ -1189,8 +1269,9 @@ impl Ctx<'_> {
                             }
                             Some(w) if w == "PAGE" || w == "NUMPAGES" || w == "SECTIONPAGES" => {
                                 let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
-                                page_field = Some((kind, Arc::new(self.chp_at(fc))));
+                                live_field = Some((kind, Arc::new(self.chp_at(fc))));
                             }
+                            Some(w) if w == "FORMCHECKBOX" || w == "FORMDROPDOWN" => live_field = Some((FieldKind::Other, instr_props.clone())),
                             _ => {}
                         }
                     }
@@ -1198,14 +1279,21 @@ impl Ctx<'_> {
                 }
                 0x15 => {
                     field_depth = field_depth.saturating_sub(1);
-                    in_instr.pop();
+                    let in_instr_only = in_instr.pop() == Some(true);
                     if field_depth == 0 {
                         link = None;
-                        if let Some((kind, props)) = page_field.take() {
+                        if in_instr_only && instr.split_whitespace().next().is_some_and(is_shown_from_instr) {
+                            live_field = Some((FieldKind::Other, instr_props.clone()));
+                        }
+                        if let Some((kind, props)) = live_field.take() {
                             flush(&mut p, &mut buf, &cur);
-                            let instr: Arc<str> = if kind == FieldKind::Page { "PAGE".into() } else { "NUMPAGES".into() };
+                            let (instr, result): (Arc<str>, _) = match kind {
+                                FieldKind::Page => ("PAGE".into(), "1"),
+                                FieldKind::NumPages => ("NUMPAGES".into(), "1"),
+                                FieldKind::Other => (instr.trim().into(), ""),
+                            };
                             let at = p.len();
-                            p.insert_object(at, Inline::Field(Field { kind, instr, result: "1".into(), form: None }), &props);
+                            p.insert_object(at, Inline::Field(Field { kind, instr, result: result.into(), form: form.take() }), &props);
                         }
                     }
                     continue;
@@ -1214,11 +1302,18 @@ impl Ctx<'_> {
             }
             if in_instr.iter().any(|&x| x) {
                 if field_depth == 1 {
-                    instr.push(char::from_u32(ch as u32).unwrap_or(' '));
+                    if ch != 0x20 {
+                        instr_props = Arc::new(self.chp_at(fc));
+                    }
+                    if ch == 0x01 {
+                        form = self.pic_location(fc).and_then(|at| form_data(self.pics.data, at as usize)).map(Into::into);
+                    } else {
+                        instr.push(symbol_char(&instr_props, ch).or(char::from_u32(ch as u32)).unwrap_or(' '));
+                    }
                 }
                 continue;
             }
-            if page_field.is_some() {
+            if live_field.is_some() {
                 continue;
             }
             let mut props = self.chp_at(fc);
@@ -1273,10 +1368,7 @@ impl Ctx<'_> {
                     let img = if ch == 0x08 {
                         self.pics.floating(cp as u32)
                     } else {
-                        // sprmCPicLocation: where the picture is (unless it's an OLE object's).
-                        let sp = self.chpx.at(fc).map(|r| sprms(&r.2).iter().map(|s| (s.op, u32_at(s.arg, 0))).collect::<Vec<_>>()).unwrap_or_default();
-                        let ole = sp.iter().any(|&(op, v)| op == 0x080A && v & 0xFF != 0);
-                        sp.iter().find(|s| s.0 == 0x6A03).filter(|_| !ole).and_then(|&(_, fc_pic)| self.pics.inline(fc_pic))
+                        self.pic_location(fc).and_then(|fc_pic| self.pics.inline(fc_pic))
                     };
                     if let Some(img) = img {
                         flush(&mut p, &mut buf, &cur);
@@ -1297,8 +1389,10 @@ impl Ctx<'_> {
                 0x03 | 0x04 | 0x05 | 0x07 | 0x0D => {}
                 c if c < 0x20 => {}
                 c => {
+                    if let Some(u) = symbol_char(&props, c) {
+                        buf.push(u);
                     // UTF-16 surrogate pairs.
-                    if (0xD800..0xDC00).contains(&c) {
+                    } else if (0xD800..0xDC00).contains(&c) {
                         if let Some(&(lo, _)) = self.text.chars.get(cp + 1)
                             && let Some(ch) = char::decode_utf16([c, lo]).next().and_then(Result::ok)
                         {
