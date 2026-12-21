@@ -796,6 +796,8 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
             let mut lv = Level::new(ilvl as u8, format.clone(), &text, 0, 0);
             lv.para = ParaProps::default();
             lv.start = start;
+            // `fLegal` in the byte that starts with the 2-bit alignment.
+            lv.is_legal = u8_at(lvl, 5) & 4 != 0;
             lv.align = match jc {
                 1 => Align::Center,
                 2 => Align::Right,

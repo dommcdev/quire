@@ -609,10 +609,10 @@ fn render(numbering: &Numbering, num_id: i32, level: &Level, counts: &[u32; 9]) 
         {
             chars.next();
             let i = (d as usize).saturating_sub(1).min(8);
-            let fmt = if level.is_legal {
-                NumFormat::Decimal
-            } else {
-                numbering.level(num_id, i as u8).map_or(NumFormat::Decimal, |l| l.format.clone())
+            let fmt = match numbering.level(num_id, i as u8).map_or(NumFormat::Decimal, |l| l.format.clone()) {
+                // Legal numbering keeps leading zeros and levels without a number (measured in Word).
+                f if !level.is_legal || matches!(f, NumFormat::DecimalZero | NumFormat::None | NumFormat::Bullet) => f,
+                _ => NumFormat::Decimal,
             };
             out.push_str(&fmt.format(counts[i]));
             continue;
