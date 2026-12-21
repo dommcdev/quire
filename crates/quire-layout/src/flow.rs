@@ -354,9 +354,44 @@ fn floating_images(
             },
             _ => continue,
         };
-        let (w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
-        // Word fits the box to its laid-out text, even when the saved extent is taller.
+        let (mut w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
         let mut fitted: Option<Arc<Drawing>> = None;
+        // A text box whose lines don't wrap (`bodyPr wrap="none"`) is as wide as its text whatever
+        // its stored width. Text of several lines, by a break or because it's wider than the page
+        // between its margins (where it does wrap), takes all that width (Word).
+        // Its top left corner stays: that of its box on its side when it's turned nearer a quarter.
+        let mut turned = (0.0, 0.0);
+        if let Inline::Shape(d) = obj
+            && let [part] = &d.parts[..]
+            && part.no_wrap
+            && !part.text.is_empty()
+            && !part.fit_text
+            && part.warp.is_none()
+            && part.text_rot == 0.0
+            && part.rect == [0.0, 0.0, 1.0, 1.0]
+            && matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+        {
+            let line = if part.line.is_some() { part.line_w } else { 0.0 };
+            let ins = part.insets[0] + part.insets[2] + line;
+            let max = (fr.w - fr.ml - fr.mr - ins).max(4.0);
+            let mut probe = Vec::new();
+            layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
+            let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
+            let tw = lines.map(|l| if let [l] = &l[..] { l.right - l.left } else { max }).fold(0.0f32, f32::max);
+            if tw > 0.0 {
+                // (A hair more than the text, so it fits when laid out again.)
+                let fit = tw + ins + 0.05;
+                if (part.rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
+                    turned = ((w - fit) / 2.0, (fit - w) / 2.0);
+                }
+                w = fit;
+                let mut g = (**d).clone();
+                g.cx = units::pt_to_emu(w);
+                g.parts[0].no_wrap = false;
+                fitted = Some(Arc::new(g));
+            }
+        }
+        // Word fits the box to its laid-out text, even when the saved extent is taller.
         if let Inline::Shape(d) = obj
             && d.parts.len() == 1
             && !d.parts[0].text.is_empty()
@@ -373,10 +408,10 @@ fn floating_images(
             let need = th + ins[1] + ins[3];
             // Only shrink top-anchored, wrapped text. Other alignments also
             // require adjusting the shape's origin or width.
-            let shrink = part.v_align == VAlign::Top && !part.no_wrap && part.text_rot == 0.0;
+            let shrink = part.v_align == VAlign::Top && (!part.no_wrap || fitted.is_some()) && part.text_rot == 0.0;
             if need > h + 0.5 || (shrink && need < h - 0.5) {
                 h = need;
-                let mut g = (**d).clone();
+                let mut g = fitted.as_deref().unwrap_or(d).clone();
                 g.cy = units::pt_to_emu(h);
                 fitted = Some(Arc::new(g));
             }
@@ -427,7 +462,7 @@ fn floating_images(
             Some(PosAlign::End) => hi - size,
             None => lo + units::emu_to_pt(off),
         };
-        let mut x = place(rx0, rx1, w, a.align_x, a.x);
+        let mut x = place(rx0, rx1, w, a.align_x, a.x) + turned.0;
         if let Some(cw) = in_cell_box {
             // Keep cell-bound floats within the cell's horizontal extent when aligned or overflowing.
             let max_x = fr.ox + (cw - w).max(0.0);
@@ -435,7 +470,7 @@ fn floating_images(
                 x = x.clamp(fr.ox, max_x);
             }
         }
-        let mut y = place(ry0, ry1, h, a.align_y, a.y);
+        let mut y = place(ry0, ry1, h, a.align_y, a.y) + turned.1;
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
