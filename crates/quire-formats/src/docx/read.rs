@@ -1029,7 +1029,19 @@ impl Reader<'_> {
             right: get(&["w:right", "w:end"]),
             between: get(&["w:between", "w:insideH"]),
             inside_v: get(&["w:insideV"]),
+            shadow: Self::borders_shadow(e),
         }
+    }
+
+    /// Whether every side a border element draws has a shadow.
+    fn borders_shadow(e: &El) -> bool {
+        let mut sides = ["w:top", "w:left", "w:start", "w:bottom", "w:right", "w:end"]
+            .iter()
+            .filter_map(|n| e.child(n))
+            .filter(|b| !matches!(b.val(), None | Some("nil" | "none")))
+            .map(|b| b.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")))
+            .peekable();
+        sides.peek().is_some() && sides.all(|s| s)
     }
 
     /// Paragraph properties, plus the paragraph mark's run properties and a section break.
@@ -2332,7 +2344,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    Geom::Preset(crate::officeart::preset_name(this.vml_spt(el).unwrap_or(1) as u16).into(), Vec::new())
+                    vml_path(el).unwrap_or_else(|| Geom::Preset(crate::officeart::preset_name(this.vml_spt(el).unwrap_or(1) as u16).into(), Vec::new()))
                 }
             };
 
@@ -2873,6 +2885,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 bottom: pb.child("w:bottom").and_then(|x| self.border(x)),
                 left: pb.child("w:left").and_then(|x| self.border(x)),
                 right: pb.child("w:right").and_then(|x| self.border(x)),
+                shadow: Self::borders_shadow(pb),
                 ..Default::default()
             };
             if !borders.is_empty() {
@@ -2939,25 +2952,12 @@ fn read_width(e: &El) -> TblWidth {
     let mut w = e.attr("w:w").map_or(0, |v| {
         let v = v.trim();
         // Strict OOXML writes percentages as "50%".
-        if let Some(p) = v.strip_suffix('%') { (p.parse::<f32>().unwrap_or(0.0) * 50.0) as i32 } else { measure_twips(v).unwrap_or(0) }
+        if let Some(p) = v.strip_suffix('%') { (p.parse::<f32>().unwrap_or(0.0) * 50.0) as i32 } else { xml::measure_twips(v).unwrap_or(0) }
     });
     if kind == WidthType::Pct && e.attr("w:w").is_some_and(|v| v.ends_with('%')) {
         w = w.max(0);
     }
     TblWidth { w, kind }
-}
-
-/// A length in twips from a plain number of twips or a measure with a unit (`"81.85pt"`,
-/// `"1in"`, `"2.5cm"`, `"10mm"`, `"1pc"`, `"1pi"`), as strict OOXML may write.
-fn measure_twips(v: &str) -> Option<i32> {
-    let v = v.trim();
-    let units = [("pt", 20.0), ("in", 1440.0), ("cm", 1440.0 / 2.54), ("mm", 144.0 / 2.54), ("pc", 240.0), ("pi", 240.0)];
-    for (u, k) in units {
-        if let Some(n) = v.strip_suffix(u) {
-            return n.trim().parse::<f32>().ok().map(|n| (n * k).round() as i32);
-        }
-    }
-    v.parse::<f32>().ok().map(|n| n as i32)
 }
 
 fn read_margins(e: &El) -> Margins {
@@ -3536,6 +3536,76 @@ mod vml_wrap_tests {
         );
         assert_eq!(parse_vml_wrapcoords("0 0 21600 0"), None);
     }
+}
+
+/// Numeric VML paths. Leave formula references and unsupported commands to the preset.
+fn vml_path(el: &El) -> Option<Geom> {
+    use std::fmt::Write;
+    let mut s = el.attr("path").or_else(|| el.child("v:path")?.attr("v"))?.trim();
+    let pair = |s: &str| {
+        let (x, y) = s.split_once(',')?;
+        Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
+    };
+    let (w, h) = pair(el.attr("coordsize").unwrap_or("21600,21600"))?;
+    let (ox, oy) = pair(el.attr("coordorigin").unwrap_or("0,0"))?;
+    let mut paths = Vec::new();
+    let mut d = String::new();
+    let (mut fill, mut stroke) = (true, true);
+    let (mut x, mut y) = (0., 0.);
+    while !s.is_empty() {
+        let cmd = ["nf", "ns", "ar", "wr", "m", "l", "r", "x", "e"].into_iter().find(|c| s.starts_with(c))?;
+        s = s[cmd.len()..].trim_start();
+        match cmd {
+            "nf" => fill = false,
+            "ns" => stroke = false,
+            "x" => d.push_str("Z "),
+            "e" => {
+                if !d.is_empty() {
+                    paths.push((w, h, std::mem::take(&mut d).into(), fill, stroke));
+                }
+                (fill, stroke) = (true, true);
+            }
+            _ => {
+                let end = s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len());
+                // Leading, doubled and trailing commas denote omitted zero coordinates.
+                let mut args = s[..end].split(',').map(|v| match v.trim() {
+                    "" => Some(0.),
+                    v => v.parse::<i32>().ok().map(|n| n as f32),
+                });
+                s = &s[end..];
+                while let Some(a) = args.next() {
+                    let (a, b) = (a?, args.next()??);
+                    if matches!(cmd, "ar" | "wr") {
+                        // The last two pairs are rays from the ellipse centre.
+                        let (rx, ry) = ((args.next()?? - a) / 2., (args.next()?? - b) / 2.);
+                        if rx <= 0. || ry <= 0. { return None; }
+                        let (cx, cy) = (a + rx, b + ry);
+                        let angle = |u: f32, v: f32| ((v - cy) / ry).atan2((u - cx) / rx);
+                        let start = angle(args.next()??, args.next()??);
+                        let end = angle(args.next()??, args.next()??);
+                        let dir = if cmd == "wr" { 1. } else { -1. };
+                        let sweep = dir * ((end - start) * dir).rem_euclid(std::f32::consts::TAU);
+                        // Match DrawingML's ten-degree arc subdivision.
+                        let n = ((sweep.to_degrees().abs() / 10.).ceil() as usize).max(2);
+                        for i in 0..=n {
+                            let t = start + sweep * i as f32 / n as f32;
+                            (x, y) = (cx + rx * t.cos() - ox, cy + ry * t.sin() - oy);
+                            let op = if d.is_empty() { 'M' } else { 'L' };
+                            write!(d, "{op}{x} {y} ").ok()?;
+                        }
+                    } else {
+                        (x, y) = if cmd == "r" { (x + a, y + b) } else { (a - ox, b - oy) };
+                        let op = if cmd == "m" { 'M' } else { 'L' };
+                        write!(d, "{op}{x} {y} ").ok()?;
+                    }
+                }
+            }
+        }
+    }
+    if !d.is_empty() {
+        paths.push((w, h, d.into(), fill, stroke));
+    }
+    (!paths.is_empty()).then_some(Geom::Paths(paths))
 }
 
 fn vml_color(v: &str) -> Option<u32> {

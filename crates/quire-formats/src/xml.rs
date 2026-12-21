@@ -176,6 +176,19 @@ impl Drop for El {
     }
 }
 
+/// A length in twips from a plain number of twips or a measure with a unit (`"81.85pt"`,
+/// `"1in"`, `"2.5cm"`, `"10mm"`, `"1pc"`, `"1pi"`), as strict OOXML may write.
+pub fn measure_twips(v: &str) -> Option<i32> {
+    let v = v.trim();
+    let units = [("pt", 20.0), ("in", 1440.0), ("cm", 1440.0 / 2.54), ("mm", 144.0 / 2.54), ("pc", 240.0), ("pi", 240.0)];
+    for (u, k) in units {
+        if let Some(n) = v.strip_suffix(u) {
+            return n.trim().parse::<f32>().ok().map(|n| (n * k).round() as i32);
+        }
+    }
+    v.parse::<f32>().ok().map(|n| n as i32)
+}
+
 impl El {
     pub fn new(name: &str) -> El {
         El {
@@ -192,13 +205,19 @@ impl El {
             .map(|(_, v)| v.as_str())
     }
 
-    /// `w:val` (or another attribute) parsed as an integer.
+    /// `w:val` (or another attribute) parsed as an integer. A measure with a unit (`"11pt"`) comes
+    /// in what the plain number would count: half-points for font sizes, else twips.
     pub fn int(&self, name: &str) -> Option<i64> {
         let v = self.attr(name)?;
         v.trim()
             .parse::<i64>()
             .ok()
             .or_else(|| v.trim().parse::<f64>().ok().map(|f| f.round() as i64))
+            .or_else(|| {
+                let twips = measure_twips(v).filter(|_| name.starts_with("w:"))? as i64;
+                let half_points = matches!(self.name.as_str(), "w:sz" | "w:szCs" | "w:kern" | "w:position");
+                Some(if half_points { twips / 10 } else { twips })
+            })
     }
 
     pub fn val(&self) -> Option<&str> {

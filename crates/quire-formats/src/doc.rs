@@ -459,7 +459,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0xD605 | 0xD613 => {
                 let (sz, dec): (usize, fn(&[u8]) -> Option<Border>) = if s.op == 0xD605 { (4, decode_brc80) } else { (8, decode_brc) };
                 let b = |i: usize| s.arg.get(i * sz..(i + 1) * sz).and_then(dec);
-                p.tbl_borders = Some(Borders { top: b(0), left: b(1), bottom: b(2), right: b(3), between: b(4), inside_v: b(5) });
+                p.tbl_borders = Some(Borders { top: b(0), left: b(1), bottom: b(2), right: b(3), between: b(4), inside_v: b(5), ..Default::default() });
             }
             // sprmTSetBrc80 / sprmTSetBrc: borders of a range of cells.
             0xD620 | 0xD62F if s.arg.len() >= 3 => {
@@ -1475,7 +1475,7 @@ impl Ctx<'_> {
                     c.props.margins = resolve_cell_margins(&pap, &tc.margins);
                     c.props.text_dir = tc.text_dir;
                     let [top, left, bottom, right] = tc.borders;
-                    c.props.borders = Borders { top, left, bottom, right, between: None, inside_v: None };
+                    c.props.borders = Borders { top, left, bottom, right, between: None, ..Default::default() };
                     row.cells.push(c);
                 }
                 t.rows.push(row);

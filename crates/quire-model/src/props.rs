@@ -509,6 +509,12 @@ pub enum BorderStyle {
     None,
     Single,
     Double,
+    ThinThickSmallGap,
+    ThickThinSmallGap,
+    ThinThickMediumGap,
+    ThickThinMediumGap,
+    ThinThickLargeGap,
+    ThickThinLargeGap,
     Dotted,
     Dashed,
     Thick,
@@ -519,6 +525,12 @@ impl BorderStyle {
         match s {
             "nil" | "none" => BorderStyle::None,
             "double" | "triple" => BorderStyle::Double,
+            "thinThickSmallGap" => BorderStyle::ThinThickSmallGap,
+            "thickThinSmallGap" => BorderStyle::ThickThinSmallGap,
+            "thinThickMediumGap" => BorderStyle::ThinThickMediumGap,
+            "thickThinMediumGap" => BorderStyle::ThickThinMediumGap,
+            "thinThickLargeGap" => BorderStyle::ThinThickLargeGap,
+            "thickThinLargeGap" => BorderStyle::ThickThinLargeGap,
             "dotted" => BorderStyle::Dotted,
             "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => BorderStyle::Dashed,
             "thick" => BorderStyle::Thick,
@@ -531,6 +543,12 @@ impl BorderStyle {
             BorderStyle::None => "nil",
             BorderStyle::Single => "single",
             BorderStyle::Double => "double",
+            BorderStyle::ThinThickSmallGap => "thinThickSmallGap",
+            BorderStyle::ThickThinSmallGap => "thickThinSmallGap",
+            BorderStyle::ThinThickMediumGap => "thinThickMediumGap",
+            BorderStyle::ThickThinMediumGap => "thickThinMediumGap",
+            BorderStyle::ThinThickLargeGap => "thinThickLargeGap",
+            BorderStyle::ThickThinLargeGap => "thickThinLargeGap",
             BorderStyle::Dotted => "dotted",
             BorderStyle::Dashed => "dashed",
             BorderStyle::Thick => "thick",
@@ -576,6 +594,8 @@ pub struct Borders {
     pub between: Option<Border>,
     /// Inside-vertical for tables.
     pub inside_v: Option<Border>,
+    /// The box casts a shadow (`w:shadow` on each of its sides).
+    pub shadow: bool,
 }
 
 impl Borders {

@@ -182,7 +182,7 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         }
     }
     if let Some(b) = &c.border {
-        k.push(("w:bdr", border_xml("w:bdr", b)));
+        k.push(("w:bdr", border_xml("w:bdr", b, false)));
     }
     if let Some(s) = shd {
         k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
@@ -226,13 +226,14 @@ fn strip_known(extra: &str, known: &[(&'static str, String)]) -> String {
     s
 }
 
-fn border_xml(name: &str, b: &Border) -> String {
+fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
     format!(
-        "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
+        "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"{}/>",
         b.style.as_ooxml(),
         b.size,
         b.space,
-        color_val(b.color)
+        color_val(b.color),
+        if shadow { " w:shadow=\"1\"" } else { "" }
     )
 }
 
@@ -240,7 +241,7 @@ fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
     let mut s = format!("<{tag}>");
     for (n, v) in [("w:top", b.top), ("w:left", b.left), ("w:bottom", b.bottom), ("w:right", b.right), (inside_h, b.between), ("w:insideV", b.inside_v)] {
         if let Some(v) = v {
-            s.push_str(&border_xml(n, &v));
+            s.push_str(&border_xml(n, &v, b.shadow));
         }
     }
     write!(s, "</{tag}>").ok();
@@ -518,7 +519,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             ("w:right", pb.borders.right),
         ] {
             if let Some(b) = b {
-                t.push_str(&border_xml(name, &b));
+                t.push_str(&border_xml(name, &b, pb.borders.shadow));
             }
         }
         t.push_str("</w:pgBorders>");
@@ -744,10 +745,10 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                     if let Some(stem) = xml.strip_suffix(close) {
                         let mut s = stem.to_owned();
                         if let Some(b) = c.diag_down {
-                            s.push_str(&border_xml("w:tl2br", &b));
+                            s.push_str(&border_xml("w:tl2br", &b, false));
                         }
                         if let Some(b) = c.diag_up {
-                            s.push_str(&border_xml("w:tr2bl", &b));
+                            s.push_str(&border_xml("w:tr2bl", &b, false));
                         }
                         s.push_str(close);
                         xml = s;
