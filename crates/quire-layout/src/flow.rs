@@ -1480,7 +1480,7 @@ fn layout_unpaged_impl(
                 let mut ry = y0;
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(offset(it, x, ry));
+                        items.push(table_offset(doc, it, x, ry));
                     }
                     ry += row.height;
                 }
@@ -1495,7 +1495,7 @@ fn layout_unpaged_impl(
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(offset(it, tl.x, y));
+                        items.push(table_offset(doc, it, tl.x, y));
                     }
                     y += row.height;
                 }
@@ -1504,6 +1504,31 @@ fn layout_unpaged_impl(
         }
     }
     (y + pending_after).max(float_bottom)
+}
+
+/// Cell content moves with the row, except on axes already resolved against
+/// the page or its margins (`layoutInCell=0`). Keep shape text with its drawing.
+pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item {
+    let anchor = match it {
+        Item::Shape { drawing, .. } => drawing.anchor.as_ref(),
+        Item::Image { src: Some(src), .. } => doc.para(src.story, &src.path).and_then(|p| {
+            let at = src.offset as usize;
+            p.text.get(at..)?;
+            match p.objects.get(p.object_index(at)?)? {
+                Inline::Image(img) => img.anchor.as_ref(),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    if let Some(a) = anchor.filter(|a| !a.layout_in_cell) {
+        let delta = |rel, d| match rel {
+            AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin => 0.0,
+            _ => d,
+        };
+        return offset(it, delta(a.rel_x, dx), delta(a.rel_y, dy));
+    }
+    offset(it, dx, dy)
 }
 
 pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
@@ -3331,7 +3356,7 @@ impl<'a> Paginator<'a> {
             }
             for r in &tl.rows[..header_count] {
                 for it in &r.items {
-                    s.push(offset(it, s.col_x + tl.x, s.y));
+                    s.push(table_offset(doc, it, s.col_x + tl.x, s.y));
                 }
                 s.y += r.height;
             }
@@ -3456,7 +3481,7 @@ impl<'a> Paginator<'a> {
                                 }
                                 other => {
                                     if cut_y < EPS {
-                                        self.push(offset(other, self.col_x + tl.x, self.y));
+                                        self.push(table_offset(doc, other, self.col_x + tl.x, self.y));
                                     }
                                 }
                             }
@@ -3485,7 +3510,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             for it in &row.items {
-                let it = offset(it, self.col_x + tl.x, self.y);
+                let it = table_offset(doc, it, self.col_x + tl.x, self.y);
                 self.push(it);
             }
             self.y += row.height;
@@ -3545,7 +3570,7 @@ impl<'a> Paginator<'a> {
             let mut y = y0;
             for row in &tl.rows {
                 for it in &row.items {
-                    let it = offset(it, x, y);
+                    let it = table_offset(self.doc, it, x, y);
                     self.push(it);
                 }
                 y += row.height;
@@ -3571,13 +3596,13 @@ impl<'a> Paginator<'a> {
                 for &hi in &header_rows {
                     let hr = &tl.rows[hi];
                     for it in &hr.items {
-                        self.push(offset(it, x, y));
+                        self.push(table_offset(self.doc, it, x, y));
                     }
                     y += hr.height;
                 }
             }
             for it in &row.items {
-                self.push(offset(it, x, y));
+                self.push(table_offset(self.doc, it, x, y));
             }
             y += row.height;
             placed_any = true;
