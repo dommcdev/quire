@@ -18,6 +18,10 @@ pub struct RowOut {
 pub struct TableOut {
     /// Offset of the table's left edge from the column.
     pub x: f32,
+    /// First cell's left margin (points), used for legacy floating-table alignment.
+    pub first_ml: f32,
+    /// True when `x` already subtracted `first_ml` under legacy `w:tblInd`.
+    pub legacy_ml_shifted: bool,
     /// Grid column edges from the table's left edge (points), and the scale from the model's
     /// grid widths to these.
     pub edges: Vec<f32>,
@@ -518,6 +522,8 @@ fn layout_table_inner(
         let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
         first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| edge_width(b) / 2.0)
     };
+    let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, side_margin);
+    let legacy_ml_shifted = legacy && indent.is_some() && !matches!(align, Some(Align::Center | Align::Right));
     let x = match align {
         // A table wider than the text area runs past its margins (measured in Word).
         Some(Align::Center) => (avail - width) / 2.0,
@@ -528,10 +534,7 @@ fn layout_table_inner(
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
-        _ => {
-            let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, side_margin);
-            indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s
-        }
+        _ => indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s,
     };
 
     let mut last_bottom_w = 0.0;
@@ -928,7 +931,7 @@ fn layout_table_inner(
             items,
         });
     }
-    TableOut { x, rows: out, edges: col_x, scale }
+    TableOut { x, first_ml, legacy_ml_shifted, rows: out, edges: col_x, scale }
 }
 
 /// A cell laid out, before its row's height is settled.
