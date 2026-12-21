@@ -566,6 +566,8 @@ pub struct Borders {
     pub between: Option<Border>,
     /// Inside-vertical for tables.
     pub inside_v: Option<Border>,
+    /// The box casts a shadow (`w:shadow` on each of its sides).
+    pub shadow: bool,
 }
 
 impl Borders {

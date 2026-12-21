@@ -3273,7 +3273,7 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     let space = d.padding.text.trim().trim_end_matches("pt").trim().parse::<f32>().ok().map_or(1, |v| v.clamp(0.0, 31.0).round() as u16);
     let b = Border { style: d.style, size: d.width, space, color: quire_model::Color::Rgb(d.color.unwrap_or(Rgb(0))) };
     let side = |on: bool| on.then_some(b);
-    let borders = d.sides.iter().any(|x| *x).then(|| Borders { top: side(d.sides[0]), bottom: side(d.sides[1]), left: side(d.sides[2]), right: side(d.sides[3]), between: side(d.sides[4]), inside_v: None });
+    let borders = d.sides.iter().any(|x| *x).then(|| Borders { top: side(d.sides[0]), bottom: side(d.sides[1]), left: side(d.sides[2]), right: side(d.sides[3]), between: side(d.sides[4]), ..Default::default() });
     s.ed.now = s.now;
     s.ed.format_para(move |p| {
         p.borders = borders;

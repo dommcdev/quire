@@ -167,7 +167,7 @@ pub fn generate_fixtures(dir: &Path) {
         let mut doc = Document::default();
         doc.body.clear();
         let b = Border { style: BorderStyle::Single, size: 8, space: 4, color: Color::Rgb(Rgb(0x1A73E8)) };
-        let borders = Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), between: Some(b), inside_v: None };
+        let borders = Borders { top: Some(b), bottom: Some(b), left: Some(b), right: Some(b), between: Some(b), ..Default::default() };
         doc.body.push(para_with("Before bordered callout.", ParaProps::default(), CharProps::default()));
         for t in ["First paragraph inside joined box.", "Second paragraph sharing the same border box with a between-line."] {
             doc.body.push(para_with(

@@ -36,6 +36,8 @@ pub(crate) struct BorderJoin {
     top_line: f32,
     bottom_pad: f32,
     gap_above: f32,
+    /// Room a shadowed box takes above its top line and below its bottom line.
+    shadow: [f32; 2],
 }
 
 fn visible(b: Option<Border>) -> Option<Border> {
@@ -60,7 +62,27 @@ fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, ga
         (true, Some(b)) => b.width_pt() + 2.0 * b.space as f32,
         _ => pad(top),
     };
-    BorderJoin { top, bottom, top_pad, top_line: pad(top), bottom_pad: pad(bottom), gap_above: if joined_prev { gap } else { 0.0 } }
+    // A shadow adds its width below the box and, though it draws nothing there, above it (measured
+    // in Word).
+    let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, |b| b.width_pt());
+    let shadow = [if joined_prev { 0.0 } else { shade(top) }, shade(bottom)];
+    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above: if joined_prev { gap } else { 0.0 }, shadow }
+}
+
+/// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
+/// line casting it, right of the box from its top line down and below it from its left line on.
+fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out: &mut Vec<Item>) {
+    let width = |b: Option<Border>| b.map_or(0.0, |b| b.width_pt());
+    let (rw, bw) = (width(r), width(b));
+    let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: BorderStyle::Single });
+    if r.is_some() {
+        let top = y0 + width(t);
+        push(x1, top, rw, y1 + bw - top);
+    }
+    if b.is_some() {
+        let left = x0 + width(l);
+        push(left, y1, x1 - left, bw);
+    }
 }
 
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
@@ -144,8 +166,8 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     let left = x + g.left;
     let w = (pl.width - g.left - g.right).max(0.0);
     let b = &g.borders;
-    let y0 = if first { top - join.top_pad - join.gap_above } else { top };
-    let y1 = if last { bottom + join.bottom_pad } else { bottom };
+    let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
+    let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
     let (hx, hw) = {
@@ -161,6 +183,9 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
         Color::Rgb(r) => r,
         Color::Auto => Rgb::BLACK,
     };
+    if b.shadow {
+        box_shadow([hx, y0, hx + hw, y1], [l, join.top.filter(|_| first && join.shadow[0] > 0.0), r, join.bottom.filter(|_| last)], out);
+    }
     if first && let Some(t) = join.top {
         out.push(Item::Line { x: hx, y: top - join.top_line, w: hw, h: t.width_pt(), color: color(t.color), style: t.style });
     }
@@ -1953,13 +1978,10 @@ impl<'a> Paginator<'a> {
                 Color::Auto => Rgb::BLACK,
             };
             let (l, r, t, bt) = (vis(b.left), vis(b.right), vis(b.top), vis(b.bottom));
+            // Measured from the page, a shadowed box moves in by the shadow on every side.
+            let from_page = |e: Option<Border>| e.map_or(24.0, |e| e.space as f32 + if b.shadow { e.width_pt() } else { 0.0 });
             let (x0, x1, y0, y1) = match pb.offset_from {
-                PageBorderOffset::Page => (
-                    l.map_or(24.0, |e| e.space as f32),
-                    w - r.map_or(24.0, |e| e.space as f32),
-                    t.map_or(24.0, |e| e.space as f32),
-                    h - bt.map_or(24.0, |e| e.space as f32),
-                ),
+                PageBorderOffset::Page => (from_page(l), w - from_page(r), from_page(t), h - from_page(bt)),
                 // The spacing lies between the text area and the line, so the line is outside it.
                 PageBorderOffset::Text => (
                     (page.margin_left - l.map_or(0.0, |e| e.space as f32 + e.width_pt())).max(0.0),
@@ -1968,6 +1990,9 @@ impl<'a> Paginator<'a> {
                     (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32 + e.width_pt())).min(h),
                 ),
             };
+            if b.shadow {
+                box_shadow([x0, y0, x1, y1], [l, t, r, bt], &mut page.items);
+            }
             if let Some(e) = t {
                 let tw = e.width_pt();
                 page.items.push(Item::Line { x: x0, y: y0, w: (x1 - x0).max(0.0), h: tw, color: col(e.color), style: e.style });

@@ -324,6 +324,7 @@ fn layout_table_inner(
                 right: b.right.or(st.right),
                 between: b.between.or(st.between),
                 inside_v: b.inside_v.or(st.inside_v),
+                ..Default::default()
             },
             None => st,
         }
@@ -630,6 +631,7 @@ fn layout_table_inner(
                     right: cell.props.borders.right.or(cond.borders.right),
                     between: cell.props.borders.between.or(cond.borders.between),
                     inside_v: cell.props.borders.inside_v.or(cond.borders.inside_v),
+                    ..Default::default()
                 },
                 diag_down: cell.props.diag_down,
                 diag_up: cell.props.diag_up,
