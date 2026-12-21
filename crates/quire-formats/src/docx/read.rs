@@ -1288,6 +1288,9 @@ impl Reader<'_> {
                 "w:jc" => t.align = c.val().map(Align::parse_ooxml),
                 "w:tblInd" => t.indent = c.int("w:w").map(|v| v as i32),
                 "w:tblBorders" => t.borders = Some(self.borders(c)),
+                "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
+                    t.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
+                }
                 "w:tblCellMar" => t.cell_margins = read_margins(c),
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
                 "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
@@ -1493,6 +1496,9 @@ impl Reader<'_> {
                         "w:gridBefore" => rp.grid_before = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:jc" => rp.align = c.val().map(Align::parse_ooxml),
+                        "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
+                            rp.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
+                        }
                         _ => {}
                     }
                 }
