@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -28,6 +28,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         && let Some(x) = pkg.xml(&t)
     {
         r.theme = read_theme(&x);
+        r.fill_styles = x.find("a:fillStyleLst").cloned();
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -502,6 +503,7 @@ struct Reader<'a> {
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
     theme: Theme,
+    fill_styles: Option<El>,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -2700,7 +2702,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 no_wrap: false,
                 text_rot: 0.0,
                 warp: None,
-                effects: self.dml_effects(sp_pr),
+                effects: self.dml_effects(sp_pr, style),
             };
             let Some(body) = sp.child("dsp:txBody") else {
                 out.push(part);
@@ -3132,13 +3134,13 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
             None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
         };
         match m.local() {
-            "lumMod" | "lumOff" => {
+            "lumMod" | "lumOff" | "satMod" => {
                 // In HSL.
                 let mx = r.max(g).max(b);
                 let mn = r.min(g).min(b);
                 let mut l = (mx + mn) / 2.0;
                 let d = mx - mn;
-                let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+                let mut s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
                 let h = if d == 0.0 {
                     0.0
                 } else if mx == r {
@@ -3148,7 +3150,9 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 } else {
                     (r - g) / d + 4.0
                 };
-                if m.local() == "lumMod" {
+                if m.local() == "satMod" {
+                    s = (s * v).clamp(0.0, 1.0);
+                } else if m.local() == "lumMod" {
                     l *= v;
                 } else {
                     l += v;
@@ -3166,6 +3170,14 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 };
                 let m0 = l - c / 2.0;
                 (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
+            }
+            // Theme gradient tints and shades mix the placeholder in linear RGB.
+            "tint" | "shade" if e.attr("val") == Some("phClr") => {
+                for c in [&mut r, &mut g, &mut b] {
+                    let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
+                    let mixed = linear * v + if m.local() == "tint" { 1.0 - v } else { 0.0 };
+                    *c = if mixed <= 0.0031308 { mixed * 12.92 } else { 1.055 * mixed.powf(1.0 / 2.4) - 0.055 };
+                }
             }
             "shade" => (r, g, b) = (r * v, g * v, b * v),
             "tint" => (r, g, b) = (1.0 - (1.0 - r) * v, 1.0 - (1.0 - g) * v, 1.0 - (1.0 - b) * v),
@@ -3271,10 +3283,17 @@ impl Reader<'_> {
     }
 
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
-    fn dml_effects(&self, sp_pr: Option<&El>) -> ShapeEffects {
+    fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
         let mut eff = ShapeEffects::default();
-        if let Some(g) = p.child("a:gradFill") {
+        // Direct fills, including noFill, override the theme's one-based style index.
+        let direct = p.elements().find(|e| matches!(e.local(), "solidFill" | "gradFill" | "noFill" | "blipFill" | "pattFill" | "grpFill"));
+        let fill = direct.map(|e| (e, None)).or_else(|| {
+            let r = style?.child("a:fillRef")?;
+            let idx = usize::try_from(r.int("idx")?).ok()?.checked_sub(1)?;
+            Some((self.fill_styles.as_ref()?.elements().nth(idx)?, self.dml_color(r, None)))
+        });
+        if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
             let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
             let mut stops: Vec<(f32, u32)> = g
                 .find("a:gsLst")
@@ -3282,7 +3301,7 @@ impl Reader<'_> {
                     l.children_named("a:gs")
                         .filter_map(|gs| {
                             let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
-                            let col = self.dml_color(gs, None)?;
+                            let col = self.dml_color(gs, placeholder)?;
                             Some((pos.clamp(0.0, 1.0), col))
                         })
                         .collect()
@@ -3434,7 +3453,7 @@ impl Reader<'_> {
             part.fill = self.dml_fill(sp_pr, style);
             part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
-            part.effects = self.dml_effects(sp_pr);
+            part.effects = self.dml_effects(sp_pr, style);
             let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
