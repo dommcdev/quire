@@ -93,8 +93,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
             settings.footnote_layout_like_ww8 |= c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
             settings.tab_over_margin |= c.child("w:tabOverMargin").is_some_and(|e| e.on());
+            let mut override_table = None;
             for s in c.children_named("w:compatSetting") {
                 match s.attr("w:name") {
+                    Some("overrideTableStyleFontSizeAndJustification") => override_table = Some(s.on()),
                     Some("compatibilityMode") => {
                         settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
                         settings.no_compat_mode = false;
@@ -104,6 +106,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     _ => {}
                 }
             }
+            settings.override_table_style_font_size_and_justification =
+                override_table.unwrap_or(!settings.no_compat_mode && settings.compat_mode >= 15);
         }
     }
     let raw_doc = pkg
@@ -731,6 +735,12 @@ impl Reader<'_> {
             st.source_xml = Some(s.to_xml().into());
             st.dirty = false;
             styles.push(st);
+        }
+        // Word still uses Normal for unstyled paragraphs when no default is marked.
+        if !styles.iter().any(|s| s.kind == StyleKind::Paragraph && s.is_default)
+            && let Some(normal) = styles.iter_mut().find(|s| s.kind == StyleKind::Paragraph && s.name.eq_ignore_ascii_case("Normal"))
+        {
+            normal.is_default = true;
         }
         let mut sheet = StyleSheet::new(default_chars, default_para, styles);
         sheet.defaults_xml = x.child("w:docDefaults").map(|d| d.to_xml().into());

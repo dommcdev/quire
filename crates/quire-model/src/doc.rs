@@ -1382,6 +1382,8 @@ pub struct Settings {
     pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
     pub compat_mode: u8,
+    /// `overrideTableStyleFontSizeAndJustification`: Normal's 12pt and left alignment win in tables.
+    pub override_table_style_font_size_and_justification: bool,
     /// `w:endnotePr/w:pos w:val="sectEnd"`: place endnotes at each section end instead of doc end.
     pub endnotes_at_section_end: bool,
     /// Custom footnote numbering format (`w:footnotePr/w:numFmt`), defaulting to decimal.
