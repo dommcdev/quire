@@ -526,6 +526,8 @@ pub enum BorderStyle {
     Dotted,
     Dashed,
     Thick,
+    Outset,
+    Inset,
 }
 
 impl BorderStyle {
@@ -542,6 +544,8 @@ impl BorderStyle {
             "dotted" => BorderStyle::Dotted,
             "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => BorderStyle::Dashed,
             "thick" => BorderStyle::Thick,
+            "outset" => BorderStyle::Outset,
+            "inset" => BorderStyle::Inset,
             _ => BorderStyle::Single,
         }
     }
@@ -560,6 +564,8 @@ impl BorderStyle {
             BorderStyle::Dotted => "dotted",
             BorderStyle::Dashed => "dashed",
             BorderStyle::Thick => "thick",
+            BorderStyle::Outset => "outset",
+            BorderStyle::Inset => "inset",
         }
     }
 }
