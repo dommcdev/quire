@@ -625,7 +625,9 @@ fn floating_images(
             let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
             (y, y)
         } else if in_cell_box.is_some() {
-            (top, top)
+            // Page and margin offsets start at the cell top, even on a later paragraph.
+            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { top };
+            (origin, origin)
         } else {
             match a.rel_y {
                 AnchorRel::Page => (0.0, fr.h),
@@ -658,9 +660,9 @@ fn floating_images(
         };
         let mut x = place(rx0, rx1, w, a.align_x, a.x) + turned.0;
         if let Some(cw) = in_cell_box {
-            // Keep cell-bound floats within the cell's horizontal extent when aligned or overflowing.
+            // An unwrapped offset can extend into the next cell.
             let max_x = fr.ox + (cw - w).max(0.0);
-            if a.align_x.is_some() || x + w > fr.ox + cw + 0.5 {
+            if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
                 x = x.clamp(fr.ox, max_x);
             }
         }
