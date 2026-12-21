@@ -409,6 +409,8 @@ pub enum AnchorRel {
     EndMargin,
     Column,
     Paragraph,
+    /// The top of the line the anchor is in.
+    Line,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

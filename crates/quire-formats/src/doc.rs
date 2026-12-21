@@ -995,6 +995,11 @@ impl Pictures<'_> {
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
+        for (k, at) in [2, 0, 3, 1].into_iter().enumerate() {
+            if let Some(d) = shape.wrap_dist[k] {
+                a.dist[at] = d.max(0) as i64;
+            }
+        }
         let align = |v: u32| match v {
             1 | 4 => Some(PosAlign::Start),
             2 => Some(PosAlign::Center),
@@ -1012,13 +1017,17 @@ impl Pictures<'_> {
                 _ => AnchorRel::Column,
             };
         }
-        // Vertically, aligned to the margin or page it sits so; aligned to its paragraph the
+        // Vertically, aligned to the margin, page or line it sits so; aligned to its paragraph the
         // FSPA already has where Word put it.
         if let Some(al) = shape.posv.and_then(align)
-            && matches!(shape.posrelv, Some(0) | Some(1))
+            && matches!(shape.posrelv, Some(0 | 1 | 3))
         {
             a.align_y = Some(al);
-            a.rel_y = if shape.posrelv == Some(1) { AnchorRel::Page } else { AnchorRel::Margin };
+            a.rel_y = match shape.posrelv {
+                Some(1) => AnchorRel::Page,
+                Some(3) => AnchorRel::Line,
+                _ => AnchorRel::Margin,
+            };
         }
         a
     }
