@@ -1733,12 +1733,25 @@ impl<'a> Paginator<'a> {
             _ => vlo + tf.y,
         };
         for mut it in items {
+            let (mut dx, mut dy) = (x, y);
             match &mut it {
                 Item::Para(pp) => pp.path[0] += range.start as u32,
-                Item::Image { src: Some(s), .. } | Item::Shape { src: Some(s), .. } => s.path[0] += range.start as u32,
+                Item::Image { src: Some(s), .. } => s.path[0] += range.start as u32,
+                Item::Shape { src: Some(s), drawing, .. } => {
+                    s.path[0] += range.start as u32;
+                    // A page offset is already absolute, even inside a positioned paragraph frame.
+                    if let Some(a) = &drawing.anchor {
+                        if a.rel_x == AnchorRel::Page && a.align_x.is_none() {
+                            dx = 0.0;
+                        }
+                        if a.rel_y == AnchorRel::Page && a.align_y.is_none() {
+                            dy = 0.0;
+                        }
+                    }
+                }
                 _ => {}
             }
-            self.push(offset(&it, x, y));
+            self.push(offset(&it, dx, dy));
         }
         if tf.wrap != "none" {
             self.excl.push(Excl {
