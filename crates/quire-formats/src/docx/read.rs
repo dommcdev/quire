@@ -2248,7 +2248,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
 
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], flip_h: bool, flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, flip_h: bool, flip_v: bool| -> ShapePart {
             let style = parse_css(el.attr("style"));
             let rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
@@ -2316,8 +2316,30 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 0.0
             };
 
+            let gradient = fill_el.filter(|f| f.attr("type") == Some("gradient")).and_then(|f| {
+                let start = fill?;
+                // VML zero runs upwards, ±90 runs left. Word scales the direction
+                // to the shape: at -45 the two opposite corners are equally mixed.
+                let a = f.attr("angle").and_then(parse_frac).unwrap_or(0.0).rem_euclid(180.0).to_radians();
+                let angle = (-a.cos() * aspect * rect[2]).atan2(-a.sin() * rect[3]).to_degrees();
+                let mut stops: Vec<_> = f.attr("colors").unwrap_or("").split(';').filter_map(|s| {
+                    let (pos, color) = s.trim().split_once(char::is_whitespace)?;
+                    let t = parse_frac(pos)?;
+                    let rgb = vml_color(color)?;
+                    (0.0..=1.0).contains(&t).then_some((t, (rgb << 8) | (start & 255)))
+                }).collect();
+                if stops.len() >= 2 {
+                    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+                } else {
+                    let rgb = vml_color(f.attr("color2").unwrap_or("white"))?;
+                    let opacity = f.attr("o:opacity2").and_then(parse_frac).unwrap_or(1.0);
+                    let end = (rgb << 8) | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                    stops = vec![(0.0, start), (1.0, end)];
+                }
+                Some(LinearGradient { angle, stops })
+            });
             let effects = ShapeEffects {
-                gradient: None,
+                gradient,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
@@ -2419,7 +2441,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
                     let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
                     let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, x2 < x1, y2 < y1));
+                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, x2 < x1, y2 < y1));
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2429,7 +2451,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let h = fnum("height").unwrap_or(dsh);
                     let (x0, y0) = (sx * lx + tx, sy * ly + ty);
                     let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, false, false));
+                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, false, false));
                 }
             }
             if parts.is_empty() {
@@ -2459,7 +2481,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             (cx, cy, 0, 0, false, false)
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
-        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], flip_h, flip_v);
+        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], cx as f32 / cy as f32, flip_h, flip_v);
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
