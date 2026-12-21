@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -512,6 +512,8 @@ struct Reader<'a> {
     pending_markers: Vec<MarkerKind>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
+    /// VML shape types (`v:shapetype`) by id: later shapes use them too.
+    vml_types: HashMap<String, El>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
 }
@@ -1933,9 +1935,50 @@ impl Reader<'_> {
         }
     }
 
+    /// Remembers the VML shape types `c` defines.
+    fn note_vml_types(&mut self, c: &El) {
+        let mut types = Vec::new();
+        c.find_all("v:shapetype", &mut types);
+        for t in types {
+            if let Some(id) = t.attr("id") {
+                self.vml_types.insert(id.to_owned(), t.clone());
+            }
+        }
+    }
+
+    /// The id of a VML shape's type. Only `v:shape` has one: Word ignores it on the others, like
+    /// `v:rect` (measured in Word).
+    fn vml_type(shape: &El) -> Option<&str> {
+        shape.attr("type").filter(|_| shape.name == "v:shape").map(|t| t.trim_start_matches('#'))
+    }
+
+    /// A VML shape's type number: its own `o:spt`, its type's, or the one in a built-in type's
+    /// name (`_x0000_t75` is a picture).
+    fn vml_spt(&self, shape: &El) -> Option<i64> {
+        shape.int("o:spt").or_else(|| {
+            let id = Self::vml_type(shape)?;
+            self.vml_types.get(id).and_then(|t| t.int("o:spt")).or_else(|| id.strip_prefix("_x0000_t")?.parse().ok())
+        })
+    }
+
+    /// A VML shape's own attribute, or its shape type's.
+    fn vml_attr<'e>(&'e self, shape: &'e El, name: &str) -> Option<&'e str> {
+        shape.attr(name).or_else(|| self.vml_types.get(Self::vml_type(shape)?)?.attr(name))
+    }
+
+    /// Whether a VML shape is `filled` or `stroked`. Without a word from it or its type it is,
+    /// except the built-in picture type (measured in Word).
+    fn vml_on(&self, shape: &El, name: &str) -> bool {
+        match self.vml_attr(shape, name) {
+            Some(v) => !(v == "f" || v.eq_ignore_ascii_case("false")),
+            None => self.vml_spt(shape) != Some(75),
+        }
+    }
+
     /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
     /// `v:imagedata`. Kept verbatim for saving; positioned shapes become floating images.
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
+        self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
@@ -2013,7 +2056,9 @@ impl Reader<'_> {
             Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
             None => v.parse::<f32>().ok(),
         });
-        let adjust = ImageAdjust { transparency: 0.0, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        // The picture shows its fill through transparent parts, but never its outline (measured in Word).
+        let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
+        let adjust = ImageAdjust { transparency: 0.0, back, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2145,6 +2190,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     /// `v:line`, `v:shape`, `v:group` inside `w:pict`). Kept verbatim in `source_xml` for lossless
     /// round-trip while rendering geometry, fill/stroke/dash/arrows, and `v:textbox/w:txbxContent`.
     fn read_vml_shape(&mut self, c: &El) -> Option<Drawing> {
+        self.note_vml_types(c);
         let parse_css = |s: Option<&str>| -> Vec<(String, String)> {
             s.unwrap_or("")
                 .split(';')
@@ -2306,24 +2352,18 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    let spt = el.int("o:spt").or_else(|| {
-                        let ty = el.attr("type")?.trim_start_matches('#');
-                        c.elements()
-                            .find(|ch| ch.name == "v:shapetype" && ch.attr("id") == Some(ty))
-                            .and_then(|st| st.int("o:spt"))
-                    });
-                    Geom::Preset(spt_preset(spt.unwrap_or(1)).into(), Vec::new())
+                    Geom::Preset(spt_preset(this.vml_spt(el).unwrap_or(1)).into(), Vec::new())
                 }
             };
 
             let fill_el = el.child("v:fill");
             let filled = !is_line
-                && !el.attr("filled").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+                && this.vml_on(el, "filled")
                 && !fill_el.and_then(|f| f.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
             let fill = if filled {
                 let rgb = fill_el
                     .and_then(|f| f.attr("color"))
-                    .or_else(|| el.attr("fillcolor"))
+                    .or_else(|| this.vml_attr(el, "fillcolor"))
                     .and_then(vml_color)
                     .unwrap_or(0xFFFFFF);
                 let alpha = (fill_el.and_then(|f| f.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -2333,12 +2373,12 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
 
             let stroke_el = el.child("v:stroke");
-            let stroked = !el.attr("stroked").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"))
+            let stroked = this.vml_on(el, "stroked")
                 && !stroke_el.and_then(|s| s.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
             let line = if stroked {
                 let rgb = stroke_el
                     .and_then(|s| s.attr("color"))
-                    .or_else(|| el.attr("strokecolor"))
+                    .or_else(|| this.vml_attr(el, "strokecolor"))
                     .and_then(vml_color)
                     .unwrap_or(0x000000);
                 let alpha = (stroke_el.and_then(|s| s.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -2349,7 +2389,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let line_w = if stroked {
                 stroke_el
                     .and_then(|s| s.attr("weight"))
-                    .or_else(|| el.attr("strokeweight"))
+                    .or_else(|| this.vml_attr(el, "strokeweight"))
                     .and_then(units::parse_length_twips)
                     .map(units::twips_to_pt)
                     .unwrap_or(0.75)
