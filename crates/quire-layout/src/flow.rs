@@ -358,6 +358,8 @@ fn floating_images(
             match a.rel_x {
                 AnchorRel::Page => (0.0, fr.w),
                 AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
+                AnchorRel::StartMargin => (0.0, fr.ml),
+                AnchorRel::EndMargin => (fr.w - fr.mr, fr.w),
                 AnchorRel::Column | AnchorRel::Paragraph => (col.0, col.0 + col.1),
             }
         };
@@ -367,6 +369,8 @@ fn floating_images(
             match a.rel_y {
                 AnchorRel::Page => (0.0, fr.h),
                 AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
+                AnchorRel::StartMargin => (0.0, fr.mt),
+                AnchorRel::EndMargin => (fr.h - fr.mb, fr.h),
                 _ => (top, top),
             }
         };

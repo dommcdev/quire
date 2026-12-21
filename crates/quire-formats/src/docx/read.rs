@@ -1912,6 +1912,8 @@ impl Reader<'_> {
         let cy = len("height").or_else(|| c.int("w:dyaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
         let anchor = (get("position") == Some("absolute")).then(|| {
             let rel = |k: &str, para: AnchorRel| match get(k) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("text") => para,
@@ -2045,6 +2047,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             _ => None,
         };
         let rel = |k: &str, para: AnchorRel| match get(k) {
+            Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+            Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
             Some("page") => AnchorRel::Page,
             Some("margin") => AnchorRel::Margin,
             _ => para,
@@ -2137,6 +2141,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             }
             let wrap_el = el.find("w10:wrap");
             let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("column") => AnchorRel::Column,
@@ -2603,7 +2609,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 let Some(p) = container.child(name).or_else(alt) else { return (AnchorRel::Column, 0, None) };
                 let rel = match p.attr("relativeFrom") {
                     Some("page") => AnchorRel::Page,
-                    Some("margin" | "leftMargin" | "rightMargin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+                    Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
+                    Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
+                    Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
                     Some("paragraph" | "line") => AnchorRel::Paragraph,
                     _ => AnchorRel::Column,
                 };
