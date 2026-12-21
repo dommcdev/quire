@@ -995,6 +995,13 @@ impl Pictures<'_> {
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
+        // OfficeArt can specify the origin of an absolute FSPA offset even without alignment.
+        if shape.posrelh == Some(1) {
+            a.rel_x = AnchorRel::Page;
+        }
+        if shape.posrelv == Some(1) {
+            a.rel_y = AnchorRel::Page;
+        }
         for (k, at) in [2, 0, 3, 1].into_iter().enumerate() {
             if let Some(d) = shape.wrap_dist[k] {
                 a.dist[at] = d.max(0) as i64;
