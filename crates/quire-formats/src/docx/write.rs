@@ -199,6 +199,10 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }
     onoff("w:rtl", c.rtl, &mut k);
+    if let Some(r) = &c.mark_move {
+        let tag = if r.kind == RevKind::Delete { "w:moveFrom" } else { "w:moveTo" };
+        k.push((tag, format!("<{tag}{}/>", rev_attrs(r))));
+    }
     if let Some(fc) = &c.format_change {
         let mut prev = (*fc.prev).clone();
         prev.format_change = None;
