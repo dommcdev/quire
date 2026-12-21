@@ -566,6 +566,9 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
     if s.title_page {
         k.push(("w:titlePg", "<w:titlePg/>".into()));
     }
+    if s.rtl_gutter {
+        k.push(("w:rtlGutter", "<w:rtlGutter/>".into()));
+    }
     let mut out = String::new();
     let mut known = vec![
         ("w:headerReference", String::new()),
@@ -577,6 +580,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         ("w:pgNumType", String::new()),
         ("w:cols", String::new()),
         ("w:titlePg", String::new()),
+        ("w:rtlGutter", String::new()),
     ];
     // Line numbering that's off (no w:countBy) is kept verbatim in `extra`.
     if s.line_numbers.is_some() {

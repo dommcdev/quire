@@ -1696,6 +1696,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0xB017 => s.header_dist = w,
                     0xB018 => s.footer_dist = w,
                     0xB025 => s.gutter = w,
+                    0x322A => s.rtl_gutter = b != 0, // sprmSFRTLGutter
                     0x301D => s.landscape = b == 2,
                     0x500B => s.columns = (w as u16 + 1).clamp(1, 16),
                     0x900C => s.column_space = w,

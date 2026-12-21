@@ -1010,6 +1010,8 @@ pub struct Section {
     pub header_dist: Twips,
     pub footer_dist: Twips,
     pub gutter: Twips,
+    /// Bind on the right before mirroring, independently of section text direction.
+    pub rtl_gutter: bool,
     pub columns: u16,
     pub column_space: Twips,
     /// Draw a vertical separator line between columns (`w:cols/@w:sep`).
@@ -1081,6 +1083,7 @@ impl Default for Section {
             header_dist: 720,
             footer_dist: 720,
             gutter: 0,
+            rtl_gutter: false,
             columns: 1,
             column_space: 720,
             column_sep: false,
@@ -1121,7 +1124,7 @@ impl Section {
         };
         if gutter_at_top {
             (ml, mr, self.margin_top + self.gutter, self.margin_bottom)
-        } else if mirror_margins && even_page {
+        } else if self.rtl_gutter != (mirror_margins && even_page) {
             (ml, mr + self.gutter, self.margin_top, self.margin_bottom)
         } else {
             (ml + self.gutter, mr, self.margin_top, self.margin_bottom)
