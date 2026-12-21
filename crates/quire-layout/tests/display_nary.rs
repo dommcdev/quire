@@ -82,3 +82,48 @@ fn inline_triple_integral_in_text_paragraph_stays_text_size() {
         .unwrap();
     assert!((isz - 12.0).abs() < 0.01, "inline triple integral size: {isz}");
 }
+
+#[test]
+fn display_sum_and_grown_inline_sum_match_word_metrics() {
+    // Standalone display sum uses 1.90 em glyph (15.9 pt wide at 12 pt) with limits above/below.
+    let disp_xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath>"#;
+    let (_, _, parts) = layout_math("", disp_xml);
+    let at = |s: &str| {
+        parts
+            .iter()
+            .find_map(|(x, y, p)| match p {
+                Piece::Text(t, st) if &**t == s => Some((*x, *y, st.size)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (_, ny, _) = at("𝑛");
+    let (_, iy, _) = at("𝑖");
+    let (_, _, ssz) = at("∑");
+    assert!(ssz > 18.0, "display sum should scale above text size: {ssz}");
+    // Word: n baseline 17.76 pt above x baseline; i baseline 15.36 pt below x baseline at 12 pt.
+    assert!((ny + 17.76).abs() < 0.5, "upper limit y: {ny}");
+    assert!((iy - 15.36).abs() < 0.5, "lower limit y: {iy}");
+
+    // Inline sum with m:grow="1" grows to display size beside a tall operand (noBar fraction),
+    // keeping subSup limits beside it at -1.08 / +0.77 em.
+    let grow_xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∑"/><m:grow m:val="1"/></m:naryPr><m:sub><m:r><m:t>k</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n</m:t></m:r></m:num><m:den><m:r><m:t>k</m:t></m:r></m:den></m:f></m:e></m:d></m:e></m:nary></m:oMath>"#;
+    let (_, _, gparts) = layout_math("Text ", grow_xml);
+    let (sx, _, gsz) = gparts
+        .iter()
+        .find_map(|(x, y, p)| match p {
+            Piece::Text(t, st) if &**t == "∑" => Some((*x, *y, st.size)),
+            _ => None,
+        })
+        .unwrap();
+    let (nx, ny) = gparts
+        .iter()
+        .find_map(|(x, y, p)| match p {
+            Piece::Text(t, _) if &**t == "𝑛" => Some((*x, *y)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(gsz > 18.0, "grown inline sum should scale above text size: {gsz}");
+    assert!((nx - sx - 15.9).abs() < 0.2, "sup x beside grown sum: {}", nx - sx);
+    assert!((ny + 12.96).abs() < 0.2, "sup y beside grown sum: {ny}");
+}

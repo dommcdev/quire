@@ -565,13 +565,18 @@ impl MathCx<'_> {
                 let lim_loc = if self.inline { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
+                let grow = pr.and_then(|p| p.val("m:grow")).is_some_and(|v| matches!(v, "1" | "on" | "true"));
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
                 let sup = if hide_sup { MathBox::default() } else { self.sub(n, "m:sup", script) };
                 let e = self.sub(n, "m:e", size);
+                let (e_asc, e_desc) = self.ink(&e);
+                let grown_inline = self.inline && grow && (e_asc + e_desc) > size * 1.1;
+                let big_op = !self.inline || grown_inline;
 
-                // Display integrals in Cambria Math are 2.30 em tall (-1.36 em..+0.94 em around
-                // the baseline) with single/double/triple widths 0.807 / 1.204 / 1.602 em.
-                let (op, oy, op_asc, op_desc) = if !self.inline && integral {
+                // Display (or grown inline) operators in Cambria Math: integrals are 2.30 em tall
+                // (-1.36..+0.94 em) with widths 0.807 / 1.204 / 1.602 em; large non-integral
+                // operators (∑, ∏, …) are 1.90 em tall centered on the math axis (-1.24..+0.66 em).
+                let (op, oy, op_asc, op_desc) = if big_op && integral {
                     let target_h = size * 2.30;
                     let target_w = size * match chr.as_str() {
                         "∫" | "∮" => 0.807,
@@ -589,35 +594,53 @@ impl MathCx<'_> {
                     let mut op = MathBox { w: target_w, asc: size * 1.36, desc: size * 0.94, ..Default::default() };
                     op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
                     (op, oy, size * 1.36, size * 0.94)
-                } else {
-                    // The operator's size, from its ink (measured in Word, 11 pt text): a sum is
-                    // 10.9 pt tall in a line of text and 18 pt displayed, a single integral 14.9 pt
-                    // inline; a triple integral sits at the text's size inline.
-                    let factor = match (self.inline, integral, chr.as_str()) {
-                        (true, _, "∫") => 1.25,
-                        (true, _, _) => 1.0,
-                        (false, true, _) => 1.5,
-                        (false, false, _) => 1.65,
+                } else if big_op {
+                    let target_h = size * 1.90;
+                    let mut st = self.style(size, false, false);
+                    let natural = self.text_ink(&chr, &st).map_or(size * 1.0, |ink| (ink.y_max - ink.y_min).max(1.0));
+                    st = self.style(size * target_h / natural, false, false);
+                    let raw_w = self.shaper.measure(&chr, &st).max(1.0);
+                    let target_w = match chr.as_str() {
+                        "∑" => size * 15.9 / 12.0,
+                        "∏" => size * 18.0 / 12.0,
+                        _ => raw_w,
                     };
-                    let mut op = self.text(&chr, size * factor, false, false);
+                    st.scale_x = (target_w / raw_w).min(1.0);
+                    let oy = self.text_ink(&chr, &st).map_or(size * 0.12, |ink| {
+                        (ink.y_min + ink.y_max) * 0.5 - axis
+                    });
+                    let mut op = MathBox { w: target_w, asc: size * 1.24, desc: size * 0.66, ..Default::default() };
+                    op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
+                    (op, oy, size * 1.24, size * 0.66)
+                } else {
+                    // Inline operators (measured in Word, 11 pt text): a sum is 10.9 pt tall, a
+                    // single integral 14.9 pt, and a triple integral sits at the text's size.
+                    let factor = if chr == "∫" { 1.25 } else { 1.0 };
+                    let op = self.text(&chr, size * factor, false, false);
                     let oy = size * 0.12;
-                    let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
-                    if empty_operand && chr == "∑" {
-                        // Cambria Math's display variant at 12 pt, without the upper slot.
-                        op.w = size * 15.9 / 12.0;
-                        op.asc = size * 16.70 / 12.0 + oy;
-                    }
                     let (oa, od) = (op.asc - oy, op.desc + oy);
                     (op, oy, oa, od)
                 };
                 let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
                 let mut b = MathBox::default();
                 if lim_loc == "undOvr" {
+                    let (sup_asc, sup_desc) = self.ink(&sup);
+                    let (sub_asc, sub_desc) = self.ink(&sub);
                     let w = op.w.max(sub.w).max(sup.w);
                     let (ow, sw, uw) = (op.w, sub.w, sup.w);
                     b.w = w;
-                    b.asc = op_asc + if sup.w > 0.0 { sup.asc + sup.desc + size * 0.05 } else { 0.0 };
-                    b.desc = op_desc + if sub.w > 0.0 { sub.asc + sub.desc + size * 0.05 } else { 0.0 };
+                    let sup_y = -(op_asc + (size * 0.24).max(sup_desc + size * 0.08));
+                    let sub_y = op_desc + (size * 0.62).max(sub_asc + size * 0.08);
+                    b.asc = if sup.w > 0.0 {
+                        -sup_y + sup_asc + size * 0.12
+                    } else {
+                        op_asc + size * 0.15
+                    };
+                    b.desc = if sub.w > 0.0 {
+                        sub_y + sub_desc
+                    } else {
+                        op_desc
+                    };
                     if empty_operand {
                         // Word at 12 pt: hiding the empty upper slot moves the baseline
                         // from 26.18 to 16.70 pt below the line top.
@@ -628,18 +651,21 @@ impl MathCx<'_> {
                             b.desc += size * 9.48 / 12.0;
                         }
                     }
-                    let (sup_y, sub_y) = (-op_asc - size * 0.05 - sup.desc, op_desc + size * 0.05 + sub.asc);
                     b.add(op, (w - ow) / 2.0, oy);
-                    b.add(sup, (w - uw) / 2.0, sup_y);
-                    b.add(sub, (w - sw) / 2.0, sub_y);
-                } else if !self.inline && integral {
-                    // Display integral subSup limits (measured in Word, 12 pt): superscript starts
-                    // at the integral's right edge at -1.14 em; subscript is tucked 0.37 em left
-                    // at +0.95 em; an unhidden empty superscript still reserves a 0.63 em slot.
+                    if !sup.parts.is_empty() {
+                        b.add(sup, (w - uw) / 2.0, sup_y);
+                    }
+                    if !sub.parts.is_empty() {
+                        b.add(sub, (w - sw) / 2.0, sub_y);
+                    }
+                } else if big_op {
+                    // Display integral or grown inline operator subSup limits (measured in Word, 12 pt):
+                    // integral superscript starts at op.w at -1.14 em and subscript is tucked 0.37 em
+                    // left at +0.95 em; grown non-integral limits sit at op.w at -1.08 / +0.77 em.
                     let (sup_asc, _) = self.ink(&sup);
                     let (_, sub_desc) = self.ink(&sub);
                     let sup_x = op.w;
-                    let sub_x = (op.w - size * 0.37).max(0.0);
+                    let sub_x = if integral { (op.w - size * 0.37).max(0.0) } else { op.w };
                     let sup_slot_w = if sup.w > 0.0 {
                         sup.w
                     } else if !hide_sup {
@@ -654,12 +680,12 @@ impl MathCx<'_> {
                     } else {
                         0.0
                     };
-                    let up = size * 1.14;
-                    let down = size * 0.95;
+                    let up = size * if integral { 1.14 } else { 1.08 };
+                    let down = size * if integral { 0.95 } else { 0.77 };
                     b.w = op.w.max(sup_x + sup_slot_w).max(sub_x + sub_slot_w);
-                    let sup_top = if !hide_sup { up + sup_asc.max(size * 0.50) + size * 0.18 } else { 0.0 };
+                    let sup_top = if !hide_sup { up + sup_asc.max(size * 0.50) + size * 0.16 } else { 0.0 };
                     b.asc = (op_asc + size * 0.16).max(sup_top);
-                    b.desc = op_desc.max(if !hide_sub { down + sub_desc.max(size * 0.10) } else { 0.0 });
+                    b.desc = op_desc.max(if !hide_sub { down + sub_desc } else { 0.0 });
                     b.add(op, 0.0, oy);
                     if !sup.parts.is_empty() {
                         b.add(sup, sup_x, -up);
