@@ -1879,7 +1879,9 @@ impl Reader<'_> {
                 }
                 "w:drawing" => {
                     let at = p.len();
-                    if let Some(img) = self.read_drawing(c) {
+                    if drawing_hidden(c) {
+                        p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                    } else if let Some(img) = self.read_drawing(c) {
                         p.insert_object(at, Inline::Image(img), &props);
                     } else if let Some(sh) = self.read_shape_drawing(c, c) {
                         p.insert_object(at, Inline::Shape(Arc::new(sh)), &props);
@@ -1906,6 +1908,9 @@ impl Reader<'_> {
                     let fallback = c.child("mc:Fallback");
                     let mut read_branch = |branch: &El| -> Option<Inline> {
                         if let Some(d) = branch.find("w:drawing") {
+                            if drawing_hidden(d) {
+                                return Some(Inline::Opaque(c.to_xml().into()));
+                            }
                             if let Some(mut img) = self.read_drawing(d) {
                                 img.source_xml = Some(c.to_xml().into());
                                 return Some(Inline::Image(img));
@@ -2028,6 +2033,9 @@ impl Reader<'_> {
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
         self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
@@ -2129,6 +2137,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     fn read_vml_textpath(c: &El) -> Option<Drawing> {
         let shape = c.find("v:shape")?;
         let tp = shape.find("v:textpath")?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
         let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
         let style = css(shape.attr("style"));
@@ -2545,6 +2556,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
 
         // 1. VML group (`v:group`) containing multiple child shapes.
         if let Some(grp) = c.elements().find(|ch| ch.name == "v:group") {
+            if vml_hidden(grp) {
+                return None;
+            }
             let style = parse_css(grp.attr("style"));
             let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
             if cx <= 0 || cy <= 0 {
@@ -2569,6 +2583,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     .map(|ch| (ch, (gw0 / 2.0, gh0 / 2.0), (gw0, gh0), [ox, oy, sw, sh], root_orient)),
             );
             while let Some((el, (gcx, gcy), (gw, gh), [dox, doy, dsw, dsh], orient)) = stack.pop() {
+                if vml_hidden(el) {
+                    continue;
+                }
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2643,6 +2660,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let shape = c
             .elements()
             .find(|ch| matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let style = parse_css(shape.attr("style"));
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
@@ -3631,6 +3651,19 @@ impl Reader<'_> {
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
     }
+}
+
+fn drawing_hidden(d: &El) -> bool {
+    let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
+    matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+// Hidden VML stays in the original XML for round-trip, without a painted object.
+fn vml_hidden(el: &El) -> bool {
+    el.attr("style").unwrap_or("").rsplit(';')
+        .filter_map(|kv| kv.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("visibility"))
+        .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("hidden"))
 }
 
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
