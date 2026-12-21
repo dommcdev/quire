@@ -2409,7 +2409,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
 
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, line_flip_h: bool, line_flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], (box_w, box_h): (f32, f32), line_flip_h: bool, line_flip_v: bool| -> ShapePart {
+            let aspect = box_w / box_h.max(1e-3);
             let style = parse_css(el.attr("style"));
             let css_rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
@@ -2428,7 +2429,15 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    vml_path(el).unwrap_or_else(|| Geom::Preset(crate::officeart::preset_name(this.vml_spt(el).unwrap_or(1) as u16).into(), Vec::new()))
+                    let st = Self::vml_type(el).and_then(|id| this.vml_types.get(id));
+                    vml_path(el, st).unwrap_or_else(|| {
+                        let s = crate::officeart::Shape {
+                            kind: this.vml_spt(el).unwrap_or(1) as u16,
+                            adj: vml_adjs(el, st),
+                            ..Default::default()
+                        };
+                        crate::officeart::geom(&s, box_w * rect[2], box_h * rect[3])
+                    })
                 }
             };
 
@@ -2630,7 +2639,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
                     let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
-                    build_part(self, el, r, gw0 / gh0, lx2 < lx1, ly2 < ly1)
+                    build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), lx2 < lx1, ly2 < ly1)
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2642,10 +2651,10 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let lcy = ((ly + h / 2.0 - doy) / dsh - 0.5) * gh;
                     let (dx, dy) = apply_orient(orient, lcx, lcy);
                     let (pcx, pcy) = (gcx + dx, gcy + dy);
-                    let rw = ((w / dsw * gw).abs() / gw0).max(0.002);
-                    let rh = ((h / dsh * gh).abs() / gh0).max(0.002);
+                    let rw = ((w / dsw * gw).abs() / gw0).max(0.0);
+                    let rh = ((h / dsh * gh).abs() / gh0).max(0.0);
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
-                    build_part(self, el, r, gw0 / gh0, false, false)
+                    build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), false, false)
                 };
                 let (rot, flip_h, flip_v) = compose_orient(orient, (part.rot, part.flip_h, part.flip_v));
                 part.rot = rot;
@@ -2683,7 +2692,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             (cx, cy, 0, 0, false, false)
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
-        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], cx as f32 / cy as f32, flip_h, flip_v);
+        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
@@ -3722,16 +3731,154 @@ mod vml_wrap_tests {
     }
 }
 
-/// Numeric VML paths. Leave formula references and unsupported commands to the preset.
-fn vml_path(el: &El) -> Option<Geom> {
+/// VML `adj` values from a shape and its `v:shapetype`, where a shape's non-empty entries override
+/// its type's defaults and omitted entries inherit them (measured in Word).
+fn vml_adjs(el: &El, st: Option<&El>) -> [Option<i32>; 8] {
+    let mut out = [None; 8];
+    for src in [st.and_then(|t| t.attr("adj")), el.attr("adj")].into_iter().flatten() {
+        for (i, tok) in src.split(',').enumerate().take(8) {
+            if let Ok(v) = tok.trim().parse::<i32>() {
+                out[i] = Some(v);
+            }
+        }
+    }
+    out
+}
+
+/// Evaluates VML `<v:formulas>` against `adjs` and the shape's `coordsize` (`w`, `h`).
+fn eval_vml_formulas(el: &El, st: Option<&El>, adjs: &[Option<i32>; 8], w: f64, h: f64) -> Vec<Option<f64>> {
+    let Some(fs) = el.child("v:formulas").or_else(|| st.and_then(|t| t.child("v:formulas"))) else {
+        return Vec::new();
+    };
+    let mut vals: Vec<Option<f64>> = Vec::new();
+    for f in fs.elements().filter(|e| e.name == "v:f") {
+        let mut toks = f.attr("eqn").unwrap_or("").split_ascii_whitespace();
+        let op = toks.next().unwrap_or("");
+        let mut arg = |vals: &[Option<f64>]| -> Option<f64> {
+            let t = toks.next()?;
+            if let Some(i) = t.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+                Some(adjs.get(i).copied().flatten().unwrap_or(0) as f64)
+            } else if let Some(i) = t.strip_prefix('@').and_then(|n| n.parse::<usize>().ok()) {
+                vals.get(i).copied().flatten()
+            } else {
+                match t {
+                    "width" => Some(w),
+                    "height" => Some(h),
+                    "xcenter" => Some(w / 2.0),
+                    "ycenter" => Some(h / 2.0),
+                    _ => t.parse::<f64>().ok(),
+                }
+            }
+        };
+        let res = match op {
+            "val" => arg(&vals),
+            "sum" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a + b - c))),
+            "prod" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if c != 0.0 { a * b / c } else { 0.0 }))),
+            "mid" => arg(&vals).and_then(|a| arg(&vals).map(|b| (a + b) / 2.0)),
+            "abs" => arg(&vals).map(f64::abs),
+            "min" => arg(&vals).and_then(|a| arg(&vals).map(|b| a.min(b))),
+            "max" => arg(&vals).and_then(|a| arg(&vals).map(|b| a.max(b))),
+            "if" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if a > 0.0 { b } else { c }))),
+            "mod" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| (a * a + b * b + c * c).sqrt()))),
+            "atan2" => arg(&vals).and_then(|a| arg(&vals).map(|b| b.atan2(a).to_degrees() * 65536.0)),
+            "sin" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().sin())),
+            "cos" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().cos())),
+            "cosatan2" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a * c.atan2(b).cos()))),
+            "sinatan2" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a * c.atan2(b).sin()))),
+            "sqrt" => arg(&vals).map(|a| a.max(0.0).sqrt()),
+            "sumangle" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a + (b - c) * 65536.0))),
+            "ellipse" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if b != 0.0 { c * (1.0 - (a / b).powi(2)).max(0.0).sqrt() } else { 0.0 }))),
+            "tan" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().tan())),
+            _ => None,
+        };
+        vals.push(res);
+    }
+    vals
+}
+
+/// Parses VML path parameter list where `,` separates values (omitted values are `0`) and `@N`/`#N`
+/// or a leading sign starts a new value even without a preceding comma.
+fn parse_vml_path_args(raw: &str, formulas: &[Option<f64>], adjs: &[Option<i32>; 8]) -> Option<Vec<f32>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(Vec::new());
+    }
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    let mut need_val = true;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        match bytes[i] {
+            b',' => {
+                if need_val {
+                    out.push(0.0);
+                }
+                i += 1;
+                need_val = true;
+            }
+            b'@' | b'#' => {
+                let kind = bytes[i];
+                i += 1;
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let idx: usize = raw[start..i].parse().ok()?;
+                let v = if kind == b'@' {
+                    formulas.get(idx)?.as_ref().copied()?
+                } else {
+                    adjs.get(idx).copied().flatten().unwrap_or(0) as f64
+                };
+                out.push(v as f32);
+                need_val = false;
+            }
+            b'-' | b'+' | b'0'..=b'9' => {
+                let start = i;
+                if matches!(bytes[i], b'-' | b'+') {
+                    i += 1;
+                }
+                let digits = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == digits {
+                    return None;
+                }
+                out.push(raw[start..i].parse::<i32>().ok()? as f32);
+                need_val = false;
+            }
+            _ => return None,
+        }
+    }
+    if need_val {
+        out.push(0.0);
+    }
+    Some(out)
+}
+
+/// VML path from a shape or its `v:shapetype`, evaluating `v:formulas` and `adj`.
+/// Leaves unsupported commands or unresolved formulas to the preset fallback.
+fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
     use std::fmt::Write;
-    let mut s = el.attr("path").or_else(|| el.child("v:path")?.attr("v"))?.trim();
+    let own_path = el.attr("path").or_else(|| el.child("v:path").and_then(|p| p.attr("v")));
+    let mut s = own_path.or_else(|| st.and_then(|t| t.attr("path").or_else(|| t.child("v:path").and_then(|p| p.attr("v")))))?.trim();
     let pair = |s: &str| {
         let (x, y) = s.split_once(',')?;
         Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
     };
-    let (w, h) = pair(el.attr("coordsize").unwrap_or("21600,21600"))?;
-    let (ox, oy) = pair(el.attr("coordorigin").unwrap_or("0,0"))?;
+    let (w, h) = pair(el.attr("coordsize").or_else(|| st.and_then(|t| t.attr("coordsize"))).unwrap_or("21600,21600"))?;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let (ox, oy) = pair(el.attr("coordorigin").or_else(|| st.and_then(|t| t.attr("coordorigin"))).unwrap_or("0,0"))?;
+    let adjs = vml_adjs(el, st);
+    let formulas = eval_vml_formulas(el, st, &adjs, w as f64, h as f64);
     let mut paths = Vec::new();
     let mut d = String::new();
     let (mut fill, mut stroke) = (true, true);
@@ -3751,22 +3898,19 @@ fn vml_path(el: &El) -> Option<Geom> {
             }
             _ => {
                 let end = s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len());
-                // Leading, doubled and trailing commas denote omitted zero coordinates.
-                let mut args = s[..end].split(',').map(|v| match v.trim() {
-                    "" => Some(0.),
-                    v => v.parse::<i32>().ok().map(|n| n as f32),
-                });
+                let vals = parse_vml_path_args(&s[..end], &formulas, &adjs)?;
                 s = &s[end..];
+                let mut args = vals.into_iter();
                 while let Some(a) = args.next() {
-                    let (a, b) = (a?, args.next()??);
+                    let b = args.next()?;
                     if matches!(cmd, "ar" | "wr") {
                         // The last two pairs are rays from the ellipse centre.
-                        let (rx, ry) = ((args.next()?? - a) / 2., (args.next()?? - b) / 2.);
+                        let (rx, ry) = ((args.next()? - a) / 2., (args.next()? - b) / 2.);
                         if rx <= 0. || ry <= 0. { return None; }
                         let (cx, cy) = (a + rx, b + ry);
                         let angle = |u: f32, v: f32| ((v - cy) / ry).atan2((u - cx) / rx);
-                        let start = angle(args.next()??, args.next()??);
-                        let end = angle(args.next()??, args.next()??);
+                        let start = angle(args.next()?, args.next()?);
+                        let end = angle(args.next()?, args.next()?);
                         let dir = if cmd == "wr" { 1. } else { -1. };
                         let sweep = dir * ((end - start) * dir).rem_euclid(std::f32::consts::TAU);
                         // Match DrawingML's ten-degree arc subdivision.
