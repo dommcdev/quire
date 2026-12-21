@@ -1010,6 +1010,8 @@ pub struct Section {
     pub header_dist: Twips,
     pub footer_dist: Twips,
     pub gutter: Twips,
+    /// Bind on the right before mirroring, independently of section text direction.
+    pub rtl_gutter: bool,
     pub columns: u16,
     pub column_space: Twips,
     /// Draw a vertical separator line between columns (`w:cols/@w:sep`).
@@ -1081,6 +1083,7 @@ impl Default for Section {
             header_dist: 720,
             footer_dist: 720,
             gutter: 0,
+            rtl_gutter: false,
             columns: 1,
             column_space: 720,
             column_sep: false,
@@ -1121,7 +1124,7 @@ impl Section {
         };
         if gutter_at_top {
             (ml, mr, self.margin_top + self.gutter, self.margin_bottom)
-        } else if mirror_margins && even_page {
+        } else if self.rtl_gutter != (mirror_margins && even_page) {
             (ml, mr + self.gutter, self.margin_top, self.margin_bottom)
         } else {
             (ml + self.gutter, mr, self.margin_top, self.margin_bottom)
@@ -1409,6 +1412,11 @@ impl Settings {
     pub fn page_color(&self) -> Option<Rgb> {
         self.background.filter(|_| !self.hide_background)
     }
+
+    /// Word exports the page colour to PDF even when `w:displayBackgroundShape` is off.
+    pub fn print_page_color(&self) -> Option<Rgb> {
+        self.background
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1422,6 +1430,9 @@ pub struct Settings {
     pub gutter_at_top: bool,
     /// Page colour (`w:background`).
     pub background: Option<Rgb>,
+    /// Original VML page fill and its optional bitmap tile (media name, width and height in points).
+    pub background_vml: Option<Arc<str>>,
+    pub background_tile: Option<(Arc<str>, f32, f32)>,
     /// The page colour is set but not shown (no `w:displayBackgroundShape`), as Word does.
     pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).

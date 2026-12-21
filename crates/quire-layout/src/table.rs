@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, offset, row_mark_style};
+use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, row_mark_style, table_offset};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -18,10 +18,8 @@ pub struct RowOut {
 pub struct TableOut {
     /// Offset of the table's left edge from the column.
     pub x: f32,
-    /// First cell's left margin (points), used for legacy floating-table alignment.
-    pub first_ml: f32,
-    /// True when `x` already subtracted `first_ml` under legacy `w:tblInd`.
-    pub legacy_ml_shifted: bool,
+    /// Adjustment to the anchor position for a floating table.
+    pub float_shift: f32,
     /// Grid column edges from the table's left edge (points), and the scale from the model's
     /// grid widths to these.
     pub edges: Vec<f32>,
@@ -523,18 +521,31 @@ fn layout_table_inner(
         first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| edge_width(b) / 2.0)
     };
     let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, side_margin);
-    let legacy_ml_shifted = legacy && indent.is_some() && !matches!(align, Some(Align::Center | Align::Right));
+    let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
+    // Before Word 2013 floating tables align the outer cells' text edges to the
+    // anchor. The indent moves only the left edge, hence half its effect at center.
+    let float_shift = if legacy && let Some(f) = &t.props.float {
+        let left = pt(indent.unwrap_or(0) as i16 as i32) - first_ml;
+        match f.x_align {
+            Some(PosAlign::Center) => (left + last_mr) / 2.0,
+            Some(PosAlign::End) => last_mr,
+            _ => left,
+        }
+    } else {
+        0.0
+    };
     let x = match align {
         // A table wider than the text area runs past its margins (measured in Word).
         Some(Align::Center) => (avail - width) / 2.0,
         // Before Word 2013 the right margin lines up with the last cell's text, not its border.
         Some(Align::Right) => {
-            let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
             avail - width + if legacy { last_mr } else { 0.0 }
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
-        _ => indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s,
+        _ => {
+            indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s
+        }
     };
 
     let mut last_bottom_w = 0.0;
@@ -604,7 +615,7 @@ fn layout_table_inner(
                     );
                     items = items
                         .iter()
-                        .map(|it| offset(it, col_x[col] + ml.max(edge_s), mt))
+                        .map(|it| table_offset(doc, it, col_x[col] + ml.max(edge_s), mt))
                         .collect();
                     // `w:hideMark`: an empty cell's paragraph mark adds no height to the row.
                     let hidden_mark = cell.props.hide_mark
@@ -665,7 +676,7 @@ fn layout_table_inner(
             .fold(0.0f32, f32::max);
         if top_w > 0.0 {
             for c in &mut cells {
-                c.items = c.items.iter().map(|it| offset(it, 0.0, top_w)).collect();
+                c.items = c.items.iter().map(|it| table_offset(doc, it, 0.0, top_w)).collect();
                 c.mt += top_w;
             }
             row_h += top_w;
@@ -782,7 +793,7 @@ fn layout_table_inner(
                         VAlign::Bottom => spare,
                     };
                     let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + across + dy);
-                    let rotated: Vec<Item> = text.iter().map(|it| offset(it, ox, oy)).collect();
+                    let rotated: Vec<Item> = text.iter().map(|it| table_offset(doc, it, ox, oy)).collect();
                     let drawing = std::sync::Arc::new(Drawing {
                         cx: units::pt_to_emu(cw),
                         cy: units::pt_to_emu(ch),
@@ -808,7 +819,7 @@ fn layout_table_inner(
                         VAlign::Center => ((span_h - c.content_h - c.mt - c.mb) / 2.0).max(0.0),
                         VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
                     };
-                    items.extend(c.items.iter().map(|it| offset(it, 0.0, dy)));
+                    items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
                 }
                 // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
                 for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
@@ -931,7 +942,7 @@ fn layout_table_inner(
             items,
         });
     }
-    TableOut { x, first_ml, legacy_ml_shifted, rows: out, edges: col_x, scale }
+    TableOut { x, float_shift, rows: out, edges: col_x, scale }
 }
 
 /// A cell laid out, before its row's height is settled.

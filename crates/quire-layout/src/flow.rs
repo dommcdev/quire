@@ -625,7 +625,9 @@ fn floating_images(
             let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
             (y, y)
         } else if in_cell_box.is_some() {
-            (top, top)
+            // Page and margin offsets start at the cell top, even on a later paragraph.
+            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { top };
+            (origin, origin)
         } else {
             match a.rel_y {
                 AnchorRel::Page => (0.0, fr.h),
@@ -658,9 +660,9 @@ fn floating_images(
         };
         let mut x = place(rx0, rx1, w, a.align_x, a.x) + turned.0;
         if let Some(cw) = in_cell_box {
-            // Keep cell-bound floats within the cell's horizontal extent when aligned or overflowing.
+            // An unwrapped offset can extend into the next cell.
             let max_x = fr.ox + (cw - w).max(0.0);
-            if a.align_x.is_some() || x + w > fr.ox + cw + 0.5 {
+            if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
                 x = x.clamp(fr.ox, max_x);
             }
         }
@@ -1492,14 +1494,12 @@ fn layout_unpaged_impl(
                     Some(PosAlign::End) => hi - size,
                     None => lo + off,
                 };
-                let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
                 let (h0, h1) = match f.h_anchor {
                     AnchorRel::Page => (0.0, fr.w),
                     AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
                     _ => (fr.ox, fr.ox + width),
                 };
-                let legacy_x = if legacy && matches!(f.x_align, None | Some(PosAlign::Start)) { -tl.first_ml } else { 0.0 };
-                let x = place(h0, h1, tw, f.x_align, pt(f.x)) + legacy_x;
+                let x = place(h0, h1, tw, f.x_align, pt(f.x)) + tl.float_shift;
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
@@ -1509,7 +1509,7 @@ fn layout_unpaged_impl(
                 let mut ry = y0 - fr.oy;
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(offset(it, x - fr.ox, ry));
+                        items.push(table_offset(doc, it, x - fr.ox, ry));
                     }
                     ry += row.height;
                 }
@@ -1542,7 +1542,7 @@ fn layout_unpaged_impl(
                 let mut ry = y0;
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(offset(it, x, ry));
+                        items.push(table_offset(doc, it, x, ry));
                     }
                     ry += row.height;
                 }
@@ -1557,7 +1557,7 @@ fn layout_unpaged_impl(
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 for row in &tl.rows {
                     for it in &row.items {
-                        items.push(offset(it, tl.x, y));
+                        items.push(table_offset(doc, it, tl.x, y));
                     }
                     y += row.height;
                 }
@@ -1566,6 +1566,31 @@ fn layout_unpaged_impl(
         }
     }
     (y + pending_after).max(float_bottom)
+}
+
+/// Cell content moves with the row, except on axes already resolved against
+/// the page or its margins (`layoutInCell=0`). Keep shape text with its drawing.
+pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item {
+    let anchor = match it {
+        Item::Shape { drawing, .. } => drawing.anchor.as_ref(),
+        Item::Image { src: Some(src), .. } => doc.para(src.story, &src.path).and_then(|p| {
+            let at = src.offset as usize;
+            p.text.get(at..)?;
+            match p.objects.get(p.object_index(at)?)? {
+                Inline::Image(img) => img.anchor.as_ref(),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    if let Some(a) = anchor.filter(|a| !a.layout_in_cell) {
+        let delta = |rel, d| match rel {
+            AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin => 0.0,
+            _ => d,
+        };
+        return offset(it, delta(a.rel_x, dx), delta(a.rel_y, dy));
+    }
+    offset(it, dx, dy)
 }
 
 pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
@@ -1656,6 +1681,7 @@ fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, eve
 }
 
 struct Paginator<'a> {
+    vertical: bool,
     doc: &'a Document,
     out: DocLayout,
     sect: Arc<Section>,
@@ -1758,7 +1784,11 @@ impl<'a> Paginator<'a> {
             return;
         }
         let (left, total_twips) = if let Some(p) = self.out.pages.last() {
-            (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+            if p.vertical {
+                (p.margin_top, ((p.h - p.margin_top - p.margin_bottom) * 20.0).round() as i32)
+            } else {
+                (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+            }
         } else {
             let (ml, mr, _, _) = self.sect.effective_margins(false, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
             (pt(ml), self.sect.page_w - ml - mr)
@@ -2282,8 +2312,17 @@ impl<'a> Paginator<'a> {
                 page.items.push(Item::Line { x: (x1 - tw).max(0.0), y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
             }
         }
+        // Word's strict "rl" and transitional "tbRl" use the same clockwise body
+        // axes. Borders and running heads stay in physical page coordinates.
+        page.vertical = self.vertical;
+        if page.vertical {
+            page.margin_top = top;
+            page.margin_bottom = h - bottom;
+            top = pt(mr);
+            bottom = w - pt(ml);
+            page.hf_items = std::mem::take(&mut page.items);
+        }
         self.out.pages.push(page);
-        let _ = text_w;
         self.set_columns();
         self.top = top;
         self.bottom = bottom.max(top + 36.0);
@@ -3410,7 +3449,7 @@ impl<'a> Paginator<'a> {
             }
             for r in &tl.rows[..header_count] {
                 for it in &r.items {
-                    s.push(offset(it, s.col_x + tl.x, s.y));
+                    s.push(table_offset(doc, it, s.col_x + tl.x, s.y));
                 }
                 s.y += r.height;
             }
@@ -3535,7 +3574,7 @@ impl<'a> Paginator<'a> {
                                 }
                                 other => {
                                     if cut_y < EPS {
-                                        self.push(offset(other, self.col_x + tl.x, self.y));
+                                        self.push(table_offset(doc, other, self.col_x + tl.x, self.y));
                                     }
                                 }
                             }
@@ -3564,7 +3603,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             for it in &row.items {
-                let it = offset(it, self.col_x + tl.x, self.y);
+                let it = table_offset(doc, it, self.col_x + tl.x, self.y);
                 self.push(it);
             }
             self.y += row.height;
@@ -3654,9 +3693,7 @@ impl<'a> Paginator<'a> {
             AnchorRel::Margin => (ml, pw - mr),
             _ => (self.col_x, self.col_x + self.col_w),
         };
-        let use_col_x = f.x_align.is_none() && f.h_anchor == AnchorRel::Column;
-        let legacy_x_shift = if legacy && matches!(f.x_align, None | Some(PosAlign::Start)) && !(use_col_x && tl.legacy_ml_shifted) { -tl.first_ml } else { 0.0 };
-        let x = place(h0, h1, width, f.x_align, pt(f.x) + if use_col_x { tl.x } else { 0.0 }) + legacy_x_shift;
+        let x = place(h0, h1, width, f.x_align, pt(f.x)) + tl.float_shift;
         let d = f.dist.map(pt);
         // Before Word 2013, rows on a floating table's starting page may extend into the bottom
         // margin down to the page edge; from Word 2013 on they split at the bottom margin.
@@ -3666,7 +3703,7 @@ impl<'a> Paginator<'a> {
             let mut y = y0;
             for row in &tl.rows {
                 for it in &row.items {
-                    let it = offset(it, x, y);
+                    let it = table_offset(self.doc, it, x, y);
                     self.push(it);
                 }
                 y += row.height;
@@ -3694,13 +3731,13 @@ impl<'a> Paginator<'a> {
                 for &hi in &header_rows {
                     let hr = &tl.rows[hi];
                     for it in &hr.items {
-                        self.push(offset(it, x, y));
+                        self.push(table_offset(self.doc, it, x, y));
                     }
                     y += hr.height;
                 }
             }
             for it in &row.items {
-                self.push(offset(it, x, y));
+                self.push(table_offset(self.doc, it, x, y));
             }
             y += row.height;
             placed_any = true;
@@ -3764,6 +3801,22 @@ impl<'a> Paginator<'a> {
             let x = page.margin_left;
             let w = (page.w - page.margin_left - page.margin_right).max(1.0);
             let mut hf_items = Vec::new();
+            if !doc.settings.hide_background && let Some((media, w, h)) = &doc.settings.background_tile {
+                let cols = (page.w / w).ceil() as usize;
+                let rows = (page.h / h).ceil() as usize;
+                // Bound display-list growth for tiny tiles on large pages.
+                if cols.saturating_mul(rows) <= 16384 {
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            hf_items.push(Item::Image {
+                                x: col as f32 * w, y: row as f32 * h, w: *w, h: *h, media: media.clone(),
+                                crop: [0.0; 4], adjust: ImageAdjust::default(), src: None, front: false,
+                            });
+                        }
+                    }
+                }
+            }
+            hf_items.append(&mut self.out.pages[pi].hf_items);
             if let Some(i) = header
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {
@@ -3801,6 +3854,7 @@ impl<'a> Paginator<'a> {
 
 pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
     let mut p = Paginator {
+        vertical: false,
         doc,
         out: DocLayout::default(),
         sect: doc.final_section.clone(),
@@ -3847,7 +3901,16 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         if p.stopped_early {
             break;
         }
+        // A quarter turn handles sideways text. Upright East Asian glyphs need
+        // vertical advances and substitutions before the page can be turned.
+        p.vertical = pageless_w.is_none()
+            && sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
+                .and_then(|(_, tail)| tail.split_once('>'))
+                .is_some_and(|(tag, _)| tag.contains("w:val=\"rl\"") || tag.contains("w:val=\"tbRl\""))
+            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para)
+                if para.objects.is_empty() && !para.text.chars().any(crate::shape::is_east_asian)));
         p.begin_section(eng, si as u32, sect);
+        eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
         // (Into a section of columns too: measured in Word.)
@@ -3860,6 +3923,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         } else {
             p.place_range(eng, range.clone(), &mut counter);
         }
+        eng.shaper.vertical = false;
         if !p.stopped_early && doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty() {
             let mut ids = Vec::new();
             for bi in range.clone() {
