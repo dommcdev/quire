@@ -2959,25 +2959,12 @@ fn read_width(e: &El) -> TblWidth {
     let mut w = e.attr("w:w").map_or(0, |v| {
         let v = v.trim();
         // Strict OOXML writes percentages as "50%".
-        if let Some(p) = v.strip_suffix('%') { (p.parse::<f32>().unwrap_or(0.0) * 50.0) as i32 } else { measure_twips(v).unwrap_or(0) }
+        if let Some(p) = v.strip_suffix('%') { (p.parse::<f32>().unwrap_or(0.0) * 50.0) as i32 } else { xml::measure_twips(v).unwrap_or(0) }
     });
     if kind == WidthType::Pct && e.attr("w:w").is_some_and(|v| v.ends_with('%')) {
         w = w.max(0);
     }
     TblWidth { w, kind }
-}
-
-/// A length in twips from a plain number of twips or a measure with a unit (`"81.85pt"`,
-/// `"1in"`, `"2.5cm"`, `"10mm"`, `"1pc"`, `"1pi"`), as strict OOXML may write.
-fn measure_twips(v: &str) -> Option<i32> {
-    let v = v.trim();
-    let units = [("pt", 20.0), ("in", 1440.0), ("cm", 1440.0 / 2.54), ("mm", 144.0 / 2.54), ("pc", 240.0), ("pi", 240.0)];
-    for (u, k) in units {
-        if let Some(n) = v.strip_suffix(u) {
-            return n.trim().parse::<f32>().ok().map(|n| (n * k).round() as i32);
-        }
-    }
-    v.parse::<f32>().ok().map(|n| n as i32)
 }
 
 fn read_margins(e: &El) -> Margins {
