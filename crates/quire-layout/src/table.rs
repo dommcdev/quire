@@ -148,6 +148,11 @@ fn cell_cond(
     let mut key = 0u64;
     for k in &kinds {
         key |= 1 << (*k as u64);
+        // Only a part with several rows (or columns) has lines inside. Those of the whole table
+        // are its own borders, not its cells' (Word).
+        use CondKind::*;
+        let tall = matches!(k, FirstCol | LastCol | Band1Vert | Band2Vert) || (matches!(k, Band1Horz | Band2Horz) && row_band_size > 1);
+        let wide = matches!(k, FirstRow | LastRow | Band1Horz | Band2Horz) || (matches!(k, Band1Vert | Band2Vert) && col_band_size > 1);
         for c in conds.iter().filter(|c| c.kind == Some(*k)) {
             out.chars.merge_from(&c.chars);
             out.para.merge_from(&c.para);
@@ -160,8 +165,8 @@ fn cell_cond(
                 (&mut out.borders.left, b.left),
                 (&mut out.borders.bottom, b.bottom),
                 (&mut out.borders.right, b.right),
-                (&mut out.borders.between, b.between),
-                (&mut out.borders.inside_v, b.inside_v),
+                (&mut out.borders.between, b.between.filter(|_| tall)),
+                (&mut out.borders.inside_v, b.inside_v.filter(|_| wide)),
             ] {
                 if src.is_some() {
                     *dst = src;
@@ -528,26 +533,6 @@ fn layout_table_inner(
         }
     };
 
-    struct CellOut {
-        col: usize,
-        span: usize,
-        items: Vec<Item>,
-        content_h: f32,
-        v_merge: VMerge,
-        v_align: VAlign,
-        text_dir: TextDirection,
-        /// Turned text, laid out once the height its lines run along is known: the list numbers
-        /// before it, its blocks where the table style changes them, and its tallest line.
-        turned: Option<(Counter, Option<Vec<Block>>, f32)>,
-        shading: Option<Rgb>,
-        borders: Borders,
-        diag_down: Option<Border>,
-        diag_up: Option<Border>,
-        mt: f32,
-        ml: f32,
-        mb: f32,
-        mr: f32,
-    }
     let mut last_bottom_w = 0.0;
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
@@ -644,8 +629,9 @@ fn layout_table_inner(
                     left: cell.props.borders.left.or(cond.borders.left),
                     bottom: cell.props.borders.bottom.or(cond.borders.bottom),
                     right: cell.props.borders.right.or(cond.borders.right),
-                    between: cell.props.borders.between.or(cond.borders.between),
-                    inside_v: cell.props.borders.inside_v.or(cond.borders.inside_v),
+                    // (A cell's own `w:insideH` and `w:insideV` do nothing in Word.)
+                    between: cond.borders.between,
+                    inside_v: cond.borders.inside_v,
                     ..Default::default()
                 },
                 diag_down: cell.props.diag_down,
@@ -666,14 +652,13 @@ fn layout_table_inner(
         // thickest border on its top edge (its cells', else the table's top or inside one, or
         // the bottom of the row above), and the last row makes room for the bottom border.
         let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
-        let mut top_w = cells
+        let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
+        let top_w = cells
             .iter()
             .filter(|c| c.v_merge != VMerge::Continue)
-            .map(|c| edge_w(c.borders.top.or(if ri == 0 { borders.top } else { borders.between })))
+            .flat_map(|c| top_edges(c, above, ri, &borders))
+            .map(|(_, b)| edge_w(b))
             .fold(0.0f32, f32::max);
-        if let Some((prev, _)) = rows.last() {
-            top_w = prev.iter().map(|c| edge_w(c.borders.bottom)).fold(top_w, f32::max);
-        }
         if top_w > 0.0 {
             for c in &mut cells {
                 c.items = c.items.iter().map(|it| offset(it, 0.0, top_w)).collect();
@@ -727,7 +712,12 @@ fn layout_table_inner(
     let heights: Vec<f32> = rows.iter().map(|r| r.1).collect();
     let nrows = rows.len();
     let mut out = Vec::with_capacity(nrows);
-    let mut prev_row_bottoms: Vec<(usize, usize, Option<Border>)> = Vec::new();
+    let tops: Vec<Vec<_>> = (0..nrows)
+        .map(|ri| {
+            let above = if ri > 0 { &rows[ri - 1].0[..] } else { &[] };
+            rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &borders)).collect()
+        })
+        .collect();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let mut items = Vec::new();
         let mut lines = Vec::new();
@@ -876,58 +866,19 @@ fn layout_table_inner(
                     }
                 }
             }
-            // Borders: each cell draws its top and left; the last row and column close the box.
-            // Under `w:useSingleBorderforContiguousCells`, resolve shared edges between adjacent
-            // cells to a single winning border (higher style weight / width) drawn once.
-            let rank = |b: Option<Border>| -> (u8, u16) {
-                match b {
-                    Some(b) if b.style != BorderStyle::None => (
-                        match b.style {
-                            BorderStyle::Double => 3,
-                            BorderStyle::Single => 2,
-                            _ => 1,
-                        },
-                        b.size,
-                    ),
-                    _ => (0, 0),
-                }
-            };
+            // Borders: each cell draws its top and left, as contested with its neighbours; the last
+            // row and column close the box. A bottom or right that wins its edge is drawn too, for
+            // rows parted by a page break (`w:useSingleBorderforContiguousCells`: not twice).
             let single_border = doc.settings.use_single_border_for_contiguous_cells;
-            let mut top = if c.v_merge == VMerge::Continue {
-                None
-            } else {
-                c.borders.top.or(if ri == 0 {
-                    borders.top
-                } else {
-                    c.borders.between.or(borders.between)
-                })
+            let end = c.col + c.span;
+            let left_cell = cells.iter().find(|p| p.col + p.span == c.col);
+            let left = match left_cell {
+                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), borders.inside_v),
+                None => c.borders.left.or(if c.col == 0 { borders.left } else { borders.inside_v }),
             };
-            if single_border && ri > 0 && c.v_merge != VMerge::Continue {
-                if let Some(&(_, _, ab)) = prev_row_bottoms.iter().find(|&&(col, span, _)| col <= c.col && col + span > c.col) {
-                    if rank(ab) > rank(top) {
-                        top = ab;
-                    }
-                }
-            }
-            let mut left = c.borders.left.or(if c.col == 0 {
-                borders.left
-            } else {
-                c.borders.inside_v.or(borders.inside_v)
-            });
-            if single_border && c.col > 0 {
-                if let Some(prev_c) = cells.iter().find(|pc| pc.col + pc.span == c.col) {
-                    if rank(prev_c.borders.right) > rank(left) {
-                        left = prev_c.borders.right;
-                    }
-                }
-            }
-            let is_last_col = c.col + c.span >= ncols;
-            let right = if single_border && !is_last_col {
-                None
-            } else {
-                c.borders
-                    .right
-                    .or(if is_last_col { borders.right } else { None })
+            let right = match cells.iter().find(|n| n.col == end) {
+                Some(n) => c.borders.right.filter(|b| !single_border && stronger(Some(*b), n.borders.left.or(borders.inside_v)) == Some(*b)),
+                None => c.borders.right.or(if end >= ncols { borders.right } else { None }),
             };
             let next_continues = ri + 1 < nrows
                 && t.rows[ri + 1]
@@ -939,77 +890,35 @@ fn layout_table_inner(
                         Some((at, cc.props.v_merge))
                     })
                     .any(|(at, vm)| at == c.col && vm == VMerge::Continue);
-            let bottom = if ri + 1 == nrows {
-                c.borders.bottom.or(borders.bottom)
-            } else if next_continues || single_border {
-                None
-            } else {
-                c.borders.bottom
+            let bottom = match tops.get(ri + 1) {
+                None => c.borders.bottom.or(borders.bottom),
+                Some(below) => c.borders.bottom.filter(|b| !next_continues && !single_border && below.iter().filter(|(cols, _)| cols.start < end && cols.end > c.col).all(|(_, t)| *t == Some(*b))),
             };
-            for (edge, horizontal, pos) in [(top, true, 0.0), (bottom, true, row_h), (left, false, x0), (right, false, x1)] {
-                let Some(b) = edge else { continue };
-                let Some([first, gap, second]) = compound(b) else { continue };
-                let width = first + gap + second;
-                let start = if horizontal { (pos - width).max(0.0) } else { pos - width / 2.0 };
-                for (at, thickness) in [(start, first), (start + first + gap, second)] {
+            let tops = tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
+            let mut edges: Vec<_> = tops.map(|(cols, b)| (*b, true, 0.0, col_x[cols.start.min(ncols)], col_x[cols.end.min(ncols)])).collect();
+            // Horizontal lines hang from the row's edge, vertical ones are centred on the column's
+            // (measured in Word).
+            let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, edge_width) } else { row_h };
+            edges.extend([(bottom, true, bottom_y, x0, x1), (left, false, x0, 0.0, 0.0), (right, false, x1, 0.0, 0.0)]);
+            for (edge, horizontal, pos, from, to) in edges {
+                let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
+                let width = edge_width(b);
+                let start = if horizontal { pos } else { pos - width / 2.0 };
+                let (strokes, over, style) = match compound(b) {
+                    Some([first, gap, second]) => (vec![(start, first), (start + first + gap, second)], 0.0, BorderStyle::Single),
+                    None => (vec![(start, width)], width / 2.0, b.style),
+                };
+                for (at, thickness) in strokes {
                     lines.push(Item::Line {
-                        x: if horizontal { x0 } else { at },
+                        x: if horizontal { from - over } else { at },
                         y: if horizontal { at } else { 0.0 },
-                        w: if horizontal { x1 - x0 } else { thickness },
+                        w: if horizontal { to - from + 2.0 * over } else { thickness },
                         h: if horizontal { thickness } else { row_h },
                         color: rgb(b.color),
-                        style: BorderStyle::Single,
+                        style,
                     });
                 }
             }
-            let simple = |b: &Border| b.style != BorderStyle::None && compound(*b).is_none();
-            if let Some(b) = top.filter(simple) {
-                let w = b.width_pt();
-                lines.push(Item::Line {
-                    x: x0 - w / 2.0,
-                    y: -w / 2.0,
-                    w: x1 - x0 + w,
-                    h: w,
-                    color: rgb(b.color),
-                    style: b.style,
-                });
-            }
-            if let Some(b) = left.filter(simple) {
-                let w = b.width_pt();
-                lines.push(Item::Line {
-                    x: x0 - w / 2.0,
-                    y: 0.0,
-                    w,
-                    h: row_h,
-                    color: rgb(b.color),
-                    style: b.style,
-                });
-            }
-            if let Some(b) = right.filter(simple) {
-                let w = b.width_pt();
-                lines.push(Item::Line {
-                    x: x1 - w / 2.0,
-                    y: 0.0,
-                    w,
-                    h: row_h,
-                    color: rgb(b.color),
-                    style: b.style,
-                });
-            }
-            if let Some(b) = bottom.filter(simple) {
-                let w = b.width_pt();
-                lines.push(Item::Line {
-                    x: x0 - w / 2.0,
-                    y: row_h - w / 2.0,
-                    w: x1 - x0 + w,
-                    h: w,
-                    color: rgb(b.color),
-                    style: b.style,
-                });
-            }
-        }
-        if doc.settings.use_single_border_for_contiguous_cells {
-            prev_row_bottoms = cells.iter().map(|c| (c.col, c.span, c.borders.bottom)).collect();
         }
         items.extend(lines);
         out.push(RowOut {
@@ -1019,6 +928,78 @@ fn layout_table_inner(
         });
     }
     TableOut { x, rows: out, edges: col_x, scale }
+}
+
+/// A cell laid out, before its row's height is settled.
+struct CellOut {
+    col: usize,
+    span: usize,
+    items: Vec<Item>,
+    content_h: f32,
+    v_merge: VMerge,
+    v_align: VAlign,
+    text_dir: TextDirection,
+    /// Turned text, laid out once the height its lines run along is known: the list numbers
+    /// before it, its blocks where the table style changes them, and its tallest line.
+    turned: Option<(Counter, Option<Vec<Block>>, f32)>,
+    shading: Option<Rgb>,
+    borders: Borders,
+    diag_down: Option<Border>,
+    diag_up: Option<Border>,
+    mt: f32,
+    ml: f32,
+    mb: f32,
+    mr: f32,
+}
+
+/// The border drawn on an edge two cells share (measured in Word): any over none, solid over
+/// dashed over dotted, then the widest, the most lines and the darkest.
+fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
+    let rank = |b: Border| {
+        let solid = match b.style {
+            BorderStyle::Dotted => 0,
+            BorderStyle::Dashed => 1,
+            _ => 2,
+        };
+        let c = rgb(b.color).0;
+        let (r, g, bl) = (c >> 16 & 255, c >> 8 & 255, c & 255);
+        (solid, (edge_width(b) * 8.0).round() as u32, compound(b).is_some(), std::cmp::Reverse((r + bl + 2 * g, bl + 2 * g)))
+    };
+    let shown = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
+    match (shown(a), shown(b)) {
+        (Some(a), Some(b)) => Some(if rank(b) > rank(a) { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The border between two cells: each side's own, else the inside one of the table style's part
+/// both are in, else the table's.
+fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: Option<Border>) -> Option<Border> {
+    let part = a.1.is_some() && b.1.is_some();
+    stronger(a.0.or(a.1.filter(|_| part)).or(table), b.0.or(b.1.filter(|_| part)).or(table))
+}
+
+/// The borders along a cell's top, by grid columns: shared with each cell above it.
+fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders) -> Vec<(std::ops::Range<usize>, Option<Border>)> {
+    let end = c.col + c.span;
+    let mut out: Vec<(std::ops::Range<usize>, Option<Border>)> = Vec::new();
+    let mut at = c.col;
+    for up in above.iter().filter(|u| u.col < end && u.col + u.span > c.col) {
+        if up.col > at {
+            out.push((at..up.col, c.borders.top.or(table.between)));
+        }
+        let to = end.min(up.col + up.span);
+        let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), table.between);
+        match out.last_mut() {
+            Some(last) if last.1 == b => last.0.end = to,
+            _ => out.push((at.max(up.col)..to, b)),
+        }
+        at = to;
+    }
+    if at < end {
+        out.push((at..end, c.borders.top.or(if ri == 0 { table.top } else { table.between })));
+    }
+    out
 }
 
 // First stroke, gap and second stroke in page order. Word's thickThin top
