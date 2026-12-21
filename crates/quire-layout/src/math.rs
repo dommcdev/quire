@@ -217,6 +217,9 @@ pub(crate) struct MathCx<'a> {
     /// The upright math font and the size of the paragraph's text.
     pub family: &'static str,
     pub base: DrawStyle,
+    /// Paragraph font size before `explicit_run_size` overrides `base.size` (used by OMML
+    /// constructs like `m:groupChr` / `m:limUpp` / `m:limLow` when `m:ctrlPr` omits `w:sz`).
+    pub para_size: f32,
     /// An equation in a line of text (not `m:oMathPara`): its fractions are set smaller.
     pub inline: bool,
     /// Radicands and denominators use the lower superscript shift of cramped math style.
@@ -743,6 +746,14 @@ impl MathCx<'_> {
                 b
             }
             "m:limLow" | "m:limUpp" => {
+                let pr_name = if n.name == "m:limLow" { "m:limLowPr" } else { "m:limUppPr" };
+                let level = size / self.base.size;
+                let csz = n
+                    .child(pr_name)
+                    .and_then(|p| p.child("m:ctrlPr"))
+                    .and_then(run_size)
+                    .unwrap_or(self.para_size)
+                    * level;
                 let e = self.sub(n, "m:e", size);
                 let lim = self.sub(n, "m:lim", script);
                 let (e_asc, e_desc) = self.ink(&e);
@@ -751,12 +762,12 @@ impl MathCx<'_> {
                 let (ew, lw) = (e.w, lim.w);
                 let mut b = MathBox { w, asc: e.asc, desc: e.desc, ..Default::default() };
                 if n.name == "m:limLow" {
-                    let y = e_desc + (size * 0.63).max(lim_asc + size * 0.117);
+                    let y = e_desc + (csz * 0.605).max(lim_asc + csz * 0.08);
                     b.desc = b.desc.max(y + lim_desc);
                     b.add(lim, (w - lw) / 2.0, y);
                 } else {
-                    let y = -(e_asc + (size * 0.24).max(lim_desc + size * 0.117));
-                    b.asc = b.asc.max(-y + lim_asc + size * 0.16);
+                    let y = -(e_asc + (csz * 0.24).max(lim_desc + csz * 0.08));
+                    b.asc = b.asc.max(-y + lim_asc + csz * 0.16);
                     b.add(lim, (w - lw) / 2.0, y);
                 }
                 b.add(e, (w - ew) / 2.0, 0.0);
@@ -858,10 +869,12 @@ impl MathCx<'_> {
         let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("⏟").to_owned();
         let pos_top = pr.and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
         let vjc_top = !pr.and_then(|p| p.val("m:vertJc")).is_some_and(|v| v == "bot");
+        let level = size / self.base.size;
         let chr_size = pr
             .and_then(|p| p.child("m:ctrlPr"))
             .and_then(run_size)
-            .unwrap_or(size);
+            .unwrap_or(self.para_size)
+            * level;
         let chr_on_line = pos_top == vjc_top;
         let e = self.sub(n, "m:e", if chr_on_line { script } else { size });
         let (e_asc, e_desc) = self.ink(&e);
@@ -896,13 +909,13 @@ impl MathCx<'_> {
             } else {
                 -(size * 0.76).max(-chr_top + gap + e_desc)
             };
-            b.asc = b.asc.max(-chr_top + chr_size * 0.16).max(-e_y + e_asc + size * 0.16);
+            b.asc = b.asc.max(-chr_top + chr_size * 0.11).max(-e_y + e_asc + size * 0.11);
             b.desc = b.desc.max(chr_top + g_h + chr_size * 0.05).max(e_y + e_desc);
             b.add(g, (w - gw) / 2.0, chr_top);
             b.add(e, (w - ew) / 2.0, e_y);
         } else if pos_top {
             let chr_top = -(e_asc + gap + g_h);
-            b.asc = b.asc.max(-chr_top + chr_size * 0.16);
+            b.asc = b.asc.max(-chr_top + chr_size * 0.11);
             b.add(g, (w - gw) / 2.0, chr_top);
             b.add(e, (w - ew) / 2.0, 0.0);
         } else {
@@ -1223,6 +1236,7 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalon
     let family = shaper.fonts.resolve("Cambria Math");
     // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
     // the paragraph's, when they say so.
+    let para_size = base.size;
     let mut base = base.clone();
     if let Some(size) = explicit_run_size(&root) {
         base.size = size;
@@ -1233,7 +1247,7 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalon
     let display = standalone && (root.child("m:f").is_some()
         || root.child("m:nary").and_then(|op| op.child("m:e")).is_some_and(|e| e.children.is_empty()));
     let inline = root.name == "m:oMath" && !display;
-    let mut cx = MathCx { shaper, family, base: base.clone(), inline, cramped: false };
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline, cramped: false };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
