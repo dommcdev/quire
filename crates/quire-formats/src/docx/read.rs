@@ -116,12 +116,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut blocks = Vec::new();
     let mut fields = FieldState::default();
     let mut final_sect: Option<Section> = None;
+    let mut background_rid = None;
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
                 settings.background = Some(c);
                 settings.hide_background = !display_background;
+                if let Some(vml) = bg.child("v:background") {
+                    settings.background_vml = Some(vml.to_xml().into());
+                    if let Some(fill) = vml.child("v:fill")
+                        && fill.attr("type") == Some("frame")
+                    {
+                        background_rid = fill.attr("r:id").map(str::to_owned);
+                    }
+                }
             }
         },
         |el| {
@@ -137,6 +146,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     .map_err(|_| Error::Format("unreadable document.xml".into()))?;
     if !saw_body {
         return Err(Error::Format("no body".into()));
+    }
+    if let Some(rid) = background_rid
+        && let Some(name) = r.media_for(&rid)
+        && let Some(media) = r.media.iter().find(|m| m.name == name)
+        && let Some((w, h)) = crate::metafile::raster_size(&media.data)
+    {
+        // Word prints VML frame backgrounds at 600 pixels/inch, regardless of embedded DPI.
+        settings.background_tile = Some((name, w as f32 * 0.12, h as f32 * 0.12));
     }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {

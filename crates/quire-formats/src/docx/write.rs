@@ -2931,7 +2931,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     body.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
     body.push_str(&document_root(doc));
     if let Some(bg) = doc.settings.background {
-        write!(body, "<w:background w:color=\"{}\"/>", bg.hex()).ok();
+        if let Some(vml) = &doc.settings.background_vml {
+            write!(body, "<w:background w:color=\"{}\">{vml}</w:background>", bg.hex()).ok();
+        } else {
+            write!(body, "<w:background w:color=\"{}\"/>", bg.hex()).ok();
+        }
     }
     body.push_str("<w:body>");
     write_blocks(&mut ctx, &doc.body, "", true, &mut body);

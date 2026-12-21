@@ -1422,6 +1422,9 @@ pub struct Settings {
     pub gutter_at_top: bool,
     /// Page colour (`w:background`).
     pub background: Option<Rgb>,
+    /// Original VML page fill and its optional bitmap tile (media name, width and height in points).
+    pub background_vml: Option<Arc<str>>,
+    pub background_tile: Option<(Arc<str>, f32, f32)>,
     /// The page colour is set but not shown (no `w:displayBackgroundShape`), as Word does.
     pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
