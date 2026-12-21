@@ -3666,6 +3666,21 @@ impl<'a> Paginator<'a> {
             let x = page.margin_left;
             let w = (page.w - page.margin_left - page.margin_right).max(1.0);
             let mut hf_items = Vec::new();
+            if !doc.settings.hide_background && let Some((media, w, h)) = &doc.settings.background_tile {
+                let cols = (page.w / w).ceil() as usize;
+                let rows = (page.h / h).ceil() as usize;
+                // Bound display-list growth for tiny tiles on large pages.
+                if cols.saturating_mul(rows) <= 16384 {
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            hf_items.push(Item::Image {
+                                x: col as f32 * w, y: row as f32 * h, w: *w, h: *h, media: media.clone(),
+                                crop: [0.0; 4], adjust: ImageAdjust::default(), src: None, front: false,
+                            });
+                        }
+                    }
+                }
+            }
             if let Some(i) = header
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {
