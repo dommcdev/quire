@@ -2356,13 +2356,33 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
         };
 
+        // Canonical O(2) orientation `(rot_deg, flip_h, flip_v)` representing `R(rot) * F(fh, fv)`,
+        // matching `geom::part_contours` (which flips before rotating). Word's VML applies rotation
+        // before flip (`F * R(rot)`); since a single-axis flip reverses rotation direction,
+        // `F * R(rot) = R(-rot) * F` when `fh ^ fv`.
+        let vml_orient = |rot: f32, fh: bool, fv: bool| -> (f32, bool, bool) {
+            (if fh ^ fv { -rot } else { rot }, fh, fv)
+        };
+        let compose_orient = |(r1, h1, v1): (f32, bool, bool), (r2, h2, v2): (f32, bool, bool)| -> (f32, bool, bool) {
+            let rot = if h1 ^ v1 { r1 - r2 } else { r1 + r2 };
+            (rot, h1 ^ h2, v1 ^ v2)
+        };
+        let apply_orient = |(rot, fh, fv): (f32, bool, bool), dx: f32, dy: f32| -> (f32, f32) {
+            let x = if fh { -dx } else { dx };
+            let y = if fv { -dy } else { dy };
+            let (s, c) = rot.to_radians().sin_cos();
+            (x * c - y * s, x * s + y * c)
+        };
+
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, flip_h: bool, flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, line_flip_h: bool, line_flip_v: bool| -> ShapePart {
             let style = parse_css(el.attr("style"));
-            let rot = parse_rot(&style);
+            let css_rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
-            let flip_h = flip_h || css_flip.contains('x');
-            let flip_v = flip_v || css_flip.contains('y');
+            let (rot, flip_h, flip_v) = compose_orient(
+                vml_orient(css_rot, css_flip.contains('x'), css_flip.contains('y')),
+                (0.0, line_flip_h, line_flip_v),
+            );
             let is_line = el.name == "v:line";
 
             let geom = match el.name.as_str() {
@@ -2514,14 +2534,22 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let (ox, oy) = grp.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
             let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
             let (sw, sh) = (sw.max(1.0), sh.max(1.0));
-            // Children, and groups inside groups, in document order (z-order). Each child's
-            // coordinates map to this group's by `[sx, tx, sy, ty]` (x' = sx * x + tx), with its
-            // parent's origin and size `[ox, oy, sw, sh]` as the defaults for missing boxes.
+            let (gw0, gh0) = (cx as f32, cy as f32);
+            let gflip = css_get(&style, "flip").unwrap_or("");
+            let root_orient = vml_orient(parse_rot(&style), gflip.contains('x'), gflip.contains('y'));
+            // Children, and groups inside groups, in document order (z-order). Each group carries
+            // its transformed centre and unrotated physical size in the outer group's EMU space,
+            // its `[coordorigin, coordsize]` box, and its accumulated canonical O(2) orientation.
             let mut parts = Vec::new();
-            let mut stack: Vec<(&El, [f32; 4], [f32; 4])> = Vec::new();
-            let ident = [1.0, 0.0, 1.0, 0.0];
-            stack.extend(grp.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, ident, [ox, oy, sw, sh])));
-            while let Some((el, [sx, tx, sy, ty], [dox, doy, dsw, dsh])) = stack.pop() {
+            let mut stack: Vec<(&El, (f32, f32), (f32, f32), [f32; 4], (f32, bool, bool))> = Vec::new();
+            stack.extend(
+                grp.elements()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .map(|ch| (ch, (gw0 / 2.0, gh0 / 2.0), (gw0, gh0), [ox, oy, sw, sh], root_orient)),
+            );
+            while let Some((el, (gcx, gcy), (gw, gh), [dox, doy, dsw, dsh], orient)) = stack.pop() {
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2529,22 +2557,40 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let (cox, coy) = el.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
                     let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
                     let (csw, csh) = (csw.max(1.0), csh.max(1.0));
-                    // The nested group's box in its parent's coordinates, then in this group's.
                     let (cl, ct) = (fnum("left").unwrap_or(dox), fnum("top").unwrap_or(doy));
-                    let (kx, ky) = (fnum("width").unwrap_or(csw) / csw, fnum("height").unwrap_or(csh) / csh);
-                    let map = [sx * kx, sx * (cl - cox * kx) + tx, sy * ky, sy * (ct - coy * ky) + ty];
-                    stack.extend(el.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, map, [cox, coy, csw, csh])));
+                    let (cw_u, ch_u) = (fnum("width").unwrap_or(csw), fnum("height").unwrap_or(csh));
+                    let lcx = ((cl + cw_u / 2.0 - dox) / dsw - 0.5) * gw;
+                    let lcy = ((ct + ch_u / 2.0 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, lcx, lcy);
+                    let child_center = (gcx + dx, gcy + dy);
+                    let child_size = ((cw_u / dsw * gw).abs(), (ch_u / dsh * gh).abs());
+                    let cflip = css_get(&cstyle, "flip").unwrap_or("");
+                    let child_orient = compose_orient(orient, vml_orient(parse_rot(&cstyle), cflip.contains('x'), cflip.contains('y')));
+                    stack.extend(
+                        el.elements()
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .map(|ch| (ch, child_center, child_size, [cox, coy, csw, csh], child_orient)),
+                    );
                     continue;
                 }
                 if !matches!(el.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
                     continue;
                 }
-                if el.name == "v:line" {
+                let mut part = if el.name == "v:line" {
                     let (x1, y1) = el.attr("from").and_then(parse_pair_f32).unwrap_or((dox, doy));
                     let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
-                    let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
-                    let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, x2 < x1, y2 < y1));
+                    let lx1 = ((x1 - dox) / dsw - 0.5) * gw;
+                    let ly1 = ((y1 - doy) / dsh - 0.5) * gh;
+                    let lx2 = ((x2 - dox) / dsw - 0.5) * gw;
+                    let ly2 = ((y2 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, (lx1 + lx2) / 2.0, (ly1 + ly2) / 2.0);
+                    let (pcx, pcy) = (gcx + dx, gcy + dy);
+                    let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
+                    let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
+                    let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
+                    build_part(self, el, r, gw0 / gh0, lx2 < lx1, ly2 < ly1)
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2552,10 +2598,20 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let ly = fnum("top").unwrap_or(doy);
                     let w = fnum("width").unwrap_or(dsw);
                     let h = fnum("height").unwrap_or(dsh);
-                    let (x0, y0) = (sx * lx + tx, sy * ly + ty);
-                    let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, false, false));
-                }
+                    let lcx = ((lx + w / 2.0 - dox) / dsw - 0.5) * gw;
+                    let lcy = ((ly + h / 2.0 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, lcx, lcy);
+                    let (pcx, pcy) = (gcx + dx, gcy + dy);
+                    let rw = ((w / dsw * gw).abs() / gw0).max(0.002);
+                    let rh = ((h / dsh * gh).abs() / gh0).max(0.002);
+                    let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
+                    build_part(self, el, r, gw0 / gh0, false, false)
+                };
+                let (rot, flip_h, flip_v) = compose_orient(orient, (part.rot, part.flip_h, part.flip_v));
+                part.rot = rot;
+                part.flip_h = flip_h;
+                part.flip_v = flip_v;
+                parts.push(part);
             }
             if parts.is_empty() {
                 return None;
