@@ -751,38 +751,18 @@ impl MathCx<'_> {
                 let (ew, lw) = (e.w, lim.w);
                 let mut b = MathBox { w, asc: e.asc, desc: e.desc, ..Default::default() };
                 if n.name == "m:limLow" {
-                    let y = (size * 0.605).max(e_desc + size * 0.065 + lim_asc);
+                    let y = e_desc + (size * 0.63).max(lim_asc + size * 0.117);
                     b.desc = b.desc.max(y + lim_desc);
                     b.add(lim, (w - lw) / 2.0, y);
                 } else {
-                    let y = -(size * 0.70).max(e_asc + size * 0.065 + lim_desc);
-                    b.asc = b.asc.max(-y + lim_asc);
+                    let y = -(e_asc + (size * 0.24).max(lim_desc + size * 0.117));
+                    b.asc = b.asc.max(-y + lim_asc + size * 0.16);
                     b.add(lim, (w - lw) / 2.0, y);
                 }
                 b.add(e, (w - ew) / 2.0, 0.0);
                 b
             }
-            "m:groupChr" => {
-                let pr = n.child("m:groupChrPr");
-                let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("⏟").to_owned();
-                let top = pr.and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
-                let e = self.sub(n, "m:e", size);
-                let g = self.text(&chr, size, false, false);
-                let w = e.w.max(g.w);
-                let (ew, gw) = (e.w, g.w);
-                let mut b = MathBox { w, asc: e.asc, desc: e.desc, ..Default::default() };
-                if top {
-                    let y = -e.asc - g.desc;
-                    b.asc = -y + g.asc;
-                    b.add(g, (w - gw) / 2.0, y);
-                } else {
-                    let y = e.desc + g.asc;
-                    b.desc = y + g.desc;
-                    b.add(g, (w - gw) / 2.0, y);
-                }
-                b.add(e, (w - ew) / 2.0, 0.0);
-                b
-            }
+            "m:groupChr" => self.group_chr(n, size, script, axis),
             "m:m" => {
                 let rows: Vec<Vec<MathBox>> = n.children.iter().filter(|c| c.name == "m:mr").map(|r| r.children.iter().filter(|c| c.name == "m:e").map(|e| self.row(e, size)).collect()).collect();
                 self.grid(rows, size, true)
@@ -865,6 +845,73 @@ impl MathCx<'_> {
             }
             _ => self.row(n, size),
         }
+    }
+
+    /// Horizontal grouping character (`m:groupChr`: overbrace, underbrace, brackets, arrows).
+    ///
+    /// `m:pos` defaults to `"bot"` and `m:vertJc` defaults to `"top"`. When `pos != vertJc`
+    /// (the standard overbrace/underbrace), `m:e` sits on the main baseline at full size and the
+    /// character stretches across it above/below with a 0.08 em gap. When `pos == vertJc`, the
+    /// character sits on the main line and `m:e` is set at script size on the opposite side.
+    fn group_chr(&mut self, n: &Node, size: f32, script: f32, axis: f32) -> MathBox {
+        let pr = n.child("m:groupChrPr");
+        let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("⏟").to_owned();
+        let pos_top = pr.and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
+        let vjc_top = !pr.and_then(|p| p.val("m:vertJc")).is_some_and(|v| v == "bot");
+        let chr_size = pr
+            .and_then(|p| p.child("m:ctrlPr"))
+            .and_then(run_size)
+            .unwrap_or(size);
+        let chr_on_line = pos_top == vjc_top;
+        let e = self.sub(n, "m:e", if chr_on_line { script } else { size });
+        let (e_asc, e_desc) = self.ink(&e);
+        let gap = chr_size * 0.08;
+
+        // Build the grouping character box with its top ink at y = 0 and bottom ink at y = h.
+        let (g, g_h, centered_on_axis) = if let Some((gb, is_arrow)) = stretchy_group_chr(&chr, e.w, chr_size, pos_top) {
+            let h = gb.desc;
+            (gb, h, is_arrow)
+        } else {
+            let raw = self.text(&chr, chr_size, false, false);
+            let (ga, gd) = self.ink(&raw);
+            let h = (ga + gd).max(chr_size * 0.25);
+            let mut gb = MathBox { w: raw.w, asc: 0.0, desc: h, ..Default::default() };
+            gb.add(raw, 0.0, ga);
+            (gb, h, false)
+        };
+
+        let w = e.w.max(g.w);
+        let (ew, gw) = (e.w, g.w);
+        let mut b = MathBox { w, asc: e.asc.max(size * 0.7), desc: e.desc.max(size * 0.2), ..Default::default() };
+        if chr_on_line {
+            let chr_top = if centered_on_axis {
+                -axis - g_h * 0.5
+            } else if pos_top {
+                -chr_size * 0.52 - g_h
+            } else {
+                chr_size * 0.20
+            };
+            let e_y = if pos_top {
+                (size * 0.60).max(chr_top + g_h + gap + e_asc)
+            } else {
+                -(size * 0.76).max(-chr_top + gap + e_desc)
+            };
+            b.asc = b.asc.max(-chr_top + chr_size * 0.16).max(-e_y + e_asc + size * 0.16);
+            b.desc = b.desc.max(chr_top + g_h + chr_size * 0.05).max(e_y + e_desc);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, e_y);
+        } else if pos_top {
+            let chr_top = -(e_asc + gap + g_h);
+            b.asc = b.asc.max(-chr_top + chr_size * 0.16);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, 0.0);
+        } else {
+            let chr_top = (e_desc + gap).max(chr_size * 0.17);
+            b.desc = b.desc.max(chr_top + g_h + chr_size * 0.05);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, 0.0);
+        }
+        b
     }
 
     /// Word's 11 pt matrix has 12.84 pt baseline spacing including the 0.03 em gap.
@@ -974,6 +1021,113 @@ impl MathCx<'_> {
         }
         b
     }
+}
+
+/// Appends points along a quadratic Bezier curve (skipping `t = 0` when continuing a path).
+fn push_quad(pts: &mut Vec<[f32; 2]>, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], steps: usize) {
+    let start = usize::from(!pts.is_empty());
+    for i in start..=steps {
+        let t = i as f32 / steps as f32;
+        let u = 1.0 - t;
+        pts.push([
+            u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
+            u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
+        ]);
+    }
+}
+
+/// Crisp vector horizontal grouping characters for `m:groupChr` (`⏞ ⏟ ⎴ ⎵ ⏜ ⏝ ⏠ ⏡ → ← ↔ ⇒ ⇐ ⇔`).
+/// Returns `(box, is_arrow)` with top ink at `y = 0` and bottom ink at `y = box.desc`.
+fn stretchy_group_chr(ch: &str, target_w: f32, size: f32, top: bool) -> Option<(MathBox, bool)> {
+    let lw = (size * 0.055).max(0.6);
+    let half = lw * 0.5;
+    let is_arrow = matches!(ch, "→" | "←" | "↔" | "⇒" | "⇐" | "⇔");
+    let min_w = size * if is_arrow { 0.72 } else { 0.60 };
+    let w = target_w.max(min_w);
+    let x0 = half;
+    let x1 = (w - half).max(x0 + 1.0);
+    let xm = (x0 + x1) * 0.5;
+    let mut parts = Vec::new();
+    let h = match ch {
+        "⏞" | "⏟" | "︷" | "︸" => {
+            let h = size * 0.31;
+            let y_tip = half;
+            let y_end = h - half;
+            let y_arm = y_tip + (y_end - y_tip) * 0.44;
+            let r = (h * 0.72).min((x1 - x0) * 0.24);
+            let mut pts = Vec::with_capacity(20);
+            push_quad(&mut pts, [x0, y_end], [x0 + r * 0.15, y_arm], [x0 + r, y_arm], 4);
+            push_quad(&mut pts, [xm - r, y_arm], [xm - r * 0.15, y_arm], [xm, y_tip], 4);
+            push_quad(&mut pts, [xm, y_tip], [xm + r * 0.15, y_arm], [xm + r, y_arm], 4);
+            push_quad(&mut pts, [x1 - r, y_arm], [x1 - r * 0.15, y_arm], [x1, y_end], 4);
+            if !top {
+                for p in &mut pts {
+                    p[1] = h - p[1];
+                }
+            }
+            parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+            h
+        }
+        "⎴" | "⎵" => {
+            let h = size * 0.20;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, y_end], [x0, y_arm], [x1, y_arm], [x1, y_end]], lw)));
+            h
+        }
+        "⏜" | "⏝" | "︵" | "︶" => {
+            let h = size * 0.22;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            let r = (h * 1.4).min((x1 - x0) * 0.45);
+            let mut pts = Vec::with_capacity(12);
+            push_quad(&mut pts, [x0, y_end], [x0 + r * 0.25, y_arm], [x0 + r, y_arm], 4);
+            push_quad(&mut pts, [x1 - r, y_arm], [x1 - r * 0.25, y_arm], [x1, y_end], 4);
+            parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+            h
+        }
+        "⏠" | "⏡" | "︹" | "︺" => {
+            let h = size * 0.22;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            let r = (h * 0.9).min((x1 - x0) * 0.30);
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, y_end], [x0 + r, y_arm], [x1 - r, y_arm], [x1, y_end]], lw)));
+            h
+        }
+        "→" | "←" | "↔" => {
+            let h = size * 0.38;
+            let ym = h * 0.5;
+            let head = (size * 0.28).min((x1 - x0) * 0.4);
+            let left_head = matches!(ch, "←" | "↔");
+            let right_head = matches!(ch, "→" | "↔");
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, ym], [x1, ym]], lw)));
+            if right_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x1 - head, half], [x1, ym], [x1 - head, h - half]], lw)));
+            }
+            if left_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x0 + head, half], [x0, ym], [x0 + head, h - half]], lw)));
+            }
+            h
+        }
+        "⇒" | "⇐" | "⇔" => {
+            let h = size * 0.50;
+            let ym = h * 0.5;
+            let sep = size * 0.08;
+            let head = (size * 0.32).min((x1 - x0) * 0.4);
+            let left_head = matches!(ch, "⇐" | "⇔");
+            let right_head = matches!(ch, "⇒" | "⇔");
+            let sx0 = if left_head { x0 + head * 0.45 } else { x0 };
+            let sx1 = if right_head { x1 - head * 0.45 } else { x1 };
+            parts.push((0.0, 0.0, Piece::Line(vec![[sx0, ym - sep], [sx1, ym - sep]], lw)));
+            parts.push((0.0, 0.0, Piece::Line(vec![[sx0, ym + sep], [sx1, ym + sep]], lw)));
+            if right_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x1 - head, half], [x1, ym], [x1 - head, h - half]], lw)));
+            }
+            if left_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x0 + head, half], [x0, ym], [x0 + head, h - half]], lw)));
+            }
+            h
+        }
+        _ => return None,
+    };
+    Some((MathBox { w, asc: 0.0, desc: h, parts, display_align: None }, is_arrow))
 }
 
 /// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
