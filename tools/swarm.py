@@ -228,6 +228,8 @@ def root():
 
 
 def build(wt):
+    if os.environ.get("QUIRE_CLI"):  # score a given binary instead of this worktree
+        return os.environ["QUIRE_CLI"]
     r = run("cargo", "build", "-q", "--profile", "fast", "-p", "quire-cli", cwd=wt)
     if r.returncode:
         sys.exit("BUILD FAILED\n" + r.stderr[-6000:])
