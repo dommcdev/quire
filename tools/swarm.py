@@ -627,20 +627,33 @@ def cmd_next(a):
     sys.stdout.flush()
     os.environ.setdefault("QUIRE_CLI", STATE + "/base-cli")
     cmd_look(argparse.Namespace(name=f"{CORPUS}/{doc}", page=None, n=14))
-    if doc.endswith(".docx"):
-        import zipfile
-
-        try:
-            z = zipfile.ZipFile(f"{CORPUS}/{doc}")
-            # The main part can have another name: take it from the package relationships.
-            rel = next((r for r in re.findall(r"<Relationship [^>]*>", z.read("_rels/.rels").decode("utf8", "ignore")) if "/officeDocument\"" in r), "")
-            m = re.search(r'Target="/?([^"]+)"', rel)
-            x = z.read(m[1] if m else "word/document.xml").decode("utf8", "ignore")
-        except (KeyError, zipfile.BadZipFile) as e:
-            x = f"(could not read the main part: {e}; list the archive with unzip -l)"
-        x = re.sub(r"<\?xml.*?\?>|\s(xmlns:\w+|mc:Ignorable|w:rsid\w*|w14:\w+Id)=(\"[^\"]*\"|'[^']*')", "", x)
-        print(f"\ndocument.xml, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > 5000 else ''}):\n{x[:5000]}")
+    show_xml(doc)
     print("\nNow open the PNG with the read tool, find the root cause, then run `swarm.py report`.")
+
+
+def show_xml(doc):
+    """The start of the main XML part; a .doc's is what Quire makes of it."""
+    import zipfile
+
+    src, part, what = f"{CORPUS}/{doc}", "word/document.xml", "document.xml"
+    with tempfile.TemporaryDirectory() as d:
+        if doc.lower().endswith(".doc"):
+            run(STATE + "/base-cli", "convert", src, d + "/x.docx")
+            src, what = d + "/x.docx", "the .doc AS QUIRE READS IT, saved as document.xml: what is missing or wrong here was lost reading the file"
+        try:
+            z = zipfile.ZipFile(src)
+            if doc.lower().endswith(".odt"):
+                part = what = "content.xml"
+            else:
+                # The main part can have another name: take it from the package relationships.
+                rel = next((r for r in re.findall(r"<Relationship [^>]*>", z.read("_rels/.rels").decode("utf8", "ignore")) if "/officeDocument\"" in r), "")
+                m = re.search(r'Target="/?([^"]+)"', rel)
+                part = m[1] if m else part
+            x = z.read(part).decode("utf8", "ignore")
+        except (OSError, KeyError, zipfile.BadZipFile) as e:
+            x = f"(could not read the main part: {e}; list the archive with unzip -l)"
+    x = re.sub(r"<\?xml.*?\?>|\s(xmlns:\w+|mc:Ignorable|w:rsid\w*|w14:\w+Id)=(\"[^\"]*\"|'[^']*')", "", x)
+    print(f"\n{what}, namespaces and rsids removed ({len(x)} chars{', start only' if len(x) > 5000 else ''}):\n{x[:5000]}")
 
 
 def cmd_report(a):
