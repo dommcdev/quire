@@ -4120,7 +4120,7 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     let line_h = 12.65;
     assert!((tops[1] - tops[0] - (line_h + 1.0 + 2.0 * 3.0)).abs() < 0.1, "{tops:?}");
     let lines: Vec<(f32, f32)> = l.pages[0].items.iter().filter_map(|i| if let Item::Line { x, w, h, .. } = i { (*h < 2.0 && *w > 10.0).then_some((*x, *w)) } else { None }).collect();
-    assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
+    assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0 - 1.5)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
 }
 
 /// A line referencing two notes where only the first fits stays on the page: a second note

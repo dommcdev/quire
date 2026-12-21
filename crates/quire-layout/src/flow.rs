@@ -190,11 +190,41 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 
+/// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
+/// of the borders' own spacing, in points (measured in Word).
+const SIDE_ROOM: f32 = 1.5;
+
+/// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
+/// right). In a text frame a side with no border has no room to spare.
+fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
+    let side = |b: Option<Border>| match visible(b) {
+        Some(b) => SIDE_ROOM + b.space as f32 + b.width_pt(),
+        None if framed => 0.0,
+        None => SIDE_ROOM,
+    };
+    (side(b.left), side(b.right))
+}
+
+/// How far text wrapped around a text frame `width` wide keeps clear of it for its paragraphs'
+/// side borders (left, right).
+fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
+    items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
+        Item::Para(pp) if pp.path.len() == 1 => {
+            let g = &pp.layout.geom;
+            let (rl, rr) = side_reach(&g.borders, true);
+            let hang = g.first.min(0.0);
+            let (hl, hr) = if g.bidi { (0.0, hang) } else { (hang, 0.0) };
+            (l.max(rl - g.left - hl), r.max(rr + pp.layout.width - g.right - hr - width))
+        }
+        _ => (l, r),
+    })
+}
+
 /// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
 /// to `bottom`; the box reaches past them by the borders' padding (and, joined to the paragraph
 /// above, through the gap between them).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
     // A hanging first line (and its label) sits inside the box (Word).
     let hang = g.first.min(0.0);
@@ -205,13 +235,10 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
-    let (hx, hw) = {
-        let lx = left - l.map_or(0.0, |l| l.space as f32 + l.width_pt());
-        let rx = left + w + r.map_or(0.0, |r| r.space as f32 + r.width_pt());
-        (lx, rx - lx)
-    };
+    let (reach_l, reach_r) = side_reach(b, framed);
+    let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
     if let Some(c) = g.shading {
-        let (lx, rx) = (left - l.map_or(0.0, |l| l.space as f32), left + w + r.map_or(0.0, |r| r.space as f32));
+        let (lx, rx) = (hx + l.map_or(0.0, |l| l.width_pt()), hx + hw - r.map_or(0.0, |r| r.width_pt()));
         out.push(Item::Rect { x: lx, y: y0, w: rx - lx, h: y1 - y0, color: c });
     }
     let color = |c: Color| match c {
@@ -229,10 +256,11 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     }
     if let Some(t) = l {
         let tw = t.width_pt();
-        out.push(Item::Line { x: left - t.space as f32 - tw, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
+        out.push(Item::Line { x: hx, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
     }
     if let Some(t) = r {
-        out.push(Item::Line { x: left + w + t.space as f32, y: y0, w: t.width_pt(), h: y1 - y0, color: color(t.color), style: t.style });
+        let tw = t.width_pt();
+        out.push(Item::Line { x: hx + hw - tw, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
     }
 }
 
@@ -1315,6 +1343,7 @@ fn layout_unpaged_impl(
                     let mut frame_items = Vec::new();
                     let (frame_width, h) = tf.layout(eng, doc, &framed, story, width, counter, page_info, frame, &mut frame_items);
                     let (x, y) = tf.position(frame_width, h, fr, (fr.ox, width), fr.oy + y + pending_after);
+                    let (reach_l, reach_r) = frame_reach(&frame_items, frame_width);
                     for mut item in frame_items {
                         match &mut item {
                             Item::Para(pp) => pp.path[0] += i as u32,
@@ -1326,9 +1355,9 @@ fn layout_unpaged_impl(
                     }
                     if tf.wrap != "none" {
                         box_excl.push(Excl {
-                            x0: x - tf.h_space,
+                            x0: x - tf.h_space - reach_l,
                             y0: y - tf.v_space,
-                            x1: x + frame_width + tf.h_space,
+                            x1: x + frame_width + tf.h_space + reach_r,
                             y1: y + h + tf.v_space,
                             full: tf.wrap == "notBeside",
                             side: WrapSide::BothSides,
@@ -1386,7 +1415,7 @@ fn layout_unpaged_impl(
                 if let Some(least) = framed {
                     bottom = (bottom + pl.geom.after).max(least - join.bottom_pad);
                 }
-                para_decor(&pl, 0.0, top, bottom, true, true, &join, &mut decor);
+                para_decor(&pl, 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
@@ -1877,6 +1906,7 @@ impl<'a> Paginator<'a> {
             flow_y = e.y1;
         }
         let (x, y) = tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y);
+        let (reach_l, reach_r) = frame_reach(&items, width);
         for mut it in items {
             let (mut dx, mut dy) = (x, y);
             match &mut it {
@@ -1900,9 +1930,9 @@ impl<'a> Paginator<'a> {
         }
         if tf.wrap != "none" {
             self.excl.push(Excl {
-                x0: x - tf.h_space,
+                x0: x - tf.h_space - reach_l,
                 y0: y - tf.v_space,
-                x1: x + width + tf.h_space,
+                x1: x + width + tf.h_space + reach_r,
                 y1: y + h + tf.v_space,
                 full: tf.wrap == "notBeside",
                 side: WrapSide::BothSides,
@@ -3045,10 +3075,10 @@ impl<'a> Paginator<'a> {
                 if start < lead || (start == 0 && bare) {
                     if let Some(color) = g.shading {
                         let left = g.left + g.first.min(0.0);
-                        decor.push(Item::Rect { x: self.col_x + left, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0), h: bottom_y - self.y, color });
+                        decor.push(Item::Rect { x: self.col_x + left - SIDE_ROOM, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, h: bottom_y - self.y, color });
                     }
                 } else {
-                    para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, &join, &mut decor);
+                    para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, false, &join, &mut decor);
                 }
                 for d in decor {
                     self.push(d);
