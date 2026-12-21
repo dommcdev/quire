@@ -327,9 +327,9 @@ fn layout_table_inner(
         let sm = style.as_ref().map(|s| s.cell_margins).unwrap_or_default();
         (
             pt(m.top.or(sm.top).unwrap_or(0)),
-            pt(m.left.or(sm.left).unwrap_or(0)),
+            side_margin(m.left.or(sm.left).unwrap_or(0)),
             pt(m.bottom.or(sm.bottom).unwrap_or(0)),
-            pt(m.right.or(sm.right).unwrap_or(0)),
+            side_margin(m.right.or(sm.right).unwrap_or(0)),
         )
     };
     let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
@@ -506,14 +506,14 @@ fn layout_table_inner(
         Some(Align::Center) => ((avail - width) / 2.0).max(0.0),
         // Before Word 2013 the right margin lines up with the last cell's text, not its border.
         Some(Align::Right) => {
-            let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, pt);
+            let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
             (avail - width).max(0.0) + if legacy { last_mr } else { 0.0 }
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
         // text, so its border sits one cell margin further left; from 15 on, the border.
         _ => {
-            let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, pt);
-            indent.map_or(0.0, |i| pt(i) - if legacy { first_ml } else { 0.0 }) + edge_s
+            let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, side_margin);
+            indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s
         }
     };
 
@@ -545,9 +545,9 @@ fn layout_table_inner(
             let cm = cell.props.margins;
             let (mt, ml, mb, mr) = (
                 cm.top.map_or(margins.0, pt),
-                cm.left.map_or(margins.1, pt),
+                cm.left.map_or(margins.1, side_margin),
                 cm.bottom.map_or(margins.2, pt),
-                cm.right.map_or(margins.3, pt),
+                cm.right.map_or(margins.3, side_margin),
             );
             let mut items = Vec::new();
             let mut content_h = 0.0;
@@ -964,6 +964,12 @@ fn layout_table_inner(
     TableOut { x, rows: out, edges: col_x, scale }
 }
 
+// Word reads table indents and side margins as signed 16-bit twips, then
+// floors negative padding at zero (65000 becomes -536, 66000 becomes 464).
+fn side_margin(twips: i32) -> f32 {
+    units::twips_to_pt((twips as i16).max(0) as i32)
+}
+
 /// Per grid column, the widest unbreakable word and the widest single line of its one-column
 /// cells, padding included: what Word's autofit layout sizes columns by.
 fn content_widths(
@@ -974,7 +980,6 @@ fn content_widths(
     margins: (f32, f32, f32, f32),
     page_info: Option<&crate::fields::PageInfo>,
 ) -> (Vec<f32>, Vec<f32>) {
-    let pt = units::twips_to_pt;
     let mut min_w = vec![12.0f32; ncols];
     let mut pref_w = vec![12.0f32; ncols];
     for row in &t.rows {
@@ -982,8 +987,8 @@ fn content_widths(
         for cell in &row.cells {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             if span == 1 && col < ncols {
-                let ml = cell.props.margins.left.map_or(margins.1, pt);
-                let mr = cell.props.margins.right.map_or(margins.3, pt);
+                let ml = cell.props.margins.left.map_or(margins.1, side_margin);
+                let mr = cell.props.margins.right.map_or(margins.3, side_margin);
                 // Word adds the cell's side borders (a point for the usual half-point ones).
                 let pad = ml + mr + 1.0;
                 for b in &cell.blocks {
