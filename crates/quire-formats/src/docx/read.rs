@@ -2950,7 +2950,11 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
     let (mut r, mut g, mut b) = (((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0);
     let mut alpha = 1.0f32;
     for m in e.elements() {
-        let v = m.int("val").unwrap_or(100_000) as f32 / 100_000.0;
+        // Strict DrawingML writes percentages like "85%" instead of "85000".
+        let v = match m.attr("val").and_then(|s| s.strip_suffix('%')) {
+            Some(p) => p.parse::<f32>().unwrap_or(100.0) / 100.0,
+            None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
+        };
         match m.local() {
             "lumMod" | "lumOff" => {
                 // In HSL.
