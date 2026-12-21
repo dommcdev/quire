@@ -581,10 +581,14 @@ fn floating_images(
                 AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
                 AnchorRel::StartMargin => (0.0, fr.ml),
                 AnchorRel::EndMargin => (fr.w - fr.mr, fr.w),
-                AnchorRel::Column | AnchorRel::Paragraph => (col.0, col.0 + col.1),
+                AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => (col.0, col.0 + col.1),
             }
         };
-        let (ry0, ry1) = if in_cell_box.is_some() {
+        let (ry0, ry1) = if a.rel_y == AnchorRel::Line {
+            let pl = eng.para_layout(doc, para, col.1, None, None);
+            let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
+            (y, y)
+        } else if in_cell_box.is_some() {
             (top, top)
         } else {
             match a.rel_y {
@@ -624,7 +628,9 @@ fn floating_images(
                 x = x.clamp(fr.ox, max_x);
             }
         }
-        let mut y = place(ry0, ry1, h, a.align_y, a.y) + turned.1;
+        // Word has no alignment to a paragraph: the object starts at its top (measured in Word).
+        let align_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+        let mut y = place(ry0, ry1, h, align_y, a.y) + turned.1;
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
@@ -677,7 +683,10 @@ fn floating_images(
                 // (A wrap polygon already takes in the effects.)
                 polygon_excls(x, y, w, h, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
             } else {
-                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
+                // A line whose top is right at the object's bottom still goes beside it, one a twip
+                // lower doesn't (measured in Word).
+                let touch = if a.wrap == Wrap::TopBottom { 0.0 } else { units::twips_to_pt(1) / 2.0 };
+                excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1] + touch, full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
         }
     }

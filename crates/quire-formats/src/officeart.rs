@@ -236,6 +236,9 @@ pub struct Shape {
     pub posrelh: Option<u32>,
     pub posv: Option<u32>,
     pub posrelv: Option<u32>,
+    /// Distances text keeps (`dxWrapDistLeft`, `dyWrapDistTop`, `dxWrapDistRight`,
+    /// `dyWrapDistBottom`) in EMUs, where set.
+    pub wrap_dist: [Option<i32>; 4],
 }
 
 /// `MSOLINEDASHING`.
@@ -485,6 +488,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0205 => shadow.2 = v as i32,
                                     0x0206 => shadow.3 = v as i32,
                                     0x023F if v & 0x0002_0000 != 0 => shadowed = v & 0x02 != 0,
+                                    0x0384..=0x0387 => s.wrap_dist[(id - 0x0384) as usize] = Some(v as i32),
                                     0x038F => s.posh = Some(v),
                                     0x0390 => s.posrelh = Some(v),
                                     0x0391 => s.posv = Some(v),
