@@ -124,6 +124,27 @@ fn main() {
             eprintln!("{} pages, {} KB in {:.0} ms", l.pages.len(), bytes.len() / 1024, t.elapsed().as_secs_f64() * 1e3);
             std::fs::write(&args[2], bytes).expect("write");
         }
+        // Many documents with one engine: "in<TAB>out" lines on stdin. One that fails is left out.
+        Some("pdfs") => {
+            let accept = args.iter().any(|a| a == "--accept");
+            let mut eng = Engine::new();
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let Some((src, out)) = line.split_once('\t') else { continue };
+                let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut doc = open(src);
+                    if accept {
+                        doc.resolve_changes(None, true);
+                    }
+                    eng.clear_cache();
+                    let l = eng.layout(&doc);
+                    quire_pdf::export(&doc, &l, &mut eng).expect("pdf")
+                }));
+                match made {
+                    Ok(bytes) => std::fs::write(out, bytes).expect("write"),
+                    Err(_) => eng = Engine::new(),
+                }
+            }
+        }
         Some("fixtures") => {
             let dir = args.get(1).map(Path::new).unwrap_or_else(|| Path::new("tests/compat"));
             compat::generate_fixtures(dir);
