@@ -3404,8 +3404,8 @@ impl Reader<'_> {
 
     /// One `wps:wsp` (or `pic:pic`) as a part placed at `rect` in the drawing.
     fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool)) -> Option<ShapePart> {
-        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr"));
-        let style = sp.child("wps:style");
+        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr")).or_else(|| sp.child("a:spPr"));
+        let style = sp.child("wps:style").or_else(|| sp.child("a:style"));
         let mut part = ShapePart {
             rect,
             rot,
@@ -3433,12 +3433,16 @@ impl Reader<'_> {
             part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr);
+            let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
                 self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);
                 part.text = blocks;
+            } else if let Some(body) = body {
+                let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
+                part.text = self.dml_text(body, ink);
             }
-            if let Some(b) = sp.child("wps:bodyPr") {
+            if let Some(b) = sp.child("wps:bodyPr").or_else(|| body.and_then(|t| t.child("a:bodyPr"))) {
                 let ins = |n: &str, d: f32| b.int(n).map_or(d, |v| v as f32 / 12_700.0);
                 part.insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
                 part.v_align = match b.attr("anchor") {
@@ -3468,13 +3472,19 @@ impl Reader<'_> {
     /// `emu` is the drawing's own size, which is the child coordinate space of a canvas
     /// (`wpc:wpc` has no `grpSpPr`, so its shapes are placed in the drawing's coordinates).
     fn dml_group(&mut self, g: &El, outer: [f32; 4], emu: (f32, f32), out: &mut Vec<ShapePart>) {
-        let xf = g.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm"));
+        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("a:grpSpPr")).and_then(|p| p.child("a:xfrm"));
         let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
         let (cox, coy) = match xf {
             Some(x) => (v(x.child("a:chOff"), "x"), v(x.child("a:chOff"), "y")),
             None => (0.0, 0.0),
         };
-        let (cex, cey) = match xf {
+        // With a zero-sized locked canvas Word uses wp:extent and places the
+        // top-left of the flattened shapes at the drawing origin.
+        let auto_origin = g.local() == "lockedCanvas" && xf.is_some_and(|x| {
+            v(x.child("a:chExt"), "cx") == 0.0 && v(x.child("a:chExt"), "cy") == 0.0
+        });
+        let start = out.len();
+        let (cex, cey) = match xf.filter(|_| !auto_origin) {
             Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };
@@ -3483,6 +3493,8 @@ impl Reader<'_> {
                 "wps:wsp" => (c.child("wps:spPr"), false),
                 "pic:pic" => (c.child("pic:spPr"), false),
                 "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                "a:grpSp" => (c.child("a:grpSpPr"), true),
+                "a:sp" | "a:cxnSp" | "a:pic" => (c.child("a:spPr"), false),
                 "wpg:graphicFrame" => (None, false),
                 _ => continue,
             };
@@ -3541,6 +3553,14 @@ impl Reader<'_> {
                 out.push(p);
             }
         }
+        if auto_origin {
+            for axis in 0..2 {
+                let min = out[start..].iter().map(|p| p.rect[axis]).fold(f32::INFINITY, f32::min);
+                for p in &mut out[start..] {
+                    p.rect[axis] -= min;
+                }
+            }
+        }
     }
 
     /// A drawing that isn't a single picture: a shape, text box, group or canvas.
@@ -3564,7 +3584,7 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
+                "wpg:wgp" | "wpc:wpc" | "lc:lockedCanvas" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
                 "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
