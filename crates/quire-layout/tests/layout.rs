@@ -399,6 +399,20 @@ fn inline_fraction_keeps_the_following_line_at_word_height() {
     let first = &paras[0].layout.lines[0];
     assert!(first.height < 24.0, "inline fraction line height: {}", first.height);
     assert!(paras[1].line_top(0) < 24.0 + 72.0, "following line top: {}", paras[1].line_top(0));
+
+    let Some(ObjBox::Math { parts, .. }) = paras[0].layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let glyph = |text: &str, after: f32| parts.iter().find_map(|(x, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, style) if &**t == text && *x > after => Some((*x, *y, style.size)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math glyph {text}"));
+    let (radical_x, _, _) = glyph("√", 0.0);
+    let (base_x, base_y, _) = glyph("𝑏", radical_x);
+    let (sup_x, sup_y, sup_size) = glyph("2", base_x);
+    assert!(radical_x < base_x && base_x < sup_x, "radical, base, and exponent must be in order");
+    assert!((sup_size - 6.48).abs() < 0.15, "nested script size: {sup_size}");
+    assert!((base_y - sup_y - 2.4).abs() < 0.1, "cramped shift: {}", base_y - sup_y);
 }
 
 #[test]
@@ -428,7 +442,34 @@ fn math_runs_set_their_own_size_and_colour() {
     assert!((base.size - 11.0).abs() < 0.01, "run size {}", base.size);
     assert_eq!(base.color, Rgb::from_hex("FF0000").unwrap());
     let sup = style("2");
-    assert!((sup.size - 7.7).abs() < 0.01, "superscript size {}", sup.size);
+    assert!((sup.size - 8.04).abs() < 0.15, "superscript size {}", sup.size);
+}
+
+#[test]
+fn display_fraction_uses_full_size_arguments() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 22);
+    let xml = r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = &l.pages[0].items[0] else {
+        panic!("missing paragraph")
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(_, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, style) if &**t == text => Some((*y, style.size)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math glyph {text}"));
+    let (num_y, num_size) = at("1");
+    let (den_y, den_size) = at("2");
+    assert_eq!((num_size, den_size), (11.0, 11.0));
+    assert!((num_y + 8.4).abs() < 0.2 && (den_y - 7.44).abs() < 0.2, "{num_y}, {den_y}");
 }
 
 #[test]
@@ -545,12 +586,49 @@ fn matrix_rows_and_columns_match_word_spacing() {
     let (bx, _) = at("𝑏");
     let (_, cy) = at("𝑐");
     let (eqx, eqy) = at("𝑥");
+    let (plus_x, _) = at("+");
+    let (eq_y_x, _) = at("𝑦");
+    let (equals_x, _) = at("=");
+    let (one_x, _) = at("1");
     assert!((bx - ax - 17.76).abs() < 1.0, "matrix column gap: {}", bx - ax);
     assert!((cy - ay - 12.84).abs() < 0.5, "matrix row gap: {}", cy - ay);
     assert!(eqy < ay + 1.0, "equation array should share the matrix math axis: {eqy} vs {ay}");
     // Word sets the aligned system's first row 1.56 pt above the matrix's first row (measured in Word).
     assert!((ay - eqy - 1.56).abs() < 0.5, "aligned system offset from the matrix: {}", ay - eqy);
     assert!(eqx > bx + 13.0, "equation array x {} after matrix b x {bx}", eqx);
+    assert!((plus_x - eqx - 8.64).abs() < 0.5, "space before +: {}", plus_x - eqx);
+    assert!((eq_y_x - plus_x - 10.68).abs() < 0.5, "space after +: {}", eq_y_x - plus_x);
+    assert!((equals_x - eq_y_x - 9.36).abs() < 0.5, "space before =: {}", equals_x - eq_y_x);
+    assert!((one_x - equals_x - 11.28).abs() < 0.5, "space after =: {}", one_x - equals_x);
+}
+
+#[test]
+fn math_prescripts_end_before_their_base() {
+    let mut d = doc(&[("", None)]);
+    single(&mut d, "Arial", 24);
+    let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sPre><m:sub><m:r><m:t>2</m:t></m:r></m:sub><m:sup><m:r><m:t>1</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:sPre></m:oMath>"#;
+    let Block::Para(p) = &mut d.body[0] else {
+        unreachable!()
+    };
+    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let mut e = Engine::new();
+    let l = e.layout(&d);
+    let Item::Para(pp) = &l.pages[0].items[0] else {
+        panic!("missing paragraph")
+    };
+    let Some(ObjBox::Math { parts, .. }) = pp.layout.shaped.objects.first() else {
+        panic!("not laid out as math")
+    };
+    let at = |text: &str| parts.iter().find_map(|(x, y, piece)| match piece {
+        quire_layout::math::Piece::Text(t, _) if &**t == text => Some((*x, *y)),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing math glyph {text}"));
+    let (base_x, _) = at("𝑥");
+    let (sup_x, sup_y) = at("1");
+    let (sub_x, sub_y) = at("2");
+    assert!((sup_x - sub_x).abs() < 0.01, "equal-width prescripts share an origin");
+    assert!(base_x - sup_x > 4.0, "prescripts must clear the base: {} pt", base_x - sup_x);
+    assert!((sup_y + 4.56).abs() < 0.3 && (sub_y - 2.64).abs() < 0.3, "{sup_y}, {sub_y}");
 }
 
 #[test]

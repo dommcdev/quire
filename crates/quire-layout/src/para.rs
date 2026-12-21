@@ -756,6 +756,8 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
         // Height.
         let mut text_asc = 0.0f32;
         let mut text_desc = 0.0f32;
+        let mut math_asc = 0.0f32;
+        let mut math_desc = 0.0f32;
         let mut obj_h = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
         // of only whitespace takes its largest space or break (tabs never count), except a
@@ -778,11 +780,19 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                 Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })) => continue,
                 _ => has_content = true,
             }
-            if let Kind::Object(o) = c.kind
-                && let Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) = shaped.objects.get(o as usize)
-            {
-                obj_h = obj_h.max(*h);
-                continue;
+            if let Kind::Object(o) = c.kind {
+                match shaped.objects.get(o as usize) {
+                    Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
+                        obj_h = obj_h.max(*h);
+                        continue;
+                    }
+                    Some(ObjBox::Math { .. }) => {
+                        math_asc = math_asc.max(c.ascent);
+                        math_desc = math_desc.max(c.descent);
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             text_asc = text_asc.max(c.ascent);
             text_desc = text_desc.max(c.descent);
@@ -794,9 +804,15 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
         // A label taller than its line's text adds its extra height unscaled by proportional
         // spacing, as an inline object does (measured in Word).
         let own = (text_asc, text_desc);
-        let tall_label = lbl_asc > text_asc + EPS && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0) && own.0 + own.1 > 0.0;
-        text_asc = text_asc.max(lbl_asc);
-        text_desc = text_desc.max(lbl_desc);
+        let ordinary_h = if own.0 + own.1 > 0.0 { own.0 + own.1 } else { shaped.mark_ascent + shaped.mark_descent };
+        let proportional_leading = geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0);
+        let tall_label = lbl_asc > text_asc + EPS && proportional_leading && own.0 + own.1 > 0.0;
+        // Built-up math reserves space above and below the baseline. Word applies the
+        // proportional leading to the text line rather than multiplying those extents.
+        let tall_math = proportional_leading
+            && text_asc.max(math_asc) + text_desc.max(math_desc) > ordinary_h + EPS;
+        text_asc = text_asc.max(lbl_asc).max(math_asc);
+        text_desc = text_desc.max(lbl_desc).max(math_desc);
         let mut asc = text_asc.max(obj_h);
         let mut desc = text_desc;
         if asc == 0.0 && desc == 0.0 {
@@ -815,8 +831,8 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
         let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
         let (height, baseline) = if hidden_empty {
             (0.0, 0.0)
-        } else if tall_label && obj_h <= text_asc {
-            line_height_with_obj(&geom, asc, desc, true, own.0 + own.1)
+        } else if (tall_label || tall_math) && obj_h <= text_asc {
+            line_height_with_obj(&geom, asc, desc, true, ordinary_h)
         } else {
             line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat)
         };
