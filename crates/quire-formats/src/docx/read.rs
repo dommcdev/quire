@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -28,6 +28,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         && let Some(x) = pkg.xml(&t)
     {
         r.theme = read_theme(&x);
+        r.fill_styles = x.find("a:fillStyleLst").cloned();
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -116,12 +117,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut blocks = Vec::new();
     let mut fields = FieldState::default();
     let mut final_sect: Option<Section> = None;
+    let mut background_rid = None;
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
                 settings.background = Some(c);
                 settings.hide_background = !display_background;
+                if let Some(vml) = bg.child("v:background") {
+                    settings.background_vml = Some(vml.to_xml().into());
+                    if let Some(fill) = vml.child("v:fill")
+                        && fill.attr("type") == Some("frame")
+                    {
+                        background_rid = fill.attr("r:id").map(str::to_owned);
+                    }
+                }
             }
         },
         |el| {
@@ -137,6 +147,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     .map_err(|_| Error::Format("unreadable document.xml".into()))?;
     if !saw_body {
         return Err(Error::Format("no body".into()));
+    }
+    if let Some(rid) = background_rid
+        && let Some(name) = r.media_for(&rid)
+        && let Some(media) = r.media.iter().find(|m| m.name == name)
+        && let Some((w, h)) = crate::metafile::raster_size(&media.data)
+    {
+        // Word prints VML frame backgrounds at 600 pixels/inch, regardless of embedded DPI.
+        settings.background_tile = Some((name, w as f32 * 0.12, h as f32 * 0.12));
     }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {
@@ -502,6 +520,7 @@ struct Reader<'a> {
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
     theme: Theme,
+    fill_styles: Option<El>,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -849,7 +868,7 @@ impl Reader<'_> {
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
             "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
-            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:rPrChange",
+            "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
             match e.name.as_str() {
@@ -857,6 +876,8 @@ impl Reader<'_> {
                 // A paragraph mark's tracked insertion or deletion.
                 "w:ins" => c.rev = Some(revision(e, RevKind::Insert)),
                 "w:del" => c.rev = Some(revision(e, RevKind::Delete)),
+                "w:moveFrom" => c.mark_move = Some(revision(e, RevKind::Delete)),
+                "w:moveTo" => c.mark_move = Some(revision(e, RevKind::Insert)),
                 "w:rFonts" => {
                     let f = |name: &str, theme: &str| -> Option<FontRef> {
                         if let Some(t) = e.attr(theme).and_then(ThemeFont::parse) {
@@ -1184,7 +1205,7 @@ impl Reader<'_> {
                 }
             }
         }
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
         if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
@@ -1860,7 +1881,9 @@ impl Reader<'_> {
                 }
                 "w:drawing" => {
                     let at = p.len();
-                    if let Some(img) = self.read_drawing(c) {
+                    if drawing_hidden(c) {
+                        p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                    } else if let Some(img) = self.read_drawing(c) {
                         p.insert_object(at, Inline::Image(img), &props);
                     } else if let Some(sh) = self.read_shape_drawing(c, c) {
                         p.insert_object(at, Inline::Shape(Arc::new(sh)), &props);
@@ -1887,6 +1910,9 @@ impl Reader<'_> {
                     let fallback = c.child("mc:Fallback");
                     let mut read_branch = |branch: &El| -> Option<Inline> {
                         if let Some(d) = branch.find("w:drawing") {
+                            if drawing_hidden(d) {
+                                return Some(Inline::Opaque(c.to_xml().into()));
+                            }
                             if let Some(mut img) = self.read_drawing(d) {
                                 img.source_xml = Some(c.to_xml().into());
                                 return Some(Inline::Image(img));
@@ -2009,6 +2035,9 @@ impl Reader<'_> {
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
         self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
@@ -2110,6 +2139,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     fn read_vml_textpath(c: &El) -> Option<Drawing> {
         let shape = c.find("v:shape")?;
         let tp = shape.find("v:textpath")?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
         let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
         let style = css(shape.attr("style"));
@@ -2356,13 +2388,33 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
         };
 
+        // Canonical O(2) orientation `(rot_deg, flip_h, flip_v)` representing `R(rot) * F(fh, fv)`,
+        // matching `geom::part_contours` (which flips before rotating). Word's VML applies rotation
+        // before flip (`F * R(rot)`); since a single-axis flip reverses rotation direction,
+        // `F * R(rot) = R(-rot) * F` when `fh ^ fv`.
+        let vml_orient = |rot: f32, fh: bool, fv: bool| -> (f32, bool, bool) {
+            (if fh ^ fv { -rot } else { rot }, fh, fv)
+        };
+        let compose_orient = |(r1, h1, v1): (f32, bool, bool), (r2, h2, v2): (f32, bool, bool)| -> (f32, bool, bool) {
+            let rot = if h1 ^ v1 { r1 - r2 } else { r1 + r2 };
+            (rot, h1 ^ h2, v1 ^ v2)
+        };
+        let apply_orient = |(rot, fh, fv): (f32, bool, bool), dx: f32, dy: f32| -> (f32, f32) {
+            let x = if fh { -dx } else { dx };
+            let y = if fv { -dy } else { dy };
+            let (s, c) = rot.to_radians().sin_cos();
+            (x * c - y * s, x * s + y * c)
+        };
+
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, flip_h: bool, flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, line_flip_h: bool, line_flip_v: bool| -> ShapePart {
             let style = parse_css(el.attr("style"));
-            let rot = parse_rot(&style);
+            let css_rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
-            let flip_h = flip_h || css_flip.contains('x');
-            let flip_v = flip_v || css_flip.contains('y');
+            let (rot, flip_h, flip_v) = compose_orient(
+                vml_orient(css_rot, css_flip.contains('x'), css_flip.contains('y')),
+                (0.0, line_flip_h, line_flip_v),
+            );
             let is_line = el.name == "v:line";
 
             let geom = match el.name.as_str() {
@@ -2506,6 +2558,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
 
         // 1. VML group (`v:group`) containing multiple child shapes.
         if let Some(grp) = c.elements().find(|ch| ch.name == "v:group") {
+            if vml_hidden(grp) {
+                return None;
+            }
             let style = parse_css(grp.attr("style"));
             let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
             if cx <= 0 || cy <= 0 {
@@ -2514,14 +2569,25 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let (ox, oy) = grp.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
             let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
             let (sw, sh) = (sw.max(1.0), sh.max(1.0));
-            // Children, and groups inside groups, in document order (z-order). Each child's
-            // coordinates map to this group's by `[sx, tx, sy, ty]` (x' = sx * x + tx), with its
-            // parent's origin and size `[ox, oy, sw, sh]` as the defaults for missing boxes.
+            let (gw0, gh0) = (cx as f32, cy as f32);
+            let gflip = css_get(&style, "flip").unwrap_or("");
+            let root_orient = vml_orient(parse_rot(&style), gflip.contains('x'), gflip.contains('y'));
+            // Children, and groups inside groups, in document order (z-order). Each group carries
+            // its transformed centre and unrotated physical size in the outer group's EMU space,
+            // its `[coordorigin, coordsize]` box, and its accumulated canonical O(2) orientation.
             let mut parts = Vec::new();
-            let mut stack: Vec<(&El, [f32; 4], [f32; 4])> = Vec::new();
-            let ident = [1.0, 0.0, 1.0, 0.0];
-            stack.extend(grp.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, ident, [ox, oy, sw, sh])));
-            while let Some((el, [sx, tx, sy, ty], [dox, doy, dsw, dsh])) = stack.pop() {
+            let mut stack: Vec<(&El, (f32, f32), (f32, f32), [f32; 4], (f32, bool, bool))> = Vec::new();
+            stack.extend(
+                grp.elements()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .map(|ch| (ch, (gw0 / 2.0, gh0 / 2.0), (gw0, gh0), [ox, oy, sw, sh], root_orient)),
+            );
+            while let Some((el, (gcx, gcy), (gw, gh), [dox, doy, dsw, dsh], orient)) = stack.pop() {
+                if vml_hidden(el) {
+                    continue;
+                }
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2529,22 +2595,40 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let (cox, coy) = el.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
                     let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
                     let (csw, csh) = (csw.max(1.0), csh.max(1.0));
-                    // The nested group's box in its parent's coordinates, then in this group's.
                     let (cl, ct) = (fnum("left").unwrap_or(dox), fnum("top").unwrap_or(doy));
-                    let (kx, ky) = (fnum("width").unwrap_or(csw) / csw, fnum("height").unwrap_or(csh) / csh);
-                    let map = [sx * kx, sx * (cl - cox * kx) + tx, sy * ky, sy * (ct - coy * ky) + ty];
-                    stack.extend(el.elements().collect::<Vec<_>>().into_iter().rev().map(|ch| (ch, map, [cox, coy, csw, csh])));
+                    let (cw_u, ch_u) = (fnum("width").unwrap_or(csw), fnum("height").unwrap_or(csh));
+                    let lcx = ((cl + cw_u / 2.0 - dox) / dsw - 0.5) * gw;
+                    let lcy = ((ct + ch_u / 2.0 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, lcx, lcy);
+                    let child_center = (gcx + dx, gcy + dy);
+                    let child_size = ((cw_u / dsw * gw).abs(), (ch_u / dsh * gh).abs());
+                    let cflip = css_get(&cstyle, "flip").unwrap_or("");
+                    let child_orient = compose_orient(orient, vml_orient(parse_rot(&cstyle), cflip.contains('x'), cflip.contains('y')));
+                    stack.extend(
+                        el.elements()
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .map(|ch| (ch, child_center, child_size, [cox, coy, csw, csh], child_orient)),
+                    );
                     continue;
                 }
                 if !matches!(el.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape") {
                     continue;
                 }
-                if el.name == "v:line" {
+                let mut part = if el.name == "v:line" {
                     let (x1, y1) = el.attr("from").and_then(parse_pair_f32).unwrap_or((dox, doy));
                     let (x2, y2) = el.attr("to").and_then(parse_pair_f32).unwrap_or((dox + dsw, doy));
-                    let (x1, y1, x2, y2) = (sx * x1 + tx, sy * y1 + ty, sx * x2 + tx, sy * y2 + ty);
-                    let r = [(x1.min(x2) - ox) / sw, (y1.min(y2) - oy) / sh, ((x2 - x1).abs() / sw).max(0.002), ((y2 - y1).abs() / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, x2 < x1, y2 < y1));
+                    let lx1 = ((x1 - dox) / dsw - 0.5) * gw;
+                    let ly1 = ((y1 - doy) / dsh - 0.5) * gh;
+                    let lx2 = ((x2 - dox) / dsw - 0.5) * gw;
+                    let ly2 = ((y2 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, (lx1 + lx2) / 2.0, (ly1 + ly2) / 2.0);
+                    let (pcx, pcy) = (gcx + dx, gcy + dy);
+                    let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
+                    let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
+                    let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
+                    build_part(self, el, r, gw0 / gh0, lx2 < lx1, ly2 < ly1)
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2552,10 +2636,20 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let ly = fnum("top").unwrap_or(doy);
                     let w = fnum("width").unwrap_or(dsw);
                     let h = fnum("height").unwrap_or(dsh);
-                    let (x0, y0) = (sx * lx + tx, sy * ly + ty);
-                    let r = [(x0 - ox) / sw, (y0 - oy) / sh, ((sx * w) / sw).max(0.002), ((sy * h) / sh).max(0.002)];
-                    parts.push(build_part(self, el, r, cx as f32 / cy as f32, false, false));
-                }
+                    let lcx = ((lx + w / 2.0 - dox) / dsw - 0.5) * gw;
+                    let lcy = ((ly + h / 2.0 - doy) / dsh - 0.5) * gh;
+                    let (dx, dy) = apply_orient(orient, lcx, lcy);
+                    let (pcx, pcy) = (gcx + dx, gcy + dy);
+                    let rw = ((w / dsw * gw).abs() / gw0).max(0.002);
+                    let rh = ((h / dsh * gh).abs() / gh0).max(0.002);
+                    let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
+                    build_part(self, el, r, gw0 / gh0, false, false)
+                };
+                let (rot, flip_h, flip_v) = compose_orient(orient, (part.rot, part.flip_h, part.flip_v));
+                part.rot = rot;
+                part.flip_h = flip_h;
+                part.flip_v = flip_v;
+                parts.push(part);
             }
             if parts.is_empty() {
                 return None;
@@ -2568,6 +2662,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let shape = c
             .elements()
             .find(|ch| matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let style = parse_css(shape.attr("style"));
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
@@ -2642,7 +2739,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 no_wrap: false,
                 text_rot: 0.0,
                 warp: None,
-                effects: self.dml_effects(sp_pr),
+                effects: self.dml_effects(sp_pr, style),
             };
             let Some(body) = sp.child("dsp:txBody") else {
                 out.push(part);
@@ -2954,6 +3051,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
         }
         s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+        s.rtl_gutter = e.child("w:rtlGutter").is_some_and(|t| t.on());
         if let Some(fp) = e.child("w:footnotePr") {
             s.footnote_pr = Some(read_note_props(fp));
         }
@@ -3073,13 +3171,13 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
             None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
         };
         match m.local() {
-            "lumMod" | "lumOff" => {
+            "lumMod" | "lumOff" | "satMod" => {
                 // In HSL.
                 let mx = r.max(g).max(b);
                 let mn = r.min(g).min(b);
                 let mut l = (mx + mn) / 2.0;
                 let d = mx - mn;
-                let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+                let mut s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
                 let h = if d == 0.0 {
                     0.0
                 } else if mx == r {
@@ -3089,7 +3187,9 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 } else {
                     (r - g) / d + 4.0
                 };
-                if m.local() == "lumMod" {
+                if m.local() == "satMod" {
+                    s = (s * v).clamp(0.0, 1.0);
+                } else if m.local() == "lumMod" {
                     l *= v;
                 } else {
                     l += v;
@@ -3107,6 +3207,14 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 };
                 let m0 = l - c / 2.0;
                 (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
+            }
+            // Theme gradient tints and shades mix the placeholder in linear RGB.
+            "tint" | "shade" if e.attr("val") == Some("phClr") => {
+                for c in [&mut r, &mut g, &mut b] {
+                    let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
+                    let mixed = linear * v + if m.local() == "tint" { 1.0 - v } else { 0.0 };
+                    *c = if mixed <= 0.0031308 { mixed * 12.92 } else { 1.055 * mixed.powf(1.0 / 2.4) - 0.055 };
+                }
             }
             "shade" => (r, g, b) = (r * v, g * v, b * v),
             "tint" => (r, g, b) = (1.0 - (1.0 - r) * v, 1.0 - (1.0 - g) * v, 1.0 - (1.0 - b) * v),
@@ -3212,10 +3320,17 @@ impl Reader<'_> {
     }
 
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
-    fn dml_effects(&self, sp_pr: Option<&El>) -> ShapeEffects {
+    fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
         let mut eff = ShapeEffects::default();
-        if let Some(g) = p.child("a:gradFill") {
+        // Direct fills, including noFill, override the theme's one-based style index.
+        let direct = p.elements().find(|e| matches!(e.local(), "solidFill" | "gradFill" | "noFill" | "blipFill" | "pattFill" | "grpFill"));
+        let fill = direct.map(|e| (e, None)).or_else(|| {
+            let r = style?.child("a:fillRef")?;
+            let idx = usize::try_from(r.int("idx")?).ok()?.checked_sub(1)?;
+            Some((self.fill_styles.as_ref()?.elements().nth(idx)?, self.dml_color(r, None)))
+        });
+        if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
             let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
             let mut stops: Vec<(f32, u32)> = g
                 .find("a:gsLst")
@@ -3223,7 +3338,7 @@ impl Reader<'_> {
                     l.children_named("a:gs")
                         .filter_map(|gs| {
                             let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
-                            let col = self.dml_color(gs, None)?;
+                            let col = self.dml_color(gs, placeholder)?;
                             Some((pos.clamp(0.0, 1.0), col))
                         })
                         .collect()
@@ -3347,8 +3462,8 @@ impl Reader<'_> {
 
     /// One `wps:wsp` (or `pic:pic`) as a part placed at `rect` in the drawing.
     fn dml_part(&mut self, sp: &El, rect: [f32; 4], rot: f32, flips: (bool, bool)) -> Option<ShapePart> {
-        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr"));
-        let style = sp.child("wps:style");
+        let sp_pr = sp.child("wps:spPr").or_else(|| sp.child("pic:spPr")).or_else(|| sp.child("a:spPr"));
+        let style = sp.child("wps:style").or_else(|| sp.child("a:style"));
         let mut part = ShapePart {
             rect,
             rot,
@@ -3375,13 +3490,17 @@ impl Reader<'_> {
             part.fill = self.dml_fill(sp_pr, style);
             part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
-            part.effects = self.dml_effects(sp_pr);
+            part.effects = self.dml_effects(sp_pr, style);
+            let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
                 self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);
                 part.text = blocks;
+            } else if let Some(body) = body {
+                let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
+                part.text = self.dml_text(body, ink);
             }
-            if let Some(b) = sp.child("wps:bodyPr") {
+            if let Some(b) = sp.child("wps:bodyPr").or_else(|| body.and_then(|t| t.child("a:bodyPr"))) {
                 let ins = |n: &str, d: f32| b.int(n).map_or(d, |v| v as f32 / 12_700.0);
                 part.insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
                 part.v_align = match b.attr("anchor") {
@@ -3411,13 +3530,19 @@ impl Reader<'_> {
     /// `emu` is the drawing's own size, which is the child coordinate space of a canvas
     /// (`wpc:wpc` has no `grpSpPr`, so its shapes are placed in the drawing's coordinates).
     fn dml_group(&mut self, g: &El, outer: [f32; 4], emu: (f32, f32), out: &mut Vec<ShapePart>) {
-        let xf = g.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm"));
+        let xf = g.child("wpg:grpSpPr").or_else(|| g.child("a:grpSpPr")).and_then(|p| p.child("a:xfrm"));
         let v = |e: Option<&El>, a: &str| e.and_then(|e| e.int(a)).unwrap_or(0) as f32;
         let (cox, coy) = match xf {
             Some(x) => (v(x.child("a:chOff"), "x"), v(x.child("a:chOff"), "y")),
             None => (0.0, 0.0),
         };
-        let (cex, cey) = match xf {
+        // With a zero-sized locked canvas Word uses wp:extent and places the
+        // top-left of the flattened shapes at the drawing origin.
+        let auto_origin = g.local() == "lockedCanvas" && xf.is_some_and(|x| {
+            v(x.child("a:chExt"), "cx") == 0.0 && v(x.child("a:chExt"), "cy") == 0.0
+        });
+        let start = out.len();
+        let (cex, cey) = match xf.filter(|_| !auto_origin) {
             Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };
@@ -3426,6 +3551,8 @@ impl Reader<'_> {
                 "wps:wsp" => (c.child("wps:spPr"), false),
                 "pic:pic" => (c.child("pic:spPr"), false),
                 "wpg:grpSp" => (c.child("wpg:grpSpPr"), true),
+                "a:grpSp" => (c.child("a:grpSpPr"), true),
+                "a:sp" | "a:cxnSp" | "a:pic" => (c.child("a:spPr"), false),
                 "wpg:graphicFrame" => (None, false),
                 _ => continue,
             };
@@ -3484,6 +3611,14 @@ impl Reader<'_> {
                 out.push(p);
             }
         }
+        if auto_origin {
+            for axis in 0..2 {
+                let min = out[start..].iter().map(|p| p.rect[axis]).fold(f32::INFINITY, f32::min);
+                for p in &mut out[start..] {
+                    p.rect[axis] -= min;
+                }
+            }
+        }
     }
 
     /// A drawing that isn't a single picture: a shape, text box, group or canvas.
@@ -3507,7 +3642,7 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
+                "wpg:wgp" | "wpc:wpc" | "lc:lockedCanvas" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
                 "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
@@ -3535,6 +3670,19 @@ impl Reader<'_> {
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
     }
+}
+
+fn drawing_hidden(d: &El) -> bool {
+    let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
+    matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+// Hidden VML stays in the original XML for round-trip, without a painted object.
+fn vml_hidden(el: &El) -> bool {
+    el.attr("style").unwrap_or("").rsplit(';')
+        .filter_map(|kv| kv.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("visibility"))
+        .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("hidden"))
 }
 
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
