@@ -1035,6 +1035,22 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     let paras: Vec<&Paragraph> = part.text.iter().filter_map(|b| b.as_para()).collect();
     let Some(p) = paras.first().copied() else { return Vec::new() };
     let base_warp = warp.trim_end_matches("Pour");
+    if part.is_vml_arch() {
+        // Turned about the shape's centre with the shape.
+        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
+        let (sn, cs) = part.rot.to_radians().sin_cos();
+        return eng
+            .shaper
+            .arch_letters(doc, part, pw, ph)
+            .into_iter()
+            .map(|l| {
+                let (dx, dy) = (px + l.x - cx, py + l.y - cy);
+                let (x, y) = (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs);
+                let items = vec![Item::Label { x: x - l.width / 2.0, baseline: y, text: l.text, style: l.style }];
+                ShapeText { items, cx: x, cy: y, rot: part.rot + l.rot.to_degrees(), scale: [1.0, 1.0], clip: false }
+            })
+            .collect();
+    }
     // Envelope / wave / slant warps: place each letter across the shape width, scaled and tilted
     // to follow the preset's top/bottom curves.
     if let Some(_) = warp_envelope(base_warp, 0.5) {
@@ -1231,7 +1247,8 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         // Inside the room its effects take (`pad`).
-        out.push(drawing_item(eng, doc, d, x + o.x + d.pad[0], baseline - units::emu_to_pt(d.cy) - d.pad[3], Some(src), true));
+        let pad = eng.shaper.drawing_pad(doc, d);
+        out.push(drawing_item(eng, doc, d, x + o.x + pad[0], baseline - units::emu_to_pt(d.cy) - pad[3], Some(src), true));
     }
 }
 

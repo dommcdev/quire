@@ -2140,6 +2140,24 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let tstyle = css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
+        // The shape type names the warp (`_x0000_t144` is an arch up); plain text fits the shape.
+        let mut types = Vec::new();
+        c.find_all("v:shapetype", &mut types);
+        let spt = shape
+            .attr("type")
+            .map(|t| t.trim_start_matches('#'))
+            .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
+            .and_then(|st| st.int("o:spt"));
+        let warp = spt.and_then(Self::vml_textpath_warp);
+        // Letters on an arch are outlined unless the shape isn't: 0.75pt black by default (Word).
+        let stroke = shape.find("v:stroke");
+        let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
+        let stroked = warp == Some("textArchUp") && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
+        let text_stroke = stroked.then(|| TextStroke {
+            width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
+            color: Some(Rgb(stroke.and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor")).and_then(vml_color).unwrap_or(0))),
+            alpha: 1.0,
+        });
         let props = CharProps {
             fonts: Fonts::all(&font),
             size: Some(72),
@@ -2147,6 +2165,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             bold: tget("font-weight").map(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600)),
             italic: tget("font-style").map(|s| s == "italic"),
             outline: outlined.then_some(true),
+            text_stroke,
             ..Default::default()
         };
         let mut para = Paragraph::new(string, Arc::new(props.clone()));
@@ -2184,15 +2203,6 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
             rel_size: [None, None],
         };
-        // The shape type names the warp (`_x0000_t144` is an arch up); plain text fits the shape.
-        let mut types = Vec::new();
-        c.find_all("v:shapetype", &mut types);
-        let spt = shape
-            .attr("type")
-            .map(|t| t.trim_start_matches('#'))
-            .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
-            .and_then(|st| st.int("o:spt"));
-        let warp = spt.and_then(Self::vml_textpath_warp);
         let part = ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: rot.unwrap_or(0.0),
@@ -2206,13 +2216,15 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             text: vec![Block::para(para)],
             insets: [0.0; 4],
             v_align: VAlign::Center,
-            fit_text: warp.is_none(),
+            fit_text: matches!(warp, None | Some("textArchUp")),
             no_wrap: false,
             text_rot: 0.0,
             warp: warp.map(Into::into),
             effects: ShapeEffects::default(),
         };
-        Some(Drawing { cx, cy, anchor: Some(anchor), parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
+        // Without a position it's in line with the text.
+        let anchor = (get("position") == Some("absolute")).then_some(anchor);
+        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
     /// Legacy VML shapes, lines, groups, and text boxes (`v:rect`, `v:roundrect`, `v:oval`,

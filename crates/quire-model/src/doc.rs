@@ -114,6 +114,13 @@ pub struct ShapePart {
     pub effects: ShapeEffects,
 }
 
+impl ShapePart {
+    /// Whether it's VML WordArt arching up: its text is sized to fill the arch.
+    pub fn is_vml_arch(&self) -> bool {
+        self.fit_text && self.warp.as_deref() == Some("textArchUp")
+    }
+}
+
 /// Extra DrawingML shape effects beyond flat fill/stroke.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeEffects {

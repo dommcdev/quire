@@ -128,6 +128,17 @@ pub struct Cluster {
     pub descent: f32,
 }
 
+/// A letter of text on an arch, in its shape's box: the middle of its baseline, its turn
+/// clockwise (radians) and its advance width.
+pub(crate) struct ArchLetter {
+    pub x: f32,
+    pub y: f32,
+    pub rot: f32,
+    pub width: f32,
+    pub text: Arc<str>,
+    pub style: DrawStyle,
+}
+
 /// How an inline object occupies a line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjBox {
@@ -511,11 +522,14 @@ impl Shaper {
                     adjust: img.adjust,
                     floating: img.anchor.is_some(),
                 },
-                Inline::Shape(d) => ObjBox::Shape {
-                    w: units::emu_to_pt(d.cx) + d.pad[0] + d.pad[2],
-                    h: units::emu_to_pt(d.cy) + d.pad[1] + d.pad[3],
-                    floating: d.anchor.is_some(),
-                },
+                Inline::Shape(d) => {
+                    let pad = self.drawing_pad(doc, d);
+                    ObjBox::Shape {
+                        w: units::emu_to_pt(d.cx) + pad[0] + pad[2],
+                        h: units::emu_to_pt(d.cy) + pad[1] + pad[3],
+                        floating: d.anchor.is_some(),
+                    }
+                }
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
                     let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts) }
@@ -968,6 +982,82 @@ impl Shaper {
             })
             .sum::<f32>()
             * st.scale_x
+    }
+
+    /// The letters of `part`'s text run along the top half of the ellipse in a box `w` by `h`, as
+    /// Word fits VML WordArt to an arch: as large as makes them fill the path, whatever font size
+    /// is set, each turned with the path, unbent, the middle of its em (less the font's descent)
+    /// on it. Measured in Word.
+    pub(crate) fn arch_letters(&mut self, doc: &Document, part: &ShapePart, w: f32, h: f32) -> Vec<ArchLetter> {
+        const STEPS: usize = 720;
+        let Some(p) = part.text.iter().find_map(|b| b.as_para()) else { return Vec::new() };
+        let mut style = self.draw_style(doc, None, &p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone())).0;
+        style.size = 100.0;
+        let letters: Vec<(String, f32)> = p.text.chars().filter(|c| *c != OBJ).map(|c| (c.to_string(), self.measure(&c.to_string(), &style) / style.size)).collect();
+        let ems: f32 = letters.iter().map(|l| l.1).sum();
+        // The path from its left end, with the length up to each point.
+        let (rx, ry) = (w / 2.0, h / 2.0);
+        let angle = |i: usize| std::f32::consts::PI * (1.0 + i as f32 / STEPS as f32);
+        let mut lengths = vec![0.0f32];
+        for i in 0..STEPS {
+            let (a, b) = (angle(i), angle(i + 1));
+            lengths.push(lengths[i] + (rx * (b.cos() - a.cos())).hypot(ry * (b.sin() - a.sin())));
+        }
+        if ems <= 0.0 || lengths[STEPS] <= 0.0 {
+            return Vec::new();
+        }
+        style.size = lengths[STEPS] / ems;
+        let inside = style.size / 2.0 - self.mark_metrics(&style).1;
+        let mut along = 0.0;
+        letters
+            .into_iter()
+            .map(|(text, em)| {
+                let width = em * style.size;
+                let mid = along + width / 2.0;
+                along += width;
+                let t = angle(lengths.partition_point(|l| *l < mid).min(STEPS));
+                let rot = (ry * t.cos()).atan2(-rx * t.sin());
+                ArchLetter { x: rx + rx * t.cos() - inside * rot.sin(), y: ry + ry * t.sin() + inside * rot.cos(), rot, width, text: text.into(), style: style.clone() }
+            })
+            .collect()
+    }
+
+    /// Room an in-line drawing takes beyond its box (left, top, right, bottom): that of its
+    /// effects, and of letters standing out of an arch, a point clear of them (Word).
+    pub(crate) fn drawing_pad(&mut self, doc: &Document, d: &Drawing) -> [f32; 4] {
+        let mut pad = d.pad;
+        if d.anchor.is_none()
+            && let [part] = &d.parts[..]
+            && part.is_vml_arch()
+        {
+            let w = units::emu_to_pt(d.cx);
+            for l in self.arch_letters(doc, part, w, units::emu_to_pt(d.cy)) {
+                let Some([x0, y0, x1, y1]) = self.ink_box(&l.text, &l.style) else { continue };
+                let (sn, cs) = l.rot.sin_cos();
+                let clear = 1.0 + l.style.fx.stroke.map_or(0.0, |s| s.width / 2.0);
+                for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+                    let x = x - l.width / 2.0;
+                    let (px, py) = (l.x + x * cs - y * sn, l.y + x * sn + y * cs);
+                    pad = [pad[0].max(clear - px), pad[1].max(clear - py), pad[2].max(px - w + clear), pad[3]];
+                }
+            }
+        }
+        pad
+    }
+
+    /// The box around a letter's ink in `st`, from its origin on the baseline (y down).
+    fn ink_box(&mut self, letter: &str, st: &DrawStyle) -> Option<[f32; 4]> {
+        use skrifa::MetadataProvider;
+        let mut b = self.lcx.ranged_builder(&mut self.fonts.fcx, letter, 1.0, false);
+        push_style(&mut b, st);
+        b.build_into(&mut self.layout, letter);
+        self.layout.break_all_lines(None);
+        let run = self.layout.lines().next()?.runs().next()?;
+        let font = skrifa::FontRef::from_index(run.font().data.as_ref(), run.font().index).ok()?;
+        let glyph = font.charmap().map(letter.chars().next()?)?;
+        let size = skrifa::instance::Size::new(run.font_size());
+        let b = font.glyph_metrics(size, skrifa::instance::LocationRef::default()).bounds(glyph)?;
+        Some([b.x_min, -b.y_max, b.x_max, -b.y_min])
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
