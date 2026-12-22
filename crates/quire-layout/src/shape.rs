@@ -71,9 +71,9 @@ pub struct DrawStyle {
     pub highlight: Option<Rgb>,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
-    /// Size before super/subscript reduction and the `w:position` part of `shift`: what a
-    /// super/subscript adds to its line under WordPerfect line heights.
+    /// Size before super/subscript reduction, used for line metrics.
     pub line_size: f32,
+    /// The explicit `w:position` part of `shift`.
     pub raise: f32,
     pub letter_spacing: f32,
     /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
@@ -734,7 +734,8 @@ impl Shaper {
                             _ => Kind::Text,
                         };
                         let hidden = st.hidden;
-                        let shift = st.shift;
+                        let metrics = crate::metric_override::apply_vertical(wm, st.metrics);
+                        let superscript = st.shift > st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -751,14 +752,18 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // Under WordPerfect line heights a super/subscript reaches no higher than
-                            // its full-size text would (only `w:position` raises it).
+                            // WordPerfect line heights ignore the script's shift.
                             ascent: if self.wp_line_height && st.line_size != st.size {
-                                wp_ascent(true, &crate::metric_override::apply_vertical(wm, st.metrics), st.line_size) + st.raise.max(0.0)
+                                wp_ascent(self.wp_line_height, &metrics, st.line_size) + st.raise.max(0.0)
                             } else {
-                                wp_ascent(self.wp_line_height, &crate::metric_override::apply_vertical(wm, st.metrics), size) + shift.max(0.0)
+                                wp_ascent(self.wp_line_height, &metrics, size) + st.shift.max(0.0)
                             },
-                            descent: crate::metric_override::apply_vertical(wm, st.metrics).descent * size - shift.min(0.0),
+                            // Word reserves the full font descent below a superscript.
+                            descent: if superscript {
+                                metrics.descent * st.line_size - st.raise.min(0.0)
+                            } else {
+                                metrics.descent * size - st.shift.min(0.0)
+                            },
                         });
                     }
                 }
