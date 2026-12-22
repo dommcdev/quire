@@ -168,50 +168,91 @@ pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f
 }
 
 /// Character border boxes (`w:bdr`) on line `li`: runs of adjacent fragments with the same
-/// border merge into one box. Each is `(x, w, top, bottom, border)` with `x` column-relative and
-/// `top`/`bottom` relative to the baseline (negative = above).
+/// border merge into one box, which leaves out spaces ending the line. Each is `(x, w, top, bottom,
+/// border)`, the area the lines go around, with `x` column-relative and `top`/`bottom` relative to
+/// the baseline (negative = above).
 pub fn char_border_boxes(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32, Border)> {
+    border_boxes(pl, li).into_iter().map(|(b, _)| b).collect()
+}
+
+fn border_boxes(pl: &ParaLayout, li: usize) -> Vec<((f32, f32, f32, f32, Border), bool)> {
     let sh = &pl.shaped;
-    let mut out: Vec<(f32, f32, f32, f32, Border)> = Vec::new();
-    let mut last_end: Option<u32> = None;
+    let cl = &sh.clusters;
+    let mut out: Vec<((f32, f32, f32, f32, Border), bool)> = Vec::new();
+    let mut last: Option<&Frag> = None;
     for f in pl.frags.iter().filter(|f| f.line as usize == li) {
         let st = &sh.styles[f.style as usize];
         let Some(b) = st.border else {
-            last_end = None;
+            last = None;
             continue;
         };
-        let pad = (b.space as f32).min(31.0);
-        let (top, bottom) = (-(st.css_ascent + st.shift), st.css_descent - st.shift);
+        let Some(w) = inked_width(pl, f) else { continue };
+        let pad = shape::border_space(b);
+        let of = &cl[cl.partition_point(|c| c.end <= f.bytes.start)..cl.partition_point(|c| c.start < f.bytes.end)];
+        let top = -of.iter().map(|c| c.ascent).fold(f32::MIN, f32::max) - pad;
+        let bottom = of.iter().map(|c| c.descent).fold(f32::MIN, f32::max) + pad;
         match out.last_mut() {
-            Some(o) if o.4 == b && last_end.is_some_and(|e| e >= f.bytes.start) => {
-                o.1 = f.x + f.w + pad - o.0;
+            Some((o, _)) if last.is_some_and(|l| l.bytes.end >= f.bytes.start && sh.styles[l.style as usize].same_box(st)) => {
+                o.1 = f.x + w + pad - o.0;
                 o.2 = o.2.min(top);
                 o.3 = o.3.max(bottom);
             }
-            _ => out.push((f.x - pad, f.w + 2.0 * pad, top, bottom, b)),
+            _ => {
+                // The box of text opening with a space stays inside the text's height (measured in Word).
+                let inside = if of.first().is_some_and(|c| c.kind == Kind::Space) { st.border_room() } else { 0.0 };
+                out.push(((f.x - pad, w + 2.0 * pad, top + inside, bottom - inside, b), st.border_shadow))
+            }
         }
-        last_end = Some(f.bytes.end);
+        last = Some(f);
     }
     out
 }
 
-/// The four edges of each character border box on line `li` as `(x, y, w, h, colour, style)`
+/// The strokes of each character border box on line `li` as `(x, y, w, h, colour, style)`
 /// rectangles, `x` column-relative and `y` relative to the baseline, for renderers to dash/fill.
 pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32, Rgb, BorderStyle)> {
     let mut out = Vec::new();
-    for (x, w, top, bottom, b) in char_border_boxes(pl, li) {
-        let t = b.width_pt();
+    for ((x, w, top, bottom, b), shadow) in border_boxes(pl, li) {
         let c = match b.color {
             Color::Rgb(c) => c,
             _ => Rgb::BLACK,
         };
-        let (y0, y1) = (top - t, bottom);
-        out.push((x - t, y0, w + 2.0 * t, t, c, b.style));
-        out.push((x - t, y1, w + 2.0 * t, t, c, b.style));
-        out.push((x - t, y0, t, y1 - y0 + t, c, b.style));
-        out.push((x + w, y0, t, y1 - y0 + t, c, b.style));
+        // The left and top sides' strokes run from the outside in, the right and bottom ones in the
+        // same order from the inside out (measured in Word): one box, or two inside each other.
+        let ([a, gap, z], style) = match table::compound(b) {
+            Some(parts) => (parts, BorderStyle::Single),
+            None => ([b.width_pt(), 0.0, 0.0], b.style),
+        };
+        let total = a + gap + z;
+        // How far each box reaches past the area, and its strokes left and top, right and bottom.
+        let boxes = if z > 0.0 { vec![(total, total, a, z), (z, a, z, a)] } else { vec![(a, a, a, a)] };
+        for (lt, rb, t0, t1) in boxes {
+            let (x0, y0, x1, y1) = (x - lt, top - lt, x + w + rb, bottom + rb);
+            out.push((x0, y0, x1 - x0, t0, c, style));
+            out.push((x0, y1 - t1, x1 - x0, t1, c, style));
+            out.push((x0, y0, t0, y1 - y0, c, style));
+            out.push((x1 - t1, y0, t1, y1 - y0, c, style));
+        }
+        if shadow {
+            // Black, right of the box from its top line down and below it from its left line on.
+            let t = b.width_pt();
+            let (x1, y1) = (x + w + total, bottom + total);
+            out.push((x1, top, t, y1 + t - top, Rgb::BLACK, BorderStyle::Single));
+            out.push((x, y1, x1 - x, t, Rgb::BLACK, BorderStyle::Single));
+        }
     }
     out
+}
+
+/// The width of `f` without spaces ending its line; `None` when it has only those.
+fn inked_width(pl: &ParaLayout, f: &Frag) -> Option<f32> {
+    let line = pl.lines.get(f.line as usize)?;
+    let cl = &pl.shaped.clusters;
+    let last = line.clusters.clone().rev().find(|&k| matches!(cl[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_)))? as usize;
+    if f.bytes.start >= cl[last].end {
+        return None;
+    }
+    Some(if f.bytes.end > cl[last].end { pl.xs[last] + pl.advs[last] - f.x } else { f.w })
 }
 
 /// The box `(x, y, w, h)` a highlighted or shaded fragment fills, x relative to the column and y to
@@ -219,16 +260,17 @@ pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32,
 /// proportional or at-least line spacing, and not under spaces ending the line (measured in Word).
 pub fn highlight_box(pl: &ParaLayout, f: &Frag) -> Option<(f32, f32, f32, f32)> {
     let line = pl.lines.get(f.line as usize)?;
-    let cl = &pl.shaped.clusters;
-    let last = line.clusters.clone().rev().find(|&k| matches!(cl[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_)))? as usize;
-    if f.bytes.start >= cl[last].end {
-        return None;
-    }
-    let w = if f.bytes.end > cl[last].end { pl.xs[last] + pl.advs[last] - f.x } else { f.w };
+    let w = inked_width(pl, f)?;
     let (mut above, mut below) = (line.baseline - line.gap, line.height - line.baseline);
     if !matches!(pl.geom.line, LineSpacing::Exact(_)) {
         above = above.min(line.ascent);
         below = below.min(line.descent);
+    }
+    // Shading leaves out the room the text's own border takes; a highlight fills it.
+    let st = &pl.shaped.styles[f.style as usize];
+    if st.shaded {
+        above -= st.border_room();
+        below -= st.border_room();
     }
     Some((f.x, -above, w, above + below))
 }
