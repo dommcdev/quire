@@ -753,6 +753,9 @@ impl Shaper {
                         let metrics = crate::metric_override::apply_vertical(wm, st.metrics);
                         let script = st.shift != st.raise
                             && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
+                        // A signed w:position moves both edges of the font box. Only
+                        // the automatic shift of a footnote marker extends one edge.
+                        let marker_shift = st.shift - st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -772,14 +775,14 @@ impl Shaper {
                             // Word measures script text at full size. Only w:position
                             // shifts its line box. Keep footnote markers separate.
                             ascent: if script || (self.wp_line_height && st.line_size != st.size) {
-                                wp_ascent(self.wp_line_height, &metrics, st.line_size) + st.raise.max(0.0)
+                                wp_ascent(self.wp_line_height, &metrics, st.line_size) + st.raise
                             } else {
-                                wp_ascent(self.wp_line_height, &metrics, size) + st.shift.max(0.0)
+                                wp_ascent(self.wp_line_height, &metrics, size) + st.raise + marker_shift.max(0.0)
                             },
                             descent: if script {
-                                metrics.descent * st.line_size - st.raise.min(0.0)
+                                metrics.descent * st.line_size - st.raise
                             } else {
-                                metrics.descent * size - st.shift.min(0.0)
+                                metrics.descent * size - st.raise - marker_shift.min(0.0)
                             },
                         });
                     }
