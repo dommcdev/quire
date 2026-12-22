@@ -1535,8 +1535,9 @@ impl Reader<'_> {
                             }
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
-                                    Some("tbRl" | "tbRlV") => TextDirection::TbRl,
-                                    Some("btLr") => TextDirection::BtLr,
+                                    // (`rl` and `lr` are the strict names.)
+                                    Some("tbRl" | "tbRlV" | "rl" | "rlV") => TextDirection::TbRl,
+                                    Some("btLr" | "lr") => TextDirection::BtLr,
                                     _ => TextDirection::Horizontal,
                                 }
                             }

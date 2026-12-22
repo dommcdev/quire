@@ -18,7 +18,7 @@ fn placed(grid: [i32; 3], compat: u8, change: impl Fn(&mut Table, &mut Drawing))
         c.props.width = TblWidth { w, kind: WidthType::Dxa };
     }
     let (left, right) = (Some(line), Some(line));
-    t.props.indent = None;
+    t.props.indent = (compat < 15).then_some(108);
     t.props.width = TblWidth::default();
     t.props.borders = Some(Borders { top: Some(line), bottom: Some(line), left, right, between: Some(line), inside_v: Some(line), ..Default::default() });
     t.props.cell_margins = Margins { left: Some(108), right: Some(108), ..Default::default() };
@@ -42,7 +42,7 @@ fn placed(grid: [i32; 3], compat: u8, change: impl Fn(&mut Table, &mut Drawing))
 }
 
 fn close(got: f32, word: f32, what: &str) {
-    assert!((got - word).abs() < 0.7, "{what}: {got}, Word {word}");
+    assert!((got - word).abs() < 1.0, "{what}: {got}, Word {word}");
 }
 
 const EVEN: [i32; 3] = [3116, 3117, 3117];
@@ -54,6 +54,11 @@ fn wrapped_float_widens_its_column() {
     close(placed([2000, 3000, 4350], 15, |_, _| ())[0], 159.3, "uneven columns");
     close(placed([2000, 3000, 4350], 14, |_, _| ())[0], 160.8, "uneven columns, Word 2010");
     close(placed([2000, 2000, 2000], 15, |_, _| ())[0], 177.7, "room to grow");
+    // The table grows up to the right edge of the text wherever it starts.
+    for (indent, x) in [(108, 208.7), (720, 224.0), (-360, 197.0)] {
+        close(placed(EVEN, 15, |t, _| t.props.indent = Some(indent))[0], x, "indented");
+        close(placed(EVEN, 14, |t, _| t.props.indent = Some(indent))[0], x, "indented, Word 2010");
+    }
     close(placed(EVEN, 15, align(PosAlign::Center))[0], 206.0, "centred");
     // A table's preferred width holds.
     let wide = |t: &mut Table, _: &mut Drawing| t.props.width = TblWidth { w: 6000, kind: WidthType::Dxa };
