@@ -735,7 +735,8 @@ impl Shaper {
                         };
                         let hidden = st.hidden;
                         let metrics = crate::metric_override::apply_vertical(wm, st.metrics);
-                        let superscript = st.shift > st.raise;
+                        let script = st.shift != st.raise
+                            && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
                         let adv = if hidden || ch == SOFT_HYPHEN {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -752,14 +753,14 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // WordPerfect line heights ignore the script's shift.
-                            ascent: if self.wp_line_height && st.line_size != st.size {
+                            // Word measures script text at full size. Only w:position
+                            // shifts its line box. Keep footnote markers separate.
+                            ascent: if script || (self.wp_line_height && st.line_size != st.size) {
                                 wp_ascent(self.wp_line_height, &metrics, st.line_size) + st.raise.max(0.0)
                             } else {
                                 wp_ascent(self.wp_line_height, &metrics, size) + st.shift.max(0.0)
                             },
-                            // Word reserves the full font descent below a superscript.
-                            descent: if superscript {
+                            descent: if script {
                                 metrics.descent * st.line_size - st.raise.min(0.0)
                             } else {
                                 metrics.descent * size - st.shift.min(0.0)
