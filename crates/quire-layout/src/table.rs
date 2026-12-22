@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::flow::{Frame, first_style, last_style, layout_cell, layout_unpaged, row_mark_style, table_offset};
+use crate::flow::{Frame, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset};
+use crate::para::{Label, ParaGeom, after_label};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -396,14 +397,32 @@ fn layout_table_inner(
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
+    // Every cell's part of the table style, and its paragraphs with that formatting underneath.
+    let styled: Vec<Vec<(TableCond, Option<Vec<Block>>)>> = t
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(ri, row)| {
+            let mut col = row.props.grid_before as usize;
+            row.cells
+                .iter()
+                .map(|cell| {
+                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
+                    let cnf = row.props.cnf_style | cell.props.cnf_style;
+                    let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
+                    let blocks = styled_blocks(doc, &cell.blocks, &cond, salt);
+                    col += span;
+                    (cond, blocks)
+                })
+                .collect()
+        })
+        .collect();
     let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
     let mut shrunk_to_words = false;
     let mut grid: Vec<f32> = if explicit_grid {
         let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
         // When an auto-width table's `w:tblGrid` is narrower than the available space and a cell's
-        // explicit `w:tcW` exceeds its `w:gridCol`, Word widens the column to `w:tcW` (and under
-        // autofit shrinks the slack over minimum content widths to fit the page; measured in Word).
-        let mut widened_by_tcw = false;
+        // explicit `w:tcW` exceeds its `w:gridCol`, Word widens the column to `w:tcW` (measured in Word).
         if table_target.is_none() && grid.iter().sum::<f32>() < room_for_grid - 1.0 {
             for row in &t.rows {
                 let mut col = row.props.grid_before as usize;
@@ -413,7 +432,6 @@ fn layout_table_inner(
                         let cw = pt(cell.props.width.w);
                         if cw > grid[col] + 0.5 {
                             grid[col] = cw;
-                            widened_by_tcw = true;
                         }
                     }
                     col += span;
@@ -424,7 +442,7 @@ fn layout_table_inner(
             // Autofit: a column widens to fit its longest unbreakable word; if the table then
             // outgrows the room it had, the other columns give back width in proportion to
             // their slack over their own longest words.
-            let (min_w, pref_w) = content_widths(eng, doc, t, ncols, margins, page_info);
+            let (min_w, pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info);
             // With no preferred widths at all, a column fits its content (Word re-fits it).
             if table_target.is_none() {
                 for i in 0..ncols {
@@ -437,7 +455,7 @@ fn layout_table_inner(
                             other || (here && (c.props.width.kind == WidthType::Auto || c.props.width.w <= 0))
                         })
                     });
-                    if auto && pref_w[i] > 0.0 && pref_w[i] < grid[i] {
+                    if auto && pref_w[i] > 0.0 {
                         grid[i] = pref_w[i];
                     }
                 }
@@ -461,7 +479,9 @@ fn layout_table_inner(
                     }
                 }
             }
-            if widened_by_tcw && grid.iter().sum::<f32>() > room_for_grid + 0.5 {
+            // A table too wide for the page shrinks each column by its share of the slack over its
+            // longest word (measured in Word).
+            if table_target.is_none() && grid.iter().sum::<f32>() > room_for_grid + 0.5 {
                 let sum_min: f32 = min_w.iter().sum();
                 if sum_min < room_for_grid {
                     let extra = room_for_grid - sum_min;
@@ -517,7 +537,7 @@ fn layout_table_inner(
         } else if !t.props.fixed_layout {
             // Word tblLayout="autofit" solver: probe min-word and preferred single-line widths.
             let cap = table_target.unwrap_or(avail).min(avail).max(16.0);
-            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, ncols, margins, page_info);
+            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info);
             // Merge explicit cell width hints where specified.
             for i in 0..ncols {
                 if hints[i] > 0.0 {
@@ -622,10 +642,7 @@ fn layout_table_inner(
             let mut fixed_items = Vec::new();
             let mut content_h = 0.0;
             let mut turned = None;
-            // The table style's formatting for this cell's part of the table.
-            let cnf = row.props.cnf_style | cell.props.cnf_style;
-            let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
-            let styled = styled_blocks(doc, &cell.blocks, &cond, salt);
+            let (cond, styled) = &styled[ri][ci];
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
@@ -703,7 +720,7 @@ fn layout_table_inner(
                 }
             }
             if let Some((_, own, _)) = &mut turned {
-                *own = styled;
+                *own = styled.clone();
             }
             cells.push(CellOut {
                 col,
@@ -1242,27 +1259,44 @@ fn side_margin(twips: i32) -> f32 {
     units::twips_to_pt((twips as i16).max(0) as i32)
 }
 
+/// What a paragraph's indents and list label add before its first line, before its other lines,
+/// and to the right of both when Word fits a column to its text. Before Word 2013 a first-line
+/// indent adds nothing, a hanging one narrows every line, and a list's tab is measured as if the
+/// label sat at the cell's edge; from 2013 on, only a negative right indent adds nothing (measured
+/// in Word).
+fn text_indents(doc: &Document, g: &ParaGeom, label: Option<&Label>) -> (f32, f32, f32) {
+    let past_label = |x| label.map_or(x, |l| after_label(g, l, x, f32::MAX));
+    if (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode {
+        let left = g.left + g.first.min(0.0);
+        return (left + past_label(0.0), left, g.right);
+    }
+    (past_label(g.left + g.first), g.left, g.right.max(0.0))
+}
+
 /// Per grid column, the widest unbreakable word and the widest single line of its one-column
 /// cells, padding included: what Word's autofit layout sizes columns by.
 fn content_widths(
     eng: &mut Engine,
     doc: &Document,
     t: &Table,
+    styled: &[Vec<(TableCond, Option<Vec<Block>>)>],
     ncols: usize,
     margins: (f32, f32, f32, f32),
+    counter: &Counter,
     page_info: Option<&crate::fields::PageInfo>,
 ) -> (Vec<f32>, Vec<f32>) {
+    let mut counter = counter.clone();
     let mut min_w = vec![12.0f32; ncols];
     let mut pref_w = vec![12.0f32; ncols];
-    for row in &t.rows {
+    for (row, styled) in t.rows.iter().zip(styled) {
         let mut col = row.props.grid_before as usize;
-        for cell in &row.cells {
+        for (cell, (_, styled)) in row.cells.iter().zip(styled) {
+            let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             if span == 1 && col < ncols {
                 let ml = cell.props.margins.left.map_or(margins.1, side_margin);
                 let mr = cell.props.margins.right.map_or(margins.3, side_margin);
-                // Word adds the cell's side borders (a point for the usual half-point ones).
-                let pad = ml + mr + 1.0;
+                let pad = ml + mr;
                 if cell.props.text_dir != TextDirection::Horizontal {
                     // Turned text runs vertically, so lines stack across the column width:
                     // each paragraph contributes its single-line height (plus spacing) rather
@@ -1270,7 +1304,7 @@ fn content_widths(
                     eng.shaper.vertical = true;
                     let mut h = 0.0f32;
                     let mut prev_after = 0.0f32;
-                    for b in &cell.blocks {
+                    for b in blocks {
                         if let Block::Para(p) = b {
                             let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
                             h += prev_after.max(pl.geom.before) + pl.height;
@@ -1280,11 +1314,11 @@ fn content_widths(
                     h += prev_after;
                     eng.shaper.vertical = false;
                     min_w[col] = min_w[col].max(h + pad);
-                    pref_w[col] = pref_w[col].max(h + pad - 1.0);
+                    pref_w[col] = pref_w[col].max(h + pad);
                     col += span;
                     continue;
                 }
-                for b in &cell.blocks {
+                for b in blocks {
                     match b {
                         Block::Table(nt) => {
                             let nw = match nt.props.width.kind {
@@ -1293,7 +1327,7 @@ fn content_widths(
                             };
                             if nw > 0.0 {
                                 min_w[col] = min_w[col].max(nw + pad);
-                                pref_w[col] = pref_w[col].max(nw + pad - 1.0);
+                                pref_w[col] = pref_w[col].max(nw + pad);
                             }
                         }
                         Block::Para(p) => {
@@ -1302,24 +1336,34 @@ fn content_widths(
                         let mut best_line = 0.0f32;
                         let mut word_w = 0.0f32;
                         let mut best_word = 0.0f32;
+                        let label = label_for(eng, doc, p, &mut counter);
+                        // An empty paragraph takes no room, even with a list label (measured in Word).
+                        if pl.shaped.clusters.is_empty() {
+                            continue;
+                        }
+                        let (first, rest, right) = text_indents(doc, &pl.geom, label.as_ref());
+                        let (mut line_at, mut word_at) = (first, first);
                         for cl in &pl.shaped.clusters {
                             match cl.kind {
                                 crate::shape::Kind::LineBreak
                                 | crate::shape::Kind::PageBreak
                                 | crate::shape::Kind::ColumnBreak => {
-                                    best_line = best_line.max(line_w);
-                                    best_word = best_word.max(word_w);
+                                    best_line = best_line.max(line_at + line_w);
+                                    best_word = best_word.max(word_at + word_w);
+                                    (line_at, word_at) = (rest, rest);
                                     line_w = 0.0;
                                     word_w = 0.0;
                                 }
                                 crate::shape::Kind::Space | crate::shape::Kind::Tab => {
                                     line_w += cl.adv;
-                                    best_word = best_word.max(word_w);
+                                    best_word = best_word.max(word_at + word_w);
+                                    word_at = rest;
                                     word_w = 0.0;
                                 }
                                 _ => {
                                     if cl.break_before && cl.hyphen == 0 {
-                                        best_word = best_word.max(word_w);
+                                        best_word = best_word.max(word_at + word_w);
+                                        word_at = rest;
                                         word_w = 0.0;
                                     }
                                     line_w += cl.adv;
@@ -1327,12 +1371,11 @@ fn content_widths(
                                 }
                             }
                         }
-                        best_line = best_line.max(line_w);
-                        best_word = best_word.max(word_w);
-                        // A column fitted to its text holds it exactly (Word); a word alone keeps
-                        // a point of slack so rounding never breaks it.
-                        pref_w[col] = pref_w[col].max(best_line + pad - 1.0);
-                        min_w[col] = min_w[col].max(best_word + pad);
+                        best_line = best_line.max(line_at + line_w);
+                        best_word = best_word.max(word_at + word_w);
+                        // Side borders add nothing: a column holds its text exactly (measured in Word).
+                        pref_w[col] = pref_w[col].max(best_line + right + pad);
+                        min_w[col] = min_w[col].max(best_word + right + pad);
                         }
                     }
                 }
