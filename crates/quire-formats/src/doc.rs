@@ -1488,11 +1488,14 @@ impl Ctx<'_> {
             _ => (VAlign::Top, "t"),
         };
         part.v_align = v_align;
+        part.no_wrap = shape.no_wrap;
+        let wrap = if shape.no_wrap { "none" } else { "square" };
+        let fit = if shape.fit_to_text { "><a:spAutoFit/></wps:bodyPr>" } else { "/>" };
         let ins = shape.insets;
         let mut x = d
             .source_xml
             .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]))
-            .replace("anchor=\"t\"/>", &format!("anchor=\"{anchor}\"/>"));
+            .replace("wrap=\"square\" anchor=\"t\"/>", &format!("wrap=\"{wrap}\" anchor=\"{anchor}\"{fit}"));
         let span = |x: &str, open: &str, close: &str| Some(x.find(open)? + open.len()..x.find(close)?);
         if let Some(r) = span(&x, "<wps:spPr>", "</wps:spPr>") {
             x.replace_range(r, &crate::docx::sp_pr_xml(part, d.cx, d.cy));
@@ -1504,8 +1507,14 @@ impl Ctx<'_> {
                 x.replace_range(r.start - "<wps:txbx>".len()..r.end + "</wps:txbx>".len(), "");
             }
         }
+        let anchor = Pictures::anchor(&spa, shape);
+        if anchor.wrap != Wrap::None {
+            d.pad = crate::docx::outline_pad(&d.parts[0]);
+            let [l, t, r, b] = d.pad.map(units::pt_to_emu);
+            x = x.replacen("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>", &format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>"), 1);
+        }
         d.source_xml = x.into();
-        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
+        crate::docx::anchor_drawing(&mut d, anchor, spa.spid);
         Some(d)
     }
 

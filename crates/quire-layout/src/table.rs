@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::flow::{Frame, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset};
+use crate::flow::{Frame, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label};
 use crate::{Engine, Item};
 
@@ -304,8 +304,10 @@ pub(crate) fn layout_table(
     style_before: Option<Arc<str>>,
 ) -> TableOut {
     let was_in_cell = std::mem::replace(&mut eng.in_cell, true);
+    let was_fixed = std::mem::replace(&mut eng.fixed_columns, t.props.fixed_layout);
     let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame, style_before);
     eng.in_cell = was_in_cell;
+    eng.fixed_columns = was_fixed;
     out
 }
 
@@ -418,6 +420,17 @@ fn layout_table_inner(
         })
         .collect();
     let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
+    // The width between the page's margins, and what a table that outgrows its grid may take: up
+    // to the right edge of the text wherever its indent starts it (measured in Word; before Word
+    // 2013 one without an indent starts at the text edge).
+    let page_w = page_frame.map_or(avail, |f| f.w - f.ml - f.mr);
+    let grown_max = table_target.unwrap_or_else(|| {
+        let start = match align {
+            Some(Align::Center | Align::Right) => 0.0,
+            _ => indent.map_or(if legacy { margins.1 } else { 0.0 }, |i| pt(i as i16 as i32)),
+        };
+        (room_for_grid + pos_indent - start).max(16.0)
+    });
     let mut shrunk_to_words = false;
     let mut grid: Vec<f32> = if explicit_grid {
         let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
@@ -442,7 +455,7 @@ fn layout_table_inner(
             // Autofit: a column widens to fit its longest unbreakable word; if the table then
             // outgrows the room it had, the other columns give back width in proportion to
             // their slack over their own longest words.
-            let (min_w, pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info);
+            let (min_w, pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info, page_w, grown_max);
             // With no preferred widths at all, a column fits its content (Word re-fits it).
             if table_target.is_none() {
                 for i in 0..ncols {
@@ -460,7 +473,6 @@ fn layout_table_inner(
                     }
                 }
             }
-            let room = grid.iter().sum::<f32>().max(grid_avail);
             let mut widened = vec![false; ncols];
             for i in 0..ncols {
                 if min_w[i] > grid[i] + 0.01 {
@@ -468,7 +480,7 @@ fn layout_table_inner(
                     widened[i] = true;
                 }
             }
-            let excess = grid.iter().sum::<f32>() - room;
+            let excess = grid.iter().sum::<f32>() - grown_max;
             if widened.contains(&true) && excess > 0.0 {
                 let slack: Vec<f32> = (0..ncols).map(|i| if widened[i] { 0.0 } else { (grid[i] - min_w[i]).max(0.0) }).collect();
                 let total: f32 = slack.iter().sum();
@@ -481,10 +493,10 @@ fn layout_table_inner(
             }
             // A table too wide for the page shrinks each column by its share of the slack over its
             // longest word (measured in Word).
-            if table_target.is_none() && grid.iter().sum::<f32>() > room_for_grid + 0.5 {
+            if table_target.is_none() && grid.iter().sum::<f32>() > grown_max + 0.5 {
                 let sum_min: f32 = min_w.iter().sum();
-                if sum_min < room_for_grid {
-                    let extra = room_for_grid - sum_min;
+                if sum_min < grown_max {
+                    let extra = grown_max - sum_min;
                     let slack: Vec<f32> = (0..ncols).map(|i| (grid[i] - min_w[i]).max(0.0)).collect();
                     let span_sum: f32 = slack.iter().sum::<f32>().max(1.0);
                     for i in 0..ncols {
@@ -537,7 +549,7 @@ fn layout_table_inner(
         } else if !t.props.fixed_layout {
             // Word tblLayout="autofit" solver: probe min-word and preferred single-line widths.
             let cap = table_target.unwrap_or(avail).min(avail).max(16.0);
-            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info);
+            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info, page_w, grown_max);
             // Merge explicit cell width hints where specified.
             for i in 0..ncols {
                 if hints[i] > 0.0 {
@@ -573,8 +585,10 @@ fn layout_table_inner(
     let total: f32 = grid.iter().sum();
     let target = if shrunk_to_words { total } else { table_target.unwrap_or(total) };
     let allow_overflow = t.props.fixed_layout || (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0);
-    let scale = if !allow_overflow && target > grid_avail + 0.5 {
-        grid_avail / target
+    // (A negative indent leaves more room.)
+    let limit = grid_avail + if table_target.is_some() { 0.0 } else { (grown_max - room_for_grid).max(0.0) };
+    let scale = if !allow_overflow && target > limit + 0.5 {
+        limit / target
     } else {
         1.0
     } * (target / total.max(1.0));
@@ -1274,7 +1288,9 @@ fn text_indents(doc: &Document, g: &ParaGeom, label: Option<&Label>) -> (f32, f3
 }
 
 /// Per grid column, the widest unbreakable word and the widest single line of its one-column
-/// cells, padding included: what Word's autofit layout sizes columns by.
+/// cells, padding included: what Word's autofit layout sizes columns by. A float text wraps around
+/// is like a word, except that it never squeezes the other columns' words out of `room`.
+#[allow(clippy::too_many_arguments)]
 fn content_widths(
     eng: &mut Engine,
     doc: &Document,
@@ -1284,7 +1300,10 @@ fn content_widths(
     margins: (f32, f32, f32, f32),
     counter: &Counter,
     page_info: Option<&crate::fields::PageInfo>,
+    page_w: f32,
+    room: f32,
 ) -> (Vec<f32>, Vec<f32>) {
+    let mut float_w = vec![0.0f32; ncols];
     let mut counter = counter.clone();
     let mut min_w = vec![12.0f32; ncols];
     let mut pref_w = vec![12.0f32; ncols];
@@ -1331,6 +1350,10 @@ fn content_widths(
                             }
                         }
                         Block::Para(p) => {
+                        let float = widest_cell_float(eng, doc, p, page_w);
+                        if float > 0.0 {
+                            float_w[col] = float_w[col].max(float + ml + mr);
+                        }
                         let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
                         let mut line_w = 0.0f32;
                         let mut best_line = 0.0f32;
@@ -1382,6 +1405,12 @@ fn content_widths(
             }
             col += span;
         }
+    }
+    let words: f32 = min_w.iter().sum();
+    for i in 0..ncols {
+        let float = float_w[i].min(room - (words - min_w[i]));
+        min_w[i] = min_w[i].max(float);
+        pref_w[i] = pref_w[i].max(float);
     }
     (min_w, pref_w)
 }
