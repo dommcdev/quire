@@ -194,6 +194,34 @@ pub struct ShapeShadow {
     pub dx: f32,
     pub dy: f32,
     pub color: u32,
+    /// Horizontal and vertical scale factors (`sx`/`sy`, 1.0 = 100%).
+    pub sx: f32,
+    pub sy: f32,
+    /// Alignment anchor within the object box (`algn`: 0.0 = left/top, 0.5 = centre, 1.0 = right/bottom).
+    pub ax: f32,
+    pub ay: f32,
+    /// Blur radius in points (`blurRad`).
+    pub blur: f32,
+}
+
+impl ShapeShadow {
+    /// An unscaled, unblurred offset shadow.
+    pub fn new(dx: f32, dy: f32, color: u32) -> Self {
+        Self { dx, dy, color, sx: 1.0, sy: 1.0, ax: 0.5, ay: 0.5, blur: 0.0 }
+    }
+
+    /// The unblurred shadow box `(x, y, w, h)` for an object box `(x, y, w, h)`.
+    pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let (sw, sh) = (w * self.sx, h * self.sy);
+        (x + self.ax * (w - sw) + self.dx, y + self.ay * (h - sh) + self.dy, sw, sh)
+    }
+
+    /// Maps a local point `(px, py)` inside a `w × h` shape into the shadow's local space.
+    pub fn transform_point(&self, px: f32, py: f32, w: f32, h: f32) -> [f32; 2] {
+        let ox = self.ax * w;
+        let oy = self.ay * h;
+        [ox + (px - ox) * self.sx + self.dx, oy + (py - oy) * self.sy + self.dy]
+    }
 }
 
 /// Shape geometry.
@@ -244,6 +272,8 @@ pub struct ImageAdjust {
     /// right, bottom; `wp:effectExtent`): an in-line one's line makes room for them, and text
     /// keeps clear of them around a floating one.
     pub pad: [f32; 4],
+    /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
+    pub shadow: Option<ShapeShadow>,
 }
 
 impl ImageAdjust {

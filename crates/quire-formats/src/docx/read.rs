@@ -2982,10 +2982,13 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
         let mut adjust = self.blip_adjust(blip);
-        if let Some(xf) = picture.child("pic:spPr").and_then(|sp| sp.child("a:xfrm")) {
-            adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
-            adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
-            adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
+        if let Some(sp_pr) = picture.child("pic:spPr") {
+            if let Some(xf) = sp_pr.child("a:xfrm") {
+                adjust.rot = xf.int("rot").unwrap_or(0) as f32 / 60_000.0;
+                adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
+                adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
+            }
+            adjust.shadow = self.dml_outer_shadow(Some(sp_pr));
         }
         if let Some(e) = container.child("wp:effectExtent") {
             adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));
@@ -3419,13 +3422,31 @@ impl Reader<'_> {
             eff.head_end = arrow("a:headEnd");
             eff.tail_end = arrow("a:tailEnd");
         }
-        if let Some(sh) = p.child("a:effectLst").and_then(|e| e.child("a:outerShdw")) {
-            let dist = sh.int("dist").unwrap_or(38_100) as f32 / 12_700.0;
-            let dir = (sh.int("dir").unwrap_or(2_700_000) as f32 / 60_000.0).to_radians();
-            let col = self.dml_color(sh, None).unwrap_or(0x00000055);
-            eff.shadow = Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col });
-        }
+        eff.shadow = self.dml_outer_shadow(Some(p));
         eff
+    }
+
+    /// DrawingML outer drop shadow (`a:effectLst/a:outerShdw`).
+    fn dml_outer_shadow(&self, sp_pr: Option<&El>) -> Option<ShapeShadow> {
+        let sh = sp_pr?.child("a:effectLst")?.child("a:outerShdw")?;
+        let dist = sh.int("dist").unwrap_or(0) as f32 / 12_700.0;
+        let dir = (sh.int("dir").unwrap_or(0) as f32 / 60_000.0).to_radians();
+        let sx = (sh.int("sx").unwrap_or(100_000) as f32 / 100_000.0).max(0.0);
+        let sy = (sh.int("sy").unwrap_or(100_000) as f32 / 100_000.0).max(0.0);
+        let (ax, ay) = match sh.attr("algn").unwrap_or("b") {
+            "tl" => (0.0, 0.0),
+            "t" => (0.5, 0.0),
+            "tr" => (1.0, 0.0),
+            "l" => (0.0, 0.5),
+            "ctr" => (0.5, 0.5),
+            "r" => (1.0, 0.5),
+            "bl" => (0.0, 1.0),
+            "br" => (1.0, 1.0),
+            _ => (0.5, 1.0),
+        };
+        let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
+        let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
+        Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur })
     }
 
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
