@@ -624,6 +624,8 @@ pub struct Engine {
     pub last_shaped: usize,
     /// Laying out a table: Word ignores page and column breaks inside cells.
     pub(crate) in_cell: bool,
+    /// The innermost table around what is being laid out has fixed column widths.
+    pub(crate) fixed_columns: bool,
 }
 
 impl Default for Engine {
@@ -646,6 +648,7 @@ impl Engine {
             generation: 0,
             last_shaped: 0,
             in_cell: false,
+            fixed_columns: false,
         }
     }
 

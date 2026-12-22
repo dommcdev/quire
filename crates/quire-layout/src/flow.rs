@@ -535,6 +535,55 @@ pub(crate) struct PlacedFloat {
     allow_overlap: bool,
 }
 
+/// How wide a text box whose lines don't wrap is with text up to `room` points wide.
+fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Option<f32> {
+    let [part] = &d.parts[..] else { return None };
+    if !part.no_wrap
+        || part.text.is_empty()
+        || part.fit_text
+        || part.warp.is_some()
+        || part.text_rot != 0.0
+        || part.rect != [0.0, 0.0, 1.0, 1.0]
+        || !matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+    {
+        return None;
+    }
+    let ins = part.insets[0] + part.insets[2];
+    let max = (room - ins).max(4.0);
+    let mut probe = Vec::new();
+    layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
+    let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
+    let tw = lines.map(|l| if let [l] = &l[..] { (l.right - l.left).min(max) } else { max }).fold(0.0f32, f32::max);
+    // (A hair more than the text, so it fits when laid out again.)
+    (tw > 0.0).then_some(tw + ins + if part.line.is_some() { part.line_w } else { 0.0 } + 0.05)
+}
+
+/// The widest of a paragraph's floats that text wraps around and that stay in its table cell,
+/// effects included: an autofit column is at least that wide, wherever they're placed in it
+/// (measured in Word).
+pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph, room: f32) -> f32 {
+    let mut widest = 0.0f32;
+    for obj in &p.objects {
+        let (a, cx, pad) = match obj {
+            Inline::Image(Image { anchor: Some(a), cx, adjust, .. }) => (a, *cx, adjust.pad),
+            Inline::Shape(d) => match &d.anchor {
+                Some(a) => (a, d.cx, d.pad),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if a.wrap == Wrap::None || !a.layout_in_cell {
+            continue;
+        }
+        let w = match obj {
+            Inline::Shape(d) => no_wrap_width(eng, doc, d, room),
+            _ => None,
+        };
+        widest = widest.max(w.unwrap_or(units::emu_to_pt(cx)) + pad[0] + pad[2]);
+    }
+    widest
+}
+
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
 /// `cell` gives the left inset and full width of the enclosing cell. Floats with
@@ -580,35 +629,19 @@ fn floating_images(
         // between its margins (where it does wrap), takes all that width (Word).
         // Its top left corner stays: that of its box on its side when it's turned nearer a quarter.
         let mut turned = (0.0, 0.0);
+        // In a table of fixed column widths its cell limits it instead (measured in Word).
+        let room = if cell.is_some() && a.layout_in_cell && eng.fixed_columns { col.1 } else { fr.w - fr.ml - fr.mr };
         if let Inline::Shape(d) = obj
-            && let [part] = &d.parts[..]
-            && part.no_wrap
-            && !part.text.is_empty()
-            && !part.fit_text
-            && part.warp.is_none()
-            && part.text_rot == 0.0
-            && part.rect == [0.0, 0.0, 1.0, 1.0]
-            && matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+            && let Some(fit) = no_wrap_width(eng, doc, d, room)
         {
-            let line = if part.line.is_some() { part.line_w } else { 0.0 };
-            let ins = part.insets[0] + part.insets[2] + line;
-            let max = (fr.w - fr.ml - fr.mr - ins).max(4.0);
-            let mut probe = Vec::new();
-            layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
-            let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
-            let tw = lines.map(|l| if let [l] = &l[..] { l.right - l.left } else { max }).fold(0.0f32, f32::max);
-            if tw > 0.0 {
-                // (A hair more than the text, so it fits when laid out again.)
-                let fit = tw + ins + 0.05;
-                if (part.rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
-                    turned = ((w - fit) / 2.0, (fit - w) / 2.0);
-                }
-                w = fit;
-                let mut g = (**d).clone();
-                g.cx = units::pt_to_emu(w);
-                g.parts[0].no_wrap = false;
-                fitted = Some(Arc::new(g));
+            if (d.parts[0].rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
+                turned = ((w - fit) / 2.0, (fit - w) / 2.0);
             }
+            w = fit;
+            let mut g = (**d).clone();
+            g.cx = units::pt_to_emu(w);
+            g.parts[0].no_wrap = false;
+            fitted = Some(Arc::new(g));
         }
         // Word fits the box to its laid-out text, even when the saved extent is taller.
         // Inside a VML `v:group`, any child with `mso-fit-shape-to-text:t` causes Word to refit
@@ -808,24 +841,23 @@ fn floating_images(
             place(rx0, rx1, w, a.align_x, a.x)
         } + turned.0;
         if let Some((inset, width)) = cell
-            && !legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none() && a.wrap != Wrap::None
+            && a.wrap != Wrap::None
+            && (a.layout_in_cell || (!legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none()))
         {
-            // In Word 2013+ a wrapped column offset starts at the text inset but
-            // stops at either cell edge, even with layoutInCell off.
-            let left = fr.ox - inset;
-            x = x.clamp(left, left + (width - w).max(0.0));
-        } else if let Some(cw) = in_cell_box {
-            // An unwrapped offset can extend into the next cell.
-            let max_x = fr.ox + (cw - w).max(0.0);
-            if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
-                x = x.clamp(fr.ox, max_x);
-            }
+            // A wrapped float and its effects stop at either cell edge, from Word 2013 on even
+            // with layoutInCell off. An unwrapped one can extend into the next cell.
+            let left = fr.ox - inset + pad[0];
+            x = x.clamp(left, left + (width - w - pad[0] - pad[2]).max(0.0));
         }
         let mut y = if eff_y {
             place(ry0, ry1, h + pad[1] + pad[3], align_y, a.y) + pad[1]
         } else {
             place(ry0, ry1, h, align_y, a.y)
         } + turned.1;
+        if in_cell_box.is_some() && a.wrap != Wrap::None {
+            // Nor does it rise above the text of its cell (measured in Word).
+            y = y.max(fr.oy + pad[1]);
+        }
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use quire_model::{Blob, Document, PreservedPart};
 
+pub(crate) use read::outline_pad;
 pub use read::{is_watermark, read, watermark};
 pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{
