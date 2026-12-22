@@ -152,7 +152,66 @@ enum Obj {
     Pen(Pen),
     Brush(Brush),
     Font(Font),
+    /// A WMF region: its rectangles.
+    Region(Vec<Box4>),
     Other,
+}
+
+/// Left, top, right, bottom.
+type Box4 = [f64; 4];
+
+fn intersect(a: Box4, b: Box4) -> Option<Box4> {
+    let r = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    (r[0] < r[2] && r[1] < r[3]).then_some(r)
+}
+
+/// The parts of the disjoint rectangles `a` outside every rectangle of `b`.
+fn subtract(a: &[Box4], b: &[Box4]) -> Vec<Box4> {
+    let mut left = a.to_vec();
+    for &cut in b {
+        left = left
+            .into_iter()
+            .flat_map(|r| match intersect(r, cut) {
+                None => vec![r],
+                Some(c) => [[r[0], r[1], r[2], c[1]], [r[0], c[3], r[2], r[3]], [r[0], c[1], c[0], c[3]], [c[2], c[1], r[2], c[3]]]
+                    .into_iter()
+                    .filter(|p| p[0] < p[2] && p[1] < p[3])
+                    .collect(),
+            })
+            .collect();
+    }
+    left
+}
+
+/// SVG path data of `rects`.
+fn rects_d(rects: &[Box4]) -> String {
+    rects.iter().map(|[l, t, r, b]| format!("M{l:.2} {t:.2} H{r:.2} V{b:.2} H{l:.2} Z ")).collect()
+}
+
+/// Wider than any drawing: the clip region when nothing is clipped.
+const EVERYWHERE: Box4 = [-1e6, -1e6, 1e6, 1e6];
+
+/// The clip region, in device space.
+#[derive(Clone, Debug)]
+enum Clip {
+    /// Disjoint rectangles.
+    Rects(Vec<Box4>),
+    /// The `<clipPath>` with this number.
+    Path(usize),
+}
+
+/// `RGN_AND`, `RGN_OR`, `RGN_XOR`, `RGN_DIFF` and `RGN_COPY`: how a new region joins the clip region.
+const RGN_AND: u32 = 1;
+const RGN_OR: u32 = 2;
+const RGN_XOR: u32 = 3;
+const RGN_DIFF: u32 = 4;
+const RGN_COPY: u32 = 5;
+
+/// The rectangles of an EMF `RGNDATA`.
+fn rgn_data(b: &[u8]) -> Vec<Box4> {
+    let n = (u32_at(b, 8) as usize).min(b.len() / 16);
+    let at = u32_at(b, 0) as usize;
+    (0..n).map(|i| [0, 4, 8, 12].map(|k| i32_at(b, at + i * 16 + k) as f64)).collect()
 }
 
 #[derive(Clone, Debug)]
@@ -171,6 +230,7 @@ struct Dc {
     text_align: u32,
     fill_rule_winding: bool,
     pos: (f64, f64),
+    clip: Option<Clip>,
 }
 
 impl Default for Dc {
@@ -206,6 +266,7 @@ impl Default for Dc {
             text_align: 0,
             fill_rule_winding: false,
             pos: (0.0, 0.0),
+            clip: None,
         }
     }
 }
@@ -218,6 +279,12 @@ struct Gdi {
     out: String,
     /// Path being built between BeginPath and EndPath (device-space SVG path data).
     path: Option<String>,
+    /// The path EndPath finished, until something uses it.
+    ready: Option<String>,
+    /// `<clipPath>`s written so far.
+    clips: usize,
+    /// Whether what's drawn now is inside a clipped `<g>`.
+    clipped: bool,
     /// Device units per logical unit for mapping modes other than text/anisotropic.
     dev_per_mm: f64,
 }
@@ -254,6 +321,9 @@ impl Gdi {
             objects: Vec::new(),
             out: String::new(),
             path: None,
+            ready: None,
+            clips: 0,
+            clipped: false,
             dev_per_mm,
         }
     }
@@ -397,8 +467,7 @@ impl Gdi {
         self.objects[i] = Some(o);
     }
 
-    /// Stroke attributes; `div` divides the width (for elements drawn under a transform).
-    fn stroke_attrs_div(&self, div: f64) -> String {
+    fn stroke_attrs(&self) -> String {
         let p = self.dc.pen;
         let style = p.style & 0xF;
         if style == 5 {
@@ -411,8 +480,7 @@ impl Gdi {
         } else {
             1.0
         }
-        .max(0.5)
-            / div;
+        .max(0.5);
         let mut s = format!(" stroke=\"{}\" stroke-width=\"{w:.4}\"", rgb(p.color));
         let dash = match style {
             1 => Some([3.0, 1.0]),
@@ -442,10 +510,6 @@ impl Gdi {
         };
         write!(s, " stroke-linejoin=\"{join}\" stroke-linecap=\"{cap}\"").ok();
         s
-    }
-
-    fn stroke_attrs(&self) -> String {
-        self.stroke_attrs_div(1.0)
     }
 
     fn fill_attrs(&self) -> String {
@@ -586,65 +650,37 @@ impl Gdi {
     }
 
     fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, rx: f64, ry: f64) {
-        if rx > 0.0 || ry > 0.0 {
-            let m = self.m();
-            let (f, st) = (self.fill_attrs(), self.stroke_attrs_div(self.scale()));
-            writeln!(
-                self.out,
-                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" ry=\"{:.2}\" transform=\"matrix({:.6} {:.6} {:.6} {:.6} {:.3} {:.3})\"{f}{st}/>",
-                l.min(r),
-                t.min(b),
-                (r - l).abs(),
-                (b - t).abs(),
-                rx / 2.0,
-                ry / 2.0,
-                m[0],
-                m[1],
-                m[2],
-                m[3],
-                m[4],
-                m[5],
-            )
-            .ok();
-            return;
+        if rx > 0.0 && ry > 0.0 {
+            return self.round_box([l.min(r), t.min(b), l.max(r), t.max(b)], rx / 2.0, ry / 2.0);
         }
         self.polygon(&[(l, t), (r, t), (r, b), (l, b)]);
     }
 
     fn ellipse(&mut self, l: f64, t: f64, r: f64, b: f64) {
-        let (cx, cy, rx, ry) = (
-            (l + r) / 2.0,
-            (t + b) / 2.0,
-            (r - l).abs() / 2.0,
-            (b - t).abs() / 2.0,
-        );
-        // As two arcs so it can join a path and take any transform.
-        let k = 0.552_284_75;
-        let pts = [
-            (cx + rx, cy),
-            (cx + rx, cy + ry * k),
-            (cx + rx * k, cy + ry),
-            (cx, cy + ry),
-            (cx - rx * k, cy + ry),
-            (cx - rx, cy + ry * k),
-            (cx - rx, cy),
-            (cx - rx, cy - ry * k),
-            (cx - rx * k, cy - ry),
-            (cx, cy - ry),
-            (cx + rx * k, cy - ry),
-            (cx + rx, cy - ry * k),
-            (cx + rx, cy),
-        ];
-        let p0 = self.pt(pts[0].0, pts[0].1);
-        let mut d = format!("M{:.2} {:.2} ", p0.0, p0.1);
-        for c in pts[1..].chunks(3) {
-            let a = self.pt(c[0].0, c[0].1);
-            let b = self.pt(c[1].0, c[1].1);
-            let e = self.pt(c[2].0, c[2].1);
+        self.round_box([l.min(r), t.min(b), l.max(r), t.max(b)], f64::MAX, f64::MAX);
+    }
+
+    /// A box whose corners are quarter ellipses of radii `rx`, `ry` (at most half the box), as
+    /// curves so it can join a path and take any transform.
+    fn round_box(&mut self, [l, t, r, b]: Box4, rx: f64, ry: f64) {
+        let (rx, ry) = (rx.min((r - l) / 2.0), ry.min((b - t) / 2.0));
+        let mut d = String::new();
+        // Clockwise from the right end of the bottom edge's corner; each corner by its centre
+        // and the directions the curve starts and ends in.
+        for (cx, cy, (ax, ay), (bx, by)) in [
+            (r - rx, b - ry, (1.0, 0.0), (0.0, 1.0)),
+            (l + rx, b - ry, (0.0, 1.0), (-1.0, 0.0)),
+            (l + rx, t + ry, (-1.0, 0.0), (0.0, -1.0)),
+            (r - rx, t + ry, (0.0, -1.0), (1.0, 0.0)),
+        ] {
+            let k = 0.552_284_75;
+            let p = |x: f64, y: f64| self.pt(cx + x * rx, cy + y * ry);
+            let (s, c1, c2, e) = (p(ax, ay), p(ax + bx * k, ay + by * k), p(bx + ax * k, by + ay * k), p(bx, by));
             write!(
                 d,
-                "C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} ",
-                a.0, a.1, b.0, b.1, e.0, e.1
+                "{}{:.2} {:.2} C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} ",
+                if d.is_empty() { "M" } else { "L" },
+                s.0, s.1, c1.0, c1.1, c2.0, c2.1, e.0, e.1
             )
             .ok();
         }
@@ -652,6 +688,132 @@ impl Gdi {
         match &mut self.path {
             Some(p) => p.push_str(&d),
             None => self.emit_path(&d, true, true),
+        }
+    }
+
+    /// Fills logical rectangles with the brush, as FillRgn and PaintRgn do.
+    fn fill_rects(&mut self, rects: &[Box4]) {
+        let d: String = rects.iter().map(|&[l, t, r, b]| self.poly_d(&[(l, t), (r, t), (r, b), (l, b)], true)).collect();
+        self.emit_path(&d, true, false);
+    }
+
+    /// Clips what's drawn from here on.
+    fn set_clip(&mut self, clip: Option<Clip>) {
+        if self.clipped {
+            self.out.push_str("</g>\n");
+        }
+        self.clipped = clip.is_some();
+        let id = match &clip {
+            None => None,
+            Some(Clip::Path(id)) => Some(*id),
+            Some(Clip::Rects(r)) => Some(self.clip_path(&format!("<path d=\"{}\"/>", rects_d(r)), None)),
+        };
+        if let Some(id) = id {
+            writeln!(self.out, "<g clip-path=\"url(#c{id})\">").ok();
+        }
+        self.dc.clip = clip;
+    }
+
+    /// Writes a `<clipPath>` of `shapes`, inside the clip path `within`, and returns its number.
+    fn clip_path(&mut self, shapes: &str, within: Option<usize>) -> usize {
+        self.clips += 1;
+        let within = within.map_or(String::new(), |w| format!(" clip-path=\"url(#c{w})\""));
+        writeln!(self.out, "<clipPath id=\"c{}\"{within}>{shapes}</clipPath>", self.clips).ok();
+        self.clips
+    }
+
+    /// Joins rectangles in device space to the clip region.
+    fn clip_rects(&mut self, new: Vec<Box4>, mode: u32) {
+        if let Some(Clip::Path(_)) = self.dc.clip
+            && mode != RGN_COPY
+        {
+            return self.clip_shape(&rects_d(&new), "nonzero", mode);
+        }
+        // A region's rectangles are disjoint already, but don't trust the file.
+        let new = new.iter().fold(Vec::new(), |mut all, &r| {
+            all.extend(subtract(&[r], &all));
+            all
+        });
+        let old = match &self.dc.clip {
+            Some(Clip::Rects(r)) => r.clone(),
+            _ => vec![EVERYWHERE],
+        };
+        let rects = match mode {
+            RGN_AND => old.iter().flat_map(|&a| new.iter().filter_map(move |&b| intersect(a, b))).collect(),
+            RGN_OR => [subtract(&old, &new), new].concat(),
+            RGN_XOR => [subtract(&old, &new), subtract(&new, &old)].concat(),
+            RGN_DIFF => subtract(&old, &new),
+            RGN_COPY => new,
+            _ => return,
+        };
+        self.set_clip(Some(Clip::Rects(rects)));
+    }
+
+    /// Joins a device-space path to the clip region.
+    fn clip_shape(&mut self, d: &str, rule: &str, mode: u32) {
+        let all = rects_d(&[EVERYWHERE]);
+        let shape = format!("<path d=\"{d}\" clip-rule=\"{rule}\"/>");
+        let outside = format!("<path d=\"{all}{d}\" clip-rule=\"evenodd\"/>");
+        // The old region, and what's outside it when that's known.
+        let (old, not_old) = match self.dc.clip.clone() {
+            None => (None, None),
+            Some(Clip::Path(id)) => (Some(id), None),
+            Some(Clip::Rects(r)) => {
+                let old = self.clip_path(&format!("<path d=\"{}\"/>", rects_d(&r)), None);
+                let not = (mode == RGN_XOR).then(|| self.clip_path(&format!("<path d=\"{}\"/>", rects_d(&subtract(&[EVERYWHERE], &r))), None));
+                (Some(old), not)
+            }
+        };
+        // `shape` or `outside`, only where the region `id` is.
+        let within = |path: &str, id: usize| path.replace("/>", &format!(" clip-path=\"url(#c{id})\"/>"));
+        let id = match (mode, old) {
+            (RGN_AND, _) => self.clip_path(&shape, old),
+            (RGN_DIFF, _) | (RGN_XOR, None) => self.clip_path(&outside, old),
+            (RGN_COPY, _) => self.clip_path(&shape, None),
+            (RGN_OR, None) => return,
+            // (Joined from parts that don't overlap: resvg clears where such parts do.)
+            (RGN_OR, Some(o)) => self.clip_path(&(shape + &within(&outside, o)), None),
+            // After another path clip, only the old region's part is known.
+            (RGN_XOR, Some(o)) => {
+                let new = not_old.map_or(String::new(), |n| within(&shape, n));
+                self.clip_path(&(new + &within(&outside, o)), None)
+            }
+            _ => return,
+        };
+        self.set_clip(Some(Clip::Path(id)));
+    }
+
+    /// IntersectClipRect or ExcludeClipRect with a logical box.
+    fn clip_box(&mut self, l: f64, t: f64, r: f64, b: f64, mode: u32) {
+        let m = self.m();
+        if m[1] == 0.0 && m[2] == 0.0 {
+            let ((x0, y0), (x1, y1)) = (self.pt(l, t), self.pt(r, b));
+            self.clip_rects(vec![[x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]], mode);
+        } else {
+            let d = self.poly_d(&[(l, t), (r, t), (r, b), (l, b)], true);
+            self.clip_shape(&d, "nonzero", mode);
+        }
+    }
+
+    /// OffsetClipRgn by logical units.
+    fn offset_clip(&mut self, dx: f64, dy: f64) {
+        if let Some(Clip::Rects(r)) = &self.dc.clip {
+            let (o, p) = (self.pt(0.0, 0.0), self.pt(dx, dy));
+            let (x, y) = (p.0 - o.0, p.1 - o.1);
+            let moved = r.iter().map(|b| [b[0] + x, b[1] + y, b[2] + x, b[3] + y]).collect();
+            self.set_clip(Some(Clip::Rects(moved)));
+        }
+    }
+
+    /// RestoreDC, `n` levels back.
+    fn restore(&mut self, n: usize) {
+        self.saved.truncate((self.saved.len() + 1).saturating_sub(n));
+        if let Some(d) = self.saved.pop() {
+            let (had, clip) = (self.dc.clip.is_some(), d.clip.clone());
+            self.dc = d;
+            if had || clip.is_some() {
+                self.set_clip(clip);
+            }
         }
     }
 
@@ -802,10 +964,11 @@ impl Gdi {
 
     /// The SVG document: `view` is the picture's box in device space, `size` its natural size in
     /// CSS pixels (96 per inch).
-    fn finish(self, view: (f64, f64, f64, f64), size: (f64, f64)) -> String {
+    fn finish(mut self, view: (f64, f64, f64, f64), size: (f64, f64)) -> String {
         let (x, y, w, h) = view;
         let w = w.max(1.0);
         let h = h.max(1.0);
+        self.set_clip(None);
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" width=\"{:.1}\" height=\"{:.1}\" preserveAspectRatio=\"none\">\n{}</svg>",
             size.0.max(1.0),
@@ -964,11 +1127,7 @@ fn wmf(b: &[u8]) -> Option<String> {
             0x001E => g.saved.push(g.dc.clone()),
             0x0127 => {
                 let n = (i16_at(p, 0) as i32).unsigned_abs().max(1) as usize;
-                for _ in 0..n {
-                    if let Some(d) = g.saved.pop() {
-                        g.dc = d;
-                    }
-                }
+                g.restore(n);
             }
             0x02FA => g.add_lowest(Obj::Pen(Pen {
                 style: u16_at(p, 0) as u32,
@@ -1002,8 +1161,22 @@ fn wmf(b: &[u8]) -> Option<String> {
                     family: p.get(17).copied().unwrap_or(0),
                 }));
             }
-            0x00F7 | 0x01F9 | 0x0142 | 0x06FF => {
-                // Palettes, pattern brushes, regions: still take a slot. Pattern brushes paint grey.
+            0x06FF => {
+                // CreateRegion: scan lines, each with its count of x coordinates, top, bottom,
+                // pairs of left and right, and the count again.
+                let mut rects = Vec::new();
+                let mut k = 11;
+                for _ in 0..u16_at(p, 10) {
+                    let n = u16_at(p, k * 2) as usize;
+                    for i in 0..n / 2 {
+                        rects.push([s(k + 3 + i * 2), s(k + 1), s(k + 4 + i * 2), s(k + 2)]);
+                    }
+                    k += n + 4;
+                }
+                g.add_lowest(Obj::Region(rects));
+            }
+            0x00F7 | 0x01F9 | 0x0142 => {
+                // Palettes, pattern brushes: still take a slot. Pattern brushes paint grey.
                 g.add_lowest(if func == 0x0142 || func == 0x01F9 {
                     Obj::Brush(Brush {
                         style: 0,
@@ -1018,6 +1191,36 @@ fn wmf(b: &[u8]) -> Option<String> {
                 let i = u16_at(p, 0) as usize;
                 if i < g.objects.len() {
                     g.objects[i] = None;
+                }
+            }
+            0x0415 => g.clip_box(s(3), s(2), s(1), s(0), RGN_DIFF),
+            0x0416 => g.clip_box(s(3), s(2), s(1), s(0), RGN_AND),
+            0x0220 => g.offset_clip(s(1), s(0)),
+            // SelectClipRgn: no region clears the clip. Its units are the placeable box's.
+            0x012C if u16_at(p, 0) == 0 => g.set_clip(None),
+            0x012C => {
+                if let Some(Obj::Region(rects)) = g.objects.get(u16_at(p, 0) as usize).cloned().flatten() {
+                    let (org, ext) = (g.dc.win_org, g.dc.win_ext);
+                    let (l, t, r, b) = bbox.unwrap_or((org.0, org.1, org.0 + ext.0, org.1 + ext.1));
+                    let m = g.page_to_device();
+                    let at = |x: f64, y: f64| apply(&m, org.0 + (x - l) / (r - l) * ext.0, org.1 + (y - t) / (b - t) * ext.1);
+                    let rects = rects.iter().map(|q| {
+                        let ((x0, y0), (x1, y1)) = (at(q[0], q[1]), at(q[2], q[3]));
+                        [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+                    });
+                    let rects = rects.collect();
+                    g.clip_rects(rects, RGN_COPY);
+                }
+            }
+            // PaintRgn, and FillRgn with its own brush.
+            0x012B | 0x0228 => {
+                if let Some(Obj::Region(rects)) = g.objects.get(u16_at(p, 0) as usize).cloned().flatten() {
+                    let brush = g.dc.brush;
+                    if func == 0x0228 {
+                        g.select(u16_at(p, 2) as usize);
+                    }
+                    g.fill_rects(&rects);
+                    g.dc.brush = brush;
                 }
             }
             0x0214 => g.move_to(s(1), s(0)),
@@ -1292,11 +1495,7 @@ fn emf(b: &[u8]) -> Option<String> {
             34 => {
                 let n = i32_at(p, 0);
                 let k = if n < 0 { n.unsigned_abs() as usize } else { 1 };
-                for _ in 0..k {
-                    if let Some(d) = g.saved.pop() {
-                        g.dc = d;
-                    }
-                }
+                g.restore(k);
             }
             35 => {
                 g.dc.world = [
@@ -1425,18 +1624,43 @@ fn emf(b: &[u8]) -> Option<String> {
                 g.arc([l(0), l(1), l(2), l(3)], (l(4), l(5)), (l(6), l(7)), kind);
             }
             54 => g.to(&[(l(0), l(1))], false),
-            59 => g.path = Some(String::new()),
-            60 => {}
+            59 => (g.path, g.ready) = (Some(String::new()), None),
+            60 => g.ready = g.path.take(),
             61 => {
                 if let Some(pd) = &mut g.path {
                     pd.push_str("Z ");
                 }
             }
             62..=64 => {
-                let d = g.path.take().unwrap_or_default();
+                let d = g.ready.take().unwrap_or_default();
                 g.emit_path(&d, ty != 64, ty != 62);
             }
-            68 => g.path = None,
+            67 => {
+                if let Some(d) = g.ready.take() {
+                    let rule = if g.dc.fill_rule_winding { "nonzero" } else { "evenodd" };
+                    g.clip_shape(&d, rule, u32_at(p, 0));
+                }
+            }
+            68 => (g.path, g.ready) = (None, None),
+            26 => g.offset_clip(l(0), l(1)),
+            29 => g.clip_box(l(0), l(1), l(2), l(3), RGN_DIFF),
+            30 => g.clip_box(l(0), l(1), l(2), l(3), RGN_AND),
+            // ExtSelectClipRgn: copying no region clears the clip.
+            75 if u32_at(p, 0) == 0 => {
+                if u32_at(p, 4) == RGN_COPY {
+                    g.set_clip(None);
+                }
+            }
+            75 => g.clip_rects(rgn_data(p.get(8..).unwrap_or(&[])), u32_at(p, 4)),
+            // FillRgn with its own brush, and PaintRgn.
+            71 | 74 => {
+                let brush = g.dc.brush;
+                if ty == 71 {
+                    g.select(u32_at(p, 20) as usize);
+                }
+                g.fill_rects(&rgn_data(p.get(if ty == 71 { 24 } else { 20 }..).unwrap_or(&[])));
+                g.dc.brush = brush;
+            }
             83 | 84 => {
                 // ExtTextOut: bounds, graphics mode, scales, then EmrText.
                 let t = &p[28..];
