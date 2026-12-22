@@ -534,6 +534,17 @@ pub fn part_contours(part: &ShapePart, w: f32, h: f32) -> Vec<Contour> {
 
 /// Custom subpaths share an even-odd fill within one source path. Preset contours
 /// retain their individual fills and shading.
+/// The box a part's picture fills, relative to the part's unturned one of `w` by `h`: that, or the
+/// one around the turned part when the picture stays upright. Then the picture's own turn.
+pub fn picture_frame(part: &ShapePart, w: f32, h: f32) -> ([f32; 4], (f32, bool, bool)) {
+    if !part.effects.picture.upright {
+        return ([0.0, 0.0, w, h], (part.rot, part.flip_h, part.flip_v));
+    }
+    let (sin, cos) = part.rot.to_radians().sin_cos();
+    let (bw, bh) = ((w * cos).abs() + (h * sin).abs(), (w * sin).abs() + (h * cos).abs());
+    ([(w - bw) / 2.0, (h - bh) / 2.0, bw, bh], (0.0, false, false))
+}
+
 pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
     let mut paths: Vec<Vec<Contour>> = match &part.geom {
         Geom::Preset(name, adj) => eval_preset(name, adj, w, h)

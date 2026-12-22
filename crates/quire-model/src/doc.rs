@@ -133,6 +133,30 @@ pub struct ShapeEffects {
     pub shadow: Option<ShapeShadow>,
     /// VML `v:textbox` `mso-fit-shape-to-text:t` (shape height fits its text).
     pub auto_fit_height: bool,
+    /// How the shape's picture fills it.
+    pub picture: PictureFill,
+}
+
+/// How a picture fills a shape: stretched over it, or repeated.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PictureFill {
+    /// How far inside the shape's box the stretched picture ends (left, top, right, bottom, as
+    /// shares of the box), and how much of the picture is cut off.
+    pub inset: [f32; 4],
+    pub crop: [f32; 4],
+    pub tile: Option<PictureTile>,
+    /// The picture stays upright when the shape is turned, and fills the box around it.
+    pub upright: bool,
+    pub transparency: f32,
+}
+
+/// A repeated picture: its size in points, and where the first one goes: `at` as shares of the
+/// box, `by` in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureTile {
+    pub size: [f32; 2],
+    pub at: [f32; 2],
+    pub by: [f32; 2],
 }
 
 /// Linear gradient fill (`a:gradFill/a:lin`).

@@ -577,6 +577,64 @@ impl Ctx<'_> {
         }
     }
 
+    /// The picture filling a part whose unturned box is `(x, y, w, h)`, inside its outline.
+    #[allow(clippy::too_many_arguments)]
+    fn picture_fill(&mut self, s: &mut Surface, media: &Arc<str>, part: &quire_model::ShapePart, x: f32, y: f32, w: f32, h: f32) {
+        let fill = part.effects.picture;
+        let ([fx, fy, fw, fh], (rot, flip_h, flip_v)) = quire_layout::geom::picture_frame(part, w, h);
+        let (fx, fy) = (x + fx, y + fy);
+        let mut pb = PathBuilder::new();
+        for c in quire_layout::geom::part_paths(part, w, h).iter().flatten().filter(|c| c.fill && c.points.len() >= 3) {
+            pb.move_to(x + c.points[0][0], y + c.points[0][1]);
+            for p in &c.points[1..] {
+                pb.line_to(x + p[0], y + p[1]);
+            }
+            pb.close();
+        }
+        let outline = pb.finish();
+        if let Some(tile) = fill.tile {
+            let (Some(path), Some(img), Some(size)) = (outline, self.image(media), Size::from_wh(tile.size[0], tile.size[1])) else { return };
+            let mut builder = s.stream_builder();
+            let mut one = builder.surface();
+            one.draw_image(img, size);
+            one.finish();
+            let stream = builder.finish();
+            // From the first tile to the turned box, about its centre.
+            let (ox, oy) = (fx + tile.at[0] * fw + tile.by[0], fy + tile.at[1] * fh + tile.by[1]);
+            let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
+            let (sn, cs) = rot.to_radians().sin_cos();
+            let (mx, my) = (if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 });
+            let (a, b, c, d) = (cs * mx, sn * mx, -sn * my, cs * my);
+            let transform = Transform::from_row(a, b, c, d, cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
+            let pattern = krilla::paint::Pattern { stream, transform, width: tile.size[0], height: tile.size[1] };
+            let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
+            s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
+            s.set_stroke(None);
+            s.draw_path(&path);
+            return;
+        }
+        let adjust = quire_model::ImageAdjust { rot, flip_h, flip_v, transparency: fill.transparency, ..Default::default() };
+        // An unturned rectangle needs no clip.
+        let plain = part.rot == 0.0 && fill.inset.iter().all(|v| *v >= 0.0) && matches!(&part.geom, quire_model::Geom::Preset(n, _) if &**n == "rect");
+        let clip = outline.filter(|_| !plain);
+        if let Some(c) = &clip {
+            s.push_clip_path(c, &FillRule::NonZero);
+        }
+        let [l, t, r, b] = fill.inset;
+        // (The picture turns about the box's centre, so an uneven inset turns with it.)
+        let (iw, ih) = (fw * (1.0 - l - r), fh * (1.0 - t - b));
+        let (dx, dy) = ((fx + fw * l + iw / 2.0) - (fx + fw / 2.0), (fy + fh * t + ih / 2.0) - (fy + fh / 2.0));
+        let (dx, dy) = (if flip_h { -dx } else { dx }, if flip_v { -dy } else { dy });
+        let (sn, cs) = rot.to_radians().sin_cos();
+        let (cx, cy) = (fx + fw / 2.0 + dx * cs - dy * sn, fy + fh / 2.0 + dx * sn + dy * cs);
+        if iw > 0.0 && ih > 0.0 {
+            self.draw_image(s, media, cx - iw / 2.0, cy - ih / 2.0, iw, ih, fill.crop, &adjust);
+        }
+        if clip.is_some() {
+            s.pop();
+        }
+    }
+
     /// A drawing: each part's outline filled and stroked, pictures, then its text.
     fn shape(&mut self, s: &mut Surface, it: &Item) {
         let Item::Shape { x, y, w, h, drawing, text, .. } = it else { return };
@@ -584,8 +642,7 @@ impl Ctx<'_> {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
             if let Some(m) = &part.image {
-                let m = m.clone();
-                self.draw_image(s, &m, px, py, pw.max(0.1), ph.max(0.1), [0.0; 4], &Default::default());
+                self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
             }
             let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
                 (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))

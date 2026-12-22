@@ -1811,6 +1811,29 @@ pub fn raster_size(data: &[u8]) -> Option<(u32, u32)> {
     image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
 }
 
+/// The size a picture has at its own resolution, in points; 96 dots per inch when it has none.
+pub fn natural_size(data: &[u8]) -> Option<(f32, f32)> {
+    let (w, h) = raster_size(data)?;
+    let word = |at: usize| data.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as f32);
+    let dpi = if data.starts_with(b"\x89PNG") {
+        // `pHYs`: pixels per metre.
+        data.windows(4).take(4096).position(|w| w == b"pHYs").and_then(|i| {
+            let n = |at: usize| data.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f32 * 0.0254);
+            (data.get(i + 12) == Some(&1)).then_some((n(i + 4)?, n(i + 8)?))
+        })
+    } else if data.get(6..11) == Some(b"JFIF\0") {
+        match data.get(13) {
+            Some(1) => word(14).zip(word(16)),
+            Some(2) => word(14).zip(word(16)).map(|(x, y)| (x * 2.54, y * 2.54)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let (dx, dy) = dpi.filter(|d| d.0 >= 1.0 && d.1 >= 1.0).unwrap_or((96.0, 96.0));
+    Some((w as f32 * 72.0 / dx, h as f32 * 72.0 / dy))
+}
+
 pub fn decode_raster(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(data).ok()?.into_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
