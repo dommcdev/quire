@@ -1548,18 +1548,13 @@ fn layout_unpaged_impl(
                     Some(PosAlign::End) => hi - size,
                     None => lo + off,
                 };
-                let (h0, h1) = match f.h_anchor {
-                    AnchorRel::Page => (0.0, fr.w),
-                    AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
-                    _ => (fr.ox, fr.ox + width),
-                };
-                let x = place(h0, h1, tw, f.x_align, pt(f.x)) + tl.float_shift;
+                let x = float_table_x(f, tw, tl.float_shift, fr.w, fr.ml, fr.mr, fr.ox, width);
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
                     _ => (fr.oy + y + pending_after, fr.oy + y + pending_after),
                 };
-                let y0 = place(v0, v1, th, f.y_align, pt(f.y));
+                let y0 = place(v0, v1, th, f.y_align, pt(f.y)).max(0.0);
                 let mut ry = y0 - fr.oy;
                 for row in &tl.rows {
                     for it in &row.items {
@@ -3812,7 +3807,7 @@ impl<'a> Paginator<'a> {
                 AnchorRel::Margin => (mt, ph - mb),
                 _ => (s.y, s.y),
             };
-            let mut y0 = place(v0, v1, height, f.y_align, pt(f.y));
+            let mut y0 = place(v0, v1, height, f.y_align, pt(f.y)).max(0.0);
             // First-page chunk: all rows when unbroken, or the prefix of rows (at least one)
             // fitting in the remaining body height `bottom - y` (or `bottom - y0` for text-anchored
             // tables). Word clamps `y0` up so this chunk doesn't run past the page's bottom edge
@@ -3850,12 +3845,7 @@ impl<'a> Paginator<'a> {
             (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
             (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
         }
-        let (h0, h1) = match f.h_anchor {
-            AnchorRel::Page => (0.0, pw),
-            AnchorRel::Margin => (ml, pw - mr),
-            _ => (self.col_x, self.col_x + self.col_w),
-        };
-        let x = place(h0, h1, width, f.x_align, pt(f.x)) + tl.float_shift;
+        let x = float_table_x(f, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         let d = f.dist.map(pt);
         // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
         // rows together even when they extend into the bottom margin, splitting remaining rows onto
@@ -4142,4 +4132,32 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.place_endnotes_for(eng, None);
     }
     p.finish(eng)
+}
+
+/// Horizontal position of a floating table. For `horzAnchor="page"` with `left`/`right`
+/// alignment, Word places narrow tables in the corresponding page margin beside the text area
+/// (`ml - leftFromText - w` or `pw - mr + rightFromText`), falling back to the page edge when
+/// the table doesn't fit in the margin (measured in Word).
+fn float_table_x(f: &TableFloat, tw: f32, float_shift: f32, pw: f32, ml: f32, mr: f32, col_x: f32, col_w: f32) -> f32 {
+    let pt = units::twips_to_pt;
+    let (h0, h1) = match f.h_anchor {
+        AnchorRel::Page => (0.0, pw),
+        AnchorRel::Margin => (ml, pw - mr),
+        _ => (col_x, col_x + col_w),
+    };
+    let base = match f.x_align {
+        Some(PosAlign::Start) => h0,
+        Some(PosAlign::Center) => h0 + (h1 - h0 - tw) / 2.0,
+        Some(PosAlign::End) => h1 - tw,
+        None => h0 + pt(f.x),
+    } + float_shift;
+    if f.h_anchor == AnchorRel::Page {
+        match f.x_align {
+            Some(PosAlign::Start) => (ml - pt(f.dist[0]) - tw).max(base),
+            Some(PosAlign::End) => (pw - mr + pt(f.dist[1])).min(base),
+            _ => base,
+        }
+    } else {
+        base
+    }
 }
