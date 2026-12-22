@@ -324,6 +324,8 @@ pub struct CharProps {
     pub lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
+    /// Moved paragraph break. Resolve with the move without adding a separate suggestion.
+    pub mark_move: Option<Arc<Revision>>,
     /// Tracked character formatting change (`w:rPrChange`): revision metadata + previous properties.
     pub format_change: Option<Arc<CharFormatChange>>,
     /// Unmodelled `w:rPr` children, preserved verbatim.
@@ -524,6 +526,8 @@ pub enum BorderStyle {
     Dotted,
     Dashed,
     Thick,
+    Outset,
+    Inset,
 }
 
 impl BorderStyle {
@@ -540,6 +544,8 @@ impl BorderStyle {
             "dotted" => BorderStyle::Dotted,
             "dashed" | "dashSmallGap" | "dotDash" | "dotDotDash" => BorderStyle::Dashed,
             "thick" => BorderStyle::Thick,
+            "outset" => BorderStyle::Outset,
+            "inset" => BorderStyle::Inset,
             _ => BorderStyle::Single,
         }
     }
@@ -558,6 +564,8 @@ impl BorderStyle {
             BorderStyle::Dotted => "dotted",
             BorderStyle::Dashed => "dashed",
             BorderStyle::Thick => "thick",
+            BorderStyle::Outset => "outset",
+            BorderStyle::Inset => "inset",
         }
     }
 }

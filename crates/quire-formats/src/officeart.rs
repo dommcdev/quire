@@ -198,6 +198,7 @@ pub fn fopt(r: &Rec) -> Vec<(u16, u32)> {
 pub struct Shape {
     pub spid: u32,
     pub pib: Option<u32>,
+    pub adjust: quire_model::ImageAdjust,
     /// Crop fractions (left, top, right, bottom), 16.16 fixed point.
     pub crop: [i32; 4],
     /// Shape type (`FSP` instance: 1 rectangle, 202 text box, …).
@@ -416,6 +417,7 @@ pub fn geom(s: &Shape, w: f32, h: f32) -> Geom {
     let vals: Vec<f32> = match s.kind {
         2 => vec![adj(0, 3600)],
         5 => vec![adj(0, 10800)],
+        9 => vec![adj(0, 5400) * w / short],
         // Arrows: where the head starts along the arrow, and the shaft's edge across it.
         13 => vec![1.0 - 2.0 * adj(1, 5400), (1.0 - adj(0, 16200)) * w / short],
         66 => vec![1.0 - 2.0 * adj(1, 5400), adj(0, 5400) * w / short],
@@ -473,6 +475,14 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x01D1 => s.tail_end = arrow(v),
                                     0x03BF if v & 0x0002_0000 != 0 => s.hidden = v & 0x02 != 0,
                                     0x0104 => s.pib = Some(v),
+                                    // OfficeArt pictureContrast is a 16.16 gain, neutral at 1.
+                                    // ImageAdjust expresses gains above 1 as 1/(1-contrast).
+                                    0x0108 => {
+                                        let gain = v as f32 / 65536.0;
+                                        s.adjust.contrast = if gain > 1.0 { 1.0 - 1.0 / gain } else { gain - 1.0 };
+                                    }
+                                    // pictureBrightness is a signed offset from mid-grey, ±0.5.
+                                    0x0109 => s.adjust.bright = (v as i32 as f32 / 32768.0).clamp(-1.0, 1.0),
                                     0x0100 => s.crop[1] = v as i32,
                                     0x0101 => s.crop[3] = v as i32,
                                     0x0102 => s.crop[0] = v as i32,
