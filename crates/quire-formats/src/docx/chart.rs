@@ -1025,16 +1025,29 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     if series.is_empty() {
         return cv.parts;
     }
-    let dlbls = |e: &El| -> (bool, bool) {
-        let d = e.child("c:dLbls");
-        (d.and_then(|d| val(d, "c:showVal")).is_some_and(|v| v == "1"), d.and_then(|d| val(d, "c:showPercent")).is_some_and(|v| v == "1"))
+    let first_ser = group.children_named("c:ser").next();
+    let group_dlbls = group.child("c:dLbls");
+    let ser_dlbls = first_ser.and_then(|s| s.child("c:dLbls"));
+    let dlbl_val = |tag: &str| {
+        ser_dlbls
+            .and_then(|d| val(d, tag))
+            .or_else(|| group_dlbls.and_then(|d| val(d, tag)))
     };
-    let (mut show_val, mut show_pct) = dlbls(group);
-    if let Some(s) = group.children_named("c:ser").next() {
-        let (a, b) = dlbls(s);
-        show_val |= a;
-        show_pct |= b;
-    }
+    let show_val = dlbl_val("c:showVal").is_some_and(|v| v == "1");
+    let show_pct = dlbl_val("c:showPercent").is_some_and(|v| v == "1");
+    let show_cat = dlbl_val("c:showCatName").is_some_and(|v| v == "1");
+    let show_ser = dlbl_val("c:showSerName").is_some_and(|v| v == "1");
+    let show_leaders = dlbl_val("c:showLeaderLines").is_some_and(|v| v == "1");
+    let dlbl_pos = dlbl_val("c:dLblPos").unwrap_or_else(|| "bestFit".into());
+    let dlbl_sep = ser_dlbls
+        .and_then(|d| d.child("c:separator"))
+        .or_else(|| group_dlbls.and_then(|d| d.child("c:separator")))
+        .map(El::text)
+        .unwrap_or_else(|| ", ".into());
+    let leader_style = ser_dlbls
+        .and_then(|d| d.child("c:leaderLines"))
+        .or_else(|| group_dlbls.and_then(|d| d.child("c:leaderLines")))
+        .and_then(|l| sp_pr_style(l.child("c:spPr"), color).1);
 
     // Title.
     let mut top = h * 0.04;
@@ -1136,7 +1149,13 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
     let [px, py, pw, ph] = plot_box;
-    let (dsize, dcolor, ..) = text_style(group.child("c:dLbls").and_then(|d| d.child("c:txPr")), color, 9.0);
+    let (dsize, dcolor, ..) = text_style(
+        ser_dlbls
+            .and_then(|d| d.child("c:txPr"))
+            .or_else(|| group_dlbls.and_then(|d| d.child("c:txPr"))),
+        color,
+        9.0,
+    );
 
     match kind {
         Kind::Pie | Kind::Doughnut => {
@@ -1148,11 +1167,30 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             if total <= 0.0 {
                 return cv.parts;
             }
-            let r = pw.min(ph) / 2.0;
-            let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
+            let has_labels = show_val || show_pct || show_cat || show_ser || !s.labels.is_empty();
+            let manual_plot = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0).is_some();
+            let has_chrome = chart.child("c:title").is_some() || (legend.is_some() && !entries.is_empty());
+            let (cx, cy) = if !manual_plot && !has_chrome {
+                (w / 2.0, h / 2.0)
+            } else {
+                (px + pw / 2.0, py + ph / 2.0)
+            };
             let hole = if kind == Kind::Doughnut { val(group, "c:holeSize").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v >= 10.0).unwrap_or(50.0) / 100.0 } else { 0.0 };
+            // Word insets unlabelled pie charts by 11 pt from the chart frame and shrinks the
+            // radius by min(w, h) / 16 when outside or bestFit data labels are enabled.
+            let base_r = if manual_plot {
+                pw.min(ph) / 2.0
+            } else {
+                (pw.min(ph) / 2.0).min((w.min(h) - 22.0).max(16.0) / 2.0)
+            };
+            let r = if !manual_plot && hole == 0.0 && has_labels && matches!(dlbl_pos.as_str(), "outEnd" | "bestFit") {
+                (base_r - w.min(h) / 16.0).max(8.0)
+            } else {
+                base_r
+            };
             let first = val(group, "c:firstSliceAng").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
             let mut a0 = (first - 90.0).to_radians();
+            let mut slice_labels: Vec<(f32, f32, String)> = Vec::new();
             for (i, v) in s.vals.iter().enumerate() {
                 let v = v.unwrap_or(0.0).max(0.0);
                 if v <= 0.0 {
@@ -1178,26 +1216,104 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 d.push('Z');
                 let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(if vary { accents[i % 6] } else { s.color.unwrap_or(accents[0]) });
                 cv.path(d, Some(fill), Some(0xFFFFFFFF), 0.75);
-                // Data label at the slice's middle.
                 let custom = s.labels.iter().find(|l| l.0 == i).map(|l| l.1.clone());
                 let text = custom.or_else(|| {
-                    if show_pct {
-                        Some(format!("{:.0}%", v / total * 100.0))
-                    } else if show_val {
-                        Some(fmt_num_fmt(v, 1.0, s.num_fmt.as_deref()))
-                    } else {
-                        None
+                    let mut parts_txt: Vec<String> = Vec::new();
+                    if show_ser && !s.name.is_empty() {
+                        parts_txt.push(s.name.clone());
                     }
+                    if show_cat
+                        && let Some(cat) = s.cats.get(i).filter(|c| !c.is_empty())
+                    {
+                        parts_txt.push(cat.clone());
+                    }
+                    if show_val {
+                        parts_txt.push(fmt_num_fmt(v, 0.01, s.num_fmt.as_deref()));
+                    }
+                    if show_pct {
+                        parts_txt.push(format!("{:.0}%", v / total * 100.0));
+                    }
+                    (!parts_txt.is_empty()).then(|| parts_txt.join(&dlbl_sep))
                 });
                 if let Some(t) = text {
-                    let mid = a0 + sweep / 2.0;
-                    let lr = if hole > 0.0 { r * (1.0 + hole) / 2.0 } else { r * 0.65 };
-                    let (lx, ly) = pt(mid, lr);
+                    slice_labels.push((a0 + sweep / 2.0, sweep, t));
+                }
+                a0 = a1;
+            }
+            for (mid, sweep, t) in slice_labels {
+                let single_w = t.chars().count() as f32 * dsize * 0.52 + dsize * 0.8;
+                let outside = if hole > 0.0 {
+                    false
+                } else {
+                    match dlbl_pos.as_str() {
+                        "outEnd" => true,
+                        "ctr" | "inEnd" => false,
+                        _ => {
+                            let chord = if sweep >= std::f32::consts::PI {
+                                r * 1.4
+                            } else {
+                                2.0 * (r * 0.72) * (sweep / 2.0).sin()
+                            };
+                            single_w > chord
+                        }
+                    }
+                };
+                if outside {
+                    let (ux, uy) = (mid.cos(), mid.sin());
+                    let gap = 6.0f32;
+                    let pad = 3.0f32;
+                    let (lx, lw, base_align) = if ux >= 0.15 {
+                        let x = cx + (r + gap) * ux + pad;
+                        let avail = (w - 4.0 - x).max(dsize * 3.0);
+                        (x, single_w.min(avail), Align::Left)
+                    } else if ux <= -0.15 {
+                        let rx = cx + (r + gap) * ux - pad;
+                        let avail = (rx - 4.0).max(dsize * 3.0);
+                        let lw = single_w.min(avail);
+                        ((rx - lw).max(4.0), lw, Align::Right)
+                    } else {
+                        let avail = (w - 8.0).max(dsize * 3.0);
+                        let lw = single_w.min(avail);
+                        let x = (cx + (r + gap) * ux - lw / 2.0).clamp(4.0, (w - 4.0 - lw).max(4.0));
+                        (x, lw, Align::Center)
+                    };
+                    let wrapped = single_w > lw + 0.5;
+                    let lines = if wrapped {
+                        (single_w / (lw * 0.8).max(1.0)).ceil().max(1.0)
+                    } else {
+                        1.0
+                    };
+                    let lh = lines * dsize * 1.35 + 2.0;
+                    let cy_lbl = cy + (r + gap) * uy + uy * (lh * 0.45);
+                    let ly = (cy_lbl - lh / 2.0).clamp(2.0, (h - 2.0 - lh).max(2.0));
+                    let align = if wrapped { Align::Center } else { base_align };
+                    let ink = dcolor.unwrap_or(0x404040FF);
+                    cv.text(&t, lx, ly, lw, lh, dsize, ink, false, align);
+                    if show_leaders {
+                        let (rim_x, rim_y) = (cx + r * ux, cy + r * uy);
+                        let near_x = rim_x.clamp(lx, lx + lw);
+                        let near_y = rim_y.clamp(ly, ly + lh);
+                        let dist = (near_x - rim_x).hypot(near_y - rim_y);
+                        if dist > 10.0 {
+                            let (lc, lw_pt, _) = leader_style.unwrap_or((0xA6A6A6FF, 0.75, LineDash::Solid));
+                            cv.line(rim_x, rim_y, near_x, near_y, lc, lw_pt);
+                        }
+                    }
+                } else {
+                    let lr = if hole > 0.0 {
+                        r * (1.0 + hole) / 2.0
+                    } else {
+                        match dlbl_pos.as_str() {
+                            "ctr" => r * 0.5,
+                            "inEnd" => (r - dsize * 1.4).max(r * 0.5),
+                            _ => r * 0.72,
+                        }
+                    };
+                    let (lx, ly) = (cx + lr * mid.cos(), cy + lr * mid.sin());
                     let lw = t.chars().count() as f32 * dsize * 0.6 + dsize;
                     let ink = dcolor.unwrap_or(if hole > 0.0 { 0x404040FF } else { 0xFFFFFFFF });
                     cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75, lw, dsize * 1.5, dsize, ink, false, Align::Center);
                 }
-                a0 = a1;
             }
         }
         Kind::Col | Kind::Bar | Kind::Line | Kind::Area | Kind::Scatter => {
