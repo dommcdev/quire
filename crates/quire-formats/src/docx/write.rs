@@ -2572,8 +2572,13 @@ fn notes_xml(ctx: &mut Ctx, tag: &str, notes: &[Note], original: Option<&[u8]>) 
         }
     }
     if !wrote_separators {
-        write!(out, "<w:{tag} w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:{tag}>").ok();
-        write!(out, "<w:{tag} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:{tag}>").ok();
+        let doc = ctx.doc;
+        let separators = if tag == "footnote" { &doc.footnote_separators } else { &doc.endnote_separators };
+        for ((ty, id), blocks) in [("separator", -1), ("continuationSeparator", 0)].into_iter().zip(separators.iter()) {
+            write!(out, "<w:{tag} w:type=\"{ty}\" w:id=\"{id}\">").ok();
+            write_blocks(ctx, blocks, "", false, &mut out);
+            write!(out, "</w:{tag}>").ok();
+        }
     }
     for n in notes {
         write!(out, "<w:{tag} w:id=\"{}\">", n.id).ok();
