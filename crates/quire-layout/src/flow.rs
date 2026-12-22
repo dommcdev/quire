@@ -625,7 +625,9 @@ fn floating_images(
             let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
             (y, y)
         } else if in_cell_box.is_some() {
-            (top, top)
+            // Page and margin offsets start at the cell top, even on a later paragraph.
+            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { top };
+            (origin, origin)
         } else {
             match a.rel_y {
                 AnchorRel::Page => (0.0, fr.h),
@@ -665,9 +667,9 @@ fn floating_images(
             let left = fr.ox - inset;
             x = x.clamp(left, left + (width - w).max(0.0));
         } else if let Some(cw) = in_cell_box {
-            // Keep cell-bound floats within the cell's horizontal extent when aligned or overflowing.
+            // An unwrapped offset can extend into the next cell.
             let max_x = fr.ox + (cw - w).max(0.0);
-            if a.align_x.is_some() || x + w > fr.ox + cw + 0.5 {
+            if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
                 x = x.clamp(fr.ox, max_x);
             }
         }
@@ -3675,6 +3677,21 @@ impl<'a> Paginator<'a> {
             let x = page.margin_left;
             let w = (page.w - page.margin_left - page.margin_right).max(1.0);
             let mut hf_items = Vec::new();
+            if !doc.settings.hide_background && let Some((media, w, h)) = &doc.settings.background_tile {
+                let cols = (page.w / w).ceil() as usize;
+                let rows = (page.h / h).ceil() as usize;
+                // Bound display-list growth for tiny tiles on large pages.
+                if cols.saturating_mul(rows) <= 16384 {
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            hf_items.push(Item::Image {
+                                x: col as f32 * w, y: row as f32 * h, w: *w, h: *h, media: media.clone(),
+                                crop: [0.0; 4], adjust: ImageAdjust::default(), src: None, front: false,
+                            });
+                        }
+                    }
+                }
+            }
             if let Some(i) = header
                 && let Some(hf) = doc.header_footers.get(i as usize)
             {

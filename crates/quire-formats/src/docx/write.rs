@@ -199,6 +199,10 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }
     onoff("w:rtl", c.rtl, &mut k);
+    if let Some(r) = &c.mark_move {
+        let tag = if r.kind == RevKind::Delete { "w:moveFrom" } else { "w:moveTo" };
+        k.push((tag, format!("<{tag}{}/>", rev_attrs(r))));
+    }
     if let Some(fc) = &c.format_change {
         let mut prev = (*fc.prev).clone();
         prev.format_change = None;
@@ -2935,7 +2939,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     body.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
     body.push_str(&document_root(doc));
     if let Some(bg) = doc.settings.background {
-        write!(body, "<w:background w:color=\"{}\"/>", bg.hex()).ok();
+        if let Some(vml) = &doc.settings.background_vml {
+            write!(body, "<w:background w:color=\"{}\">{vml}</w:background>", bg.hex()).ok();
+        } else {
+            write!(body, "<w:background w:color=\"{}\"/>", bg.hex()).ok();
+        }
     }
     body.push_str("<w:body>");
     write_blocks(&mut ctx, &doc.body, "", true, &mut body);

@@ -121,7 +121,9 @@ impl Document {
                 let Some(p) = self.para(story, &path) else { continue };
                 let fc_match = |fc: &Option<Arc<CharFormatChange>>| fc.as_ref().is_some_and(|f| id.is_none_or(|i| f.rev.id == i));
                 let pfc_match = p.props.format_change.as_ref().is_some_and(|f| id.is_none_or(|i| f.rev.id == i));
-                if !p.runs.iter().any(|r| matches(&r.props.rev) || fc_match(&r.props.format_change)) && !matches(&p.mark.rev) && !pfc_match {
+                let mark_matches = matches(&p.mark.rev);
+                let move_matches = matches(&p.mark.mark_move);
+                if !p.runs.iter().any(|r| matches(&r.props.rev) || fc_match(&r.props.format_change)) && !mark_matches && !move_matches && !pfc_match {
                     continue;
                 }
                 let mut remove: Vec<(usize, usize)> = Vec::new();
@@ -139,8 +141,9 @@ impl Document {
                     let gone = (kind == Some(RevKind::Delete)) == accept;
                     if gone { remove.push((rr.start, rr.end)) } else { keep.push((rr.start, rr.end)) }
                 }
-                let mark_join = matches(&p.mark.rev) && (p.mark.rev.as_ref().map(|r| r.kind) == Some(RevKind::Delete)) == accept;
-                let mark_matches = matches(&p.mark.rev);
+                let mark_join = [&p.mark.rev, &p.mark.mark_move].into_iter().any(|r| {
+                    matches(r) && (r.as_ref().map(|rev| rev.kind) == Some(RevKind::Delete)) == accept
+                });
                 let Some(pm) = self.para_mut(story, &path) else { continue };
                 for (a, b) in fmt_ranges {
                     pm.format_range(a, b, &|c| {
@@ -168,9 +171,10 @@ impl Document {
                     pm.remove_range(a, b);
                 }
                 if mark_matches {
-                    let mut m = (*pm.mark).clone();
-                    m.rev = None;
-                    pm.mark = Arc::new(m);
+                    Arc::make_mut(&mut pm.mark).rev = None;
+                }
+                if move_matches {
+                    Arc::make_mut(&mut pm.mark).mark_move = None;
                 }
                 pm.normalize_runs();
                 pm.touch();
