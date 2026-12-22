@@ -206,6 +206,7 @@ fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
                 }
             }
             0x4A43 => c.size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
+            0x4845 => c.position = Some(i16_at(s.arg, 0)), // sprmCHpsPos: signed half-points
             0x484B => c.kern = Some(u16_at(s.arg, 0)),
             0x4852 => {
                 let pct = u16_at(s.arg, 0);
