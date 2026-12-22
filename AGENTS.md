@@ -26,6 +26,8 @@
      - Never lay out twice on open; avoid redundant full-document copies or blocking image decoding on the open path.
    - Keep editing latency sub-frame (~1–4 ms per keystroke on large documents) via per-paragraph revision caching and virtualized page rendering.
 
+For large parallel compatibility work with many agents, read `docs/swarm.md` first (method, findings, model notes).
+
 ## Workspace Layout
 
 | Crate | Purpose |
