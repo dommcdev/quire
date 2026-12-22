@@ -276,6 +276,8 @@ pub(crate) struct Frame {
     pub mb: f32,
     pub ox: f32,
     pub oy: f32,
+    /// Left and right edges of the body column containing a table.
+    pub column: Option<(f32, f32)>,
     /// The line grid pitch in points the box's own paragraphs snap to, 0 for none.
     pub grid: f32,
     /// The box is a text frame at least this high: its last paragraph's borders and shading reach
@@ -613,6 +615,8 @@ fn floating_images(
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
             // horizontal references to the enclosing table cell box.
             (fr.ox, fr.ox + cw)
+        } else if cell.is_some() && legacy_column_anchor(doc, a) {
+            fr.column.unwrap_or((fr.ml, fr.w - fr.mr))
         } else {
             match a.rel_x {
                 AnchorRel::Page => (0.0, fr.w),
@@ -1613,6 +1617,13 @@ fn layout_unpaged_impl(
     (y + pending_after).max(float_bottom)
 }
 
+// Before Word 2013 a wrapped object outside cell layout uses the page column
+// even when anchored in the second or a subsequent cell.
+fn legacy_column_anchor(doc: &Document, a: &Anchor) -> bool {
+    !a.layout_in_cell && a.rel_x == AnchorRel::Column && a.wrap != Wrap::None
+        && (doc.settings.no_compat_mode || (1..15).contains(&doc.settings.compat_mode))
+}
+
 /// Cell content moves with the row, except on axes already resolved against
 /// the page or its margins (`layoutInCell=0`). Keep shape text with its drawing.
 pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item {
@@ -1633,7 +1644,8 @@ pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item 
             AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin => 0.0,
             _ => d,
         };
-        return offset(it, delta(a.rel_x, dx), delta(a.rel_y, dy));
+        let dx = if legacy_column_anchor(doc, a) { 0.0 } else { delta(a.rel_x, dx) };
+        return offset(it, dx, delta(a.rel_y, dy));
     }
     offset(it, dx, dy)
 }
@@ -2285,7 +2297,7 @@ impl<'a> Paginator<'a> {
         // Headers and footers push the body in when they outgrow the margins; floating tables
         // inside them sit at their anchor and wrap body text around their exclusion rectangle.
         let mut hf_excl = Vec::new();
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: 0.0, text_frame: None };
+        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: 0.0, text_frame: None, column: None };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -2411,7 +2423,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0, text_frame: None }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)) }).unwrap_or_default()
     }
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
@@ -3936,7 +3948,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0, text_frame: None };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0, text_frame: None, column: None };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -3945,7 +3957,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0, text_frame: None };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0, text_frame: None, column: None };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
