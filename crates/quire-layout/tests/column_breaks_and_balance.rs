@@ -129,3 +129,14 @@ fn spacing_consolidates_across_breaks_into_and_out_of_columns() {
         assert_eq!(places(&l, &["Head", "A", "B", "C", "Next"]), [(0, 0, 0.0), (0, 0, 32.0), (0, 0, 64.0), (0, 1, 37.0), (0, 0, 96.0)]);
     }
 }
+
+#[test]
+fn an_empty_section_mark_takes_no_line_before_a_continuous_break() {
+    for (mode, columns) in [(14, 1), (15, 1), (14, 2), (15, 2)] {
+        let mut mark = para("", 0, 100);
+        mark.section = Some(Arc::new(section(1, SectionStart::NextPage)));
+        let l = layout(vec![para("Head", 0, 0), mark, para("A", 300, 0)], section(columns, SectionStart::Continuous), mode);
+        // The mark's 5 pt after only takes from A's 15 pt before.
+        assert_eq!(places(&l, &["Head", "A"]), [(0, 0, 0.0), (0, 0, 27.0)], "mode {mode}, {columns} columns");
+    }
+}

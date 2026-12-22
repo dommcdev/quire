@@ -462,6 +462,8 @@ impl TextFrame {
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
         let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
+        // Page and column breaks do nothing in a frame, as in a cell.
+        let in_cell = std::mem::replace(&mut eng.in_cell, true);
         let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None, None);
         // A frame with no width takes its table's, or fits a paragraph of a single line; anything
         // longer fills the column (measured in Word).
@@ -488,6 +490,7 @@ impl TextFrame {
                 }
             }
         }
+        eng.in_cell = in_cell;
         *counter = probe;
         (width, if self.h_rule == HeightRule::Exact && self.h > 0.0 { self.h } else { h.max(least) })
     }
@@ -2228,6 +2231,9 @@ impl<'a> Paginator<'a> {
                 continue;
             }
             let path: Path = [i as u32].into_iter().collect();
+            // From Word 2013 a section break after a table keeps its line when the next section goes
+            // on below it (measured in Word).
+            let own_line = self.next_continuous && !legacy(doc) && i > 0 && matches!(doc.body[i - 1], Block::Table(_));
             match &doc.body[i] {
                 // Word shows a section break right after a table on the table's end, and one on a
                 // page a page break just started, with that page break: its empty paragraph takes
@@ -2235,16 +2241,21 @@ impl<'a> Paginator<'a> {
                 Block::Para(para)
                     if para.text.is_empty()
                         && para.section.is_some()
-                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_)))
+                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_)) && !own_line)
                             || (self.at_top && self.after_pg_brk)
-                            || self.next_continuous
-                            || self.mark_overflows(eng, para)) =>
+                            // (Not a section's only paragraph: measured in Word.)
+                            || (self.next_continuous && i > range.start && !own_line)
+                            || ((self.balance.is_none() || i > range.start && !own_line) && self.mark_overflows(eng, para))) =>
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
                     if self.at_top {
-                        let after = self.carry.as_ref().map_or(0.0, |c| c.after).max(g.after);
+                        let after = self.carry.as_ref().filter(|_| !self.next_continuous).map_or(0.0, |c| c.after).max(g.after);
                         self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
+                    } else if self.next_continuous {
+                        // The next section starts below the space after what's here; the mark's own
+                        // only takes from the next paragraph's space before (measured in Word).
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, borders: g.borders, list: false, after_auto: false });
                     } else {
                         // Its space after only consolidates with the next paragraph's space before.
                         let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
@@ -2821,9 +2832,16 @@ impl<'a> Paginator<'a> {
             // The new column set starts below everything placed so far on this page, after the
             // previous paragraph's space after. The spacing consolidates across the break (the next
             // paragraph's space before against this one's space after) like any two paragraphs.
-            self.max_y = self.max_y.max(self.y + self.pending_after);
+            // Contextual spacing drops both.
+            let next = |i: u32| self.doc.sections().get(i as usize).and_then(|(r, _)| first_style(self.doc, self.doc.body.get(r.start)));
+            let dropped = self.prev.as_ref().is_some_and(|p| p.contextual && p.style == next(i));
+            let above = if dropped { 0.0 } else { self.pending_after };
+            self.max_y = self.max_y.max(self.y + above);
             self.region_top = self.max_y;
+            // (An empty section mark leaves its own space after here, not the one above it.)
+            self.pending_after = self.prev.as_ref().filter(|_| !dropped).map_or(0.0, |p| p.after);
             self.y = self.region_top - self.pending_after;
+            self.explicit_top |= self.at_top;
             self.set_columns();
             return;
         }
@@ -3509,10 +3527,11 @@ impl<'a> Paginator<'a> {
         {
             self.bottom = bottom - (g.before - before);
         }
+        let above_gap = self.y;
         self.y += before;
-        // Before Word 2013, text after an opening break keeps the paragraph's space before, less the
-        // previous paragraph's space after.
-        let lead_before = if lead > 0 && legacy(doc) && !doc.settings.suppress_top_spacing {
+        // Before Word 2013, or in a column starting below the page's top, text after an opening break
+        // keeps the paragraph's space before, less the previous paragraph's space after.
+        let lead_before = if lead > 0 && !doc.settings.suppress_top_spacing {
             let after = gap_with(self.prev.as_ref(), &pl, 0.0);
             (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
         } else {
@@ -3849,11 +3868,15 @@ impl<'a> Paginator<'a> {
                 if col_break && legacy(doc) && only_break(&pl, end - 1) {
                     self.y -= pl.lines[end - 1].height;
                 }
+                if end == 0 {
+                    // Moving on whole, it leaves no space behind.
+                    self.y = above_gap;
+                }
                 self.advance(eng, col_break);
             }
             start = end;
             if lead > 0 && start == lead {
-                if !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
+                if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
                 }
                 if has_borders(&g.borders) {
@@ -4447,9 +4470,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.begin_section(eng, si as u32, sect);
         eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
-        let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
-        // (Into a section of columns too: measured in Word.)
-        p.next_continuous = next_continuous && one_col(sect);
+        p.next_continuous = next_continuous;
         // Endnotes gathered at the end of the document follow the last section the way a
         // continuous break does: Word balances its columns above them.
         let endnotes_follow = si + 1 == sections.len() && !doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty();

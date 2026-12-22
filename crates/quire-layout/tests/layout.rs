@@ -3356,8 +3356,8 @@ fn space_after_before_a_break_consolidates_with_next_pages_space_before() {
 #[test]
 fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
     // "A" (20pt after) / empty paragraph ending a section (100pt after) / continuous section with
-    // "B" (20pt before): the break's paragraph takes no height and B sits max(after, before) =
-    // 100pt below A, not A's 20 + the mark's line + 100 + 20.
+    // "B" (20pt before): the break's paragraph takes no height and its space after only takes from
+    // B's space before, so B sits A's 20pt below A (measured in Word, modes none, 12, 14 and 15).
     let mut a = Paragraph::new("A", Arc::default());
     a.props.space_after = Some(400);
     let mut mark = Paragraph::default();
@@ -3381,7 +3381,7 @@ fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
     let a_bottom = ps[0].line_top(0) + ps[0].layout.lines[0].height;
     let b_top = ps[2].line_top(0);
     assert!(
-        (b_top - a_bottom - 100.0).abs() < 0.1,
+        (b_top - a_bottom - 20.0).abs() < 0.1,
         "{}",
         b_top - a_bottom
     );
