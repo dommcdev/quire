@@ -40,6 +40,8 @@ pub struct ParaGeom {
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
     pub split_pg_break_and_para_mark: bool,
+    /// Laid out as before Word 2013.
+    pub legacy: bool,
     /// `w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
@@ -101,6 +103,7 @@ impl ParaGeom {
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
+            legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
@@ -848,6 +851,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
+        // What sizes the text of a line with nothing but objects and whitespace.
+        let mut obj_text = 0.0f32;
+        let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
             let c = &cl[k];
             if shaped.styles[c.style as usize].hidden {
@@ -855,6 +861,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
             // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
             let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
+            line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
+            blanks = blanks.max(line_end);
             match c.kind {
                 _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
@@ -870,6 +878,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 match shaped.objects.get(o as usize) {
                     Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
                         obj_h = obj_h.max(*h);
+                        obj_text = obj_text.max(c.ascent + c.descent);
+                        blanks_before_obj = blanks;
                         continue;
                     }
                     Some(ObjBox::Math { .. }) => {
@@ -912,20 +922,33 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_asc = asc;
             text_desc = desc;
         }
-        let text_nat = if text_asc > 0.0 || text_desc > 0.0 {
-            text_asc + text_desc
-        } else {
-            shaped.mark_ascent + shaped.mark_descent
-        };
+        let mut text_nat = text_asc + text_desc;
+        if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
+            // Proportional spacing also makes room for a line of text beside an object, however
+            // small: from Word 2013 on in the font of the object's run, before only where there is
+            // text, or else whitespace before the object or what ends the line (measured in Word).
+            if !geom.legacy {
+                text_nat = text_nat.max(obj_text);
+            } else if text_nat == 0.0 {
+                text_nat = if blanks_before_obj > 0.0 {
+                    blanks_before_obj
+                } else if is_last && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                    shaped.mark_ascent + shaped.mark_descent
+                } else {
+                    line_end
+                };
+            }
+            asc = asc.max(text_nat - desc);
+        }
         // An empty paragraph whose mark is hidden takes no height (Word). Hidden text in a
         // paragraph with text still takes its line.
         let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
         let (height, baseline) = if hidden_empty {
             (0.0, 0.0)
         } else if (tall_label || tall_math) && obj_h <= text_asc {
-            line_height_with_obj(&geom, asc, desc, true, ordinary_h)
+            line_height_leading(&geom, asc, desc, ordinary_h)
         } else {
-            line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat)
+            line_height_leading(&geom, asc, desc, text_nat)
         };
         let has_trailing = mandatory
             && range.end == n
@@ -1081,28 +1104,28 @@ mod tests {
     }
 }
 
-/// Word's line height rules: (height, baseline from top).
-/// Multiple: the scaled extra goes below the text. At least: extra above. Exact: extra above, and
-/// a shortfall trims descent first, then ascent (clipping).
+/// The height of a line and its baseline, by the paragraph's line spacing (measured in Word).
 fn line_height(geom: &ParaGeom, asc: f32, desc: f32) -> (f32, f32) {
-    line_height_with_obj(geom, asc, desc, false, asc + desc)
+    line_height_leading(geom, asc, desc, asc + desc)
 }
 
-fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, text_nat: f32) -> (f32, f32) {
+/// The same for a line of which proportional spacing scales only `lead`, the height of its text:
+/// what an object, a label or built-up math adds stays as it is.
+fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32, f32) {
     let natural = asc + desc;
+    // Exact spacing puts the baseline 80% of the way down, whatever is on the line.
+    if let LineSpacing::Exact(t) = geom.line {
+        let h = units::twips_to_pt(t).max(1.0);
+        return (h, 0.8 * h);
+    }
     if geom.grid > 0.0 {
         // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
-        // its text needs, with the text centred vertically; proportional spacing then scales the
-        // pitch (extra below), exact spacing replaces it, and "at least" is a floor (an at-least
-        // of 0 turns the grid's extra space off).
+        // it needs, with its content centred vertically; proportional spacing then scales the
+        // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
+        // space off).
         let p = geom.grid;
         let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
         match geom.line {
-            // Exact spacing replaces the pitch, with the baseline 80% down as off the grid.
-            LineSpacing::Exact(t) => {
-                let h = units::twips_to_pt(t).max(1.0);
-                return (h, if tall_obj { asc + (h - natural) } else { 0.8 * h });
-            }
             LineSpacing::AtLeast(t) => {
                 if t == 0 {
                     h = natural;
@@ -1110,49 +1133,25 @@ fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, te
                 h = h.max(units::twips_to_pt(t));
             }
             // Proportional spacing scales one pitch; a line taller than that keeps its whole
-            // pitches (measured in Word).
+            // pitches.
             LineSpacing::Multiple(m) => h = h.max(p * m),
+            LineSpacing::Exact(_) => {}
         }
-        // The text sits centred in the line.
-        let baseline = if tall_obj { asc } else { asc + (h - natural) / 2.0 };
-        return (h, baseline);
+        return (h, asc + (h - natural) / 2.0);
     }
     match geom.line {
+        // Above 1 the extra goes below the line; under it the text loses as much of its ascent as
+        // of its descent.
         LineSpacing::Multiple(m) => {
             let m = m.max(0.06);
-            if tall_obj {
-                // Word does not multiply an inline image/shape's height by proportional line
-                // spacing: for m >= 1 only the text's proportional leading is added below;
-                // for m < 1 the line still expands to fit the inline object without clipping.
-                let h = if m >= 1.0 {
-                    natural + text_nat * (m - 1.0)
-                } else {
-                    (text_nat * m).max(natural)
-                };
-                (h, asc)
-            } else {
-                let h = natural * m;
-                (h, asc + (h - natural).min(0.0))
-            }
-        }
-        LineSpacing::Exact(t) => {
-            let h = units::twips_to_pt(t).max(1.0);
-            if !tall_obj {
-                // Word puts the baseline of an exactly spaced text line 80% of the way down,
-                // whatever the font (measured).
-                (h, 0.8 * h)
-            } else if h >= natural {
-                (h, asc + (h - natural))
-            } else {
-                let short = natural - h;
-                let d = (desc - short).max(0.0);
-                (h, h - d)
-            }
+            let h = natural + lead * (m - 1.0);
+            (h, if m < 1.0 { h - desc * m } else { asc })
         }
         LineSpacing::AtLeast(t) => {
             let h = units::twips_to_pt(t).max(natural);
             (h, asc + (h - natural))
         }
+        LineSpacing::Exact(_) => unreachable!(),
     }
 }
 
