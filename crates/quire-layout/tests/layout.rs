@@ -3838,6 +3838,9 @@ fn autofit_table_widens_column_to_fit_a_long_word() {
         t.props.cell_margins = Margins::default();
         t.grid = vec![1000, 3000, 3000];
         t.props.fixed_layout = fixed;
+        for (c, w) in t.rows[0].cells.iter_mut().zip([1000, 3000, 3000]) {
+            c.props.width.w = w;
+        }
         t.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Supercalifragilistic", Arc::default()))];
         d.body = vec![Block::Table(Arc::new(t))];
         eng.layout(&d).tables[0].edges.clone()

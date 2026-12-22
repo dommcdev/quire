@@ -879,9 +879,10 @@ fn resize_column(s: &mut App, tb: &quire_layout::TableBox, n: usize, x: f32, tx:
     s.ed.checkpoint(EditKind::Other);
     let Some(t) = s.ed.doc.table_mut(Story::Body, &tb.path) else { return };
     let ncols = tb.edges.len() - 1;
-    if t.grid.len() != ncols {
-        // No usable grid in the file: start from what's drawn.
-        t.grid = tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect();
+    // Start from what's drawn where the file's grid is something else.
+    let drawn: Vec<i32> = tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect();
+    if t.grid.len() != ncols || t.grid.iter().zip(&drawn).any(|(g, d)| (g - d).abs() > 5) {
+        t.grid = drawn;
     }
     t.grid[n - 1] = (t.grid[n - 1] + d).max(200);
     if n < ncols {
