@@ -2518,10 +2518,13 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
 
             let fill_el = el.child("v:fill");
+            // A picture fills the shape only when its type says how (measured in Word).
+            let (image, picture) = fill_el.and_then(|f| this.vml_picture_fill(f)).unzip();
             let filled = !is_line
                 && this.vml_on(el, "filled")
                 && !fill_el.and_then(|f| f.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
-            let fill = if filled {
+            let image = image.filter(|_| filled);
+            let fill = if filled && image.is_none() {
                 let rgb = fill_el
                     .and_then(|f| f.attr("color"))
                     .or_else(|| this.vml_attr(el, "fillcolor"))
@@ -2605,6 +2608,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
                 shadow: None,
                 auto_fit_height,
+                picture: picture.unwrap_or_default(),
             };
 
             ShapePart {
@@ -2616,7 +2620,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 fill,
                 line,
                 line_w,
-                image: None,
+                image,
                 text,
                 insets,
                 v_align,
@@ -2760,6 +2764,60 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     fn dml_image_fill(&mut self, sp_pr: Option<&El>) -> Option<Arc<str>> {
         let blip = sp_pr?.child("a:blipFill")?.child("a:blip")?;
         self.media_for(blip.attr("r:embed").or_else(|| blip.attr("r:link"))?)
+    }
+
+    /// How an `a:blipFill` fills its shape.
+    fn dml_picture(&self, fill: &El) -> PictureFill {
+        let share = |e: &El, k: &str| e.int(k).map_or(0.0, |v| v as f32 / 100_000.0);
+        let sides = |e: Option<&El>| e.map_or([0.0; 4], |e| ["l", "t", "r", "b"].map(|k| share(e, k)));
+        let blip = fill.child("a:blip");
+        let rid = blip.and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")));
+        let tile = fill.child("a:tile").zip(rid.and_then(|r| self.picture_size(r))).map(|(t, (w, h))| {
+            let scale = |k: &str| t.int(k).map_or(1.0, |v| v as f32 / 100_000.0);
+            let size = [w * scale("sx"), h * scale("sy")];
+            let algn = t.attr("algn").unwrap_or("tl");
+            let at = [
+                if algn.ends_with('l') { 0.0 } else if algn.ends_with('r') && algn != "ctr" { 1.0 } else { 0.5 },
+                if algn.starts_with('t') { 0.0 } else if algn.starts_with('b') { 1.0 } else { 0.5 },
+            ];
+            let by = |k: &str| t.int(k).map_or(0.0, |v| units::emu_to_pt(v));
+            PictureTile { size, at, by: [by("tx") - at[0] * size[0], by("ty") - at[1] * size[1]] }
+        });
+        PictureFill {
+            inset: sides(fill.child("a:stretch").and_then(|s| s.child("a:fillRect"))),
+            crop: sides(fill.child("a:srcRect")),
+            tile: tile.filter(|t| t.size[0] > 0.1 && t.size[1] > 0.1),
+            upright: matches!(fill.attr("rotWithShape"), Some("0" | "false")),
+            transparency: blip.and_then(|b| b.child("a:alphaModFix")).and_then(|a| a.int("amt")).map_or(0.0, |v| (1.0 - v as f32 / 100_000.0).clamp(0.0, 1.0)),
+        }
+    }
+
+    /// The picture of a `v:fill`, and how it fills the shape: `frame` stretches it, `tile`
+    /// repeats it at its own size from the shape's corner (measured in Word).
+    fn vml_picture_fill(&mut self, fill: &El) -> Option<(Arc<str>, PictureFill)> {
+        let rid = fill.attr("r:id")?;
+        let on = |k: &str| fill.attr(k).is_some_and(|v| v == "t" || v.eq_ignore_ascii_case("true"));
+        let pair = |k: &str| fill.attr(k).and_then(|v| v.split_once(','));
+        let tile = match fill.attr("type")? {
+            "frame" => None,
+            "tile" => {
+                let (w, h) = self.picture_size(rid)?;
+                let len = |v: &str| units::parse_length_twips(v.trim()).map(units::twips_to_pt);
+                let size = pair("size").and_then(|(w, h)| Some([len(w)?, len(h)?])).filter(|s| s[0] > 0.1 && s[1] > 0.1).unwrap_or([w, h]);
+                let share = |k: &str| pair(k).map_or([0.0; 2], |(x, y)| [x, y].map(|v| vml_fraction(v.trim()).unwrap_or(0.0)));
+                let origin = share("origin");
+                Some(PictureTile { size, at: share("position"), by: [-origin[0] * size[0], -origin[1] * size[1]] })
+            }
+            _ => return None,
+        };
+        let opacity = fill.attr("opacity").and_then(vml_fraction).unwrap_or(1.0).clamp(0.0, 1.0);
+        Some((self.media_for(rid)?, PictureFill { tile, upright: !on("rotate"), transparency: 1.0 - opacity, ..Default::default() }))
+    }
+
+    /// The size in points a related picture has at its own resolution.
+    fn picture_size(&self, rid: &str) -> Option<(f32, f32)> {
+        let path = self.pkg.resolve(&self.part, &self.rel(rid)?.target);
+        crate::metafile::natural_size(self.pkg.raw(&path)?)
     }
 
     /// A SmartArt diagram's shapes, from the drawing Word saves with it (`dsp:drawing`, found
@@ -3398,7 +3456,7 @@ impl Reader<'_> {
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
     fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
-        let mut eff = ShapeEffects::default();
+        let mut eff = ShapeEffects { picture: p.child("a:blipFill").map(|f| self.dml_picture(f)).unwrap_or_default(), ..Default::default() };
         // Direct fills, including noFill, override the theme's one-based style index.
         let direct = p.elements().find(|e| matches!(e.local(), "solidFill" | "gradFill" | "noFill" | "blipFill" | "pattFill" | "grpFill"));
         let fill = direct.map(|e| (e, None)).or_else(|| {

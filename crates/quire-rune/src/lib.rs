@@ -472,7 +472,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let [rx, ry, rw, rh] = part.rect;
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
         if let Some(media) = &part.image {
-            out.push(image_el(host, media, None, px, py, pw.max(0.1), ph.max(0.1), k));
+            out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
         let mut sh = rune::Shape::new();
         let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
@@ -543,6 +543,31 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         }
         out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert());
     }
+}
+
+/// The picture filling a part whose unturned box is `(x, y, w, h)`: stretched or repeated.
+#[allow(clippy::too_many_arguments)]
+fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
+    let fill = part.effects.picture;
+    let ([fx, fy, fw, fh], (rot, _, _)) = quire_layout::geom::picture_frame(part, w, h);
+    let picture = match (fill.tile, host.picture(media, None)) {
+        (Some(t), Pic::Ready(px)) => {
+            // Start a tile or less before the box.
+            let start = |i: usize, len: f32| (t.at[i] * len + t.by[i]).rem_euclid(t.size[i]) - t.size[i];
+            let (ox, oy) = (start(0, fw), start(1, fh));
+            el().absolute(ox * k, oy * k).size((fw - ox) * k, (fh - oy) * k).pixels_tile(&px, [t.size[0] * k, t.size[1] * k])
+        }
+        _ => {
+            let [l, t, r, b] = fill.inset;
+            cropped_image_el(host, media, fw * l, fh * t, fw * (1.0 - l - r), fh * (1.0 - t - b), fill.crop, &ImageAdjust::default(), k)
+        }
+    };
+    el().absolute((x + fx) * k, (y + fy) * k)
+        .size(fw * k, fh * k)
+        .clip_rounded(0.0)
+        .child(picture)
+        .opacity(1.0 - fill.transparency)
+        .rotate(rot.to_radians())
 }
 
 /// An image at page box `(x, y, w, h)`: its pixels once decoded, a placeholder before, and a
