@@ -2151,6 +2151,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             return None;
         }
         let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
+        // Word ignores a single trailing line break in v:textpath/@string (measured in Word).
+        let string = string.strip_suffix("\r\n").or_else(|| string.strip_suffix(['\r', '\n'])).unwrap_or(string);
         let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
         let style = css(shape.attr("style"));
         let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -2189,16 +2191,33 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
             .and_then(|st| st.int("o:spt"));
         let warp = spt.and_then(Self::vml_textpath_warp);
-        // Letters on an arch are outlined unless the shape isn't: 0.75pt black by default (Word).
+        // Word outlines VML WordArt unless `stroked="f"` or `v:stroke on="f"` (0.75pt black default; measured in Word).
         let stroke = shape.find("v:stroke");
         let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
         let text_gradient = shape.find("v:fill").filter(|_| !outlined)
             .and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
-        let stroked = (warp == Some("textArchUp") || text_gradient.is_some()) && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
+        let stroked = !outlined && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
         let text_stroke = stroked.then(|| TextStroke {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
             color: Some(Rgb(stroke.and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor")).and_then(vml_color).unwrap_or(0))),
             alpha: 1.0,
+        });
+        let text_shadow = shape.find("v:shadow").filter(|sh| sh.attr("on").is_some_and(|v| v == "t" || v.eq_ignore_ascii_case("true"))).map(|sh| {
+            let (dx, dy) = sh.attr("offset").map_or((2.0f32, 2.0f32), |off| {
+                let mut it = off.split(',').map(|s| units::parse_length_twips(s).map(units::twips_to_pt));
+                let dx = it.next().flatten().unwrap_or(2.0);
+                let dy = it.next().flatten().unwrap_or(2.0);
+                (dx, dy)
+            });
+            // `text_effects` scales `TextShadow::dist` by 0.62 (for w14:shadow), while VML
+            // `v:shadow` offsets at full distance (2pt,2pt default; measured in Word).
+            TextShadow {
+                dist: (dx.hypot(dy) / 0.62 * 12_700.0).round() as u32,
+                dir: dy.atan2(dx).to_degrees().rem_euclid(360.0),
+                blur: 0,
+                color: Rgb(sh.attr("color").and_then(vml_color).unwrap_or(0x808080)),
+                alpha: sh.attr("opacity").and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0),
+            }
         });
         let props = CharProps {
             fonts: Fonts::all(&font),
@@ -2208,6 +2227,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             italic: tget("font-style").map(|s| s == "italic"),
             outline: outlined.then_some(true),
             text_stroke,
+            text_shadow,
             ..Default::default()
         };
         let mut para = Paragraph::new(string, Arc::new(props.clone()));
