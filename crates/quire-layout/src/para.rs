@@ -1290,8 +1290,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
-            let soft_hyphen = shaped.text[c.start as usize..].starts_with('\u{00AD}');
-            if style_hidden || skip_trail_ul || soft_hyphen || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
+            // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
+            let invisible = shaped.text[c.start as usize..].starts_with(['\u{00AD}', quire_model::PAGE_BREAK, quire_model::COLUMN_BREAK]);
+            if style_hidden || skip_trail_ul || invisible || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }

@@ -677,6 +677,7 @@ fn layout_table_inner(
                         &mut items,
                         &mut fixed_items,
                         [before, after],
+                        (ml.max(edge_s), cw - sep_l - sep_r),
                     );
                     items = items
                         .iter()

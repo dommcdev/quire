@@ -116,6 +116,41 @@ fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, b
     (sz, c, bold, italic)
 }
 
+fn parse_prst_dash(v: Option<&str>) -> LineDash {
+    match v {
+        Some("dot") => LineDash::Dot,
+        Some("dash") => LineDash::Dash,
+        Some("dashDot") => LineDash::DashDot,
+        Some("lgDash") => LineDash::LongDash,
+        Some("lgDashDot") => LineDash::LongDashDot,
+        Some("lgDashDotDot") => LineDash::LongDashDotDot,
+        Some("sysDot") => LineDash::SysDot,
+        Some("sysDash") => LineDash::SysDash,
+        Some("sysDashDot") => LineDash::SysDashDot,
+        Some("sysDashDotDot") => LineDash::SysDashDotDot,
+        _ => LineDash::Solid,
+    }
+}
+
+/// Fill and outline (`color`, `width_pt`, `dash`) from a chart `c:spPr` element.
+fn sp_pr_style(sp: Option<&El>, color: ColorFn) -> (Option<u32>, Option<(u32, f32, LineDash)>) {
+    let Some(p) = sp else { return (None, None) };
+    let fill = p.child("a:solidFill").and_then(color);
+    let line = p.child("a:ln").and_then(|ln| {
+        if ln.child("a:noFill").is_some() {
+            return None;
+        }
+        let c = ln
+            .child("a:solidFill")
+            .and_then(color)
+            .or_else(|| ln.child("a:gradFill").and_then(|g| g.find("a:gs")).and_then(color))?;
+        let lw = ln.int("w").map_or(0.75, |w| (w as f32 / 12_700.0).max(0.25));
+        let dash = parse_prst_dash(ln.child("a:prstDash").and_then(|d| d.attr("val")));
+        Some((c, lw, dash))
+    });
+    (fill, line)
+}
+
 fn part(rect: [f32; 4], geom: Geom, fill: Option<u32>, line: Option<u32>, line_w: f32) -> ShapePart {
     ShapePart { rect, rot: 0.0, flip_h: false, flip_v: false, geom, fill, line, line_w, image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Center, fit_text: false, no_wrap: false, text_rot: 0.0, warp: None, effects: ShapeEffects::default() }
 }
@@ -135,6 +170,14 @@ impl Canvas {
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Option<u32>, line: Option<u32>) {
         let r = self.frac(x, y, w.max(0.01), h.max(0.01));
         self.parts.push(part(r, Geom::Preset("rect".into(), Vec::new()), fill, line, 0.75));
+    }
+
+    fn styled_rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Option<u32>, line: Option<(u32, f32, LineDash)>) {
+        let r = self.frac(x, y, w.max(0.01), h.max(0.01));
+        let (lc, lw, dash) = line.map_or((None, 0.0, LineDash::Solid), |(c, lw, d)| (Some(c), lw, d));
+        let mut sp = part(r, Geom::Preset("rect".into(), Vec::new()), fill, lc, lw);
+        sp.effects.line_dash = dash;
+        self.parts.push(sp);
     }
 
     /// A path in chart points (SVG data), filled and/or stroked.
@@ -827,12 +870,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     let Some(chart) = cs.child("c:chart") else { return cv.parts };
     let Some(plot) = chart.child("c:plotArea") else { return cv.parts };
     // Chart background.
-    let bg = cs.child("c:spPr").map(|p| (p.child("a:solidFill").and_then(color), p.child("a:ln").and_then(|l| l.child("a:solidFill")).and_then(color)));
-    if let Some((fill, line)) = bg
-        && (fill.is_some() || line.is_some())
-    {
-        cv.rect(0.0, 0.0, w, h, fill, line);
+    let (bg_fill, bg_line) = sp_pr_style(cs.child("c:spPr"), color);
+    if bg_fill.is_some() || bg_line.is_some() {
+        cv.styled_rect(0.0, 0.0, w, h, bg_fill, bg_line);
     }
+    let (plot_fill, plot_line) = sp_pr_style(plot.child("c:spPr"), color);
     // The first chart group we draw, and its series.
     let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart" | "c:stockChart")).collect();
     let group = groups.first().copied();
@@ -1098,6 +1140,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
 
     match kind {
         Kind::Pie | Kind::Doughnut => {
+            if plot_fill.is_some() || plot_line.is_some() {
+                cv.styled_rect(px, py, pw, ph, plot_fill, plot_line);
+            }
             let s = &series[0];
             let total: f64 = s.vals.iter().flatten().filter(|v| **v > 0.0).sum();
             if total <= 0.0 {
@@ -1325,6 +1370,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             // crosses at the midpoints (`midCat`), where the first and last points meet the edges.
             let on_ticks = matches!(kind, Kind::Line | Kind::Area) && val_ax.and_then(|a| val(a, "c:crossBetween")).as_deref() == Some("midCat");
             let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + left_w, py, (pw - left_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
+            if plot_fill.is_some() {
+                cv.styled_rect(px, py, pw, ph, plot_fill, None);
+            }
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
             if has_secondary {
                 let mut v = vmin2;
@@ -1365,6 +1413,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         cv.text(&label, px - label_w, p - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
                     }
                 }
+            }
+            // Plot area border (drawn over gridlines and under the category axis and series, as in Word).
+            if plot_line.is_some() {
+                cv.styled_rect(px, py, pw, ph, None, plot_line);
             }
             // Category axis.
             let zero = vpos(0.0f64.clamp(vmin, vmax));
@@ -1773,6 +1825,9 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             }
         }
         Kind::Radar => {
+            if plot_fill.is_some() || plot_line.is_some() {
+                cv.styled_rect(px, py, pw, ph, plot_fill, plot_line);
+            }
             // Spokes for the categories, rings for the value axis, a polygon per series.
             use std::f32::consts::{FRAC_PI_2, TAU};
             let ncat = series.iter().map(|s| s.vals.len().max(s.cats.len())).max().unwrap_or(0).max(3);

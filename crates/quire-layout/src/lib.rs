@@ -567,6 +567,7 @@ struct ShapeKey {
     rev: u64,
     styles: u64,
     vertical: bool,
+    in_cell: bool,
     page_info: u64,
     note_labels: u64,
     field_state: u64,
@@ -595,7 +596,7 @@ pub struct Engine {
     generation: u32,
     /// Paragraphs (re)shaped during the last layout, for profiling.
     pub last_shaped: usize,
-    /// Laying out a table: Word ignores page breaks inside cells.
+    /// Laying out a table: Word ignores page and column breaks inside cells.
     pub(crate) in_cell: bool,
 }
 
@@ -684,6 +685,7 @@ impl Engine {
             rev: para.rev,
             styles: doc.styles_rev,
             vertical: self.shaper.vertical,
+            in_cell: self.in_cell,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
             field_state: if has_any_field { self.field_state.hash } else { 0 },
@@ -697,7 +699,7 @@ impl Engine {
             None => {
                 self.last_shaped += 1;
                 let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
-                let s = Arc::new(self.shaper.shape(&shape::ShapeInput {
+                let mut s = self.shaper.shape(&shape::ShapeInput {
                     sources: self.joined.as_ref().filter(|(rev, _)| *rev == para.rev)
                         .map_or(&[], |(_, range)| &doc.body[range.clone()]),
                     para,
@@ -707,17 +709,16 @@ impl Engine {
                     field_state: &self.field_state,
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
-                }));
-                let s = if self.in_cell && s.clusters.iter().any(|c| c.kind == shape::Kind::PageBreak) {
-                    let mut t = (*s).clone();
-                    for c in t.clusters.iter_mut().filter(|c| c.kind == shape::Kind::PageBreak) {
-                        c.kind = shape::Kind::Text;
-                        c.adv = 0.0;
+                });
+                if self.in_cell {
+                    for c in &mut s.clusters {
+                        if matches!(c.kind, shape::Kind::PageBreak | shape::Kind::ColumnBreak) {
+                            c.kind = shape::Kind::Text;
+                            c.adv = 0.0;
+                        }
                     }
-                    Arc::new(t)
-                } else {
-                    s
-                };
+                }
+                let s = Arc::new(s);
                 self.shaped.insert(skey, (s.clone(), generation));
                 s
             }
