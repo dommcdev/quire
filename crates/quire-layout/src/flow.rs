@@ -1867,7 +1867,42 @@ impl<'a> Paginator<'a> {
                     self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
                 }
                 Block::Para(para) => {
-                    self.place_para(eng, para, path, counter, doc.body.get(i + 1));
+                    // A hidden paragraph mark joins body text without changing the
+                    // paragraph styles that supply each run's character formatting.
+                    let start = i;
+                    let mut last = para;
+                    while last.mark.hidden == Some(true) && last.section.is_none() && last.objects.is_empty()
+                        // A completely hidden paragraph is not a run-in heading.
+                        && (i != start || para.runs.iter().any(|r| r.props.hidden != Some(true)))
+                        && i + 1 < range.end
+                        && let Block::Para(next) = &doc.body[i + 1]
+                        && next.objects.is_empty()
+                        && TextFrame::of_block(doc, &doc.body[i + 1], self.styles_have_frames).is_none()
+                    {
+                        i += 1;
+                        last = next;
+                    }
+                    if i == start {
+                        self.place_para(eng, para, path, counter, doc.body.get(i + 1));
+                    } else {
+                        let mut joined = Paragraph { props: para.props.clone(), ..Default::default() };
+                        for block in &doc.body[start..=i] {
+                            let Block::Para(p) = block else { unreachable!() };
+                            let base = joined.text.len() as u32;
+                            joined.text.push_str(&p.text);
+                            // Keep even identically formatted runs separate at style boundaries.
+                            joined.runs.extend(p.runs.iter().map(|r| Run { end: base + r.end, props: r.props.clone() }));
+                            joined.markers.extend(p.markers.iter().map(|m| Marker { at: base + m.at, kind: m.kind.clone() }));
+                        }
+                        let tail = doc.styles.resolve_para(&last.props, &doc.numbering);
+                        joined.props.space_after = Some(tail.space_after.unwrap_or_default());
+                        joined.props.after_auto = Some(tail.after_auto.unwrap_or(false));
+                        joined.mark = last.mark.clone();
+                        joined.section = last.section.clone();
+                        eng.joined = Some((joined.rev, start..i + 1));
+                        self.place_para(eng, &joined, path, counter, doc.body.get(i + 1));
+                        eng.joined = None;
+                    }
                     if !self.at_top {
                         self.carry = None;
                     }
@@ -3604,6 +3639,11 @@ impl<'a> Paginator<'a> {
             for (k, it) in page.items.iter().enumerate() {
                 if let Item::Para(pp) = it {
                     self.out.index.entry((pp.story, pp.path.clone())).or_default().push((pi as u32, k as u32, false));
+                    for n in 1..=pp.layout.shaped.joins.len() {
+                        let mut path = pp.path.clone();
+                        path[0] += n as u32;
+                        self.out.index.entry((pp.story, path)).or_default().push((pi as u32, k as u32, false));
+                    }
                 }
             }
         }

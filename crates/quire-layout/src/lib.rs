@@ -43,6 +43,14 @@ pub struct ParaPlace {
 }
 
 impl ParaPlace {
+    fn layout_offset(&self, pos: &Pos) -> usize {
+        let joins = &self.layout.shaped.joins;
+        if joins.is_empty() || pos.path == self.path {
+            return pos.off();
+        }
+        pos.off() + joins[(pos.path[0] - self.path[0] - 1) as usize]
+    }
+
     pub fn line_top(&self, i: usize) -> f32 {
         self.oy + self.layout.lines[i].top
     }
@@ -305,7 +313,7 @@ impl DocLayout {
         let mut fallback = None;
         for &(page, idx, hf) in list {
             let pp = self.place(page, idx, hf)?;
-            let li = pp.layout.line_of(pos.off());
+            let li = pp.layout.line_of(pp.layout_offset(pos));
             if (pp.lines.start as usize..pp.lines.end as usize).contains(&li) {
                 if hf && let Some(want) = prefer_page
                     && want != page
@@ -323,7 +331,7 @@ impl DocLayout {
     pub fn caret(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<(u32, f32, f32, f32)> {
         let (page, pp, li) = self.locate(pos, prefer_page)?;
         let l = &pp.layout.lines[li];
-        let x = pp.x + pp.layout.caret_x(li, pos.off());
+        let x = pp.x + pp.layout.caret_x(li, pp.layout_offset(pos));
         let top = pp.line_top(li);
         // The caret spans the text's ascent and descent, not the extra line spacing.
         let y = top + (l.baseline - l.ascent).max(0.0);
@@ -354,7 +362,14 @@ impl DocLayout {
         }
         let (pp, li, _) = best?;
         let off = pp.layout.hit(li, x - pp.x);
-        Some(Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 })
+        let mut path = pp.path.clone();
+        let joins = &pp.layout.shaped.joins;
+        let n = joins.partition_point(|&start| start <= off);
+        if n > 0 {
+            path[0] += n as u32;
+            return Some(Pos { story: pp.story, path, offset: (off - joins[n - 1]) as u32 });
+        }
+        Some(Pos { story: pp.story, path, offset: off as u32 })
     }
 
     /// The image whose object character is at `pos` (its `OBJ` byte), where it's drawn.
@@ -554,6 +569,8 @@ struct BreakKey {
 
 /// The layout engine. Keep one per document window; it caches across edits.
 pub struct Engine {
+    /// Temporary paragraph revision and original body blocks for a style separator chain.
+    joined: Option<(u64, Range<usize>)>,
     pub shaper: Shaper,
     shaped: FxHashMap<ShapeKey, (Arc<Shaped>, u32)>,
     broken: FxHashMap<BreakKey, (Arc<ParaLayout>, u32)>,
@@ -577,6 +594,7 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Engine {
         Engine {
+            joined: None,
             shaper: Shaper::new(),
             shaped: FxHashMap::default(),
             broken: FxHashMap::default(),
@@ -666,6 +684,8 @@ impl Engine {
                 self.last_shaped += 1;
                 let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
                 let s = Arc::new(self.shaper.shape(&shape::ShapeInput {
+                    sources: self.joined.as_ref().filter(|(rev, _)| *rev == para.rev)
+                        .map_or(&[], |(_, range)| &doc.body[range.clone()]),
                     para,
                     para_style: para_style.as_deref(),
                     doc,

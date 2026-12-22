@@ -183,6 +183,8 @@ pub enum ObjBox {
 
 #[derive(Clone, Debug)]
 pub struct Shaped {
+    /// Byte offsets of subsequent body paragraphs joined by hidden marks.
+    pub(crate) joins: Vec<usize>,
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
     pub clusters: Vec<Cluster>,
@@ -219,6 +221,7 @@ pub(crate) fn is_note_separator(xml: &str) -> bool {
 }
 
 pub struct ShapeInput<'a> {
+    pub(crate) sources: &'a [Block],
     pub para: &'a Paragraph,
     pub para_style: Option<&'a str>,
     pub doc: &'a Document,
@@ -402,11 +405,24 @@ impl Shaper {
         };
         // Resolve each run (small caps split lowercase into a smaller uppercase style).
         let mut text = para.text.clone();
+        let mut joins = Vec::new();
+        let mut source_styles = Vec::new();
+        let mut offset = 0;
+        for block in input.sources {
+            let Block::Para(p) = block else { unreachable!() };
+            if !source_styles.is_empty() {
+                joins.push(offset);
+            }
+            source_styles.push(doc.styles.para_style_id(&p.props));
+            offset += p.text.len();
+        }
+        let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
         for (i, run) in para.runs.iter().enumerate() {
             let r = para.run_range(i);
-            let (st, _full) = self.draw_style(doc, input.para_style, &run.props);
-            let c = doc.styles.resolve_char(input.para_style, &run.props);
+            let para_style = style_at(r.start);
+            let (st, _full) = self.draw_style(doc, para_style, &run.props);
+            let c = doc.styles.resolve_char(para_style, &run.props);
             let caps = c.caps.unwrap_or(false);
             let small = c.small_caps.unwrap_or(false) && !caps;
             if caps || small {
@@ -448,7 +464,7 @@ impl Shaper {
                     cp.fonts.ascii = Some(font.clone());
                     cp.fonts.h_ansi = Some(font.clone());
                     cp.size = c.cs_size.or(c.size);
-                    self.draw_style(doc, input.para_style, &cp).0
+                    self.draw_style(doc, para_style, &cp).0
                 });
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
                 let ea = match c.fonts.east_asia.as_ref() {
@@ -500,7 +516,7 @@ impl Shaper {
                 }
             }
         }
-        let (mark_st, _) = self.draw_style(doc, input.para_style, &para.mark);
+        let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &para.mark);
         let mark_style = intern(mark_st);
 
         // Inline objects: measure field text etc.
@@ -814,7 +830,7 @@ impl Shaper {
                     .iter()
                     .enumerate()
                     .map(|(i, run)| {
-                        let c = doc.styles.resolve_char(input.para_style, &run.props);
+                        let c = doc.styles.resolve_char(style_at(para.run_range(i).start), &run.props);
                         (para.run_range(i), hyph_lang(c.lang.as_deref()))
                     })
                     .collect()
@@ -882,6 +898,7 @@ impl Shaper {
             st.leader_adv = m.4.map(|advance| advance * st.scale_x);
         }
         Shaped {
+            joins,
             text,
             clusters,
             styles,
