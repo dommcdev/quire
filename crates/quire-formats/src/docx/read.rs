@@ -2192,7 +2192,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         // Letters on an arch are outlined unless the shape isn't: 0.75pt black by default (Word).
         let stroke = shape.find("v:stroke");
         let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
-        let stroked = warp == Some("textArchUp") && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
+        let text_gradient = shape.find("v:fill").filter(|_| !outlined)
+            .and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
+        let stroked = (warp == Some("textArchUp") || text_gradient.is_some()) && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
         let text_stroke = stroked.then(|| TextStroke {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
             color: Some(Rgb(stroke.and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor")).and_then(vml_color).unwrap_or(0))),
@@ -2260,7 +2262,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             no_wrap: false,
             text_rot: 0.0,
             warp: warp.map(Into::into),
-            effects: ShapeEffects::default(),
+            effects: ShapeEffects { text_gradient, ..Default::default() },
         };
         // Without a position it's in line with the text.
         let anchor = (get("position") == Some("absolute")).then_some(anchor);
@@ -2285,16 +2287,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let css_emu = |style: &[(String, String)], k: &str| {
             css_get(style, k).and_then(units::parse_length_twips).map(units::twips_to_emu)
         };
-        let parse_frac = |v: &str| -> Option<f32> {
-            let v = v.trim();
-            if let Some(n) = v.strip_suffix('f') {
-                n.parse::<f32>().ok().map(|n| n / 65536.0)
-            } else if let Some(n) = v.strip_suffix('%') {
-                n.parse::<f32>().ok().map(|n| n / 100.0)
-            } else {
-                v.parse::<f32>().ok()
-            }
-        };
+        let parse_frac = vml_fraction;
         let parse_rot = |style: &[(String, String)]| -> f32 {
             css_get(style, "rotation")
                 .and_then(|r| match r.strip_suffix("fd") {
@@ -2514,30 +2507,10 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 0.0
             };
 
-            let gradient = fill_el.filter(|f| f.attr("type") == Some("gradient")).and_then(|f| {
-                let start = fill?;
-                // VML zero runs upwards, ±90 runs left. Word scales the direction
-                // to the shape: at -45 the two opposite corners are equally mixed.
-                let a = f.attr("angle").and_then(parse_frac).unwrap_or(0.0).rem_euclid(180.0).to_radians();
-                let angle = (-a.cos() * aspect * rect[2]).atan2(-a.sin() * rect[3]).to_degrees();
-                let mut stops: Vec<_> = f.attr("colors").unwrap_or("").split(';').filter_map(|s| {
-                    let (pos, color) = s.trim().split_once(char::is_whitespace)?;
-                    let t = parse_frac(pos)?;
-                    let rgb = vml_color(color)?;
-                    (0.0..=1.0).contains(&t).then_some((t, (rgb << 8) | (start & 255)))
-                }).collect();
-                if stops.len() >= 2 {
-                    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-                } else {
-                    let rgb = vml_color(f.attr("color2").unwrap_or("white"))?;
-                    let opacity = f.attr("o:opacity2").and_then(parse_frac).unwrap_or(1.0);
-                    let end = (rgb << 8) | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
-                    stops = vec![(0.0, start), (1.0, end)];
-                }
-                Some(LinearGradient { angle, stops })
-            });
+            let gradient = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON)));
             let effects = ShapeEffects {
                 gradient,
+                text_gradient: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
@@ -3966,6 +3939,46 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
         paths.push((w, h, d.into(), fill, stroke));
     }
     (!paths.is_empty()).then_some(Geom::Paths(paths))
+}
+
+fn vml_fraction(v: &str) -> Option<f32> {
+    let v = v.trim();
+    if let Some(n) = v.strip_suffix('f') {
+        n.parse::<f32>().ok().map(|n| n / 65536.0)
+    } else if let Some(n) = v.strip_suffix('%') {
+        n.parse::<f32>().ok().map(|n| n / 100.0)
+    } else {
+        v.parse::<f32>().ok()
+    }
+}
+
+fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<LinearGradient> {
+    if f.attr("type") != Some("gradient") {
+        return None;
+    }
+    // VML zero runs upwards, ±90 runs left. Word scales the direction to the shape.
+    let a = f.attr("angle").and_then(vml_fraction).unwrap_or(0.0).rem_euclid(180.0).to_radians();
+    let angle = (-a.cos() * aspect).atan2(-a.sin()).to_degrees();
+    let mut stops: Vec<_> = f.attr("colors").unwrap_or("").split(';').filter_map(|s| {
+        let (pos, color) = s.trim().split_once(char::is_whitespace)?;
+        let t = vml_fraction(pos)?;
+        let rgb = vml_color(color)?;
+        (0.0..=1.0).contains(&t).then_some((t, (rgb << 8) | (start & 255)))
+    }).collect();
+    if stops.len() >= 2 {
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    } else {
+        let rgb = vml_color(f.attr("color2").unwrap_or("white"))?;
+        let opacity = f.attr("o:opacity2").and_then(vml_fraction).unwrap_or(1.0);
+        let end = (rgb << 8) | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let focus = f.attr("focus").and_then(vml_fraction).unwrap_or(0.0);
+        stops = if focus > 0.0 && focus < 1.0 {
+            vec![(0.0, start), (focus, end), (1.0, start)]
+        } else {
+            vec![(0.0, start), (1.0, end)]
+        };
+    }
+    Some(LinearGradient { angle, stops })
 }
 
 fn vml_color(v: &str) -> Option<u32> {

@@ -196,7 +196,7 @@ pub struct TabLeaderPlace {
     pub text: Arc<str>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ParaLayout {
     pub shaped: Arc<Shaped>,
     pub geom: ParaGeom,
@@ -220,6 +220,30 @@ pub struct ParaLayout {
 }
 
 impl ParaLayout {
+    /// Sample a text-path gradient at glyph cluster centres in the fitted text box.
+    /// Both output backends consume the same coloured fragments.
+    pub(crate) fn wordart_gradient(&mut self, grad: &LinearGradient, origin: [f32; 2], scale: [f32; 2], size: [f32; 2]) {
+        let (dy, dx) = grad.angle.to_radians().sin_cos();
+        let span = (dx.abs() * size[0] + dy.abs() * size[1]).max(f32::EPSILON);
+        let shaped = Arc::make_mut(&mut self.shaped);
+        for line in &self.lines {
+            let y = (origin[1] + line.top + line.height / 2.0) * scale[1];
+            for k in line.clusters.clone().map(|k| k as usize) {
+                let x = (origin[0] + self.xs[k] + self.advs[k] / 2.0) * scale[0];
+                let color = crate::geom::sample_gradient(grad, 0.5 + (x * dx + y * dy) / span);
+                let cluster = &mut shaped.clusters[k];
+                let mut style = shaped.styles[cluster.style as usize].clone();
+                style.color = Rgb(color >> 8);
+                if shaped.styles.last() != Some(&style) {
+                    if shaped.styles.len() >= u16::MAX as usize { break; }
+                    shaped.styles.push(style);
+                }
+                cluster.style = (shaped.styles.len() - 1) as u16;
+            }
+        }
+        self.frags = build_frags(shaped, &self.lines, &self.xs, &self.advs, &[], self.geom.ul_trail_space, false).0;
+    }
+
     /// Line index containing byte `off` (the next line's start belongs to the next line).
     pub fn line_of(&self, off: usize) -> usize {
         let off = off as u32;
