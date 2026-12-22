@@ -828,13 +828,14 @@ impl Shaper {
         for c in &mut clusters {
             if let Kind::Object(k) = c.kind {
                 match objects.get(k as usize) {
-                    Some(ObjBox::Image { w, h, floating, .. })
-                    | Some(ObjBox::Shape { w, h, floating }) => {
+                    Some(ObjBox::Image { w, floating, .. })
+                    | Some(ObjBox::Shape { w, floating, .. }) => {
                         if *floating {
                             c.adv = 0.0;
                         } else {
                             c.adv = *w;
-                            c.ascent = c.ascent.max(*h);
+                            // (Its run's font can size its line too.)
+                            (c.ascent, c.descent) = self.mark_metrics(&styles[c.style as usize]);
                         }
                     }
                     Some(ObjBox::Text { w, .. }) => c.adv = *w,

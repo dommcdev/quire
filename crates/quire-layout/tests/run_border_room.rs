@@ -17,6 +17,7 @@ fn layout(runs: &[(&str, Arc<CharProps>)]) -> Arc<ParaLayout> {
     let st = Arc::make_mut(&mut d.styles);
     st.default_chars.fonts = Fonts::all("Liberation Serif");
     st.default_chars.size = Some(22);
+    st.default_para.line = Some(LineSpacing::Multiple(1.0));
     d.styles_changed();
     let l = Engine::new().layout(&d);
     l.pages[0]
@@ -50,7 +51,7 @@ fn border_and_its_space_push_text_away() {
     // Neighbours with the same border share a box; another border makes its own.
     let bold = Arc::new(CharProps { bold: Some(false), ..(*b).clone() });
     near(room(&[("Aa", b.clone()), ("Bb", bold), ("Cc", Arc::default())]).0, 14.0);
-    near(room(&[("Aa", b), ("Bb", border(12, 0, BorderStyle::Single))]).0, 17.0);
+    near(room(&[("Aa", b), ("Bb", border(12, 0, BorderStyle::Single)), ("Cc", Arc::default())]).0, 17.0);
     // No border, no room.
     near(room(&[("Aa", border(24, 4, BorderStyle::None))]).0, 0.0);
 }

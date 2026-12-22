@@ -1632,7 +1632,16 @@ fn layout_unpaged_impl(
                     skip_until = end;
                     continue;
                 }
-                if vanishes(p) && i + 1 < blocks.len() {
+                // The empty paragraph a cell has to end with after a nested table takes no room,
+                // whatever its font and spacing (measured in Word).
+                let cell_end = in_cell
+                    && i + 1 == blocks.len()
+                    && p.text.is_empty()
+                    && i.checked_sub(1).is_some_and(|k| matches!(&blocks[k], Block::Table(t) if t.props.float.is_none()));
+                if cell_end {
+                    label_for(eng, doc, p, counter);
+                }
+                if cell_end || vanishes(p) && i + 1 < blocks.len() {
                     let pl = eng.para_layout(doc, p, width, None, page_info);
                     let lines = 0..pl.lines.len() as u32;
                     items.push(Item::Para(ParaPlace { story, path, layout: pl, lines, x: 0.0, oy: y }));
