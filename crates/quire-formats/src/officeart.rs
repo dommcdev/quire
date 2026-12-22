@@ -221,6 +221,7 @@ pub struct Shape {
     pub flip_h: bool,
     pub flip_v: bool,
     pub hidden: bool,
+    pub layout_in_cell: Option<bool>,
     /// The shape's adjust handles, where they're not at their defaults.
     pub adj: [Option<i32>; 8],
     /// A freeform's outline: path width and height, and SVG path data.
@@ -473,7 +474,14 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x01CE => s.dash = dash(v),
                                     0x01D0 => s.head_end = arrow(v),
                                     0x01D1 => s.tail_end = arrow(v),
-                                    0x03BF if v & 0x0002_0000 != 0 => s.hidden = v & 0x02 != 0,
+                                    0x03BF => {
+                                        if v & 0x0002_0000 != 0 {
+                                            s.hidden = v & 0x02 != 0;
+                                        }
+                                        if v & 0x8000_0000 != 0 {
+                                            s.layout_in_cell = Some(v & 0x8000 != 0);
+                                        }
+                                    }
                                     0x0104 => s.pib = Some(v),
                                     // OfficeArt pictureContrast is a 16.16 gain, neutral at 1.
                                     // ImageAdjust expresses gains above 1 as 1/(1-contrast).
