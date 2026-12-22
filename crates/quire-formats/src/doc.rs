@@ -353,6 +353,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                 })
             }
             0x2441 => p.props.bidi = Some(b != 0),
+            0x2447 => p.props.snap_to_grid = Some(b != 0), // sprmPFUsePgsuSettings
             0x840F | 0x845E => p.props.indent_left = Some(w),
             0x840E | 0x845D => p.props.indent_right = Some(w),
             0x8411 | 0x8460 => p.props.indent_first = Some(w),
@@ -1673,6 +1674,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut pgn_restart = false;
         let mut pgn_start = 1u32;
         let mut v_align = 0u8;
+        let mut grid = None;
+        let mut pitch = 360;
         let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
@@ -1748,11 +1751,23 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     }
                     // sprmSVerticalAlign: top, centre, justified, bottom.
                     0x301A => v_align = b,
+                    // sprmSClm selects the grid; a pitch alone doesn't enable it.
+                    0x5032 => grid = match w {
+                        1 => Some("linesAndChars"),
+                        2 => Some("lines"),
+                        3 => Some("snapToChars"),
+                        _ => None,
+                    },
+                    0x9031 => pitch = w as i16, // sprmSDyaLinePitch
                     _ => {}
                 }
             }
         }
         s.extra = v_align_extra(v_align);
+        if let Some(kind) = grid.filter(|_| pitch > 0) {
+            let extra = s.extra.as_deref().unwrap_or_default();
+            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"/>").into());
+        }
         s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
         if pgn_restart {
             s.page_num_start = Some(pgn_start);

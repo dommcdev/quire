@@ -322,7 +322,9 @@ fn layout_table_inner(
     style_before: Option<Arc<str>>,
 ) -> TableOut {
     let pt = units::twips_to_pt;
-    let (conds, style) = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id)).map(|s| doc.styles.table_style(s)).unwrap_or_default();
+    let tbl_style_id = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id));
+    let has_tbl_style = tbl_style_id.and_then(|id| doc.styles.get(id)).is_some();
+    let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
     // Table-level borders override the style's side by side.
     let borders = {
@@ -360,10 +362,35 @@ fn layout_table_inner(
         .max()
         .unwrap_or(1)
         .max(1);
-    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+    // Before Word 2013, top-level tables (including top-level tables in textboxes) outdent by the
+    // outer cell margins; nested tables inside cells never do, aligning their border to the parent
+    // cell's text edge just like Word 2013+ (measured in Word).
+    let nested = path.len() > 1;
+    let legacy = !nested && ((doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode);
     // Before Word 2013 the outside cell margins may extend past the text area.
     // This wider measure also supplies the base for percentage table widths.
     let grid_avail = if legacy { avail + margins.1 + margins.3 } else { avail };
+    // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
+    // over the table's.
+    // A table without its own `w:tblInd` takes its table style's (defaulting to 0 when a table
+    // style applies; without a table style or explicit `w:tblInd`, legacy Word does not outdent).
+    // From Word 2013 on the left border is centred half its width inside the indent, and the cell
+    // text starts at least that far past the border's centre (measured in Word).
+    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0));
+    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align);
+    let cell_sp = t
+        .props
+        .cell_spacing
+        .or_else(|| style.as_ref().and_then(|s| s.cell_spacing))
+        .or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing))
+        .map(|v| pt(v.max(0)));
+    let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
+    let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(borders.right);
+    let bwidth = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width);
+    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) || cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
+    let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
+    let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(16.0);
     let table_target = match t.props.width.kind {
         WidthType::Pct if t.props.width.w > 0 => Some(grid_avail * (t.props.width.w as f32 / 5000.0)),
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
@@ -373,6 +400,26 @@ fn layout_table_inner(
     let mut shrunk_to_words = false;
     let mut grid: Vec<f32> = if explicit_grid {
         let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
+        // When an auto-width table's `w:tblGrid` is narrower than the available space and a cell's
+        // explicit `w:tcW` exceeds its `w:gridCol`, Word widens the column to `w:tcW` (and under
+        // autofit shrinks the slack over minimum content widths to fit the page; measured in Word).
+        let mut widened_by_tcw = false;
+        if table_target.is_none() && grid.iter().sum::<f32>() < room_for_grid - 1.0 {
+            for row in &t.rows {
+                let mut col = row.props.grid_before as usize;
+                for cell in &row.cells {
+                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
+                    if span == 1 && col < ncols && cell.props.width.kind == WidthType::Dxa && cell.props.width.w > 0 {
+                        let cw = pt(cell.props.width.w);
+                        if cw > grid[col] + 0.5 {
+                            grid[col] = cw;
+                            widened_by_tcw = true;
+                        }
+                    }
+                    col += span;
+                }
+            }
+        }
         if !t.props.fixed_layout {
             // Autofit: a column widens to fit its longest unbreakable word; if the table then
             // outgrows the room it had, the other columns give back width in proportion to
@@ -412,6 +459,18 @@ fn layout_table_inner(
                     for i in 0..ncols {
                         grid[i] -= take * slack[i] / total;
                     }
+                }
+            }
+            if widened_by_tcw && grid.iter().sum::<f32>() > room_for_grid + 0.5 {
+                let sum_min: f32 = min_w.iter().sum();
+                if sum_min < room_for_grid {
+                    let extra = room_for_grid - sum_min;
+                    let slack: Vec<f32> = (0..ncols).map(|i| (grid[i] - min_w[i]).max(0.0)).collect();
+                    let span_sum: f32 = slack.iter().sum::<f32>().max(1.0);
+                    for i in 0..ncols {
+                        grid[i] = min_w[i] + slack[i] * (extra / span_sum);
+                    }
+                    shrunk_to_words = true;
                 }
             }
             // A preferred table width under the grid's takes width only from the columns'
@@ -507,24 +566,16 @@ fn layout_table_inner(
     for i in 0..ncols {
         col_x[i + 1] = col_x[i] + grid[i];
     }
-    // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
-    // over the table's.
-    // A table without its own `w:tblInd` takes its table style's. From Word 2013 on the left border
-    // is centred half its width inside the indent, and the cell text starts at least that far past
-    // the border's centre (measured in Word).
-    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent));
-    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align);
-    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) {
-        0.0
-    } else {
-        let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
-        first_left.filter(|b| b.style != BorderStyle::None).map_or(0.0, |b| edge_width(b) / 2.0)
-    };
     let first_ml = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.margins.left).map_or(margins.1, side_margin);
     let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
-    // Before Word 2013 floating tables align the outer cells' text edges to the
-    // anchor. The indent moves only the left edge, hence half its effect at center.
-    let float_shift = if legacy && let Some(f) = &t.props.float {
+    let first_sep_shift = cell_sp.map_or(0.0, |sp| {
+        let fl = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.inside_v);
+        2.0 * sp + edge_w(fl)
+    });
+    // Before Word 2013 floating tables (and floating tables nested inside a cell in any mode)
+    // align the outer cells' text edges to the anchor. The indent moves only the left edge,
+    // hence half its effect at center.
+    let float_shift = if (legacy || nested) && let Some(f) = &t.props.float {
         let left = pt(indent.unwrap_or(0) as i16 as i32) - first_ml;
         match f.x_align {
             Some(PosAlign::Center) => (left + last_mr) / 2.0,
@@ -541,15 +592,17 @@ fn layout_table_inner(
         Some(Align::Right) => {
             avail - width + if legacy { last_mr } else { 0.0 }
         }
-        // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places the first cell's
-        // text, so its border sits one cell margin further left; from 15 on, the border.
+        // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places a top-level table's
+        // first cell's text, so its border sits one cell margin further left; from 15 on (and for
+        // nested tables in any mode), it places the border.
         _ => {
-            indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml } else { 0.0 }) + edge_s
+            indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml + first_sep_shift } else { 0.0 }) + edge_s
         }
     };
 
     let mut last_bottom_w = 0.0;
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
+    let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
         let mut cells = Vec::new();
         let mut col = row.props.grid_before as usize;
@@ -566,6 +619,7 @@ fn layout_table_inner(
                 cm.right.map_or(margins.3, side_margin),
             );
             let mut items = Vec::new();
+            let mut fixed_items = Vec::new();
             let mut content_h = 0.0;
             let mut turned = None;
             // The table style's formatting for this cell's part of the table.
@@ -600,22 +654,37 @@ fn layout_table_inner(
                         _ => last_style(doc, row.cells[ci - 1].blocks.last()),
                     };
                     let after = row.cells.get(ci + 1).map_or(mark.clone(), |c| first_style(doc, c.blocks.first()));
+                    let (sep_l, sep_r) = match cell_sp {
+                        Some(sp) => {
+                            let gl = if col == 0 { 2.0 * sp } else { sp };
+                            let gr = if col + span >= ncols { 2.0 * sp } else { sp };
+                            let cl = edge_w(cell.props.borders.left.or(cond.borders.left).or(borders.inside_v));
+                            let cr = edge_w(cell.props.borders.right.or(cond.borders.right).or(borders.inside_v));
+                            (gl + cl, gr + cr)
+                        }
+                        None => (0.0, 0.0),
+                    };
                     content_h = layout_cell(
                         eng,
                         doc,
                         blocks,
                         story,
                         &prefix,
-                        (cw - ml - mr).max(4.0),
+                        (cw - sep_l - sep_r - ml - mr).max(4.0),
                         counter,
                         page_info,
                         page_frame,
                         &mut items,
+                        &mut fixed_items,
                         [before, after],
                     );
                     items = items
                         .iter()
-                        .map(|it| table_offset(doc, it, col_x[col] + ml.max(edge_s), mt))
+                        .map(|it| table_offset(doc, it, col_x[col] + sep_l + ml.max(edge_s), mt))
+                        .collect();
+                    fixed_items = fixed_items
+                        .iter()
+                        .map(|it| table_offset(doc, it, col_x[col] + sep_l + ml.max(edge_s), mt))
                         .collect();
                     // `w:hideMark`: an empty cell's paragraph mark adds no height to the row.
                     let hidden_mark = cell.props.hide_mark
@@ -637,6 +706,7 @@ fn layout_table_inner(
                 col,
                 span,
                 items,
+                fixed_items,
                 content_h,
                 v_merge: cell.props.v_merge,
                 v_align: cell.props.v_align,
@@ -670,22 +740,34 @@ fn layout_table_inner(
         // Word lays horizontal borders out as space of their own: a row's text starts below the
         // thickest border on its top edge (its cells', else the table's top or inside one, or
         // the bottom of the row above), and the last row makes room for the bottom border.
-        let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
-        let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
-        let top_w = cells
-            .iter()
-            .filter(|c| c.v_merge != VMerge::Continue)
-            .flat_map(|c| top_edges(c, above, ri, &borders))
-            .map(|(_, b)| edge_w(b))
-            .fold(0.0f32, f32::max);
+        let (top_w, bottom_w) = if let Some(sp) = cell_sp {
+            let outer_top = if ri == 0 { edge_w(borders.top) } else { 0.0 };
+            let outer_bot = if ri + 1 == t.rows.len() { edge_w(borders.bottom) } else { 0.0 };
+            let top_gap = if ri == 0 { outer_top + 2.0 * sp } else { sp };
+            let bot_gap = if ri + 1 == t.rows.len() { 2.0 * sp + outer_bot } else { sp };
+            let ct = cells.iter().filter(|c| c.v_merge != VMerge::Continue).map(|c| edge_w(c.borders.top.or(borders.between))).fold(0.0f32, f32::max);
+            let cb = cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.between))).fold(0.0f32, f32::max);
+            sep_meta.push((top_gap + ct, cb, bot_gap));
+            (top_gap + ct, cb + bot_gap)
+        } else {
+            let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
+            let tw = cells
+                .iter()
+                .filter(|c| c.v_merge != VMerge::Continue)
+                .flat_map(|c| top_edges(c, above, ri, &borders))
+                .map(|(_, b)| edge_w(b))
+                .fold(0.0f32, f32::max);
+            let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
+            (tw, bw)
+        };
         if top_w > 0.0 {
             for c in &mut cells {
                 c.items = c.items.iter().map(|it| table_offset(doc, it, 0.0, top_w)).collect();
+                c.fixed_items = c.fixed_items.iter().map(|it| table_offset(doc, it, 0.0, top_w)).collect();
                 c.mt += top_w;
             }
             row_h += top_w;
         }
-        let bottom_w = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
         row_h += bottom_w;
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
@@ -763,13 +845,19 @@ fn layout_table_inner(
             let (x0, x1) = (col_x[c.col], col_x[(c.col + c.span).min(ncols)]);
             if c.v_merge != VMerge::Continue {
                 if let Some(s) = c.shading.or(t.props.shading) {
-                    items.push(Item::Rect {
-                        x: x0,
-                        y: 0.0,
-                        w: x1 - x0,
-                        h: span_h,
-                        color: s,
-                    });
+                    let (sx, sy, sw, sh) = if let Some(sp) = cell_sp {
+                        let end = c.col + c.span;
+                        let gl = if c.col == 0 { 2.0 * sp } else { sp };
+                        let gr = if end >= ncols { 2.0 * sp } else { sp };
+                        let cl = edge_w(c.borders.left.or(borders.inside_v));
+                        let cr = edge_w(c.borders.right.or(borders.inside_v));
+                        let (top_in, _, _) = sep_meta[ri];
+                        let (_, end_cb, end_bg) = sep_meta[k - 1];
+                        (x0 + gl + cl, top_in, (x1 - x0 - gl - gr - cl - cr).max(0.0), (span_h - top_in - end_bg - end_cb).max(0.0))
+                    } else {
+                        (x0, 0.0, x1 - x0, span_h)
+                    };
+                    items.push(Item::Rect { x: sx, y: sy, w: sw, h: sh, color: s });
                 }
                 if let Some((before, own, _)) = &c.turned {
                     let cw = (x1 - x0).max(1.0);
@@ -818,12 +906,19 @@ fn layout_table_inner(
                         front: false,
                     });
                 } else {
+                    let bot_pad = if cell_sp.is_some() {
+                        let (_, end_cb, end_bg) = sep_meta[k - 1];
+                        end_cb + end_bg
+                    } else {
+                        0.0
+                    };
                     let dy = match c.v_align {
                         VAlign::Top => 0.0,
-                        VAlign::Center => ((span_h - c.content_h - c.mt - c.mb) / 2.0).max(0.0),
-                        VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb).max(0.0),
+                        VAlign::Center => ((span_h - c.content_h - c.mt - c.mb - bot_pad) / 2.0).max(0.0),
+                        VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb - bot_pad).max(0.0),
                     };
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
+                    items.extend(c.fixed_items.iter().cloned());
                 }
                 // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
                 for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
@@ -885,6 +980,50 @@ fn layout_table_inner(
                     }
                 }
             }
+            if let Some(sp) = cell_sp {
+                // Separated-borders mode (`w:tblCellSpacing`): each cell draws its own box inside
+                // the cell spacing, inheriting `insideH`/`insideV`, with `outset`/`inset` bevels.
+                if c.v_merge != VMerge::Continue {
+                    let end = c.col + c.span;
+                    let gl = if c.col == 0 { 2.0 * sp } else { sp };
+                    let gr = if end >= ncols { 2.0 * sp } else { sp };
+                    let ct = c.borders.top.or(borders.between);
+                    let cb = c.borders.bottom.or(borders.between);
+                    let cl = c.borders.left.or(borders.inside_v);
+                    let cr = c.borders.right.or(borders.inside_v);
+                    let (ct_w, cb_w, cl_w, cr_w) = (edge_w(ct), edge_w(cb), edge_w(cl), edge_w(cr));
+                    let (top_in, _, _) = sep_meta[ri];
+                    let (_, end_cb, end_bg) = sep_meta[k - 1];
+                    let (bx0, bx1) = (x0 + gl, x1 - gr);
+                    let (by_top, by_bot) = (top_in - ct_w, span_h - end_bg - end_cb);
+                    let hx0 = if cl_w > 0.0 || (c.col == 0 && edge_w(borders.left) > 0.0) { bx0 } else { x0 };
+                    let hx1 = if cr_w > 0.0 || (end >= ncols && edge_w(borders.right) > 0.0) { bx1 } else { x1 };
+                    let mut push_sep = |edge: Option<Border>, horiz: bool, x: f32, y: f32, len: f32, top_or_left: bool| {
+                        let Some(b) = edge.filter(|b| b.style != BorderStyle::None && b.size > 0) else { return };
+                        let w = edge_width(b);
+                        let color = sep_border_rgb(b, top_or_left, false);
+                        let (strokes, style) = match compound(b) {
+                            Some([first, gap, second]) => (vec![(0.0, first), (first + gap, second)], BorderStyle::Single),
+                            None => (vec![(0.0, w)], b.style),
+                        };
+                        for (off, t) in strokes {
+                            lines.push(Item::Line {
+                                x: if horiz { x } else { x + off },
+                                y: if horiz { y + off } else { y },
+                                w: if horiz { len } else { t },
+                                h: if horiz { t } else { len },
+                                color,
+                                style,
+                            });
+                        }
+                    };
+                    push_sep(ct, true, hx0, by_top, hx1 - hx0, true);
+                    push_sep(cb, true, hx0, by_bot, hx1 - hx0, false);
+                    push_sep(cl, false, bx0, by_top, (by_bot + cb_w - by_top).max(0.0), true);
+                    push_sep(cr, false, bx1 - cr_w, by_top, (by_bot + cb_w - by_top).max(0.0), false);
+                }
+                continue;
+            }
             // Borders: each cell draws its top and left, as contested with its neighbours; the last
             // row and column close the box. A bottom or right that wins its edge is drawn too, for
             // rows parted by a page break (`w:useSingleBorderforContiguousCells`: not twice).
@@ -939,6 +1078,41 @@ fn layout_table_inner(
                 }
             }
         }
+        if cell_sp.is_some() {
+            // Outer table borders in separated-borders mode (`w:tblBorders` top/left/bottom/right).
+            let ol_w = edge_w(borders.left);
+            let or_w = edge_w(borders.right);
+            let mut push_outer = |edge: Option<Border>, horiz: bool, x: f32, y: f32, len: f32, top_or_left: bool| {
+                let Some(b) = edge.filter(|b| b.style != BorderStyle::None && b.size > 0) else { return };
+                let w = edge_width(b);
+                let color = sep_border_rgb(b, top_or_left, true);
+                let (strokes, style) = match compound(b) {
+                    Some([first, gap, second]) => (vec![(0.0, first), (first + gap, second)], BorderStyle::Single),
+                    None => (vec![(0.0, w)], b.style),
+                };
+                for (off, t) in strokes {
+                    lines.push(Item::Line {
+                        x: if horiz { x } else { x + off },
+                        y: if horiz { y + off } else { y },
+                        w: if horiz { len } else { t },
+                        h: if horiz { t } else { len },
+                        color,
+                        style,
+                    });
+                }
+            };
+            let ox0 = col_x[0] - ol_w / 2.0;
+            let ox1 = col_x[ncols] + or_w / 2.0;
+            if ri == 0 {
+                push_outer(borders.top, true, ox0, 0.0, ox1 - ox0, true);
+            }
+            if ri + 1 == nrows {
+                let ob_w = edge_w(borders.bottom);
+                push_outer(borders.bottom, true, ox0, row_h - ob_w, ox1 - ox0, false);
+            }
+            push_outer(borders.left, false, ox0, 0.0, row_h, true);
+            push_outer(borders.right, false, col_x[ncols] - or_w / 2.0, 0.0, row_h, false);
+        }
         items.extend(lines);
         out.push(RowOut {
             height: row_h,
@@ -949,11 +1123,28 @@ fn layout_table_inner(
     TableOut { x, float_shift, rows: out, edges: col_x, scale }
 }
 
+/// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split
+/// into light and dark edges (measured in Word: `#F0F0F0` / `#A0A0A0` for `auto`, and `color` /
+/// `color / 2` for explicit RGB; outer edges pop opposite to cell edges).
+fn sep_border_rgb(b: Border, top_or_left: bool, outer: bool) -> Rgb {
+    let dark = match b.style {
+        BorderStyle::Outset => top_or_left ^ outer,
+        BorderStyle::Inset => !(top_or_left ^ outer),
+        _ => return rgb(b.color),
+    };
+    match b.color {
+        Color::Auto => Rgb(if dark { 0xA0A0A0 } else { 0xF0F0F0 }),
+        Color::Rgb(Rgb(c)) if dark => Rgb((((c >> 16) & 255) / 2) << 16 | (((c >> 8) & 255) / 2) << 8 | ((c & 255) / 2)),
+        Color::Rgb(c) => c,
+    }
+}
+
 /// A cell laid out, before its row's height is settled.
 struct CellOut {
     col: usize,
     span: usize,
     items: Vec<Item>,
+    fixed_items: Vec<Item>,
     content_h: f32,
     v_merge: VMerge,
     v_align: VAlign,
@@ -1070,7 +1261,18 @@ fn content_widths(
                 // Word adds the cell's side borders (a point for the usual half-point ones).
                 let pad = ml + mr + 1.0;
                 for b in &cell.blocks {
-                    if let Block::Para(p) = b {
+                    match b {
+                        Block::Table(nt) => {
+                            let nw = match nt.props.width.kind {
+                                WidthType::Dxa if nt.props.width.w > 0 => units::twips_to_pt(nt.props.width.w),
+                                _ => nt.grid.iter().map(|&g| units::twips_to_pt(g)).sum::<f32>(),
+                            };
+                            if nw > 0.0 {
+                                min_w[col] = min_w[col].max(nw + pad);
+                                pref_w[col] = pref_w[col].max(nw + pad - 1.0);
+                            }
+                        }
+                        Block::Para(p) => {
                         let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
                         let mut line_w = 0.0f32;
                         let mut best_line = 0.0f32;
@@ -1107,6 +1309,7 @@ fn content_widths(
                         // a point of slack so rounding never breaks it.
                         pref_w[col] = pref_w[col].max(best_line + pad - 1.0);
                         min_w[col] = min_w[col].max(best_word + pad);
+                        }
                     }
                 }
             }

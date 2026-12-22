@@ -476,13 +476,15 @@ fn display_fraction_uses_full_size_arguments() {
 fn inline_sum_keeps_its_size_and_limits_beside_it() {
     // In a line of text Word sets a sum's limits beside it, whatever `m:limLoc` says, and keeps
     // the sum at the text's size (measured in Word: 10.9 pt tall, as 11 pt Cambria Math).
-    let mut d = doc(&[("", None)]);
+    let mut d = doc(&[("x ", None)]);
     single(&mut d, "Arial", 22);
     let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/></m:naryPr><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath>"#;
     let Block::Para(p) = &mut d.body[0] else {
         unreachable!()
     };
-    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let p = Arc::make_mut(p);
+    let at = p.len();
+    p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
     let mut e = Engine::new();
     let l = e.layout(&d);
     let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {
@@ -507,13 +509,15 @@ fn inline_sum_keeps_its_size_and_limits_beside_it() {
 fn inline_triple_integral_is_text_size_and_dot_operator_is_spaced() {
     // Word's inline triple integral is no taller than the text (its box is text-height), and a
     // middle dot (U+2219) is a binary operator, spaced either side (measured in Word).
-    let mut d = doc(&[("", None)]);
+    let mut d = doc(&[("x ", None)]);
     single(&mut d, "Arial", 22);
     let xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∭"/></m:naryPr><m:sub><m:r><m:t>V</m:t></m:r></m:sub><m:sup/><m:e><m:r><m:t>F∙n</m:t></m:r></m:e></m:nary></m:oMath>"#;
     let Block::Para(p) = &mut d.body[0] else {
         unreachable!()
     };
-    Arc::make_mut(p).insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+    let p = Arc::make_mut(p);
+    let at = p.len();
+    p.insert_object(at, Inline::Opaque(xml.into()), &Arc::default());
     let mut e = Engine::new();
     let l = e.layout(&d);
     let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).unwrap() else {

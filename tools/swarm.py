@@ -291,15 +291,27 @@ def render(cli, names):
     """{name: sha of Quire's PDF}, PDFs kept in the content store."""
     os.makedirs(STATE + "/cas", exist_ok=True)
 
-    def one(n):
-        t = tempfile.mktemp(dir=STATE + "/cas", suffix=".tmp")
-        to_pdf(cli, f"{CORPUS}/{n}", t)
-        h = sha(t)
-        os.replace(t, f"{STATE}/cas/{h}")
-        return h
+    def some(l):
+        t = {n: tempfile.mktemp(dir=STATE + "/cas", suffix=".tmp") for n in l}
+        lines = "".join(f"{CORPUS}/{n}\t{t[n]}\n" for n in l)
+        try:
+            run(cli, "pdfs", "--accept", input=lines, timeout=60 + 5 * len(l))
+        except subprocess.TimeoutExpired:
+            pass
+        r = {}
+        for n in l:
+            if not os.path.exists(t[n]):  # crashed, or a binary without `pdfs`
+                to_pdf(cli, f"{CORPUS}/{n}", t[n])
+            r[n] = sha(t[n])
+            os.replace(t[n], f"{STATE}/cas/{r[n]}")
+        return r
 
+    # Starting Quire costs more than most documents, so a process takes a batch of them.
+    names = list(names)
+    k = max(1, min(len(names), WORKERS * 4))
     with ThreadPoolExecutor(WORKERS) as e:
-        return dict(zip(names, e.map(one, names)))
+        r = {n: h for x in e.map(some, [names[i::k] for i in range(k)]) for n, h in x.items()}
+    return {n: r[n] for n in names}
 
 
 def score_all(hashes):
