@@ -1973,7 +1973,7 @@ impl<'a> Paginator<'a> {
             return false;
         }
         let pl = eng.para_layout(self.doc, para, self.col_w, None, None);
-        self.y + gap_before(self.prev.as_ref(), &pl) + pl.height > self.bottom + EPS
+        self.y + gap_before(self.prev.as_ref(), &pl) + pl.height > self.bottom - self.footnote_h + EPS
     }
 
     fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
@@ -2171,18 +2171,30 @@ impl<'a> Paginator<'a> {
     /// Places a multi-column section that ends at a continuous break with its columns balanced:
     /// the shortest column height that keeps it on this page.
     fn place_balanced(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
-        let start = self.checkpoint(counter);
+        let mut start = self.checkpoint(counter);
         self.place_range(eng, range.clone(), counter);
         let fits_page = self.out.pages.len() == start.pages;
         if !fits_page || self.cols.len() < 2 {
             return;
         }
         let full_bottom = start.bottom;
+        // In Word 2013+ the notes are balanced separately at the page bottom.
+        // The full-height pass established which references fit; the trial
+        // heights below constrain only body text, not its shared note area.
+        let mut reserve = 0.0;
+        if self.doc.settings.compat_mode >= 15 && !self.footnotes_beneath_text
+            && !self.note_split && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()
+            && !self.footnotes.is_empty() && range.clone().all(|i| matches!(self.doc.body[i], Block::Para(_)))
+        {
+            start.footnotes.clone_from(&self.footnotes);
+            start.footnote_h = self.footnote_h;
+            reserve = self.footnote_h;
+        }
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - start.region_top).max(1.0));
         for _ in 0..10 {
             let mid = (lo + hi) / 2.0;
             self.restore(&start, counter);
-            self.bottom = start.region_top + mid;
+            self.bottom = start.region_top + mid + reserve;
             self.place_range(eng, range.clone(), counter);
             let ok = self.out.pages.len() == start.pages && self.col < self.cols.len() && !self.overflowed && self.y <= self.bottom - self.footnote_h + EPS;
             if ok {
@@ -2193,7 +2205,7 @@ impl<'a> Paginator<'a> {
             self.overflowed = false;
         }
         self.restore(&start, counter);
-        self.bottom = start.region_top + hi + 0.5;
+        self.bottom = start.region_top + hi + reserve + 0.5;
         self.place_range(eng, range, counter);
         self.overflowed = false;
         self.bottom = full_bottom;
@@ -2680,6 +2692,79 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// Word 2013+ balances bottom notes across the columns of the section that
+    /// opened the page, even after continuous breaks changed the body columns.
+    fn column_footnotes(&mut self, eng: &mut Engine) -> bool {
+        if self.doc.settings.compat_mode < 15 || self.doc.settings.footnote_layout_like_ww8
+            || self.footnotes_beneath_text || self.note_split || !self.footnote_defer.is_empty()
+            || !self.footnote_cont.is_empty() || self.footnotes.is_empty() || self.pageless_w.is_some()
+        {
+            return false;
+        }
+        let page = self.out.pages.last().unwrap();
+        let section = &self.doc.sections()[page.section as usize].1;
+        let left = page.margin_left;
+        let cols = section.column_boxes_for(((page.w - left - page.margin_right) * 20.0).round() as i32);
+        if cols.len() < 2 || cols.iter().any(|c| c.1 != cols[0].1) {
+            return false;
+        }
+        let width = units::twips_to_pt(cols[0].1);
+        let mut notes = Vec::new();
+        let mut total = 0.0;
+        let mut tallest = 0.0f32;
+        for &id in &self.footnotes {
+            let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
+            let mut items = Vec::new();
+            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), width, &mut Counter::default(), None, None, &mut items);
+            total += h;
+            tallest = tallest.max(h);
+            notes.push((h, items));
+        }
+        // Find the shortest columns that fit whole notes in reading order.
+        let mut low = tallest.max(total / cols.len() as f32);
+        let mut high = total;
+        while high - low > EPS {
+            let mid = (low + high) / 2.0;
+            if mid == low || mid == high {
+                break;
+            }
+            let (mut count, mut used) = (1, 0.0);
+            for &(h, _) in &notes {
+                if used + h > mid {
+                    count += 1;
+                    used = 0.0;
+                }
+                used += h;
+            }
+            if count > cols.len() { low = mid; } else { high = mid; }
+        }
+        let top = self.bottom - high;
+        if top < self.max_y.max(self.y) + self.footnote_sep_h(eng, false) - EPS {
+            return false;
+        }
+        self.push(Item::Line { x: left, y: top - 5.1, w: width.min(144.0), h: 0.5, color: Rgb::BLACK, style: BorderStyle::Single });
+        if section.column_sep {
+            for pair in cols.windows(2) {
+                let x = left + units::twips_to_pt(pair[0].0 + pair[0].1 + pair[1].0) / 2.0;
+                self.push(Item::Line { x, y: top, w: 0.5, h: high, color: Rgb::BLACK, style: BorderStyle::Single });
+            }
+        }
+        let (mut col, mut used) = (0, 0.0);
+        for (h, items) in notes {
+            if used + h > high && col + 1 < cols.len() {
+                col += 1;
+                used = 0.0;
+            }
+            let x = left + units::twips_to_pt(cols[col].0);
+            for item in items {
+                self.push(offset(&item, x, top + used));
+            }
+            used += h;
+        }
+        self.footnotes.clear();
+        true
+    }
+
     /// Draws this page's footnotes above the bottom margin (or immediately below the body text
     /// when `w:footnotePr/w:pos="beneathText"`), carrying any multi-page overflow onto the next
     /// page beneath a full-width continuation separator.
@@ -2687,6 +2772,9 @@ impl<'a> Paginator<'a> {
         self.notes_done = true;
         if (self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) || self.out.pages.is_empty() {
             self.footnotes.clear();
+            return;
+        }
+        if self.column_footnotes(eng) {
             return;
         }
         let ids = std::mem::take(&mut self.footnotes);
@@ -3251,6 +3339,7 @@ impl<'a> Paginator<'a> {
                 let h = pl.lines[end].height - lift;
                 let fit_h = pl.lines[end].fit_height() - lift;
                 let mut ids = Self::line_footnotes(&pl, para, end);
+                ids.retain(|id| !self.footnotes.contains(id));
                 let mut extra = 0.0;
                 if !ids.is_empty() && self.footnotes.is_empty() && self.footnote_cont.is_empty() && line_notes.iter().all(|l| l.0.is_empty()) {
                     extra += self.footnote_sep_h(eng, false);
