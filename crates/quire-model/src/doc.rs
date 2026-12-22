@@ -114,7 +114,20 @@ pub struct ShapePart {
     pub effects: ShapeEffects,
 }
 
+impl Drawing {
+    /// Whether it's made of Word 2010's shapes (`wps:wsp`), alone or in a group, not VML, a chart
+    /// or a diagram.
+    pub fn is_dml_shape(&self) -> bool {
+        self.source_xml.contains("<wps:wsp")
+    }
+}
+
 impl ShapePart {
+    /// Whether its text is WordArt that follows a line: an arch, a circle or a button's three lines.
+    pub fn follows_path(&self) -> bool {
+        !self.fit_text && matches!(self.warp.as_deref(), Some("textArchUp" | "textArchDown" | "textCircle" | "textButton"))
+    }
+
     /// Whether it's VML WordArt arching up: its text is sized to fill the arch.
     pub fn is_vml_arch(&self) -> bool {
         self.fit_text && self.warp.as_deref() == Some("textArchUp")

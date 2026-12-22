@@ -1084,7 +1084,8 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
         if let Some(warp) = &part.warp {
-            text.extend(curved_text(eng, doc, part, warp, (px, py, pw, ph)));
+            let r = if part.follows_path() { (px + ins[0], py + ins[1], iw, avail) } else { (px, py, pw, ph) };
+            text.extend(curved_text(eng, doc, part, warp, r));
             continue;
         }
         if part.fit_text {
@@ -1256,13 +1257,12 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     let paras: Vec<&Paragraph> = part.text.iter().filter_map(|b| b.as_para()).collect();
     let Some(p) = paras.first().copied() else { return Vec::new() };
     let base_warp = warp.trim_end_matches("Pour");
-    if part.is_vml_arch() {
+    if part.is_vml_arch() || part.follows_path() {
         // Turned about the shape's centre with the shape.
         let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let (sn, cs) = part.rot.to_radians().sin_cos();
-        return eng
-            .shaper
-            .arch_letters(doc, part, pw, ph)
+        let letters = if part.is_vml_arch() { eng.shaper.arch_letters(doc, part, pw, ph) } else { eng.shaper.path_letters(doc, part, pw, ph) };
+        return letters
             .into_iter()
             .map(|l| {
                 let (dx, dy) = (px + l.x - cx, py + l.y - cy);
@@ -1469,7 +1469,13 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         // Inside the room its effects take (`pad`).
         let pad = eng.shaper.drawing_pad(doc, d);
-        out.push(drawing_item(eng, doc, d, x + o.x + pad[0], baseline - units::emu_to_pt(d.cy) - pad[3], Some(src), true));
+        let (mut dx, mut dy) = (pad[0], -pad[3]);
+        // Word 2007 mode moves a shape by that room twice (measured in Word).
+        if d.is_dml_shape() && (doc.settings.no_compat_mode || doc.settings.compat_mode <= 12) {
+            dx += pad[0];
+            dy += pad[1];
+        }
+        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - units::emu_to_pt(d.cy) + dy, Some(src), true));
     }
 }
 
@@ -2367,6 +2373,21 @@ impl<'a> Paginator<'a> {
             return self.place_frame_items(fr, tf, width, tf.h, items, range);
         }
         let (width, h) = tf.layout(eng, doc, &doc.body[range.clone()], Story::Body, self.col_w, counter, None, None, &mut items);
+        // Before Word 2013 an in-line shape in a frame is drawn too high: by where the frame's text
+        // would be in the page's, and by where its paragraph is in the frame (measured in Word).
+        if legacy(doc) {
+            let up = self.y + self.pending_after;
+            let tops: Vec<(Path, f32)> = items.iter().filter_map(|it| if let Item::Para(pp) = it { Some((pp.path.clone(), pp.oy)) } else { None }).collect();
+            for it in &mut items {
+                if let Item::Shape { drawing, src: Some(src), .. } = it
+                    && drawing.anchor.is_none()
+                    && drawing.is_dml_shape()
+                {
+                    let top = tops.iter().find(|t| t.0 == src.path).map_or(0.0, |t| t.1);
+                    *it = offset(it, 0.0, -up - top);
+                }
+            }
+        }
         self.place_frame_items(fr, tf, width, h, items, range)
     }
 

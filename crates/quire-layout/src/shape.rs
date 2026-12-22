@@ -1076,6 +1076,112 @@ impl Shaper {
             .collect()
     }
 
+    /// WordArt text following a line in its `w`×`h` box (`textArchUp`, `textArchDown`, `textCircle`,
+    /// `textButton`). Letters keep their size and spacing along the ellipse filling the box, and
+    /// the whole then shrinks about the box's centre as if the text's ink stood out all round it
+    /// (measured in Word).
+    pub(crate) fn path_letters(&mut self, doc: &Document, part: &ShapePart, w: f32, h: f32) -> Vec<ArchLetter> {
+        use std::f32::consts::PI;
+        const STEPS: usize = 720;
+        /// How far up its line's height text meets the line it follows.
+        const ON_LINE: f32 = 0.35;
+        struct Row {
+            letters: Vec<(String, f32)>,
+            style: DrawStyle,
+            align: Align,
+            /// Where its ink starts and ends along it, and that ink's height.
+            ink: (f32, f32, f32),
+        }
+        let mut rows = Vec::new();
+        for p in part.text.iter().filter_map(|b| b.as_para()) {
+            let style = self.draw_style(doc, doc.styles.para_style_id(&p.props), &p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone())).0;
+            let letters: Vec<(String, f32)> = p.text.chars().filter(|c| *c != OBJ).map(|c| (c.to_string(), self.measure(&c.to_string(), &style))).collect();
+            let (mut x, mut ink) = (0.0, None::<[f32; 4]>);
+            for (text, adv) in &letters {
+                if let Some([l, t, r, b]) = self.ink_box(text, &style).filter(|b| b[2] > b[0]) {
+                    let i = ink.get_or_insert([x + l, t, x + r, b]);
+                    *i = [i[0].min(x + l), i[1].min(t), i[2].max(x + r), i[3].max(b)];
+                }
+                x += adv;
+            }
+            let Some([l, t, r, b]) = ink else { continue };
+            rows.push(Row { letters, style, align: doc.styles.resolve_para(&p.props, &doc.numbering).align.unwrap_or_default(), ink: (l, r, b - t) });
+        }
+        // Unwrapped text makes the box as wide as itself.
+        let (mut left, mut w) = (0.0, w);
+        if part.no_wrap && let Some(first) = rows.first() {
+            let wide = rows.iter().map(|r| r.letters.iter().map(|l| l.1).sum::<f32>()).fold(0.0, f32::max);
+            left = match first.align {
+                Align::Center => (w - wide) / 2.0,
+                Align::Right => w - wide,
+                _ => 0.0,
+            };
+            w = wide;
+        }
+        let button = part.warp.as_deref() == Some("textButton");
+        // The rows of a button each have a line of their own, others stack on the one line.
+        let stack = if button { rows.iter().map(|r| r.ink.2).fold(0.0, f32::max) } else { rows.iter().map(|r| r.ink.2).sum() };
+        let side = w.max(h);
+        if side <= 0.0 {
+            return Vec::new();
+        }
+        let k = side / (side + 2.0 * stack);
+        let (cx, cy, rx, ry) = (left + w / 2.0, h / 2.0, k * w / 2.0, k * h / 2.0);
+        let mut out = Vec::new();
+        let count = rows.len();
+        for (i, row) in rows.iter().enumerate() {
+            // The angles (clockwise from the right) the line runs through, or None: straight across.
+            let turn = match part.warp.as_deref() {
+                Some("textArchDown") => Some((PI, 0.0)),
+                Some("textCircle") => Some((PI, 3.0 * PI)),
+                _ if button && i == 1 => None,
+                _ if button && i > 1 => Some((PI, 0.0)),
+                _ => Some((PI, 2.0 * PI)),
+            };
+            let at = |i: usize| {
+                let f = i as f32 / STEPS as f32;
+                match turn {
+                    Some((a, b)) => {
+                        let t = a + (b - a) * f;
+                        let s = (b - a).signum();
+                        (rx * t.cos(), ry * t.sin(), (s * ry * t.cos()).atan2(-s * rx * t.sin()))
+                    }
+                    None => (rx * (2.0 * f - 1.0), 0.0, 0.0),
+                }
+            };
+            let mut lengths = vec![0.0f32];
+            for i in 0..STEPS {
+                let (a, b) = (at(i), at(i + 1));
+                lengths.push(lengths[i] + (b.0 - a.0).hypot(b.1 - a.1));
+            }
+            // Text longer than the line shrinks to it.
+            let (l, r, _) = row.ink;
+            let k = k * (lengths[STEPS] / (k * (r - l))).min(1.0);
+            let spare = lengths[STEPS] - k * (r - l);
+            let start = match row.align {
+                Align::Center => spare / 2.0,
+                Align::Right => spare,
+                _ => 0.0,
+            } - k * l;
+            let (asc, desc) = self.mark_metrics(&row.style);
+            let above = if button { 0.0 } else { rows[i + 1..count].iter().map(|r| r.ink.2).sum::<f32>() };
+            let inside = k * (ON_LINE * (asc + desc) - desc - above);
+            let mut style = row.style.clone();
+            style.size *= k;
+            style.line_size *= k;
+            let mut along = start;
+            for (text, adv) in &row.letters {
+                let width = adv * k;
+                let mid = along + width / 2.0;
+                along += width;
+                let n = lengths.partition_point(|l| *l < mid).min(STEPS);
+                let (x, y, rot) = at(n);
+                out.push(ArchLetter { x: cx + x - inside * rot.sin(), y: cy + y + inside * rot.cos(), rot, width, text: text.as_str().into(), style: style.clone() });
+            }
+        }
+        out
+    }
+
     /// Room an in-line drawing takes beyond its box (left, top, right, bottom): that of its
     /// effects, and of letters standing out of an arch, a point clear of them (Word).
     pub(crate) fn drawing_pad(&mut self, doc: &Document, d: &Drawing) -> [f32; 4] {
