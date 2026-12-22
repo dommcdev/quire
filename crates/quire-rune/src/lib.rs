@@ -345,6 +345,12 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                     let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
+                    if let Some(sh) = adjust.shadow {
+                        let (sx, sy, sw, sh_h) = sh.rect(ix, iy, iw, ih);
+                        if sw > 0.1 && sh_h > 0.1 && (sh.color & 0xFF) > 0 {
+                            images.push(rect(sx, sy, sw, sh_h, rgba(sh.color), k).inert());
+                        }
+                    }
                     images.push(cropped_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
@@ -410,6 +416,13 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                 }
             }
             Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
+                if let Some(sh) = adjust.shadow {
+                    let (sx, sy, sw, sh_h) = sh.rect(*x, *y, *w, *h);
+                    if sw > 0.1 && sh_h > 0.1 && (sh.color & 0xFF) > 0 {
+                        let s_el = rect(sx, sy, sw, sh_h, rgba(sh.color), k).inert();
+                        if *f { front.push(s_el) } else { images.push(s_el) }
+                    }
+                }
                 let mut e = cropped_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k);
                 // Turned and mirrored about its centre: a box centred there turns it.
                 if adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v {
@@ -467,8 +480,13 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         // Drop shadow behind the shape.
         if let Some(shadow) = part.effects.shadow {
             let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
+            let (ox, oy) = (shadow.ax * pw * k, shadow.ay * ph * k);
             for c in paths.iter().flatten() {
-                let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + sdx, p[1] + sdy]).collect();
+                let shifted: Vec<[f32; 2]> = c
+                    .points
+                    .iter()
+                    .map(|p| [ox + (p[0] - ox) * shadow.sx + sdx, oy + (p[1] - oy) * shadow.sy + sdy])
+                    .collect();
                 if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
                     sh = sh.fill(shifted, rgba(shadow.color));
                 } else if c.stroke && part.line.is_some() {
