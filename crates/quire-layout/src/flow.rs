@@ -960,7 +960,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                 } else {
                     cy - th / 2.0
                 };
-                let items: Vec<Item> = tmp
+                let mut items: Vec<Item> = tmp
                     .iter()
                     .map(|it| match it {
                         Item::Para(pp) => {
@@ -971,7 +971,15 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     })
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale: [iw.max(1.0) / tw, vert], clip: false });
+                let scale = [iw.max(1.0) / tw, vert];
+                if let Some(grad) = &part.effects.text_gradient {
+                    for item in &mut items {
+                        if let Item::Para(pp) = item {
+                            Arc::make_mut(&mut pp.layout).wordart_gradient(grad, [pp.x - cx, pp.oy - cy], scale, [iw, avail]);
+                        }
+                    }
+                }
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false });
             }
             continue;
         }

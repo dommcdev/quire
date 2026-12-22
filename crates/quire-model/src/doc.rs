@@ -125,6 +125,8 @@ impl ShapePart {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeEffects {
     pub gradient: Option<LinearGradient>,
+    /// VML text-path fill, distinct from the shape's background.
+    pub text_gradient: Option<LinearGradient>,
     pub line_dash: LineDash,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
