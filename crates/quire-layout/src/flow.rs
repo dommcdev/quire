@@ -1534,6 +1534,17 @@ pub(crate) fn layout_cell(
     layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items), Some(cell))
 }
 
+/// Whether `para` is hidden down to its mark: Word lays out what's around it as if it weren't there
+/// (measured in Word).
+fn vanishes(para: &Paragraph) -> bool {
+    para.mark.hidden == Some(true) && para.section.is_none() && para.objects.is_empty() && para.runs.iter().all(|r| r.props.hidden == Some(true))
+}
+
+/// The first of `blocks` that takes part in the layout.
+fn next_shown(blocks: &[Block]) -> Option<&Block> {
+    blocks.iter().enumerate().find(|(i, b)| i + 1 == blocks.len() || !matches!(b, Block::Para(p) if vanishes(p))).map(|(_, b)| b)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_unpaged_impl(
     eng: &mut Engine,
@@ -1621,6 +1632,20 @@ fn layout_unpaged_impl(
                     skip_until = end;
                     continue;
                 }
+                if vanishes(p) && i + 1 < blocks.len() {
+                    let pl = eng.para_layout(doc, p, width, None, page_info);
+                    let lines = 0..pl.lines.len() as u32;
+                    items.push(Item::Para(ParaPlace { story, path, layout: pl, lines, x: 0.0, oy: y }));
+                    continue;
+                }
+                // The end of a cell always shows, even when its last paragraph's mark is hidden (Word).
+                let mut shown = p.clone();
+                if in_cell && p.mark.hidden == Some(true) && i + 1 == blocks.len() {
+                    let q = Arc::make_mut(&mut shown);
+                    Arc::make_mut(&mut q.mark).hidden = None;
+                    q.rev ^= 1 << 62;
+                }
+                let p = &shown;
                 let label = label_for(eng, doc, p, counter);
                 let grid = if in_cell {
                     crate::DocGrid { line: 0.0, char_space: fr.grid.char_space, char_pitch: 0.0 }
@@ -1635,7 +1660,7 @@ fn layout_unpaged_impl(
                     gap_before(prev.as_ref(), &pl)
                 };
                 y += gap;
-                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
+                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, next_shown(&blocks[i + 1..])).as_ref(), gap);
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
@@ -1651,7 +1676,7 @@ fn layout_unpaged_impl(
                 if !box_excl.is_empty() {
                     let py = fr.oy + top;
                     let last = i + 1 == blocks.len();
-                    let wrap_after = legacy_wrap_after(doc, &pl, blocks.get(i + 1), in_cell && last, style_after.as_ref());
+                    let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
                     for _ in 0..4 {
                         let span = pl.height + wrap_after + 1.0;
                         let bands: Vec<Band> = box_excl
@@ -1692,7 +1717,7 @@ fn layout_unpaged_impl(
                 // ...and auto spacing after its last one.
                 let last = i + 1 == blocks.len();
                 // A table or another cell follows: contextual spacing has no gap to share with it.
-                let next = if last { style_after.clone() } else { first_style(doc, blocks.get(i + 1).filter(|b| matches!(b, Block::Table(_)))) };
+                let next = if last { style_after.clone() } else { first_style(doc, next_shown(&blocks[i + 1..]).filter(|b| matches!(b, Block::Table(_)))) };
                 let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
                 pending_after = if joined || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
@@ -2189,6 +2214,12 @@ impl<'a> Paginator<'a> {
                     let (x, oy) = (self.col_x, self.y);
                     self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
                 }
+                Block::Para(para) if vanishes(para) && i + 1 < range.end => {
+                    let pl = eng.para_layout(doc, para, self.col_w, None, None);
+                    let lines = 0..pl.lines.len() as u32;
+                    let (x, oy) = (self.col_x, self.y);
+                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
+                }
                 Block::Para(para) => {
                     // A hidden paragraph mark joins body text without changing the
                     // paragraph styles that supply each run's character formatting.
@@ -2206,7 +2237,7 @@ impl<'a> Paginator<'a> {
                         last = next;
                     }
                     if i == start {
-                        self.place_para(eng, para, path, counter, doc.body.get(i + 1));
+                        self.place_para(eng, para, path, counter, next_shown(&doc.body[i + 1..]));
                     } else {
                         let mut joined = Paragraph { props: para.props.clone(), ..Default::default() };
                         for block in &doc.body[start..=i] {
@@ -2223,7 +2254,7 @@ impl<'a> Paginator<'a> {
                         joined.mark = last.mark.clone();
                         joined.section = last.section.clone();
                         eng.joined = Some((joined.rev, start..i + 1));
-                        self.place_para(eng, &joined, path, counter, doc.body.get(i + 1));
+                        self.place_para(eng, &joined, path, counter, next_shown(&doc.body[i + 1..]));
                         eng.joined = None;
                     }
                     if !self.at_top {

@@ -917,9 +917,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             shaped.mark_ascent + shaped.mark_descent
         };
-        // An empty paragraph whose mark is hidden takes no height (Word). Hidden text in a
-        // paragraph with text still takes its line.
-        let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
+        // A paragraph hidden down to its mark takes no height (Word). With a visible mark it
+        // still takes its line.
+        let hidden = |style: u16| shaped.styles[style as usize].hidden;
+        let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
         let (height, baseline) = if hidden_empty {
             (0.0, 0.0)
         } else if (tall_label || tall_math) && obj_h <= text_asc {
