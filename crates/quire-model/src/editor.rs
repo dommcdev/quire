@@ -1023,7 +1023,7 @@ impl Editor {
         let numbering = self.doc.numbering.clone();
         self.format_para(move |p| match p.numbering {
             Some(Some(nr)) => {
-                let lvl = if more { (nr.level + 1).min(8) } else { nr.level.saturating_sub(1) };
+                let lvl = if more { nr.level.saturating_add(1).min(8) } else { nr.level.saturating_sub(1) };
                 p.numbering = Some(Some(NumRef { num_id: nr.num_id, level: lvl }));
                 // Let the level's indents apply.
                 p.indent_left = None;

@@ -1122,7 +1122,7 @@ impl Reader<'_> {
                     let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);
                     p.numbering = match id {
                         Some(0) => Some(None),
-                        Some(id) => Some(Some(NumRef { num_id: id as i32, level: lvl.clamp(0, 8) as u8 })),
+                        Some(id) => Some(Some(NumRef { num_id: id as i32, level: u8::try_from(lvl).unwrap_or(u8::MAX) })),
                         None => None,
                     };
                 }

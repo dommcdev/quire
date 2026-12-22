@@ -558,6 +558,8 @@ impl Counter {
     /// Advances the count for a paragraph at `nr` and returns its label (empty for `none`).
     pub fn next(&mut self, numbering: &Numbering, nr: NumRef) -> Option<String> {
         let num = numbering.num(nr.num_id)?;
+        // Undefined levels neither draw a label nor advance a valid level's counter.
+        let level = numbering.level(nr.num_id, nr.level)?;
         let lvl_ix = nr.level.min(8) as usize;
         // Instances with start overrides count on their own; others share their definition.
         let key = if num.overrides.iter().any(|o| o.start.is_some()) {
@@ -587,7 +589,6 @@ impl Counter {
         }
         // Deeper levels not yet started show their start value (a start of 0 is a value).
         let shown: [u32; 9] = std::array::from_fn(|i| if counts[i] == NOT_STARTED { starts[i] } else { counts[i] });
-        let level = numbering.level(nr.num_id, nr.level)?;
         Some(render(numbering, nr.num_id, level, &shown))
     }
 }
