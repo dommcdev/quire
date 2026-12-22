@@ -934,7 +934,10 @@ impl Reader<'_> {
                 "w:shd" => {
                     c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
                 }
-                "w:bdr" => c.border = self.border(e),
+                "w:bdr" => {
+                    c.border = self.border(e);
+                    c.border_shadow = Some(e.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")));
+                }
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
                 "w:w" => c.scale = e.int("w:val").map(|v| u16::try_from(v).unwrap_or(100)),
                 "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),
@@ -1535,8 +1538,9 @@ impl Reader<'_> {
                             }
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
-                                    Some("tbRl" | "tbRlV") => TextDirection::TbRl,
-                                    Some("btLr") => TextDirection::BtLr,
+                                    // (`rl` and `lr` are the strict names.)
+                                    Some("tbRl" | "tbRlV" | "rl" | "rlV") => TextDirection::TbRl,
+                                    Some("btLr" | "lr") => TextDirection::BtLr,
                                     _ => TextDirection::Horizontal,
                                 }
                             }
@@ -2749,7 +2753,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
         let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
-        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
+        let pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part) } else { [0.0; 4] };
+        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad, source_xml: c.to_xml().into() })
     }
 
     fn dml_image_fill(&mut self, sp_pr: Option<&El>) -> Option<Arc<str>> {
@@ -3764,6 +3769,12 @@ impl Reader<'_> {
 fn drawing_hidden(d: &El) -> bool {
     let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
     matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+/// The room Word gives a legacy floating shape's outline: the half of it outside the box, in whole
+/// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6; measured in Word).
+pub(crate) fn outline_pad(part: &ShapePart) -> [f32; 4] {
+    [if part.line.is_some() { (part.line_w / 1.5).ceil() * 0.75 } else { 0.0 }; 4]
 }
 
 // Hidden VML stays in the original XML for round-trip, without a painted object.

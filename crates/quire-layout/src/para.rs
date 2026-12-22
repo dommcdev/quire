@@ -40,6 +40,8 @@ pub struct ParaGeom {
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
     pub split_pg_break_and_para_mark: bool,
+    /// Laid out as before Word 2013.
+    pub legacy: bool,
     /// `w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
@@ -102,6 +104,7 @@ impl ParaGeom {
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
             // (Word 2013+ ignores it: measured in Word.)
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
+            legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
@@ -453,6 +456,21 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         })
         .collect();
+    // The room a character border takes beside cluster `k`, and between it and the one before on its
+    // line (which starts at `start`): adjacent text with the same border shares a box.
+    let boxed = shaped.styles.iter().any(|s| s.border.is_some());
+    let room = |k: usize| if boxed { shaped.styles[cl[k].style as usize].border_room() } else { 0.0 };
+    let room_before = |k: usize, start: usize| {
+        if !boxed {
+            0.0
+        } else if k == start {
+            room(k)
+        } else if shaped.styles[cl[k - 1].style as usize].same_box(&shaped.styles[cl[k].style as usize]) {
+            0.0
+        } else {
+            room(k - 1) + room(k)
+        }
+    };
     let mut tab_leaders: Vec<(usize, TabLeader)> = Vec::new();
     let mut lines: Vec<LineBox> = Vec::new();
     let mut full_right = (width - geom.right).max(geom.left + 1.0);
@@ -536,24 +554,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         _ => sx,
                     };
                     label_place = Some((lb.clone(), lx));
-                    sx = lx + lb.width;
-                    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
-                    // An empty label takes its tab only under a first-line or hanging indent (measured
-                    // in Word).
-                    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
-                    match suffix {
-                        numbering::Suffix::Tab => {
-                            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
-                            // a custom stop past it still wins (Word).
-                            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > sx + EPS);
-                            sx = match custom {
-                                Some(p) if geom.no_indent_number_tab => p,
-                                _ => next_tab(&geom, sx, Some(geom.left), right_edge).0,
-                            };
-                        }
-                        numbering::Suffix::Space => sx += lb.style.size * 0.28,
-                        numbering::Suffix::Nothing => {}
-                    }
+                    sx = after_label(&geom, lb, lx, right_edge);
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
                 }
@@ -579,6 +580,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     break;
                 }
                 let c = &cl[j];
+                x += room_before(j, seg_start);
                 if j > seg_start && c.break_before {
                     if c.hyphen == 0 {
                         last_break = Some(j);
@@ -677,7 +679,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if forced.is_none() && x + adv > eff_right + EPS {
+                if forced.is_none() && x + adv + room(j) > eff_right + EPS {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -700,7 +702,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             ) {
                                 break;
                             }
-                            rem_w += advs[wend];
+                            rem_w += advs[wend] + if wend > j { room_before(wend, seg_start) } else { 0.0 };
                             wend += 1;
                         }
                         let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
@@ -708,7 +710,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             .filter(|&k| cl[k].kind == Kind::Space)
                             .map(|k| advs[k])
                             .sum();
-                        let overflow = (x + rem_w) - right_edge;
+                        let overflow = (x + rem_w + room(wend - 1)) - right_edge;
                         let mut end = wend;
                         while end < n && cl[end].kind == Kind::Space {
                             end += 1;
@@ -719,10 +721,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         let word_w: f32 = (word_start..wend).filter(|&k| cl[k].kind != Kind::Space).map(|k| advs[k]).sum();
                         if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
                             for k in j..wend {
+                                if k > j {
+                                    x += room_before(k, seg_start);
+                                }
                                 xs[k] = x;
                                 x += advs[k];
                             }
                             for k in wend..end {
+                                x += room_before(k, seg_start);
                                 xs[k] = x;
                                 x += advs[k];
                             }
@@ -805,7 +811,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             {
                 content_end -= 1;
             }
-            let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] } else { s_x0 };
+            let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] + room(content_end - 1) } else { s_x0 };
             if hyph && idx + 1 == seg_ranges.len() {
                 seg_right += hyph_w(range.end);
             }
@@ -888,13 +894,24 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
+        // The room above and below a character border's box; one opening with a space takes none
+        // (measured in Word).
+        let mut box_room = 0.0;
+        // What sizes the text of a line with nothing but objects and whitespace.
+        let mut obj_text = 0.0f32;
+        let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
             let c = &cl[k];
+            if boxed && (k == range.start || room_before(k, range.start) > 0.0) {
+                box_room = if c.kind == Kind::Space { 0.0 } else { room(k) };
+            }
             if shaped.styles[c.style as usize].hidden {
                 continue;
             }
             // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
             let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
+            line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
+            blanks = blanks.max(line_end);
             match c.kind {
                 _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
@@ -910,6 +927,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 match shaped.objects.get(o as usize) {
                     Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
                         obj_h = obj_h.max(*h);
+                        obj_text = obj_text.max(c.ascent + c.descent);
+                        blanks_before_obj = blanks;
                         continue;
                     }
                     Some(ObjBox::Math { .. }) => {
@@ -920,8 +939,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
             }
-            text_asc = text_asc.max(c.ascent);
-            text_desc = text_desc.max(c.descent);
+            text_asc = text_asc.max(c.ascent + box_room);
+            text_desc = text_desc.max(c.descent + box_room);
         }
         if !has_content && !is_last {
             text_asc = text_asc.max(ws_asc);
@@ -952,20 +971,34 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_asc = asc;
             text_desc = desc;
         }
-        let text_nat = if text_asc > 0.0 || text_desc > 0.0 {
-            text_asc + text_desc
-        } else {
-            shaped.mark_ascent + shaped.mark_descent
-        };
-        // An empty paragraph whose mark is hidden takes no height (Word). Hidden text in a
-        // paragraph with text still takes its line.
-        let hidden_empty = shaped.text.is_empty() && !has_content && shaped.styles[shaped.mark_style as usize].hidden;
+        let mut text_nat = text_asc + text_desc;
+        if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
+            // Proportional spacing also makes room for a line of text beside an object, however
+            // small: from Word 2013 on in the font of the object's run, before only where there is
+            // text, or else whitespace before the object or what ends the line (measured in Word).
+            if !geom.legacy {
+                text_nat = text_nat.max(obj_text);
+            } else if text_nat == 0.0 {
+                text_nat = if blanks_before_obj > 0.0 {
+                    blanks_before_obj
+                } else if is_last && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                    shaped.mark_ascent + shaped.mark_descent
+                } else {
+                    line_end
+                };
+            }
+            asc = asc.max(text_nat - desc);
+        }
+        // A paragraph hidden down to its mark takes no height (Word). With a visible mark it
+        // still takes its line.
+        let hidden = |style: u16| shaped.styles[style as usize].hidden;
+        let hidden_empty = hidden(shaped.mark_style) && !has_content && cl.iter().all(|c| hidden(c.style) && !matches!(c.kind, Kind::Object(_)));
         let (height, baseline) = if hidden_empty {
             (0.0, 0.0)
         } else if (tall_label || tall_math) && obj_h <= text_asc {
-            line_height_with_obj(&geom, asc, desc, true, ordinary_h)
+            line_height_leading(&geom, asc, desc, ordinary_h)
         } else {
-            line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat)
+            line_height_leading(&geom, asc, desc, text_nat)
         };
         let has_trailing = mandatory
             && range.end == n
@@ -1117,28 +1150,28 @@ mod tests {
     }
 }
 
-/// Word's line height rules: (height, baseline from top).
-/// Multiple: the scaled extra goes below the text. At least: extra above. Exact: extra above, and
-/// a shortfall trims descent first, then ascent (clipping).
+/// The height of a line and its baseline, by the paragraph's line spacing (measured in Word).
 fn line_height(geom: &ParaGeom, asc: f32, desc: f32) -> (f32, f32) {
-    line_height_with_obj(geom, asc, desc, false, asc + desc)
+    line_height_leading(geom, asc, desc, asc + desc)
 }
 
-fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, text_nat: f32) -> (f32, f32) {
+/// The same for a line of which proportional spacing scales only `lead`, the height of its text:
+/// what an object, a label or built-up math adds stays as it is.
+fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32, f32) {
     let natural = asc + desc;
+    // Exact spacing puts the baseline 80% of the way down, whatever is on the line.
+    if let LineSpacing::Exact(t) = geom.line {
+        let h = units::twips_to_pt(t).max(1.0);
+        return (h, 0.8 * h);
+    }
     if geom.grid > 0.0 {
         // Word's line grid (`w:docGrid w:type="lines"`): a line takes as many whole grid pitches as
-        // its text needs, with the text centred vertically; proportional spacing then scales the
-        // pitch (extra below), exact spacing replaces it, and "at least" is a floor (an at-least
-        // of 0 turns the grid's extra space off).
+        // it needs, with its content centred vertically; proportional spacing then scales the
+        // pitch (extra below), and "at least" is a floor (an at-least of 0 turns the grid's extra
+        // space off).
         let p = geom.grid;
         let mut h = ((natural / p) - 0.001).ceil().max(1.0) * p;
         match geom.line {
-            // Exact spacing replaces the pitch, with the baseline 80% down as off the grid.
-            LineSpacing::Exact(t) => {
-                let h = units::twips_to_pt(t).max(1.0);
-                return (h, if tall_obj { asc + (h - natural) } else { 0.8 * h });
-            }
             LineSpacing::AtLeast(t) => {
                 if t == 0 {
                     h = natural;
@@ -1146,54 +1179,52 @@ fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, te
                 h = h.max(units::twips_to_pt(t));
             }
             // Proportional spacing scales one pitch; a line taller than that keeps its whole
-            // pitches (measured in Word).
+            // pitches.
             LineSpacing::Multiple(m) => h = h.max(p * m),
+            LineSpacing::Exact(_) => {}
         }
-        // The text sits centred in the line.
-        let baseline = if tall_obj { asc } else { asc + (h - natural) / 2.0 };
-        return (h, baseline);
+        return (h, asc + (h - natural) / 2.0);
     }
     match geom.line {
+        // Above 1 the extra goes below the line; under it the text loses as much of its ascent as
+        // of its descent.
         LineSpacing::Multiple(m) => {
             let m = m.max(0.06);
-            if tall_obj {
-                // Word does not multiply an inline image/shape's height by proportional line
-                // spacing: for m >= 1 only the text's proportional leading is added below;
-                // for m < 1 the line still expands to fit the inline object without clipping.
-                let h = if m >= 1.0 {
-                    natural + text_nat * (m - 1.0)
-                } else {
-                    (text_nat * m).max(natural)
-                };
-                (h, asc)
-            } else {
-                let h = natural * m;
-                (h, asc + (h - natural).min(0.0))
-            }
-        }
-        LineSpacing::Exact(t) => {
-            let h = units::twips_to_pt(t).max(1.0);
-            if !tall_obj {
-                // Word puts the baseline of an exactly spaced text line 80% of the way down,
-                // whatever the font (measured).
-                (h, 0.8 * h)
-            } else if h >= natural {
-                (h, asc + (h - natural))
-            } else {
-                let short = natural - h;
-                let d = (desc - short).max(0.0);
-                (h, h - d)
-            }
+            let h = natural + lead * (m - 1.0);
+            (h, if m < 1.0 { h - desc * m } else { asc })
         }
         LineSpacing::AtLeast(t) => {
             let h = units::twips_to_pt(t).max(natural);
             (h, asc + (h - natural))
         }
+        LineSpacing::Exact(_) => unreachable!(),
     }
 }
 
 fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
     line_height(geom, shaped.mark_ascent, shaped.mark_descent)
+}
+
+/// Where the text starts after a list label at `lx`.
+pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32) -> f32 {
+    let x = lx + lb.width;
+    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
+    // An empty label takes its tab only under a first-line or hanging indent (measured
+    // in Word).
+    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
+    match suffix {
+        numbering::Suffix::Tab => {
+            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
+            // a custom stop past it still wins (Word).
+            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS);
+            match custom {
+                Some(p) if geom.no_indent_number_tab => p,
+                _ => next_tab(geom, x, Some(geom.left), right_edge).0,
+            }
+        }
+        numbering::Suffix::Space => x + lb.style.size * 0.28,
+        numbering::Suffix::Nothing => x,
+    }
 }
 
 /// The next tab stop after `x`: custom stops first, an implicit stop at the hanging indent, then

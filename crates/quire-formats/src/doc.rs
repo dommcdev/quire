@@ -131,7 +131,16 @@ fn shade80(v: u16) -> Option<Rgb> {
 fn decode_brc_type(ty: u8) -> BorderStyle {
     match ty {
         0 | 255 => BorderStyle::None,
-        3 => BorderStyle::Double,
+        2 => BorderStyle::Thick,
+        3 | 10 => BorderStyle::Double,
+        11 => BorderStyle::ThinThickSmallGap,
+        12 => BorderStyle::ThickThinSmallGap,
+        14 => BorderStyle::ThinThickMediumGap,
+        15 => BorderStyle::ThickThinMediumGap,
+        17 => BorderStyle::ThinThickLargeGap,
+        18 => BorderStyle::ThickThinLargeGap,
+        26 => BorderStyle::Outset,
+        27 => BorderStyle::Inset,
         6 => BorderStyle::Dotted,
         7 | 8 | 9 | 22 | 23 => BorderStyle::Dashed,
         _ => BorderStyle::Single,
@@ -144,7 +153,7 @@ fn decode_brc80(b: &[u8]) -> Option<Border> {
     }
     let size = b[0] as u16;
     let style = decode_brc_type(b[1]);
-    if style == BorderStyle::None || size == 0 {
+    if style == BorderStyle::None {
         return None;
     }
     let ico = (b[2] as usize).min(16);
@@ -159,7 +168,7 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
     }
     let size = b[4] as u16;
     let style = decode_brc_type(b[5]);
-    if style == BorderStyle::None || size == 0 {
+    if style == BorderStyle::None {
         return None;
     }
     let color = decode_colorref(&b[0..4]).map(Color::Rgb).unwrap_or(Color::Auto);
@@ -204,6 +213,17 @@ fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
                 if s.arg.len() >= 4 {
                     c.color = Some(if s.arg[3] & 0xFF == 0xFF { Color::Auto } else { Color::Rgb(Rgb((s.arg[0] as u32) << 16 | (s.arg[1] as u32) << 8 | s.arg[2] as u32)) });
                 }
+            }
+            // sprmCBrc80 and sprmCBrc: the border around the text.
+            0x6865 | 0xCA72 => {
+                let old = s.op == 0x6865;
+                c.border = Some(if old { cell_brc80(s.arg) } else { cell_brc(s.arg) }.unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }));
+                c.border_shadow = Some(s.arg.get(if old { 3 } else { 6 }).is_some_and(|b| b & 0x20 != 0));
+            }
+            // sprmCShd80 and sprmCShd: the shading behind the text.
+            0x4866 => c.shading = shade80(u16_at(s.arg, 0)),
+            0xCA71 if s.arg.len() >= 10 => {
+                c.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
             }
             0x4A43 => c.size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
             0x4845 => c.position = Some(i16_at(s.arg, 0)), // sprmCHpsPos: signed half-points
@@ -474,6 +494,14 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                         if which & bit != 0 {
                             tc.borders[side] = br;
                         }
+                    }
+                }
+            }
+            // sprmTBrcTopCv, LeftCv, BottomCv and RightCv: the true colours of each cell's borders.
+            0xD61A..=0xD61D => {
+                for (tc, cv) in p.tcs.iter_mut().zip(s.arg.chunks_exact(4)) {
+                    if let Some(b) = tc.borders[s.op as usize - 0xD61A].as_mut().filter(|_| cv != [0xFF; 4]) {
+                        b.color = decode_colorref(cv).map_or(Color::Auto, Color::Rgb);
                     }
                 }
             }
@@ -1488,11 +1516,14 @@ impl Ctx<'_> {
             _ => (VAlign::Top, "t"),
         };
         part.v_align = v_align;
+        part.no_wrap = shape.no_wrap;
+        let wrap = if shape.no_wrap { "none" } else { "square" };
+        let fit = if shape.fit_to_text { "><a:spAutoFit/></wps:bodyPr>" } else { "/>" };
         let ins = shape.insets;
         let mut x = d
             .source_xml
             .replace("lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"", &format!("lIns=\"{}\" tIns=\"{}\" rIns=\"{}\" bIns=\"{}\"", ins[0], ins[1], ins[2], ins[3]))
-            .replace("anchor=\"t\"/>", &format!("anchor=\"{anchor}\"/>"));
+            .replace("wrap=\"square\" anchor=\"t\"/>", &format!("wrap=\"{wrap}\" anchor=\"{anchor}\"{fit}"));
         let span = |x: &str, open: &str, close: &str| Some(x.find(open)? + open.len()..x.find(close)?);
         if let Some(r) = span(&x, "<wps:spPr>", "</wps:spPr>") {
             x.replace_range(r, &crate::docx::sp_pr_xml(part, d.cx, d.cy));
@@ -1504,8 +1535,14 @@ impl Ctx<'_> {
                 x.replace_range(r.start - "<wps:txbx>".len()..r.end + "</wps:txbx>".len(), "");
             }
         }
+        let anchor = Pictures::anchor(&spa, shape);
+        if anchor.wrap != Wrap::None {
+            d.pad = crate::docx::outline_pad(&d.parts[0]);
+            let [l, t, r, b] = d.pad.map(units::pt_to_emu);
+            x = x.replacen("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>", &format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>"), 1);
+        }
         d.source_xml = x.into();
-        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
+        crate::docx::anchor_drawing(&mut d, anchor, spa.spid);
         Some(d)
     }
 
@@ -2373,6 +2410,27 @@ mod tests {
 
     /// sprmTTextFlow turns a range of cells vertical: grpfTFtbrl rotates clockwise, grpfTFbtlr
     /// counter-clockwise.
+    #[test]
+    fn character_borders_and_shading_and_true_border_colours() {
+        // What Word saved in tdf124937.doc: a shaded run with a shadowed border.
+        let g = [&[0x65, 0x68, 0x0A, 0x01, 0x04, 0x20][..], &[0x71, 0xCA, 10, 0, 0, 0, 0xFF, 0xD1, 0xFF, 0xD1, 0, 0, 0]].concat();
+        let mut c = CharProps::default();
+        apply_chp(&mut c, &g, &[]);
+        assert_eq!(c.border, Some(Border { style: BorderStyle::Single, size: 10, space: 0, color: Color::Rgb(Rgb(0x00FF00)) }));
+        assert_eq!((c.border_shadow, c.shading), (Some(true), Some(Rgb(0xD1FFD1))));
+        // A border of width 0 is still a (hairline) border, unlike type 0.
+        assert_eq!(decode_brc80(&[0, 1, 0, 0]).map(|b| b.size), Some(0));
+        assert_eq!(decode_brc80(&[8, 0, 0, 0]), None);
+        assert_eq!(decode_brc80(&[24, 11, 16, 0]).unwrap().style, BorderStyle::ThinThickSmallGap);
+        // sprmTBrcTopCv recolours the cells' top borders, except where it is unset.
+        let red = Border { style: BorderStyle::Single, size: 4, space: 0, color: Color::Rgb(Rgb(0xFF0000)) };
+        let tc = Tc { borders: [Some(red); 4], ..Default::default() };
+        let mut p = Pap { tcs: vec![tc.clone(), tc], ..Default::default() };
+        apply_pap(&mut p, &[0x1A, 0xD6, 8, 1, 2, 3, 0, 0xFF, 0xFF, 0xFF, 0xFF], &Settings::default());
+        assert_eq!(p.tcs[0].borders[0].unwrap().color, Color::Rgb(Rgb(0x010203)));
+        assert_eq!((p.tcs[0].borders[1], p.tcs[1].borders[0]), (Some(red), Some(red)));
+    }
+
     #[test]
     fn text_flow_sprm_sets_cell_direction() {
         let mut def = vec![3u8];

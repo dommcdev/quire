@@ -69,6 +69,8 @@ pub struct DrawStyle {
     pub strike: bool,
     pub dstrike: bool,
     pub highlight: Option<Rgb>,
+    /// `highlight` is the run's shading.
+    pub shaded: bool,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
     /// Size before super/subscript reduction, used for line metrics.
@@ -93,6 +95,7 @@ pub struct DrawStyle {
     pub leader_adv: [f32; 4],
     /// Character border (`w:bdr`) boxed around the text.
     pub border: Option<Border>,
+    pub border_shadow: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +140,24 @@ pub(crate) struct ArchLetter {
     pub width: f32,
     pub text: Arc<str>,
     pub style: DrawStyle,
+}
+
+impl DrawStyle {
+    /// The room the character border takes on each side of the text (measured in Word).
+    pub(crate) fn border_room(&self) -> f32 {
+        let shadow = |b: Border| if self.border_shadow { b.width_pt() } else { 0.0 };
+        self.border.filter(|_| !self.hidden).map_or(0.0, |b| crate::table::edge_width(b) + shadow(b) + border_space(b))
+    }
+
+    /// Whether `other`'s text next to this one shares its character border's box.
+    pub(crate) fn same_box(&self, other: &DrawStyle) -> bool {
+        self.border == other.border && self.border_shadow == other.border_shadow
+    }
+}
+
+/// A character border's padding (`w:space` goes up to 31 pt).
+pub(crate) fn border_space(b: Border) -> f32 {
+    (b.space as f32).min(31.0)
 }
 
 /// How an inline object occupies a line.
@@ -375,6 +396,7 @@ impl Shaper {
             strike,
             dstrike: c.dstrike.unwrap_or(false),
             highlight,
+            shaded: !matches!(c.highlight, Some(Highlight::Rgb(_))) && c.shading.is_some(),
             shift,
             line_size: full,
             raise,
@@ -390,6 +412,7 @@ impl Shaper {
             underline_thickness: size * 0.06,
             leader_adv: [size * 0.28, size * 0.33, size * 0.55, size * 0.28],
             border: c.border.filter(|b| b.style != BorderStyle::None),
+            border_shadow: c.border_shadow == Some(true),
         };
         (style, full)
     }
@@ -805,13 +828,14 @@ impl Shaper {
         for c in &mut clusters {
             if let Kind::Object(k) = c.kind {
                 match objects.get(k as usize) {
-                    Some(ObjBox::Image { w, h, floating, .. })
-                    | Some(ObjBox::Shape { w, h, floating }) => {
+                    Some(ObjBox::Image { w, floating, .. })
+                    | Some(ObjBox::Shape { w, floating, .. }) => {
                         if *floating {
                             c.adv = 0.0;
                         } else {
                             c.adv = *w;
-                            c.ascent = c.ascent.max(*h);
+                            // (Its run's font can size its line too.)
+                            (c.ascent, c.descent) = self.mark_metrics(&styles[c.style as usize]);
                         }
                     }
                     Some(ObjBox::Text { w, .. }) => c.adv = *w,

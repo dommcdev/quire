@@ -2764,7 +2764,8 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
         "double-spaced inline image should add ~1x text leading (~18pt), not 2x image height: {lb:?}"
     );
 
-    // 2. Proportional spacing < 1.0 still expands to hold the inline image without clipping.
+    // 2. Proportional spacing < 1.0 takes a fifth of its line of text off (measured in Word: a 50pt
+    // picture among 36pt Calibri, 43.95pt a line, has a line of 41.2pt).
     let mut d_tight = d.clone();
     if let Block::Para(p) = &mut d_tight.body[0] {
         let p = Arc::make_mut(p);
@@ -2773,9 +2774,10 @@ fn inline_image_proportional_line_spacing_and_last_line_fit() {
     }
     let lt = eng.layout(&d_tight);
     let lbt = first_line(&lt);
+    let lt_gain = |h: f32| h - img_h_pt;
     assert!(
-        (lbt.height - img_h_pt).abs() < 0.5,
-        "Multiple(0.8) on an inline image should not clip below image height: {lbt:?}"
+        (lt_gain(lb.height) - lt_gain(lbt.height) * -5.0).abs() < 0.5,
+        "Multiple(0.8) should take a fifth of the text's height off: {lbt:?}"
     );
 
     // 3. Last line on a page with Multiple(1.5): fits if its natural (ascent+descent) height fits
@@ -3843,7 +3845,7 @@ fn autofit_table_widens_column_to_fit_a_long_word() {
     let auto = edges(false, &mut eng);
     let style = eng.shaper.draw_style(&Document::default(), None, &CharProps { fonts: Fonts::all("Arial"), size: Some(22), ..Default::default() }).0;
     let word = eng.shaper.measure("Supercalifragilistic", &style);
-    assert!((auto[1] - auto[0] - (word + 2.0 * 5.4 + 1.0)).abs() < 0.5, "widened column {:?} for a {word}pt word", auto);
+    assert!((auto[1] - auto[0] - (word + 2.0 * 5.4)).abs() < 0.1, "widened column {:?} for a {word}pt word", auto);
     assert!((auto[2] - auto[1] - 150.0).abs() < 0.1, "other columns keep their width: {auto:?}");
     let fixed = edges(true, &mut eng);
     assert!((fixed[1] - fixed[0] - 50.0).abs() < 0.1, "fixed layout keeps the grid: {fixed:?}");

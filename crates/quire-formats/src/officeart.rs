@@ -230,6 +230,9 @@ pub struct Shape {
     pub insets: [u32; 4],
     /// `anchorText`: 0 top, 1 middle, 2 bottom (3-5 the same, centred).
     pub text_anchor: u32,
+    /// Lines don't wrap at the box's sides (`WrapText`), and its height fits them (`fFitShapeToText`).
+    pub no_wrap: bool,
+    pub fit_to_text: bool,
     /// Word 2000+ placement over the `FSPA` box (tertiary options): `posh`/`posv` alignment
     /// (1 left/top, 2 centre, 3 right/bottom, 4 inside, 5 outside; 0 = absolute) and what it's
     /// relative to (`posrelh`: 0 margin, 1 page, 2 column, 3 character; `posrelv`: 0 margin,
@@ -469,7 +472,9 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                 match id {
                                     0x0004 => s.rot = (v as i32 as f32 / 65536.0).rem_euclid(360.0),
                                     0x0147..=0x014E => s.adj[(id - 0x0147) as usize] = Some(v as i32),
+                                    0x0085 => s.no_wrap = v == 2,
                                     0x0087 => s.text_anchor = v,
+                                    0x00BF if v & 0x0002_0000 != 0 => s.fit_to_text = v & 0x02 != 0,
                                     0x0182 => s.fill_opacity = v,
                                     0x01CE => s.dash = dash(v),
                                     0x01D0 => s.head_end = arrow(v),

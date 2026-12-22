@@ -539,6 +539,55 @@ pub(crate) struct PlacedFloat {
     allow_overlap: bool,
 }
 
+/// How wide a text box whose lines don't wrap is with text up to `room` points wide.
+fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Option<f32> {
+    let [part] = &d.parts[..] else { return None };
+    if !part.no_wrap
+        || part.text.is_empty()
+        || part.fit_text
+        || part.warp.is_some()
+        || part.text_rot != 0.0
+        || part.rect != [0.0, 0.0, 1.0, 1.0]
+        || !matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+    {
+        return None;
+    }
+    let ins = part.insets[0] + part.insets[2];
+    let max = (room - ins).max(4.0);
+    let mut probe = Vec::new();
+    layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
+    let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
+    let tw = lines.map(|l| if let [l] = &l[..] { (l.right - l.left).min(max) } else { max }).fold(0.0f32, f32::max);
+    // (A hair more than the text, so it fits when laid out again.)
+    (tw > 0.0).then_some(tw + ins + if part.line.is_some() { part.line_w } else { 0.0 } + 0.05)
+}
+
+/// The widest of a paragraph's floats that text wraps around and that stay in its table cell,
+/// effects included: an autofit column is at least that wide, wherever they're placed in it
+/// (measured in Word).
+pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph, room: f32) -> f32 {
+    let mut widest = 0.0f32;
+    for obj in &p.objects {
+        let (a, cx, pad) = match obj {
+            Inline::Image(Image { anchor: Some(a), cx, adjust, .. }) => (a, *cx, adjust.pad),
+            Inline::Shape(d) => match &d.anchor {
+                Some(a) => (a, d.cx, d.pad),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if a.wrap == Wrap::None || !a.layout_in_cell {
+            continue;
+        }
+        let w = match obj {
+            Inline::Shape(d) => no_wrap_width(eng, doc, d, room),
+            _ => None,
+        };
+        widest = widest.max(w.unwrap_or(units::emu_to_pt(cx)) + pad[0] + pad[2]);
+    }
+    widest
+}
+
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
 /// `cell` gives the left inset and full width of the enclosing cell. Floats with
@@ -584,35 +633,19 @@ fn floating_images(
         // between its margins (where it does wrap), takes all that width (Word).
         // Its top left corner stays: that of its box on its side when it's turned nearer a quarter.
         let mut turned = (0.0, 0.0);
+        // In a table of fixed column widths its cell limits it instead (measured in Word).
+        let room = if cell.is_some() && a.layout_in_cell && eng.fixed_columns { col.1 } else { fr.w - fr.ml - fr.mr };
         if let Inline::Shape(d) = obj
-            && let [part] = &d.parts[..]
-            && part.no_wrap
-            && !part.text.is_empty()
-            && !part.fit_text
-            && part.warp.is_none()
-            && part.text_rot == 0.0
-            && part.rect == [0.0, 0.0, 1.0, 1.0]
-            && matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+            && let Some(fit) = no_wrap_width(eng, doc, d, room)
         {
-            let line = if part.line.is_some() { part.line_w } else { 0.0 };
-            let ins = part.insets[0] + part.insets[2] + line;
-            let max = (fr.w - fr.ml - fr.mr - ins).max(4.0);
-            let mut probe = Vec::new();
-            layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
-            let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
-            let tw = lines.map(|l| if let [l] = &l[..] { l.right - l.left } else { max }).fold(0.0f32, f32::max);
-            if tw > 0.0 {
-                // (A hair more than the text, so it fits when laid out again.)
-                let fit = tw + ins + 0.05;
-                if (part.rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
-                    turned = ((w - fit) / 2.0, (fit - w) / 2.0);
-                }
-                w = fit;
-                let mut g = (**d).clone();
-                g.cx = units::pt_to_emu(w);
-                g.parts[0].no_wrap = false;
-                fitted = Some(Arc::new(g));
+            if (d.parts[0].rot.rem_euclid(180.0) - 90.0).abs() <= 45.0 {
+                turned = ((w - fit) / 2.0, (fit - w) / 2.0);
             }
+            w = fit;
+            let mut g = (**d).clone();
+            g.cx = units::pt_to_emu(w);
+            g.parts[0].no_wrap = false;
+            fitted = Some(Arc::new(g));
         }
         // Word fits the box to its laid-out text, even when the saved extent is taller.
         // Inside a VML `v:group`, any child with `mso-fit-shape-to-text:t` causes Word to refit
@@ -812,24 +845,23 @@ fn floating_images(
             place(rx0, rx1, w, a.align_x, a.x)
         } + turned.0;
         if let Some((inset, width)) = cell
-            && !legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none() && a.wrap != Wrap::None
+            && a.wrap != Wrap::None
+            && (a.layout_in_cell || (!legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none()))
         {
-            // In Word 2013+ a wrapped column offset starts at the text inset but
-            // stops at either cell edge, even with layoutInCell off.
-            let left = fr.ox - inset;
-            x = x.clamp(left, left + (width - w).max(0.0));
-        } else if let Some(cw) = in_cell_box {
-            // An unwrapped offset can extend into the next cell.
-            let max_x = fr.ox + (cw - w).max(0.0);
-            if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
-                x = x.clamp(fr.ox, max_x);
-            }
+            // A wrapped float and its effects stop at either cell edge, from Word 2013 on even
+            // with layoutInCell off. An unwrapped one can extend into the next cell.
+            let left = fr.ox - inset + pad[0];
+            x = x.clamp(left, left + (width - w - pad[0] - pad[2]).max(0.0));
         }
         let mut y = if eff_y {
             place(ry0, ry1, h + pad[1] + pad[3], align_y, a.y) + pad[1]
         } else {
             place(ry0, ry1, h, align_y, a.y)
         } + turned.1;
+        if in_cell_box.is_some() && a.wrap != Wrap::None {
+            // Nor does it rise above the text of its cell (measured in Word).
+            y = y.max(fr.oy + pad[1]);
+        }
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
         if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
@@ -1506,6 +1538,17 @@ pub(crate) fn layout_cell(
     layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items), Some(cell))
 }
 
+/// Whether `para` is hidden down to its mark: Word lays out what's around it as if it weren't there
+/// (measured in Word).
+fn vanishes(para: &Paragraph) -> bool {
+    para.mark.hidden == Some(true) && para.section.is_none() && para.objects.is_empty() && para.runs.iter().all(|r| r.props.hidden == Some(true))
+}
+
+/// The first of `blocks` that takes part in the layout.
+fn next_shown(blocks: &[Block]) -> Option<&Block> {
+    blocks.iter().enumerate().find(|(i, b)| i + 1 == blocks.len() || !matches!(b, Block::Para(p) if vanishes(p))).map(|(_, b)| b)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_unpaged_impl(
     eng: &mut Engine,
@@ -1593,6 +1636,29 @@ fn layout_unpaged_impl(
                     skip_until = end;
                     continue;
                 }
+                // The empty paragraph a cell has to end with after a nested table takes no room,
+                // whatever its font and spacing (measured in Word).
+                let cell_end = in_cell
+                    && i + 1 == blocks.len()
+                    && p.text.is_empty()
+                    && i.checked_sub(1).is_some_and(|k| matches!(&blocks[k], Block::Table(t) if t.props.float.is_none()));
+                if cell_end {
+                    label_for(eng, doc, p, counter);
+                }
+                if cell_end || vanishes(p) && i + 1 < blocks.len() {
+                    let pl = eng.para_layout(doc, p, width, None, page_info);
+                    let lines = 0..pl.lines.len() as u32;
+                    items.push(Item::Para(ParaPlace { story, path, layout: pl, lines, x: 0.0, oy: y }));
+                    continue;
+                }
+                // The end of a cell always shows, even when its last paragraph's mark is hidden (Word).
+                let mut shown = p.clone();
+                if in_cell && p.mark.hidden == Some(true) && i + 1 == blocks.len() {
+                    let q = Arc::make_mut(&mut shown);
+                    Arc::make_mut(&mut q.mark).hidden = None;
+                    q.rev ^= 1 << 62;
+                }
+                let p = &shown;
                 let label = label_for(eng, doc, p, counter);
                 let grid = if in_cell {
                     crate::DocGrid { line: 0.0, char_space: fr.grid.char_space, char_pitch: 0.0 }
@@ -1607,7 +1673,7 @@ fn layout_unpaged_impl(
                     gap_before(prev.as_ref(), &pl)
                 };
                 y += gap;
-                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, blocks.get(i + 1)).as_ref(), gap);
+                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, next_shown(&blocks[i + 1..])).as_ref(), gap);
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
@@ -1623,7 +1689,7 @@ fn layout_unpaged_impl(
                 if !box_excl.is_empty() {
                     let py = fr.oy + top;
                     let last = i + 1 == blocks.len();
-                    let wrap_after = legacy_wrap_after(doc, &pl, blocks.get(i + 1), in_cell && last, style_after.as_ref());
+                    let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
                     for _ in 0..4 {
                         let span = pl.height + wrap_after + 1.0;
                         let bands: Vec<Band> = box_excl
@@ -1664,7 +1730,7 @@ fn layout_unpaged_impl(
                 // ...and auto spacing after its last one.
                 let last = i + 1 == blocks.len();
                 // A table or another cell follows: contextual spacing has no gap to share with it.
-                let next = if last { style_after.clone() } else { first_style(doc, blocks.get(i + 1).filter(|b| matches!(b, Block::Table(_)))) };
+                let next = if last { style_after.clone() } else { first_style(doc, next_shown(&blocks[i + 1..]).filter(|b| matches!(b, Block::Table(_)))) };
                 let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
                 pending_after = if joined || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
@@ -2189,6 +2255,12 @@ impl<'a> Paginator<'a> {
                     let (x, oy) = (self.col_x, self.y);
                     self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
                 }
+                Block::Para(para) if vanishes(para) && i + 1 < range.end => {
+                    let pl = eng.para_layout(doc, para, self.col_w, None, None);
+                    let lines = 0..pl.lines.len() as u32;
+                    let (x, oy) = (self.col_x, self.y);
+                    self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
+                }
                 Block::Para(para) => {
                     // A hidden paragraph mark joins body text without changing the
                     // paragraph styles that supply each run's character formatting.
@@ -2206,7 +2278,7 @@ impl<'a> Paginator<'a> {
                         last = next;
                     }
                     if i == start {
-                        self.place_para(eng, para, path, counter, doc.body.get(i + 1));
+                        self.place_para(eng, para, path, counter, next_shown(&doc.body[i + 1..]));
                     } else {
                         let mut joined = Paragraph { props: para.props.clone(), ..Default::default() };
                         for block in &doc.body[start..=i] {
@@ -2223,7 +2295,7 @@ impl<'a> Paginator<'a> {
                         joined.mark = last.mark.clone();
                         joined.section = last.section.clone();
                         eng.joined = Some((joined.rev, start..i + 1));
-                        self.place_para(eng, &joined, path, counter, doc.body.get(i + 1));
+                        self.place_para(eng, &joined, path, counter, next_shown(&doc.body[i + 1..]));
                         eng.joined = None;
                     }
                     if !self.at_top {
