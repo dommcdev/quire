@@ -3377,6 +3377,8 @@ pub fn apply_page_setup(s: &mut App, tx: &mut Tx) {
     if s.ed.doc.settings.page_color() != color {
         let st = std::sync::Arc::make_mut(&mut s.ed.doc.settings);
         st.background = color;
+        st.background_vml = None;
+        st.background_tile = None;
         st.hide_background = false;
         s.ed.doc.styles_changed();
     }

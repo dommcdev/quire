@@ -241,7 +241,7 @@ pub struct Shaper {
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
-        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, Option<&'static str>), (f32, f32, f32, f32, [f32; 4])>,
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4])>,
 }
 
 impl Default for Shaper {
@@ -1114,7 +1114,7 @@ impl Shaper {
     }
 
     fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
-        let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.metrics);
+        let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.kern, st.letter_spacing.to_bits(), st.metrics);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
         }
@@ -1493,7 +1493,7 @@ fn family_stack(primary: &'static str) -> FontFamily<'static> {
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and
 /// full-width forms.
-fn is_east_asian(ch: char) -> bool {
+pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }
 

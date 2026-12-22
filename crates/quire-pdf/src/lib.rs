@@ -415,10 +415,10 @@ impl Ctx<'_> {
         let Item::Shape { x, y, w, h, drawing, text, .. } = it else { return };
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
-            let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+            let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
             if let Some(m) = &part.image {
                 let m = m.clone();
-                self.draw_image(s, &m, px, py, pw, ph, [0.0; 4], &Default::default());
+                self.draw_image(s, &m, px, py, pw.max(0.1), ph.max(0.1), [0.0; 4], &Default::default());
             }
             let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
                 (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
@@ -455,10 +455,10 @@ impl Ctx<'_> {
                 s.draw_path(&path);
                 s.set_stroke(None);
             };
-            let contours = quire_layout::geom::part_contours(part, pw, ph);
+            let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
             if let Some(shadow) = part.effects.shadow {
-                for c in &contours {
+                for c in paths.iter().flatten() {
                     let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + shadow.dx, p[1] + shadow.dy]).collect();
                     if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
                         draw_poly(s, &shifted, true, Some(shadow.color), None);
@@ -467,29 +467,50 @@ impl Ctx<'_> {
                     }
                 }
             }
-            for c in contours {
-                if c.fill && c.points.len() >= 3 {
-                    if let Some(grad) = &part.effects.gradient {
-                        for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                            draw_poly(s, &strip, true, Some(c.fill_mod.apply(col)), None);
+            for mut contours in paths {
+                if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
+                    let mut pb = PathBuilder::new();
+                    for c in &contours {
+                        if c.points.len() < 3 {
+                            continue;
                         }
-                    } else if let Some(f) = part.fill {
-                        draw_poly(s, &c.points, true, Some(c.fill_mod.apply(f)), None);
+                        pb.move_to(px + c.points[0][0], py + c.points[0][1]);
+                        for p in &c.points[1..] {
+                            pb.line_to(px + p[0], py + p[1]);
+                        }
+                        pb.close();
+                    }
+                    if let Some(path) = pb.finish() {
+                        let (paint, opacity) = paint(f);
+                        s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
+                        s.set_stroke(None);
+                        s.draw_path(&path);
                     }
                 }
-                if c.stroke
-                    && let Some(l) = part.line
-                {
-                    if part.effects.line_dash == quire_model::LineDash::Solid {
-                        draw_poly(s, &c.points, c.closed, None, Some((l, lw)));
-                    } else {
-                        for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
-                            draw_poly(s, &seg, false, None, Some((l, lw)));
+                for c in contours {
+                    if c.fill && c.points.len() >= 3 {
+                        if let Some(grad) = &part.effects.gradient {
+                            for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
+                                draw_poly(s, &strip, true, Some(c.fill_mod.apply(col)), None);
+                            }
+                        } else if let Some(f) = part.fill {
+                            draw_poly(s, &c.points, true, Some(c.fill_mod.apply(f)), None);
                         }
                     }
-                    if !c.closed && (part.effects.head_end != quire_model::ArrowEnd::None || part.effects.tail_end != quire_model::ArrowEnd::None) {
-                        for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                            draw_poly(s, &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
+                    if c.stroke
+                        && let Some(l) = part.line
+                    {
+                        if part.effects.line_dash == quire_model::LineDash::Solid {
+                            draw_poly(s, &c.points, c.closed, None, Some((l, lw)));
+                        } else {
+                            for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
+                                draw_poly(s, &seg, false, None, Some((l, lw)));
+                            }
+                        }
+                        if !c.closed && (part.effects.head_end != quire_model::ArrowEnd::None || part.effects.tail_end != quire_model::ArrowEnd::None) {
+                            for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
+                                draw_poly(s, &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
+                            }
                         }
                     }
                 }
@@ -537,11 +558,19 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         let settings = PageSettings::from_wh(page.w, page.h).ok_or("bad page size")?;
         let mut p = pdf.start_page_with(settings);
         let mut s = p.surface();
-        if let Some(bg) = doc.settings.page_color() {
+        if let Some(bg) = doc.settings.print_page_color() {
             fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
         }
         ctx.items(&mut s, &page.hf_items);
+        if page.vertical {
+            s.push_transform(&Transform::from_translate(page.w, 0.0));
+            s.push_transform(&Transform::from_rotate(90.0));
+        }
         ctx.items(&mut s, &page.items);
+        if page.vertical {
+            s.pop();
+            s.pop();
+        }
         s.finish();
         p.finish();
     }
