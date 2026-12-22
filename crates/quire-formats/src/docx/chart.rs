@@ -1407,7 +1407,14 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 None
             };
             let val_ax2 = val_axes.iter().copied().find(|&a| val_ax.is_none_or(|p| !std::ptr::eq(a, p)));
-            let cat_ax = plot.child("c:catAx").or_else(|| plot.child("c:dateAx"));
+            let pri_cat_id = group.children_named("c:axId").next().and_then(|a| a.attr("val"));
+            let cat_axes: Vec<&El> = plot
+                .children_named("c:catAx")
+                .chain(plot.children_named("c:dateAx"))
+                .collect();
+            let cat_ax = pri_cat_id
+                .and_then(|id| cat_axes.iter().copied().find(|a| val(a, "c:axId").as_deref() == Some(id)))
+                .or_else(|| cat_axes.first().copied());
             // The value axis runs along the plot's height (its width for bar charts), less the
             // category labels'.
             let axis_len = if horizontal {
@@ -1470,6 +1477,12 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             };
             let deleted = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
             let (show_vals, show_cats) = (!deleted(val_ax), !deleted(cat_ax));
+            let show_vals2 = has_secondary && !deleted(val_ax2);
+            let tick_lbl_skip = cat_ax
+                .and_then(|a| val(a, "c:tickLblSkip"))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1)
+                .max(1);
             let grid = val_ax.is_none_or(|a| a.child("c:majorGridlines").is_some());
             let reversed = cat_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:orientation")).is_some_and(|v| v == "maxMin");
             // Bar charts list categories bottom-up unless reversed; others left to right.
@@ -1499,15 +1512,55 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 0.0
             };
-            let label_w = (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 0.4).max(dt_label_w);
-            let cat_h = if dtable.is_some() { (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5 } else { asize * 1.8 };
-            let label_w2 = if has_secondary { [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize } else { 0.0 };
+            let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
+            let label_w = if show_vals {
+                (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 0.4).max(dt_label_w)
+            } else {
+                dt_label_w
+            };
+            let label_w2 = if show_vals2 {
+                [vmin2, vmax2].iter().map(|v| fmt_num(*v, step2).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize
+            } else {
+                0.0
+            };
+            let est_slot = (pw - label_w - label_w2).max(10.0) / ncat as f32;
+            let max_cat_word_w = (0..ncat)
+                .step_by(tick_lbl_skip)
+                .filter_map(|i| cats.get(i))
+                .flat_map(|c| c.split_whitespace())
+                .map(|word| word.chars().count() as f32 * asize * 0.52)
+                .fold(0.0f32, f32::max);
+            let max_cat_w = (0..ncat)
+                .step_by(tick_lbl_skip)
+                .filter_map(|i| cats.get(i))
+                .map(|c| c.chars().count() as f32 * asize * 0.52)
+                .fold(0.0f32, f32::max);
+            let auto_rot = !horizontal
+                && kind != Kind::Scatter
+                && show_cats
+                && dtable.is_none()
+                && manual(Some(plot)).is_none()
+                && max_cat_word_w > est_slot * tick_lbl_skip as f32;
+            let s45 = std::f32::consts::FRAC_1_SQRT_2;
+            let cat_h = if dtable.is_some() {
+                (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5
+            } else if auto_rot {
+                max_cat_w * s45 + asize * 1.9
+            } else {
+                asize * 1.8
+            };
             // A bar chart's category names run down its left side, so they set the left inset. Word
             // wraps single-level names that would take more than a fifth of the chart's width.
             let multi_level = group.children_named("c:ser").any(|s| s.child("c:cat").and_then(|c| c.child("c:multiLvlStrRef")).is_some());
             let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
             let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| c.chars().count()).max().unwrap_or(1) as f32 * asize * 0.55 + asize * 0.4).min(name_cap);
-            let left_w = if horizontal { name_w } else { label_w };
+            let rot_left_overhang = if auto_rot {
+                let first_w = cats.first().map_or(0.0, |c| c.chars().count() as f32 * asize * 0.52);
+                (first_w * s45 + asize * 0.5 - est_slot * 0.5).max(0.0)
+            } else {
+                0.0
+            };
+            let left_w = if horizontal { name_w } else { label_w.max(rot_left_overhang) };
             // Line and area points sit mid-category, or on the category ticks when the value axis
             // crosses at the midpoints (`midCat`), where the first and last points meet the edges.
             let on_ticks = matches!(kind, Kind::Line | Kind::Area) && val_ax.and_then(|a| val(a, "c:crossBetween")).as_deref() == Some("midCat");
@@ -1516,7 +1569,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 cv.styled_rect(px, py, pw, ph, plot_fill, None);
             }
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
-            if has_secondary {
+            if show_vals2 {
                 let mut v = vmin2;
                 let mut guard = 0;
                 while v <= vmax2 + step2 * 0.5 && guard < 50 {
@@ -1567,19 +1620,33 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 cv.line(px, zero, px + pw, zero, AXIS, 0.75);
             }
-            let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
             let slot = if horizontal { ph } else { pw } / ncat as f32;
             // The slot index along the category axis for category `i`.
             let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
             let cat_x = |i: usize| if on_ticks { px + pw * at(i) / (ncat - 1).max(1) as f32 } else { px + slot * (at(i) + 0.5) };
             if kind != Kind::Scatter && show_cats && dtable.is_none() {
-                for i in 0..ncat {
+                for i in (0..ncat).step_by(tick_lbl_skip) {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                     if horizontal {
                         let y = py + slot * at(i);
                         cv.text(&name, px - name_w, y + slot / 2.0 - asize * 0.75, name_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                    } else if auto_rot {
+                        let lw = (name.chars().count() as f32 * asize * 0.55 + asize * 0.6).max(asize * 2.0);
+                        let lh = asize * 1.3;
+                        let tx = cat_x(i);
+                        let ty = py + ph + 4.0;
+                        let s45 = std::f32::consts::FRAC_1_SQRT_2;
+                        let cx_b = tx - (lw * 0.5) * s45;
+                        let cy_b = ty + (lw * 0.5) * s45;
+                        let before = cv.parts.len();
+                        cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, asize, INK, false, Align::Right);
+                        if let Some(p) = cv.parts.get_mut(before) {
+                            p.rot = 315.0;
+                            p.no_wrap = true;
+                        }
                     } else {
-                        cv.text(&name, cat_x(i) - slot / 2.0, py + ph + asize * 0.6, slot, asize * 1.4, asize, INK, false, Align::Center);
+                        let lw = slot * tick_lbl_skip as f32;
+                        cv.text(&name, cat_x(i) - lw / 2.0, py + ph + asize * 0.6, lw, asize * 1.4, asize, INK, false, Align::Center);
                     }
                 }
             }
