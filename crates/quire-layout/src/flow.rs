@@ -133,6 +133,32 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
             .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space))
 }
 
+/// Before Word 2013 (`compatMode < 15`), a paragraph's last line checks float overlap using its
+/// effective space after (unless suppressed by contextual spacing or HTML auto-spacing rules).
+fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_last: bool, style_after: Option<&Arc<str>>) -> f32 {
+    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+    if !legacy || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto) {
+        return 0.0;
+    }
+    if pl.geom.contextual {
+        let next_style = if let Some(b) = next {
+            Some(first_style(doc, Some(b)))
+        } else {
+            style_after.map(|s| Some(s.clone()))
+        };
+        if next_style.is_some_and(|s| s == pl.geom.style) {
+            return 0.0;
+        }
+    }
+    if pl.geom.after_auto && pl.label.is_some()
+        && let Some(Block::Para(np)) = next
+        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().is_some_and(|nr| nr.num_id != 0)
+    {
+        return 0.0;
+    }
+    pl.geom.after
+}
+
 /// The gap above a paragraph given the one before: `max(prev after, before)`, with contextual
 /// spacing between same-style paragraphs dropping both.
 pub(crate) fn gap_before(prev: Option<&Prev>, pl: &ParaLayout) -> f32 {
@@ -1497,21 +1523,31 @@ fn layout_unpaged_impl(
                 }
                 if !box_excl.is_empty() {
                     let py = fr.oy + top;
-                    let span = pl.height + 1.0;
-                    let bands: Vec<Band> = box_excl
-                        .iter()
-                        .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
-                        .map(|e| Band {
-                            top: e.y0 - py,
-                            bottom: e.wrap_bottom() - py,
-                            left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
-                            right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
-                            largest_only: e.side == WrapSide::Largest,
-                    poly: e.poly,
-                        })
-                        .collect();
-                    if !bands.is_empty() {
-                        pl = eng.para_layout_grid(doc, p, width, label, page_info, &bands, grid);
+                    let last = i + 1 == blocks.len();
+                    let wrap_after = legacy_wrap_after(doc, &pl, blocks.get(i + 1), in_cell && last, style_after.as_ref());
+                    for _ in 0..4 {
+                        let span = pl.height + wrap_after + 1.0;
+                        let bands: Vec<Band> = box_excl
+                            .iter()
+                            .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
+                            .map(|e| Band {
+                                top: e.y0 - py,
+                                bottom: e.wrap_bottom() - py,
+                                left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
+                                right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
+                                largest_only: e.side == WrapSide::Largest,
+                                poly: e.poly,
+                            })
+                            .collect();
+                        if bands.is_empty() {
+                            break;
+                        }
+                        let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, wrap_after);
+                        let grew = next_pl.height > pl.height + 0.5;
+                        pl = next_pl;
+                        if !grew {
+                            break;
+                        }
                     }
                 }
                 let n = pl.lines.len() as u32;
@@ -2483,7 +2519,8 @@ impl<'a> Paginator<'a> {
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
     /// text wraps around) and lays it out around everything on the page that it overlaps.
-    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
+    #[allow(clippy::too_many_arguments)]
+    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
         floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
         if self.excl.is_empty() {
@@ -2492,7 +2529,7 @@ impl<'a> Paginator<'a> {
         let mut pl = base.clone();
         for _ in 0..4 {
             let (y, cx, cw) = (self.y, self.col_x, self.col_w);
-            let span = pl.height + 1.0;
+            let span = pl.height + wrap_after + 1.0;
             let bands: Vec<Band> = self
                 .excl
                 .iter()
@@ -2509,7 +2546,7 @@ impl<'a> Paginator<'a> {
             if bands.is_empty() {
                 return pl;
             }
-            let next = eng.para_layout_grid(self.doc, para, cw, label.clone(), None, &bands, self.grid);
+            let next = eng.para_layout_bands(self.doc, para, cw, label.clone(), None, &bands, self.grid, wrap_after);
             let grew = next.height > pl.height + 0.5;
             pl = next;
             if !grew {
@@ -3321,8 +3358,9 @@ impl<'a> Paginator<'a> {
                 floats.clear();
                 page_ends.clear();
                 let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
+                let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, &mut floats);
             }
             let n = pl.lines.len();
             // A paragraph continuing at the top of a new page drops the space its first line kept
