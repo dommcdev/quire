@@ -3302,8 +3302,14 @@ impl<'a> Paginator<'a> {
                 // paragraph that is only a break does.)
                 let line_top = if end == 0 && n > 1 { yy - before } else { yy };
                 let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS;
-                if !fits && !(end == start && self.at_top) {
-                    break;
+                if !fits {
+                    // A floating table can fill a page while the body cursor is still at
+                    // the top. A line clearing it can move on, unlike an oversized first
+                    // line on an empty page (which must be placed to make progress).
+                    let clears_table = pl.lines[end].gap > lift && self.out.tables.last().is_some_and(|t| t.page == self.page_no());
+                    if end != start || !self.at_top || clears_table {
+                        break;
+                    }
                 }
                 if !extra.is_finite() {
                     extra = 0.0;
