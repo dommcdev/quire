@@ -345,26 +345,11 @@ fn layout_table_inner(
             None => st,
         }
     };
-    let margins = {
-        let m = t.props.cell_margins;
-        let sm = style.as_ref().map(|s| s.cell_margins).unwrap_or_default();
-        (
-            pt(m.top.or(sm.top).unwrap_or(0)),
-            side_margin(m.left.or(sm.left).unwrap_or(0)),
-            pt(m.bottom.or(sm.bottom).unwrap_or(0)),
-            side_margin(m.right.or(sm.right).unwrap_or(0)),
-        )
-    };
+    let margins = cell_margins(doc, t);
     let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
     let col_band_size = (if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(1, |s| s.col_band_size) }).max(1) as usize;
     // Grid columns: account for gridBefore + cells + gridAfter per row.
-    let ncols = t
-        .rows
-        .iter()
-        .map(|r| r.props.grid_before as usize + r.cells.iter().map(|c| c.span()).sum::<usize>() + r.props.grid_after as usize)
-        .max()
-        .unwrap_or(1)
-        .max(1);
+    let ncols = column_count(t);
     // Before Word 2013, top-level tables (including top-level tables in textboxes) outdent by the
     // outer cell margins; nested tables inside cells never do, aligning their border to the parent
     // cell's text edge just like Word 2013+ (measured in Word).
@@ -393,9 +378,9 @@ fn layout_table_inner(
     let bwidth = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width);
     let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) || cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
     let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
-    let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(16.0);
+    let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(1.0);
     let table_target = match t.props.width.kind {
-        WidthType::Pct if t.props.width.w > 0 => Some(grid_avail * (t.props.width.w as f32 / 5000.0)),
+        WidthType::Pct if t.props.width.w > 0 => Some((room_for_grid + pos_indent) * (t.props.width.w as f32 / 5000.0)),
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
@@ -424,177 +409,67 @@ fn layout_table_inner(
     // to the right edge of the text wherever its indent starts it (measured in Word; before Word
     // 2013 one without an indent starts at the text edge).
     let page_w = page_frame.map_or(avail, |f| f.w - f.ml - f.mr);
-    let grown_max = table_target.unwrap_or_else(|| {
+    let grown_max = {
         let start = match align {
             Some(Align::Center | Align::Right) => 0.0,
             _ => indent.map_or(if legacy { margins.1 } else { 0.0 }, |i| pt(i as i16 as i32)),
         };
-        (room_for_grid + pos_indent - start).max(16.0)
-    });
-    let mut shrunk_to_words = false;
-    let mut grid: Vec<f32> = if explicit_grid {
-        let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
-        // When an auto-width table's `w:tblGrid` is narrower than the available space and a cell's
-        // explicit `w:tcW` exceeds its `w:gridCol`, Word widens the column to `w:tcW` (measured in Word).
-        if table_target.is_none() && grid.iter().sum::<f32>() < room_for_grid - 1.0 {
+        (room_for_grid + pos_indent - start).max(1.0)
+    };
+    // (A table in a cell has to have a width to be fixed.)
+    let fixed = t.props.fixed_layout && !(nested && !matches!(t.props.width.kind, WidthType::Dxa if t.props.width.w > 0));
+    let grid: Vec<f32> = if !fixed {
+        let cols = autofit_columns(eng, doc, t, &styled, ncols, margins, counter, page_info, page_w, grown_max);
+        autofit(&cols, table_target, grown_max)
+    } else {
+        let mut grid: Vec<f32> = if explicit_grid {
+            let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
+            // The cells' own widths win over the grid's (measured in Word).
+            if t.rows.iter().all(|r| r.cells.len() == ncols) {
+                for (i, g) in grid.iter_mut().enumerate() {
+                    let w = |r: &Row| if r.cells[i].props.width.kind == WidthType::Dxa { r.cells[i].props.width.w } else { 0 };
+                    let own = t.rows.iter().map(w).max().unwrap_or(0);
+                    if own > 0 {
+                        *g = pt(own);
+                    }
+                }
+            }
+            grid
+        } else {
+            // Reconcile per-column hints from cell tcW (dxa or pct) across all rows.
+            let mut hints = vec![0.0f32; ncols];
+            let base_w = table_target.unwrap_or(avail);
             for row in &t.rows {
                 let mut col = row.props.grid_before as usize;
                 for cell in &row.cells {
                     let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-                    if span == 1 && col < ncols && cell.props.width.kind == WidthType::Dxa && cell.props.width.w > 0 {
-                        let cw = pt(cell.props.width.w);
-                        if cw > grid[col] + 0.5 {
-                            grid[col] = cw;
+                    let w = match cell.props.width.kind {
+                        WidthType::Dxa if cell.props.width.w > 0 => pt(cell.props.width.w),
+                        WidthType::Pct if cell.props.width.w > 0 => base_w * (cell.props.width.w as f32 / 5000.0),
+                        _ => 0.0,
+                    };
+                    if w > 0.0 {
+                        let per = w / span as f32;
+                        for slot in &mut hints[col..(col + span).min(ncols)] {
+                            if *slot <= 0.0 {
+                                *slot = per;
+                            }
                         }
                     }
                     col += span;
                 }
             }
-        }
-        if !t.props.fixed_layout {
-            // Autofit: a column widens to fit its longest unbreakable word; if the table then
-            // outgrows the room it had, the other columns give back width in proportion to
-            // their slack over their own longest words.
-            let (min_w, pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info, page_w, grown_max);
-            // With no preferred widths at all, a column fits its content (Word re-fits it).
-            if table_target.is_none() {
-                for i in 0..ncols {
-                    let auto = t.rows.iter().all(|r| {
-                        let mut col = r.props.grid_before as usize;
-                        r.cells.iter().all(|c| {
-                            let here = col == i && c.span() == 1;
-                            let other = col > i || col + c.span() <= i;
-                            col += c.span();
-                            other || (here && (c.props.width.kind == WidthType::Auto || c.props.width.w <= 0))
-                        })
-                    });
-                    if auto && pref_w[i] > 0.0 {
-                        grid[i] = pref_w[i];
-                    }
-                }
-            }
-            let mut widened = vec![false; ncols];
-            for i in 0..ncols {
-                if min_w[i] > grid[i] + 0.01 {
-                    grid[i] = min_w[i];
-                    widened[i] = true;
-                }
-            }
-            let excess = grid.iter().sum::<f32>() - grown_max;
-            if widened.contains(&true) && excess > 0.0 {
-                let slack: Vec<f32> = (0..ncols).map(|i| if widened[i] { 0.0 } else { (grid[i] - min_w[i]).max(0.0) }).collect();
-                let total: f32 = slack.iter().sum();
-                if total > 0.0 {
-                    let take = excess.min(total);
-                    for i in 0..ncols {
-                        grid[i] -= take * slack[i] / total;
-                    }
-                }
-            }
-            // A table too wide for the page shrinks each column by its share of the slack over its
-            // longest word (measured in Word).
-            if table_target.is_none() && grid.iter().sum::<f32>() > grown_max + 0.5 {
-                let sum_min: f32 = min_w.iter().sum();
-                if sum_min < grown_max {
-                    let extra = grown_max - sum_min;
-                    let slack: Vec<f32> = (0..ncols).map(|i| (grid[i] - min_w[i]).max(0.0)).collect();
-                    let span_sum: f32 = slack.iter().sum::<f32>().max(1.0);
-                    for i in 0..ncols {
-                        grid[i] = min_w[i] + slack[i] * (extra / span_sum);
-                    }
-                    shrunk_to_words = true;
-                }
-            }
-            // A preferred table width under the grid's takes width only from the columns'
-            // slack over their longest words: no column narrows enough to break a word (Word).
-            if let Some(tw) = table_target {
-                let excess = grid.iter().sum::<f32>() - tw.min(avail.max(tw));
-                let slack: Vec<f32> = (0..ncols).map(|i| (grid[i] - min_w[i]).max(0.0)).collect();
-                let total: f32 = slack.iter().sum();
-                if excess > 0.01 && total < excess {
-                    for i in 0..ncols {
-                        grid[i] -= slack[i];
-                    }
-                    shrunk_to_words = true;
-                }
-            }
-        }
-        grid
-    } else {
-        // Reconcile per-column hints from cell tcW (dxa or pct) across all rows.
-        let mut hints = vec![0.0f32; ncols];
-        let base_w = table_target.unwrap_or(avail);
-        for row in &t.rows {
-            let mut col = row.props.grid_before as usize;
-            for cell in &row.cells {
-                let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-                let w = match cell.props.width.kind {
-                    WidthType::Dxa if cell.props.width.w > 0 => pt(cell.props.width.w),
-                    WidthType::Pct if cell.props.width.w > 0 => base_w * (cell.props.width.w as f32 / 5000.0),
-                    _ => 0.0,
-                };
-                if w > 0.0 {
-                    let per = w / span as f32;
-                    for slot in &mut hints[col..(col + span).min(ncols)] {
-                        if *slot <= 0.0 {
-                            *slot = per;
-                        }
-                    }
-                }
-                col += span;
-            }
-        }
-        if hints.iter().all(|&w| w > 0.0) {
-            hints
-        } else if !t.props.fixed_layout {
-            // Word tblLayout="autofit" solver: probe min-word and preferred single-line widths.
-            let cap = table_target.unwrap_or(avail).min(avail).max(16.0);
-            let (mut min_w, mut pref_w) = content_widths(eng, doc, t, &styled, ncols, margins, counter, page_info, page_w, grown_max);
-            // Merge explicit cell width hints where specified.
-            for i in 0..ncols {
-                if hints[i] > 0.0 {
-                    pref_w[i] = hints[i];
-                    min_w[i] = min_w[i].min(hints[i]);
-                }
-                pref_w[i] = pref_w[i].max(min_w[i]);
-            }
-            let sum_min: f32 = min_w.iter().sum();
-            let sum_pref: f32 = pref_w.iter().sum();
-            if sum_pref <= cap {
-                if let Some(tw) = table_target {
-                    let s = tw.min(avail) / sum_pref.max(1.0);
-                    pref_w.iter().map(|&w| w * s).collect()
-                } else {
-                    pref_w
-                }
-            } else if sum_min >= cap {
-                let s = cap / sum_min.max(1.0);
-                min_w.iter().map(|&w| w * s).collect()
-            } else {
-                let extra = cap - sum_min;
-                let span_sum = (sum_pref - sum_min).max(1.0);
-                (0..ncols).map(|i| min_w[i] + (pref_w[i] - min_w[i]) * (extra / span_sum)).collect()
-            }
-        } else {
             let known_sum: f32 = hints.iter().sum();
             let missing = hints.iter().filter(|&&w| w <= 0.0).count();
             let fill = ((table_target.unwrap_or(avail) - known_sum).max(16.0) / missing.max(1) as f32).max(16.0);
             hints.into_iter().map(|w| if w > 0.0 { w } else { fill }).collect()
+        };
+        if let Some(target) = table_target {
+            let scale = target / grid.iter().sum::<f32>().max(1.0);
+            grid.iter_mut().for_each(|g| *g *= scale);
         }
+        grid
     };
-    let total: f32 = grid.iter().sum();
-    let target = if shrunk_to_words { total } else { table_target.unwrap_or(total) };
-    let allow_overflow = t.props.fixed_layout || (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0);
-    // (A negative indent leaves more room.)
-    let limit = grid_avail + if table_target.is_some() { 0.0 } else { (grown_max - room_for_grid).max(0.0) };
-    let scale = if !allow_overflow && target > limit + 0.5 {
-        limit / target
-    } else {
-        1.0
-    } * (target / total.max(1.0));
-    for g in &mut grid {
-        *g *= scale;
-    }
     let width: f32 = grid.iter().sum();
     let mut col_x = vec![0.0f32; ncols + 1];
     for i in 0..ncols {
@@ -1154,7 +1029,7 @@ fn layout_table_inner(
             items,
         });
     }
-    TableOut { x, float_shift, rows: out, edges: col_x, scale }
+    TableOut { x, float_shift, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split
@@ -1287,11 +1162,154 @@ fn text_indents(doc: &Document, g: &ParaGeom, label: Option<&Label>) -> (f32, f3
     (past_label(g.left + g.first), g.left, g.right.max(0.0))
 }
 
-/// Per grid column, the widest unbreakable word and the widest single line of its one-column
-/// cells, padding included: what Word's autofit layout sizes columns by. A float text wraps around
+/// The table's own cell margins (top, left, bottom, right), or its style's.
+fn cell_margins(doc: &Document, t: &Table) -> (f32, f32, f32, f32) {
+    let m = t.props.cell_margins;
+    let style = t.props.style.as_deref().or_else(|| doc.styles.default_of(StyleKind::Table).map(|s| &*s.id));
+    let sm = style.and_then(|s| doc.styles.table_style(s).1).map(|s| s.cell_margins).unwrap_or_default();
+    (
+        units::twips_to_pt(m.top.or(sm.top).unwrap_or(0)),
+        side_margin(m.left.or(sm.left).unwrap_or(0)),
+        units::twips_to_pt(m.bottom.or(sm.bottom).unwrap_or(0)),
+        side_margin(m.right.or(sm.right).unwrap_or(0)),
+    )
+}
+
+/// The width of the columns a row leaves out at an end (`w:wBefore`, `w:wAfter`), and whether it is
+/// in percent.
+fn skipped_width(row: &Row, name: &str) -> Option<(f32, bool)> {
+    let tag = row.props.extra.as_deref()?.split('<').find(|t| t.split_whitespace().next() == Some(name))?;
+    let attr = |a: &str| tag.split_once(a)?.1.split('"').nth(1);
+    let w = attr(" w:w=")?.parse::<f32>().ok().filter(|&w| w > 0.0)?;
+    match attr("w:type=") {
+        Some("dxa") | None => Some((w, false)),
+        Some("pct") => Some((w, true)),
+        _ => None,
+    }
+}
+
+fn column_count(t: &Table) -> usize {
+    let count = |r: &Row| r.props.grid_before as usize + r.cells.iter().map(|c| c.span()).sum::<usize>() + r.props.grid_after as usize;
+    t.rows.iter().map(count).max().unwrap_or(1).max(1)
+}
+
+/// What Word's autofit layout sizes a column, or the cells across several, by.
+#[derive(Clone, Copy, Debug, Default)]
+struct ColWidth {
+    /// The widest unbreakable word, padding included.
+    min: f32,
+    /// The widest single line, padding included.
+    max: f32,
+    /// The widest `w:tcW` in points, and as a share of the table.
+    dxa: f32,
+    pct: f32,
+}
+
+impl ColWidth {
+    fn join(&mut self, o: ColWidth) {
+        *self = ColWidth { min: self.min.max(o.min), max: self.max.max(o.max), dxa: self.dxa.max(o.dxa), pct: self.pct.max(o.pct) };
+    }
+
+    /// The width the column has where there is room for it.
+    fn pref(&self) -> f32 {
+        if self.dxa > 0.0 { self.dxa.max(self.min) } else { self.max.max(self.min) }
+    }
+}
+
+/// Moves the widths `w` from their minimums towards `to` by equal shares of the way there, to add up
+/// to `room` more.
+fn widen(w: &mut [f32], to: impl Fn(usize) -> Option<f32>, room: &mut f32) {
+    let ways: Vec<f32> = (0..w.len()).map(|i| to(i).map_or(0.0, |t| (t - w[i]).max(0.0))).collect();
+    let sum: f32 = ways.iter().sum();
+    if sum > 0.0 && *room > 0.0 {
+        let share = (*room / sum).min(1.0);
+        for (w, way) in w.iter_mut().zip(ways) {
+            *w += way * share;
+        }
+        *room -= sum * share;
+    }
+}
+
+/// The widths of an autofit table's columns, for its preferred width and the most it may take on its
+/// own. `w:tblGrid` has no say in them (measured in Word).
+fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f32> {
+    let (cols, pad) = (&cols.0, cols.1);
+    let mut w: Vec<f32> = cols.iter().map(|c| c.min).collect();
+    let words: f32 = w.iter().sum();
+    let shares: f32 = cols.iter().map(|c| c.pct).sum();
+    let table = target.unwrap_or_else(|| {
+        // As wide as its columns, with those in percent wide enough for their share.
+        let sum: f32 = cols.iter().map(ColWidth::pref).sum();
+        let others: f32 = cols.iter().filter(|c| c.pct == 0.0).map(ColWidth::pref).sum();
+        let of_share = cols.iter().filter(|c| c.pct > 0.0).map(|c| c.pref() / c.pct).fold(0.0, f32::max);
+        let rest = if shares == 0.0 || others == 0.0 {
+            0.0
+        } else if shares < 0.999 {
+            others / (1.0 - shares)
+        } else {
+            room
+        };
+        sum.max(of_share).max(rest).min(room)
+    });
+    if words >= table {
+        // The words of a table never break before it fills the page; then they all shrink alike,
+        // unless it is to be wider than that.
+        if words > room && table < room + 0.01 {
+            let pads = pad * cols.len() as f32;
+            let share = ((room - pads) / (words - pads).max(1.0)).max(0.0);
+            w.iter_mut().for_each(|w| *w = pad + (*w - pad).max(0.0) * share);
+        }
+        return w;
+    }
+    let mut left = table - words;
+    // Shares over a whole table are cut off.
+    let mut whole = 1.0f32;
+    let pct: Vec<f32> = cols
+        .iter()
+        .map(|c| {
+            let p = c.pct.min(whole);
+            whole -= p;
+            p
+        })
+        .collect();
+    widen(&mut w, |i| (cols[i].pct > 0.0).then_some(pct[i] * table), &mut left);
+    widen(&mut w, |i| (cols[i].pct == 0.0 && cols[i].dxa > 0.0).then_some(cols[i].dxa), &mut left);
+    let auto = |i: usize| cols[i].pct == 0.0 && cols[i].dxa == 0.0;
+    widen(&mut w, |i| auto(i).then_some(cols[i].max), &mut left);
+    if left > 0.0 {
+        // Room to spare goes to the columns without a width, else to those in points, else to all.
+        let mut to: Vec<usize> = (0..w.len()).filter(|&i| auto(i)).collect();
+        if to.is_empty() {
+            to = (0..w.len()).filter(|&i| cols[i].pct == 0.0).collect();
+        }
+        if to.is_empty() {
+            to = (0..w.len()).collect();
+        }
+        let sum: f32 = to.iter().map(|&i| w[i]).sum();
+        for i in to {
+            w[i] += left * w[i] / sum.max(0.01);
+        }
+    }
+    w
+}
+
+/// The least and the widest a table in a cell may be.
+fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, page_info: Option<&crate::fields::PageInfo>, page_w: f32) -> (f32, f32) {
+    let width = (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0).then(|| units::twips_to_pt(t.props.width.w));
+    let (cols, _) = autofit_columns(eng, doc, t, &[], column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX);
+    let style = t.props.style.as_deref().and_then(|s| doc.styles.table_style(s).1);
+    let line = |own: Option<Border>, style: Option<Border>| own.or(style).filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width) / 2.0;
+    let (own, sb) = (t.props.borders.unwrap_or_default(), style.as_ref().and_then(|s| s.borders).unwrap_or_default());
+    let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
+    let min = cols.iter().map(|c| c.min).sum::<f32>().max(width.unwrap_or(0.0)) + around;
+    let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum()) + around;
+    (min, max)
+}
+
+/// The columns of an autofit table, and the usual padding of their cells. A float text wraps around
 /// is like a word, except that it never squeezes the other columns' words out of `room`.
 #[allow(clippy::too_many_arguments)]
-fn content_widths(
+fn autofit_columns(
     eng: &mut Engine,
     doc: &Document,
     t: &Table,
@@ -1302,20 +1320,28 @@ fn content_widths(
     page_info: Option<&crate::fields::PageInfo>,
     page_w: f32,
     room: f32,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Vec<ColWidth>, f32) {
     let mut float_w = vec![0.0f32; ncols];
+    let spacing = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map_or(0.0, |v| units::twips_to_pt(v.max(0)));
     let mut counter = counter.clone();
-    let mut min_w = vec![12.0f32; ncols];
-    let mut pref_w = vec![12.0f32; ncols];
-    for (row, styled) in t.rows.iter().zip(styled) {
+    let mut cols = vec![ColWidth::default(); ncols];
+    let mut spans: Vec<(std::ops::Range<usize>, ColWidth)> = Vec::new();
+    for (ri, row) in t.rows.iter().enumerate() {
         let mut col = row.props.grid_before as usize;
-        for (cell, (_, styled)) in row.cells.iter().zip(styled) {
-            let blocks = styled.as_deref().unwrap_or(&cell.blocks);
+        for (ci, cell) in row.cells.iter().enumerate() {
+            let blocks = styled.get(ri).and_then(|r| r[ci].1.as_deref()).unwrap_or(&cell.blocks);
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-            if span == 1 && col < ncols {
+            if col < ncols {
                 let ml = cell.props.margins.left.map_or(margins.1, side_margin);
                 let mr = cell.props.margins.right.map_or(margins.3, side_margin);
-                let pad = ml + mr;
+                let pad = ml + mr + spacing * if col == 0 { 2.0 } else { 1.0 } + spacing * if col + span >= ncols { 2.0 } else { 1.0 };
+                let own = &cell.props.width;
+                let mut cw = ColWidth { min: pad + 0.25, max: pad + 0.25, ..Default::default() };
+                match own.kind {
+                    WidthType::Dxa if own.w > 0 => cw.dxa = units::twips_to_pt(own.w),
+                    WidthType::Pct if own.w > 0 => cw.pct = own.w as f32 / 5000.0,
+                    _ => {}
+                }
                 if cell.props.text_dir != TextDirection::Horizontal {
                     // Turned text runs vertically, so lines stack across the column width:
                     // each paragraph contributes its single-line height (plus spacing) rather
@@ -1332,27 +1358,20 @@ fn content_widths(
                     }
                     h += prev_after;
                     eng.shaper.vertical = false;
-                    min_w[col] = min_w[col].max(h + pad);
-                    pref_w[col] = pref_w[col].max(h + pad);
-                    col += span;
-                    continue;
+                    cw.min = cw.min.max(h + pad);
+                    cw.max = cw.max.max(h + pad);
                 }
-                for b in blocks {
+                for b in blocks.iter().filter(|_| cell.props.text_dir == TextDirection::Horizontal) {
                     match b {
                         Block::Table(nt) => {
-                            let nw = match nt.props.width.kind {
-                                WidthType::Dxa if nt.props.width.w > 0 => units::twips_to_pt(nt.props.width.w),
-                                _ => nt.grid.iter().map(|&g| units::twips_to_pt(g)).sum::<f32>(),
-                            };
-                            if nw > 0.0 {
-                                min_w[col] = min_w[col].max(nw + pad);
-                                pref_w[col] = pref_w[col].max(nw + pad);
-                            }
+                            let (min, max) = nested_width(eng, doc, nt, &counter, page_info, page_w);
+                            cw.min = cw.min.max(min + pad);
+                            cw.max = cw.max.max(max + pad);
                         }
                         Block::Para(p) => {
                         let float = widest_cell_float(eng, doc, p, page_w);
-                        if float > 0.0 {
-                            float_w[col] = float_w[col].max(float + ml + mr);
+                        if float > 0.0 && span == 1 {
+                            float_w[col] = float_w[col].max(float + pad);
                         }
                         let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
                         let mut line_w = 0.0f32;
@@ -1397,20 +1416,94 @@ fn content_widths(
                         best_line = best_line.max(line_at + line_w);
                         best_word = best_word.max(word_at + word_w);
                         // Side borders add nothing: a column holds its text exactly (measured in Word).
-                        pref_w[col] = pref_w[col].max(best_line + right + pad);
-                        min_w[col] = min_w[col].max(best_word + right + pad);
+                        cw.max = cw.max.max(best_line + right + pad);
+                        cw.min = cw.min.max(best_word + right + pad);
                         }
                     }
+                }
+                if span == 1 {
+                    cols[col].join(cw);
+                } else {
+                    spans.push((col..col + span, cw));
                 }
             }
             col += span;
         }
     }
-    let words: f32 = min_w.iter().sum();
-    for i in 0..ncols {
-        let float = float_w[i].min(room - (words - min_w[i]));
-        min_w[i] = min_w[i].max(float);
-        pref_w[i] = pref_w[i].max(float);
+    // The columns a row leaves out.
+    for row in &t.rows {
+        for (name, n, after) in [("w:wBefore", row.props.grid_before, false), ("w:wAfter", row.props.grid_after, true)] {
+            let n = (n as usize).min(ncols);
+            let Some((w, pct)) = skipped_width(row, name).filter(|_| n > 0) else { continue };
+            let w = if pct { ColWidth { pct: w / 5000.0, ..Default::default() } } else { ColWidth { dxa: w / 20.0, ..Default::default() } };
+            let r = if after { ncols - n..ncols } else { 0..n };
+            if n == 1 { cols[r.start].join(w) } else { spans.push((r, w)) }
+        }
     }
-    (min_w, pref_w)
+    spans.sort_by_key(|(r, _)| r.len());
+    // Spanned columns with no width of their own get what the others leave of their cells'.
+    let own: Vec<bool> = cols.iter().map(|c| c.dxa == 0.0 && c.pct == 0.0 && c.max == 0.0).collect();
+    loop {
+        let mut found = false;
+        for (r, cell) in spans.iter().filter(|(_, c)| c.dxa > 0.0) {
+            let mut open = r.clone().filter(|&i| own[i] && cols[i].dxa == 0.0);
+            if let (Some(i), None) = (open.next(), open.next()) {
+                let extra = cell.dxa - cols[r.clone()].iter().map(|c| c.dxa).sum::<f32>();
+                if extra > 0.0 {
+                    cols[i].dxa = extra;
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            // Several at once share it.
+            let some = spans.iter().filter(|(_, c)| c.dxa > 0.0).find_map(|(r, cell)| {
+                let open: Vec<usize> = r.clone().filter(|&i| own[i] && cols[i].dxa == 0.0).collect();
+                let extra = cell.dxa - cols[r.clone()].iter().map(|c| c.dxa).sum::<f32>();
+                (open.len() > 1 && extra > 0.0).then_some((open, extra))
+            });
+            let Some((open, extra)) = some else { break };
+            for &i in &open {
+                cols[i].dxa = extra / open.len() as f32;
+            }
+        }
+    }
+    // What a cell across several columns needs over theirs is shared out by their widths.
+    for (r, cell) in spans {
+        let cols = &mut cols[r];
+        let unsized_ = |c: &ColWidth| c.dxa == 0.0 && c.pct == 0.0;
+        // Shares `need` out among the columns `which` by their widths.
+        let share = |cols: &mut [ColWidth], need: f32, which: fn(&ColWidth) -> bool, get: fn(&mut ColWidth) -> &mut f32| {
+            let of: f32 = cols.iter_mut().map(|c| *get(c)).sum();
+            let sum: f32 = cols.iter().filter(|c| which(c)).map(ColWidth::pref).sum();
+            let n = cols.iter().filter(|c| which(c)).count() as f32;
+            if need > of {
+                for c in cols.iter_mut().filter(|c| which(c)) {
+                    let part = if sum > 0.0 { c.pref() / sum } else { 1.0 / n };
+                    *get(c) += (need - of) * part;
+                }
+            }
+        };
+        if cell.dxa > 0.0 && cols.iter().all(|c| c.pct == 0.0) {
+            let extra = cell.dxa - cols.iter().map(|c| if unsized_(c) { c.max } else { c.dxa }).sum::<f32>();
+            if extra > 0.0 {
+                match cols.iter_mut().rfind(|c| !unsized_(c)) {
+                    Some(c) => c.dxa += extra,
+                    None => share(cols, cell.dxa, |_| true, |c| &mut c.max),
+                }
+            }
+        }
+        share(cols, cell.pct, |c| c.pct == 0.0, |c| &mut c.pct);
+        share(cols, cell.min, |_| true, |c| &mut c.min);
+        if cols.iter().all(unsized_) {
+            share(cols, cell.max, |_| true, |c| &mut c.max);
+        }
+    }
+    let words: f32 = cols.iter().map(|c| c.min).sum();
+    for (c, float) in cols.iter_mut().zip(float_w) {
+        let float = float.min(room - (words - c.min));
+        c.min = c.min.max(float);
+        c.max = c.max.max(float);
+    }
+    (cols, margins.1 + margins.3)
 }
