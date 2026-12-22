@@ -50,7 +50,11 @@ jobs:
           shared-key: release
 
       - name: Test (model, layout, formats)
-        run: cargo test --locked -p quire-model -p quire-layout -p quire-formats
+        run: |
+          # CJK and equation layout tests need the CJK and math fonts Quire substitutes for Word's.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-libertinus >/dev/null
+          cargo test --locked -p quire-model -p quire-layout -p quire-formats
 
       - name: Build
         run: cargo zigbuild --locked --release -p quire -p quire-cli --features quire/tooling --target "${TARGET}.${GLIBC}"

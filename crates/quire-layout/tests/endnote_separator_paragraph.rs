@@ -40,12 +40,25 @@ fn notes(d: &Document) -> Vec<(Vec<[f32; 4]>, Vec<f32>)> {
         .collect()
 }
 
+/// The separator sits at Times New Roman's own strikeout position, so these Word numbers only
+/// hold with the real font (Liberation Serif's is 0.7pt lower).
+fn has_times() -> bool {
+    let ok = FontSystem::new().is_installed("Times New Roman");
+    if !ok {
+        eprintln!("skipped: Times New Roman is not installed");
+    }
+    ok
+}
+
 fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 0.25, "{a} vs {b}");
 }
 
 #[test]
 fn separator_takes_its_paragraphs_height_and_position() {
+    if !has_times() {
+        return;
+    }
     let mut d = doc(1);
     let p = &notes(&d)[0];
     let [x, y, w, h] = p.0[0];
@@ -67,6 +80,9 @@ fn separator_takes_its_paragraphs_height_and_position() {
 
 #[test]
 fn notes_run_over_beneath_the_continuation_separator() {
+    if !has_times() {
+        return;
+    }
     // 44 lines leave room for the separator and the note's first line.
     let p = notes(&doc(44));
     assert_eq!((p[0].1.len(), p[1].1.len()), (1, 1));
