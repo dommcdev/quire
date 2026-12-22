@@ -58,6 +58,11 @@ pub struct ParaGeom {
     /// Document line grid pitch in points (`w:docGrid`); 0 = no grid. Set by the paginator for
     /// body paragraphs that snap to it.
     pub grid: f32,
+    /// Extra horizontal character spacing in points under `w:docGrid w:type="linesAndChars"`.
+    pub char_space: f32,
+    /// Horizontal character grid pitch in points under `w:docGrid w:type="linesAndChars"`
+    /// (`Normal` font size + `char_space`; 0 = no character grid).
+    pub char_grid: f32,
 }
 
 impl ParaGeom {
@@ -104,6 +109,8 @@ impl ParaGeom {
             tab_over_margin: settings.tab_over_margin || (settings.compat_mode != 0 && settings.compat_mode < 15),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
+            char_space: 0.0,
+            char_grid: 0.0,
         };
         // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
         if bidi {
@@ -400,10 +407,23 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
-    let mut advs: Vec<f32> = cl.iter().map(|c| c.adv).collect();
+    let mut advs: Vec<f32> = cl
+        .iter()
+        .map(|c| {
+            if geom.char_space != 0.0 && matches!(c.kind, Kind::Text | Kind::Space) && !shaped.styles[c.style as usize].hidden {
+                (c.adv + geom.char_space).max(0.0)
+            } else {
+                c.adv
+            }
+        })
+        .collect();
     let mut tab_leaders: Vec<(usize, TabLeader)> = Vec::new();
     let mut lines: Vec<LineBox> = Vec::new();
-    let full_right = (width - geom.right).max(geom.left + 1.0);
+    let mut full_right = (width - geom.right).max(geom.left + 1.0);
+    if geom.char_grid > 0.0 {
+        let cols = (full_right / geom.char_grid).floor().max(1.0);
+        full_right = (cols * geom.char_grid).max(geom.left + 1.0);
+    }
     let mut label_place = None;
 
     let mut i = 0usize;
@@ -980,7 +1000,7 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
             *x = width - *x - lb.width;
         }
     }
-    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute);
+    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, lead, height: top }
 }
 
@@ -1242,10 +1262,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && shaped.styles[c.style as usize].underline != Underline::None
                 && shaped.styles[c.style as usize].highlight.is_none();
             let breaks_frag = match c.kind {
-                Kind::Text => false,
-                // A stretched or compressed (justified) space ends its fragment so the next word
-                // starts at its x.
-                Kind::Space => (advs[k] - c.adv).abs() > 0.01,
+                Kind::Text | Kind::Space => (advs[k] - c.adv).abs() > 0.01,
                 _ => true,
             };
             if (c.kind == Kind::Tab || is_ptab(shaped, c))
@@ -1290,8 +1307,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
-            let soft_hyphen = shaped.text[c.start as usize..].starts_with('\u{00AD}');
-            if style_hidden || skip_trail_ul || soft_hyphen || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
+            // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
+            let invisible = shaped.text[c.start as usize..].starts_with(['\u{00AD}', quire_model::PAGE_BREAK, quire_model::COLUMN_BREAK]);
+            if style_hidden || skip_trail_ul || invisible || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }

@@ -43,6 +43,61 @@ fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
     }
 }
 
+fn fill_rect_rgba(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
+    let a = (rgba & 0xFF) as f32 / 255.0;
+    if a <= 0.0 {
+        return;
+    }
+    let Some(r) = Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)) else { return };
+    let mut pb = PathBuilder::new();
+    pb.push_rect(r);
+    if let Some(p) = pb.finish() {
+        let c = rgb::Color::new((rgba >> 24) as u8, (rgba >> 16) as u8, (rgba >> 8) as u8);
+        let opacity = NormalizedF32::new(a.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE);
+        s.set_fill(Some(Fill { paint: c.into(), opacity, ..Default::default() }));
+        s.draw_path(&p);
+    }
+}
+
+/// One pass of a separable box blur on a `w × h` single-channel buffer.
+fn box_blur_1d(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horiz: bool) {
+    if r == 0 || w == 0 || h == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let win = (2 * r + 1) as f32;
+    if horiz {
+        for y in 0..h {
+            let row = y * w;
+            let mut sum = 0.0f32;
+            for k in 0..=r {
+                sum += src[row + k.min(w - 1)];
+            }
+            sum += src[row] * r as f32;
+            for x in 0..w {
+                dst[row + x] = sum / win;
+                let add = src[row + (x + r + 1).min(w - 1)];
+                let sub = src[row + x.saturating_sub(r)];
+                sum += add - sub;
+            }
+        }
+    } else {
+        for x in 0..w {
+            let mut sum = 0.0f32;
+            for k in 0..=r {
+                sum += src[k.min(h - 1) * w + x];
+            }
+            sum += src[x] * r as f32;
+            for y in 0..h {
+                dst[y * w + x] = sum / win;
+                let add = src[(y + r + 1).min(h - 1) * w + x];
+                let sub = src[y.saturating_sub(r) * w + x];
+                sum += add - sub;
+            }
+        }
+    }
+}
+
 impl Ctx<'_> {
     fn font(&mut self, f: &parley::FontData) -> Option<Font> {
         let key = (f.data.id(), f.index);
@@ -55,6 +110,17 @@ impl Ctx<'_> {
         Some(font)
     }
 
+    fn decode_media(&self, media: &Arc<str>) -> Option<(u32, u32, Vec<u8>)> {
+        let bytes = &self.doc.media(media)?.data;
+        if quire_formats::metafile::is_metafile(bytes) {
+            quire_formats::metafile::raster_fallback(bytes, 4.0, 3000)
+        } else if bytes.windows(4).take(512).any(|w| w == b"<svg") {
+            quire_formats::metafile::rasterize(bytes, 4.0, 3000)
+        } else {
+            quire_formats::metafile::decode_raster(bytes)
+        }
+    }
+
     /// A picture with colour adjustments: decoded, adjusted and kept under its own key.
     fn adjusted(&mut self, media: &Arc<str>, adjust: &quire_model::ImageAdjust) -> Option<Image> {
         if adjust.is_identity() {
@@ -64,15 +130,7 @@ impl Ctx<'_> {
         if let Some(i) = self.images.get(&key) {
             return i.clone();
         }
-        let bytes = &self.doc.media(media)?.data;
-        let raw = if quire_formats::metafile::is_metafile(bytes) {
-            quire_formats::metafile::raster_fallback(bytes, 4.0, 3000)
-        } else if bytes.windows(4).take(512).any(|w| w == b"<svg") {
-            quire_formats::metafile::rasterize(bytes, 4.0, 3000)
-        } else {
-            quire_formats::metafile::decode_raster(bytes)
-        };
-        let img = raw.map(|(w, h, mut px)| {
+        let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
             Image::from_rgba8(px, w, h)
         });
@@ -341,9 +399,118 @@ impl Ctx<'_> {
         }
     }
 
+    /// Draws a DrawingML outer shadow (`a:outerShdw`) behind a picture.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_image_shadow(
+        &mut self,
+        s: &mut Surface,
+        media: &Arc<str>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        crop: [f32; 4],
+        adjust: &quire_model::ImageAdjust,
+        sh: quire_model::ShapeShadow,
+    ) {
+        let (sx, sy, sw, sh_h) = sh.rect(x, y, w, h);
+        let sh_alpha = ((sh.color & 0xFF) as f32 / 255.0) * (1.0 - adjust.transparency.clamp(0.0, 1.0));
+        if sw <= 0.1 || sh_h <= 0.1 || sh_alpha <= 0.0 {
+            return;
+        }
+        let Some((rw, rh, px)) = self.decode_media(media) else {
+            let rgba = (sh.color & 0xFFFF_FF00) | (sh_alpha * 255.0).round() as u32;
+            fill_rect_rgba(s, sx, sy, sw, sh_h, rgba);
+            return;
+        };
+        let (rw, rh) = (rw as usize, rh as usize);
+        if rw == 0 || rh == 0 {
+            return;
+        }
+        let cx0 = ((crop[0].clamp(0.0, 0.99)) * rw as f32).floor() as usize;
+        let cy0 = ((crop[1].clamp(0.0, 0.99)) * rh as f32).floor() as usize;
+        let cx1 = (((1.0 - crop[2]).clamp(0.01, 1.0)) * rw as f32).ceil() as usize;
+        let cy1 = (((1.0 - crop[3]).clamp(0.01, 1.0)) * rh as f32).ceil() as usize;
+        let (cx1, cy1) = (cx1.clamp(cx0 + 1, rw), cy1.clamp(cy0 + 1, rh));
+        let (cw, ch) = (cx1 - cx0, cy1 - cy0);
+
+        let mut has_alpha = false;
+        for row in cy0..cy1 {
+            for col in cx0..cx1 {
+                if px[(row * rw + col) * 4 + 3] < 250 {
+                    has_alpha = true;
+                    break;
+                }
+            }
+            if has_alpha {
+                break;
+            }
+        }
+        if !has_alpha && sh.blur <= 0.5 {
+            let rgba = (sh.color & 0xFFFF_FF00) | (sh_alpha * 255.0).round() as u32;
+            fill_rect_rgba(s, sx, sy, sw, sh_h, rgba);
+            return;
+        }
+
+        // Build a compact alpha silhouette (with optional Gaussian blur) for transparent or soft shadows.
+        let max_dim = 256usize;
+        let (mut bw, mut bh) = if cw.max(ch) > max_dim {
+            let scale = max_dim as f32 / cw.max(ch) as f32;
+            (((cw as f32 * scale).round() as usize).max(1), ((ch as f32 * scale).round() as usize).max(1))
+        } else {
+            (cw, ch)
+        };
+        if sh.blur > 0.5 && bw.max(bh) < 96 {
+            let scale = 96.0 / bw.max(bh) as f32;
+            bw = ((bw as f32 * scale).round() as usize).max(1);
+            bh = ((bh as f32 * scale).round() as usize).max(1);
+        }
+        let (rx, ry, pad_x, pad_y) = if sh.blur > 0.5 {
+            let rx = ((sh.blur * 0.45 * bw as f32 / sw).round() as usize).clamp(1, 24);
+            let ry = ((sh.blur * 0.45 * bh as f32 / sh_h).round() as usize).clamp(1, 24);
+            (rx, ry, (rx * 3).min(48), (ry * 3).min(48))
+        } else {
+            (0, 0, 0, 0)
+        };
+        let (tw, th) = (bw + pad_x * 2, bh + pad_y * 2);
+        let mut alpha = vec![0.0f32; tw * th];
+        for y_i in 0..bh {
+            let src_y = cy0 + (y_i * ch / bh).min(ch - 1);
+            for x_i in 0..bw {
+                let src_x = cx0 + (x_i * cw / bw).min(cw - 1);
+                alpha[(y_i + pad_y) * tw + (x_i + pad_x)] = px[(src_y * rw + src_x) * 4 + 3] as f32 / 255.0;
+            }
+        }
+        if rx > 0 || ry > 0 {
+            let mut tmp = vec![0.0f32; tw * th];
+            for _ in 0..3 {
+                box_blur_1d(&alpha, &mut tmp, tw, th, rx, true);
+                box_blur_1d(&tmp, &mut alpha, tw, th, ry, false);
+            }
+        }
+        let (cr, cg, cb) = ((sh.color >> 24) as u8, (sh.color >> 16) as u8, (sh.color >> 8) as u8);
+        let mut out = Vec::with_capacity(tw * th * 4);
+        for a in alpha {
+            out.extend_from_slice(&[cr, cg, cb, (a * sh_alpha * 255.0).round().clamp(0.0, 255.0) as u8]);
+        }
+        let pad_pt_x = pad_x as f32 * sw / bw as f32;
+        let pad_pt_y = pad_y as f32 * sh_h / bh as f32;
+        let draw_w = (sw + pad_pt_x * 2.0).max(0.1);
+        let draw_h = (sh_h + pad_pt_y * 2.0).max(0.1);
+        if let Some(size) = Size::from_wh(draw_w, draw_h) {
+            let img = Image::from_rgba8(out, tw as u32, th as u32);
+            s.push_transform(&Transform::from_translate(sx - pad_pt_x, sy - pad_pt_y));
+            s.draw_image(img, size);
+            s.pop();
+        }
+    }
+
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
     #[allow(clippy::too_many_arguments)]
     fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust) {
+        if let Some(sh) = adjust.shadow {
+            self.draw_image_shadow(s, media, x, y, w, h, crop, adjust, sh);
+        }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
         let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
@@ -459,7 +626,7 @@ impl Ctx<'_> {
             let lw = part.line_w.max(0.25);
             if let Some(shadow) = part.effects.shadow {
                 for c in paths.iter().flatten() {
-                    let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| [p[0] + shadow.dx, p[1] + shadow.dy]).collect();
+                    let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| shadow.transform_point(p[0], p[1], pw, ph)).collect();
                     if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
                         draw_poly(s, &shifted, true, Some(shadow.color), None);
                     } else if c.stroke && part.line.is_some() {

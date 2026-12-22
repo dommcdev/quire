@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["cambria", "consolas", "tahoma", "pmingliu"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
@@ -17,6 +17,7 @@ pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
 pub(crate) fn english_name(name: &str) -> &str {
     match name {
         "宋体" | "新宋体" | "NSimSun" => "SimSun",
+        "新細明體" | "細明體" | "MingLiU" => "PMingLiU",
         "微软雅黑" => "Microsoft YaHei",
         "微軟正黑體" => "Microsoft JhengHei",
         "맑은 고딕" => "Malgun Gothic",
@@ -41,6 +42,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         // Tahoma has no italics: Word slants the upright faces.
         ("tahoma", false, _) => &tahoma::REGULAR,
         ("tahoma", true, _) => &tahoma::BOLD,
+        ("pmingliu", _, _) => return None,
         (k, b, i) => crate::metric_tables::lookup(k)?.1[b as usize + 2 * i as usize],
     };
     let c = u16::try_from(ch as u32).ok()?;
@@ -53,6 +55,8 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         "cambria" => cambria::VERTICAL,
         "consolas" => consolas::VERTICAL,
         "tahoma" => tahoma::VERTICAL,
+        // PMingLiU/MingLiU share SimSun/MS Mincho's 1.3x CJK line height (measured in Word).
+        "pmingliu" => (2067, 595),
         k => crate::metric_tables::lookup(k)?.0,
     };
     Some((a as f32 / 2048.0, d as f32 / 2048.0))

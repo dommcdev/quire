@@ -43,6 +43,14 @@ pub struct ParaPlace {
 }
 
 impl ParaPlace {
+    fn layout_offset(&self, pos: &Pos) -> usize {
+        let joins = &self.layout.shaped.joins;
+        if joins.is_empty() || pos.path == self.path {
+            return pos.off();
+        }
+        pos.off() + joins[(pos.path[0] - self.path[0] - 1) as usize]
+    }
+
     pub fn line_top(&self, i: usize) -> f32 {
         self.oy + self.layout.lines[i].top
     }
@@ -307,7 +315,7 @@ impl DocLayout {
         let mut fallback = None;
         for &(page, idx, hf) in list {
             let pp = self.place(page, idx, hf)?;
-            let li = pp.layout.line_of(pos.off());
+            let li = pp.layout.line_of(pp.layout_offset(pos));
             if (pp.lines.start as usize..pp.lines.end as usize).contains(&li) {
                 if hf && let Some(want) = prefer_page
                     && want != page
@@ -325,7 +333,7 @@ impl DocLayout {
     pub fn caret(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<(u32, f32, f32, f32)> {
         let (page, pp, li) = self.locate(pos, prefer_page)?;
         let l = &pp.layout.lines[li];
-        let x = pp.x + pp.layout.caret_x(li, pos.off());
+        let x = pp.x + pp.layout.caret_x(li, pp.layout_offset(pos));
         let top = pp.line_top(li);
         // The caret spans the text's ascent and descent, not the extra line spacing.
         let y = top + (l.baseline - l.ascent).max(0.0);
@@ -362,7 +370,14 @@ impl DocLayout {
         }
         let (pp, li, _) = best?;
         let off = pp.layout.hit(li, x - pp.x);
-        Some(Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 })
+        let mut path = pp.path.clone();
+        let joins = &pp.layout.shaped.joins;
+        let n = joins.partition_point(|&start| start <= off);
+        if n > 0 {
+            path[0] += n as u32;
+            return Some(Pos { story: pp.story, path, offset: (off - joins[n - 1]) as u32 });
+        }
+        Some(Pos { story: pp.story, path, offset: off as u32 })
     }
 
     /// The image whose object character is at `pos` (its `OBJ` byte), where it's drawn.
@@ -552,9 +567,36 @@ struct ShapeKey {
     rev: u64,
     styles: u64,
     vertical: bool,
+    in_cell: bool,
     page_info: u64,
     note_labels: u64,
     field_state: u64,
+}
+
+/// Section document grid settings resolved to points (`w:docGrid`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DocGrid {
+    /// Line pitch (`w:linePitch`); 0 = no line grid.
+    pub line: f32,
+    /// Extra horizontal character spacing (`w:charSpace / 4096`) for `linesAndChars`.
+    pub char_space: f32,
+    /// Horizontal character grid pitch (`Normal` font size + `char_space`) for `linesAndChars`; 0 = none.
+    pub char_pitch: f32,
+}
+
+impl DocGrid {
+    pub(crate) fn for_section(doc: &Document, sect: &Section) -> Self {
+        let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
+        let (char_space, char_pitch) = match sect.char_grid_space() {
+            Some(cs) => {
+                let normal = doc.styles.default_of(StyleKind::Paragraph).map(|s| &*s.id);
+                let sz = doc.styles.resolve_char(normal, &CharProps::default()).size.unwrap_or(20) as f32 / 2.0;
+                (cs, (sz + cs).max(0.0))
+            }
+            None => (0.0, 0.0),
+        };
+        Self { line, char_space, char_pitch }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -563,11 +605,13 @@ struct BreakKey {
     width: u32,
     label: u64,
     bands: u64,
-    grid: u32,
+    grid: [u32; 3],
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
 pub struct Engine {
+    /// Temporary paragraph revision and original body blocks for a style separator chain.
+    joined: Option<(u64, Range<usize>)>,
     pub shaper: Shaper,
     shaped: FxHashMap<ShapeKey, (Arc<Shaped>, u32)>,
     broken: FxHashMap<BreakKey, (Arc<ParaLayout>, u32)>,
@@ -578,7 +622,7 @@ pub struct Engine {
     generation: u32,
     /// Paragraphs (re)shaped during the last layout, for profiling.
     pub last_shaped: usize,
-    /// Laying out a table: Word ignores page breaks inside cells.
+    /// Laying out a table: Word ignores page and column breaks inside cells.
     pub(crate) in_cell: bool,
 }
 
@@ -591,6 +635,7 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Engine {
         Engine {
+            joined: None,
             shaper: Shaper::new(),
             shaped: FxHashMap::default(),
             broken: FxHashMap::default(),
@@ -638,11 +683,10 @@ impl Engine {
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
     ) -> Arc<ParaLayout> {
-        self.para_layout_grid(doc, para, width, label, page_info, bands, 0.0)
+        self.para_layout_grid(doc, para, width, label, page_info, bands, DocGrid::default())
     }
 
-    /// `para_layout_wrapped` on a section's document grid: `grid` is the line pitch in points
-    /// (`w:docGrid w:linePitch`, 0 = no line grid) that body lines snap to.
+    /// `para_layout_wrapped` on a section's document grid (`w:docGrid`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn para_layout_grid(
         &mut self,
@@ -652,7 +696,7 @@ impl Engine {
         label: Option<Label>,
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
-        grid: f32,
+        grid: DocGrid,
     ) -> Arc<ParaLayout> {
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
@@ -666,6 +710,7 @@ impl Engine {
             rev: para.rev,
             styles: doc.styles_rev,
             vertical: self.shaper.vertical,
+            in_cell: self.in_cell,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
             field_state: if has_any_field { self.field_state.hash } else { 0 },
@@ -679,7 +724,9 @@ impl Engine {
             None => {
                 self.last_shaped += 1;
                 let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
-                let s = Arc::new(self.shaper.shape(&shape::ShapeInput {
+                let mut s = self.shaper.shape(&shape::ShapeInput {
+                    sources: self.joined.as_ref().filter(|(rev, _)| *rev == para.rev)
+                        .map_or(&[], |(_, range)| &doc.body[range.clone()]),
                     para,
                     para_style: para_style.as_deref(),
                     doc,
@@ -687,17 +734,16 @@ impl Engine {
                     field_state: &self.field_state,
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
-                }));
-                let s = if self.in_cell && s.clusters.iter().any(|c| c.kind == shape::Kind::PageBreak) {
-                    let mut t = (*s).clone();
-                    for c in t.clusters.iter_mut().filter(|c| c.kind == shape::Kind::PageBreak) {
-                        c.kind = shape::Kind::Text;
-                        c.adv = 0.0;
+                });
+                if self.in_cell {
+                    for c in &mut s.clusters {
+                        if matches!(c.kind, shape::Kind::PageBreak | shape::Kind::ColumnBreak) {
+                            c.kind = shape::Kind::Text;
+                            c.adv = 0.0;
+                        }
                     }
-                    Arc::new(t)
-                } else {
-                    s
-                };
+                }
+                let s = Arc::new(s);
                 self.shaped.insert(skey, (s.clone(), generation));
                 s
             }
@@ -717,7 +763,13 @@ impl Engine {
             }
             h.finish() | 1
         };
-        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash, bands: bands_hash, grid: grid.to_bits() };
+        let bkey = BreakKey {
+            shape: skey,
+            width: width.to_bits(),
+            label: label_hash,
+            bands: bands_hash,
+            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits()],
+        };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
             return l.clone();
@@ -725,8 +777,10 @@ impl Engine {
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
         if props.snap_to_grid != Some(false) {
-            geom.grid = grid;
+            geom.grid = grid.line;
         }
+        geom.char_space = grid.char_space;
+        geom.char_grid = grid.char_pitch;
         let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l

@@ -298,10 +298,9 @@ fn resolve_cell_margins(row: &Pap, own: &Margins) -> Margins {
     }
 }
 
-/// A cell border from a BRC80MayBeNil: `None` when nil or zeroed (unspecified), an invisible
-/// border when it explicitly says none.
+/// A zeroed BRC80 inherits the table border; nil explicitly suppresses it.
 fn cell_brc80(b: &[u8]) -> Option<Border> {
-    if b.len() < 4 || b[..4] == [0xFF; 4] || b[..4] == [0; 4] {
+    if b.len() < 4 || b[..4] == [0; 4] {
         return None;
     }
     Some(decode_brc80(b).unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }))
@@ -340,11 +339,13 @@ fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))
 }
 
 fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
+    let mut physical_align = false;
     for s in sprms(g) {
         let b = s.arg.first().copied().unwrap_or(0);
         let w = i16_at(s.arg, 0) as i32;
         match s.op {
             0x2403 | 0x2461 => {
+                physical_align = s.op == 0x2403;
                 p.props.align = Some(match b {
                     1 => Align::Center,
                     2 => Align::Right,
@@ -582,6 +583,11 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             }
             _ => {}
         }
+    }
+    // sprmPJc80 specifies a physical edge, unlike the direction-relative sprmPJc.
+    // sprmPFBiDi can follow it in the same property list.
+    if physical_align && p.props.bidi == Some(true) {
+        p.props.align = p.props.align.map(|a| a.mirrored(true));
     }
 }
 
@@ -1467,7 +1473,7 @@ impl Ctx<'_> {
             let (dx, dy) = (dx as f32, dy as f32);
             let dist = dx.hypot(dy).round() / 12_700.0;
             let dir = ((dy.atan2(dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() / 60_000.0).to_radians();
-            ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000) }
+            ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000))
         });
         part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
