@@ -423,17 +423,6 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, geom: ParaGeom, widt
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], wrap_after: f32) -> ParaLayout {
-    let math_only = !shaped.clusters.is_empty()
-        && shaped
-            .clusters
-            .iter()
-            .all(|c| matches!(c.kind, Kind::Space | Kind::Object(_)));
-    if let Some(align) = shaped.math_para_align
-        && math_only
-        && shaped.clusters.iter().any(|c| matches!(c.kind, Kind::Object(_)))
-    {
-        geom.align = align;
-    }
     // A right-to-left paragraph is laid out from its start edge, then each line is mirrored.
     let mirrored: Vec<Band>;
     let bands = if geom.bidi {
@@ -816,7 +805,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 seg_right += hyph_w(range.end);
             }
             let free = s_right_edge - seg_right;
-            let shift = match geom.align {
+            // A displayed equation has its line's alignment.
+            let align = match cl[s_start..s_end].first().map(|c| &c.kind) {
+                Some(Kind::Object(k)) => match &shaped.objects[*k as usize] {
+                    ObjBox::Math { display: Some(a), .. } => a.mirrored(geom.bidi),
+                    _ => geom.align,
+                },
+                _ => geom.align,
+            };
+            let shift = match align {
                 Align::Center => free / 2.0,
                 Align::Right => free,
                 _ => 0.0,
@@ -826,7 +823,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 && geom.expand_shift_return
                 && range.end > range.start
                 && cl[range.end - 1].kind == Kind::LineBreak;
-            if geom.align == Align::Distribute && free > EPS && content_end > s_start + 1 {
+            if align == Align::Distribute && free > EPS && content_end > s_start + 1 {
                 // Distributed: the room goes between every two characters after the last tab,
                 // on every line (Word).
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
@@ -842,7 +839,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 }
-            } else if geom.align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
+            } else if align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
@@ -870,7 +867,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
             }
             if idx == 0 {
-                first_start_x += if matches!(geom.align, Align::Justify | Align::Distribute) { 0.0 } else { shift };
+                first_start_x += if matches!(align, Align::Justify | Align::Distribute) { 0.0 } else { shift };
             }
             if s_end > s_start || idx == 0 {
                 right = right.max(seg_right);
@@ -1207,6 +1204,10 @@ fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
 
 /// Where the text starts after a list label at `lx`.
 pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32) -> f32 {
+    // A hidden number takes no room, its tab or space neither (measured in Word).
+    if lb.style.hidden {
+        return lx;
+    }
     let x = lx + lb.width;
     // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
     // An empty label takes its tab only under a first-line or hanging indent (measured

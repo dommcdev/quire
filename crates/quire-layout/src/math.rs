@@ -749,7 +749,11 @@ impl MathCx<'_> {
                         inner.push_right(s, size * 0.05);
                         inner.w += size * 0.05;
                     }
-                    let b = self.row(e, size);
+                    let mut b = self.row(e, size);
+                    if e.children.is_empty() {
+                        // The box to fill in keeps its room though it isn't printed (measured in Word).
+                        b.w = size * 0.92;
+                    }
                     inner.push_right(b, 0.0);
                 }
                 // Fence height follows the enclosed ink around the math axis, independently
@@ -1376,8 +1380,9 @@ fn run_size(run: &Node) -> Option<f32> {
     (half_points > 0).then_some(f32::from(half_points) / 2.0)
 }
 
-/// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`.
-pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalone: bool) -> Option<MathBox> {
+/// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`: displayed on a
+/// line of its own, or in a line of text.
+pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed: bool) -> Option<MathBox> {
     let root = parse(xml)?;
     let family = shaper.fonts.resolve("Cambria Math");
     // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
@@ -1389,15 +1394,13 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalon
         base.line_size = size;
     }
     let size = base.size;
-    // A standalone `m:oMath` in a paragraph (no surrounding text) is displayed like `m:oMathPara`.
-    let inline = root.name == "m:oMath" && !standalone;
-    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline, cramped: false };
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
     b.parts.iter_mut().for_each(|p| p.0 += pad);
     b.w += pad * 2.0;
-    if root.name == "m:oMathPara" {
+    if displayed {
         let jc = root.child("m:oMathParaPr").and_then(|p| p.val("m:jc")).unwrap_or("center");
         b.display_align = Some(match jc {
             "left" => quire_model::Align::Left,

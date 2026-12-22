@@ -353,7 +353,7 @@ fn equations_lay_out_as_math() {
         w,
         asc,
         desc,
-        parts,
+        parts, ..
     }) = pp.layout.shaped.objects.first()
     else {
         panic!("not laid out as math")
@@ -656,7 +656,10 @@ fn multiple_omml_objects_in_a_math_only_paragraph_are_centered() {
     else {
         unreachable!()
     };
-    assert_eq!(pp.layout.geom.align, Align::Center);
+    let (first, last) = (&pp.layout.objs[0], &pp.layout.objs[1]);
+    let ObjBox::Math { w, .. } = &pp.layout.shaped.objects[1] else { unreachable!() };
+    let middle = (first.x + last.x + w) / 2.0;
+    assert!((middle - pp.layout.width / 2.0).abs() < 0.1, "{middle}");
 }
 
 /// Paragraph borders keep their width and padding clear of the text, and consecutive
@@ -4965,8 +4968,8 @@ fn text_box_text_clears_half_the_outline() {
 /// stands shorter than the same fraction displayed on its own line.
 #[test]
 fn inline_fractions_take_the_script_size() {
-    let height = |xml: &str| {
-        let mut d = doc(&[("Let ", None)]);
+    let height = |before: &str, xml: &str| {
+        let mut d = doc(&[(before, None)]);
         single(&mut d, "Arial", 22);
         if let Block::Para(p) = &mut d.body[0] {
             let p = Arc::make_mut(p);
@@ -4978,8 +4981,8 @@ fn inline_fractions_take_the_script_size() {
     };
     let f = r#"<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>"#;
     let ns = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
-    let inline = height(&format!("<m:oMath {ns}>{f}</m:oMath>"));
-    let display = height(&format!("<m:oMathPara {ns}><m:oMath>{f}</m:oMath></m:oMathPara>"));
+    let inline = height("Let ", &format!("<m:oMath {ns}>{f}</m:oMath>"));
+    let display = height("", &format!("<m:oMathPara {ns}><m:oMath>{f}</m:oMath></m:oMathPara>"));
     assert!(inline < display * 0.9, "inline {inline} display {display}");
 }
 
