@@ -144,6 +144,14 @@ impl Document {
                 let mark_join = [&p.mark.rev, &p.mark.mark_move].into_iter().any(|r| {
                     matches(r) && (r.as_ref().map(|rev| rev.kind) == Some(RevKind::Delete)) == accept
                 });
+                // A moved-away cell end cannot join the next cell. Word lays out its
+                // empty replacement with document spacing, overriding the table style.
+                let empty_cell_spacing = (mark_join && move_matches && path.len() > 1
+                    && self.container(story, &path).is_some_and(|(blocks, i)| i + 1 == blocks.len()))
+                    .then(|| {
+                        let d = &self.styles.default_para;
+                        (d.space_before, d.space_after, d.line)
+                    });
                 let Some(pm) = self.para_mut(story, &path) else { continue };
                 for (a, b) in fmt_ranges {
                     pm.format_range(a, b, &|c| {
@@ -175,6 +183,11 @@ impl Document {
                 }
                 if move_matches {
                     Arc::make_mut(&mut pm.mark).mark_move = None;
+                }
+                if pm.is_empty() && let Some((before, after, line)) = empty_cell_spacing {
+                    pm.props.space_before = before;
+                    pm.props.space_after = after;
+                    pm.props.line = line;
                 }
                 pm.normalize_runs();
                 pm.touch();
