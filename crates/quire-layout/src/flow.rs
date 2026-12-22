@@ -994,8 +994,9 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     .iter()
                     .map(|it| match it {
                         Item::Para(pp) => {
-                            let left = pp.layout.lines.iter().map(|l| l.left).fold(f32::MAX, f32::min);
-                            offset(it, cx - tw / 2.0 - left.min(20_000.0), dy)
+                            let left = pp.layout.lines.iter().filter(|l| l.right > l.left).map(|l| l.left).fold(f32::MAX, f32::min);
+                            let left = if left == f32::MAX { 0.0 } else { left.min(20_000.0) };
+                            offset(it, cx - tw / 2.0 - left, dy)
                         }
                         _ => offset(it, cx - tw / 2.0, dy),
                     })
