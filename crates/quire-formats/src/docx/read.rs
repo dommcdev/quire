@@ -931,7 +931,7 @@ impl Reader<'_> {
                 }
                 "w:bdr" => c.border = self.border(e),
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
-                "w:w" => c.scale = e.int("w:val").map(|v| v.clamp(1, 600) as u16),
+                "w:w" => c.scale = e.int("w:val").map(|v| u16::try_from(v).unwrap_or(100)),
                 "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),

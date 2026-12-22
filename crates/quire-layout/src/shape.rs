@@ -274,7 +274,11 @@ fn wp_ascent(wp: bool, m: &LineMetrics, size: f32) -> f32 {
 }
 
 fn run_width_scale(scale: Option<u16>) -> f32 {
-    scale.map_or(1.0, |v| (f32::from(v) / 100.0).clamp(0.1, 6.0))
+    // Word honors 1% through 600% and uses normal width outside that range.
+    match scale {
+        Some(v @ 1..=600) => f32::from(v) / 100.0,
+        _ => 1.0,
+    }
 }
 
 impl Shaper {
