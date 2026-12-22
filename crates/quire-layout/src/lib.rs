@@ -797,7 +797,7 @@ impl Engine {
         }
         geom.char_space = grid.char_space;
         geom.char_grid = grid.char_pitch;
-        let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], wrap_after));
+        let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], wrap_after));
         self.broken.insert(bkey, (l.clone(), generation));
         l
     }
