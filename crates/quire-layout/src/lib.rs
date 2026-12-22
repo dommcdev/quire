@@ -557,13 +557,39 @@ struct ShapeKey {
     field_state: u64,
 }
 
+/// Section document grid settings resolved to points (`w:docGrid`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DocGrid {
+    /// Line pitch (`w:linePitch`); 0 = no line grid.
+    pub line: f32,
+    /// Extra horizontal character spacing (`w:charSpace / 4096`) for `linesAndChars`.
+    pub char_space: f32,
+    /// Horizontal character grid pitch (`Normal` font size + `char_space`) for `linesAndChars`; 0 = none.
+    pub char_pitch: f32,
+}
+
+impl DocGrid {
+    pub(crate) fn for_section(doc: &Document, sect: &Section) -> Self {
+        let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
+        let (char_space, char_pitch) = match sect.char_grid_space() {
+            Some(cs) => {
+                let normal = doc.styles.default_of(StyleKind::Paragraph).map(|s| &*s.id);
+                let sz = doc.styles.resolve_char(normal, &CharProps::default()).size.unwrap_or(20) as f32 / 2.0;
+                (cs, (sz + cs).max(0.0))
+            }
+            None => (0.0, 0.0),
+        };
+        Self { line, char_space, char_pitch }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BreakKey {
     shape: ShapeKey,
     width: u32,
     label: u64,
     bands: u64,
-    grid: u32,
+    grid: [u32; 3],
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
@@ -638,11 +664,10 @@ impl Engine {
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
     ) -> Arc<ParaLayout> {
-        self.para_layout_grid(doc, para, width, label, page_info, bands, 0.0)
+        self.para_layout_grid(doc, para, width, label, page_info, bands, DocGrid::default())
     }
 
-    /// `para_layout_wrapped` on a section's document grid: `grid` is the line pitch in points
-    /// (`w:docGrid w:linePitch`, 0 = no line grid) that body lines snap to.
+    /// `para_layout_wrapped` on a section's document grid (`w:docGrid`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn para_layout_grid(
         &mut self,
@@ -652,7 +677,7 @@ impl Engine {
         label: Option<Label>,
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
-        grid: f32,
+        grid: DocGrid,
     ) -> Arc<ParaLayout> {
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
@@ -717,7 +742,13 @@ impl Engine {
             }
             h.finish() | 1
         };
-        let bkey = BreakKey { shape: skey, width: width.to_bits(), label: label_hash, bands: bands_hash, grid: grid.to_bits() };
+        let bkey = BreakKey {
+            shape: skey,
+            width: width.to_bits(),
+            label: label_hash,
+            bands: bands_hash,
+            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits()],
+        };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
             return l.clone();
@@ -725,8 +756,10 @@ impl Engine {
         let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
         if props.snap_to_grid != Some(false) {
-            geom.grid = grid;
+            geom.grid = grid.line;
         }
+        geom.char_space = grid.char_space;
+        geom.char_grid = grid.char_pitch;
         let l = Arc::new(para::break_lines(shaped, geom, width, label, bands));
         self.broken.insert(bkey, (l.clone(), generation));
         l

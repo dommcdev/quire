@@ -276,8 +276,8 @@ pub(crate) struct Frame {
     pub mb: f32,
     pub ox: f32,
     pub oy: f32,
-    /// The line grid pitch in points the box's own paragraphs snap to, 0 for none.
-    pub grid: f32,
+    /// The document grid (`w:docGrid`) the box's paragraphs use.
+    pub grid: crate::DocGrid,
     /// The box is a text frame at least this high: its last paragraph's borders and shading reach
     /// its bottom, past the space after (measured in Word).
     pub text_frame: Option<f32>,
@@ -1448,7 +1448,11 @@ fn layout_unpaged_impl(
                     continue;
                 }
                 let label = label_for(eng, doc, p, counter);
-                let grid = if in_cell { 0.0 } else { fr.grid };
+                let grid = if in_cell {
+                    crate::DocGrid { line: 0.0, char_space: fr.grid.char_space, char_pitch: 0.0 }
+                } else {
+                    fr.grid
+                };
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
                 let gap = if i == 0 {
                     // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
@@ -1721,8 +1725,8 @@ struct Paginator<'a> {
     doc: &'a Document,
     out: DocLayout,
     sect: Arc<Section>,
-    /// The section's line grid pitch in points (`w:docGrid`), 0 when it has none.
-    grid: f32,
+    /// The section's document grid (`w:docGrid`).
+    grid: crate::DocGrid,
     section_index: u32,
     headers: HfRefs,
     footers: HfRefs,
@@ -2276,7 +2280,7 @@ impl<'a> Paginator<'a> {
         // Headers and footers push the body in when they outgrow the margins; floating tables
         // inside them sit at their anchor and wrap body text around their exclusion rectangle.
         let mut hf_excl = Vec::new();
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: 0.0, text_frame: None };
+        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -2402,7 +2406,8 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid: 0.0, text_frame: None }).unwrap_or_default()
+        let grid = crate::DocGrid { line: 0.0, char_space: self.grid.char_space, char_pitch: 0.0 };
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid, text_frame: None }).unwrap_or_default()
     }
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
@@ -2473,7 +2478,7 @@ impl<'a> Paginator<'a> {
             self.next_number -= 1;
         }
         self.sect = sect.clone();
-        self.grid = if self.pageless_w.is_some() { 0.0 } else { sect.line_grid_pitch().map_or(0.0, units::twips_to_pt) };
+        self.grid = if self.pageless_w.is_some() { crate::DocGrid::default() } else { crate::DocGrid::for_section(self.doc, sect) };
         self.section_index = i;
         // Missing header/footer kinds inherit from the previous section ("link to previous").
         let inherit = |cur: &mut HfRefs, new: &HfRefs| {
@@ -3927,7 +3932,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: 0.0, text_frame: None };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -3936,7 +3941,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: 0.0, text_frame: None };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
@@ -3963,7 +3968,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         doc,
         out: DocLayout::default(),
         sect: doc.final_section.clone(),
-        grid: 0.0,
+        grid: crate::DocGrid::default(),
         section_index: 0,
         headers: HfRefs::default(),
         footers: HfRefs::default(),

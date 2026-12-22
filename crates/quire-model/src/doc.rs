@@ -1071,6 +1071,23 @@ impl Section {
         }
         attr("w:linePitch")?.parse::<Twips>().ok().filter(|&p| p > 0)
     }
+
+    /// Extra horizontal character spacing (pt) from `w:docGrid w:type="linesAndChars"`
+    /// (`w:charSpace` is stored in 1/4096 of a point; `None` for other grid types).
+    pub fn char_grid_space(&self) -> Option<f32> {
+        let x = self.extra.as_deref()?;
+        let at = x.find("<w:docGrid")?;
+        let tag = &x[at..at + x[at..].find('>')?];
+        let attr = |name: &str| {
+            let i = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            Some(&tag[i..i + tag[i..].find('"')?])
+        };
+        if attr("w:type")? != "linesAndChars" {
+            return None;
+        }
+        let cs = attr("w:charSpace").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+        Some(cs as f32 / 4096.0)
+    }
 }
 
 impl Default for Section {
