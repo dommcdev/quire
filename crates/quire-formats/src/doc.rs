@@ -340,11 +340,13 @@ fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))
 }
 
 fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
+    let mut physical_align = false;
     for s in sprms(g) {
         let b = s.arg.first().copied().unwrap_or(0);
         let w = i16_at(s.arg, 0) as i32;
         match s.op {
             0x2403 | 0x2461 => {
+                physical_align = s.op == 0x2403;
                 p.props.align = Some(match b {
                     1 => Align::Center,
                     2 => Align::Right,
@@ -582,6 +584,11 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             }
             _ => {}
         }
+    }
+    // sprmPJc80 specifies a physical edge, unlike the direction-relative sprmPJc.
+    // sprmPFBiDi can follow it in the same property list.
+    if physical_align && p.props.bidi == Some(true) {
+        p.props.align = p.props.align.map(|a| a.mirrored(true));
     }
 }
 
