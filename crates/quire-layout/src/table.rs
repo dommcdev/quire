@@ -1257,6 +1257,27 @@ fn content_widths(
                 let mr = cell.props.margins.right.map_or(margins.3, side_margin);
                 // Word adds the cell's side borders (a point for the usual half-point ones).
                 let pad = ml + mr + 1.0;
+                if cell.props.text_dir != TextDirection::Horizontal {
+                    // Turned text runs vertically, so lines stack across the column width:
+                    // each paragraph contributes its single-line height (plus spacing) rather
+                    // than its horizontal word width (measured in Word).
+                    eng.shaper.vertical = true;
+                    let mut h = 0.0f32;
+                    let mut prev_after = 0.0f32;
+                    for b in &cell.blocks {
+                        if let Block::Para(p) = b {
+                            let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
+                            h += prev_after.max(pl.geom.before) + pl.height;
+                            prev_after = pl.geom.after;
+                        }
+                    }
+                    h += prev_after;
+                    eng.shaper.vertical = false;
+                    min_w[col] = min_w[col].max(h + pad);
+                    pref_w[col] = pref_w[col].max(h + pad - 1.0);
+                    col += span;
+                    continue;
+                }
                 for b in &cell.blocks {
                     match b {
                         Block::Table(nt) => {
