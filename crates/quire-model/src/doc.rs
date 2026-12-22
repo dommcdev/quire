@@ -744,6 +744,8 @@ pub struct RowProps {
     pub grid_after: u16,
     /// Row alignment (`w:trPr/w:jc`; kept in `extra` verbatim).
     pub align: Option<Align>,
+    /// Row cell spacing (`w:trPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
@@ -762,6 +764,8 @@ pub struct TableProps {
     pub align: Option<Align>,
     pub indent: Option<Twips>,
     pub borders: Option<Borders>,
+    /// Cell spacing (`w:tblPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     pub cell_margins: Margins,
     pub fixed_layout: bool,
     pub shading: Option<Rgb>,
@@ -1542,6 +1546,9 @@ pub struct Document {
     pub settings: Arc<Settings>,
     pub header_footers: Arc<Vec<HeaderFooter>>,
     pub footnotes: Arc<Vec<Note>>,
+    /// The paragraphs above the footnotes, and above those carried over to a further page
+    /// (`w:footnote/@w:type` `separator` and `continuationSeparator`).
+    pub footnote_separators: Arc<[Vec<Block>; 2]>,
     pub endnotes: Arc<Vec<Note>>,
     /// The paragraphs above the endnotes, and above those carried over to a further page
     /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
@@ -1559,6 +1566,16 @@ pub struct Document {
     pub styles_rev: u64,
 }
 
+fn default_note_separators() -> Arc<[Vec<Block>; 2]> {
+    Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
+        let mut p = Paragraph::default();
+        p.props.space_after = Some(0);
+        p.props.line = Some(LineSpacing::Multiple(1.0));
+        p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+        vec![Block::para(p)]
+    }))
+}
+
 impl Default for Document {
     fn default() -> Self {
         let styles = StyleSheet::google_docs_defaults();
@@ -1571,14 +1588,9 @@ impl Default for Document {
             settings: Arc::new(Settings { default_tab: 720, ..Default::default() }),
             header_footers: Arc::default(),
             footnotes: Arc::default(),
+            footnote_separators: default_note_separators(),
             endnotes: Arc::default(),
-            endnote_separators: Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
-                let mut p = Paragraph::default();
-                p.props.space_after = Some(0);
-                p.props.line = Some(LineSpacing::Multiple(1.0));
-                p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
-                vec![Block::para(p)]
-            })),
+            endnote_separators: default_note_separators(),
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),
