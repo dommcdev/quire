@@ -1939,8 +1939,6 @@ struct Paginator<'a> {
     region_top: f32,
     max_y: f32,
     overflowed: bool,
-    /// How far the last line placed may hang below the bottom (its proportional leading).
-    hang: f32,
     /// While balancing columns: the bottom they share.
     balance: Option<f32>,
     /// Areas on this page text wraps around.
@@ -2027,8 +2025,14 @@ impl<'a> Paginator<'a> {
             self.y = self.region_top;
             self.bottom = self.balance.unwrap_or(self.bottom);
             self.at_top = true;
-            self.explicit_top = explicit;
+            // Below the page's top a column's first paragraph keeps its space before, less the
+            // previous paragraph's space after (measured in Word).
+            let mid_page = self.region_top > self.top + EPS;
+            self.explicit_top = explicit || mid_page;
             self.after_pg_brk = false;
+            if mid_page {
+                self.carry = self.prev.take();
+            }
             self.prev = None;
             self.pending_after = 0.0;
         } else {
@@ -2037,9 +2041,15 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// The height `line` needs at the bottom of the column: balanced columns make room for its
+    /// proportional leading too.
+    fn fit_height(&self, line: &crate::LineBox) -> f32 {
+        if self.balance.is_some() { line.height } else { line.fit_height() }
+    }
+
     /// Whether what's placed in the column so far passes its bottom.
     fn runs_over(&self) -> bool {
-        self.y - self.hang > self.bottom - self.footnote_h + EPS
+        self.y > self.bottom - self.footnote_h + EPS
     }
 
     fn page(&mut self) -> &mut Page {
@@ -2737,20 +2747,11 @@ impl<'a> Paginator<'a> {
         }
         if continuous {
             // The new column set starts below everything placed so far on this page, after the
-            // previous paragraph's space after.
-            // Between single-column sections the spacing consolidates across the break (the next
+            // previous paragraph's space after. The spacing consolidates across the break (the next
             // paragraph's space before against this one's space after) like any two paragraphs.
-            let single = self.cols.len() <= 1 && sect.columns <= 1 && sect.column_widths.is_empty();
-            if !single {
-                if !self.at_top {
-                    self.y += self.pending_after;
-                }
-                self.pending_after = 0.0;
-                self.prev = None;
-            }
-            self.max_y = self.max_y.max(self.y);
-            self.y = self.max_y;
-            self.region_top = self.y;
+            self.max_y = self.max_y.max(self.y + self.pending_after);
+            self.region_top = self.max_y;
+            self.y = self.region_top - self.pending_after;
             self.set_columns();
             return;
         }
@@ -3380,7 +3381,7 @@ impl<'a> Paginator<'a> {
             let before = gap(self);
             let lines_need = |ls: &[crate::LineBox]| -> f32 {
                 match ls.split_last() {
-                    Some((last, init)) => init.iter().map(|l| l.height).sum::<f32>() + last.fit_height(),
+                    Some((last, init)) => init.iter().map(|l| l.height).sum::<f32>() + self.fit_height(last),
                     None => 0.0,
                 }
             };
@@ -3410,7 +3411,7 @@ impl<'a> Paginator<'a> {
                     let lines = if chain && nl.geom.keep_lines {
                         lines_need(&nl.lines)
                     } else {
-                        nl.lines.first().map_or(0.0, crate::LineBox::fit_height)
+                        nl.lines.first().map_or(0.0, |l| self.fit_height(l))
                     };
                     total += lines;
                     if step == 0 && !chain || !nl.geom.keep_next {
@@ -3432,7 +3433,7 @@ impl<'a> Paginator<'a> {
         // Before Word 2013, balanced columns make room for the space before their first paragraph
         // though it isn't drawn (measured in Word).
         if let Some(bottom) = self.balance
-            && self.at_top && self.col > 0 && lead == 0 && legacy(doc)
+            && self.at_top && self.col > 0 && lead == 0 && self.region_top <= self.top + EPS && legacy(doc)
         {
             self.bottom = bottom - (g.before - before);
         }
@@ -3516,7 +3517,7 @@ impl<'a> Paginator<'a> {
             while end < n {
                 let lift = if end == start { skip_gap } else { 0.0 };
                 let h = pl.lines[end].height - lift;
-                let fit_h = pl.lines[end].fit_height() - lift;
+                let fit_h = self.fit_height(&pl.lines[end]) - lift;
                 let mut ids = Self::line_footnotes(&pl, para, end);
                 ids.retain(|id| !self.footnotes.contains(id));
                 let mut extra = 0.0;
@@ -3603,7 +3604,7 @@ impl<'a> Paginator<'a> {
                 } else {
                     0.0
                 };
-                let fit2 = if n > 1 { pl.lines[1].fit_height() } else { 0.0 };
+                let fit2 = if n > 1 { self.fit_height(&pl.lines[1]) } else { 0.0 };
                 if deferred_first
                     && !self.at_top
                     && Self::line_footnotes(&pl, para, 1).is_empty()
@@ -3717,7 +3718,6 @@ impl<'a> Paginator<'a> {
                 }
                 self.y = bottom_y;
                 self.pending_after = 0.0;
-                self.hang = pl.lines[end - 1].height - pl.lines[end - 1].fit_height();
                 self.footnote_h += notes_h;
                 for (ids, _, deferred, split) in line_notes {
                     self.footnotes.extend(ids);
@@ -3828,7 +3828,6 @@ impl<'a> Paginator<'a> {
             self.y += self.pending_after;
         }
         self.pending_after = 0.0;
-        self.hang = 0.0;
         self.open_box = None;
         self.prev = None;
         let fr = self.frame();
@@ -4351,7 +4350,6 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         region_top: 0.0,
         max_y: 0.0,
         overflowed: false,
-        hang: 0.0,
         balance: None,
         excl: Vec::new(),
         placed_floats: Vec::new(),

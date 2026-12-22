@@ -100,7 +100,8 @@ impl ParaGeom {
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
-            split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
+            // (Word 2013+ ignores it: measured in Word.)
+            split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
@@ -472,7 +473,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let lead = cl
         .iter()
         .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
-        .unwrap_or(if cl.last().is_some_and(|c| c.kind == Kind::ColumnBreak) { n } else { 0 });
+        .unwrap_or(if mark_after_break { n } else { 0 });
     let mut first = lead == 0;
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;

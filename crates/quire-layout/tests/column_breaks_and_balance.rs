@@ -115,3 +115,17 @@ fn lines_separate_only_columns_with_text() {
     assert_eq!(lines("A"), 0);
     assert_eq!(lines(&format!("A{COLUMN_BREAK}B")), 1);
 }
+
+#[test]
+fn spacing_consolidates_across_breaks_into_and_out_of_columns() {
+    for mode in [14, 15] {
+        let mut head = para("Head", 0, 200);
+        head.section = Some(Arc::new(section(1, SectionStart::NextPage)));
+        let mut last = para("C", 300, 100);
+        last.section = Some(Arc::new(section(2, SectionStart::Continuous)));
+        let l = layout(vec![head, para("A", 300, 100), para("B", 300, 100), last, para("Next", 300, 100)], section(1, SectionStart::Continuous), mode);
+        // A starts 15 pt below Head, C keeps its 15 pt less B's 5 pt below the columns' top (at 27),
+        // and Next is 15 pt below the first column's text.
+        assert_eq!(places(&l, &["Head", "A", "B", "C", "Next"]), [(0, 0, 0.0), (0, 0, 32.0), (0, 0, 64.0), (0, 1, 37.0), (0, 0, 96.0)]);
+    }
+}
