@@ -1048,6 +1048,8 @@ pub struct Section {
     pub gutter: Twips,
     /// Bind on the right before mirroring, independently of section text direction.
     pub rtl_gutter: bool,
+    /// Section reading order (`w:sectPr/w:bidi`), independent of paragraph direction.
+    pub bidi: Option<bool>,
     pub columns: u16,
     pub column_space: Twips,
     /// Draw a vertical separator line between columns (`w:cols/@w:sep`).
@@ -1137,6 +1139,7 @@ impl Default for Section {
             footer_dist: 720,
             gutter: 0,
             rtl_gutter: false,
+            bidi: None,
             columns: 1,
             column_space: 720,
             column_sep: false,
@@ -1191,6 +1194,8 @@ impl Section {
 
     /// Column `(x offset, width)` in twips for an explicit total text width.
     pub fn column_boxes_for(&self, total: Twips) -> Vec<(Twips, Twips)> {
+        // Word lists even unequal columns in reading order, starting at the right for bidi.
+        let column = |x, w| (if self.bidi == Some(true) { total - x - w } else { x }, w);
         // Word keeps explicitly-sized columns even when a malformed width/spacing value makes
         // their sum exceed the text area. Negative width means an unspecified column; give those
         // columns the remaining space, clamped at zero.
@@ -1206,7 +1211,7 @@ impl Section {
                 .zip(spaces)
                 .map(|(&(w, _), sp)| {
                     let w = if w > 0 { w } else { fill };
-                    let b = (x, w);
+                    let b = column(x, w);
                     x += w + sp;
                     b
                 })
@@ -1214,7 +1219,7 @@ impl Section {
         }
         let n = self.columns.max(1) as i32;
         let w = (total - self.column_space * (n - 1)) / n;
-        (0..n).map(|i| (i * (w + self.column_space), w)).collect()
+        (0..n).map(|i| column(i * (w + self.column_space), w)).collect()
     }
 }
 

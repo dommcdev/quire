@@ -1212,7 +1212,7 @@ impl Reader<'_> {
                 }
             }
         }
-        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
+        const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:bidi", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
         if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
@@ -3075,6 +3075,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
         }
         s.title_page = e.child("w:titlePg").is_some_and(|t| t.on());
+        s.bidi = e.child("w:bidi").map(|t| t.on());
         s.rtl_gutter = e.child("w:rtlGutter").is_some_and(|t| t.on());
         if let Some(fp) = e.child("w:footnotePr") {
             s.footnote_pr = Some(read_note_props(fp));

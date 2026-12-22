@@ -570,6 +570,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
     if s.title_page {
         k.push(("w:titlePg", "<w:titlePg/>".into()));
     }
+    onoff("w:bidi", s.bidi, &mut k);
     if s.rtl_gutter {
         k.push(("w:rtlGutter", "<w:rtlGutter/>".into()));
     }
@@ -584,6 +585,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         ("w:pgNumType", String::new()),
         ("w:cols", String::new()),
         ("w:titlePg", String::new()),
+        ("w:bidi", String::new()),
         ("w:rtlGutter", String::new()),
     ];
     // Line numbering that's off (no w:countBy) is kept verbatim in `extra`.

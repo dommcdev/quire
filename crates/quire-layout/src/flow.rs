@@ -2977,7 +2977,10 @@ impl<'a> Paginator<'a> {
         }
         let y0 = self.region_top;
         let h = end_y - y0;
-        let xs: Vec<f32> = self.cols.windows(2).map(|w| (w[0].0 + w[0].1 + w[1].0) / 2.0).collect();
+        let xs: Vec<f32> = self.cols.windows(2).map(|w| {
+            let (left, right) = if w[0].0 < w[1].0 { (w[0], w[1]) } else { (w[1], w[0]) };
+            (left.0 + left.1 + right.0) / 2.0
+        }).collect();
         for x in xs {
             self.push(Item::Line { x, y: y0, w: 0.5, h, color: Rgb::BLACK, style: BorderStyle::Single });
         }
