@@ -18,6 +18,23 @@ use std::sync::{Arc, Mutex};
 
 use quire_model::{Blob, Document, SourceFormat};
 
+/// Word styles inherit the list ID and level independently. Combine them once
+/// the full basedOn chain is available, including forward references.
+fn resolve_list_levels(sheet: &mut quire_model::style::StyleSheet, levels: &std::collections::HashMap<Arc<str>, u8>) {
+    for i in 0..sheet.styles.len() {
+        let style = &sheet.styles[i];
+        if style.para.numbering.is_none() && !levels.contains_key(&style.id) {
+            continue;
+        }
+        let chain = sheet.chain(&style.id);
+        let Some(Some(mut nr)) = chain.iter().rev().find_map(|s| s.para.numbering) else { continue };
+        if let Some(&level) = chain.iter().rev().find_map(|s| levels.get(&s.id)) {
+            nr.level = level;
+            sheet.styles[i].para.numbering = Some(Some(nr));
+        }
+    }
+}
+
 /// Indexes a ZIP archive without decompressing entries; each returned [`Blob`] inflates its own
 /// entry at most once on first read.
 pub(crate) fn lazy_zip_parts(bytes: &[u8]) -> Result<Vec<(String, Blob)>, Error> {

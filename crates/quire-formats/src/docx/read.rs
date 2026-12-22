@@ -694,6 +694,7 @@ impl Reader<'_> {
             default_chars.size = Some(20);
         }
         let mut styles = Vec::new();
+        let mut levels = HashMap::new();
         for s in x.children_named("w:style") {
             let kind = match s.attr("w:type") {
                 Some("character") => StyleKind::Character,
@@ -714,6 +715,9 @@ impl Reader<'_> {
             st.q_format = s.child("w:qFormat").is_some_and(|e| e.on());
             if let Some(p) = s.child("w:pPr") {
                 st.para = self.read_ppr(p).0;
+                if let Some(level) = p.child("w:numPr").and_then(|n| n.child("w:ilvl")).and_then(|l| l.int("w:val")) {
+                    levels.insert(st.id.clone(), level.clamp(0, 8) as u8);
+                }
             }
             if let Some(rp) = s.child("w:rPr") {
                 st.chars = self.read_rpr(rp);
@@ -768,6 +772,7 @@ impl Reader<'_> {
             normal.is_default = true;
         }
         let mut sheet = StyleSheet::new(default_chars, default_para, styles);
+        crate::resolve_list_levels(&mut sheet, &levels);
         sheet.defaults_xml = x.child("w:docDefaults").map(|d| d.to_xml().into());
         sheet.defaults_dirty = false;
         sheet

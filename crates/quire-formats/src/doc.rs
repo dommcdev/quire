@@ -1939,6 +1939,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         default_chars.fonts = Fonts::all(f);
     }
     let mut styles = Vec::new();
+    let mut levels = HashMap::new();
     for (i, d) in std_defs.iter().enumerate() {
         let Some(d) = d else { continue };
         let kind = match d.kind {
@@ -1954,6 +1955,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         st.next = style_ids.get(d.next as usize).cloned().flatten().map(Into::into);
         let mut pap = Pap::default();
         apply_pap(&mut pap, &d.papx, &doc.settings);
+        if sprms(&d.papx).iter().any(|s| s.op == 0x260A) {
+            levels.insert(st.id.clone(), pap.ilvl);
+        }
         st.para = pap.props;
         if (1..=9).contains(&d.sti) {
             st.para.outline_level = Some(d.sti as u8 - 1);
@@ -1979,7 +1983,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         styles.push(h.clone());
     }
-    doc.styles = Arc::new(StyleSheet::new(default_chars, ParaProps { widow_control: Some(true), ..Default::default() }, styles));
+    let mut sheet = StyleSheet::new(default_chars, ParaProps { widow_control: Some(true), ..Default::default() }, styles);
+    crate::resolve_list_levels(&mut sheet, &levels);
+    doc.styles = Arc::new(sheet);
     doc.numbering = Arc::new(read_lists(&table, fc_lst, lcb_lst, fc_lfo, lcb_lfo, &fonts, &doc.settings));
 
     // Footnotes & endnotes: references in the main text and their text ranges.
