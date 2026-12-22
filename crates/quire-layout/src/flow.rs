@@ -3729,14 +3729,7 @@ impl<'a> Paginator<'a> {
                 } else {
                     0.0
                 };
-<<<<<<< HEAD
                 let fit2 = if n > 1 { self.fit_height(&pl.lines[1]) } else { 0.0 };
-                if deferred_first
-||||||| ecda3a7
-                let fit2 = if n > 1 { pl.lines[1].fit_height() } else { 0.0 };
-                if deferred_first
-=======
-                let fit2 = if n > 1 { pl.lines[1].fit_height() } else { 0.0 };
                 // A note that fits whole splits after all when the paragraph couldn't stay on the
                 // page otherwise (measured in Word).
                 let least = if n == 3 { 3 } else { 2 };
@@ -3747,7 +3740,7 @@ impl<'a> Paginator<'a> {
                     && (end..least).all(|k| Self::line_footnotes(&pl, para, k).is_empty())
                     && line_notes.iter().rev().find_map(|l| l.0.last()).copied().is_some_and(|last| {
                         let (h, head) = self.footnote_heights(eng, last, None);
-                        let more: f32 = pl.lines[end..least - 1].iter().map(|l| l.height).sum::<f32>() + pl.lines[least - 1].fit_height();
+                        let more: f32 = pl.lines[end..least - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&pl.lines[least - 1]);
                         let fits = h > head && yy + more <= self.bottom - self.footnote_h - (notes_h - (h - head)) + EPS;
                         if fits && let Some(l) = line_notes.iter_mut().rev().find(|l| !l.0.is_empty()) {
                             l.1 -= h - head;
@@ -3759,7 +3752,6 @@ impl<'a> Paginator<'a> {
                     line_notes.resize_with(least, Default::default);
                     end = least;
                 } else if deferred_first
->>>>>>> swarm/main
                     && !self.at_top
                     && Self::line_footnotes(&pl, para, 1).is_empty()
                     && yy + fit2 <= self.bottom - self.footnote_h - (notes_h - shrink) + EPS
