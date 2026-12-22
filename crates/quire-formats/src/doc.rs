@@ -298,10 +298,9 @@ fn resolve_cell_margins(row: &Pap, own: &Margins) -> Margins {
     }
 }
 
-/// A cell border from a BRC80MayBeNil: `None` when nil or zeroed (unspecified), an invisible
-/// border when it explicitly says none.
+/// A zeroed BRC80 inherits the table border; nil explicitly suppresses it.
 fn cell_brc80(b: &[u8]) -> Option<Border> {
-    if b.len() < 4 || b[..4] == [0xFF; 4] || b[..4] == [0; 4] {
+    if b.len() < 4 || b[..4] == [0; 4] {
         return None;
     }
     Some(decode_brc80(b).unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }))
