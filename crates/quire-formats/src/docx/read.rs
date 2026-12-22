@@ -2447,6 +2447,20 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let (a, b) = s.split_once(',')?;
             Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
         };
+        // VML `coordorigin` allows omitting either axis (e.g. `,1440` or `1440,` or `7329`),
+        // defaulting omitted halves to 0 (measured in Word).
+        let parse_vml_origin = |s: &str| -> Option<(f32, f32)> {
+            let coord = |v: &str| {
+                let v = v.trim();
+                if v.is_empty() { Some(0.0) } else { v.parse::<f32>().ok() }
+            };
+            let s = s.trim();
+            if let Some((a, b)) = s.split_once(',') {
+                Some((coord(a)?, coord(b)?))
+            } else {
+                Some((coord(s)?, 0.0))
+            }
+        };
 
         // Canonical O(2) orientation `(rot_deg, flip_h, flip_v)` representing `R(rot) * F(fh, fv)`,
         // matching `geom::part_contours` (which flips before rotating). Word's VML applies rotation
@@ -2541,14 +2555,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
 
             let gradient = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON)));
-            let effects = ShapeEffects {
-                gradient,
-                text_gradient: None,
-                line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
-                head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
-                tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
-                shadow: None,
-            };
+            let mut auto_fit_height = false;
 
             let mut text = Vec::new();
             let mut insets = [7.2, 3.6, 7.2, 3.6];
@@ -2562,6 +2569,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     }
                 }
                 let tb_style = parse_css(tb.attr("style"));
+                auto_fit_height = css_get(&tb_style, "mso-fit-shape-to-text")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"));
                 if let Some(va) = css_get(&tb_style, "v-text-anchor").or_else(|| css_get(&style, "v-text-anchor")) {
                     v_align = match va {
                         "middle" => VAlign::Center,
@@ -2583,6 +2592,16 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     this.read_blocks(content, &mut text, &mut fs, false);
                 }
             }
+
+            let effects = ShapeEffects {
+                gradient,
+                text_gradient: None,
+                line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
+                head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
+                tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
+                shadow: None,
+                auto_fit_height,
+            };
 
             ShapePart {
                 rect,
@@ -2615,7 +2634,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             if cx <= 0 || cy <= 0 {
                 return None;
             }
-            let (ox, oy) = grp.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
+            let (ox, oy) = grp.attr("coordorigin").and_then(parse_vml_origin).unwrap_or((0.0, 0.0));
             let (sw, sh) = grp.attr("coordsize").and_then(parse_pair_f32).unwrap_or((21600.0, 21600.0));
             let (sw, sh) = (sw.max(1.0), sh.max(1.0));
             let (gw0, gh0) = (cx as f32, cy as f32);
@@ -2640,8 +2659,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
-                    // A lone `coordorigin` value is its x (Word reads the y as 0).
-                    let (cox, coy) = el.attr("coordorigin").and_then(|v| parse_pair_f32(v).or_else(|| v.trim().parse().ok().map(|x| (x, 0.0)))).unwrap_or((0.0, 0.0));
+                    let (cox, coy) = el.attr("coordorigin").and_then(parse_vml_origin).unwrap_or((0.0, 0.0));
                     let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
                     let (csw, csh) = (csw.max(1.0), csh.max(1.0));
                     let (cl, ct) = (fnum("left").unwrap_or(dox), fnum("top").unwrap_or(doy));
@@ -3936,7 +3954,15 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
-    let (ox, oy) = pair(el.attr("coordorigin").or_else(|| st.and_then(|t| t.attr("coordorigin"))).unwrap_or("0,0"))?;
+    let origin_pair = |s: &str| {
+        let coord = |v: &str| {
+            let v = v.trim();
+            if v.is_empty() { Some(0.0) } else { v.parse::<f32>().ok() }
+        };
+        let s = s.trim();
+        if let Some((x, y)) = s.split_once(',') { Some((coord(x)?, coord(y)?)) } else { Some((coord(s)?, 0.0)) }
+    };
+    let (ox, oy) = origin_pair(el.attr("coordorigin").or_else(|| st.and_then(|t| t.attr("coordorigin"))).unwrap_or("0,0"))?;
     let adjs = vml_adjs(el, st);
     let formulas = eval_vml_formulas(el, st, &adjs, w as f64, h as f64);
     let mut paths = Vec::new();

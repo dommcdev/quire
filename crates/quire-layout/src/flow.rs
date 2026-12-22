@@ -611,10 +611,104 @@ fn floating_images(
             }
         }
         // Word fits the box to its laid-out text, even when the saved extent is taller.
+        // Inside a VML `v:group`, any child with `mso-fit-shape-to-text:t` causes Word to refit
+        // auto-fit children to their text height and tighten the group's bounding box to the union
+        // of its children (shifting unaligned offsets, or rescaling to `mso-{width,height}-percent`
+        // while keeping auto-fit children at their fitted text height; measured in Word).
+        let is_vml_group = matches!(obj, Inline::Shape(d) if d.source_xml
+            .split_once("<w:txbxContent")
+            .map_or(&*d.source_xml, |(head, _)| head)
+            .contains("<v:group"));
         if let Inline::Shape(d) = obj
+            && is_vml_group
+            && !d.parts.is_empty()
+            && d.parts.iter().any(|p| p.effects.auto_fit_height)
+        {
+            let (min_x, max_x) = d.parts.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p.rect[0]), hi.max(p.rect[0] + p.rect[2]))
+            });
+            let span_x = (max_x - min_x).max(1e-6);
+            let w_new = if a.rel_size[0].is_some() { w } else { (w * span_x).max(1.0) };
+            if a.rel_size[0].is_none() && a.align_x.is_none() {
+                turned.0 += min_x * w;
+            }
+            let x_rects: Vec<(f32, f32)> = d.parts.iter().map(|p| ((p.rect[0] - min_x) / span_x, p.rect[2] / span_x)).collect();
+            let needs: Vec<Option<f32>> = d.parts.iter().enumerate().map(|(i, p)| {
+                if !p.effects.auto_fit_height || p.text_rot != 0.0 {
+                    return None;
+                }
+                let half = if p.line.is_some() { p.line_w / 2.0 } else { 0.0 };
+                let ins = p.insets.map(|v| v + half);
+                let iw = (w_new * x_rects[i].1 - ins[0] - ins[2]).max(4.0);
+                let th = if p.text.is_empty() {
+                    0.0
+                } else {
+                    layout_unpaged(eng, doc, &p.text, Story::Comment(u32::MAX), &Path::new(), iw, &mut Counter::default(), None, None, &mut Vec::new())
+                };
+                Some(th + ins[1] + ins[3])
+            }).collect();
+
+            let align_y_eff = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+            let mut g = fitted.as_deref().unwrap_or(d).clone();
+            let h_new = if a.rel_size[1].is_none() {
+                let mut min_y = f32::INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for (i, p) in d.parts.iter().enumerate() {
+                    let y0 = p.rect[1] * h;
+                    let ph = needs[i].unwrap_or(p.rect[3] * h);
+                    min_y = min_y.min(y0);
+                    max_y = max_y.max(y0 + ph);
+                }
+                let h_new = (max_y - min_y).max(1.0);
+                if align_y_eff.is_none() {
+                    turned.1 += min_y;
+                }
+                for (i, p) in g.parts.iter_mut().enumerate() {
+                    let y0 = p.rect[1] * h;
+                    let ph = needs[i].unwrap_or(p.rect[3] * h);
+                    p.rect = [x_rects[i].0, (y0 - min_y) / h_new, x_rects[i].1, ph / h_new];
+                }
+                h_new
+            } else {
+                let u_min = d.parts.iter().map(|p| p.rect[1]).fold(f32::INFINITY, f32::min);
+                let mut scale = f32::INFINITY;
+                for (i, p) in d.parts.iter().enumerate() {
+                    let dy = p.rect[1] - u_min;
+                    if let Some(nh) = needs[i] {
+                        if dy > 1e-6 {
+                            scale = scale.min(((h - nh) / dy).max(0.0));
+                        }
+                    } else {
+                        let span = dy + p.rect[3];
+                        if span > 1e-6 {
+                            scale = scale.min(h / span);
+                        }
+                    }
+                }
+                if !scale.is_finite() {
+                    scale = h;
+                }
+                for (i, p) in g.parts.iter_mut().enumerate() {
+                    let ry = (p.rect[1] - u_min) * scale / h;
+                    let rh = match needs[i] {
+                        Some(nh) => nh / h,
+                        None => p.rect[3] * scale / h,
+                    };
+                    p.rect = [x_rects[i].0, ry, x_rects[i].1, rh];
+                }
+                h
+            };
+            w = w_new;
+            h = h_new;
+            g.cx = units::pt_to_emu(w);
+            g.cy = units::pt_to_emu(h);
+            fitted = Some(Arc::new(g));
+        } else if let Inline::Shape(d) = obj
+            && !is_vml_group
             && d.parts.len() == 1
             && !d.parts[0].text.is_empty()
             && (d.source_xml.contains("<a:spAutoFit")
+                || d.parts[0].effects.auto_fit_height
                 || d.source_xml.split_once("<v:textbox").and_then(|(_, tail)| tail.split_once('>'))
                     .is_some_and(|(attrs, _)| attrs.contains("mso-fit-shape-to-text:t")))
             && !d.source_xml.contains("vert=\"vert")
