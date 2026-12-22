@@ -131,6 +131,8 @@ pub struct ShapeEffects {
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
     pub shadow: Option<ShapeShadow>,
+    /// VML `v:textbox` `mso-fit-shape-to-text:t` (shape height fits its text).
+    pub auto_fit_height: bool,
 }
 
 /// Linear gradient fill (`a:gradFill/a:lin`).
