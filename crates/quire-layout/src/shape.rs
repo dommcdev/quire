@@ -549,12 +549,12 @@ impl Shaper {
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
         let mut math_para_align = None;
+        let mut places = para.text.match_indices(OBJ).map(|(at, _)| at);
         for (k, obj) in para.objects.iter().enumerate() {
-            let style_at = segs
-                .iter()
-                .find(|(r, _)| para.text[r.clone()].contains(OBJ))
+            let style_at = places
+                .next()
+                .and_then(|at| segs.iter().find(|(r, _)| r.contains(&at)))
                 .map_or(mark_style, |(_, rr)| rr.style);
-            let _ = k;
             objects.push(match obj {
                 // An in-line picture's line makes room for its effects too (`pad`).
                 Inline::Image(img) => ObjBox::Image {

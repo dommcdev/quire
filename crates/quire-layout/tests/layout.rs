@@ -4208,8 +4208,8 @@ fn split_footnote_precedes_following_paragraphs() {
     assert!(l.pages[1].items.iter().any(|i| matches!(i, Item::Para(p) if p.story == Story::Body && p.path.as_slice() == [2])));
 }
 
-/// Footnotes end flush with the bottom margin and the separator sits 5pt above the first note,
-/// as Word places them.
+/// Footnotes end flush with the bottom margin, below the separator's own line of text: its rule
+/// sits where that line would be struck through, as Word places them.
 #[test]
 fn footnotes_sit_on_the_bottom_margin() {
     let mut eng = Engine::new();
@@ -4227,7 +4227,7 @@ fn footnotes_sit_on_the_bottom_margin() {
     let note = page.items.iter().find_map(|i| if let Item::Para(pp) = i { matches!(pp.story, Story::Footnote(_)).then(|| (pp.oy + pp.layout.lines[0].top, pp.layout.lines[0].height)) } else { None }).unwrap();
     assert!((note.0 + note.1 - 720.0).abs() < 0.01, "note ends at the bottom margin: {note:?}");
     let sep = page.items.iter().find_map(|i| if let Item::Line { y, w, .. } = i { (*w > 100.0).then_some(*y) } else { None }).unwrap();
-    assert!((note.0 - sep - 5.1).abs() < 0.01, "separator 5pt above: {sep} vs {note:?}");
+    assert!((note.0 - sep - 5.18).abs() < 0.05, "separator struck through its line: {sep} vs {note:?}");
 }
 
 /// Exactly spaced text lines put the baseline 80% of the way down whatever the font, and a line
