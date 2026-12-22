@@ -2210,12 +2210,20 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             text_stroke,
             ..Default::default()
         };
-        let mut para = Paragraph::new(string, Arc::new(props.clone()));
-        para.mark = Arc::new(props);
-        para.props.align = Some(Align::Center);
-        para.props.space_before = Some(0);
-        para.props.space_after = Some(0);
-        para.props.line = Some(LineSpacing::Multiple(1.0));
+        // Slant envelopes fit each textpath line into its own band. Arch layout
+        // still consumes a single paragraph for the whole path.
+        let props = Arc::new(props);
+        let slant = matches!(warp, Some("textSlantUp" | "textSlantDown"));
+        let text = string.split(|c| slant && c == '\n').map(|line| {
+            let line = line.trim_end_matches('\r');
+            let mut para = Paragraph::new(line, props.clone());
+            para.mark = props.clone();
+            para.props.align = Some(Align::Center);
+            para.props.space_before = Some(0);
+            para.props.space_after = Some(0);
+            para.props.line = Some(LineSpacing::Multiple(1.0));
+            Block::para(para)
+        }).collect();
         let align = |k: &str| match get(k) {
             Some("center") => Some(PosAlign::Center),
             Some("left" | "top") => Some(PosAlign::Start),
@@ -2255,7 +2263,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             line: None,
             line_w: 0.0,
             image: None,
-            text: vec![Block::para(para)],
+            text,
             insets: [0.0; 4],
             v_align: VAlign::Center,
             fit_text: matches!(warp, None | Some("textArchUp")),
