@@ -934,7 +934,10 @@ impl Reader<'_> {
                 "w:shd" => {
                     c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
                 }
-                "w:bdr" => c.border = self.border(e),
+                "w:bdr" => {
+                    c.border = self.border(e);
+                    c.border_shadow = Some(e.attr("w:shadow").is_some_and(|v| matches!(v, "1" | "true" | "on")));
+                }
                 "w:spacing" => c.spacing = e.int("w:val").map(|v| v as i32),
                 "w:w" => c.scale = e.int("w:val").map(|v| u16::try_from(v).unwrap_or(100)),
                 "w:kern" => c.kern = e.int("w:val").map(|v| v.clamp(0, 3276) as u16),

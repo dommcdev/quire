@@ -296,6 +296,8 @@ pub struct CharProps {
     pub shading: Option<Rgb>,
     /// Character border (`w:bdr`): a box around the run's text.
     pub border: Option<Border>,
+    /// The character border casts a shadow (`w:bdr/@w:shadow`).
+    pub border_shadow: Option<bool>,
     /// Letter spacing in twips (`w:spacing`).
     pub spacing: Option<Twips>,
     /// Horizontal character scaling percentage (`w:w`, 100 = normal).
@@ -386,6 +388,7 @@ impl CharProps {
             color,
             highlight,
             border,
+            border_shadow,
             shading,
             spacing,
             scale,

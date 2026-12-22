@@ -1248,7 +1248,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders) -> Vec<
 
 // First stroke, gap and second stroke in page order. Word's thickThin top
 // edge starts with the thin stroke. Large gaps use w:sz for the gap itself.
-fn compound(b: Border) -> Option<[f32; 3]> {
+pub(crate) fn compound(b: Border) -> Option<[f32; 3]> {
     use BorderStyle::*;
     let w = b.width_pt();
     Some(match b.style {
@@ -1263,7 +1263,7 @@ fn compound(b: Border) -> Option<[f32; 3]> {
     })
 }
 
-fn edge_width(b: Border) -> f32 {
+pub(crate) fn edge_width(b: Border) -> f32 {
     compound(b).map_or_else(|| b.width_pt(), |parts| parts.iter().sum())
 }
 

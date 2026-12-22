@@ -448,6 +448,21 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         })
         .collect();
+    // The room a character border takes beside cluster `k`, and between it and the one before on its
+    // line (which starts at `start`): adjacent text with the same border shares a box.
+    let boxed = shaped.styles.iter().any(|s| s.border.is_some());
+    let room = |k: usize| if boxed { shaped.styles[cl[k].style as usize].border_room() } else { 0.0 };
+    let room_before = |k: usize, start: usize| {
+        if !boxed {
+            0.0
+        } else if k == start {
+            room(k)
+        } else if shaped.styles[cl[k - 1].style as usize].same_box(&shaped.styles[cl[k].style as usize]) {
+            0.0
+        } else {
+            room(k - 1) + room(k)
+        }
+    };
     let mut tab_leaders: Vec<(usize, TabLeader)> = Vec::new();
     let mut lines: Vec<LineBox> = Vec::new();
     let mut full_right = (width - geom.right).max(geom.left + 1.0);
@@ -542,6 +557,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let mut eff_right = right_edge;
             while j < n {
                 let c = &cl[j];
+                x += room_before(j, seg_start);
                 if j > seg_start && c.break_before {
                     if c.hyphen == 0 {
                         last_break = Some(j);
@@ -640,7 +656,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if x + adv > eff_right + EPS {
+                if x + adv + room(j) > eff_right + EPS {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -663,7 +679,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             ) {
                                 break;
                             }
-                            rem_w += advs[wend];
+                            rem_w += advs[wend] + if wend > j { room_before(wend, seg_start) } else { 0.0 };
                             wend += 1;
                         }
                         let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
@@ -671,7 +687,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             .filter(|&k| cl[k].kind == Kind::Space)
                             .map(|k| advs[k])
                             .sum();
-                        let overflow = (x + rem_w) - right_edge;
+                        let overflow = (x + rem_w + room(wend - 1)) - right_edge;
                         let mut end = wend;
                         while end < n && cl[end].kind == Kind::Space {
                             end += 1;
@@ -682,10 +698,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         let word_w: f32 = (word_start..wend).filter(|&k| cl[k].kind != Kind::Space).map(|k| advs[k]).sum();
                         if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
                             for k in j..wend {
+                                if k > j {
+                                    x += room_before(k, seg_start);
+                                }
                                 xs[k] = x;
                                 x += advs[k];
                             }
                             for k in wend..end {
+                                x += room_before(k, seg_start);
                                 xs[k] = x;
                                 x += advs[k];
                             }
@@ -768,7 +788,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             {
                 content_end -= 1;
             }
-            let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] } else { s_x0 };
+            let mut seg_right = if content_end > s_start { xs[content_end - 1] + advs[content_end - 1] + room(content_end - 1) } else { s_x0 };
             if hyph && idx + 1 == seg_ranges.len() {
                 seg_right += hyph_w(range.end);
             }
@@ -851,11 +871,17 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
+        // The room above and below a character border's box; one opening with a space takes none
+        // (measured in Word).
+        let mut box_room = 0.0;
         // What sizes the text of a line with nothing but objects and whitespace.
         let mut obj_text = 0.0f32;
         let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
             let c = &cl[k];
+            if boxed && (k == range.start || room_before(k, range.start) > 0.0) {
+                box_room = if c.kind == Kind::Space { 0.0 } else { room(k) };
+            }
             if shaped.styles[c.style as usize].hidden {
                 continue;
             }
@@ -890,8 +916,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
             }
-            text_asc = text_asc.max(c.ascent);
-            text_desc = text_desc.max(c.descent);
+            text_asc = text_asc.max(c.ascent + box_room);
+            text_desc = text_desc.max(c.descent + box_room);
         }
         if !has_content && !is_last {
             text_asc = text_asc.max(ws_asc);
