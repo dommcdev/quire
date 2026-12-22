@@ -380,10 +380,14 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
 pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
-    break_lines_at_page_ends(shaped, geom, width, label, bands, &[])
+    break_lines_wrapped(shaped, geom, width, label, bands, &[], 0.0)
 }
 
-pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize]) -> ParaLayout {
+pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize]) -> ParaLayout {
+    break_lines_wrapped(shaped, geom, width, label, bands, page_ends, 0.0)
+}
+
+pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], wrap_after: f32) -> ParaLayout {
     let math_only = !shaped.clusters.is_empty()
         && shaped
             .clusters
@@ -435,11 +439,22 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
     let hyph_w = |k: usize| shaped.styles[cl[k.saturating_sub(1)].style as usize].leader_adv[1];
     // Successive lines ended by an automatic hyphen (`w:consecutiveHyphenLimit`).
     let mut consec_hyph = 0u16;
+    let mut retry_spans: Option<(f32, Vec<(f32, f32)>)> = None;
+    let mut retried_line = false;
     loop {
+        let saved_i = i;
+        let saved_leaders = tab_leaders.len();
+        let saved_label = label_place.clone();
+        let saved_consec = consec_hyph;
+        let saved_advs = if !bands.is_empty() && wrap_after > 0.0 && !retried_line {
+            Some(advs[i..].to_vec())
+        } else {
+            None
+        };
         // Wrapping: this line's usable horizontal spans, and space to skip to clear objects.
         let lo = geom.left.min(geom.left + geom.first);
-        let (gap, spans) = if bands.is_empty() {
-            (0.0, vec![(lo, full_right)])
+        let need = if bands.is_empty() {
+            0.0
         } else {
             // The line's first word (and a first line's label) must fit the span it takes.
             let mut need = if first { label.as_ref().map_or(0.0, |l| l.width) } else { 0.0 };
@@ -448,6 +463,13 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                 need += advs[k];
                 k += 1;
             }
+            need
+        };
+        let (gap, spans) = if let Some(ov) = retry_spans.take() {
+            ov
+        } else if bands.is_empty() {
+            (0.0, vec![(lo, full_right)])
+        } else {
             line_spans(bands, top, last_h, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
@@ -898,6 +920,27 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
         } else {
             line_height_with_obj(&geom, asc, desc, obj_h > text_asc, text_nat)
         };
+        let has_trailing = mandatory
+            && range.end == n
+            && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak));
+        // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
+        // paragraph's space after (measured in Word).
+        if is_last && !has_trailing && !bands.is_empty() && wrap_after > 0.0 && !retried_line && !hidden_empty {
+            let (gap2, spans2) = line_spans(bands, top, height + wrap_after, lo, full_right, need);
+            if (gap2 - gap).abs() > EPS || spans2 != spans {
+                i = saved_i;
+                tab_leaders.truncate(saved_leaders);
+                label_place = saved_label;
+                consec_hyph = saved_consec;
+                if let Some(sa) = saved_advs {
+                    advs[i..].copy_from_slice(&sa);
+                }
+                retry_spans = Some((gap2, spans2));
+                retried_line = true;
+                continue;
+            }
+        }
+        retried_line = false;
         last_h = height;
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
@@ -934,13 +977,18 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                 && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak))
             {
                 let (h, b) = empty_line(&shaped, &geom);
+                let tgap = if !bands.is_empty() && wrap_after > 0.0 {
+                    line_spans(bands, top, h + wrap_after, lo, full_right, 0.0).0
+                } else {
+                    0.0
+                };
                 let x = if geom.bidi { width - geom.left } else { geom.left };
                 lines.push(LineBox {
                     clusters: n as u32..n as u32,
                     bytes: shaped.text.len() as u32..shaped.text.len() as u32,
                     top,
-                    height: h,
-                    baseline: b,
+                    height: h + tgap,
+                    baseline: b + tgap,
                     ascent: shaped.mark_ascent,
                     descent: shaped.mark_descent,
                     left: x,
@@ -948,9 +996,9 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, mut geom: ParaGeom, 
                     page_break_after: false,
                     column_break_after: false,
                     hyphen: false,
-                    gap: 0.0,
+                    gap: tgap,
                 });
-                top += h;
+                top += h + tgap;
             }
             break;
         }
