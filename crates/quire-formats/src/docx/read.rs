@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -28,6 +28,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         && let Some(x) = pkg.xml(&t)
     {
         r.theme = read_theme(&x);
+        r.fill_styles = x.find("a:fillStyleLst").cloned();
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -116,12 +117,21 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut blocks = Vec::new();
     let mut fields = FieldState::default();
     let mut final_sect: Option<Section> = None;
+    let mut background_rid = None;
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
             if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
                 settings.background = Some(c);
                 settings.hide_background = !display_background;
+                if let Some(vml) = bg.child("v:background") {
+                    settings.background_vml = Some(vml.to_xml().into());
+                    if let Some(fill) = vml.child("v:fill")
+                        && fill.attr("type") == Some("frame")
+                    {
+                        background_rid = fill.attr("r:id").map(str::to_owned);
+                    }
+                }
             }
         },
         |el| {
@@ -138,12 +148,20 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if !saw_body {
         return Err(Error::Format("no body".into()));
     }
+    if let Some(rid) = background_rid
+        && let Some(name) = r.media_for(&rid)
+        && let Some(media) = r.media.iter().find(|m| m.name == name)
+        && let Some((w, h)) = crate::metafile::raster_size(&media.data)
+    {
+        // Word prints VML frame backgrounds at 600 pixels/inch, regardless of embedded DPI.
+        settings.background_tile = Some((name, w as f32 * 0.12, h as f32 * 0.12));
+    }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {
         doc.final_section = Arc::new(sp);
     }
     flush_unclosed_field(&mut fields, &mut blocks);
-    resolve_rel_sizes(&mut blocks, &doc.final_section);
+    resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
@@ -154,16 +172,18 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             && let Some(x) = pkg.xml(&t)
         {
             let notes = r.with_part(&t, |r| r.read_notes(&x));
-            if id_type {
+            let seps = if id_type {
                 doc.footnotes = Arc::new(notes);
+                Arc::make_mut(&mut doc.footnote_separators)
             } else {
                 doc.endnotes = Arc::new(notes);
-                for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
-                    if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
-                        let mut blocks = Vec::new();
-                        r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
-                        Arc::make_mut(&mut doc.endnote_separators)[i] = blocks;
-                    }
+                Arc::make_mut(&mut doc.endnote_separators)
+            };
+            for (i, ty) in ["separator", "continuationSeparator"].into_iter().enumerate() {
+                if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some(ty)) {
+                    let mut blocks = Vec::new();
+                    r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                    seps[i] = blocks;
                 }
             }
         }
@@ -502,6 +522,7 @@ struct Reader<'a> {
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
     theme: Theme,
+    fill_styles: Option<El>,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -1267,6 +1288,9 @@ impl Reader<'_> {
                 "w:jc" => t.align = c.val().map(Align::parse_ooxml),
                 "w:tblInd" => t.indent = c.int("w:w").map(|v| v as i32),
                 "w:tblBorders" => t.borders = Some(self.borders(c)),
+                "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
+                    t.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
+                }
                 "w:tblCellMar" => t.cell_margins = read_margins(c),
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
                 "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
@@ -1472,6 +1496,9 @@ impl Reader<'_> {
                         "w:gridBefore" => rp.grid_before = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:gridAfter" => rp.grid_after = c.int("w:val").unwrap_or(0).clamp(0, 63) as u16,
                         "w:jc" => rp.align = c.val().map(Align::parse_ooxml),
+                        "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
+                            rp.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);
+                        }
                         _ => {}
                     }
                 }
@@ -1862,7 +1889,9 @@ impl Reader<'_> {
                 }
                 "w:drawing" => {
                     let at = p.len();
-                    if let Some(img) = self.read_drawing(c) {
+                    if drawing_hidden(c) {
+                        p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props);
+                    } else if let Some(img) = self.read_drawing(c) {
                         p.insert_object(at, Inline::Image(img), &props);
                     } else if let Some(sh) = self.read_shape_drawing(c, c) {
                         p.insert_object(at, Inline::Shape(Arc::new(sh)), &props);
@@ -1889,6 +1918,9 @@ impl Reader<'_> {
                     let fallback = c.child("mc:Fallback");
                     let mut read_branch = |branch: &El| -> Option<Inline> {
                         if let Some(d) = branch.find("w:drawing") {
+                            if drawing_hidden(d) {
+                                return Some(Inline::Opaque(c.to_xml().into()));
+                            }
                             if let Some(mut img) = self.read_drawing(d) {
                                 img.source_xml = Some(c.to_xml().into());
                                 return Some(Inline::Image(img));
@@ -2011,6 +2043,9 @@ impl Reader<'_> {
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
         self.note_vml_types(c);
         let shape = c.find("v:shape").or_else(|| c.find("v:rect"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let data = shape.find("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
@@ -2112,6 +2147,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     fn read_vml_textpath(c: &El) -> Option<Drawing> {
         let shape = c.find("v:shape")?;
         let tp = shape.find("v:textpath")?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
         let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
         let style = css(shape.attr("style"));
@@ -2305,6 +2343,32 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 css_emu(style, "mso-wrap-distance-left").unwrap_or(114_300),
                 css_emu(style, "mso-wrap-distance-right").unwrap_or(114_300),
             ];
+            let fits = el.child("v:textbox").is_some_and(|tb| {
+                let tb_style = parse_css(tb.attr("style"));
+                css_get(&tb_style, "mso-fit-shape-to-text").is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"))
+            });
+            let css_last = |k: &str| style.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+            let rel_size_dim = |pct_k: &str, rel_k: &str| -> Option<(RelSizeFrom, u32)> {
+                let pct = css_last(pct_k)?.trim().parse::<u32>().ok().filter(|&v| v > 0)?;
+                // VML `mso-{width,height}-percent` is in tenths of a percent; Anchor stores
+                // thousandths of a percent (`wp14:pctWidth`). When omitted, VML relative sizing
+                // defaults to the page (measured in Word).
+                let from = match css_last(rel_k) {
+                    Some("margin") => RelSizeFrom::Margin,
+                    Some("left-margin-area") => RelSizeFrom::LeftMargin,
+                    Some("right-margin-area") => RelSizeFrom::RightMargin,
+                    Some("top-margin-area") => RelSizeFrom::TopMargin,
+                    Some("bottom-margin-area") => RelSizeFrom::BottomMargin,
+                    Some("inner-margin-area") => RelSizeFrom::InsideMargin,
+                    Some("outer-margin-area") => RelSizeFrom::OutsideMargin,
+                    _ => RelSizeFrom::Page,
+                };
+                Some((from, pct.saturating_mul(100)))
+            };
+            let rel_size = [
+                rel_size_dim("mso-width-percent", "mso-width-relative"),
+                rel_size_dim("mso-height-percent", "mso-height-relative").filter(|_| !fits),
+            ];
             Some(Anchor {
                 wrap,
                 wrap_side,
@@ -2319,7 +2383,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
                 allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
                 layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                rel_size: [None, None],
+                rel_size,
             })
         };
         let parse_arrow = |v: Option<&str>| -> ArrowEnd {
@@ -2377,7 +2441,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         };
 
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
-        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], aspect: f32, line_flip_h: bool, line_flip_v: bool| -> ShapePart {
+        let build_part = |this: &mut Self, el: &El, rect: [f32; 4], (box_w, box_h): (f32, f32), line_flip_h: bool, line_flip_v: bool| -> ShapePart {
+            let aspect = box_w / box_h.max(1e-3);
             let style = parse_css(el.attr("style"));
             let css_rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
@@ -2396,7 +2461,15 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 _ => {
-                    vml_path(el).unwrap_or_else(|| Geom::Preset(crate::officeart::preset_name(this.vml_spt(el).unwrap_or(1) as u16).into(), Vec::new()))
+                    let st = Self::vml_type(el).and_then(|id| this.vml_types.get(id));
+                    vml_path(el, st).unwrap_or_else(|| {
+                        let s = crate::officeart::Shape {
+                            kind: this.vml_spt(el).unwrap_or(1) as u16,
+                            adj: vml_adjs(el, st),
+                            ..Default::default()
+                        };
+                        crate::officeart::geom(&s, box_w * rect[2], box_h * rect[3])
+                    })
                 }
             };
 
@@ -2528,6 +2601,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
 
         // 1. VML group (`v:group`) containing multiple child shapes.
         if let Some(grp) = c.elements().find(|ch| ch.name == "v:group") {
+            if vml_hidden(grp) {
+                return None;
+            }
             let style = parse_css(grp.attr("style"));
             let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
             if cx <= 0 || cy <= 0 {
@@ -2552,6 +2628,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     .map(|ch| (ch, (gw0 / 2.0, gh0 / 2.0), (gw0, gh0), [ox, oy, sw, sh], root_orient)),
             );
             while let Some((el, (gcx, gcy), (gw, gh), [dox, doy, dsw, dsh], orient)) = stack.pop() {
+                if vml_hidden(el) {
+                    continue;
+                }
                 if el.name == "v:group" {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2592,7 +2671,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
                     let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
-                    build_part(self, el, r, gw0 / gh0, lx2 < lx1, ly2 < ly1)
+                    build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), lx2 < lx1, ly2 < ly1)
                 } else {
                     let cstyle = parse_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -2604,10 +2683,10 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let lcy = ((ly + h / 2.0 - doy) / dsh - 0.5) * gh;
                     let (dx, dy) = apply_orient(orient, lcx, lcy);
                     let (pcx, pcy) = (gcx + dx, gcy + dy);
-                    let rw = ((w / dsw * gw).abs() / gw0).max(0.002);
-                    let rh = ((h / dsh * gh).abs() / gh0).max(0.002);
+                    let rw = ((w / dsw * gw).abs() / gw0).max(0.0);
+                    let rh = ((h / dsh * gh).abs() / gh0).max(0.0);
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
-                    build_part(self, el, r, gw0 / gh0, false, false)
+                    build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), false, false)
                 };
                 let (rot, flip_h, flip_v) = compose_orient(orient, (part.rot, part.flip_h, part.flip_v));
                 part.rot = rot;
@@ -2626,6 +2705,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let shape = c
             .elements()
             .find(|ch| matches!(ch.name.as_str(), "v:rect" | "v:roundrect" | "v:oval" | "v:line" | "v:shape"))?;
+        if vml_hidden(shape) {
+            return None;
+        }
         let style = parse_css(shape.attr("style"));
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
@@ -2642,7 +2724,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             (cx, cy, 0, 0, false, false)
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
-        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], cx as f32 / cy as f32, flip_h, flip_v);
+        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
     }
 
@@ -2700,7 +2782,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 no_wrap: false,
                 text_rot: 0.0,
                 warp: None,
-                effects: self.dml_effects(sp_pr),
+                effects: self.dml_effects(sp_pr, style),
             };
             let Some(body) = sp.child("dsp:txBody") else {
                 out.push(part);
@@ -3132,13 +3214,13 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
             None => m.int("val").unwrap_or(100_000) as f32 / 100_000.0,
         };
         match m.local() {
-            "lumMod" | "lumOff" => {
+            "lumMod" | "lumOff" | "satMod" => {
                 // In HSL.
                 let mx = r.max(g).max(b);
                 let mn = r.min(g).min(b);
                 let mut l = (mx + mn) / 2.0;
                 let d = mx - mn;
-                let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+                let mut s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
                 let h = if d == 0.0 {
                     0.0
                 } else if mx == r {
@@ -3148,7 +3230,9 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 } else {
                     (r - g) / d + 4.0
                 };
-                if m.local() == "lumMod" {
+                if m.local() == "satMod" {
+                    s = (s * v).clamp(0.0, 1.0);
+                } else if m.local() == "lumMod" {
                     l *= v;
                 } else {
                     l += v;
@@ -3166,6 +3250,14 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 };
                 let m0 = l - c / 2.0;
                 (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
+            }
+            // Theme gradient tints and shades mix the placeholder in linear RGB.
+            "tint" | "shade" if e.attr("val") == Some("phClr") => {
+                for c in [&mut r, &mut g, &mut b] {
+                    let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
+                    let mixed = linear * v + if m.local() == "tint" { 1.0 - v } else { 0.0 };
+                    *c = if mixed <= 0.0031308 { mixed * 12.92 } else { 1.055 * mixed.powf(1.0 / 2.4) - 0.055 };
+                }
             }
             "shade" => (r, g, b) = (r * v, g * v, b * v),
             "tint" => (r, g, b) = (1.0 - (1.0 - r) * v, 1.0 - (1.0 - g) * v, 1.0 - (1.0 - b) * v),
@@ -3271,10 +3363,17 @@ impl Reader<'_> {
     }
 
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
-    fn dml_effects(&self, sp_pr: Option<&El>) -> ShapeEffects {
+    fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
         let mut eff = ShapeEffects::default();
-        if let Some(g) = p.child("a:gradFill") {
+        // Direct fills, including noFill, override the theme's one-based style index.
+        let direct = p.elements().find(|e| matches!(e.local(), "solidFill" | "gradFill" | "noFill" | "blipFill" | "pattFill" | "grpFill"));
+        let fill = direct.map(|e| (e, None)).or_else(|| {
+            let r = style?.child("a:fillRef")?;
+            let idx = usize::try_from(r.int("idx")?).ok()?.checked_sub(1)?;
+            Some((self.fill_styles.as_ref()?.elements().nth(idx)?, self.dml_color(r, None)))
+        });
+        if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
             let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
             let mut stops: Vec<(f32, u32)> = g
                 .find("a:gsLst")
@@ -3282,7 +3381,7 @@ impl Reader<'_> {
                     l.children_named("a:gs")
                         .filter_map(|gs| {
                             let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
-                            let col = self.dml_color(gs, None)?;
+                            let col = self.dml_color(gs, placeholder)?;
                             Some((pos.clamp(0.0, 1.0), col))
                         })
                         .collect()
@@ -3434,7 +3533,7 @@ impl Reader<'_> {
             part.fill = self.dml_fill(sp_pr, style);
             part.image = self.dml_image_fill(sp_pr);
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
-            part.effects = self.dml_effects(sp_pr);
+            part.effects = self.dml_effects(sp_pr, style);
             let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
@@ -3616,6 +3715,19 @@ impl Reader<'_> {
     }
 }
 
+fn drawing_hidden(d: &El) -> bool {
+    let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
+    matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+// Hidden VML stays in the original XML for round-trip, without a painted object.
+fn vml_hidden(el: &El) -> bool {
+    el.attr("style").unwrap_or("").rsplit(';')
+        .filter_map(|kv| kv.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("visibility"))
+        .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("hidden"))
+}
+
 /// A VML colour: `#rgb`, `#rrggbb` or a named colour, ignoring any `[index]` suffix.
 /// VML wrap coordinates use the shape's 21600-unit coordinate space, like DrawingML
 /// `wp:wrapPolygon`. Preserve the contour so tight/through-wrapped legacy pictures do not
@@ -3651,16 +3763,154 @@ mod vml_wrap_tests {
     }
 }
 
-/// Numeric VML paths. Leave formula references and unsupported commands to the preset.
-fn vml_path(el: &El) -> Option<Geom> {
+/// VML `adj` values from a shape and its `v:shapetype`, where a shape's non-empty entries override
+/// its type's defaults and omitted entries inherit them (measured in Word).
+fn vml_adjs(el: &El, st: Option<&El>) -> [Option<i32>; 8] {
+    let mut out = [None; 8];
+    for src in [st.and_then(|t| t.attr("adj")), el.attr("adj")].into_iter().flatten() {
+        for (i, tok) in src.split(',').enumerate().take(8) {
+            if let Ok(v) = tok.trim().parse::<i32>() {
+                out[i] = Some(v);
+            }
+        }
+    }
+    out
+}
+
+/// Evaluates VML `<v:formulas>` against `adjs` and the shape's `coordsize` (`w`, `h`).
+fn eval_vml_formulas(el: &El, st: Option<&El>, adjs: &[Option<i32>; 8], w: f64, h: f64) -> Vec<Option<f64>> {
+    let Some(fs) = el.child("v:formulas").or_else(|| st.and_then(|t| t.child("v:formulas"))) else {
+        return Vec::new();
+    };
+    let mut vals: Vec<Option<f64>> = Vec::new();
+    for f in fs.elements().filter(|e| e.name == "v:f") {
+        let mut toks = f.attr("eqn").unwrap_or("").split_ascii_whitespace();
+        let op = toks.next().unwrap_or("");
+        let mut arg = |vals: &[Option<f64>]| -> Option<f64> {
+            let t = toks.next()?;
+            if let Some(i) = t.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+                Some(adjs.get(i).copied().flatten().unwrap_or(0) as f64)
+            } else if let Some(i) = t.strip_prefix('@').and_then(|n| n.parse::<usize>().ok()) {
+                vals.get(i).copied().flatten()
+            } else {
+                match t {
+                    "width" => Some(w),
+                    "height" => Some(h),
+                    "xcenter" => Some(w / 2.0),
+                    "ycenter" => Some(h / 2.0),
+                    _ => t.parse::<f64>().ok(),
+                }
+            }
+        };
+        let res = match op {
+            "val" => arg(&vals),
+            "sum" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a + b - c))),
+            "prod" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if c != 0.0 { a * b / c } else { 0.0 }))),
+            "mid" => arg(&vals).and_then(|a| arg(&vals).map(|b| (a + b) / 2.0)),
+            "abs" => arg(&vals).map(f64::abs),
+            "min" => arg(&vals).and_then(|a| arg(&vals).map(|b| a.min(b))),
+            "max" => arg(&vals).and_then(|a| arg(&vals).map(|b| a.max(b))),
+            "if" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if a > 0.0 { b } else { c }))),
+            "mod" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| (a * a + b * b + c * c).sqrt()))),
+            "atan2" => arg(&vals).and_then(|a| arg(&vals).map(|b| b.atan2(a).to_degrees() * 65536.0)),
+            "sin" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().sin())),
+            "cos" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().cos())),
+            "cosatan2" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a * c.atan2(b).cos()))),
+            "sinatan2" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a * c.atan2(b).sin()))),
+            "sqrt" => arg(&vals).map(|a| a.max(0.0).sqrt()),
+            "sumangle" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| a + (b - c) * 65536.0))),
+            "ellipse" => arg(&vals).and_then(|a| arg(&vals).and_then(|b| arg(&vals).map(|c| if b != 0.0 { c * (1.0 - (a / b).powi(2)).max(0.0).sqrt() } else { 0.0 }))),
+            "tan" => arg(&vals).and_then(|a| arg(&vals).map(|b| a * (b / 65536.0).to_radians().tan())),
+            _ => None,
+        };
+        vals.push(res);
+    }
+    vals
+}
+
+/// Parses VML path parameter list where `,` separates values (omitted values are `0`) and `@N`/`#N`
+/// or a leading sign starts a new value even without a preceding comma.
+fn parse_vml_path_args(raw: &str, formulas: &[Option<f64>], adjs: &[Option<i32>; 8]) -> Option<Vec<f32>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(Vec::new());
+    }
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    let mut need_val = true;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        match bytes[i] {
+            b',' => {
+                if need_val {
+                    out.push(0.0);
+                }
+                i += 1;
+                need_val = true;
+            }
+            b'@' | b'#' => {
+                let kind = bytes[i];
+                i += 1;
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let idx: usize = raw[start..i].parse().ok()?;
+                let v = if kind == b'@' {
+                    formulas.get(idx)?.as_ref().copied()?
+                } else {
+                    adjs.get(idx).copied().flatten().unwrap_or(0) as f64
+                };
+                out.push(v as f32);
+                need_val = false;
+            }
+            b'-' | b'+' | b'0'..=b'9' => {
+                let start = i;
+                if matches!(bytes[i], b'-' | b'+') {
+                    i += 1;
+                }
+                let digits = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == digits {
+                    return None;
+                }
+                out.push(raw[start..i].parse::<i32>().ok()? as f32);
+                need_val = false;
+            }
+            _ => return None,
+        }
+    }
+    if need_val {
+        out.push(0.0);
+    }
+    Some(out)
+}
+
+/// VML path from a shape or its `v:shapetype`, evaluating `v:formulas` and `adj`.
+/// Leaves unsupported commands or unresolved formulas to the preset fallback.
+fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
     use std::fmt::Write;
-    let mut s = el.attr("path").or_else(|| el.child("v:path")?.attr("v"))?.trim();
+    let own_path = el.attr("path").or_else(|| el.child("v:path").and_then(|p| p.attr("v")));
+    let mut s = own_path.or_else(|| st.and_then(|t| t.attr("path").or_else(|| t.child("v:path").and_then(|p| p.attr("v")))))?.trim();
     let pair = |s: &str| {
         let (x, y) = s.split_once(',')?;
         Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
     };
-    let (w, h) = pair(el.attr("coordsize").unwrap_or("21600,21600"))?;
-    let (ox, oy) = pair(el.attr("coordorigin").unwrap_or("0,0"))?;
+    let (w, h) = pair(el.attr("coordsize").or_else(|| st.and_then(|t| t.attr("coordsize"))).unwrap_or("21600,21600"))?;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let (ox, oy) = pair(el.attr("coordorigin").or_else(|| st.and_then(|t| t.attr("coordorigin"))).unwrap_or("0,0"))?;
+    let adjs = vml_adjs(el, st);
+    let formulas = eval_vml_formulas(el, st, &adjs, w as f64, h as f64);
     let mut paths = Vec::new();
     let mut d = String::new();
     let (mut fill, mut stroke) = (true, true);
@@ -3680,22 +3930,19 @@ fn vml_path(el: &El) -> Option<Geom> {
             }
             _ => {
                 let end = s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len());
-                // Leading, doubled and trailing commas denote omitted zero coordinates.
-                let mut args = s[..end].split(',').map(|v| match v.trim() {
-                    "" => Some(0.),
-                    v => v.parse::<i32>().ok().map(|n| n as f32),
-                });
+                let vals = parse_vml_path_args(&s[..end], &formulas, &adjs)?;
                 s = &s[end..];
+                let mut args = vals.into_iter();
                 while let Some(a) = args.next() {
-                    let (a, b) = (a?, args.next()??);
+                    let b = args.next()?;
                     if matches!(cmd, "ar" | "wr") {
                         // The last two pairs are rays from the ellipse centre.
-                        let (rx, ry) = ((args.next()?? - a) / 2., (args.next()?? - b) / 2.);
+                        let (rx, ry) = ((args.next()? - a) / 2., (args.next()? - b) / 2.);
                         if rx <= 0. || ry <= 0. { return None; }
                         let (cx, cy) = (a + rx, b + ry);
                         let angle = |u: f32, v: f32| ((v - cy) / ry).atan2((u - cx) / rx);
-                        let start = angle(args.next()??, args.next()??);
-                        let end = angle(args.next()??, args.next()??);
+                        let start = angle(args.next()?, args.next()?);
+                        let end = angle(args.next()?, args.next()?);
                         let dir = if cmd == "wr" { 1. } else { -1. };
                         let sweep = dir * ((end - start) * dir).rem_euclid(std::f32::consts::TAU);
                         // Match DrawingML's ten-degree arc subdivision.
@@ -3848,7 +4095,16 @@ pub fn is_watermark(d: &Drawing) -> bool {
 
 /// Sizes drawings given as a share of a page measure (`wp14:sizeRelH`/`sizeRelV`) from the page
 /// geometry of the section each sits in, as Word does.
-fn resolve_rel_sizes(blocks: &mut [Block], final_sect: &Section) {
+fn resolve_rel_sizes(blocks: &mut [Block], hfs: &mut [HeaderFooter], final_sect: &Section) {
+    let resolve_hf = |hfs: &mut [HeaderFooter], sect: &Section| {
+        for idx in [sect.headers.default, sect.headers.first, sect.headers.even, sect.footers.default, sect.footers.first, sect.footers.even].into_iter().flatten() {
+            if let Some(hf) = hfs.get_mut(idx as usize) {
+                for b in &mut hf.blocks {
+                    rel_size_block(b, sect);
+                }
+            }
+        }
+    };
     // A paragraph carrying a section's properties ends that section.
     let mut start = 0;
     for i in 0..blocks.len() {
@@ -3860,12 +4116,14 @@ fn resolve_rel_sizes(blocks: &mut [Block], final_sect: &Section) {
             for b in &mut blocks[start..=i] {
                 rel_size_block(b, &sect);
             }
+            resolve_hf(hfs, &sect);
             start = i + 1;
         }
     }
     for b in &mut blocks[start..] {
         rel_size_block(b, final_sect);
     }
+    resolve_hf(hfs, final_sect);
 }
 
 fn rel_size_block(b: &mut Block, sect: &Section) {
