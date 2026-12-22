@@ -178,6 +178,8 @@ pub enum ObjBox {
         asc: f32,
         desc: f32,
         parts: Arc<Vec<(f32, f32, crate::math::Piece)>>,
+        /// How a displayed equation's line is aligned; None in a line of text.
+        display: Option<quire_model::Align>,
     },
     /// A drawing's box (drawn from the page's items).
     Shape {
@@ -211,8 +213,6 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
-    /// Alignment from an `m:oMathPara` (display equation), if present.
-    pub math_para_align: Option<quire_model::Align>,
     /// Metrics of the paragraph mark (an empty line's height).
     pub mark_ascent: f32,
     pub mark_descent: f32,
@@ -548,8 +548,17 @@ impl Shaper {
 
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
-        let mut math_para_align = None;
         let mut places = para.text.match_indices(OBJ).map(|(at, _)| at);
+        // Equations with nothing else, not even a space, between line breaks are displayed, others
+        // set as text, whether they're `m:oMathPara` or `m:oMath` (measured in Word).
+        let is_math = |o: &Inline| matches!(o, Inline::Opaque(xml) if xml.starts_with("<m:"));
+        let mut displayed = Vec::new();
+        for line in para.text.split([LINE_BREAK, PAGE_BREAK, COLUMN_BREAK]) {
+            let from = displayed.len();
+            let count = line.matches(OBJ).count();
+            let alone = line.chars().all(|c| c == OBJ) && para.objects.iter().skip(from).take(count).all(is_math);
+            displayed.resize(from + count, alone);
+        }
         for (k, obj) in para.objects.iter().enumerate() {
             let style_at = places
                 .next()
@@ -575,7 +584,7 @@ impl Shaper {
                 }
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
                     let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
-                    ObjBox::Math { w, asc, desc, parts: Arc::new(parts) }
+                    ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
                     let mut t = crate::fields::eval_field(
@@ -661,16 +670,14 @@ impl Shaper {
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
-                    match crate::math::layout(self, xml, &base, text.len() == OBJ.len_utf8()) {
-                        Some(b) => {
-                            math_para_align = b.display_align.or(math_para_align);
-                            ObjBox::Math {
-                                w: b.w,
-                                asc: b.asc,
-                                desc: b.desc,
-                                parts: Arc::new(b.parts),
-                            }
-                        }
+                    match crate::math::layout(self, xml, &base, displayed.get(k) == Some(&true)) {
+                        Some(b) => ObjBox::Math {
+                            w: b.w,
+                            asc: b.asc,
+                            desc: b.desc,
+                            parts: Arc::new(b.parts),
+                            display: b.display_align,
+                        },
                         None => {
                             // Unreadable: show its text in italic math type.
                             let mut st = base;
@@ -697,15 +704,6 @@ impl Shaper {
                 Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },
                 _ => ObjBox::Empty,
             });
-        }
-        if math_para_align.is_none()
-            && !objects.is_empty()
-            && objects.iter().all(|object| matches!(object, ObjBox::Math { .. }))
-            && text.chars().all(|c| c == OBJ || c.is_whitespace())
-        {
-            // Word centers a standalone equation even when imported as inline `m:oMath` rather
-            // than `m:oMathPara`.
-            math_para_align = Some(quire_model::Align::Center);
         }
         // Object text gets measured with its own small layout below.
         for k in 0..objects.len() {
@@ -940,7 +938,6 @@ impl Shaper {
             clusters,
             styles,
             objects,
-            math_para_align,
             mark_ascent,
             mark_descent,
             mark_style,
