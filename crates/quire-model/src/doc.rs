@@ -744,6 +744,8 @@ pub struct RowProps {
     pub grid_after: u16,
     /// Row alignment (`w:trPr/w:jc`; kept in `extra` verbatim).
     pub align: Option<Align>,
+    /// Row cell spacing (`w:trPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,
@@ -762,6 +764,8 @@ pub struct TableProps {
     pub align: Option<Align>,
     pub indent: Option<Twips>,
     pub borders: Option<Borders>,
+    /// Cell spacing (`w:tblPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
+    pub cell_spacing: Option<Twips>,
     pub cell_margins: Margins,
     pub fixed_layout: bool,
     pub shading: Option<Rgb>,
@@ -1010,6 +1014,8 @@ pub struct Section {
     pub header_dist: Twips,
     pub footer_dist: Twips,
     pub gutter: Twips,
+    /// Bind on the right before mirroring, independently of section text direction.
+    pub rtl_gutter: bool,
     pub columns: u16,
     pub column_space: Twips,
     /// Draw a vertical separator line between columns (`w:cols/@w:sep`).
@@ -1081,6 +1087,7 @@ impl Default for Section {
             header_dist: 720,
             footer_dist: 720,
             gutter: 0,
+            rtl_gutter: false,
             columns: 1,
             column_space: 720,
             column_sep: false,
@@ -1121,7 +1128,7 @@ impl Section {
         };
         if gutter_at_top {
             (ml, mr, self.margin_top + self.gutter, self.margin_bottom)
-        } else if mirror_margins && even_page {
+        } else if self.rtl_gutter != (mirror_margins && even_page) {
             (ml, mr + self.gutter, self.margin_top, self.margin_bottom)
         } else {
             (ml + self.gutter, mr, self.margin_top, self.margin_bottom)
@@ -1409,6 +1416,11 @@ impl Settings {
     pub fn page_color(&self) -> Option<Rgb> {
         self.background.filter(|_| !self.hide_background)
     }
+
+    /// Word exports the page colour to PDF even when `w:displayBackgroundShape` is off.
+    pub fn print_page_color(&self) -> Option<Rgb> {
+        self.background
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1422,6 +1434,9 @@ pub struct Settings {
     pub gutter_at_top: bool,
     /// Page colour (`w:background`).
     pub background: Option<Rgb>,
+    /// Original VML page fill and its optional bitmap tile (media name, width and height in points).
+    pub background_vml: Option<Arc<str>>,
+    pub background_tile: Option<(Arc<str>, f32, f32)>,
     /// The page colour is set but not shown (no `w:displayBackgroundShape`), as Word does.
     pub hide_background: bool,
     /// `w:compat/w:compatSetting compatibilityMode` (15 = Word 2013+).
@@ -1531,6 +1546,9 @@ pub struct Document {
     pub settings: Arc<Settings>,
     pub header_footers: Arc<Vec<HeaderFooter>>,
     pub footnotes: Arc<Vec<Note>>,
+    /// The paragraphs above the footnotes, and above those carried over to a further page
+    /// (`w:footnote/@w:type` `separator` and `continuationSeparator`).
+    pub footnote_separators: Arc<[Vec<Block>; 2]>,
     pub endnotes: Arc<Vec<Note>>,
     /// The paragraphs above the endnotes, and above those carried over to a further page
     /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
@@ -1548,6 +1566,16 @@ pub struct Document {
     pub styles_rev: u64,
 }
 
+fn default_note_separators() -> Arc<[Vec<Block>; 2]> {
+    Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
+        let mut p = Paragraph::default();
+        p.props.space_after = Some(0);
+        p.props.line = Some(LineSpacing::Multiple(1.0));
+        p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
+        vec![Block::para(p)]
+    }))
+}
+
 impl Default for Document {
     fn default() -> Self {
         let styles = StyleSheet::google_docs_defaults();
@@ -1560,14 +1588,9 @@ impl Default for Document {
             settings: Arc::new(Settings { default_tab: 720, ..Default::default() }),
             header_footers: Arc::default(),
             footnotes: Arc::default(),
+            footnote_separators: default_note_separators(),
             endnotes: Arc::default(),
-            endnote_separators: Arc::new(["<w:separator/>", "<w:continuationSeparator/>"].map(|xml| {
-                let mut p = Paragraph::default();
-                p.props.space_after = Some(0);
-                p.props.line = Some(LineSpacing::Multiple(1.0));
-                p.insert_object(0, Inline::Opaque(xml.into()), &Arc::default());
-                vec![Block::para(p)]
-            })),
+            endnote_separators: default_note_separators(),
             comments: Arc::default(),
             media: Arc::default(),
             embedded_fonts: Arc::default(),

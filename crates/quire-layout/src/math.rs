@@ -217,6 +217,9 @@ pub(crate) struct MathCx<'a> {
     /// The upright math font and the size of the paragraph's text.
     pub family: &'static str,
     pub base: DrawStyle,
+    /// Paragraph font size before `explicit_run_size` overrides `base.size` (used by OMML
+    /// constructs like `m:groupChr` / `m:limUpp` / `m:limLow` when `m:ctrlPr` omits `w:sz`).
+    pub para_size: f32,
     /// An equation in a line of text (not `m:oMathPara`): its fractions are set smaller.
     pub inline: bool,
     /// Radicands and denominators use the lower superscript shift of cramped math style.
@@ -378,13 +381,20 @@ impl MathCx<'_> {
     fn row(&mut self, n: &Node, size: f32) -> MathBox {
         let mut out = MathBox { asc: size * 0.7, desc: size * 0.2, ..Default::default() };
         let mut first = true;
+        let mut prev_nary = false;
         for c in &n.children {
             if c.name.ends_with("Pr") || c.name == "m:ctrlPr" || c.name == "w:rPr" || c.name == "w:bookmarkStart" || c.name == "w:bookmarkEnd" {
                 continue;
             }
+            // Word adds a thin space (1/6 em) after an `m:nary` operand before a following run
+            // (unless the next run begins with a spaced binary/relation operator).
+            let starts_with_op = c.name == "m:r"
+                && c.all_text().chars().next().is_some_and(|ch| operator_space(ch).is_some());
+            let gap = if prev_nary && !starts_with_op { size / 6.0 } else { 0.0 };
             let b = self.node(c, size, first);
             first = false;
-            out.push_right(b, 0.0);
+            prev_nary = c.name == "m:nary" && c.child("m:e").is_some_and(|e| !e.children.is_empty());
+            out.push_right(b, gap);
         }
         out
     }
@@ -400,7 +410,25 @@ impl MathCx<'_> {
         b
     }
 
+    /// Structural size of an OMML construct: `<pr_name><m:ctrlPr><w:rPr><w:sz>` if present,
+    /// otherwise the paragraph's font size (`para_size`), scaled by the current script level.
+    fn ctrl_size(&self, n: &Node, pr_name: &str, size: f32) -> f32 {
+        let level = size / self.base.size;
+        n.child(pr_name)
+            .and_then(|p| p.child("m:ctrlPr"))
+            .and_then(run_size)
+            .unwrap_or(self.para_size)
+            * level
+    }
+
     fn scripts(&mut self, n: &Node, size: f32, script_size: f32) -> MathBox {
+        let pr_name = match n.name.as_str() {
+            "m:sSub" => "m:sSubPr",
+            "m:sSup" => "m:sSupPr",
+            "m:sSubSup" => "m:sSubSupPr",
+            _ => "m:sPrePr",
+        };
+        let csz = self.ctrl_size(n, pr_name, size);
         let mut base = self.sub(n, "m:e", size);
         let sup = self.sub(n, "m:sup", script_size);
         let sub = self.cramped_sub(n, "m:sub", script_size);
@@ -410,28 +438,28 @@ impl MathCx<'_> {
 
         // The font's MATH script constants describe shifts from the math baseline and
         // clearance from the ink. A built-up nucleus also needs clearance from its ink.
-        let mut up = size * if self.cramped { 0.30 } else { 0.366 };
-        let mut down = size * 0.204;
+        let mut up = csz * if self.cramped { 0.30 } else { 0.366 };
+        let mut down = csz * 0.204;
         if n.child("m:e").is_some_and(|e| {
             e.children.iter().any(|c| matches!(c.name.as_str(), "m:f" | "m:rad" | "m:m" | "m:eqArr"))
         }) {
             let (asc, desc) = self.ink(&base);
-            up = up.max(asc - size * 0.225);
-            down = down.max(desc + size * 0.156);
+            up = up.max(asc - csz * 0.225);
+            down = down.max(desc + csz * 0.156);
         }
-        up = up.max(sup_desc + size * 0.117);
-        down = down.max(sub_asc - size * 0.371);
+        up = up.max(sup_desc + csz * 0.117);
+        down = down.max(sub_asc - csz * 0.371);
         if !sup.parts.is_empty() && !sub.parts.is_empty() {
-            let shortfall = size * 0.146 - (up + down - sup_desc - sub_asc);
+            let shortfall = csz * 0.146 - (up + down - sup_desc - sub_asc);
             if shortfall > 0.0 {
-                let raise = (size * 0.374 + sup_desc - up).clamp(0.0, shortfall);
+                let raise = (csz * 0.374 + sup_desc - up).clamp(0.0, shortfall);
                 up += raise;
                 down += shortfall - raise;
             }
         }
 
         let script_w = sup.w.max(sub.w);
-        let space = size * 0.042;
+        let space = csz * 0.042;
         let (sup_x, sub_x) = if prescript {
             // Prescripts end just before their base; align both on their right edge.
             let dx = script_w + space;
@@ -506,6 +534,8 @@ impl MathCx<'_> {
             "m:r" => self.run(n, size, first),
             "m:f" => {
                 let kind = n.child("m:fPr").and_then(|p| p.val("m:type")).unwrap_or("bar");
+                let csz = self.ctrl_size(n, "m:fPr", size);
+                let f_axis = csz * 0.286;
                 // Display fractions use full-size arguments. Inline fractions step down
                 // to script size, as do fractions that are already in a script.
                 let display = !self.inline && size >= self.base.size;
@@ -514,38 +544,39 @@ impl MathCx<'_> {
                 let den = self.cramped_sub(n, "m:den", fs);
                 if kind == "lin" {
                     let mut b = num;
-                    let slash = self.text("/", size, false, false);
-                    b.push_right(slash, size * 0.05);
-                    b.push_right(den, size * 0.05);
+                    let slash = self.text("/", csz, false, false);
+                    b.push_right(slash, csz * 0.05);
+                    b.push_right(den, csz * 0.05);
                     return b;
                 }
-                let bar = size * 0.065;
-                let gap = size * if display { 0.127 } else { 0.065 };
-                let pad = size * 0.1;
+                let bar = csz * 0.065;
+                let gap = csz * if display { 0.127 } else { 0.065 };
+                let pad = csz * 0.1;
                 let w = num.w.max(den.w) + pad * 2.0;
                 let mut b = MathBox { w, ..Default::default() };
                 let (num_asc, num_desc) = self.ink(&num);
                 let (den_asc, den_desc) = self.ink(&den);
-                let num_shift = size * if display { 0.757 } else { 0.586 };
-                let den_shift = size * if display { 0.669 } else { 0.503 };
-                let num_y = -num_shift.max(axis + bar / 2.0 + gap + num_desc);
-                let den_y = den_shift.max(-axis + bar / 2.0 + gap + den_asc);
-                b.asc = -num_y + num_asc + size * 0.17;
+                let num_shift = csz * if display { 0.757 } else { 0.586 };
+                let den_shift = csz * if display { 0.669 } else { 0.503 };
+                let num_y = -num_shift.max(f_axis + bar / 2.0 + gap + num_desc);
+                let den_y = den_shift.max(-f_axis + bar / 2.0 + gap + den_asc);
+                b.asc = -num_y + num_asc + csz * 0.17;
                 b.desc = den_y + den_desc;
                 let (nw, dw) = (num.w, den.w);
                 b.add(num, (w - nw) / 2.0, num_y);
                 b.add(den, (w - dw) / 2.0, den_y);
                 if kind != "noBar" {
-                    b.parts.push((pad / 2.0, -axis - bar / 2.0, Piece::Rule(w - pad, bar)));
+                    b.parts.push((pad / 2.0, -f_axis - bar / 2.0, Piece::Rule(w - pad, bar)));
                 }
                 b
             }
             "m:sSup" | "m:sSub" | "m:sSubSup" | "m:sPre" => self.scripts(n, size, script),
             "m:rad" => {
                 let hide = n.child("m:radPr").and_then(|p| p.val("m:degHide")).is_some_and(|v| v == "1" || v == "on" || v == "true");
+                let csz = self.ctrl_size(n, "m:radPr", size);
                 let deg = if hide { MathBox::default() } else { self.sub(n, "m:deg", size * 0.5) };
                 let e = self.cramped_sub(n, "m:e", size);
-                self.radical(e, deg, size)
+                self.radical(e, deg, csz)
             }
             "m:nary" => {
                 let pr = n.child("m:naryPr");
@@ -555,35 +586,82 @@ impl MathCx<'_> {
                 let lim_loc = if self.inline { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
-                // The operator's size, from its ink (measured in Word, 11 pt text): a sum is 10.9 pt
-                // tall in a line of text and 18 pt displayed, a single integral 14.9 pt and 18 pt;
-                // a triple integral sits at the text's size inline.
-                let factor = match (self.inline, integral, chr.as_str()) {
-                    (true, _, "∫") => 1.25,
-                    (true, _, _) => 1.0,
-                    (false, true, _) => 1.5,
-                    (false, false, _) => 1.65,
-                };
-                let mut op = self.text(&chr, size * factor, false, false);
-                // Big operators sit on the baseline, raised a little so they straddle the axis.
-                let oy = size * 0.12;
+                let grow = pr.and_then(|p| p.val("m:grow")).is_some_and(|v| matches!(v, "1" | "on" | "true"));
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
                 let sup = if hide_sup { MathBox::default() } else { self.sub(n, "m:sup", script) };
                 let e = self.sub(n, "m:e", size);
+                let (e_asc, e_desc) = self.ink(&e);
+                let grown_inline = self.inline && grow && (e_asc + e_desc) > size * 1.1;
+                let big_op = !self.inline || grown_inline;
+
+                // Display (or grown inline) operators in Cambria Math: integrals are 2.30 em tall
+                // (-1.36..+0.94 em) with widths 0.807 / 1.204 / 1.602 em; large non-integral
+                // operators (∑, ∏, …) are 1.90 em tall centered on the math axis (-1.24..+0.66 em).
+                let (op, oy, op_asc, op_desc) = if big_op && integral {
+                    let target_h = size * 2.30;
+                    let target_w = size * match chr.as_str() {
+                        "∫" | "∮" => 0.807,
+                        "∬" | "∯" => 1.204,
+                        _ => 1.602,
+                    };
+                    let mut st = self.style(size, false, false);
+                    let natural = self.text_ink(&chr, &st).map_or(size * 1.15, |ink| (ink.y_max - ink.y_min).max(1.0));
+                    st = self.style(size * target_h / natural, false, false);
+                    let raw_w = self.shaper.measure(&chr, &st).max(1.0);
+                    st.scale_x = (target_w / raw_w).min(1.0);
+                    let oy = self.text_ink(&chr, &st).map_or(size * 0.2, |ink| {
+                        (ink.y_min + ink.y_max) * 0.5 - size * 0.21
+                    });
+                    let mut op = MathBox { w: target_w, asc: size * 1.36, desc: size * 0.94, ..Default::default() };
+                    op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
+                    (op, oy, size * 1.36, size * 0.94)
+                } else if big_op {
+                    let target_h = size * 1.90;
+                    let mut st = self.style(size, false, false);
+                    let natural = self.text_ink(&chr, &st).map_or(size * 1.0, |ink| (ink.y_max - ink.y_min).max(1.0));
+                    st = self.style(size * target_h / natural, false, false);
+                    let raw_w = self.shaper.measure(&chr, &st).max(1.0);
+                    let target_w = match chr.as_str() {
+                        "∑" => size * 15.9 / 12.0,
+                        "∏" => size * 18.0 / 12.0,
+                        _ => raw_w,
+                    };
+                    st.scale_x = (target_w / raw_w).min(1.0);
+                    let oy = self.text_ink(&chr, &st).map_or(size * 0.12, |ink| {
+                        (ink.y_min + ink.y_max) * 0.5 - axis
+                    });
+                    let mut op = MathBox { w: target_w, asc: size * 1.24, desc: size * 0.66, ..Default::default() };
+                    op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
+                    (op, oy, size * 1.24, size * 0.66)
+                } else {
+                    // Inline operators (measured in Word, 11 pt text): a sum is 10.9 pt tall, a
+                    // single integral 14.9 pt, and a triple integral sits at the text's size.
+                    let factor = if chr == "∫" { 1.25 } else { 1.0 };
+                    let op = self.text(&chr, size * factor, false, false);
+                    let oy = size * 0.12;
+                    let (oa, od) = (op.asc - oy, op.desc + oy);
+                    (op, oy, oa, od)
+                };
                 let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
-                if empty_operand && chr == "∑" {
-                    // Cambria Math's display variant at 12 pt, without the upper slot.
-                    op.w = size * 15.9 / 12.0;
-                    op.asc = size * 16.70 / 12.0 + oy;
-                }
-                let (op_asc, op_desc) = (op.asc - oy, op.desc + oy);
                 let mut b = MathBox::default();
                 if lim_loc == "undOvr" {
+                    let (sup_asc, sup_desc) = self.ink(&sup);
+                    let (sub_asc, sub_desc) = self.ink(&sub);
                     let w = op.w.max(sub.w).max(sup.w);
                     let (ow, sw, uw) = (op.w, sub.w, sup.w);
                     b.w = w;
-                    b.asc = op_asc + if sup.w > 0.0 { sup.asc + sup.desc + size * 0.05 } else { 0.0 };
-                    b.desc = op_desc + if sub.w > 0.0 { sub.asc + sub.desc + size * 0.05 } else { 0.0 };
+                    let sup_y = -(op_asc + (size * 0.24).max(sup_desc + size * 0.08));
+                    let sub_y = op_desc + (size * 0.62).max(sub_asc + size * 0.08);
+                    b.asc = if sup.w > 0.0 {
+                        -sup_y + sup_asc + size * 0.12
+                    } else {
+                        op_asc + size * 0.15
+                    };
+                    b.desc = if sub.w > 0.0 {
+                        sub_y + sub_desc
+                    } else {
+                        op_desc
+                    };
                     if empty_operand {
                         // Word at 12 pt: hiding the empty upper slot moves the baseline
                         // from 26.18 to 16.70 pt below the line top.
@@ -594,10 +672,48 @@ impl MathCx<'_> {
                             b.desc += size * 9.48 / 12.0;
                         }
                     }
-                    let (sup_y, sub_y) = (-op_asc - size * 0.05 - sup.desc, op_desc + size * 0.05 + sub.asc);
                     b.add(op, (w - ow) / 2.0, oy);
-                    b.add(sup, (w - uw) / 2.0, sup_y);
-                    b.add(sub, (w - sw) / 2.0, sub_y);
+                    if !sup.parts.is_empty() {
+                        b.add(sup, (w - uw) / 2.0, sup_y);
+                    }
+                    if !sub.parts.is_empty() {
+                        b.add(sub, (w - sw) / 2.0, sub_y);
+                    }
+                } else if big_op {
+                    // Display integral or grown inline operator subSup limits (measured in Word, 12 pt):
+                    // integral superscript starts at op.w at -1.14 em and subscript is tucked 0.37 em
+                    // left at +0.95 em; grown non-integral limits sit at op.w at -1.08 / +0.77 em.
+                    let (sup_asc, _) = self.ink(&sup);
+                    let (_, sub_desc) = self.ink(&sub);
+                    let sup_x = op.w;
+                    let sub_x = if integral { (op.w - size * 0.37).max(0.0) } else { op.w };
+                    let sup_slot_w = if sup.w > 0.0 {
+                        sup.w
+                    } else if !hide_sup {
+                        size * 0.63
+                    } else {
+                        0.0
+                    };
+                    let sub_slot_w = if sub.w > 0.0 {
+                        sub.w
+                    } else if !hide_sub {
+                        size * 0.55
+                    } else {
+                        0.0
+                    };
+                    let up = size * if integral { 1.14 } else { 1.08 };
+                    let down = size * if integral { 0.95 } else { 0.77 };
+                    b.w = op.w.max(sup_x + sup_slot_w).max(sub_x + sub_slot_w);
+                    let sup_top = if !hide_sup { up + sup_asc.max(size * 0.50) + size * 0.16 } else { 0.0 };
+                    b.asc = (op_asc + size * 0.16).max(sup_top);
+                    b.desc = op_desc.max(if !hide_sub { down + sub_desc } else { 0.0 });
+                    b.add(op, 0.0, oy);
+                    if !sup.parts.is_empty() {
+                        b.add(sup, sup_x, -up);
+                    }
+                    if !sub.parts.is_empty() {
+                        b.add(sub, sub_x, down);
+                    }
                 } else {
                     let x = op.w + size * 0.02;
                     let w = sub.w.max(sup.w);
@@ -611,7 +727,14 @@ impl MathCx<'_> {
                     b.add(sub, x - if integral { size * 0.15 } else { 0.0 }, sub_y);
                 }
                 // The sum and empty operand together span 28.94 pt at 12 pt.
-                b.push_right(e, size * if empty_operand { (28.94 - 15.9) / 12.0 } else { 0.12 });
+                let e_gap = if empty_operand {
+                    size * (28.94 - 15.9) / 12.0
+                } else if !self.inline && integral && !(hide_sup && hide_sub) {
+                    size * 0.02
+                } else {
+                    size * 0.12
+                };
+                b.push_right(e, e_gap);
                 b
             }
             "m:d" => {
@@ -743,6 +866,8 @@ impl MathCx<'_> {
                 b
             }
             "m:limLow" | "m:limUpp" => {
+                let pr_name = if n.name == "m:limLow" { "m:limLowPr" } else { "m:limUppPr" };
+                let csz = self.ctrl_size(n, pr_name, size);
                 let e = self.sub(n, "m:e", size);
                 let lim = self.sub(n, "m:lim", script);
                 let (e_asc, e_desc) = self.ink(&e);
@@ -751,43 +876,25 @@ impl MathCx<'_> {
                 let (ew, lw) = (e.w, lim.w);
                 let mut b = MathBox { w, asc: e.asc, desc: e.desc, ..Default::default() };
                 if n.name == "m:limLow" {
-                    let y = (size * 0.605).max(e_desc + size * 0.065 + lim_asc);
+                    let y = e_desc + (csz * 0.605).max(lim_asc + csz * 0.08);
                     b.desc = b.desc.max(y + lim_desc);
                     b.add(lim, (w - lw) / 2.0, y);
                 } else {
-                    let y = -(size * 0.70).max(e_asc + size * 0.065 + lim_desc);
-                    b.asc = b.asc.max(-y + lim_asc);
+                    let y = -(e_asc + (csz * 0.24).max(lim_desc + csz * 0.08));
+                    b.asc = b.asc.max(-y + lim_asc + csz * 0.16);
                     b.add(lim, (w - lw) / 2.0, y);
                 }
                 b.add(e, (w - ew) / 2.0, 0.0);
                 b
             }
-            "m:groupChr" => {
-                let pr = n.child("m:groupChrPr");
-                let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("⏟").to_owned();
-                let top = pr.and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
-                let e = self.sub(n, "m:e", size);
-                let g = self.text(&chr, size, false, false);
-                let w = e.w.max(g.w);
-                let (ew, gw) = (e.w, g.w);
-                let mut b = MathBox { w, asc: e.asc, desc: e.desc, ..Default::default() };
-                if top {
-                    let y = -e.asc - g.desc;
-                    b.asc = -y + g.asc;
-                    b.add(g, (w - gw) / 2.0, y);
-                } else {
-                    let y = e.desc + g.asc;
-                    b.desc = y + g.desc;
-                    b.add(g, (w - gw) / 2.0, y);
-                }
-                b.add(e, (w - ew) / 2.0, 0.0);
-                b
-            }
+            "m:groupChr" => self.group_chr(n, size, script, axis),
             "m:m" => {
+                let csz = self.ctrl_size(n, "m:mPr", size);
                 let rows: Vec<Vec<MathBox>> = n.children.iter().filter(|c| c.name == "m:mr").map(|r| r.children.iter().filter(|c| c.name == "m:e").map(|e| self.row(e, size)).collect()).collect();
-                self.grid(rows, size, true)
+                self.grid(rows, csz, true)
             }
             "m:eqArr" => {
+                let csz = self.ctrl_size(n, "m:eqArrPr", size);
                 // Split rows on `&` alignment tabs inside `m:t` so aligned equation systems line up.
                 let mut rows: Vec<Vec<MathBox>> = Vec::new();
                 let mut has_align = false;
@@ -799,9 +906,9 @@ impl MathCx<'_> {
                     rows.push(cols);
                 }
                 if has_align {
-                    self.grid_aligned(rows, size)
+                    self.grid_aligned(rows, csz)
                 } else {
-                    self.grid(rows, size, false)
+                    self.grid(rows, csz, false)
                 }
             }
             "m:box" => self.sub(n, "m:e", size),
@@ -867,12 +974,87 @@ impl MathCx<'_> {
         }
     }
 
+    /// Horizontal grouping character (`m:groupChr`: overbrace, underbrace, brackets, arrows).
+    ///
+    /// `m:pos` defaults to `"bot"` and `m:vertJc` defaults to `"top"`. When `pos != vertJc`
+    /// (the standard overbrace/underbrace), `m:e` sits on the main baseline at full size and the
+    /// character stretches across it above/below with a 0.08 em gap. When `pos == vertJc`, the
+    /// character sits on the main line and `m:e` is set at script size on the opposite side.
+    fn group_chr(&mut self, n: &Node, size: f32, script: f32, axis: f32) -> MathBox {
+        let pr = n.child("m:groupChrPr");
+        let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("⏟").to_owned();
+        let pos_top = pr.and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
+        let vjc_top = !pr.and_then(|p| p.val("m:vertJc")).is_some_and(|v| v == "bot");
+        let level = size / self.base.size;
+        let chr_size = pr
+            .and_then(|p| p.child("m:ctrlPr"))
+            .and_then(run_size)
+            .unwrap_or(self.para_size)
+            * level;
+        let chr_on_line = pos_top == vjc_top;
+        let e = self.sub(n, "m:e", if chr_on_line { script } else { size });
+        let (e_asc, e_desc) = self.ink(&e);
+        let gap = chr_size * 0.08;
+
+        // Build the grouping character box with its top ink at y = 0 and bottom ink at y = h.
+        let (g, g_h, centered_on_axis) = if let Some((gb, is_arrow)) = stretchy_group_chr(&chr, e.w, chr_size, pos_top) {
+            let h = gb.desc;
+            (gb, h, is_arrow)
+        } else {
+            let raw = self.text(&chr, chr_size, false, false);
+            let (ga, gd) = self.ink(&raw);
+            let h = (ga + gd).max(chr_size * 0.25);
+            let mut gb = MathBox { w: raw.w, asc: 0.0, desc: h, ..Default::default() };
+            gb.add(raw, 0.0, ga);
+            (gb, h, false)
+        };
+
+        let w = e.w.max(g.w);
+        let (ew, gw) = (e.w, g.w);
+        let mut b = MathBox { w, asc: e.asc.max(size * 0.7), desc: e.desc.max(size * 0.2), ..Default::default() };
+        if chr_on_line {
+            let chr_top = if centered_on_axis {
+                -axis - g_h * 0.5
+            } else if pos_top {
+                -chr_size * 0.52 - g_h
+            } else {
+                chr_size * 0.20
+            };
+            let e_y = if pos_top {
+                (chr_size * 0.60).max(chr_top + g_h + gap + e_asc)
+            } else {
+                -(chr_size * 0.76).max(-chr_top + gap + e_desc)
+            };
+            b.asc = b.asc.max(-chr_top + chr_size * 0.11).max(-e_y + e_asc + chr_size * 0.11);
+            b.desc = b.desc.max(chr_top + g_h + chr_size * 0.05).max(e_y + e_desc);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, e_y);
+        } else if pos_top {
+            let chr_top = -(e_asc + gap + g_h);
+            b.asc = b.asc.max(-chr_top + chr_size * 0.11);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, 0.0);
+        } else {
+            let chr_top = (e_desc + gap).max(chr_size * 0.17);
+            b.desc = b.desc.max(chr_top + g_h + chr_size * 0.05);
+            b.add(g, (w - gw) / 2.0, chr_top);
+            b.add(e, (w - ew) / 2.0, 0.0);
+        }
+        b
+    }
+
     /// Word's 11 pt matrix has 12.84 pt baseline spacing including the 0.03 em gap.
-    /// Shorter fallback fonts must not shrink the rows; taller content still expands them.
-    fn row_heights(rows: &[Vec<MathBox>], size: f32) -> Vec<(f32, f32)> {
+    /// Row heights follow cell ink (with the construct's structural size as minimum) so larger
+    /// runs inside a default-sized `m:m`/`m:eqArr` do not expand rows by CSS font leading.
+    fn row_heights(&mut self, rows: &[Vec<MathBox>], size: f32) -> Vec<(f32, f32)> {
         rows.iter().map(|row| {
-            let asc = row.iter().map(|c| c.asc).fold(size * 0.7, f32::max);
-            let desc = row.iter().map(|c| c.desc).fold(size * 0.2, f32::max);
+            let mut asc = size * 0.7;
+            let mut desc = size * 0.2;
+            for c in row {
+                let (ia, id) = self.ink(c);
+                asc = asc.max(ia + size * 0.12);
+                desc = desc.max(id + size * 0.05);
+            }
             let extra = (1.137 * size - asc - desc).max(0.0) / 2.0;
             (asc + extra, desc + extra)
         }).collect()
@@ -889,32 +1071,56 @@ impl MathCx<'_> {
         }
         // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
         // columns, whose cells are as wide as Cambria Math's glyphs).
-        let (col_gap, row_gap) = (size * if centre_cells { 1.05 } else { 1.15 }, size * 0.03);
-        let heights = Self::row_heights(&rows, size);
-        let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
-        let axis = size * 0.25;
-        let mut y = -axis - total / 2.0;
-        let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
-        // Word's 12 pt matrices (2–4 rows) start with the first baseline 9.7–10.2 pt
-        // below the line top, including the enclosing fence's 0.04 em clearance.
-        let mut b = MathBox { w, asc: -y, desc: total / 2.0 - axis, ..Default::default() };
-        if centre_cells && rows.len() > 1 {
-            // Keep full row heights between baselines, but only reserve space for
-            // the first row's ink and clearance above it (as for a numerator).
-            let ink = rows[0].iter().map(|cell| self.ink(cell).0).fold(0.0, f32::max);
-            b.asc += (size * 0.77).max(ink + size * 0.17) - heights[0].0;
-        } else if centre_cells {
-            b.asc += size * 0.2;
+        let col_gap = size * if centre_cells { 1.05 } else { 1.15 };
+        let inks: Vec<(f32, f32)> = rows
+            .iter()
+            .map(|row| {
+                let mut ia = 0.0f32;
+                let mut id = 0.0f32;
+                for c in row {
+                    let (a, d) = self.ink(c);
+                    ia = ia.max(a);
+                    id = id.max(d);
+                }
+                (ia, id)
+            })
+            .collect();
+        // Consecutive baselines sit at least 1.167 em apart (12.84 pt at 11 pt, 14.00 pt at 12 pt,
+        // 16.34 pt at 14 pt, 23.34 pt at 20 pt, measured in Word) and clear adjacent rows' ink.
+        let mut bases = Vec::with_capacity(rows.len());
+        let mut cur = 0.0f32;
+        for i in 0..rows.len() {
+            if i > 0 {
+                cur += (size * 1.167).max(inks[i - 1].1 + inks[i].0 + size * 0.15);
+            }
+            bases.push(cur);
         }
-        for (r, (asc, desc)) in rows.into_iter().zip(heights) {
-            let base = y + asc;
+        let first_top = (size * 0.77).max(inks.first().map_or(0.0, |i| i.0) + size * 0.17);
+        let last_bot = (size * 0.25).max(inks.last().map_or(0.0, |i| i.1) + size * 0.05);
+        let span = bases.last().copied().unwrap_or(0.0);
+        // Center the baseline span on the math axis (at 0.25 em above the baseline).
+        let y0 = -span / 2.0;
+        let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
+        let mut b = MathBox { w, asc: -y0 + first_top, desc: y0 + span + last_bot, ..Default::default() };
+        if rows.len() == 1 {
+            // Single-row matrix/eqArr sits on the paragraph baseline without vertical shift.
+            b.asc = first_top.max(rows[0].iter().map(|c| c.asc).fold(0.0, f32::max));
+            b.desc = last_bot.max(rows[0].iter().map(|c| c.desc).fold(0.0, f32::max));
+            let mut x = 0.0;
+            for (i, c) in rows.into_iter().next().unwrap().into_iter().enumerate() {
+                let dx = if centre_cells { (col_w[i] - c.w) / 2.0 } else { 0.0 };
+                b.add(c, x + dx, 0.0);
+                x += col_w[i] + col_gap;
+            }
+            return b;
+        }
+        for (r, base) in rows.into_iter().zip(bases) {
             let mut x = 0.0;
             for (i, c) in r.into_iter().enumerate() {
                 let dx = if centre_cells { (col_w[i] - c.w) / 2.0 } else { 0.0 };
-                b.add(c, x + dx, base);
+                b.add(c, x + dx, y0 + base);
                 x += col_w[i] + col_gap;
             }
-            y += asc + desc + row_gap;
         }
         b
     }
@@ -955,7 +1161,7 @@ impl MathCx<'_> {
             }
         }
         let row_gap = size * 0.08;
-        let heights = Self::row_heights(&rows, size);
+        let heights = self.row_heights(&rows, size);
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
         // Word centres an aligned system 0.12 em above the matrix's axis (measured in Word, fixture 11).
         let axis = size * 0.37;
@@ -974,6 +1180,113 @@ impl MathCx<'_> {
         }
         b
     }
+}
+
+/// Appends points along a quadratic Bezier curve (skipping `t = 0` when continuing a path).
+fn push_quad(pts: &mut Vec<[f32; 2]>, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], steps: usize) {
+    let start = usize::from(!pts.is_empty());
+    for i in start..=steps {
+        let t = i as f32 / steps as f32;
+        let u = 1.0 - t;
+        pts.push([
+            u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
+            u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
+        ]);
+    }
+}
+
+/// Crisp vector horizontal grouping characters for `m:groupChr` (`⏞ ⏟ ⎴ ⎵ ⏜ ⏝ ⏠ ⏡ → ← ↔ ⇒ ⇐ ⇔`).
+/// Returns `(box, is_arrow)` with top ink at `y = 0` and bottom ink at `y = box.desc`.
+fn stretchy_group_chr(ch: &str, target_w: f32, size: f32, top: bool) -> Option<(MathBox, bool)> {
+    let lw = (size * 0.055).max(0.6);
+    let half = lw * 0.5;
+    let is_arrow = matches!(ch, "→" | "←" | "↔" | "⇒" | "⇐" | "⇔");
+    let min_w = size * if is_arrow { 0.72 } else { 0.60 };
+    let w = target_w.max(min_w);
+    let x0 = half;
+    let x1 = (w - half).max(x0 + 1.0);
+    let xm = (x0 + x1) * 0.5;
+    let mut parts = Vec::new();
+    let h = match ch {
+        "⏞" | "⏟" | "︷" | "︸" => {
+            let h = size * 0.31;
+            let y_tip = half;
+            let y_end = h - half;
+            let y_arm = y_tip + (y_end - y_tip) * 0.44;
+            let r = (h * 0.72).min((x1 - x0) * 0.24);
+            let mut pts = Vec::with_capacity(20);
+            push_quad(&mut pts, [x0, y_end], [x0 + r * 0.15, y_arm], [x0 + r, y_arm], 4);
+            push_quad(&mut pts, [xm - r, y_arm], [xm - r * 0.15, y_arm], [xm, y_tip], 4);
+            push_quad(&mut pts, [xm, y_tip], [xm + r * 0.15, y_arm], [xm + r, y_arm], 4);
+            push_quad(&mut pts, [x1 - r, y_arm], [x1 - r * 0.15, y_arm], [x1, y_end], 4);
+            if !top {
+                for p in &mut pts {
+                    p[1] = h - p[1];
+                }
+            }
+            parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+            h
+        }
+        "⎴" | "⎵" => {
+            let h = size * 0.20;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, y_end], [x0, y_arm], [x1, y_arm], [x1, y_end]], lw)));
+            h
+        }
+        "⏜" | "⏝" | "︵" | "︶" => {
+            let h = size * 0.22;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            let r = (h * 1.4).min((x1 - x0) * 0.45);
+            let mut pts = Vec::with_capacity(12);
+            push_quad(&mut pts, [x0, y_end], [x0 + r * 0.25, y_arm], [x0 + r, y_arm], 4);
+            push_quad(&mut pts, [x1 - r, y_arm], [x1 - r * 0.25, y_arm], [x1, y_end], 4);
+            parts.push((0.0, 0.0, Piece::Line(pts, lw)));
+            h
+        }
+        "⏠" | "⏡" | "︹" | "︺" => {
+            let h = size * 0.22;
+            let (y_arm, y_end) = if top { (half, h - half) } else { (h - half, half) };
+            let r = (h * 0.9).min((x1 - x0) * 0.30);
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, y_end], [x0 + r, y_arm], [x1 - r, y_arm], [x1, y_end]], lw)));
+            h
+        }
+        "→" | "←" | "↔" => {
+            let h = size * 0.38;
+            let ym = h * 0.5;
+            let head = (size * 0.28).min((x1 - x0) * 0.4);
+            let left_head = matches!(ch, "←" | "↔");
+            let right_head = matches!(ch, "→" | "↔");
+            parts.push((0.0, 0.0, Piece::Line(vec![[x0, ym], [x1, ym]], lw)));
+            if right_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x1 - head, half], [x1, ym], [x1 - head, h - half]], lw)));
+            }
+            if left_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x0 + head, half], [x0, ym], [x0 + head, h - half]], lw)));
+            }
+            h
+        }
+        "⇒" | "⇐" | "⇔" => {
+            let h = size * 0.50;
+            let ym = h * 0.5;
+            let sep = size * 0.08;
+            let head = (size * 0.32).min((x1 - x0) * 0.4);
+            let left_head = matches!(ch, "⇐" | "⇔");
+            let right_head = matches!(ch, "⇒" | "⇔");
+            let sx0 = if left_head { x0 + head * 0.45 } else { x0 };
+            let sx1 = if right_head { x1 - head * 0.45 } else { x1 };
+            parts.push((0.0, 0.0, Piece::Line(vec![[sx0, ym - sep], [sx1, ym - sep]], lw)));
+            parts.push((0.0, 0.0, Piece::Line(vec![[sx0, ym + sep], [sx1, ym + sep]], lw)));
+            if right_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x1 - head, half], [x1, ym], [x1 - head, h - half]], lw)));
+            }
+            if left_head {
+                parts.push((0.0, 0.0, Piece::Line(vec![[x0 + head, half], [x0, ym], [x0 + head, h - half]], lw)));
+            }
+            h
+        }
+        _ => return None,
+    };
+    Some((MathBox { w, asc: 0.0, desc: h, parts, display_align: None }, is_arrow))
 }
 
 /// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
@@ -1069,17 +1382,16 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, standalon
     let family = shaper.fonts.resolve("Cambria Math");
     // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
     // the paragraph's, when they say so.
+    let para_size = base.size;
     let mut base = base.clone();
     if let Some(size) = explicit_run_size(&root) {
         base.size = size;
         base.line_size = size;
     }
     let size = base.size;
-    // A standalone fraction or operator template uses display sizing even without oMathPara.
-    let display = standalone && (root.child("m:f").is_some()
-        || root.child("m:nary").and_then(|op| op.child("m:e")).is_some_and(|e| e.children.is_empty()));
-    let inline = root.name == "m:oMath" && !display;
-    let mut cx = MathCx { shaper, family, base: base.clone(), inline, cramped: false };
+    // A standalone `m:oMath` in a paragraph (no surrounding text) is displayed like `m:oMathPara`.
+    let inline = root.name == "m:oMath" && !standalone;
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline, cramped: false };
     let mut b = cx.node(&root, size, true);
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
