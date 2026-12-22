@@ -517,24 +517,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         _ => sx,
                     };
                     label_place = Some((lb.clone(), lx));
-                    sx = lx + lb.width;
-                    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
-                    // An empty label takes its tab only under a first-line or hanging indent (measured
-                    // in Word).
-                    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
-                    match suffix {
-                        numbering::Suffix::Tab => {
-                            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
-                            // a custom stop past it still wins (Word).
-                            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > sx + EPS);
-                            sx = match custom {
-                                Some(p) if geom.no_indent_number_tab => p,
-                                _ => next_tab(&geom, sx, Some(geom.left), right_edge).0,
-                            };
-                        }
-                        numbering::Suffix::Space => sx += lb.style.size * 0.28,
-                        numbering::Suffix::Nothing => {}
-                    }
+                    sx = after_label(&geom, lb, lx, right_edge);
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
                 }
@@ -1175,6 +1158,28 @@ fn line_height_with_obj(geom: &ParaGeom, asc: f32, desc: f32, tall_obj: bool, te
 
 fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
     line_height(geom, shaped.mark_ascent, shaped.mark_descent)
+}
+
+/// Where the text starts after a list label at `lx`.
+pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32) -> f32 {
+    let x = lx + lb.width;
+    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
+    // An empty label takes its tab only under a first-line or hanging indent (measured
+    // in Word).
+    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
+    match suffix {
+        numbering::Suffix::Tab => {
+            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
+            // a custom stop past it still wins (Word).
+            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS);
+            match custom {
+                Some(p) if geom.no_indent_number_tab => p,
+                _ => next_tab(geom, x, Some(geom.left), right_edge).0,
+            }
+        }
+        numbering::Suffix::Space => x + lb.style.size * 0.28,
+        numbering::Suffix::Nothing => x,
+    }
 }
 
 /// The next tab stop after `x`: custom stops first, an implicit stop at the hanging indent, then

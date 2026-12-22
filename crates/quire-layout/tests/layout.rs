@@ -3843,7 +3843,7 @@ fn autofit_table_widens_column_to_fit_a_long_word() {
     let auto = edges(false, &mut eng);
     let style = eng.shaper.draw_style(&Document::default(), None, &CharProps { fonts: Fonts::all("Arial"), size: Some(22), ..Default::default() }).0;
     let word = eng.shaper.measure("Supercalifragilistic", &style);
-    assert!((auto[1] - auto[0] - (word + 2.0 * 5.4 + 1.0)).abs() < 0.5, "widened column {:?} for a {word}pt word", auto);
+    assert!((auto[1] - auto[0] - (word + 2.0 * 5.4)).abs() < 0.1, "widened column {:?} for a {word}pt word", auto);
     assert!((auto[2] - auto[1] - 150.0).abs() < 0.1, "other columns keep their width: {auto:?}");
     let fixed = edges(true, &mut eng);
     assert!((fixed[1] - fixed[0] - 50.0).abs() < 0.1, "fixed layout keeps the grid: {fixed:?}");
