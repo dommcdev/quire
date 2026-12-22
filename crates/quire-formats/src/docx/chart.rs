@@ -1109,28 +1109,53 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             (None, "l") => (w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
             _ => (w - longest - w * 0.02, (h - row_h * entries.len() as f32) / 2.0, longest),
         };
+        let overlay_legend = legend.and_then(|l| val(l, "c:overlay")).is_some_and(|v| v == "1");
         if vertical {
+            let slot_h = match ml {
+                Some(m) if m[3] > 0.0 => (m[3] * h / entries.len() as f32).max(row_h),
+                _ => row_h,
+            };
             for (i, (name, c, key)) in entries.iter().enumerate() {
-                let y = ly + i as f32 * row_h;
+                let y = ly + i as f32 * slot_h + (slot_h - row_h) / 2.0;
                 let adv = legend_key(&mut cv, lx, y + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
                 cv.text(name, lx + adv, y, (lw - adv).max(lsize * 4.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
             }
         } else {
-            // Entries sit centred across a manual box, and vertically centred in it.
+            // Entries sit across a manual box, spaced evenly horizontally and centred vertically.
             let ly = match ml {
                 Some(m) if m[3] > 0.0 => ly + ((m[3] * h - row_h) / 2.0).max(0.0),
                 _ => ly,
             };
-            let widths: Vec<f32> = entries.iter().map(|(name, _, key)| name.chars().count() as f32 * lsize * 0.52 + key_w(key, lsize) + lsize * 1.1).collect();
-            let total: f32 = widths.iter().sum();
-            let mut x = lx + ((lw - total) / 2.0).max(0.0);
-            for ((name, c, key), ew) in entries.iter().zip(widths) {
-                let adv = legend_key(&mut cv, x, ly + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
-                cv.text(name, x + adv, ly, ew - adv, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
-                x += ew;
+            if ml.is_some_and(|m| m[2] > 0.0) {
+                let cwidths: Vec<f32> = entries
+                    .iter()
+                    .map(|(name, _, key)| name.chars().count() as f32 * lsize * 0.45 + key_w(key, lsize))
+                    .collect();
+                let sum_cw: f32 = cwidths.iter().sum();
+                let gap = ((lw - sum_cw) / (entries.len() as f32 + 1.0)).max(lsize * 0.8);
+                let mut x = lx + if lw > sum_cw { gap } else { ((lw - sum_cw) / 2.0).max(0.0) };
+                for ((name, c, key), cw) in entries.iter().zip(cwidths) {
+                    let adv = legend_key(&mut cv, x, ly + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                    cv.text(name, x + adv, ly, (cw - adv + lsize).max(lsize * 2.0), row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+                    x += cw + gap;
+                }
+            } else {
+                let widths: Vec<f32> = entries.iter().map(|(name, _, key)| name.chars().count() as f32 * lsize * 0.52 + key_w(key, lsize) + lsize * 1.1).collect();
+                let total: f32 = widths.iter().sum();
+                let mut x = lx + ((lw - total) / 2.0).max(0.0);
+                for ((name, c, key), ew) in entries.iter().zip(widths) {
+                    let adv = legend_key(&mut cv, x, ly + row_h * 0.3 + lsize * 0.35, lsize, *c, key);
+                    cv.text(name, x + adv, ly, ew - adv, row_h, lsize, lcolor.unwrap_or(INK), false, Align::Left);
+                    x += ew;
+                }
             }
         }
-        if ml.is_none() {
+        if !overlay_legend {
+            let side_w = if ml.is_some() {
+                entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.45 + lsize * 1.1 + 12.0
+            } else {
+                longest + w * 0.04
+            };
             match pos.as_str() {
                 "b" => plot_box[3] -= row_h + h * 0.04,
                 "t" => {
@@ -1138,10 +1163,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                     plot_box[3] -= row_h + h * 0.02;
                 }
                 "l" => {
-                    plot_box[0] += longest + w * 0.03;
-                    plot_box[2] -= longest + w * 0.03;
+                    let lw_res = if ml.is_some() { side_w } else { longest + w * 0.03 };
+                    plot_box[0] += lw_res;
+                    plot_box[2] -= lw_res;
                 }
-                _ => plot_box[2] -= longest + w * 0.04,
+                _ => plot_box[2] -= side_w,
             }
         }
     }
