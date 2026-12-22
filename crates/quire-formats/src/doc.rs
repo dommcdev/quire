@@ -1413,14 +1413,10 @@ impl Ctx<'_> {
                     flush(&mut p, &mut buf, &cur);
                     if let Some(&id) = self.footnote_refs.get(&(cp as u32)) {
                         let at = p.len();
-                        let mut sup = props.clone();
-                        sup.vert_align = Some(VertAlign::Super);
-                        p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(sup));
+                        p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(props.clone()));
                     } else if let Some(&id) = self.endnote_refs.get(&(cp as u32)) {
                         let at = p.len();
-                        let mut sup = props.clone();
-                        sup.vert_align = Some(VertAlign::Super);
-                        p.insert_object(at, Inline::EndnoteRef(id), &Arc::new(sup));
+                        p.insert_object(at, Inline::EndnoteRef(id), &Arc::new(props.clone()));
                     }
                 }
                 0x01 | 0x08 => {
@@ -1445,7 +1441,13 @@ impl Ctx<'_> {
                         p.insert_object(at, Inline::Shape(Arc::new(d)), &Arc::new(c));
                     }
                 }
-                0x03 | 0x04 | 0x05 | 0x07 | 0x0D => {}
+                // The separator above footnotes or endnotes, and the one above continued notes.
+                0x03 | 0x04 => {
+                    flush(&mut p, &mut buf, &cur);
+                    let xml = if ch == 3 { "<w:separator/>" } else { "<w:continuationSeparator/>" };
+                    p.insert_object(p.len(), Inline::Opaque(xml.into()), &Arc::new(props.clone()));
+                }
+                0x05 | 0x07 | 0x0D => {}
                 c if c < 0x20 => {}
                 c => {
                     if let Some(u) = symbol_char(&props, c) {
@@ -2038,6 +2040,16 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for k in 0..nerefs {
         endnote_refs.insert(u32_at(erefs, k * 4), k as u32 + 1);
     }
+    // The number inside a note's own text is the same character as its reference.
+    let mark_notes = |refs: &mut HashMap<u32, u32>, n: usize, (fc, lcb): (u32, u32), base: usize| {
+        let ends = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
+        for k in 0..n.min((ends.len() / 4).saturating_sub(1)) {
+            let (a, b) = (base + u32_at(ends, k * 4) as usize, base + u32_at(ends, k * 4 + 4) as usize);
+            refs.extend((a..b).filter(|&cp| text.chars.get(cp).is_some_and(|c| c.0 == 0x02)).map(|cp| (cp as u32, k as u32 + 1)));
+        }
+    };
+    mark_notes(&mut footnote_refs, nrefs, (fc_fnd_txt, lcb_fnd_txt), ccp_text);
+    mark_notes(&mut endnote_refs, nerefs, (fc_end_txt, lcb_end_txt), ccp_text + ccp_ftn + ccp_hdd + ccp_atn);
     let mut sections = read_sections(&word, &table, fc_sed, lcb_sed);
     let mut data = Vec::new();
     if let Ok(mut s) = cfb.open_stream("/Data") {
@@ -2074,6 +2086,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let b = base + u32_at(hdd, (i + 1) * 4) as usize;
         (b > a + 1).then_some((a, b))
     };
+    // The separators above footnotes and endnotes, and above ones continued from the page before.
+    for (i, footnotes, continued) in [(0, true, 0), (1, true, 1), (3, false, 0), (4, false, 1)] {
+        if let Some((a, b)) = story(i) {
+            let seps = if footnotes { &mut doc.footnote_separators } else { &mut doc.endnote_separators };
+            Arc::make_mut(seps)[continued] = ctx.blocks(a, b - 1, &[]);
+        }
+    }
     for (si, (_, sect)) in sections.iter_mut().enumerate() {
         // The DOP's note number formats apply to each section that doesn't set its own.
         sect.footnote_pr.get_or_insert_with(|| NoteProps { fmt: doc.settings.footnote_fmt.clone(), ..Default::default() });
@@ -2117,13 +2136,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for k in 0..ntxt.min(nrefs) {
         let a = ccp_text + u32_at(txt, k * 4) as usize;
         let b = ccp_text + u32_at(txt, (k + 1) * 4) as usize;
-        let mut blocks = ctx.blocks(a, b, &[]);
-        if let Some(Block::Para(first)) = blocks.first_mut() {
-            let f = Arc::make_mut(first);
-            let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
-            f.insert_object(0, Inline::FootnoteRef(k as u32 + 1), &num);
-        }
-        notes.push(Note { mark: None, id: k as u32 + 1, blocks });
+        notes.push(Note { mark: None, id: k as u32 + 1, blocks: ctx.blocks(a, b, &[]) });
     }
     doc.footnotes = Arc::new(notes);
     // Endnote texts.
@@ -2135,13 +2148,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         for k in 0..netxt.min(nerefs) {
             let a = edn_base + u32_at(etxt, k * 4) as usize;
             let b = edn_base + u32_at(etxt, (k + 1) * 4) as usize;
-            let mut blocks = ctx.blocks(a, b, &[]);
-            if let Some(Block::Para(first)) = blocks.first_mut() {
-                let f = Arc::make_mut(first);
-                let num = Arc::new(CharProps { vert_align: Some(VertAlign::Super), ..Default::default() });
-                f.insert_object(0, Inline::EndnoteRef(k as u32 + 1), &num);
-            }
-            enotes.push(Note { mark: None, id: k as u32 + 1, blocks });
+            enotes.push(Note { mark: None, id: k as u32 + 1, blocks: ctx.blocks(a, b, &[]) });
         }
         doc.endnotes = Arc::new(enotes);
     }

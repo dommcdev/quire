@@ -522,6 +522,12 @@ impl Document {
                     row.cells.remove(ci);
                 }
             }
+            // The widths left share the table's.
+            for c in &mut t.rows[ri].cells {
+                if matches!(c.props.width.kind, WidthType::Dxa | WidthType::Auto) {
+                    c.props.width = TblWidth { w: total / n * c.span() as i32, kind: WidthType::Dxa };
+                }
+            }
         }
         true
     }

@@ -228,6 +228,9 @@ pub fn read_markdown(s: &str) -> Document {
                 li += 1;
             }
             let cw = 9360 / ncols as i32;
+            for c in rows.iter_mut().flat_map(|r| &mut r.cells).filter(|c| c.props.width.w == 0) {
+                c.props.width = TblWidth { w: cw * c.span() as i32, kind: WidthType::Dxa };
+            }
             let bdr = Border::single(4, Rgb(0xCCCCCC));
             blocks.push(Block::Table(Arc::new(Table {
                 props: TableProps {
