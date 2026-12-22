@@ -415,10 +415,10 @@ impl Ctx<'_> {
         let Item::Shape { x, y, w, h, drawing, text, .. } = it else { return };
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
-            let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.1), (rh * h).max(0.1));
+            let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
             if let Some(m) = &part.image {
                 let m = m.clone();
-                self.draw_image(s, &m, px, py, pw, ph, [0.0; 4], &Default::default());
+                self.draw_image(s, &m, px, py, pw.max(0.1), ph.max(0.1), [0.0; 4], &Default::default());
             }
             let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
                 (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
@@ -562,7 +562,15 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
             fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
         }
         ctx.items(&mut s, &page.hf_items);
+        if page.vertical {
+            s.push_transform(&Transform::from_translate(page.w, 0.0));
+            s.push_transform(&Transform::from_rotate(90.0));
+        }
         ctx.items(&mut s, &page.items);
+        if page.vertical {
+            s.pop();
+            s.pop();
+        }
         s.finish();
         p.finish();
     }

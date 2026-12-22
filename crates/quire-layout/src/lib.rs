@@ -94,6 +94,8 @@ pub struct Page {
     pub margin_right: f32,
     pub margin_top: f32,
     pub margin_bottom: f32,
+    /// Body coordinates run down the page, then left: (x,y) paints at (w-y,x).
+    pub vertical: bool,
     /// Body items (paragraphs, tables, footnotes) in paint order.
     pub items: Vec<Item>,
     /// Header and footer items in paint order.
@@ -327,12 +329,18 @@ impl DocLayout {
         let top = pp.line_top(li);
         // The caret spans the text's ascent and descent, not the extra line spacing.
         let y = top + (l.baseline - l.ascent).max(0.0);
-        Some((page, x, y, (l.ascent + l.descent).min(l.height.max(l.ascent + l.descent))))
+        let h = l.ascent + l.descent;
+        let p = &self.pages[page as usize];
+        if p.vertical && pos.story == Story::Body {
+            return Some((page, p.w - y - h, x, h));
+        }
+        Some((page, x, y, h))
     }
 
     /// The position at page point `(x, y)`, searching body items (or header/footer items).
     pub fn hit(&self, page: u32, x: f32, y: f32, in_hf: bool) -> Option<Pos> {
         let p = self.pages.get(page as usize)?;
+        let (x, y) = if p.vertical && !in_hf { (y, p.w - x) } else { (x, y) };
         let items = if in_hf { &p.hf_items } else { &p.items };
         // The paragraph whose line band contains y, preferring one whose x range contains x
         // (table cells sit side by side).
@@ -476,6 +484,12 @@ impl DocLayout {
             let e = if path == b.path { b.off() } else { para.len() + 1 };
             for &(page, idx, hf) in list {
                 let Some(pp) = self.place(page, idx, hf) else { continue };
+                let p = &self.pages[page as usize];
+                let rect = |x, y, w, h| if p.vertical && !hf {
+                    (page, p.w - y - h, x, h, w)
+                } else {
+                    (page, x, y, w, h)
+                };
                 for li in pp.lines.clone() {
                     let li = li as usize;
                     let l = &pp.layout.lines[li];
@@ -512,7 +526,7 @@ impl DocLayout {
                         }
                         for (a, b) in segs {
                             if b > a {
-                                out.push((page, pp.x + a, pp.line_top(li), b - a, l.height));
+                                out.push(rect(pp.x + a, pp.line_top(li), b - a, l.height));
                             }
                         }
                         continue;
@@ -524,7 +538,7 @@ impl DocLayout {
                         x1 += 4.0;
                     }
                     if x1 > x0 {
-                        out.push((page, x0, pp.line_top(li), x1 - x0, l.height));
+                        out.push(rect(x0, pp.line_top(li), x1 - x0, l.height));
                     }
                 }
             }

@@ -200,7 +200,8 @@ fn page_el(app: &App, i: usize) -> El {
             && let Some((p, x, y, h)) = app.layout.caret(drop_pos, app.caret_page)
             && p as usize == i
         {
-            kids.push(el().absolute(x * k - 1.0, y * k).size(2.0, (h * k).max(10.0)).fill(theme::accent()));
+            let (w, h) = if page.vertical && drop_pos.story == Story::Body { (h * k, 2.0) } else { (2.0, (h * k).max(10.0)) };
+            kids.push(el().absolute(x * k - 1.0, y * k).size(w, h).fill(theme::accent()));
         }
     } else if let Some((p, x, y, h)) = app.layout.caret(&sel.focus, app.caret_page)
         && p as usize == i
@@ -226,7 +227,8 @@ fn page_el(app: &App, i: usize) -> El {
         }
         let phase = ((app.now - app.blink_epoch) / 0.53) as i64;
         let visible = phase % 2 == 0 || app.now - app.blink_epoch > 10.0;
-        let caret = el().key("caret").absolute(cx * k - 1.0, y * k).size(2.0, (h * k).max(8.0)).ime_cursor();
+        let (cw, ch) = if page.vertical && sel.focus.story == Story::Body { (h * k, 2.0) } else { (2.0, (h * k).max(8.0)) };
+        let caret = el().key("caret").absolute(cx * k - 1.0, y * k).size(cw, ch).ime_cursor();
         kids.push(if visible && app.dialog.is_none() { caret.fill(theme::caret()) } else { caret });
         // Inline link preview card when the caret sits inside a hyperlink (like Google Docs).
         if app.dialog.is_none()
