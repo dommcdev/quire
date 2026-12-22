@@ -53,7 +53,11 @@ jobs:
         run: |
           # CJK and equation layout tests need the CJK and math fonts Quire substitutes for Word's.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-cjk fonts-libertinus >/dev/null
+          sudo apt-get install -y -qq fonts-noto-cjk >/dev/null
+          mkdir -p ~/.local/share/fonts
+          curl -sSfL -o /tmp/libertinus.zip https://github.com/alerque/libertinus/releases/download/v7.051/Libertinus-7.051.zip
+          unzip -qj /tmp/libertinus.zip Libertinus-7.051/static/OTF/LibertinusMath-Regular.otf -d ~/.local/share/fonts
+          fc-cache -f >/dev/null
           cargo test --locked -p quire-model -p quire-layout -p quire-formats
 
       - name: Build
