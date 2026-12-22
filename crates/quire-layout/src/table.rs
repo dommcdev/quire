@@ -623,7 +623,11 @@ fn layout_table_inner(
                     if hidden_mark {
                         content_h = 0.0;
                     }
-                    row_h = row_h.max(content_h + mt + mb);
+                    // The merged cell's content constrains the combined height below,
+                    // not just the row where the merge starts.
+                    if cell.props.v_merge != VMerge::Restart {
+                        row_h = row_h.max(content_h + mt + mb);
+                    }
                 }
             }
             if let Some((_, own, _)) = &mut turned {
