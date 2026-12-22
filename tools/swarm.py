@@ -377,7 +377,11 @@ def cmd_score(a):
     print(against)
     names = []
     for f in a.files:
-        p = resolve(f)
+        try:
+            p = resolve(f)
+        except SystemExit as e:
+            print(e, "(skipped)")
+            continue
         names.append(os.path.relpath(p, CORPUS) if p.startswith(CORPUS + "/") else p)
     # Only runs over the whole corpus wait for each other.
     with lock("cpu", 3) if not names else contextlib.nullcontext():
