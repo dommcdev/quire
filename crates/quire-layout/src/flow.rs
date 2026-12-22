@@ -430,7 +430,7 @@ impl TextFrame {
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
         let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
-        let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None);
+        let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None, None);
         // A frame with no width takes its table's, or fits a paragraph of a single line; anything
         // longer fills the column (measured in Word).
         if self.w <= 0.0 {
@@ -452,7 +452,7 @@ impl TextFrame {
                     width = fitted;
                     items.clear();
                     probe = counter.clone();
-                    h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None);
+                    h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None, None);
                 }
             }
         }
@@ -509,7 +509,7 @@ pub(crate) struct PlacedFloat {
 
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
-/// When `cell_w` is `Some(w)`, the paragraph is inside a table cell of width `w`: floats with
+/// `cell` gives the left inset and full width of the enclosing cell. Floats with
 /// `layout_in_cell == true` resolve relative to the cell box `(0..w)`, whereas `layout_in_cell == false`
 /// resolve relative to the page `fr`.
 #[allow(clippy::too_many_arguments)]
@@ -523,7 +523,7 @@ fn floating_images(
     top: f32,
     before_up: f32,
     fr: &Frame,
-    cell_w: Option<f32>,
+    cell: Option<(f32, f32)>,
     out: &mut Vec<Item>,
     excl: &mut Vec<Excl>,
     placed: &mut Vec<PlacedFloat>,
@@ -607,7 +607,7 @@ fn floating_images(
                 fitted = Some(Arc::new(g));
             }
         }
-        let in_cell_box = cell_w.filter(|_| a.layout_in_cell);
+        let in_cell_box = cell.filter(|_| a.layout_in_cell).map(|_| col.1);
         let para_top = top - before_up;
         let (rx0, mut rx1) = if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
@@ -683,7 +683,14 @@ fn floating_images(
         } else {
             place(rx0, rx1, w, a.align_x, a.x)
         } + turned.0;
-        if let Some(cw) = in_cell_box {
+        if let Some((inset, width)) = cell
+            && !legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none() && a.wrap != Wrap::None
+        {
+            // In Word 2013+ a wrapped column offset starts at the text inset but
+            // stops at either cell edge, even with layoutInCell off.
+            let left = fr.ox - inset;
+            x = x.clamp(left, left + (width - w).max(0.0));
+        } else if let Some(cw) = in_cell_box {
             // An unwrapped offset can extend into the next cell.
             let max_x = fr.ox + (cw - w).max(0.0);
             if a.align_x.is_some() || (a.wrap != Wrap::None && x + w > fr.ox + cw + 0.5) {
@@ -1320,7 +1327,7 @@ pub(crate) fn layout_unpaged(
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], None, None)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], None, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1337,7 +1344,7 @@ fn layout_unpaged_excl(
     items: &mut Vec<Item>,
     hf_excl: Option<&mut Vec<Excl>>,
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], hf_excl, None)
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], hf_excl, None, None)
 }
 
 /// Lays out a table cell's text. `around` has the styles of the paragraphs just before and after
@@ -1357,8 +1364,9 @@ pub(crate) fn layout_cell(
     items: &mut Vec<Item>,
     fixed_items: &mut Vec<Item>,
     around: [Option<Arc<str>>; 2],
+    cell: (f32, f32),
 ) -> f32 {
-    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items))
+    layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items), Some(cell))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1377,6 +1385,7 @@ fn layout_unpaged_impl(
     [style_before, style_after]: [Option<Arc<str>>; 2],
     mut hf_excl: Option<&mut Vec<Excl>>,
     mut fixed_items: Option<&mut Vec<Item>>,
+    cell: Option<(f32, f32)>,
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
@@ -1462,7 +1471,7 @@ fn layout_unpaged_impl(
                 let top = y;
                 let first_float = box_excl.len();
                 let before_up = if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
-                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, before_up, fr, in_cell.then_some(width), items, &mut box_excl, &mut box_placed);
+                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
                     // its effects and bottom wrap distance, even for an empty anchor line.
