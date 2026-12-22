@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -111,6 +111,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                 override_table.unwrap_or(!settings.no_compat_mode && settings.compat_mode >= 15);
         }
     }
+    r.legacy = settings.no_compat_mode || settings.compat_mode < 15;
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
@@ -539,6 +540,8 @@ struct Reader<'a> {
     vml_types: HashMap<String, El>,
     /// Monotonic id for preserved inline XML wrapper pairs (`w:sdt`, `w:customXml`, `w:smartTag`).
     next_wrap_id: u32,
+    /// The document lays out as before Word 2013.
+    legacy: bool,
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
@@ -3816,7 +3819,10 @@ impl Reader<'_> {
             return None;
         }
         let anchor = if anchored { self.read_anchor(container) } else { None };
+        // The room for an in-line group with text in it is worked out anew, whatever the file says.
+        let text_group = !anchored && data.child("wpg:wgp").is_some() && parts.iter().any(|p| !p.text.is_empty());
         let pad = match container.child("wp:effectExtent") {
+            _ if text_group => group_pad(&parts, units::emu_to_pt(cx), units::emu_to_pt(cy), self.legacy),
             Some(e) => ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0)),
             _ => [0.0; 4],
         };
@@ -3833,6 +3839,28 @@ fn drawing_hidden(d: &El) -> bool {
 /// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6; measured in Word).
 pub(crate) fn outline_pad(part: &ShapePart) -> [f32; 4] {
     [if part.line.is_some() { (part.line_w / 1.5).ceil() * 0.75 } else { 0.0 }; 4]
+}
+
+/// The room Word leaves around an in-line group with text in it, `w`×`h` points: for outlines that
+/// stand out of its box, in steps of 1.5pt (measured in Word).
+fn group_pad(parts: &[ShapePart], w: f32, h: f32, legacy: bool) -> [f32; 4] {
+    const STEP: f32 = 1.5;
+    let mut pad = [0.0f32; 4];
+    for p in parts.iter().filter(|p| p.line.is_some() && p.rot == 0.0) {
+        let half = p.line_w / 2.0;
+        for (axis, size) in [(0, w), (1, h)] {
+            let (start, end) = (p.rect[axis] * size - half, (p.rect[axis] + p.rect[axis + 2]) * size + half);
+            pad[axis] = pad[axis].max((-start / STEP + 0.01).floor() * STEP);
+            if end > size + 0.01 {
+                pad[axis + 2] = pad[axis + 2].max((end / STEP - 0.01).ceil() * STEP - size);
+            }
+        }
+    }
+    if legacy {
+        pad[2] = (pad[2] - STEP).max(0.0);
+        pad[3] = (pad[3] - STEP).max(0.0);
+    }
+    pad
 }
 
 // Hidden VML stays in the original XML for round-trip, without a painted object.

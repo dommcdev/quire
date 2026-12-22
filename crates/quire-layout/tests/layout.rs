@@ -741,7 +741,7 @@ fn paragraph_borders_pad_and_join() {
 }
 
 /// Curved WordArt is laid out a letter at a time round the shape's ellipse, each turned along
-/// it; a circle starts at the left and comes all the way round.
+/// it; a circle starts at the left.
 #[test]
 fn wordart_follows_its_curve() {
     let mut d = doc(&[("Anchor", None)]);
@@ -804,7 +804,7 @@ fn wordart_follows_its_curve() {
         .expect("shape");
     assert_eq!(shape.len(), text.chars().count());
     // The first letter at the left of the 200pt circle centred on (200, 200), turned upward; the
-    // last back near the left, from below.
+    // text keeps its size, so the last is still in the top half (measured in Word).
     let (first, last) = (&shape[0], &shape[shape.len() - 1]);
     assert!(
         first.cx < 140.0 && (first.cy - 200.0).abs() < 40.0,
@@ -814,7 +814,7 @@ fn wordart_follows_its_curve() {
     );
     assert!((first.rot + 90.0).abs() < 30.0, "{}", first.rot);
     assert!(
-        last.cx < 160.0 && last.cy > 200.0,
+        last.cx > 200.0 && last.cy < 200.0,
         "{} {}",
         last.cx,
         last.cy
