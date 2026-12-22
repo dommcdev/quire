@@ -192,7 +192,17 @@ impl Document {
                 pm.normalize_runs();
                 pm.touch();
                 if mark_join {
+                    // The paragraph the surviving mark ends keeps its formatting for the joined text,
+                    // even when it's empty; at a table there is none left, only the defaults without space after
+                    // (measured in Word).
+                    let next = self.container(story, &path).and_then(|(blocks, i)| match blocks.get(i + 1)? {
+                        Block::Para(p) => Some((p.props.clone(), p.mark.clone())),
+                        Block::Table(_) => Some((ParaProps { space_after: Some(0), ..Default::default() }, Default::default())),
+                    });
                     self.join_with_next(story, &path);
+                    if let (Some((props, mark)), Some(p)) = (next, self.para_mut(story, &path)) {
+                        (p.props, p.mark) = (props, mark);
+                    }
                 }
             }
         }
