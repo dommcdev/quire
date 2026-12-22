@@ -234,20 +234,11 @@ impl StyleSheet {
     /// Resolved paragraph properties: defaults → style chain → numbering level → direct.
     pub fn resolve_para(&self, direct: &ParaProps, numbering: &Numbering) -> ParaProps {
         let mut out = self.default_para.clone();
-        // Which style brings the list: the nearest in the chain with w:numPr, else one a list
-        // level names in w:pStyle.
+        // Which style brings the list: the nearest in the chain with w:numPr.
+        // Word does not apply numbering solely from w:lvl/w:pStyle when the style has no w:numPr
+        // (measured in Word).
         let chain = self.para_style_id(direct).map(|id| self.chain(id)).unwrap_or_default();
-        let mut list_at = chain.iter().rposition(|s| s.para.numbering.is_some());
-        let mut linked = None;
-        if list_at.is_none() {
-            for (i, s) in chain.iter().enumerate().rev() {
-                if let Some(nr) = numbering.by_para_style(&s.id) {
-                    list_at = Some(i);
-                    linked = Some(nr);
-                    break;
-                }
-            }
-        }
+        let list_at = chain.iter().rposition(|s| s.para.numbering.is_some());
         let level_para = |nr: Option<Option<NumRef>>| -> Option<&ParaProps> {
             let nr = nr.flatten()?;
             numbering.level(nr.num_id, nr.level).map(|l| &l.para)
@@ -255,11 +246,11 @@ impl StyleSheet {
         for (i, s) in chain.iter().enumerate() {
             // A list from a style puts its level's indents over the styles before it; that style
             // and the ones based on it keep their own indents (Word).
-            if Some(i) == list_at && direct.numbering.is_none() {
-                let nr = s.para.numbering.or(linked.map(Some));
-                if let Some(lp) = level_para(nr) {
-                    out.merge_from(lp);
-                }
+            if Some(i) == list_at
+                && direct.numbering.is_none()
+                && let Some(lp) = level_para(s.para.numbering)
+            {
+                out.merge_from(lp);
             }
             out.merge_from(&s.para);
             if s.para.outline_level.is_none()
@@ -267,11 +258,6 @@ impl StyleSheet {
             {
                 out.outline_level = Some(lvl);
             }
-        }
-        if out.numbering.is_none()
-            && let Some(nr) = linked
-        {
-            out.numbering = Some(Some(nr));
         }
         // A list taken off on the paragraph (`w:numId` 0) takes the styles' left and first-line
         // indents with it (measured in Word); its own indents still apply.

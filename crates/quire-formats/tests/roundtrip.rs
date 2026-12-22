@@ -2090,16 +2090,10 @@ fn numbering_extra_order_style_link_and_lvl_pstyle() {
     assert_eq!(lvl.format, quire_model::numbering::NumFormat::UpperRoman);
     assert_eq!(lvl.p_style.as_deref(), Some("ChapterHeading"));
 
-    // Paragraph with style "ChapterHeading" inherits numbering from w:lvl/w:pStyle even without direct numPr.
+    // Word does not apply numbering solely from w:lvl/w:pStyle when the style has no w:numPr.
     let p = doc.para(Story::Body, &[0]).unwrap();
     let resolved = doc.styles.resolve_para(&p.props, &doc.numbering);
-    assert_eq!(
-        resolved.numbering,
-        Some(Some(NumRef {
-            num_id: 5,
-            level: 0
-        }))
-    );
+    assert_eq!(resolved.numbering, None);
 
     // Round-trip save must emit w:numPicBullet before abstractNum and w:numIdMacAtCleanup after w:num.
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();
