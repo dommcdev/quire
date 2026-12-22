@@ -203,7 +203,7 @@ fn column_break_starts_the_next_column() {
         ps[1].x,
         ps[0].x
     );
-    assert!((ps[1].line_top(0) - ps[0].line_top(0)).abs() < 0.5);
+    assert!((ps[1].line_top(1) - ps[0].line_top(0)).abs() < 0.5);
 }
 
 #[test]
@@ -1300,7 +1300,7 @@ fn endnotes_render_at_document_end_with_roman_marks() {
 
 #[test]
 fn page_borders_and_column_separators_draw() {
-    let mut d = doc(&[("Column one text.", None), ("Column two text.", None)]);
+    let mut d = doc(&[("Column one text.\u{000B}Column two text.", None)]);
     let s = Arc::make_mut(&mut d.final_section);
     s.columns = 2;
     s.column_space = 720;
@@ -3356,8 +3356,8 @@ fn space_after_before_a_break_consolidates_with_next_pages_space_before() {
 #[test]
 fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
     // "A" (20pt after) / empty paragraph ending a section (100pt after) / continuous section with
-    // "B" (20pt before): the break's paragraph takes no height and B sits max(after, before) =
-    // 100pt below A, not A's 20 + the mark's line + 100 + 20.
+    // "B" (20pt before): the break's paragraph takes no height and its space after only takes from
+    // B's space before, so B sits A's 20pt below A (measured in Word, modes none, 12, 14 and 15).
     let mut a = Paragraph::new("A", Arc::default());
     a.props.space_after = Some(400);
     let mut mark = Paragraph::default();
@@ -3381,7 +3381,7 @@ fn continuous_break_mark_takes_no_space_and_spacing_consolidates() {
     let a_bottom = ps[0].line_top(0) + ps[0].layout.lines[0].height;
     let b_top = ps[2].line_top(0);
     assert!(
-        (b_top - a_bottom - 100.0).abs() < 0.1,
+        (b_top - a_bottom - 20.0).abs() < 0.1,
         "{}",
         b_top - a_bottom
     );
@@ -4847,8 +4847,8 @@ fn floating_table_with_a_tall_row_splits() {
     assert!(l.pages.len() >= 2, "{} pages", l.pages.len());
 }
 
-/// A page break ending the last paragraph starts no empty page in Word 2013+ mode; in mode 14
-/// the paragraph mark after it makes one.
+/// A page break ending the last paragraph starts no empty page, before Word 2013 either
+/// (measured in Word).
 #[test]
 fn trailing_page_break_page_by_compat_mode() {
     let pages = |mode: u8| {
@@ -4858,7 +4858,7 @@ fn trailing_page_break_page_by_compat_mode() {
         Engine::new().layout(&d).pages.len()
     };
     assert_eq!(pages(15), 1);
-    assert_eq!(pages(14), 2);
+    assert_eq!(pages(14), 1);
 }
 
 /// A text box placed down from its paragraph that would run past the bottom margin takes the

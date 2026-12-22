@@ -715,8 +715,12 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         let p = self.delete_selection();
         let props = self.caret_props();
-        let p = self.doc.insert_text(&p, &brk.to_string(), &props);
-        let p = self.doc.split_paragraph(&p, false);
+        let mut p = self.doc.insert_text(&p, &brk.to_string(), &props);
+        // A paragraph mark after a column break takes a line in the next column, so the text goes on
+        // in the same paragraph (as Word's command has it).
+        if brk != COLUMN_BREAK {
+            p = self.doc.split_paragraph(&p, false);
+        }
         self.sel = Selection::caret(p);
     }
 

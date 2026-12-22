@@ -102,7 +102,8 @@ impl ParaGeom {
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
             compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
-            split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
+            // (Word 2013+ ignores it: measured in Word.)
+            split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
@@ -407,14 +408,21 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
 pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
-    break_lines_wrapped(shaped, geom, width, label, bands, &[], 0.0)
+    break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], 0.0)
+}
+
+/// Keeps the line ends (cluster indices) in `line_ends` and breaks the rest of the paragraph at
+/// `width`: a paragraph going on into a column of another width.
+pub(crate) fn break_lines_from(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, line_ends: &[usize]) -> ParaLayout {
+    break_lines_wrapped(shaped, geom, width, label, &[], &[], line_ends, 0.0)
 }
 
 pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize]) -> ParaLayout {
-    break_lines_wrapped(shaped, geom, width, label, bands, page_ends, 0.0)
+    break_lines_wrapped(shaped, geom, width, label, bands, page_ends, &[], 0.0)
 }
 
-pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], wrap_after: f32) -> ParaLayout {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], wrap_after: f32) -> ParaLayout {
     let math_only = !shaped.clusters.is_empty()
         && shaped
             .clusters
@@ -473,7 +481,17 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut label_place = None;
 
     let mut i = 0usize;
-    let lead = cl.iter().position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak)).unwrap_or(0);
+    // A break ending the paragraph can leave its mark on a line of its own: always after a column
+    // break (measured in Word), after a page break only under `w:splitPgBreakAndParaMark`.
+    let mark_after_break = cl.last().is_some_and(|c| match c.kind {
+        Kind::LineBreak | Kind::ColumnBreak => true,
+        Kind::PageBreak => geom.split_pg_break_and_para_mark,
+        _ => false,
+    });
+    let lead = cl
+        .iter()
+        .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
+        .unwrap_or(if mark_after_break { n } else { 0 });
     let mut first = lead == 0;
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
@@ -516,6 +534,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         let line_start = i;
+        let forced = line_ends.get(lines.len()).copied();
         let mut mandatory = false;
         let mut lbl_asc = 0.0f32;
         let mut lbl_desc = 0.0f32;
@@ -556,6 +575,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             // The right edge text may reach: past it only via a tab stop beyond the margin.
             let mut eff_right = right_edge;
             while j < n {
+                if forced == Some(j) {
+                    seg_end = j;
+                    break;
+                }
                 let c = &cl[j];
                 x += room_before(j, seg_start);
                 if j > seg_start && c.break_before {
@@ -624,7 +647,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         };
                         // Word 2013+: a tab starting at the right margin with no stop left on the
                         // line wraps (and takes the next line's first stop).
-                        if !geom.tab_over_margin && c.kind == Kind::Tab && j > seg_start && x >= right_edge - EPS && stop <= x + EPS {
+                        if forced.is_none() && !geom.tab_over_margin && c.kind == Kind::Tab && j > seg_start && x >= right_edge - EPS && stop <= x + EPS {
                             seg_end = j;
                             break;
                         }
@@ -656,7 +679,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if x + adv + room(j) > eff_right + EPS {
+                if forced.is_none() && x + adv + room(j) > eff_right + EPS {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -979,7 +1002,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         };
         let has_trailing = mandatory
             && range.end == n
-            && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak));
+            && mark_after_break;
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
         if is_last && !has_trailing && !bands.is_empty() && wrap_after > 0.0 && !retried_line && !hidden_empty {
@@ -1027,12 +1050,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         first = lead > 0 && range.end == lead;
         i = range.end.max(line_start + usize::from(range.is_empty() && line_start < n));
         if i >= n {
-            // A paragraph ending in a hard line break (or a page break under legacy
-            // `w:splitPgBreakAndParaMark`) gets one more trailing empty line for the paragraph mark.
-            if mandatory
-                && i == n
-                && cl.last().is_some_and(|c| c.kind == Kind::LineBreak || (geom.split_pg_break_and_para_mark && c.kind == Kind::PageBreak))
-            {
+            // One more trailing empty line for the paragraph mark.
+            if mandatory && i == n && mark_after_break {
                 let (h, b) = empty_line(&shaped, &geom);
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
                     line_spans(bands, top, h + wrap_after, lo, full_right, 0.0).0

@@ -133,11 +133,15 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
             .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space))
 }
 
+/// Whether the document lays out as before Word 2013 (compatibility mode under 15, or none).
+fn legacy(doc: &Document) -> bool {
+    doc.settings.no_compat_mode || (1..15).contains(&doc.settings.compat_mode)
+}
+
 /// Before Word 2013 (`compatMode < 15`), a paragraph's last line checks float overlap using its
 /// effective space after (unless suppressed by contextual spacing or HTML auto-spacing rules).
 fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_last: bool, style_after: Option<&Arc<str>>) -> f32 {
-    let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
-    if !legacy || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto) {
+    if !legacy(doc) || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto) {
         return 0.0;
     }
     if pl.geom.contextual {
@@ -458,6 +462,8 @@ impl TextFrame {
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
         let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
+        // Page and column breaks do nothing in a frame, as in a cell.
+        let in_cell = std::mem::replace(&mut eng.in_cell, true);
         let mut h = layout_unpaged_impl(eng, doc, blocks, story, &Path::new(), width, &mut probe, page_info, Some(&base), items, false, [None, None], None, None, None);
         // A frame with no width takes its table's, or fits a paragraph of a single line; anything
         // longer fills the column (measured in Word).
@@ -484,6 +490,7 @@ impl TextFrame {
                 }
             }
         }
+        eng.in_cell = in_cell;
         *counter = probe;
         (width, if self.h_rule == HeightRule::Exact && self.h > 0.0 { self.h } else { h.max(least) })
     }
@@ -1972,6 +1979,9 @@ struct Paginator<'a> {
     styles_have_frames: bool,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
+    /// The borders and space after of the paragraph whose page break started this page: a paragraph
+    /// with the same borders goes on with its box.
+    open_box: Option<(Borders, f32)>,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -1992,9 +2002,14 @@ struct Paginator<'a> {
     /// starts on this page, and the lowest point any column reached.
     cols: Vec<(f32, f32)>,
     col: usize,
+    /// Whether lines separate the columns: a section starting in the next column keeps the setting
+    /// of the one that started them (measured in Word).
+    column_sep: bool,
     region_top: f32,
     max_y: f32,
     overflowed: bool,
+    /// While balancing columns: the bottom they share.
+    balance: Option<f32>,
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
     /// Placed floating objects on this page, for `allowOverlap="0"` collision avoidance.
@@ -2039,6 +2054,7 @@ struct Checkpoint {
 impl<'a> Paginator<'a> {
     fn set_columns(&mut self) {
         let pt = units::twips_to_pt;
+        self.column_sep = self.sect.column_sep;
         if let Some(pw) = self.pageless_w {
             let ml = 54.0_f32.min(pw * 0.1);
             let cw = (pw - ml * 2.0).max(144.0);
@@ -2069,21 +2085,40 @@ impl<'a> Paginator<'a> {
 
     /// Moves on to the next column, or the next page after the last.
     fn advance(&mut self, eng: &mut Engine, explicit: bool) {
-        self.max_y = self.max_y.max(self.y);
+        self.max_y = self.max_y.max(self.y + self.pending_after);
+        self.overflowed |= self.runs_over();
         if self.col + 1 < self.cols.len() {
             self.col += 1;
             self.col_x = self.cols[self.col].0;
             self.col_w = self.cols[self.col].1;
             self.y = self.region_top;
+            self.bottom = self.balance.unwrap_or(self.bottom);
             self.at_top = true;
-            self.explicit_top = explicit;
+            // Below the page's top a column's first paragraph keeps its space before, less the
+            // previous paragraph's space after (measured in Word).
+            let mid_page = self.region_top > self.top + EPS;
+            self.explicit_top = explicit || mid_page;
             self.after_pg_brk = false;
+            if mid_page {
+                self.carry = self.prev.take();
+            }
             self.prev = None;
             self.pending_after = 0.0;
         } else {
             self.overflowed = true;
             self.new_page(eng, explicit);
         }
+    }
+
+    /// The height `line` needs at the bottom of the column: balanced columns make room for its
+    /// proportional leading too.
+    fn fit_height(&self, line: &crate::LineBox) -> f32 {
+        if self.balance.is_some() { line.height } else { line.fit_height() }
+    }
+
+    /// Whether what's placed in the column so far passes its bottom.
+    fn runs_over(&self) -> bool {
+        self.y > self.bottom - self.footnote_h + EPS
     }
 
     fn page(&mut self) -> &mut Page {
@@ -2196,6 +2231,9 @@ impl<'a> Paginator<'a> {
                 continue;
             }
             let path: Path = [i as u32].into_iter().collect();
+            // From Word 2013 a section break after a table keeps its line when the next section goes
+            // on below it (measured in Word).
+            let own_line = self.next_continuous && !legacy(doc) && i > 0 && matches!(doc.body[i - 1], Block::Table(_));
             match &doc.body[i] {
                 // Word shows a section break right after a table on the table's end, and one on a
                 // page a page break just started, with that page break: its empty paragraph takes
@@ -2203,16 +2241,21 @@ impl<'a> Paginator<'a> {
                 Block::Para(para)
                     if para.text.is_empty()
                         && para.section.is_some()
-                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_)))
+                        && ((i > 0 && matches!(doc.body[i - 1], Block::Table(_)) && !own_line)
                             || (self.at_top && self.after_pg_brk)
-                            || self.next_continuous
-                            || self.mark_overflows(eng, para)) =>
+                            // (Not a section's only paragraph: measured in Word.)
+                            || (self.next_continuous && i > range.start && !own_line)
+                            || ((self.balance.is_none() || i > range.start && !own_line) && self.mark_overflows(eng, para))) =>
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
                     if self.at_top {
-                        let after = self.carry.as_ref().map_or(0.0, |c| c.after).max(g.after);
+                        let after = self.carry.as_ref().filter(|_| !self.next_continuous).map_or(0.0, |c| c.after).max(g.after);
                         self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
+                    } else if self.next_continuous {
+                        // The next section starts below the space after what's here; the mark's own
+                        // only takes from the next paragraph's space before (measured in Word).
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, borders: g.borders, list: false, after_auto: false });
                     } else {
                         // Its space after only consolidates with the next paragraph's space before.
                         let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
@@ -2398,19 +2441,21 @@ impl<'a> Paginator<'a> {
             let mid = (lo + hi) / 2.0;
             self.restore(&start, counter);
             self.bottom = start.region_top + mid + reserve;
+            self.balance = Some(self.bottom);
+            self.overflowed = false;
             self.place_range(eng, range.clone(), counter);
-            let ok = self.out.pages.len() == start.pages && self.col < self.cols.len() && !self.overflowed && self.y <= self.bottom - self.footnote_h + EPS;
+            let ok = self.out.pages.len() == start.pages && !self.overflowed && !self.runs_over();
             if ok {
                 hi = mid;
             } else {
                 lo = mid;
             }
-            self.overflowed = false;
         }
         self.restore(&start, counter);
         self.bottom = start.region_top + hi + reserve + 0.5;
+        self.balance = Some(self.bottom);
         self.place_range(eng, range, counter);
-        self.overflowed = false;
+        self.balance = None;
         self.bottom = full_bottom;
         self.max_y = self.max_y.max(self.y);
     }
@@ -2784,20 +2829,18 @@ impl<'a> Paginator<'a> {
         }
         if continuous {
             // The new column set starts below everything placed so far on this page, after the
-            // previous paragraph's space after.
-            // Between single-column sections the spacing consolidates across the break (the next
+            // previous paragraph's space after. The spacing consolidates across the break (the next
             // paragraph's space before against this one's space after) like any two paragraphs.
-            let single = self.cols.len() <= 1 && sect.columns <= 1 && sect.column_widths.is_empty();
-            if !single {
-                if !self.at_top {
-                    self.y += self.pending_after;
-                }
-                self.pending_after = 0.0;
-                self.prev = None;
-            }
-            self.max_y = self.max_y.max(self.y);
-            self.y = self.max_y;
-            self.region_top = self.y;
+            // Contextual spacing drops both.
+            let next = |i: u32| self.doc.sections().get(i as usize).and_then(|(r, _)| first_style(self.doc, self.doc.body.get(r.start)));
+            let dropped = self.prev.as_ref().is_some_and(|p| p.contextual && p.style == next(i));
+            let above = if dropped { 0.0 } else { self.pending_after };
+            self.max_y = self.max_y.max(self.y + above);
+            self.region_top = self.max_y;
+            // (An empty section mark leaves its own space after here, not the one above it.)
+            self.pending_after = self.prev.as_ref().filter(|_| !dropped).map_or(0.0, |p| p.after);
+            self.y = self.region_top - self.pending_after;
+            self.explicit_top |= self.at_top;
             self.set_columns();
             return;
         }
@@ -3165,16 +3208,17 @@ impl<'a> Paginator<'a> {
 
     /// Draws vertical separator lines between columns when `w:cols/@w:sep` is enabled.
     fn finish_column_seps(&mut self) {
-        if !self.sect.column_sep || self.cols.len() < 2 || self.out.pages.is_empty() {
+        // (Only up to the last column with text: measured in Word.)
+        if !self.column_sep || self.col == 0 || self.out.pages.is_empty() {
             return;
         }
-        let end_y = self.max_y.max(self.y);
+        let end_y = self.max_y.max(self.y + self.pending_after);
         if end_y <= self.region_top + 1.0 {
             return;
         }
         let y0 = self.region_top;
         let h = end_y - y0;
-        let xs: Vec<f32> = self.cols.windows(2).map(|w| {
+        let xs: Vec<f32> = self.cols.windows(2).take(self.col).map(|w| {
             let (left, right) = if w[0].0 < w[1].0 { (w[0], w[1]) } else { (w[1], w[0]) };
             (left.0 + left.1 + right.0) / 2.0
         }).collect();
@@ -3396,14 +3440,14 @@ impl<'a> Paginator<'a> {
         }
         let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_for(eng, doc, para, counter);
-        let base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
+        let mut base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
         let mut pl = base.clone();
         let g = pl.geom.clone();
         if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
             self.new_page(eng, true);
             self.after_pg_brk = true;
             // From Word 2013 the paragraph's own page break drops its space before too.
-            self.explicit_top = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+            self.explicit_top = legacy(doc);
         }
         // A wrapping shape placed down from its paragraph that would run past the bottom margin
         // takes the paragraph on to the next page with it (Word).
@@ -3457,7 +3501,7 @@ impl<'a> Paginator<'a> {
             let before = gap(self);
             let lines_need = |ls: &[crate::LineBox]| -> f32 {
                 match ls.split_last() {
-                    Some((last, init)) => init.iter().map(|l| l.height).sum::<f32>() + last.fit_height(),
+                    Some((last, init)) => init.iter().map(|l| l.height).sum::<f32>() + self.fit_height(last),
                     None => 0.0,
                 }
             };
@@ -3487,7 +3531,7 @@ impl<'a> Paginator<'a> {
                     let lines = if chain && nl.geom.keep_lines {
                         lines_need(&nl.lines)
                     } else {
-                        nl.lines.first().map_or(0.0, crate::LineBox::fit_height)
+                        nl.lines.first().map_or(0.0, |l| self.fit_height(l))
                     };
                     total += lines;
                     if step == 0 && !chain || !nl.geom.keep_next {
@@ -3506,10 +3550,18 @@ impl<'a> Paginator<'a> {
             }
         }
         let before = gap(self);
+        // Before Word 2013, balanced columns make room for the space before their first paragraph
+        // though it isn't drawn (measured in Word).
+        if let Some(bottom) = self.balance
+            && self.at_top && self.col > 0 && lead == 0 && self.region_top <= self.top + EPS && legacy(doc)
+        {
+            self.bottom = bottom - (g.before - before);
+        }
+        let above_gap = self.y;
         self.y += before;
-        // Before Word 2013, text after an opening break keeps the paragraph's space before, less the
-        // previous paragraph's space after.
-        let lead_before = if lead > 0 && doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15 && !doc.settings.suppress_top_spacing {
+        // Before Word 2013, or in a column starting below the page's top, text after an opening break
+        // keeps the paragraph's space before, less the previous paragraph's space after.
+        let lead_before = if lead > 0 && !doc.settings.suppress_top_spacing {
             let after = gap_with(self.prev.as_ref(), &pl, 0.0);
             (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
         } else {
@@ -3519,7 +3571,13 @@ impl<'a> Paginator<'a> {
         // still counts for what fits on the page.
         let bare = self.pageless_w.is_none() && !pl.lines.is_empty() && only_break(&pl, 0);
         let bare_up = if self.at_top { before } else { before - gap_with(self.prev.as_ref(), &pl, 0.0) };
-        let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, self.prev.as_ref().map(|p| &p.borders), next_borders(doc, next).as_ref(), before) } else { BorderJoin::default() };
+        let open_box = self.open_box.take();
+        // (The box takes in the space before the page break dropped, running up into the margin.)
+        let (above, join_gap) = match &open_box {
+            Some((b, after)) if self.prev.is_none() => (Some(b), before.max(g.before - after)),
+            _ => (self.prev.as_ref().map(|p| &p.borders), before),
+        };
+        let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, above, next_borders(doc, next).as_ref(), join_gap) } else { BorderJoin::default() };
         if !bare {
             self.y += join.top_pad;
         }
@@ -3548,6 +3606,11 @@ impl<'a> Paginator<'a> {
         let mut floats: Vec<Item> = Vec::new();
         let mut page_ends = Vec::new();
         loop {
+            // The paragraph may have moved on to a wider or narrower column.
+            if start == 0 && base.width != self.col_w {
+                base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
+                pl = base.clone();
+            }
             if start == 0 && floats_at.is_none_or(|(pg, col, _, _)| (pg, col) != (self.out.pages.len(), self.col)) {
                 if let Some((pg, _, mark, pmark)) = floats_at
                     && pg == self.out.pages.len()
@@ -3575,7 +3638,7 @@ impl<'a> Paginator<'a> {
             while end < n {
                 let lift = if end == start { skip_gap } else { 0.0 };
                 let h = pl.lines[end].height - lift;
-                let fit_h = pl.lines[end].fit_height() - lift;
+                let fit_h = self.fit_height(&pl.lines[end]) - lift;
                 let mut ids = Self::line_footnotes(&pl, para, end);
                 ids.retain(|id| !self.footnotes.contains(id));
                 let mut extra = 0.0;
@@ -3666,7 +3729,7 @@ impl<'a> Paginator<'a> {
                 } else {
                     0.0
                 };
-                let fit2 = if n > 1 { pl.lines[1].fit_height() } else { 0.0 };
+                let fit2 = if n > 1 { self.fit_height(&pl.lines[1]) } else { 0.0 };
                 // A note that fits whole splits after all when the paragraph couldn't stay on the
                 // page otherwise (measured in Word).
                 let least = if n == 3 { 3 } else { 2 };
@@ -3677,7 +3740,7 @@ impl<'a> Paginator<'a> {
                     && (end..least).all(|k| Self::line_footnotes(&pl, para, k).is_empty())
                     && line_notes.iter().rev().find_map(|l| l.0.last()).copied().is_some_and(|last| {
                         let (h, head) = self.footnote_heights(eng, last, None);
-                        let more: f32 = pl.lines[end..least - 1].iter().map(|l| l.height).sum::<f32>() + pl.lines[least - 1].fit_height();
+                        let more: f32 = pl.lines[end..least - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&pl.lines[least - 1]);
                         let fits = h > head && yy + more <= self.bottom - self.footnote_h - (notes_h - (h - head)) + EPS;
                         if fits && let Some(l) = line_notes.iter_mut().rev().find(|l| !l.0.is_empty()) {
                             l.1 -= h - head;
@@ -3735,14 +3798,16 @@ impl<'a> Paginator<'a> {
             if end > start {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
+                // A box that goes on past the page break ending the paragraph takes in its space after.
+                let decor_y = if end == n && pl.lines[n - 1].page_break_after && has_borders(&g.borders) && next_borders(doc, next) == Some(g.borders) { bottom_y + g.after } else { bottom_y };
                 let mut decor = Vec::new();
                 if start < lead || (start == 0 && bare) {
                     if let Some(color) = g.shading {
                         let left = g.left + g.first.min(0.0);
-                        decor.push(Item::Rect { x: self.col_x + left - SIDE_ROOM, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, h: bottom_y - self.y, color });
+                        decor.push(Item::Rect { x: self.col_x + left - SIDE_ROOM, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, h: decor_y - self.y, color });
                     }
                 } else {
-                    para_decor(&pl, self.col_x, self.y, bottom_y, start == lead, end == n, false, &join, &mut decor);
+                    para_decor(&pl, self.col_x, self.y, decor_y, start == lead, end == n, false, &join, &mut decor);
                 }
                 for d in decor {
                     self.push(d);
@@ -3798,6 +3863,7 @@ impl<'a> Paginator<'a> {
                     self.out.heading_pages.insert(path.clone(), pg);
                 }
                 self.y = bottom_y;
+                self.pending_after = 0.0;
                 self.footnote_h += notes_h;
                 for (ids, _, deferred, split) in line_notes {
                     self.footnotes.extend(ids);
@@ -3820,15 +3886,16 @@ impl<'a> Paginator<'a> {
                 && para.text.chars().all(|c| c == PAGE_BREAK || c == OBJ || c.is_whitespace());
             if end >= n {
                 let n = pl.lines.len();
-                // A page break ending the document's last paragraph starts no page of its own in
-                // Word 2013+ (compatibility mode 15); earlier modes put the paragraph mark there.
-                let last_block = path.len() == 1 && path[0] as usize + 1 == doc.body.len() && doc.settings.compat_mode >= 15;
+                // A page break ending the document's last paragraph starts no page of its own
+                // (measured in Word, modes 14 and 15 and none).
+                let last_block = path.len() == 1 && path[0] as usize + 1 == doc.body.len();
                 if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block && !float_anchor_only {
                     self.new_page(eng, true);
                     self.after_pg_brk = true;
                     // A page break (`w:br`) drops the next paragraph's space before, as a page the
                     // text flowed onto does (measured in Word, modes 14 and 15).
                     self.explicit_top = false;
+                    self.open_box = Some((g.borders, g.after));
                     self.prev = None;
                     return;
                 }
@@ -3851,18 +3918,31 @@ impl<'a> Paginator<'a> {
                 self.after_pg_brk = true;
                 self.explicit_top = false;
             } else {
+                // Before Word 2013 a line that is only the break doesn't count for the column's height.
+                if col_break && legacy(doc) && only_break(&pl, end - 1) {
+                    self.y -= pl.lines[end - 1].height;
+                }
+                if end == 0 {
+                    // Moving on whole, it leaves no space behind.
+                    self.y = above_gap;
+                }
                 self.advance(eng, col_break);
             }
-            // The rest of the paragraph may now be in a narrower or wider column.
             start = end;
             if lead > 0 && start == lead {
-                if !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
+                if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
                 }
                 if has_borders(&g.borders) {
                     join = border_join(&g.borders, None, next_borders(doc, next).as_ref(), 0.0);
                     self.y += join.top_pad;
                 }
+            }
+            // The rest of the paragraph is broken again in a wider or narrower column (Word).
+            if end > 0 && end < pl.lines.len() && pl.width != self.col_w {
+                let ends: Vec<usize> = pl.lines[..end].iter().map(|l| l.clusters.end as usize).collect();
+                pl = Arc::new(crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends));
+                continue;
             }
             // Lines wrapped around the last page's floats go on unwrapped where a line of the
             // plain layout starts at the same place (after a break, say).
@@ -3897,6 +3977,7 @@ impl<'a> Paginator<'a> {
             self.y += self.pending_after;
         }
         self.pending_after = 0.0;
+        self.open_box = None;
         self.prev = None;
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
@@ -4402,6 +4483,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         next_continuous: false,
         styles_have_frames: doc.styles.styles.iter().any(|s| s.para.extra.as_deref().is_some_and(|x| x.contains("<w:framePr"))),
         after_pg_brk: false,
+        open_box: None,
         prev: None,
         pending_after: 0.0,
         footnote_h: 0.0,
@@ -4414,9 +4496,11 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         table_tail_done: false,
         cols: Vec::new(),
         col: 0,
+        column_sep: false,
         region_top: 0.0,
         max_y: 0.0,
         overflowed: false,
+        balance: None,
         excl: Vec::new(),
         placed_floats: Vec::new(),
         line_num: 0,
@@ -4441,9 +4525,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.begin_section(eng, si as u32, sect);
         eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
-        let one_col = |s: &Section| s.columns <= 1 && s.column_widths.is_empty();
-        // (Into a section of columns too: measured in Word.)
-        p.next_continuous = next_continuous && one_col(sect);
+        p.next_continuous = next_continuous;
         // Endnotes gathered at the end of the document follow the last section the way a
         // continuous break does: Word balances its columns above them.
         let endnotes_follow = si + 1 == sections.len() && !doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty();
