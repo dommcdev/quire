@@ -8,7 +8,9 @@ use std::sync::Arc;
 fn measure(font: &str, bold: bool, italic: bool, text: &str) -> (f32, f32) {
     let props = CharProps { fonts: Fonts::all(font), size: Some(40), bold: Some(bold), italic: Some(italic), ..Default::default() };
     let mut d = Document::default();
-    d.body = vec![Block::para(Paragraph::new(text, Arc::new(props)))];
+    let mut p = Paragraph::new(text, Arc::new(props));
+    p.props.line = Some(LineSpacing::Multiple(1.0));
+    d.body = vec![Block::para(p)];
     let l = Engine::new().layout(&d);
     l.pages[0].items.iter().find_map(|i| match i {
         Item::Para(p) => Some((p.layout.lines[0].right - p.layout.lines[0].left, p.layout.lines[0].height)),
