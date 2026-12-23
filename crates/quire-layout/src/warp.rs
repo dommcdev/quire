@@ -81,7 +81,7 @@ pub(crate) fn warped(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &
             for &x in middles {
                 let (a, b) = ends(x);
                 let [cx, cy] = place([x, t + tall / 2.0]);
-                places.push(ShapeText { items: Vec::new(), cx, cy, rot: part.rot, scale: [iw / (r - l), (b[0] - a[0]).hypot(b[1] - a[1]) / tall], clip: false, bottom: None });
+                places.push(ShapeText { items: Vec::new(), cx, cy, rot: part.rot, scale: [iw / (r - l), (b[0] - a[0]).hypot(b[1] - a[1]) / tall], clip: false, bottom: None, sides: None });
             }
         }
     }

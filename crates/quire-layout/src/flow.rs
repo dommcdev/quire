@@ -931,6 +931,17 @@ fn floating_images(
             .split_once("<w:txbxContent")
             .map_or(&*d.source_xml, |(head, _)| head)
             .contains("<v:group"));
+        let linked = matches!(obj, Inline::Shape(d) if d.parts.first().is_some_and(|p| eng.chains.linked(p)));
+        let fits = |d: &Drawing| {
+            !is_vml_group
+                && d.parts.len() == 1
+                && !d.parts[0].text.is_empty()
+                && !linked
+                && (d.source_xml.contains("<a:spAutoFit")
+                    || d.parts[0].effects.auto_fit_height
+                    || d.source_xml.split_once("<v:textbox").and_then(|(_, tail)| tail.split_once('>'))
+                        .is_some_and(|(attrs, _)| attrs.contains("mso-fit-shape-to-text:t")))
+        };
         if let Inline::Shape(d) = obj
             && is_vml_group
             && !d.parts.is_empty()
@@ -1016,15 +1027,24 @@ fn floating_images(
             g.cy = units::pt_to_emu(h);
             fitted = Some(Arc::new(g));
         } else if let Inline::Shape(d) = obj
-            && !is_vml_group
-            && d.parts.len() == 1
-            && !d.parts[0].text.is_empty()
-            && !eng.chains.linked(&d.parts[0])
-            && (d.source_xml.contains("<a:spAutoFit")
-                || d.parts[0].effects.auto_fit_height
-                || d.source_xml.split_once("<v:textbox").and_then(|(_, tail)| tail.split_once('>'))
-                    .is_some_and(|(attrs, _)| attrs.contains("mso-fit-shape-to-text:t")))
-            && !d.source_xml.contains("vert=\"vert")
+            && fits(d)
+            && d.parts[0].text_rot != 0.0
+            && d.parts[0].rect == [0.0, 0.0, 1.0, 1.0]
+        {
+            // Turned text makes its box as wide as its lines need.
+            let part = &d.parts[0];
+            let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
+            let ins = part.insets.map(|i| i + half);
+            let lw = (h - ins[1] - ins[3]).max(4.0);
+            eng.shaper.vertical = true;
+            w = layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), lw, &mut Counter::default(), None, None, &mut Vec::new()) + ins[0] + ins[2];
+            eng.shaper.vertical = false;
+            let mut g = fitted.as_deref().unwrap_or(d).clone();
+            g.cx = units::pt_to_emu(w);
+            fitted = Some(Arc::new(g));
+        } else if let Inline::Shape(d) = obj
+            && fits(d)
+            && d.parts[0].text_rot == 0.0
         {
             let part = &d.parts[0];
             let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
@@ -1426,7 +1446,7 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
         baseline += 12.07 * PX;
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
-    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false, bottom: None }];
+    let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false, bottom: None, sides: None }];
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front: layer.0, height: layer.1 })
 }
 
@@ -1498,7 +1518,7 @@ fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x
         // (Turned text is stretched along itself.)
         let across = (t.rot.to_radians().sin().abs() > 0.7) as usize;
         t.scale = [t.scale[0] * [kx, ky][across], t.scale[1] * [ky, kx][across]];
-        t.bottom = None;
+        (t.bottom, t.sides) = (None, None);
     }
     (own.cx, own.cy) = (d.cx, d.cy);
     Item::Shape { x, y, w, h, drawing: Arc::new(own), text, src, front: layer.0, height: layer.1 }
@@ -1602,7 +1622,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
                 let scale = [iw.max(1.0) / tw, vert];
-                text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false, bottom: None });
+                text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false, bottom: None, sides: None });
             }
             continue;
         }
@@ -1626,21 +1646,38 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             (iw, 0.0)
         };
         let mut counter = share.as_ref().map(|s| s.counter.clone()).unwrap_or_default();
+        eng.shaper.vertical = turned;
         let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, None, &mut tmp);
+        eng.shaper.vertical = false;
         let more = share.as_ref().is_some_and(|s| s.more);
         let th = more.then(|| crate::linked::cut(doc, blocks, &mut tmp, avail)).flatten().map_or(th, |c| c.y);
-        let dy = match part.v_align {
+        let mut dy = match part.v_align {
             VAlign::Top => 0.0,
             VAlign::Center => ((avail - th) / 2.0).max(0.0),
             VAlign::Bottom => (avail - th).max(0.0),
         };
-        // Turned text starts at the box's top inset (its lines run from there, aligned within it).
-        let (ox, oy) = if turned { (cx - ph / 2.0 + ins[1], cy - avail / 2.0) } else { (px + ins[0], py + ins[1]) };
+        if part.effects.lines_rightwards {
+            tmp = stacked_upwards(&tmp, th);
+            dy = avail - th - dy;
+        }
+        // Turned text's lines run from the box's top or bottom inset, stacked from the right or left
+        // one (measured in Word).
+        let down = (part.text_rot - 90.0).abs() < 0.5;
+        let (ox, oy) = match turned {
+            true if down => (cx - ph / 2.0 + ins[1], cy - pw / 2.0 + ins[2]),
+            true => (cx - ph / 2.0 + ins[3], cy - pw / 2.0 + ins[0]),
+            false => (px + ins[0], py + ins[1]),
+        };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
         let rot = part.rot + if turned { part.text_rot } else { 0.0 };
-        // Text past the bottom inset is cut off there (measured in Word). (Not yet if it's turned.)
-        let bottom = (rot == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height).then_some(oy + avail);
-        text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom });
+        // Text past the bottom inset, or the side one the lines of turned text end at, is cut off
+        // there (measured in Word).
+        let past = part.rot == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height;
+        let bottom = (past && !turned).then_some(oy + avail);
+        let sides = (past && turned).then(|| {
+            if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] }
+        });
+        text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
     }
     // Bent text goes right over its shape.
     for (i, parts) in bent.into_iter().rev() {
@@ -1661,7 +1698,7 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, (px, py, pw, 
             let (dx, dy) = (px + l.x - cx, py + l.y - cy);
             let (x, y) = (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs);
             let items = vec![Item::Label { x: x - l.width / 2.0, baseline: y, text: l.text, style: l.style }];
-            ShapeText { items, cx: x, cy: y, rot: part.rot + l.rot.to_degrees(), scale: [1.0, 1.0], clip: false, bottom: None }
+            ShapeText { items, cx: x, cy: y, rot: part.rot + l.rot.to_degrees(), scale: [1.0, 1.0], clip: false, bottom: None, sides: None }
         })
         .collect()
 }
@@ -2202,6 +2239,28 @@ pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item 
     offset(it, dx, dy)
 }
 
+/// `items`, `total` high, with their lines stacked the other way: the first at the bottom.
+pub(crate) fn stacked_upwards(items: &[Item], total: f32) -> Vec<Item> {
+    let mut out = Vec::new();
+    for it in items {
+        let (y, h) = match it {
+            Item::Para(p) => {
+                out.extend(p.lines.clone().map(|i| {
+                    let l = &p.layout.lines[i as usize];
+                    // (Its extra spacing still comes after it.)
+                    let top = total - (p.oy + l.top + l.fit_height());
+                    Item::Para(ParaPlace { lines: i..i + 1, oy: top - l.top, ..p.clone() })
+                }));
+                continue;
+            }
+            Item::Rect { y, h, .. } | Item::Line { y, h, .. } | Item::Image { y, h, .. } | Item::Shape { y, h, .. } => (*y, *h),
+            Item::Label { baseline, .. } => (*baseline, 0.0),
+        };
+        out.push(offset(it, 0.0, total - 2.0 * y - h));
+    }
+    out
+}
+
 pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
     match it {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
@@ -2214,7 +2273,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             w: *w,
             h: *h,
             drawing: drawing.clone(),
-            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip, bottom: t.bottom.map(|b| b + dy) }).collect(),
+            text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip, bottom: t.bottom.map(|b| b + dy), sides: t.sides.map(|s| s.map(|x| x + dx)) }).collect(),
             src: src.clone(),
             front: *front,
             height: *height,
@@ -5661,7 +5720,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.vertical = pageless_w.is_none()
             && sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
                 .and_then(|(_, tail)| tail.split_once('>'))
-                .is_some_and(|(tag, _)| tag.contains("w:val=\"rl\"") || tag.contains("w:val=\"tbRl\""))
+                .is_some_and(|(tag, _)| ["rl", "tbRl", "btLr"].iter().any(|v| tag.contains(&format!("w:val=\"{v}\""))))
             && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para)
                 if para.objects.is_empty() && !para.text.chars().any(crate::shape::is_east_asian)));
         p.begin_section(eng, si as u32, sect);

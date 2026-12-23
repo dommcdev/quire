@@ -1755,6 +1755,7 @@ impl Reader<'_> {
                                     // (`rl` and `lr` are the strict names.)
                                     Some("tbRl" | "tbRlV" | "rl" | "rlV") => TextDirection::TbRl,
                                     Some("btLr" | "lr") => TextDirection::BtLr,
+                                    Some("tbLrV" | "lrV") => TextDirection::TbLr,
                                     _ => TextDirection::Horizontal,
                                 }
                             }
@@ -2825,6 +2826,7 @@ impl Reader<'_> {
                 link,
                 on_side: false,
                 canvas: None,
+                lines_rightwards: false,
             };
 
             ShapePart {
@@ -3975,6 +3977,7 @@ impl Reader<'_> {
                     Some("vert270") => 270.0,
                     _ => 0.0,
                 };
+                part.effects.lines_rightwards = b.attr("vert") == Some("mongolianVert");
             }
         }
         Some(part)

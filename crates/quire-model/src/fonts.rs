@@ -146,6 +146,7 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("tahoma", &["DejaVu Sans", "Liberation Sans"]),
     ("verdana", &["DejaVu Sans", "Liberation Sans"]),
     ("georgia", &["Gelasio", "Liberation Serif"]),
+    ("mongolian baiti", &["Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
     (
         "book antiqua",

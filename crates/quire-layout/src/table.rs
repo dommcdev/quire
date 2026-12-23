@@ -944,8 +944,12 @@ fn layout_table_inner(
                     let cy = ch / 2.0;
                     let (left, mb) = (c.ml, c.mb + if k == nrows { last_bottom_w } else { 0.0 });
                     // Lines run up from the bottom and stack rightwards, or down from the top and
-                    // stack leftwards.
-                    let (rot, along, across) = if c.text_dir == TextDirection::TbRl { (90.0, c.mt, c.mr) } else { (270.0, mb, left) };
+                    // stack leftwards, or rightwards (`tbLrV`).
+                    let (rot, along, across) = match c.text_dir {
+                        TextDirection::TbRl => (90.0, c.mt, c.mr),
+                        TextDirection::TbLr => (90.0, c.mt, left),
+                        _ => (270.0, mb, left),
+                    };
                     let mut prefix = path.clone();
                     prefix.push(ri as u32);
                     prefix.push(ci as u32);
@@ -962,7 +966,12 @@ fn layout_table_inner(
                         VAlign::Center => spare / 2.0,
                         VAlign::Bottom => spare,
                     };
-                    let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + across + dy);
+                    let mut start = across + dy;
+                    if c.text_dir == TextDirection::TbLr {
+                        text = crate::flow::stacked_upwards(&text, content_h);
+                        start = cw - start - content_h;
+                    }
+                    let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + start);
                     let rotated: Vec<Item> = text.iter().map(|it| table_offset(doc, it, ox, oy)).collect();
                     let drawing = std::sync::Arc::new(Drawing {
                         cx: units::pt_to_emu(cw),
@@ -979,7 +988,7 @@ fn layout_table_inner(
                         w: cw,
                         h: ch,
                         drawing,
-                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None }],
+                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None, sides: None }],
                         src: None,
                         front: false,
                         height: u32::MAX,

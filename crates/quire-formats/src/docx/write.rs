@@ -785,6 +785,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             match c.text_dir {
                 TextDirection::TbRl => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRl\"/>".into())),
                 TextDirection::BtLr => k.push(("w:textDirection", "<w:textDirection w:val=\"btLr\"/>".into())),
+                TextDirection::TbLr => k.push(("w:textDirection", "<w:textDirection w:val=\"tbLrV\"/>".into())),
                 TextDirection::Horizontal => {}
             }
             match c.v_align {
