@@ -491,6 +491,17 @@ fn fit_trendline(kind: &str, data: &[(f64, f64)], xs: &[f64]) -> Vec<(f64, f64)>
     }
 }
 
+/// The room between a vertical axis's labels and the plot.
+const LABEL_GAP: f32 = 8.0;
+
+/// About how wide a number's text is in the fonts charts use by default, in ems.
+fn number_width(s: &str) -> f32 {
+    s.chars().map(|c| if matches!(c, '.' | ',' | ' ' | '-') { 0.27 } else { 0.51 }).sum()
+}
+
+/// The line height of the fonts charts use by default, in ems.
+const LINE: f32 = 1.22;
+
 /// A "nice" axis: (min, max, step), honoring explicit OOXML `c:scaling/c:min`, `c:max`, and `c:majorUnit`.
 fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
@@ -504,30 +515,37 @@ fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
 
 /// Excel's automatic value axis: from zero unless the data sit in the top sixth of their range
 /// (then half the data's spread below them), a 5% headroom above, and the finest 1-2-5 major unit
-/// whose labels fit the axis length `len` (points) — about 2.2 label heights apiece.
-fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
+/// that makes at most `fit` intervals (see [`interval_fit`]). A 3-D chart has no headroom (`head`).
+fn excel_axis(lo: f64, hi: f64, fit: usize, head: f64) -> (f64, f64, f64) {
     let (mut min, max) = if lo >= 0.0 && hi > 0.0 {
         let min = if hi > lo && (hi - lo) / hi <= 1.0 / 6.0 + 1e-12 { lo - (hi - lo) / 2.0 } else { 0.0 };
-        (min, hi + 0.05 * (hi - min))
+        (min, hi + head * (hi - min))
     } else if hi <= 0.0 && lo < 0.0 {
         let max = if hi > lo && (hi - lo) / -lo <= 1.0 / 6.0 + 1e-12 { hi + (hi - lo) / 2.0 } else { 0.0 };
-        (lo - 0.05 * (max - lo), max)
+        (lo - head * (max - lo), max)
     } else {
-        (lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
+        (lo - head * (hi - lo), hi + head * (hi - lo))
     };
     if lo >= 0.0 && min < 0.0 {
         min = 0.0;
     }
-    match major_unit(min, max, len) {
+    match major_unit(min, max, fit) {
         Some(step) => ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step),
         None => nice_axis(lo, hi),
     }
 }
 
-/// The finest 1-2-5 major unit whose labels fit an axis of `len` points from `min` to `max`.
-fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
+/// How many intervals an automatic value axis may have at most in a chart `room` points tall (wide
+/// for a horizontal axis) without its titles and legend: one per `each` points after `ends` of them
+/// and the chart's margins, up to 10, however much of that the plot takes (measured in Word).
+fn interval_fit(room: f32, each: f32, ends: f32) -> usize {
+    ((room - 22.0) / each - ends).floor().clamp(1.0, 10.0) as usize
+}
+
+/// The finest 1-2-5 major unit that makes at most `fit` intervals from `min` to `max`.
+fn major_unit(min: f64, max: f64, fit: usize) -> Option<f64> {
     let span = (max - min).max(1e-12);
-    let fit = ((len / (9.0 * 2.2)).floor() as f64).max(1.0);
+    let fit = fit as f64;
     let mut mag = 10f64.powf((span / fit).log10().floor() - 1.0);
     for _ in 0..40 {
         for k in [1.0, 2.0, 5.0] {
@@ -542,16 +560,24 @@ fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
     None
 }
 
-fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
-    let (auto_min, auto_max, auto_step) = excel_axis(lo, hi, len);
+fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, fit: usize, head: f64) -> (f64, f64, f64) {
+    let (auto_min, auto_max, auto_step) = excel_axis(lo, hi, fit, head);
     let Some(ax) = ax else { return (auto_min, auto_max, auto_step) };
     let exp_min = ax.child("c:scaling").and_then(|s| val(s, "c:min")).and_then(|v| v.parse::<f64>().ok());
     let exp_max = ax.child("c:scaling").and_then(|s| val(s, "c:max")).and_then(|v| v.parse::<f64>().ok());
     let exp_unit = val(ax, "c:majorUnit").and_then(|v| v.parse::<f64>().ok()).filter(|&u| u > 0.0);
+    // Below a fixed maximum the minimum is that of data reaching up to it (measured in Word).
+    let auto_min = match exp_max {
+        Some(max) if lo >= 0.0 && max > lo => {
+            let min = if (max - lo) / max <= 1.0 / 6.0 + 1e-12 { (lo - (max - lo) / 2.0).max(0.0) } else { 0.0 };
+            major_unit(min, max, fit).map_or(auto_min, |step| (min / step + 1e-9).floor() * step)
+        }
+        _ => auto_min,
+    };
     let vmin = exp_min.unwrap_or(auto_min);
     let vmax = exp_max.unwrap_or(auto_max).max(vmin + 1e-9);
     // A fixed range keeps Excel's automatic major unit for its length.
-    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, len).unwrap_or(auto_step) } else { auto_step });
+    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, fit).unwrap_or(auto_step) } else { auto_step });
     (vmin, vmax, step)
 }
 
@@ -1003,14 +1029,16 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     };
     let mut series = read_series(group, kind, 0);
     // Combination charts: line groups after a column or area group share its axes.
-    // Lines on another value axis than the columns' go on a secondary axis at the right.
+    // Lines on another value axis than the columns' go on a secondary axis at the right, unless
+    // it's deleted (measured in Word).
     let val_axis = |g: &El| g.children_named("c:axId").last().and_then(|a| a.attr("val")).map(str::to_owned);
     let mut overlay: Vec<Series> = Vec::new();
     let mut secondary: Vec<bool> = Vec::new();
     if matches!(kind, Kind::Col | Kind::Area) {
         for g in groups.iter().skip(1).filter(|g| matches!(g.name.as_str(), "c:lineChart" | "c:line3DChart")) {
             let more = read_series(g, Kind::Line, series.len() + overlay.len());
-            let second = val_axis(g).is_some() && val_axis(g) != val_axis(group);
+            let gone = |id: &str| plot.children_named("c:valAx").any(|a| val(a, "c:axId").as_deref() == Some(id) && val(a, "c:delete").is_some_and(|v| v == "1"));
+            let second = val_axis(g).is_some_and(|id| val_axis(group).as_ref() != Some(&id) && !gone(&id));
             secondary.extend(std::iter::repeat_n(second, more.len()));
             overlay.extend(more);
         }
@@ -1049,13 +1077,21 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         .or_else(|| group_dlbls.and_then(|d| d.child("c:leaderLines")))
         .and_then(|l| sp_pr_style(l.child("c:spPr"), color).1);
 
+    // Text without a size of its own takes the chart's, else 10 pt (measured in Word).
+    let base_size = text_style(cs.child("c:txPr"), color, 10.0).0;
+
     // Title.
     let mut top = h * 0.04;
+    // The chart's height without its title and a legend above or below.
+    let mut room_h = h;
+    let mut title_h = 0.0;
+    let mut room_top = 0.0;
     if let Some(t) = chart.child("c:title") {
         // A title without text shows its series' name for a single series, else Word's placeholder.
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { "Chart Title".into() });
         let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, 14.0);
-        let th = size * 1.4 * ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
+        let lines = ((text.chars().count() as f32 * size * 0.55) / (w * 0.95)).ceil().max(1.0);
+        let th = size * 1.4 * lines;
         // A manual layout places the title's top-left corner; otherwise it's centred at the top.
         let (x, y, tw, align) = match manual(Some(t)) {
             Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
@@ -1066,6 +1102,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
         cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(INK), (bold, italic), align);
         if manual(Some(t)).is_none() {
             top = y + th + h * 0.04;
+            if val(t, "c:overlay").is_none_or(|v| v != "1") {
+                title_h = size * LINE * lines + 8.0;
+                room_h -= title_h;
+            }
         }
     }
 
@@ -1091,8 +1131,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
     };
     // The key's advance: a swatch and its gap, or a line sample.
     let key_w = |key: &LegendKey, lsize: f32| if matches!(key, LegendKey::Swatch) { lsize * 1.1 } else { lsize * 2.6 };
-    let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, 9.0);
-    let mut plot_box = [w * 0.025, top, w * 0.95, h - top - h * 0.03];
+    let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, base_size);
+    // With axes, the plot keeps 11 pt from the chart's sides, its title and its legend (measured in Word).
+    let has_axes = !matches!(kind, Kind::Pie | Kind::Doughnut);
+    let mut plot_box = if has_axes { [11.0, top, (w - 22.0).max(16.0), h] } else { [w * 0.025, top, w * 0.95, h - top - h * 0.03] };
     if legend.is_some() && !entries.is_empty() {
         let row_h = lsize * 1.5;
         let longest = entries.iter().map(|e| e.0.chars().count()).max().unwrap_or(1) as f32 * lsize * 0.52 + lsize * 1.6;
@@ -1156,6 +1198,10 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 longest + w * 0.04
             };
+            if matches!(pos.as_str(), "b" | "t") {
+                room_top = lsize * LINE + 11.5;
+                room_h -= room_top;
+            }
             match pos.as_str() {
                 "b" => plot_box[3] -= row_h + h * 0.04,
                 "t" => {
@@ -1171,6 +1217,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             }
         }
     }
+    if has_axes {
+        let legend_h = if pos == "t" && legend.is_some() { room_top } else { 0.0 };
+        plot_box[1] = 11.0 + title_h + legend_h;
+        plot_box[3] = (room_h - 22.0).max(16.0);
+    }
     if let Some(m) = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0) {
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
@@ -1180,7 +1231,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             .and_then(|d| d.child("c:txPr"))
             .or_else(|| group_dlbls.and_then(|d| d.child("c:txPr"))),
         color,
-        9.0,
+        base_size,
     );
 
     match kind {
@@ -1415,18 +1466,27 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let cat_ax = pri_cat_id
                 .and_then(|id| cat_axes.iter().copied().find(|a| val(a, "c:axId").as_deref() == Some(id)))
                 .or_else(|| cat_axes.first().copied());
-            // The value axis runs along the plot's height (its width for bar charts), less the
-            // category labels'.
-            let axis_len = if horizontal {
-                pw * 0.5
-            } else if kind == Kind::Scatter {
-                // Scatter charts commonly place eight or more vertical-axis labels in the
-                // same height; their saved manual plot area has more room than auto charts.
-                ph * 1.8
-            } else {
-                ph - 9.0 * 1.8
+            // Axis labels take the value (else category) axis's text size.
+            let asize = text_style(
+                val_ax.and_then(|a| a.child("c:txPr"))
+                    .or_else(|| cat_ax.and_then(|a| a.child("c:txPr"))),
+                color,
+                base_size,
+            )
+            .0;
+            // A vertical axis has a line of text for each interval, and a horizontal one 4 em or 1.25
+            // times its widest label.
+            let deep = group.name.contains("3D");
+            let head = if deep { 0.0 } else { 0.05 };
+            // (The depth of a 3-D chart takes room too.)
+            let fit_v = if deep { interval_fit(room_h, asize * LINE * 1.18, 4.3) } else { interval_fit(room_h, asize * LINE, 2.0) };
+            let fit_h = |lo: f64, hi: f64, ax: Option<&El>, code: Option<&str>| {
+                let fit = |each: f32| interval_fit(w, each, 0.0);
+                let (min, max, step) = axis_scale(lo, hi, ax, fit(asize * 4.0), head);
+                let widest = [min, max, max - step].iter().map(|v| fmt_num_fmt(*v, step, code).chars().count()).max().unwrap_or(1);
+                fit((asize * 4.0).max(widest as f32 * asize * 0.507 * 1.25))
             };
-            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, axis_len);
+            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, fit_v, head);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
                 .and_then(|s| val(s, "c:logBase"))
@@ -1437,6 +1497,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                 val_ax.and_then(|a| a.child("c:numFmt")),
                 source_num_fmt.as_deref(),
             );
+            let fit = if horizontal { fit_h(lo, hi, val_ax, num_fmt.as_deref()) } else { fit_v };
             let (vmin, vmax, step, ticks): (f64, f64, f64, Vec<f64>) = if let Some(base) = log_base {
                 let min_pos = series
                     .iter()
@@ -1453,15 +1514,15 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             } else {
                 // A 100%-stacked chart's axis runs exactly to 100%.
                 let (vmin, vmax, step) = if percent && val_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:max")).is_none() {
-                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, axis_len);
+                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, fit, head);
                     (0.0, 100.0, step)
                 } else {
-                    axis_scale(lo, hi, val_ax, axis_len)
+                    axis_scale(lo, hi, val_ax, fit, head)
                 };
                 let mut ts = Vec::new();
                 let mut v = vmin;
                 let mut guard = 0;
-                while v <= vmax + step * 0.5 && guard < 50 {
+                while v <= vmax + step * 1e-6 && guard < 50 {
                     ts.push(v);
                     v += step;
                     guard += 1;
@@ -1489,14 +1550,6 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let flip = horizontal != reversed;
             // Axis label room (and optional `c:dTable` data table beneath non-horizontal/non-scatter charts).
             let dtable = (!horizontal && kind != Kind::Scatter).then(|| plot.child("c:dTable")).flatten();
-            // Axis labels take the value (else category) axis's text size, 9pt by default.
-            let asize = text_style(
-                val_ax.and_then(|a| a.child("c:txPr"))
-                    .or_else(|| cat_ax.and_then(|a| a.child("c:txPr"))),
-                color,
-                9.0,
-            )
-            .0;
             let dt_rows = series.len() + overlay.len();
             let dt_row_h = asize * 1.55;
             let dt_label_w = if dtable.is_some() {
@@ -1514,7 +1567,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             };
             let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
             let label_w = if show_vals {
-                (ticks.iter().map(|v| fmt_val(*v).chars().count()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 0.4).max(dt_label_w)
+                // Labels start 6.5 pt from the chart's side and end 8 pt before the plot (measured in Word).
+                (ticks.iter().map(|v| number_width(&fmt_val(*v))).fold(0.0, f32::max) * asize + 6.5 + LABEL_GAP - 11.0).max(dt_label_w)
             } else {
                 dt_label_w
             };
@@ -1545,9 +1599,11 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let cat_h = if dtable.is_some() {
                 (dt_rows as f32 + 1.0) * dt_row_h + asize * 0.5
             } else if auto_rot {
-                max_cat_w * s45 + asize * 1.9
+                max_cat_w * s45 + asize * 0.7
+            } else if (horizontal && show_vals) || (!horizontal && (kind == Kind::Scatter || show_cats)) {
+                asize * LINE + 3.0
             } else {
-                asize * 1.8
+                0.0
             };
             // A bar chart's category names run down its left side, so they set the left inset. Word
             // wraps single-level names that would take more than a fifth of the chart's width.
@@ -1555,8 +1611,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
             let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| c.chars().count()).max().unwrap_or(1) as f32 * asize * 0.55 + asize * 0.4).min(name_cap);
             let rot_left_overhang = if auto_rot {
-                let first_w = cats.first().map_or(0.0, |c| c.chars().count() as f32 * asize * 0.52);
-                (first_w * s45 + asize * 0.5 - est_slot * 0.5).max(0.0)
+                let first_w = cats.first().map_or(0.0, |c| c.chars().count() as f32 * asize * 0.48);
+                (first_w * s45 - est_slot * 0.5).max(0.0)
             } else {
                 0.0
             };
@@ -1564,7 +1620,17 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
             // Line and area points sit mid-category, or on the category ticks when the value axis
             // crosses at the midpoints (`midCat`), where the first and last points meet the edges.
             let on_ticks = matches!(kind, Kind::Line | Kind::Area) && val_ax.and_then(|a| val(a, "c:crossBetween")).as_deref() == Some("midCat");
-            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else { (px + left_w, py, (pw - left_w - label_w2).max(10.0), (ph - cat_h).max(10.0)) };
+            let (px, py, pw, ph) = if manual(Some(plot)).is_some() { (px, py, pw, ph) } else {
+                // The depth of 3-D columns, about 0.7 of their width, lowers the plot and moves it
+                // from its labels (measured in Word).
+                let (dx, dy) = if deep && kind == Kind::Col {
+                    let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
+                    (6.0, est_slot / (if stacked { 1.0 } else { series.len() as f32 } + gap) * 0.7)
+                } else {
+                    (0.0, 0.0)
+                };
+                (px + left_w + dx, py + dy, (pw - left_w - label_w2 - dx).max(10.0), (ph - cat_h - dy).max(10.0))
+            };
             if plot_fill.is_some() {
                 cv.styled_rect(px, py, pw, ph, plot_fill, None);
             }
@@ -1605,7 +1671,7 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                         cv.line(px, p, px + pw, p, GRID, 0.75);
                     }
                     if show_vals {
-                        cv.text(&label, px - label_w, p - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+                        cv.text(&label, px - LABEL_GAP - label_w - asize, p - asize * 0.75, label_w + asize, asize * 1.5, asize, INK, false, Align::Right);
                     }
                 }
             }
@@ -1757,7 +1823,8 @@ pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32
                                 x_data_min,
                                 x_data_max,
                                 x_ax,
-                                pw,
+                                fit_h(x_data_min, x_data_max, x_ax, None),
+                                head,
                             );
                             let mut ticks = Vec::new();
                             let mut x = min;
@@ -2096,13 +2163,14 @@ mod tests {
 
     #[test]
     fn excel_automatic_axes() {
-        // (data low, data high, axis length) -> Word's (min, max, major unit), measured.
-        assert_eq!(excel_axis(4.3, 4.3, 200.0), (0.0, 5.0, 0.5));
-        assert_eq!(excel_axis(1.8, 5.0, 200.0), (0.0, 6.0, 1.0));
-        assert_eq!(excel_axis(23.0, 32.0, 200.0), (0.0, 35.0, 5.0));
-        let (lo, hi, step) = excel_axis(5.0, 6.0, 200.0);
+        // (data low, data high, most intervals) -> Word's (min, max, major unit), measured.
+        assert_eq!(excel_axis(4.3, 4.3, 10, 0.05), (0.0, 5.0, 0.5));
+        assert_eq!(excel_axis(1.8, 5.0, 10, 0.05), (0.0, 6.0, 1.0));
+        assert_eq!(excel_axis(23.0, 32.0, 10, 0.05), (0.0, 35.0, 5.0));
+        let (lo, hi, step) = excel_axis(5.0, 6.0, 10, 0.05);
         assert!((lo - 4.4).abs() < 1e-9 && (hi - 6.2).abs() < 1e-9 && (step - 0.2).abs() < 1e-12, "{lo} {hi} {step}");
-        assert_eq!(excel_axis(1.0, 3.0, 60.0), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
+        assert_eq!(excel_axis(1.0, 3.0, 3, 0.05), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
+        assert_eq!(excel_axis(1.8, 5.0, 10, 0.0), (0.0, 5.0, 0.5), "a 3-D chart's reaches just to the data");
         assert_eq!(fmt_num(4.0, 0.5), "4");
         assert_eq!(fmt_num(4.5, 0.5), "4.5");
     }
@@ -2335,7 +2403,7 @@ mod tests {
     }
 
     #[test]
-    fn plot_area_insets_leave_a_quarter_of_a_chart_width_at_the_right() {
+    fn plot_areas_end_11_points_from_the_right() {
         let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
         let none = |_: &El| None;
         // One category, one column, no legend: the column is centred in the single slot and
@@ -2345,7 +2413,7 @@ mod tests {
         let bar = parts.iter().find(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[0])).expect("the column").rect;
         let (slot, centre) = (bar[2] * 2.5, bar[0] + bar[2] / 2.0);
         let right = centre + slot / 2.0;
-        assert!((right - 0.975).abs() < 0.002, "plot right edge at {right} of the chart width");
+        assert!((right - (1.0 - 11.0 / 400.0)).abs() < 0.001, "plot right edge at {right} of the chart width");
     }
 
     #[test]
