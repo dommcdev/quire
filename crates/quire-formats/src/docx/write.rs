@@ -975,7 +975,7 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         a.dist[1],
         a.dist[2],
         a.dist[3],
-        251_659_264 + id,
+        if a.height == Anchor::HEIGHT { 251_659_264 + id } else { a.relative_height() },
         if a.behind { 1 } else { 0 },
         if a.layout_in_cell { 1 } else { 0 },
         if a.allow_overlap { 1 } else { 0 },

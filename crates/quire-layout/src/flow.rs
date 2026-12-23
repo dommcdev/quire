@@ -1103,13 +1103,13 @@ fn floating_images(
         }
         placed.push(PlacedFloat { x0: x, y0: y, x1: x + w, y1: y + h, allow_overlap: a.allow_overlap, wrapped: a.wrap != Wrap::None });
         let src = Pos { story, path: path.clone(), offset: off as u32 };
-        let front = a.wrap == Wrap::None && !a.behind;
+        let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
             Inline::Image(img) => {
-                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front });
-                out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, front));
+                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
+                out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, layer));
             }
-            Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), front)),
+            Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), layer)),
             _ => {}
         }
         if a.wrap != Wrap::None {
@@ -1245,10 +1245,13 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
     }
 }
 
+/// The layer of objects in lines of text: under all that float in front of it.
+const INLINE: (bool, u32) = (true, 0);
+
 /// What Word prints for a picture it can't load: a hairline frame, a small icon and a message
 /// saying why, drawn at 600 dpi whatever the picture's size (measured in Word). `None` when the
 /// picture has its data.
-fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32, front: bool) -> Option<Item> {
+fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32, layer: (bool, u32)) -> Option<Item> {
     const PX: f32 = 72.0 / 600.0;
     let source = img.source_xml.as_deref().filter(|_| img.media.is_empty())?;
     let message = if source.contains("r:link=") {
@@ -1284,11 +1287,11 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
     }
     let drawing = Drawing { cx: img.cx, cy: img.cy, anchor: None, parts: Vec::new(), chart_data: None, pad: [0.0; 4], source_xml: "".into() };
     let text = vec![ShapeText { items, cx: x + w / 2.0, cy: y + h / 2.0, rot: img.adjust.rot, scale: [1.0, 1.0], clip: false, bottom: None }];
-    Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front })
+    Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front: layer.0, height: layer.1 })
 }
 
 /// A drawing at `(x, y)` with each part's text laid out inside it.
-pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, front: bool) -> Item {
+pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, layer: (bool, u32)) -> Item {
     let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
     let mut text = Vec::new();
     for part in &d.parts {
@@ -1413,7 +1416,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let bottom = (rot == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height).then_some(oy + avail);
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom });
     }
-    Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front }
+    Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front: layer.0, height: layer.1 }
 }
 
 /// Normalized vertical envelope `(top, bottom)` in `0..=1` of the shape's height and optional
@@ -1714,7 +1717,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             Some(Inline::Shape(d)) if d.anchor.is_none() => d,
             Some(Inline::Image(img)) if img.anchor.is_none() => {
                 let pad = img.adjust.room(units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
-                out.extend(missing_picture(eng, doc, img, x + o.x + pad[0], baseline - units::emu_to_pt(img.cy) - pad[3], true));
+                out.extend(missing_picture(eng, doc, img, x + o.x + pad[0], baseline - units::emu_to_pt(img.cy) - pad[3], INLINE));
                 continue;
             }
             _ => continue,
@@ -1738,7 +1741,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
                 Align::Right => 1.0,
                 _ => 0.0,
             };
-            out.push(drawing_item(eng, doc, &Arc::new(d), x + dx, y, Some(src), true));
+            out.push(drawing_item(eng, doc, &Arc::new(d), x + dx, y, Some(src), INLINE));
             continue;
         }
         // Inside the room its effects take (`pad`).
@@ -1749,7 +1752,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             dx += pad[0];
             dy += pad[1];
         }
-        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - units::emu_to_pt(d.cy) + dy, Some(src), true));
+        out.push(drawing_item(eng, doc, d, x + o.x + dx, baseline - units::emu_to_pt(d.cy) + dy, Some(src), INLINE));
     }
 }
 
@@ -2173,8 +2176,8 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
         Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
-        Item::Image { x, y, w, h, media, crop, adjust, src, front } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: *adjust, src: src.clone(), front: *front },
-        Item::Shape { x, y, w, h, drawing, text, src, front } => Item::Shape {
+        Item::Image { x, y, w, h, media, crop, adjust, src, front, height } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: *adjust, src: src.clone(), front: *front, height: *height },
+        Item::Shape { x, y, w, h, drawing, text, src, front, height } => Item::Shape {
             x: x + dx,
             y: y + dy,
             w: *w,
@@ -2183,6 +2186,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             text: text.iter().map(|t| ShapeText { items: t.items.iter().map(|i| offset(i, dx, dy)).collect(), cx: t.cx + dx, cy: t.cy + dy, rot: t.rot, scale: t.scale, clip: t.clip, bottom: t.bottom.map(|b| b + dy) }).collect(),
             src: src.clone(),
             front: *front,
+            height: *height,
         },
         Item::Label { x, baseline, text, style } => Item::Label { x: x + dx, baseline: baseline + dy, text: text.clone(), style: style.clone() },
     }
@@ -2830,7 +2834,7 @@ impl<'a> Paginator<'a> {
                 pad: [0.0; 4],
                 source_xml: "".into(),
             };
-            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, false));
+            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, (false, 0)));
             return self.place_frame_items(eng, fr, tf, width, tf.h, items, range);
         }
         let (width, h) = tf.layout(eng, doc, &doc.body[range.clone()], Story::Body, self.col_w, counter, None, None, &mut items);
@@ -5292,7 +5296,7 @@ impl<'a> Paginator<'a> {
                         for col in 0..cols {
                             hf_items.push(Item::Image {
                                 x: col as f32 * w, y: row as f32 * h, w: *w, h: *h, media: media.clone(),
-                                crop: [0.0; 4], adjust: ImageAdjust::default(), src: None, front: false,
+                                crop: [0.0; 4], adjust: ImageAdjust::default(), src: None, front: false, height: 0,
                             });
                         }
                     }
