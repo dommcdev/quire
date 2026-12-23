@@ -17,6 +17,8 @@ pub struct RowOut {
     pub kept: bool,
     /// The top and bottom margins of its cells.
     pub margins: (f32, f32),
+    /// The room around its cells (`w:tblCellSpacing`).
+    pub spacing: f32,
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
     /// How the row's edges change at a page break (tables in the body).
@@ -29,6 +31,18 @@ pub struct RowOut {
     pub(crate) inner: Vec<InnerRow>,
     /// What goes by the height of its cells on the page.
     pub(crate) held: Vec<Held>,
+    /// The text its height has centered or lowered to the bottom of its cells.
+    pub(crate) lowered: Vec<Lowered>,
+}
+
+/// Items of a cell that are `dy` below its top for its vertical alignment, their text's bottom at
+/// `bottom` without.
+#[derive(Clone)]
+pub(crate) struct Lowered {
+    pub items: std::ops::Range<usize>,
+    pub v_align: VAlign,
+    pub dy: f32,
+    pub bottom: f32,
 }
 
 /// Items of a cell that go by its height on the page they start on, when a page break falls in the
@@ -234,7 +248,35 @@ impl RowOut {
         };
         let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone() })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() })
+    }
+
+    /// The row with all its text at the top of the cells, which is how a page break parts it
+    /// (measured in Word).
+    pub(crate) fn raised(&self, doc: &Document) -> Option<RowOut> {
+        if self.lowered.is_empty() {
+            return None;
+        }
+        let mut items = self.items.clone();
+        for l in &self.lowered {
+            for it in &mut items[l.items.clone()] {
+                *it = table_offset(doc, it, 0.0, -l.dy);
+            }
+        }
+        Some(RowOut {
+            height: self.height,
+            header: self.header,
+            kept: self.kept,
+            margins: self.margins,
+            spacing: self.spacing,
+            items,
+            parted: self.parted.clone(),
+            outside: Vec::new(),
+            whole: self.whole,
+            inner: self.inner.clone(),
+            held: self.held.clone(),
+            lowered: self.lowered.clone(),
+        })
     }
 }
 
@@ -686,9 +728,12 @@ fn layout_table_inner(
     let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
     let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
     let bwidth = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width);
-    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) || cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
+    let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { bwidth(first_left) / 2.0 };
     let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
     let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(1.0);
+    // Before Word 2013 the spacing and the borders outside the outer cells come on top of the width
+    // (measured in Word).
+    let outside_w = if legacy { cell_sp.map_or(0.0, |sp| 4.0 * sp + edge_w(first_row.left) + edge_w(first_row.right)) } else { 0.0 };
     // What a width in percent is of: before Word 2013 the text area and the margins, or half the
     // borders if wider, at the ends of the first row (measured in Word).
     let whole = || {
@@ -696,7 +741,7 @@ fn layout_table_inner(
         let cells = t.rows.first().map(|r| &r.cells);
         let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(bwidth(first_left) / 2.0);
         let right = own(cells.and_then(|c| c.last()), |m| m.right, margins.3).max(bwidth(last_right) / 2.0);
-        if legacy { (avail + left + right).max(1.0) } else { room_for_grid + pos_indent }
+        if legacy { (avail + left + right + outside_w).max(1.0) } else { room_for_grid + pos_indent }
     };
     let table_target = match t.props.width.kind {
         WidthType::Pct if t.props.width.w > 0 => Some(whole() * (t.props.width.w as f32 / 5000.0)),
@@ -712,7 +757,7 @@ fn layout_table_inner(
             Some(Align::Center | Align::Right) => 0.0,
             _ => indent.map_or(if legacy { margins.1 } else { 0.0 }, |i| pt(i as i16 as i32)),
         };
-        (room_for_grid + pos_indent - start).max(1.0)
+        (room_for_grid + pos_indent - start + outside_w).max(1.0)
     };
     // (A table in a cell has to have a width to be fixed.)
     let fixed = t.props.fixed_layout && !(nested && !matches!(t.props.width.kind, WidthType::Dxa if t.props.width.w > 0));
@@ -1046,6 +1091,7 @@ fn layout_table_inner(
         let (mut open, mut close, mut others) = (Vec::new(), Vec::new(), Vec::new());
         let mut inner = Vec::new();
         let mut held = Vec::new();
+        let mut lowered = Vec::new();
         let paged = story == Story::Body && cell_sp.is_none();
         for (ci, c) in cells.iter().enumerate() {
             // Height of the merged block this cell starts (for shading and vertical alignment).
@@ -1120,6 +1166,9 @@ fn layout_table_inner(
                         VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb - bot_pad).max(0.0),
                     };
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
+                    if dy > 0.0 && k == ri + 1 && c.inner.is_empty() {
+                        lowered.push(Lowered { items: items.len() - c.items.len()..items.len(), v_align: c.v_align, dy, bottom: c.mt + c.content_h });
+                    }
                     hold(items.len() - c.items.len()..items.len(), Fit::Upright { v_align: c.v_align, dy, need: c.content_h + c.mt + c.mb });
                     items.extend(c.fixed_items.iter().cloned());
                     inner.extend(c.inner.iter().map(|r| InnerRow { y: r.y + c.mt + dy, ..r.clone() }));
@@ -1377,6 +1426,7 @@ fn layout_table_inner(
         items.extend(lines);
         out.push(RowOut {
             margins: row_margins[ri],
+            spacing: cell_sp.unwrap_or(0.0),
             whole: match t.rows[ri].props.height {
                 _ if t.rows[ri].props.cant_split || ri < headers => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
@@ -1385,6 +1435,7 @@ fn layout_table_inner(
             },
             inner,
             held,
+            lowered,
             height: row_h,
             header: t.rows[ri].props.header,
             kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),
