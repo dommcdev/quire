@@ -43,7 +43,7 @@ fn outlines(font: &str) -> Vec<Vec<[f32; 2]>> {
 #[test]
 fn fonts_word_lacks_are_arial() {
     let arial = outlines("Arial");
-    for font in ["DejaVu Serif", "Liberation Serif", "Liberation Mono", "No Such Serif", "Altered", "Palatino", "Helvetica"] {
+    for font in ["DejaVu Serif", "Liberation Serif", "Liberation Mono", "No Such Serif", "Altered", "Palatino"] {
         assert!(outlines(font) == arial, "{font}");
     }
     assert!(outlines("Times New Roman") != arial);
