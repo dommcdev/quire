@@ -905,7 +905,8 @@ impl Reader<'_> {
                 whole.row_align = row_align(s);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {
-                    let Some(k) = c.attr("w:type").and_then(CondKind::parse) else { continue };
+                    // (Word ignores a part for the whole table; the style's own formatting is that.)
+                    let Some(k) = c.attr("w:type").and_then(CondKind::parse).filter(|k| *k != CondKind::WholeTable) else { continue };
                     let mut cond = TableCond { kind: Some(k), ..Default::default() };
                     if let Some(rp) = c.child("w:rPr") {
                         cond.chars = self.read_rpr(rp);
@@ -915,13 +916,6 @@ impl Reader<'_> {
                     }
                     cell(c.child("w:tcPr"), &mut cond);
                     cond.row_align = row_align(c);
-                    if let Some(tp) = c.child("w:tblPr")
-                        && let Some(b) = tp.child("w:tblBorders")
-                    {
-                        let tb = self.borders(b);
-                        cond.borders.top = cond.borders.top.or(tb.top);
-                        cond.borders.bottom = cond.borders.bottom.or(tb.bottom);
-                    }
                     st.table_cond.push(cond);
                 }
             }

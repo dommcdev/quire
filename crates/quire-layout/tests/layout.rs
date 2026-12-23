@@ -2035,7 +2035,7 @@ fn table_vertical_text_direction_emits_rotated_shape_text() {
 }
 
 #[test]
-fn table_autofit_and_cnf_style_layout() {
+fn table_autofit_and_heading_rows_layout() {
     let mut d = Document::default();
     // 1. Autofit table (fixed_layout = false, empty grid, auto cells):
     //    col 0 has short label "ID", col 1 has a long description -> col 1 must be much wider than col 0.
@@ -2062,7 +2062,7 @@ fn table_autofit_and_cnf_style_layout() {
     tbl.rows[1].cells[0].blocks = vec![Block::para(Paragraph::new("1", Arc::default()))];
     tbl.rows[1].cells[1].blocks = vec![Block::para(Paragraph::new("Short row", Arc::default()))];
 
-    // 2. Conditional table style with explicit w:cnfStyle on row 1 marking it as firstRow (bit 0)
+    // 2. Conditional table style with a second heading row, which counts as its first row too
     //    plus gridBefore=1 on row 2.
     let mut ts = Style::para("GridBlue", "Grid Blue");
     ts.kind = StyleKind::Table;
@@ -2082,8 +2082,8 @@ fn table_autofit_and_cnf_style_layout() {
     d.styles_rev += 1;
     tbl.props.style = Some("GridBlue".into());
     tbl.props.look = Some(r#"<w:tblLook w:val="04A0" w:firstRow="1"/>"#.into());
-    tbl.rows[0].props.cnf_style = 1 << 0; // firstRow
-    tbl.rows[1].props.cnf_style = 1 << 0; // second header row marked via cnfStyle!
+    tbl.rows[0].props.header = true;
+    tbl.rows[1].props.header = true;
 
     d.body = vec![Block::Table(Arc::new(tbl))];
     let mut e = Engine::new();
@@ -2102,7 +2102,7 @@ fn table_autofit_and_cnf_style_layout() {
         .count();
     assert_eq!(
         header_rects, 4,
-        "both rows marked with cnfStyle firstRow should receive FirstRow shading"
+        "both heading rows should receive FirstRow shading"
     );
 }
 

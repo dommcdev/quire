@@ -190,120 +190,84 @@ impl Look {
                 v_band: v & 0x400 == 0,
             };
         }
-        // Per [MS-OI29500], named attributes override corresponding bits in w:val independently.
+        // With any of the named attributes, `w:val` doesn't count and those left out are on
+        // (measured in Word).
         let attr = |n: &str| -> Option<bool> {
             let i = x.find(&format!("w:{n}=\""))? + n.len() + 4;
             Some(matches!(x[i..].chars().next(), Some('1' | 't')))
         };
-        if let Some(v) = attr("firstRow") { l.first_row = v; }
-        if let Some(v) = attr("lastRow") { l.last_row = v; }
-        if let Some(v) = attr("firstColumn") { l.first_col = v; }
-        if let Some(v) = attr("lastColumn") { l.last_col = v; }
-        if let Some(v) = attr("noHBand") { l.h_band = !v; }
-        if let Some(v) = attr("noVBand") { l.v_band = !v; }
+        let named = ["firstRow", "lastRow", "firstColumn", "lastColumn", "noHBand", "noVBand"].map(attr);
+        if named.iter().any(Option::is_some) {
+            let [first_row, last_row, first_col, last_col, no_h, no_v] = named.map(|v| v.unwrap_or(true));
+            l = Look { first_row, last_row, first_col, last_col, h_band: !no_h, v_band: !no_v };
+        }
         l
     }
 }
 
 /// The table style's formatting merged for a cell, and a key for it (to cache styled copies
-/// of the cell's paragraphs). Follows ECMA-376 §17.7.6.6 precedence:
-/// wholeTable -> band1/2Vert -> band1/2Horz -> first/lastCol -> first/lastRow -> corner cells.
-#[allow(clippy::too_many_arguments)]
-fn cell_cond(
-    conds: &[TableCond],
-    look: &Look,
-    cnf_mask: u16,
-    row_band_size: usize,
-    col_band_size: usize,
-    ri: usize,
-    nrows: usize,
-    col: usize,
-    span: usize,
-    ncols: usize,
-) -> (TableCond, u64) {
+/// of the cell's paragraphs): the whole table's under that of row bands, column bands, the first
+/// or last column, the first or last row, and corners. `bands` has the rows and columns of a band.
+/// `row` and `col` are the cell's place among the rows and its row's cells, and how many there are;
+/// `heads` has how many rows count as the first one, and how many of them have one border around:
+/// Word goes by those, not by the grid or a stored `w:cnfStyle` (all measured in Word).
+fn cell_cond(conds: &[TableCond], look: &Look, bands: [usize; 2], row: (usize, usize), col: (usize, usize), heads: [usize; 2]) -> (TableCond, u64) {
+    use CondKind::*;
     let mut out = TableCond::default();
     if conds.is_empty() {
         return (out, 0);
     }
-    let mut kinds = vec![CondKind::WholeTable];
-    if cnf_mask != 0 {
-        // Explicit Word w:cnfStyle bitmask on row/cell, gated by w:tblLook.
-        let bit = |b: u16| (cnf_mask & (1 << b)) != 0;
-        let first_row = look.first_row && bit(0);
-        let last_row = look.last_row && bit(1);
-        let first_col = look.first_col && bit(2);
-        let last_col = look.last_col && bit(3);
-        if look.v_band {
-            if bit(4) { kinds.push(CondKind::Band1Vert); }
-            if bit(5) { kinds.push(CondKind::Band2Vert); }
-        }
-        if look.h_band {
-            if bit(6) { kinds.push(CondKind::Band1Horz); }
-            if bit(7) { kinds.push(CondKind::Band2Horz); }
-        }
-        if first_col { kinds.push(CondKind::FirstCol); }
-        if last_col { kinds.push(CondKind::LastCol); }
-        if first_row { kinds.push(CondKind::FirstRow); }
-        if last_row { kinds.push(CondKind::LastRow); }
-        if (first_row && last_col) || (look.first_row && look.last_col && bit(8)) { kinds.push(CondKind::NeCell); }
-        if (first_row && first_col) || (look.first_row && look.first_col && bit(9)) { kinds.push(CondKind::NwCell); }
-        if (last_row && last_col) || (look.last_row && look.last_col && bit(10)) { kinds.push(CondKind::SeCell); }
-        if (last_row && first_col) || (look.last_row && look.first_col && bit(11)) { kinds.push(CondKind::SwCell); }
-    } else {
-        let first_row = look.first_row && ri == 0;
-        let last_row = look.last_row && ri + 1 == nrows && nrows > 1;
-        let first_col = look.first_col && col == 0;
-        let last_col = look.last_col && col + span >= ncols && ncols > 1;
-        let rb = row_band_size.max(1) as i64;
-        let cb = col_band_size.max(1) as i64;
-        if look.v_band && !first_col && !last_col {
-            let c = col as i64 - look.first_col as i64;
-            if c >= 0 {
-                kinds.push(if (c / cb) % 2 == 0 { CondKind::Band1Vert } else { CondKind::Band2Vert });
-            }
-        }
-        if look.h_band && !first_row && !last_row {
-            let r = ri as i64 - look.first_row as i64;
-            if r >= 0 {
-                kinds.push(if (r / rb) % 2 == 0 { CondKind::Band1Horz } else { CondKind::Band2Horz });
-            }
-        }
-        if first_col { kinds.push(CondKind::FirstCol); }
-        if last_col { kinds.push(CondKind::LastCol); }
-        if first_row { kinds.push(CondKind::FirstRow); }
-        if last_row { kinds.push(CondKind::LastRow); }
-        if first_row && last_col { kinds.push(CondKind::NeCell); }
-        if first_row && first_col { kinds.push(CondKind::NwCell); }
-        if last_row && last_col { kinds.push(CondKind::SeCell); }
-        if last_row && first_col { kinds.push(CondKind::SwCell); }
+    let at = |(i, n): (usize, usize)| (i == 0, i + 1 == n && n > 1);
+    let (top, (left, right)) = (row.0 < heads[0], at(col));
+    let bottom = at(row).1 && !top;
+    // Bands leave out the first or last row or column if the style has something for it.
+    let has = |kinds: [CondKind; 3]| {
+        conds.iter().any(|c| c.kind.is_some_and(|k| kinds.contains(&k)) && TableCond { kind: None, ..c.clone() } != TableCond::default())
+    };
+    let band = |(i, n): (usize, usize), size: usize, a: usize, last: bool| {
+        let b = n - (last && n > 1) as usize;
+        // Which band it's in, and whether it's the band's first and last.
+        (a..b).contains(&i).then(|| ((i - a) / size % 2 == 0, (i - a) % size == 0, (i - a) % size + 1 == size || i + 1 == b))
+    };
+    let all = (left, col.0 + 1 == col.1, row.0 == 0, row.0 + 1 == row.1);
+    // The parts it's in, and whether it's at their left, right, top and bottom.
+    let mut kinds = vec![(WholeTable, (true, true, true, true))];
+    if look.h_band
+        && let Some((odd, first, last)) = band(row, bands[0], if look.first_row && has([FirstRow, NwCell, NeCell]) { heads[0] } else { 0 }, look.last_row && has([LastRow, SwCell, SeCell]))
+    {
+        kinds.push((if odd { Band1Horz } else { Band2Horz }, (all.0, all.1, first, last)));
+    }
+    if look.v_band
+        && let Some((odd, first, last)) = band(col, bands[1], (look.first_col && has([FirstCol, NwCell, SwCell])) as usize, look.last_col && has([LastCol, NeCell, SeCell]))
+    {
+        kinds.push((if odd { Band1Vert } else { Band2Vert }, (first, last, all.2, all.3)));
+    }
+    let (first_row, last_row, first_col, last_col) = (look.first_row && top, look.last_row && bottom, look.first_col && left, look.last_col && right);
+    for (is, kind) in [(first_col, FirstCol), (last_col, LastCol)] {
+        kinds.extend(is.then_some((kind, (true, true, all.2, all.3))));
+    }
+    let ends = (!top || row.0 == 0, !top || row.0 + 1 >= heads[1]);
+    for (is, kind) in [(first_row, FirstRow), (last_row, LastRow)] {
+        kinds.extend(is.then_some((kind, (all.0, all.1, ends.0, ends.1))));
+    }
+    for (is, kind) in [(first_row && last_col, NeCell), (first_row && first_col, NwCell), (last_row && last_col, SeCell), (last_row && first_col, SwCell)] {
+        kinds.extend(is.then_some((kind, (true, true, ends.0, ends.1))));
     }
     let mut key = 0u64;
-    for k in &kinds {
-        key |= 1 << (*k as u64);
-        // Only a part with several rows (or columns) has lines inside. Those of the whole table
-        // are its own borders, not its cells' (Word).
-        use CondKind::*;
-        let tall = matches!(k, FirstCol | LastCol | Band1Vert | Band2Vert) || (matches!(k, Band1Horz | Band2Horz) && row_band_size > 1);
-        let wide = matches!(k, FirstRow | LastRow | Band1Horz | Band2Horz) || (matches!(k, Band1Vert | Band2Vert) && col_band_size > 1);
-        for c in conds.iter().filter(|c| c.kind == Some(*k)) {
+    for (k, (left, right, top, bottom)) in kinds {
+        key |= 1 << (k as u64);
+        for c in conds.iter().filter(|c| c.kind == Some(k)) {
             out.chars.merge_from(&c.chars);
             out.para.merge_from(&c.para);
             if c.shading.is_some() {
                 out.shading = c.shading;
             }
-            let b = &c.borders;
-            for (dst, src) in [
-                (&mut out.borders.top, b.top),
-                (&mut out.borders.left, b.left),
-                (&mut out.borders.bottom, b.bottom),
-                (&mut out.borders.right, b.right),
-                (&mut out.borders.between, b.between.filter(|_| tall)),
-                (&mut out.borders.inside_v, b.inside_v.filter(|_| wide)),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            // A part's own borders go around it, its inside ones between its cells.
+            let (b, dst) = (&c.borders, &mut out.borders);
+            dst.top = if top { b.top } else { b.between }.or(dst.top);
+            dst.left = if left { b.left } else { b.inside_v }.or(dst.left);
+            dst.bottom = if bottom { b.bottom } else { b.between }.or(dst.bottom);
+            dst.right = if right { b.right } else { b.inside_v }.or(dst.right);
         }
     }
     (out, key)
@@ -540,21 +504,25 @@ fn layout_table_inner(
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
+    // Heading rows right after the first row count as it too. They have one border around them, but
+    // not if every row is one, nor if the first isn't (measured in Word).
+    let heads = {
+        let more = t.rows.iter().skip(1).take_while(|r| r.props.header).count();
+        let whole = t.rows.first().is_some_and(|r| r.props.header) && more + 1 < t.rows.len();
+        [more + 1, if whole { more + 1 } else { 0 }]
+    };
     // Every cell's part of the table style, and its paragraphs with that formatting underneath.
     let styled: Vec<Vec<(TableCond, Option<Vec<Block>>)>> = t
         .rows
         .iter()
         .enumerate()
         .map(|(ri, row)| {
-            let mut col = row.props.grid_before as usize;
             row.cells
                 .iter()
-                .map(|cell| {
-                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-                    let cnf = row.props.cnf_style | cell.props.cnf_style;
-                    let (cond, salt) = cell_cond(&conds, &look, cnf, row_band_size, col_band_size, ri, t.rows.len(), col, span, ncols);
+                .enumerate()
+                .map(|(ci, cell)| {
+                    let (cond, salt) = cell_cond(&conds, &look, [row_band_size, col_band_size], (ri, t.rows.len()), (ci, row.cells.len()), heads);
                     let blocks = styled_blocks(doc, &cell.blocks, &cond, salt);
-                    col += span;
                     (cond, blocks)
                 })
                 .collect()
