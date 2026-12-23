@@ -268,6 +268,7 @@ impl StyleSheet {
             }
             if s.para.numbering == Some(None) {
                 (out.indent_left, out.indent_first) = (Some(0), Some(0));
+                (out.indent_left_chars, out.indent_first_chars) = (None, None);
             }
             out.merge_from(&s.para);
             if s.para.outline_level.is_none()
@@ -277,8 +278,8 @@ impl StyleSheet {
             }
         }
         if direct.numbering == Some(None) {
-            out.indent_left = Some(0);
-            out.indent_first = Some(0);
+            (out.indent_left, out.indent_first) = (Some(0), Some(0));
+            (out.indent_left_chars, out.indent_first_chars) = (None, None);
         }
         // A list set on the paragraph puts its level's indents over every style's.
         if direct.numbering.is_some() {
