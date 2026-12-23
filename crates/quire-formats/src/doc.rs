@@ -93,25 +93,30 @@ fn decode_colorref(b: &[u8]) -> Option<Rgb> {
 /// foreground over the background, which is how Word's halftone patterns look. `None` where that
 /// is white (unshaded).
 fn shade(fore: u32, back: u32, ipat: u16) -> Option<Rgb> {
-    let pct = match ipat {
+    let share = match ipat {
         0 => 0,
-        1 => 100,
-        2 => 5,
-        3 => 10,
-        4 => 20,
-        5 => 25,
-        6 => 30,
-        7 => 40,
-        8 => 50,
-        9 => 60,
-        10 => 70,
-        11 => 75,
-        12 => 80,
-        13 => 90,
-        _ => 50,
+        1 => 1000,
+        2 => 50,
+        3 => 100,
+        4 => 200,
+        5 | 20..=23 => 250,
+        6 => 300,
+        7 => 400,
+        9 => 600,
+        10 => 700,
+        11 | 19 => 750,
+        12 => 800,
+        13 => 900,
+        24 | 25 => 430,
+        // The finer ones: 2.5, 7.5, 12.5, 15, 17.5, 22.5% and so on.
+        35..=61 => {
+            const SHARES: [u32; 27] = [25, 75, 125, 150, 175, 225, 275, 325, 350, 375, 425, 450, 475, 525, 550, 575, 625, 650, 675, 725, 775, 825, 850, 875, 925, 950, 975];
+            SHARES[ipat as usize - 35]
+        }
+        62 => 970,
+        _ => 500,
     };
-    let mix = |sh: u32| ((((fore >> sh) & 0xFF) * pct + ((back >> sh) & 0xFF) * (100 - pct) + 50) / 100) << sh;
-    let c = mix(16) | mix(8) | mix(0);
+    let c = crate::halftone(Rgb(fore), Rgb(back), share).0;
     (c != 0xFFFFFF).then_some(Rgb(c))
 }
 

@@ -72,6 +72,21 @@ pub(crate) struct BorderJoin {
     shadow: [f32; 2],
 }
 
+impl BorderJoin {
+    /// The box's own room above the paragraph's text. Objects count from its top (measured in Word).
+    fn above(&self) -> f32 {
+        if self.joined { 0.0 } else { self.top_pad }
+    }
+
+    /// Keeps that room below what's above and below the text only, too, not just the first line.
+    fn clear(&self, bands: &mut [Band], pl: &ParaLayout) {
+        let line = pl.lines[0].height - pl.lines[0].gap;
+        for b in bands.iter_mut().filter(|b| b.left <= -10_000.0 && b.right >= 10_000.0 && b.top < line) {
+            b.bottom += self.above();
+        }
+    }
+}
+
 fn visible(b: Option<Border>) -> Option<Border> {
     b.filter(|b| b.style != BorderStyle::None)
 }
@@ -293,15 +308,68 @@ fn frame_reach(items: &[Item], width: f32) -> (f32, f32) {
 
 /// Shading and borders drawn around a placed chunk of a paragraph whose lines run from `top`
 /// to `bottom`; the box reaches past them by the borders' padding (and, joined to the paragraph
-/// above, through the gap between them).
+/// above, through the gap between them). Beside a wrapped object they end at its edge, with no
+/// border there (measured in Word).
 #[allow(clippy::too_many_arguments)]
-fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, bottom: f32, first: bool, last: bool, framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
+    const FREE: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
+    let chunk = &pl.lines[lines];
+    if chunk.iter().all(|l| l.beside.is_empty() && l.gap == 0.0) || pl.geom.shading.is_none() && !has_borders(&pl.geom.borders) {
+        return decor_box(pl, FREE, x, [top, bottom], [first, last], framed, join, out);
+    }
+    // The part with a line's first text, and others with more of it.
+    let parts = |l: &crate::LineBox| {
+        let mut parts = l.beside.iter().copied().skip_while(|s| s.1 < l.left).collect::<Vec<_>>();
+        let used = parts.iter().filter(|s| s.0 < l.right).count().max(1);
+        parts.truncate(used);
+        parts
+    };
+    let main = |l: &crate::LineBox| parts(l).first().copied().unwrap_or(FREE);
+    // (The first line's gap may have been dropped at the page's top.)
+    let dropped = chunk.iter().map(|l| l.height).sum::<f32>() > bottom - top + EPS;
+    let mut y = top - if dropped { chunk[0].gap } else { 0.0 };
+    let mut start = (top, true);
+    for (k, l) in chunk.iter().enumerate() {
+        let below = y + l.height;
+        // Nor are they above a line that went below an object.
+        if l.gap > 0.0 && !(k == 0 && dropped) {
+            if k > 0 && start.0 < y {
+                decor_box(pl, main(&chunk[k - 1]), x, [start.0, y], [first && start.1, false], framed, join, out);
+            }
+            start = (y + l.gap, k == 0);
+        }
+        for &part in parts(l).iter().skip(1) {
+            decor_box(pl, part, x, [y + l.gap, below], [false; 2], framed, join, out);
+        }
+        let end = k + 1 == chunk.len();
+        if end || main(&chunk[k + 1]) != main(l) {
+            let to = if end { bottom } else { below };
+            decor_box(pl, main(l), x, [start.0, to], [first && start.1, last && end], framed, join, out);
+            start = (to, false);
+        }
+        y = below;
+    }
+}
+
+/// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
+/// paragraph's `first` or `last`.
+#[allow(clippy::too_many_arguments)]
+fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2], [first, last]: [bool; 2], framed: bool, join: &BorderJoin, out: &mut Vec<Item>) {
     let g = &pl.geom;
     // A hanging first line (and its label) sits inside the box (Word).
     let hang = g.first.min(0.0);
-    let left = x + g.left + if g.bidi { 0.0 } else { hang };
-    let w = (pl.width - g.left - g.right - hang).max(0.0);
-    let b = &g.borders;
+    let left = g.left + if g.bidi { 0.0 } else { hang };
+    let right = left + (pl.width - g.left - g.right - hang).max(0.0);
+    let mut b = g.borders;
+    if beside.0.is_finite() {
+        b.left = None;
+    }
+    if beside.1.is_finite() {
+        b.right = None;
+    }
+    let left = if beside.0.is_finite() { beside.0 } else { left };
+    let w = (if beside.1.is_finite() { beside.1 } else { right } - left).max(0.0);
+    let (left, b) = (x + left, &b);
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
@@ -2095,12 +2163,17 @@ fn layout_unpaged_impl(
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
-                let before_up = if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
+                let before_up = join.above() + if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
                 let (earlier, placed) = (box_excl.len(), box_placed.len());
                 floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.extend_from_slice(&box_excl[earlier..]);
                     out.1.extend_from_slice(&box_placed[placed..]);
+                }
+                // Before Word 2013 only the page's text goes around a header's or footer's objects
+                // (measured in Word).
+                if legacy(doc) && !in_cell && matches!(story, Story::HeaderFooter(_)) {
+                    box_excl.truncate(earlier);
                 }
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
@@ -2118,7 +2191,7 @@ fn layout_unpaged_impl(
                     let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
                     for _ in 0..4 {
                         let span = pl.height + wrap_after + 1.0;
-                        let bands: Vec<Band> = box_excl
+                        let mut bands: Vec<Band> = box_excl
                             .iter()
                             .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                             .map(|e| Band {
@@ -2133,6 +2206,7 @@ fn layout_unpaged_impl(
                         if bands.is_empty() {
                             break;
                         }
+                        join.clear(&mut bands, &pl);
                         let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, wrap_after);
                         let grew = next_pl.height > pl.height + 0.5;
                         pl = next_pl;
@@ -2148,7 +2222,7 @@ fn layout_unpaged_impl(
                 if let Some(least) = framed {
                     bottom = (bottom + pl.geom.after).max(least - join.bottom_pad);
                 }
-                para_decor(&pl, 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
+                para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
@@ -3508,7 +3582,7 @@ impl<'a> Paginator<'a> {
     /// `floats`, recording what
     /// text wraps around) and lays it out around everything on the page that it overlaps.
     #[allow(clippy::too_many_arguments)]
-    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, late: usize, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
+    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, late: usize, join: &BorderJoin, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
         if let Some(f) = self.raised(path[0]).cloned() {
             floats.extend_from_slice(&f.items);
@@ -3516,7 +3590,7 @@ impl<'a> Paginator<'a> {
             self.last_float = Some(f);
         } else {
             let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
-            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
             if self.excl.len() > marks.0 {
                 self.last_float = Some(Raised {
                     block: path[0] as usize,
@@ -3533,10 +3607,11 @@ impl<'a> Paginator<'a> {
         }
         let mut pl = base.clone();
         for _ in 0..64 {
-            let bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
+            let mut bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
             if bands.is_empty() {
                 return pl;
             }
+            join.clear(&mut bands, &pl);
             let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, wrap_after);
             let grew = next.height > pl.height + 0.5;
             pl = next;
@@ -4529,7 +4604,7 @@ impl<'a> Paginator<'a> {
                 let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
                 let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, late, &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, late, &join, &mut floats);
             } else if start > 0 && (retry || floats_at.is_none_or(|(pg, col, ..)| (pg, col) != (self.out.pages.len(), self.col))) {
                 // The rest of a paragraph on a new page or column.
                 let here = (self.out.pages.len(), self.col);
@@ -4812,7 +4887,7 @@ impl<'a> Paginator<'a> {
                         decor.push(Item::Rect { x: self.col_x + left - SIDE_ROOM, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, h: decor_y - self.y, color });
                     }
                 } else {
-                    para_decor(&pl, self.col_x, self.y, decor_y, start == lead, end == n, false, &join, &mut decor);
+                    para_decor(&pl, start..end, self.col_x, self.y, decor_y, start == lead, end == n, false, &join, &mut decor);
                 }
                 for d in decor {
                     self.push(d);

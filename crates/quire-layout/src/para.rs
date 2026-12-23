@@ -194,6 +194,9 @@ pub struct LineBox {
     /// Space above the line (included in `height` and `baseline`) that pushes it below floating
     /// objects; dropped when the line starts a new page, away from those objects.
     pub gap: f32,
+    /// Where the parts of a line beside objects are, relative to the column, infinite on sides
+    /// with no object. The paragraph's shading and borders go beside objects too.
+    pub beside: Vec<(f32, f32)>,
 }
 
 impl LineBox {
@@ -1155,6 +1158,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
         retried_line = false;
         let (height, baseline) = (height + gap, baseline + gap);
+        let mut beside: Vec<(f32, f32)> = spans.iter().map(|&(a, b)| (if a > lo + EPS { a } else { f32::NEG_INFINITY }, if b < full_right - EPS { b } else { f32::INFINITY })).collect();
+        if beside == [(f32::NEG_INFINITY, f32::INFINITY)] {
+            beside.clear();
+        }
+        if geom.bidi {
+            beside.iter_mut().for_each(|s| *s = (width - s.1, width - s.0));
+        }
         let page_break_after = mandatory && (cl[range.end - 1].kind == Kind::PageBreak || ends_at_break && range.end == n);
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;
         let bytes_start = if range.start < n { cl[range.start].start } else { shaped.text.len() as u32 };
@@ -1177,6 +1187,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             column_break_after,
             hyphen: hyph,
             gap,
+            beside,
         });
         top += height;
         first = lead > 0 && range.end == lead;
@@ -1207,6 +1218,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     column_break_after: false,
                     hyphen: false,
                     gap: tgap,
+                    beside: Vec::new(),
                 });
                 top += h + tgap;
             }
@@ -1249,6 +1261,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             column_break_after: false,
             hyphen: false,
             gap: 0.0,
+            beside: Vec::new(),
         });
         top = h;
     }

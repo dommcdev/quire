@@ -1155,7 +1155,7 @@ impl Reader<'_> {
                 "w:color" => c.color = self.color(e),
                 "w:highlight" => c.highlight = e.val().map(Highlight::from_name),
                 "w:shd" => {
-                    c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name);
+                    c.shading = shading(e);
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
@@ -1175,7 +1175,7 @@ impl Reader<'_> {
                 _ => {}
             }
         }
-        c.extra = rpr.extra_children(KNOWN);
+        c.extra = with_shading(rpr.extra_children(KNOWN), rpr);
         c
     }
 
@@ -1389,7 +1389,7 @@ impl Reader<'_> {
                     p.tabs = Some(tabs.into());
                 }
                 "w:pBdr" => p.borders = Some(self.borders(e)),
-                "w:shd" => p.shading = e.attr("w:fill").map(|f| hex_or_name(f)),
+                "w:shd" => p.shading = cell_shading(e),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:framePr" => {
@@ -1418,7 +1418,7 @@ impl Reader<'_> {
                 _ => {}
             }
         }
-        p.extra = ppr.extra_children(KNOWN);
+        p.extra = with_shading(ppr.extra_children(KNOWN), ppr);
         (p, mark, sect)
     }
 
@@ -1800,7 +1800,7 @@ impl Reader<'_> {
                             _ => {}
                         }
                     }
-                    cp.extra = tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]);
+                    cp.extra = with_shading(tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]), tcpr);
                 }
                 let mut blocks = Vec::new();
                 self.read_blocks(&tc, &mut blocks, fields, false);
@@ -4956,7 +4956,42 @@ fn run_text(t: &El, keep: bool) -> String {
 /// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
-    (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name))
+    (shd.val() != Some("nil")).then(|| shading(shd))
+}
+
+/// The colour of a `w:shd`: its pattern's share of `w:color` over `w:fill`, automatically black and
+/// white, unless there's nothing but an automatic fill (measured in Word).
+pub(super) fn shading(shd: &El) -> Option<Rgb> {
+    let color = |k: &str| shd.attr(k).filter(|c| *c != "auto").and_then(hex_or_name);
+    let (fore, back) = (color("w:color"), color("w:fill"));
+    let share = match shd.val().unwrap_or("clear") {
+        "nil" => return None,
+        "clear" => 0,
+        "solid" => 1000,
+        "pct12" => 125,
+        "pct37" => 375,
+        "pct62" => 625,
+        "pct87" => 875,
+        "diagCross" => 750,
+        "thinHorzStripe" | "thinVertStripe" | "thinReverseDiagStripe" | "thinDiagStripe" => 250,
+        "thinHorzCross" | "thinDiagCross" => 430,
+        "horzStripe" | "vertStripe" | "reverseDiagStripe" | "diagStripe" | "horzCross" => 500,
+        v => v.strip_prefix("pct").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100).map_or(0, |p| p * 10),
+    };
+    if share == 0 && fore.is_none() && back.is_none() {
+        return None;
+    }
+    Some(crate::halftone(fore.unwrap_or(Rgb(0)), back.unwrap_or(Rgb(0xFFFFFF)), share))
+}
+
+/// `extra` with the element's `w:shd` too where that says more than the colour it shows, for
+/// writing it back.
+fn with_shading(extra: Option<Arc<str>>, e: &El) -> Option<Arc<str>> {
+    let Some(shd) = e.child("w:shd") else { return extra };
+    if shd.val() == Some("clear") && matches!(shd.attr("w:color"), None | Some("auto")) && !shd.attrs.iter().any(|(k, _)| k.starts_with("w:theme")) {
+        return extra;
+    }
+    Some(format!("{}{}", extra.as_deref().unwrap_or(""), shd.to_xml()).into())
 }
 
 /// The point of a box an `algn` names, as shares of its width and height.
