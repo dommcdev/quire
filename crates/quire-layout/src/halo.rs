@@ -8,7 +8,9 @@ use rustc_hash::FxHasher;
 use crate::geom::{self, Contour};
 
 /// A mask is at most this many cells wide or high.
-const MAX_CELLS: f32 = 256.0;
+const SHAPE_CELLS: (f32, f32) = (256.0, 0.0);
+/// Letters are finer.
+const LETTER_CELLS: (f32, f32) = (1200.0, 0.3);
 
 /// What a shape paints (its fill, and its outline's stroke), grown and then blurred.
 pub struct Halo {
@@ -21,6 +23,25 @@ pub struct Halo {
     sigma: f32,
     /// `0xRRGGBBAA`.
     pub color: u32,
+    fade: Option<Fade>,
+    /// The most and the smallest cells its mask has.
+    cells: (f32, f32),
+}
+
+/// How a reflection of letters fades: nothing over `top`, and between two heights from one opacity
+/// to another.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fade {
+    pub top: f32,
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+}
+
+impl Fade {
+    fn at(&self, y: f32) -> f32 {
+        let ([y0, a0], [y1, a1]) = (self.from, self.to);
+        if y < self.top { 0.0 } else { a0 + (a1 - a0) * ((y - y0) / (y1 - y0).max(1e-3)).clamp(0.0, 1.0) }
+    }
 }
 
 /// An opacity mask covering `rect` (x, y, width, height from the part's corner, in points).
@@ -74,21 +95,29 @@ pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
     if let Some(s) = shadow {
         let paths = shadow_paths(part, &s, w, h, 1.0);
         // Word's blur spreads by a third of `blurRad` around the outline.
-        out.push(Halo { paths, fill, line_w, grow: 0.0, sigma: s.blur / 3.0, color: shadow_color(s.color, if fill { part.fill } else { part.line }) });
+        out.push(Halo { paths, fill, line_w, grow: 0.0, sigma: s.blur / 3.0, color: shadow_color(s.color, if fill { part.fill } else { part.line }), fade: None, cells: SHAPE_CELLS });
     }
     if let Some((radius, color)) = glow {
         // The glow is half gone at half its radius, and spreads by a sixth of it there.
-        out.push(Halo { paths, fill, line_w, grow: radius / 2.0, sigma: radius / 6.0, color });
+        out.push(Halo { paths, fill, line_w, grow: radius / 2.0, sigma: radius / 6.0, color, fade: None, cells: SHAPE_CELLS });
     }
     out
 }
 
 impl Halo {
+    /// A soft copy of letters, a path each.
+    pub(crate) fn of_letters(paths: Vec<Vec<Contour>>, grow: f32, sigma: f32, color: u32, fade: Option<Fade>) -> Halo {
+        Halo { paths, fill: true, line_w: 0.0, grow, sigma, color, fade, cells: LETTER_CELLS }
+    }
+
     /// Identifies the mask, for caching.
     pub fn key(&self) -> u64 {
         let mut s = FxHasher::default();
         self.fill.hash(&mut s);
         [self.line_w, self.grow, self.sigma].map(f32::to_bits).hash(&mut s);
+        if let Some(f) = &self.fade {
+            [f.top, f.from[0], f.from[1], f.to[0], f.to[1]].map(f32::to_bits).hash(&mut s);
+        }
         for path in &self.paths {
             path.len().hash(&mut s);
             for c in path {
@@ -99,10 +128,19 @@ impl Halo {
         s.finish()
     }
 
-    /// How far `(x, y)` is from what's painted (0 inside it).
-    fn distance(&self, x: f32, y: f32) -> f32 {
-        let mut near = f32::MAX;
-        for path in &self.paths {
+    /// The box around each path's points.
+    fn boxes(&self) -> Vec<[f32; 4]> {
+        let grow = |b: [f32; 4], p: &[f32; 2]| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        self.paths.iter().map(|path| path.iter().flat_map(|c| &c.points).fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], grow)).collect()
+    }
+
+    /// How far `(x, y)` is from what's painted (0 inside it), if no further than `near`.
+    fn distance(&self, x: f32, y: f32, boxes: &[[f32; 4]], mut near: f32) -> f32 {
+        for (path, b) in self.paths.iter().zip(boxes) {
+            let (dx, dy) = ((b[0] - x).max(x - b[2]).max(0.0), (b[1] - y).max(y - b[3]).max(0.0));
+            if dx.hypot(dy) - self.line_w / 2.0 > near {
+                continue;
+            }
             // Several outlines filled together leave holes where they overlap.
             let mut odd = false;
             for c in path {
@@ -134,10 +172,8 @@ impl Halo {
     }
 
     pub fn mask(&self) -> Option<Mask> {
-        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-        for p in self.paths.iter().flatten().flat_map(|c| &c.points) {
-            b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
-        }
+        let boxes = self.boxes();
+        let b = boxes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[2]), b[3].max(p[3])]);
         let room = self.grow + self.line_w / 2.0 + self.sigma * 3.0;
         let (x0, y0) = (b[0] - room, b[1] - room);
         let (w, h) = (b[2] + room - x0, b[3] + room - y0);
@@ -146,13 +182,14 @@ impl Halo {
         }
         // Three box blurs of `r` cells either way come to a normal one of this deviation.
         let deviation = |r: f32| ((2.0 * r + 1.0).powi(2) - 1.0).sqrt() / 2.0;
-        let cell = (self.sigma / deviation(3.0)).max(w.max(h) / MAX_CELLS);
-        let r = (1..=3).min_by(|&a, &b| (deviation(a as f32) * cell - self.sigma).abs().total_cmp(&(deviation(b as f32) * cell - self.sigma).abs()))?;
+        let cell = (self.sigma / deviation(3.0)).max(w.max(h) / self.cells.0).max(self.cells.1);
+        let least = if self.fade.is_some() || self.sigma == 0.0 { 0 } else { 1 };
+        let r = (least..=3).min_by(|&a, &b| (deviation(a as f32) * cell - self.sigma).abs().total_cmp(&(deviation(b as f32) * cell - self.sigma).abs()))?;
         let (cols, rows) = ((w / cell).ceil() as usize, (h / cell).ceil() as usize);
         let mut a = vec![0.0f32; cols * rows];
         for (i, v) in a.iter_mut().enumerate() {
             let (x, y) = (x0 + ((i % cols) as f32 + 0.5) * cell, y0 + ((i / cols) as f32 + 0.5) * cell);
-            let d = self.distance(x, y);
+            let d = self.distance(x, y, &boxes, self.grow + cell);
             *v = if d == 0.0 { 1.0 } else { ((self.grow - d) / cell + 0.5).clamp(0.0, 1.0) };
         }
         let mut line = Vec::new();
@@ -162,6 +199,12 @@ impl Halo {
             }
             for x in 0..cols {
                 blur(&mut a, x, cols, rows, r, &mut line);
+            }
+        }
+        if let Some(f) = &self.fade {
+            for (y, row) in a.chunks_mut(cols).enumerate() {
+                let k = f.at(y0 + (y as f32 + 0.5) * cell);
+                row.iter_mut().for_each(|v| *v *= k);
             }
         }
         let alpha = a.into_iter().map(|v| (v * 255.0).round() as u8).collect();

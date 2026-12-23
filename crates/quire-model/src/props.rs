@@ -271,6 +271,25 @@ pub struct TextShadow {
     pub alpha: f32,
 }
 
+/// A glow around letters (`w14:glow`): its radius in points, and its colour as `0xRRGGBBAA`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextGlow {
+    pub radius: f32,
+    pub color: u32,
+}
+
+/// A reflection under letters (`w14:reflection`), blurred by and `dist` points under them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextReflection {
+    pub blur: f32,
+    pub dist: f32,
+    /// Its opacity and where it has that, from the top (0) to the bottom (1).
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    /// Its height, negative as it's upside down.
+    pub sy: f32,
+}
+
 /// The mark over or under each letter (`w:em`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Emphasis {
@@ -347,6 +366,10 @@ pub struct CharProps {
     /// in `extra` for saving).
     pub text_stroke: Option<TextStroke>,
     pub text_shadow: Option<TextShadow>,
+    /// All of a `w14:shadow`, scaling and slant included (its offset in points).
+    pub text_cast: Option<Arc<crate::ShapeShadow>>,
+    pub text_glow: Option<TextGlow>,
+    pub text_reflection: Option<TextReflection>,
     /// The letters' fill from `w14:textFill` (a solid colour), over `color`.
     pub text_fill: Option<Rgb>,
     /// Right-to-left run (`w:rtl`).
@@ -437,6 +460,9 @@ impl CharProps {
             emphasis,
             text_stroke,
             text_shadow,
+            text_cast,
+            text_glow,
+            text_reflection,
             text_fill,
             rtl,
             position,

@@ -283,6 +283,9 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 out.push(rect(x, y, w, h, rgb(c), k));
             }
         }
+        for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(pl, f)) {
+            out.extend(halo_el(&halo, pp.x, baseline, k));
+        }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
@@ -499,6 +502,12 @@ fn halo_mask(halo: &quire_layout::halo::Halo) -> Option<(Pixels, [f32; 4])> {
     })
 }
 
+/// A soft copy of what's at `(x, y)`.
+fn halo_el(halo: &quire_layout::halo::Halo, x: f32, y: f32, k: f32) -> Option<El> {
+    let (mask, [mx, my, mw, mh]) = halo_mask(halo)?;
+    Some(el().absolute((x + mx) * k, (y + my) * k).size(mw * k, mh * k).pixels(&mask).pixels_tint(rgba(halo.color)).inert())
+}
+
 /// Outlines as one path.
 fn compound<'a>(outlines: impl Iterator<Item = &'a [[f32; 2]]>) -> rune::Path {
     let mut path = rune::Path::new();
@@ -540,8 +549,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         }
         let halos = quire_layout::halo::halos(part, pw, ph);
         for halo in &halos {
-            let Some((mask, [mx, my, mw, mh])) = halo_mask(halo) else { continue };
-            out.push(el().absolute((px + mx) * k, (py + my) * k).size(mw * k, mh * k).pixels(&mask).pixels_tint(rgba(halo.color)).inert());
+            out.extend(halo_el(halo, px, py, k));
         }
         if let Some(media) = &part.image {
             out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
