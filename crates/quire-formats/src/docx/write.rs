@@ -184,9 +184,7 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(b) = &c.border {
         k.push(("w:bdr", border_xml("w:bdr", b, c.border_shadow == Some(true))));
     }
-    if let Some(s) = shd {
-        k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
-    }
+    k.extend(shd_xml(shd.map(Some), c.extra.as_deref()));
     if let Some(v) = c.vert_align {
         let v = match v {
             VertAlign::Baseline => "baseline",
@@ -221,6 +219,21 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
 }
 
 /// Drops elements from an `extra` blob that we also write explicitly.
+/// The `w:shd` for a shading, unless `extra` has the file's own for the same colour. An empty one
+/// takes that away if there's no shading any more.
+fn shd_xml(shading: Option<Option<Rgb>>, extra: Option<&str>) -> Option<(&'static str, String)> {
+    let mut xml = shading.map(|s| format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex())));
+    if let Some(extra) = extra.filter(|e| e.contains("<w:shd")) {
+        let wrapped = format!("<x{}>{extra}</x>", xml::all_ooxml_decls());
+        let own = xml::parse(wrapped.as_bytes()).ok().and_then(|x| Some(super::read::shading(x.child("w:shd")?)));
+        if own == Some(shading.flatten()) {
+            return None;
+        }
+        xml.get_or_insert_default();
+    }
+    Some(("w:shd", xml?))
+}
+
 fn strip_known(extra: &str, known: &[(&'static str, String)]) -> String {
     let wrapped = format!("<x xmlns:w=\"{W_NS}\"{}>{extra}</x>", xml::all_ooxml_decls().replace(&format!(" xmlns:w=\"{W_NS}\""), ""));
     let Ok(root) = xml::parse(wrapped.as_bytes()) else { return extra.to_owned() };
@@ -337,9 +350,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     if let Some(b) = &p.borders {
         k.push(("w:pBdr", borders_xml("w:pBdr", b, "w:between")));
     }
-    if let Some(s) = p.shading {
-        k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex()))));
-    }
+    k.extend(shd_xml(p.shading, p.extra.as_deref()));
     if let Some(tabs) = &p.tabs {
         let mut s = String::from("<w:tabs>");
         for t in tabs.iter() {
@@ -779,9 +790,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                 }
                 k.push(("w:tcBorders", xml));
             }
-            if let Some(s) = c.shading {
-                k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex()))));
-            }
+            k.extend(shd_xml(c.shading, c.extra.as_deref()));
             if let Some(m) = margins_xml("w:tcMar", &c.margins) {
                 k.push(("w:tcMar", m));
             }

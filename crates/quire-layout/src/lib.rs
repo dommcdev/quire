@@ -94,14 +94,26 @@ pub enum Item {
 
 /// Puts the floating objects among `items` in the order of their heights, each in the place of
 /// another; those of the same height stay as they are (measured in Word).
-fn stack_objects(items: &mut [Item]) {
+fn stack_objects(items: &mut Vec<Item>) {
     let key = |it: &Item| match it {
         Item::Image { front, height, .. } | Item::Shape { front, height, .. } => Some((*front, *height)),
         _ => None,
     };
-    if items.iter().filter_map(key).is_sorted() {
+    if !items.iter().filter_map(key).is_sorted() {
+        sort_objects(items, key);
+    }
+    // Those behind the text go under all of its shading and lines, of cells too. (Turned cells'
+    // text isn't one.)
+    let behind = |it: &Item| key(it).is_some_and(|(front, height)| !front && height != u32::MAX);
+    if !items.iter().skip_while(|it| behind(it)).any(behind) {
         return;
     }
+    let (mut under, rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(behind);
+    under.extend(rest);
+    *items = under;
+}
+
+fn sort_objects(items: &mut [Item], key: impl Fn(&Item) -> Option<(bool, u32)>) {
     let at: Vec<usize> = (0..items.len()).filter(|&i| key(&items[i]).is_some()).collect();
     let mut objects: Vec<Item> = at.iter().map(|&i| items[i].clone()).collect();
     objects.sort_by_key(key);

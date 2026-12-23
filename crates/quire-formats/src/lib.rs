@@ -16,7 +16,7 @@ pub mod xml;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex};
 
-use quire_model::{Blob, Document, SourceFormat};
+use quire_model::{Blob, Document, Rgb, SourceFormat};
 
 /// Word styles inherit the list ID and level independently. Combine them once
 /// the full basedOn chain is available, including forward references.
@@ -195,6 +195,12 @@ pub fn save(doc: &Document, format: SaveFormat) -> Result<Vec<u8>, Error> {
         SaveFormat::Html => Ok(html::write(doc, &doc.body).into_bytes()),
         SaveFormat::Md => Ok(text::write_markdown(doc).into_bytes()),
     }
+}
+
+/// `share` thousandths of `fore` over `back`, which is how Word's halftone patterns look.
+fn halftone(fore: Rgb, back: Rgb, share: u32) -> Rgb {
+    let mix = |sh: u32| ((((fore.0 >> sh) & 0xFF) * share + ((back.0 >> sh) & 0xFF) * (1000 - share) + 500) / 1000) << sh;
+    Rgb(mix(16) | mix(8) | mix(0))
 }
 
 /// UTF-8 (with or without BOM), UTF-16 with BOM, else Windows-1252.
