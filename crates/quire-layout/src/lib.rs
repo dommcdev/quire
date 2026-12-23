@@ -91,6 +91,9 @@ pub enum Item {
     Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool, height: u32 },
     /// Standalone margin text (e.g. line numbers), positioned by left edge and baseline.
     Label { x: f32, baseline: f32, text: Arc<str>, style: DrawStyle },
+    /// Only what's in this area (left, top, width, height) of the items from here on shows, up to
+    /// the next `Clip(None)`.
+    Clip(Option<[f32; 4]>),
 }
 
 /// Puts the floating objects among `items` in the order of their heights, each in the place of

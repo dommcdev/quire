@@ -438,8 +438,19 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
     let mut images = Vec::new();
     let mut text_layer = Vec::new();
     let mut front = Vec::new();
-    for it in items {
+    let mut from = 0;
+    while let Some(it) = items.get(from) {
+        from += 1;
         match it {
+            Item::Clip(Some([x, y, w, h])) => {
+                let end = items[from..].iter().position(|it| matches!(it, Item::Clip(None))).map_or(items.len(), |n| from + n);
+                let mut els = Vec::new();
+                draw_items(host, &items[from..end], k, &mut els, false);
+                let inner = el().absolute(-x * k, -y * k).size((x + w) * k, (y + h) * k).children(els).inert();
+                text_layer.push(el().absolute(x * k, y * k).size(w * k, h * k).clip_soft(0.0).children(vec![inner]).inert());
+                from = end;
+            }
+            Item::Clip(None) => {}
             Item::Para(pp) => draw_para(host, pp, k, &mut text_layer, &mut images),
             // Thin rectangles are rules and borders (ink); the rest are fills (shading, cells).
             Item::Rect { x, y, w, h, color } => out.push(rect(*x, *y, *w, *h, if w.min(*h) < 2.5 { rgb(*color) } else { fill_rgb(*color) }, k)),

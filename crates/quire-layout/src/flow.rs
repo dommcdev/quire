@@ -737,7 +737,26 @@ impl TextFrame {
         }
         eng.in_cell = in_cell;
         *counter = probe;
-        (width, if self.h_rule == HeightRule::Exact && self.h > 0.0 { self.h } else { h.max(least) })
+        if self.h_rule != HeightRule::Exact || self.h <= 0.0 {
+            return (width, h.max(least));
+        }
+        // It's cut off there, borders and all (measured in Word). (Not its floating objects, which
+        // can change places with others.)
+        let (left, right) = frame_reach(items, width);
+        let area = [-left - 0.12, 0.0, left + width + right + 0.24, self.h];
+        let mut on = false;
+        for it in std::mem::take(items) {
+            let cut = !matches!(it, Item::Image { .. } | Item::Shape { .. });
+            if cut != on {
+                items.push(Item::Clip(cut.then_some(area)));
+                on = cut;
+            }
+            items.push(it);
+        }
+        if on {
+            items.push(Item::Clip(None));
+        }
+        (width, self.h)
     }
 
     /// Where a frame `w` by `h` goes on page `fr`, for a column at `col` (x, width) with the text
@@ -2472,6 +2491,7 @@ pub(crate) fn stacked_upwards(items: &[Item], total: f32) -> Vec<Item> {
             }
             Item::Rect { y, h, .. } | Item::Line { y, h, .. } | Item::Image { y, h, .. } | Item::Shape { y, h, .. } => (*y, *h),
             Item::Label { baseline, .. } => (*baseline, 0.0),
+            Item::Clip(area) => area.map_or((0.0, 0.0), |[_, y, _, h]| (y, h)),
         };
         out.push(offset(it, 0.0, total - 2.0 * y - h));
     }
@@ -2496,6 +2516,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
             height: *height,
         },
         Item::Label { x, baseline, text, style } => Item::Label { x: x + dx, baseline: baseline + dy, text: text.clone(), style: style.clone() },
+        Item::Clip(area) => Item::Clip(area.map(|[x, y, w, h]| [x + dx, y + dy, w, h])),
     }
 }
 
