@@ -135,6 +135,7 @@ impl Document {
     /// Accepts (or rejects) the change with `id` (`None`: every change).
     pub fn resolve_changes(&mut self, id: Option<u32>, accept: bool) {
         let matches = |r: &Option<Arc<Revision>>| r.as_ref().is_some_and(|r| id.is_none_or(|i| r.id == i));
+        let noted = self.noted();
         for story in self.stories() {
             if let Some(blocks) = self.story_mut(story) {
                 resolve_rows(blocks, id, accept);
@@ -236,6 +237,27 @@ impl Document {
                 }
             }
         }
+        // Notes go with their references (measured in Word).
+        let left = self.noted();
+        let gone = |story| noted.contains(&story) && !left.contains(&story);
+        if noted.iter().any(|s| gone(*s)) {
+            Arc::make_mut(&mut self.footnotes).retain(|n| !gone(Story::Footnote(n.id)));
+            Arc::make_mut(&mut self.endnotes).retain(|n| !gone(Story::Endnote(n.id)));
+        }
+    }
+
+    /// The notes the body refers to.
+    fn noted(&self) -> Vec<Story> {
+        if self.footnotes.is_empty() && self.endnotes.is_empty() {
+            return Vec::new();
+        }
+        let paras = self.para_paths(Story::Body);
+        let objects = paras.iter().filter_map(|path| self.para(Story::Body, path)).flat_map(|p| &p.objects);
+        objects.filter_map(|o| match o {
+            Inline::FootnoteRef(id) => Some(Story::Footnote(*id)),
+            Inline::EndnoteRef(id) => Some(Story::Endnote(*id)),
+            _ => None,
+        }).collect()
     }
 }
 
