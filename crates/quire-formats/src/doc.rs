@@ -184,9 +184,23 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
 }
 
 fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
-    let toggle = |v: u8| v == 1 || v == 0x81;
+    apply_styled_chp(c, g, fonts, &|_| false);
+}
+
+/// Bold, italic and the like (by their sprm) from `v`: off, on, or as (0x80) or not as (0x81) in `styled`.
+fn toggled(v: u8, styled: bool) -> bool {
+    match v {
+        0x80 => styled,
+        0x81 => !styled,
+        v => v == 1,
+    }
+}
+
+/// Like [`apply_chp`], for text whose styles have those `styled` says on.
+fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn Fn(u16) -> bool) {
     for s in sprms(g) {
         let b = s.arg.first().copied().unwrap_or(0);
+        let toggle = |v: u8| toggled(v, v >= 0x80 && styled(s.op));
         match s.op {
             0x0835 => c.bold = Some(toggle(b)),
             0x0836 => c.italic = Some(toggle(b)),
@@ -844,6 +858,14 @@ struct StyleDef {
     chpx: Vec<u8>,
 }
 
+/// Whether the style `istd` has what the sprm `op` turns on, applied to text that has it `on` or not. (Its own
+/// 0x80 and 0x81 go by the style it's based on; measured in Word.)
+fn style_toggle(styles: &[Option<StyleDef>], istd: u16, op: u16, on: bool, depth: usize) -> bool {
+    let Some(Some(d)) = styles.get(istd as usize).filter(|_| depth < 32) else { return on };
+    let on = style_toggle(styles, d.base, op, on, depth + 1);
+    sprms(&d.chpx).iter().filter(|s| s.op == op).fold(on, |on, s| toggled(s.arg.first().copied().unwrap_or(0), on))
+}
+
 fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let cb_stshi = u16_at(b, 0) as usize;
@@ -1477,12 +1499,17 @@ impl Ctx<'_> {
         p
     }
 
-    fn chp_at(&self, fc: u32) -> CharProps {
+    /// The properties of the character at `fc`, in a paragraph of the style `istd`.
+    fn chp_at(&self, fc: u32, istd: u16) -> CharProps {
         let mut c = CharProps::default();
         if let Some(r) = self.chpx.at(fc) {
-            apply_chp(&mut c, &r.2, &self.fonts);
-            if let Some(s) = sprms(&r.2).iter().find(|s| s.op == 0x4A30)
-                && let Some(Some(id)) = self.style_ids.get(u16_at(s.arg, 0) as usize)
+            let own = sprms(&r.2).iter().find(|s| s.op == 0x4A30).map(|s| u16_at(s.arg, 0));
+            apply_styled_chp(&mut c, &r.2, &self.fonts, &|op| {
+                let on = style_toggle(&self.styles, istd, op, false, 0);
+                own.map_or(on, |own| style_toggle(&self.styles, own, op, on, 0))
+            });
+            if let Some(own) = own
+                && let Some(Some(id)) = self.style_ids.get(own as usize)
                 && id != "DefaultParagraphFont"
             {
                 c.style = Some(id.as_str().into());
@@ -1503,7 +1530,7 @@ impl Ctx<'_> {
     fn para(&self, a: usize, b: usize, pap: &Pap) -> Paragraph {
         let mut p = Paragraph { props: pap.props.clone(), ..Default::default() };
         if let Some(&(_, fc)) = self.text.chars.get(b) {
-            p.mark = Arc::new(self.chp_at(fc));
+            p.mark = Arc::new(self.chp_at(fc, pap.istd));
         }
         // Fields: skip instructions (0x13 … 0x14), keep results; HYPERLINK becomes a link.
         let mut field_depth = 0usize;
@@ -1549,7 +1576,7 @@ impl Ctx<'_> {
                             }
                             Some(w) if w == "PAGE" || w == "NUMPAGES" || w == "SECTIONPAGES" => {
                                 let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
-                                live_field = Some((kind, Arc::new(self.chp_at(fc))));
+                                live_field = Some((kind, Arc::new(self.chp_at(fc, pap.istd))));
                             }
                             Some(w) if w == "FORMCHECKBOX" || w == "FORMDROPDOWN" => live_field = Some((FieldKind::Other, instr_props.clone())),
                             _ => {}
@@ -1583,7 +1610,7 @@ impl Ctx<'_> {
             if in_instr.iter().any(|&x| x) {
                 if field_depth == 1 {
                     if ch != 0x20 {
-                        instr_props = Arc::new(self.chp_at(fc));
+                        instr_props = Arc::new(self.chp_at(fc, pap.istd));
                     }
                     if ch == 0x01 {
                         form = self.pic_location(fc).and_then(|at| form_data(self.pics.data, at as usize)).map(Into::into);
@@ -1596,7 +1623,7 @@ impl Ctx<'_> {
             if live_field.is_some() {
                 continue;
             }
-            let mut props = self.chp_at(fc);
+            let mut props = self.chp_at(fc, pap.istd);
             if let Some(l) = &link {
                 props.link = Some(l.clone());
                 props.style = Some("Hyperlink".into());
@@ -2187,6 +2214,8 @@ fn read_dop(dop: &[u8]) -> Settings {
         st.dont_break_wrapped_tables = copts & 1 << 10 != 0;
         st.split_pg_break_and_para_mark = copts & 1 << 27 != 0;
     }
+    // Before Word 2007 (Dop2007 is 674 bytes) there was no such setting: the mark was always split off.
+    st.split_pg_break_and_para_mark |= dop.len() < 674;
     st
 }
 
@@ -2298,7 +2327,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             // A style list of 0 cancels the numbering it inherits.
             st.para.numbering = Some(None);
         }
-        apply_chp(&mut st.chars, &d.chpx, &fonts);
+        apply_styled_chp(&mut st.chars, &d.chpx, &fonts, &|op| style_toggle(&std_defs, d.base, op, false, 0));
         st.is_default = d.sti == 0 && kind == StyleKind::Paragraph;
         st.q_format = true;
         styles.push(st);
