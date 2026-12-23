@@ -193,6 +193,8 @@ pub enum ObjBox {
         w: f32,
         h: f32,
         floating: bool,
+        /// A horizontal rule: a line of its own, whatever its width.
+        rule: bool,
     },
     /// Text drawn in place of the object (fields, note references).
     Text {
@@ -583,8 +585,10 @@ impl Shaper {
                 },
                 Inline::Shape(d) => {
                     let pad = self.drawing_pad(doc, d);
+                    let rule = d.rule().is_some();
                     ObjBox::Shape {
-                        w: units::emu_to_pt(d.cx) + pad[0] + pad[2],
+                        rule,
+                        w: if rule { 0.0 } else { units::emu_to_pt(d.cx) + pad[0] + pad[2] },
                         h: units::emu_to_pt(d.cy) + pad[1] + pad[3],
                         floating: d.anchor.is_some(),
                     }
