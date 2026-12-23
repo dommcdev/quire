@@ -190,7 +190,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let joined: Vec<_> = r.split_refs.iter().map(|i| i.split_whitespace().nth(1).is_some_and(|b| !bookmark_spans(&blocks, b.trim_matches('"'))).then(|| i.clone())).collect();
         join_split_refs(&mut blocks, &joined);
     }
-    resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section);
+    resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section, &doc.settings);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
@@ -4021,7 +4021,13 @@ impl Reader<'_> {
                         parts.push(p);
                     }
                 }
-                "wpg:wgp" | "wpc:wpc" | "lc:lockedCanvas" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
+                "wpg:wgp" => {
+                    // A group is as big as it says itself, whatever the drawing does (measured in Word).
+                    let own = c.child("wpg:grpSpPr").and_then(|p| p.child("a:xfrm")).and_then(|x| x.child("a:ext"));
+                    let share = |n: &str, of: i64| own.and_then(|e| e.int(n)).filter(|&v| v > 0 && of > 0).map_or(1.0, |v| v as f32 / of as f32);
+                    self.dml_group(c, [0.0, 0.0, share("cx", cx), share("cy", cy)], (cx as f32, cy as f32), &mut parts);
+                }
+                "wpc:wpc" | "lc:lockedCanvas" => self.dml_group(c, [0.0, 0.0, 1.0, 1.0], (cx as f32, cy as f32), &mut parts),
                 "dgm:relIds" | "a:relIds" => {
                     // SmartArt: drawn from the diagram's saved drawing.
                     parts.extend(self.smartart_parts(c, cx as f32, cy as f32));
@@ -4681,12 +4687,13 @@ pub fn is_watermark(d: &Drawing) -> bool {
 
 /// Sizes drawings given as a share of a page measure (`wp14:sizeRelH`/`sizeRelV`) from the page
 /// geometry of the section each sits in, as Word does.
-fn resolve_rel_sizes(blocks: &mut [Block], hfs: &mut [HeaderFooter], final_sect: &Section) {
+fn resolve_rel_sizes(blocks: &mut [Block], hfs: &mut [HeaderFooter], final_sect: &Section, settings: &Settings) {
+    let margins = |s: &Section| s.effective_margins(false, settings.mirror_margins, settings.gutter_at_top);
     let resolve_hf = |hfs: &mut [HeaderFooter], sect: &Section| {
         for idx in [sect.headers.default, sect.headers.first, sect.headers.even, sect.footers.default, sect.footers.first, sect.footers.even].into_iter().flatten() {
             if let Some(hf) = hfs.get_mut(idx as usize) {
                 for b in &mut hf.blocks {
-                    rel_size_block(b, sect);
+                    rel_size_block(b, sect, margins(sect));
                 }
             }
         }
@@ -4700,19 +4707,22 @@ fn resolve_rel_sizes(blocks: &mut [Block], hfs: &mut [HeaderFooter], final_sect:
         };
         if let Some(sect) = sect {
             for b in &mut blocks[start..=i] {
-                rel_size_block(b, &sect);
+                rel_size_block(b, &sect, margins(&sect));
             }
             resolve_hf(hfs, &sect);
             start = i + 1;
         }
     }
     for b in &mut blocks[start..] {
-        rel_size_block(b, final_sect);
+        rel_size_block(b, final_sect, margins(final_sect));
     }
     resolve_hf(hfs, final_sect);
 }
 
-fn rel_size_block(b: &mut Block, sect: &Section) {
+/// Left, right, top and bottom.
+type PageMargins = (i32, i32, i32, i32);
+
+fn rel_size_block(b: &mut Block, sect: &Section, margins: PageMargins) {
     let has = |a: &Option<Anchor>| a.as_ref().is_some_and(|a| a.rel_size.iter().any(Option::is_some));
     match b {
         Block::Para(p) => {
@@ -4729,17 +4739,17 @@ fn rel_size_block(b: &mut Block, sect: &Section) {
                 match o {
                     Inline::Image(i) => {
                         if let Some(a) = &i.anchor {
-                            (i.cx, i.cy) = rel_extent(a, sect, i.cx, i.cy);
+                            (i.cx, i.cy) = rel_extent(a, sect, margins, i.cx, i.cy);
                         }
                     }
                     Inline::Shape(d) => {
                         let d = Arc::make_mut(d);
                         if let Some(a) = &d.anchor {
-                            (d.cx, d.cy) = rel_extent(a, sect, d.cx, d.cy);
+                            (d.cx, d.cy) = rel_extent(a, sect, margins, d.cx, d.cy);
                         }
                         for part in &mut d.parts {
                             for b in &mut part.text {
-                                rel_size_block(b, sect);
+                                rel_size_block(b, sect, margins);
                             }
                         }
                     }
@@ -4751,7 +4761,7 @@ fn rel_size_block(b: &mut Block, sect: &Section) {
             for row in &mut Arc::make_mut(t).rows {
                 for cell in &mut row.cells {
                     for b in &mut cell.blocks {
-                        rel_size_block(b, sect);
+                        rel_size_block(b, sect, margins);
                     }
                 }
             }
@@ -4759,29 +4769,14 @@ fn rel_size_block(b: &mut Block, sect: &Section) {
     }
 }
 
-/// A drawing's (width, height) in EMUs with its relative sizes applied.
-fn rel_extent(a: &Anchor, s: &Section, cx: i64, cy: i64) -> (i64, i64) {
-    let emu = |tw: i32| tw.max(0) as i64 * 635;
-    let share = |len: i64, pct: u32| len * pct as i64 / 100_000;
-    let w = a.rel_size[0].map_or(cx, |(from, pct)| {
-        let len = match from {
-            RelSizeFrom::Page => emu(s.page_w),
-            RelSizeFrom::LeftMargin | RelSizeFrom::InsideMargin => emu(s.margin_left),
-            RelSizeFrom::RightMargin | RelSizeFrom::OutsideMargin => emu(s.margin_right),
-            _ => emu(s.page_w - s.margin_left - s.margin_right),
-        };
-        share(len, pct)
-    });
-    let h = a.rel_size[1].map_or(cy, |(from, pct)| {
-        let len = match from {
-            RelSizeFrom::Page => emu(s.page_h),
-            RelSizeFrom::TopMargin => emu(s.margin_top),
-            RelSizeFrom::BottomMargin => emu(s.margin_bottom),
-            _ => emu(s.page_h - s.margin_top - s.margin_bottom),
-        };
-        share(len, pct)
-    });
-    (w, h)
+/// A drawing's (width, height) in EMUs, effects included, with its relative sizes on an odd page
+/// applied.
+fn rel_extent(a: &Anchor, s: &Section, margins: PageMargins, cx: i64, cy: i64) -> (i64, i64) {
+    let (left, right, top, bottom) = margins;
+    let share = |rel: Option<(RelSizeFrom, u32)>, own: i64, size: i32, start: i32, end: i32, down: bool| {
+        rel.map_or(own, |(from, pct)| from.length(size as f32, start as f32, end as f32, down, false) as i64 * 635 * pct as i64 / 100_000)
+    };
+    (share(a.rel_size[0], cx, s.page_w, left, right, false), share(a.rel_size[1], cy, s.page_h, top, bottom, true))
 }
 
 /// Hue (0..1), saturation and lightness (0..1) of an RGB colour.

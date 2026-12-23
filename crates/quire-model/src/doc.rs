@@ -587,6 +587,25 @@ pub enum RelSizeFrom {
     BottomMargin,
 }
 
+impl RelSizeFrom {
+    /// Its length across (or `down`) a page `size` long with these margins at the start and end.
+    /// The inside margin is the right one on odd pages and the left one on even ones, the outside
+    /// one the other; down the page both are the top one on odd pages and the bottom one on even
+    /// ones (measured in Word).
+    pub fn length(self, size: f32, start: f32, end: f32, down: bool, even: bool) -> f32 {
+        match self {
+            RelSizeFrom::Page => size,
+            RelSizeFrom::Margin => size - start - end,
+            RelSizeFrom::LeftMargin | RelSizeFrom::TopMargin => start,
+            RelSizeFrom::RightMargin | RelSizeFrom::BottomMargin => end,
+            RelSizeFrom::InsideMargin if even == down => end,
+            RelSizeFrom::OutsideMargin if even => end,
+            RelSizeFrom::InsideMargin | RelSizeFrom::OutsideMargin => start,
+        }
+        .max(0.0)
+    }
+}
+
 impl Default for Anchor {
     fn default() -> Self {
         Anchor {

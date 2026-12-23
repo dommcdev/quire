@@ -805,6 +805,43 @@ pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph,
     widest
 }
 
+/// An object of a relative size as big as it is on `fr`'s page: the share of the page is its outer
+/// box, from which its effects take their room (measured in Word). `None` if it's as it is stored,
+/// which is as an odd page has it.
+fn rel_sized(eng: &mut Engine, doc: &Document, obj: &Inline, a: &Anchor, fr: &Frame) -> Option<Inline> {
+    let on_page = |rel: Option<(RelSizeFrom, u32)>, own: units::Emu, size: f32, start: f32, end: f32, down: bool| {
+        let (from, _) = rel.filter(|_| fr.even)?;
+        let odd = if doc.settings.mirror_margins && !down { (end, start) } else { (start, end) };
+        let odd = from.length(size, odd.0, odd.1, down, false);
+        (odd > 0.0).then(|| (own as f32 * (from.length(size, start, end, down, true) / odd)) as units::Emu)
+    };
+    let (cx, cy, pad) = match obj {
+        Inline::Image(i) => (i.cx, i.cy, i.adjust.pad),
+        Inline::Shape(d) => {
+            let drawn = a.rel_size != [None, None] && a.wrap == Wrap::None;
+            let drawn = drawn.then(|| drawn_room(eng, doc, d, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy))).flatten();
+            (d.cx, d.cy, drawn.unwrap_or(d.pad))
+        }
+        _ => return None,
+    };
+    let inner = |rel: Option<_>, outer: units::Emu, pad: f32| if rel.is_some() { (outer - units::pt_to_emu(pad)).max(1) } else { outer };
+    let w = inner(a.rel_size[0], on_page(a.rel_size[0], cx, fr.w, fr.ml, fr.mr, false).unwrap_or(cx), pad[0] + pad[2]);
+    let h = inner(a.rel_size[1], on_page(a.rel_size[1], cy, fr.h, fr.mt, fr.mb, true).unwrap_or(cy), pad[1] + pad[3]);
+    if (w, h) == (cx, cy) {
+        return None;
+    }
+    let mut obj = obj.clone();
+    match &mut obj {
+        Inline::Image(i) => (i.cx, i.cy) = (w, h),
+        Inline::Shape(d) => {
+            let d = Arc::make_mut(d);
+            (d.cx, d.cy) = (w, h);
+        }
+        _ => {}
+    }
+    Some(obj)
+}
+
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). Only those anchored at `anchors` in its text. `col` is the column's (x, width) and `top` the paragraph's top, on the page.
 /// `cell` gives the left inset and full width of the enclosing cell. Floats laid out in it
@@ -845,6 +882,12 @@ fn floating_images(
                 None => continue,
             },
             _ => continue,
+        };
+        let sized = rel_sized(eng, doc, obj, a, fr);
+        let (obj, cx, cy) = match &sized {
+            Some(o @ Inline::Image(i)) => (o, i.cx, i.cy),
+            Some(o @ Inline::Shape(d)) => (o, d.cx, d.cy),
+            _ => (obj, cx, cy),
         };
         let page_inset = if a.rel_y == AnchorRel::Page && matches!(a.align_y, Some(PosAlign::Inside | PosAlign::Outside)) { INSIDE_PAGE } else { 0.0 };
         let a = &Anchor {
@@ -1090,7 +1133,7 @@ fn floating_images(
             Inline::Shape(s) => (s.pad, s.on_side()),
             _ => ([0.0; 4], false),
         };
-        if (a.align_x.is_some() || a.align_y.is_some())
+        if (a.align_x.is_some() || a.align_y.is_some() || sized.is_some())
             && let Inline::Shape(d) = obj
             && (a.wrap == Wrap::None || d.parts.first().is_some_and(|p| p.effects.text_path.is_some()))
             && let Some(spare) = drawn_room(eng, doc, d, w, h)
@@ -1109,8 +1152,10 @@ fn floating_images(
         }
         // (VML aligned to its paragraph has its effects below the top of it.)
         let inset_y = aligned_y.is_some() || (a.align_y.is_some() && matches!(obj, Inline::Shape(d) if d.is_vml()));
-        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && inset_y));
-        let eff_y = a.rel_size[1].is_none() && (inset_y || (legacy && a.align_x.is_some()));
+        // A relative size is the outer box's, so that's what is placed (measured in Word).
+        let (inset_x, inset_y) = (a.align_x.is_some() || a.rel_size[0].is_some(), inset_y || a.rel_size[1].is_some());
+        let eff_x = inset_x || (legacy && inset_y);
+        let eff_y = inset_y || (legacy && inset_x);
         let mut x = if eff_x {
             place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + if a.align_x.is_some() { pad[0] } else { effects[0] }
         } else {
