@@ -111,6 +111,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.no_indent_number_tab |= c.child("w:doNotUseIndentAsNumberingTabStop").is_some_and(|e| e.on());
             settings.dont_break_wrapped_tables |= c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
             settings.balance_double_byte |= c.child("w:balanceSingleByteDoubleByteWidth").is_some_and(|e| e.on());
+            settings.grid_in_tables |= c.child("w:adjustLineHeightInTable").is_some_and(|e| e.on());
             settings.ul_trail_space |= c.child("w:ulTrailSpace").is_some_and(|e| e.on());
             settings.suppress_sp_bf_after_pg_brk |= c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
@@ -228,6 +229,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
                     seps[i] = blocks;
                 }
+            }
+            // The notice counts when the settings list it (measured in Word).
+            let listed = |n: &&El| settings_xml.as_ref().and_then(|s| s.child("w:footnotePr")).is_some_and(|p| p.elements().any(|l| l.int("w:id") == n.int("w:id")));
+            if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some("continuationNotice")).filter(|_| id_type).filter(listed) {
+                let mut blocks = Vec::new();
+                r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                doc.footnote_notice = Arc::new(blocks);
             }
         }
     }
@@ -741,6 +749,7 @@ fn word_default_chars(theme: &Theme) -> CharProps {
     CharProps {
         fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
         size: Some(24),
+        cs_size: Some(24),
         kern: Some(2),
         ..Default::default()
     }
@@ -909,6 +918,9 @@ impl Reader<'_> {
         if default_chars.size.is_none() {
             default_chars.size = Some(20);
         }
+        default_chars.cs_size.get_or_insert(20);
+        default_chars.cs_bold.get_or_insert(false);
+        default_chars.cs_italic.get_or_insert(false);
         let mut styles = Vec::new();
         let mut levels = HashMap::new();
         for s in x.children_named("w:style") {
@@ -1198,7 +1210,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:cs", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -1240,6 +1252,9 @@ impl Reader<'_> {
                 "w:em" => c.emphasis = e.val().map(Emphasis::from_ooxml),
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
+                "w:cs" => c.complex = Some(e.on()),
+                "w:bCs" => c.cs_bold = Some(e.on()),
+                "w:iCs" => c.cs_italic = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
                 "w14:shadow" => {
                     c.text_shadow = self.text_shadow(e);
@@ -1283,7 +1298,7 @@ impl Reader<'_> {
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:szCs" => c.cs_size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
-                "w:lang" => c.lang = e.val().map(Into::into),
+                "w:lang" => (c.lang, c.cs_lang) = (e.val().map(Into::into), e.attr("w:bidi").map(Into::into)),
                 "w:rPrChange" => {
                     let prev = e.child("w:rPr").map(|pr| self.read_rpr(pr)).unwrap_or_default();
                     c.format_change = Some(Arc::new(CharFormatChange { rev: revision(e, RevKind::Format), prev: Arc::new(prev) }));
@@ -1457,7 +1472,7 @@ impl Reader<'_> {
         let mut mark = None;
         let mut sect = None;
         const KNOWN: &[&str] = &[
-            "w:pStyle", "w:jc", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
+            "w:pStyle", "w:jc", "w:textAlignment", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
             "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
         ];
         for e in ppr.elements() {
@@ -1480,6 +1495,8 @@ impl Reader<'_> {
                 "w:spacing" => {
                     p.space_before = e.int("w:before").map(|v| v as i32);
                     p.space_after = e.int("w:after").map(|v| v as i32);
+                    p.before_lines = e.int("w:beforeLines").map(|v| v as i32);
+                    p.after_lines = e.int("w:afterLines").map(|v| v as i32);
                     if e.attr("w:beforeAutospacing").is_some() {
                         p.before_auto = Some(e.attr("w:beforeAutospacing").is_some_and(|v| v == "1" || v == "true"));
                     }
@@ -1507,6 +1524,15 @@ impl Reader<'_> {
                 "w:suppressLineNumbers" => p.suppress_line_numbers = Some(e.on()),
                 "w:suppressAutoHyphens" => p.suppress_auto_hyphens = Some(e.on()),
                 "w:snapToGrid" => p.snap_to_grid = Some(e.on()),
+                "w:textAlignment" => {
+                    p.text_alignment = Some(match e.val() {
+                        Some("top") => TextAlignment::Top,
+                        Some("center") => TextAlignment::Center,
+                        Some("baseline") => TextAlignment::Baseline,
+                        Some("bottom") => TextAlignment::Bottom,
+                        _ => TextAlignment::Auto,
+                    })
+                }
                 "w:autoSpaceDE" => p.auto_space_de = Some(e.on()),
                 "w:autoSpaceDN" => p.auto_space_dn = Some(e.on()),
                 "w:numPr" => {
@@ -3704,6 +3730,16 @@ impl Reader<'_> {
         }
         if let Some(pn) = e.child("w:pgNumType") {
             s.page_num_start = pn.int("w:start").map(|v| v.max(0) as u32);
+            s.page_num_chapter = pn.int("w:chapStyle").and_then(|l| u8::try_from(l).ok()).filter(|l| (1..=9).contains(l)).map(|level| {
+                let sep = match pn.attr("w:chapSep") {
+                    Some("period") => '.',
+                    Some("colon") => ':',
+                    Some("emDash") => '—',
+                    Some("enDash") => '–',
+                    _ => '-',
+                };
+                (level, sep)
+            });
             s.page_num_format = match pn.attr("w:fmt") {
                 Some("lowerRoman") => NumberFormatKind::LowerRoman,
                 Some("upperRoman") => NumberFormatKind::UpperRoman,

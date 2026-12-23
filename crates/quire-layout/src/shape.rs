@@ -655,20 +655,15 @@ impl Shaper {
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
-                // Right-to-left runs are set in the complex script font (`w:rFonts/@w:cs`) and size
-                // (`w:szCs`), but for the font of their numbers (measured in Word).
+                // Right-to-left and complex script runs are set in the complex script font
+                // (`w:rFonts/@w:cs`) and size (`w:szCs`), but for the font of numbers in the former.
+                // In others that script is as any text (measured in Word).
                 let rtl = c.rtl == Some(true);
-                let cs_st = c.fonts.cs.as_ref().map(|font| {
-                    let mut cp = (*run.props).clone();
-                    cp.fonts.ascii = Some(font.clone());
-                    cp.fonts.h_ansi = Some(font.clone());
-                    cp.size = c.cs_size.or(c.size);
-                    self.draw_style(doc, para_style, &cp).0
-                });
+                let cs_st = (rtl || c.complex == Some(true)).then(|| self.draw_style(doc, para_style, &complex_props(&run.props, &c)).0);
                 let numbers = if rtl { numbers(&para.text[r.clone()]) } else { Vec::new() };
                 let mut remaining = numbers.as_slice();
-                let st = if rtl && c.cs_size.is_some_and(|size| Some(size) != c.size) {
-                    self.draw_style(doc, para_style, &CharProps { size: c.cs_size, ..(*run.props).clone() }).0
+                let st = if rtl {
+                    self.draw_style(doc, para_style, &CharProps { fonts: run.props.fonts.clone(), ..complex_props(&run.props, &c) }).0
                 } else {
                     st
                 };
@@ -702,7 +697,7 @@ impl Shaper {
                     }
                     let resolved = if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
-                    } else if is_complex_script(ch) || rtl && !remaining.first().is_some_and(|n| n.contains(&ci)) {
+                    } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
                         (latin, size)
@@ -719,15 +714,14 @@ impl Shaper {
                 }
             }
         }
-        // A right-to-left mark has the complex script font and size too (measured in Word).
+        // Such a mark has the complex script font and size too (measured in Word).
         let mut mark_props = para.mark.clone();
         let c = doc.styles.resolve_char(style_at(text.len()), &mark_props);
-        if c.rtl == Some(true) {
-            let props = Arc::make_mut(&mut mark_props);
-            props.size = c.cs_size.or(c.size);
-            if let Some(font) = c.fonts.cs {
-                (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
-            }
+        if c.rtl == Some(true) || c.complex == Some(true) {
+            mark_props = Arc::new(complex_props(&mark_props, &c));
+        } else if c.cs_size != c.size && c.cs_size.is_some() && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true) {
+            // (Of a right-to-left paragraph, any mark has the size.)
+            Arc::make_mut(&mut mark_props).size = c.cs_size;
         }
         let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &mark_props);
         let mark_style = intern(mark_st);
@@ -752,6 +746,8 @@ impl Shaper {
             }
         }
 
+        // The East Asian fonts of field results.
+        let mut field_east: Vec<(usize, u16)> = Vec::new();
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
         let mut places = para.text.match_indices(OBJ).map(|(at, _)| at);
@@ -841,6 +837,19 @@ impl Shaper {
                     } else {
                         style_at
                     };
+                    if t.chars().any(is_east_asian)
+                        && let Some(at) = place
+                    {
+                        let c = doc.styles.resolve_char(input.para_style, &para.props_at(at));
+                        let own = styles[style as usize].clone();
+                        if let Some(east) = self.east_asian_style(doc, &c, &own).filter(|east| *east != own) {
+                            let i = styles.iter().position(|x| *x == east).unwrap_or_else(|| {
+                                styles.push(east);
+                                styles.len() - 1
+                            });
+                            field_east.push((k, i as u16));
+                        }
+                    }
                     ObjBox::Text {
                         text: t,
                         style,
@@ -1029,11 +1038,7 @@ impl Shaper {
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
                         }
-                        let script = st.shift != st.raise
-                            && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
-                        // A signed w:position moves both edges of the font box. Only
-                        // the automatic shift of a footnote marker extends one edge.
-                        let marker_shift = st.shift - st.raise;
+                        let script = st.shift != st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -1050,17 +1055,17 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // Word measures script text at full size. Only w:position
-                            // shifts its line box. Keep footnote markers separate.
+                            // Word measures script text, footnote marks too, at full size.
+                            // Only w:position shifts its line box, both edges of it.
                             ascent: if script || (self.wp_line_height && st.line_size != st.size) {
                                 self.line_ascent(&metrics, st.line_size) + st.raise
                             } else {
-                                self.line_ascent(&metrics, size) + st.raise + marker_shift.max(0.0)
+                                self.line_ascent(&metrics, size) + st.raise
                             },
                             descent: if script {
                                 metrics.descent * st.line_size - st.raise
                             } else {
-                                metrics.descent * size - st.raise - marker_shift.min(0.0)
+                                metrics.descent * size - st.raise
                             },
                             // Room after it, until its neighbours are known.
                             gap: match script_of(ch) {
@@ -1159,8 +1164,9 @@ impl Shaper {
             );
         }
         // A field's result breaks across lines like text (Word): it shapes as one object per word,
-        // each keeping its trailing spaces, with a break allowed before all but the first.
-        if clusters.iter().any(|c| matches!(c.kind, Kind::Object(k) if matches!(para.objects.get(k as usize), Some(Inline::Field(_))) && matches!(objects.get(k as usize), Some(ObjBox::Text { text, .. }) if text.trim_end().contains(' '))))
+        // each keeping its trailing spaces, with a break allowed before all but the first. Its East
+        // Asian letters are in their own font, which their line has room for.
+        if clusters.iter().any(|c| matches!(c.kind, Kind::Object(k) if matches!(para.objects.get(k as usize), Some(Inline::Field(_))) && matches!(objects.get(k as usize), Some(ObjBox::Text { text, .. }) if text.trim_end().contains(' ') || field_east.iter().any(|f| f.0 == k as usize))))
         {
             let mut out = Vec::with_capacity(clusters.len() + 8);
             for c in std::mem::take(&mut clusters) {
@@ -1172,23 +1178,29 @@ impl Shaper {
                     out.push(c);
                     continue;
                 };
+                let east = field_east.iter().find(|f| f.0 == k as usize).map(|f| f.1);
                 let mut pieces: Vec<&str> = Vec::new();
                 let mut start = 0;
-                let b = t.as_bytes();
-                for i in 1..b.len() {
-                    if b[i - 1] == b' ' && b[i] != b' ' {
+                let mut last = None;
+                for (i, ch) in t.char_indices() {
+                    if last.is_some_and(|last| last == ' ' && ch != ' ' || east.is_some() && is_east_asian(last) != is_east_asian(ch)) {
                         pieces.push(&t[start..i]);
                         start = i;
                     }
+                    last = Some(ch);
                 }
                 pieces.push(&t[start..]);
-                if pieces.len() < 2 {
+                if pieces.len() < 2 && east.is_none() {
                     out.push(c);
                     continue;
                 }
-                let st = styles[style as usize].clone();
+                let own = style;
                 for (n, piece) in pieces.iter().enumerate() {
+                    let style = east.filter(|_| piece.starts_with(is_east_asian)).unwrap_or(own);
+                    let st = styles[style as usize].clone();
                     let w = self.measure(piece, &st);
+                    let spaced = n > 0 && pieces[n - 1].ends_with(' ');
+                    let (ascent, descent) = if style == own { (c.ascent, c.descent) } else { self.mark_metrics(&st) };
                     let idx = if n == 0 {
                         objects[k as usize] = ObjBox::Text { text: (*piece).into(), style, w };
                         k
@@ -1196,7 +1208,7 @@ impl Shaper {
                         objects.push(ObjBox::Text { text: (*piece).into(), style, w });
                         (objects.len() - 1) as u16
                     };
-                    out.push(Cluster { adv: w, kind: Kind::Object(idx), break_before: if n == 0 { c.break_before } else { true }, hyphen: 0, ..c.clone() });
+                    out.push(Cluster { adv: w, kind: Kind::Object(idx), break_before: if n == 0 { c.break_before } else { spaced }, hyphen: 0, ascent, descent, ..c.clone() });
                 }
             }
             clusters = out;
@@ -1241,7 +1253,8 @@ impl Shaper {
     /// quarter of an em for East Asian ones, and a quarter of its letter spacing (measured in Word).
     fn space_scripts(&mut self, text: &str, objects: &[ObjBox], styles: &[DrawStyle], clusters: &mut [Cluster]) {
         let mut before = (Script::Other, 0.0);
-        let any = text.chars().any(|c| script_of(c) == Script::EastAsian);
+        let in_field = |o: &ObjBox| matches!(o, ObjBox::Text { text, .. } if text.chars().any(|c| script_of(c) == Script::EastAsian));
+        let any = text.chars().any(|c| script_of(c) == Script::EastAsian) || objects.iter().any(in_field);
         for c in clusters {
             let after = std::mem::take(&mut c.gap);
             if !any || styles[c.style as usize].hidden || c.adv == 0.0 {
@@ -2195,6 +2208,16 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.
+/// Right-to-left text only slants in Hebrew (measured in Word).
+fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
+    let font = c.fonts.cs.clone().unwrap_or_else(|| FontRef::Name("Times New Roman".into()));
+    let slants = c.complex == Some(true) || c.cs_lang.as_ref().is_some_and(|l| l.starts_with("he"));
+    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic).filter(|_| slants).or(Some(false)), ..props.clone() };
+    (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
+    props
 }
 
 /// Letters that aren't turned with vertical text (measured in Word).

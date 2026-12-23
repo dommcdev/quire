@@ -623,7 +623,7 @@ impl DocLayout {
         let o = pp.layout.objs.iter().find(|o| o.index as usize == k && o.line as usize == li).or_else(|| pp.layout.objs.iter().find(|o| o.index as usize == k))?;
         let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = sh.objects.get(k) else { return None };
         let l = &pp.layout.lines[o.line as usize];
-        let baseline = pp.line_top(o.line as usize) + l.baseline;
+        let baseline = pp.line_top(o.line as usize) + l.baseline - o.rise;
         let (x, y, w, h) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
         Some(ImageBox { page, x, y, w, h, floating: false })
     }
@@ -649,7 +649,7 @@ impl DocLayout {
                 }
                 let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
                 let l = &pp.layout.lines[o.line as usize];
-                let (bx, by, w, h) = adjust.inset(pp.x + o.x, pp.line_top(o.line as usize) + l.baseline - h, *w, *h);
+                let (bx, by, w, h) = adjust.inset(pp.x + o.x, pp.line_top(o.line as usize) + l.baseline - o.rise - h, *w, *h);
                 let (w, h) = (&w, &h);
                 if inside(bx, by, *w, *h) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
@@ -810,8 +810,11 @@ fn normal_chars(doc: &Document) -> CharProps {
 
 /// The properties of `para` with its indents in twips; the document's grid makes each character
 /// `char_space` points wider, for those in characters too.
-pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32) -> ParaProps {
+pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32, line_pitch: f32) -> ParaProps {
     let mut props = doc.styles.resolve_para(&para.props, &doc.numbering);
+    if line_pitch > 0.0 {
+        props.space_from_lines(line_pitch * 20.0);
+    }
     if props.has_char_indents() {
         let first = para.runs.first().map_or(&para.mark, |r| &r.props);
         let own = doc.styles.resolve_char(doc.styles.para_style_id(&para.props), first);
@@ -828,6 +831,8 @@ pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32) -> P
 pub(crate) struct DocGrid {
     /// Line pitch (`w:linePitch`); 0 = no line grid.
     pub line: f32,
+    /// The line pitch also where lines don't snap to it, for space in lines (`w:beforeLines`).
+    pub pitch: f32,
     /// Extra horizontal character spacing (`w:charSpace / 4096`) for `linesAndChars`.
     pub char_space: f32,
     /// Horizontal character grid pitch (`Normal` font size + `char_space`) for `linesAndChars`; 0 = none.
@@ -843,7 +848,7 @@ impl DocGrid {
             }
             None => (0.0, 0.0),
         };
-        Self { line, char_space, char_pitch }
+        Self { line, pitch: line, char_space, char_pitch }
     }
 }
 
@@ -853,7 +858,7 @@ struct BreakKey {
     width: u32,
     label: u64,
     bands: u64,
-    grid: [u32; 3],
+    grid: [u32; 4],
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
@@ -1077,18 +1082,19 @@ impl Engine {
             width: width.to_bits(),
             label: label_hash,
             bands: bands_hash,
-            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits()],
+            grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch.to_bits()],
         };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
             return l.clone();
         }
-        let props = para_props(doc, para, grid.char_space);
+        let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;
         }
         geom.char_space = grid.char_space;
+        geom.line_pitch = grid.pitch;
         geom.char_grid = grid.char_pitch;
         let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], wrap_room));
         self.broken.insert(bkey, (l.clone(), generation));

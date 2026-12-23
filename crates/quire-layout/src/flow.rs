@@ -182,7 +182,7 @@ fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(Pa
     match next {
         // A paragraph opening with a break has a bare line there, outside its borders.
         Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => {
-            let props = crate::para_props(doc, np, pl.geom.char_space);
+            let props = crate::para_props(doc, np, pl.geom.char_space, pl.geom.line_pitch);
             // Nor does it go on to one that starts a page.
             if props.page_break_before == Some(true) {
                 return None;
@@ -339,7 +339,7 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
     });
-    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width, dx })
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width, dx, rise: 0.0 })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
@@ -1390,7 +1390,7 @@ fn floating_images(
         // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
         // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
         if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End)) {
-            let ppr = crate::para_props(doc, para, 0.0);
+            let ppr = crate::para_props(doc, para, 0.0, 0.0);
             rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
             rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
         }
@@ -2061,7 +2061,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             continue;
         }
         let l = &pl.lines[o.line as usize];
-        let baseline = oy + l.top + l.baseline;
+        let baseline = oy + l.top + l.baseline - o.rise;
         let d = match para.objects.get(o.index as usize) {
             Some(Inline::Shape(d)) if d.anchor.is_none() => d,
             Some(Inline::Image(img)) if img.anchor.is_none() => {
@@ -2237,6 +2237,7 @@ pub(crate) fn run_in(doc: &Document, blocks: &[Block], i: usize, styles_have_fra
     }
     let tail = doc.styles.resolve_para(&last.props, &doc.numbering);
     joined.props.space_after = Some(if tight { 0 } else { tail.space_after.unwrap_or_default() });
+    joined.props.after_lines = if tight { Some(0) } else { tail.after_lines };
     joined.props.after_auto = Some(!tight && tail.after_auto.unwrap_or(false));
     joined.mark = last.mark.clone();
     joined.section = last.section.clone();
@@ -2442,7 +2443,7 @@ fn layout_unpaged_pass(
                 let p = &shown;
                 let label = label_for(eng, doc, p, counter);
                 let grid = if in_cell {
-                    crate::DocGrid { line: 0.0, char_space: fr.grid.char_space, char_pitch: 0.0 }
+                    crate::DocGrid { line: if doc.settings.grid_in_tables { fr.grid.pitch } else { 0.0 }, char_pitch: 0.0, ..fr.grid }
                 } else {
                     fr.grid
                 };
@@ -2978,6 +2979,8 @@ struct Paginator<'a> {
     noted_splits: bool,
     /// The section starting this page places footnotes beneath text (`w:footnotePr/w:pos="beneathText"`).
     footnotes_beneath_text: bool,
+    /// The room kept below this page's footnotes for the notice that they go on.
+    notice_h: f32,
     /// The mandatory empty paragraph after a final table has been accounted for before notes.
     table_tail_done: bool,
     /// Column boxes (x, width) on the current page, the current column, where the column set
@@ -3782,7 +3785,7 @@ impl<'a> Paginator<'a> {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
-            let probe_info = crate::fields::PageInfo { page: if self.sect.page_num_format == NumberFormatKind::None { crate::fields::UNPRINTABLE } else { "1" }, num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
+            let probe_info = crate::fields::PageInfo { page: if self.sect.page_num_format == NumberFormatKind::None { crate::fields::UNPRINTABLE } else { "1" }, chapter: "", num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
             let wraps = |p: &Paragraph, outside: bool| {
                 let anchors = p.objects.iter().filter_map(|o| match o {
                     Inline::Image(i) => i.anchor.as_ref(),
@@ -3923,7 +3926,7 @@ impl<'a> Paginator<'a> {
     /// The current page's frame.
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
-        let grid = crate::DocGrid { line: 0.0, char_space: self.grid.char_space, char_pitch: 0.0 };
+        let grid = crate::DocGrid { line: 0.0, char_pitch: 0.0, ..self.grid };
         p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
@@ -4241,8 +4244,21 @@ impl<'a> Paginator<'a> {
         v
     }
 
+    /// The room the separator needs, with that kept below the notes.
     fn footnote_sep_h(&self, eng: &mut Engine, continued: bool) -> f32 {
-        self.footnote_separator(eng, self.col_w, continued).0
+        let notice = if self.doc.settings.compat_mode < 15 { self.footnote_notice(eng, self.col_w).0 } else { 0.0 };
+        self.footnote_separator(eng, self.col_w, continued).0 + notice
+    }
+
+    /// The notice below notes that go on on the next page. Before Word 2013 its room is kept on
+    /// every page with notes (measured in Word).
+    fn footnote_notice(&self, eng: &mut Engine, width: f32) -> (f32, Vec<Item>) {
+        let mut items = Vec::new();
+        if self.doc.footnote_notice.is_empty() || self.footnotes_beneath_text {
+            return (0.0, items);
+        }
+        let h = layout_unpaged(eng, self.doc, &self.doc.footnote_notice, Story::Footnote(u32::MAX), &Path::new(), width, &mut Counter::default(), None, None, &mut items);
+        (h, items)
     }
 
     /// The separator's height and line. At the bottom of the page its space before doesn't count
@@ -4346,7 +4362,7 @@ impl<'a> Paginator<'a> {
                 if rest.is_empty() && s_line < e_all {
                     let mut take_end = s_line;
                     let mut dy = 0.0f32;
-                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom + EPS {
+                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom - self.notice_h + EPS {
                         dy += pp.layout.lines[take_end].height;
                         take_end += 1;
                     }
@@ -4384,7 +4400,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             other => {
-                if rest.is_empty() && *y + 12.0 <= self.bottom + EPS {
+                if rest.is_empty() && *y + 12.0 <= self.bottom - self.notice_h + EPS {
                     self.push(offset(other, x, *y));
                 } else {
                     rest.push((other.clone(), 12.0));
@@ -4434,7 +4450,18 @@ impl<'a> Paginator<'a> {
             self.push(offset(it, x, base));
         }
         let mut y = base + sep_h;
-        let limit_y = self.bottom;
+        let (notice_h, notice) = self.footnote_notice(eng, fn_w);
+        self.notice_h = 0.0;
+        if notice_h > 0.0 {
+            let mut need: f32 = cont.iter().map(|(_, h)| *h).sum();
+            for (k, &id) in ids.iter().enumerate() {
+                need += self.footnote_items(eng, id, k.checked_sub(1).map(|k| ids[k]), fn_w).0;
+            }
+            if self.doc.settings.compat_mode < 15 || !defer.is_empty() || y + need > self.bottom + EPS {
+                self.notice_h = notice_h;
+            }
+        }
+        let limit_y = self.bottom - self.notice_h;
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
             if next_overflow.is_empty() && y + ih <= limit_y + EPS {
@@ -4486,6 +4513,9 @@ impl<'a> Paginator<'a> {
             }
         }
         if !next_overflow.is_empty() {
+            for it in &notice {
+                self.push(offset(it, x, limit_y));
+            }
             let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true);
             self.footnote_cont = next_overflow;
             self.footnote_h = cont_h;
@@ -5205,10 +5235,12 @@ impl<'a> Paginator<'a> {
                 };
                 let fit2 = if n > 1 { self.fit_height(&pl.lines[1]) } else { 0.0 };
                 // A note that fits whole splits after all when the paragraph couldn't stay on the
-                // page otherwise (measured in Word).
+                // page otherwise, or its line would go on with the paragraph's last one (measured in
+                // Word).
                 let least = if n == 3 { 3 } else { 2 };
-                let kept = start == 0
-                    && end < least
+                let widow = end + 1 == n && line_notes.last().is_some_and(|l| !l.0.is_empty());
+                let least = if start == 0 && end < least { least } else if widow { n } else { 0 };
+                let kept = end < least
                     && !self.at_top
                     && line_notes.iter().all(|l| l.2.is_empty() && !l.3)
                     && (end..least).all(|k| Self::line_footnotes(&pl, para, k).is_empty())
@@ -6423,8 +6455,14 @@ impl<'a> Paginator<'a> {
         let sections = doc.sections();
         // A section's page-number format (`pgNumType`) applies to its pages.
         let page_fmt = |sect: u32| sections.get(sect as usize).map_or(NumberFormatKind::Decimal, |s| s.1.page_num_format);
+        let chapters = crate::fields::page_chapters(doc, &self.out.pages);
+        let page_text = |pi: usize, p: &Page| match (chapters[pi].as_str(), page_fmt(p.section)) {
+            ("", fmt) => crate::fields::page_number_text(p.number, fmt),
+            (chapter, NumberFormatKind::None) => chapter.to_owned(),
+            (chapter, fmt) => format!("{chapter}{}", crate::fields::page_number_text(p.number, fmt)),
+        };
         let labels: Vec<String> = if eng.field_state.has_pageref {
-            self.out.pages.iter().map(|p| crate::fields::page_number_text(p.number, page_fmt(p.section))).collect()
+            self.out.pages.iter().enumerate().map(|(pi, p)| page_text(pi, p)).collect()
         } else {
             Vec::new()
         };
@@ -6443,9 +6481,10 @@ impl<'a> Paginator<'a> {
             }
             let page = &self.out.pages[pi];
             let (page_num, page_sect, header, footer) = (page.number, page.section, page.header, page.footer);
-            let number = crate::fields::page_number_text(page_num, page_fmt(page_sect));
+            let number = page_text(pi, page);
             let pinfo = crate::fields::PageInfo {
                 page: &number,
+                chapter: &chapters[pi],
                 num_pages: &total,
                 page_num,
                 total_pages,
@@ -6551,6 +6590,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         note_split: false,
         noted_splits: false,
         footnotes_beneath_text: false,
+        notice_h: 0.0,
         table_tail_done: false,
         cols: Vec::new(),
         col: 0,

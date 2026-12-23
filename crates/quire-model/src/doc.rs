@@ -1490,6 +1490,9 @@ pub struct Section {
     pub title_page: bool,
     pub page_num_start: Option<u32>,
     pub page_num_format: NumberFormatKind,
+    /// The number of the last heading of this level goes before the page's, with a separator
+    /// between them (`w:chapStyle`, `w:chapSep`).
+    pub page_num_chapter: Option<(u8, char)>,
     /// Page border (`w:pgBorders`).
     pub page_borders: Option<PageBorders>,
     /// Margin line numbering (`w:lnNumType`).
@@ -1577,6 +1580,7 @@ impl Default for Section {
             title_page: false,
             page_num_start: None,
             page_num_format: NumberFormatKind::Decimal,
+            page_num_chapter: None,
             page_borders: None,
             line_numbers: None,
             footnote_pr: None,
@@ -1968,6 +1972,8 @@ pub struct Settings {
     /// `w:compat/w:balanceSingleByteDoubleByteWidth`: letter spacing counts twice for full-width
     /// letters, as for two of half the width (measured in Word).
     pub balance_double_byte: bool,
+    /// `w:compat/w:adjustLineHeightInTable`: lines in tables snap to the document grid too.
+    pub grid_in_tables: bool,
     /// `w:compat/w:ulTrailSpace`: underline trailing spaces at the end of a line (default false in modern Word).
     pub ul_trail_space: bool,
     /// `w:compat/w:suppressSpBfAfterPgBrk`: drop `space_before` on the first paragraph after an explicit page break.
@@ -2051,6 +2057,8 @@ pub struct Document {
     /// The paragraphs above the footnotes, and above those carried over to a further page
     /// (`w:footnote/@w:type` `separator` and `continuationSeparator`).
     pub footnote_separators: Arc<[Vec<Block>; 2]>,
+    /// The paragraphs below footnotes that go on on a further page (`continuationNotice`).
+    pub footnote_notice: Arc<Vec<Block>>,
     pub endnotes: Arc<Vec<Note>>,
     /// The paragraphs above the endnotes, and above those carried over to a further page
     /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
@@ -2094,6 +2102,7 @@ impl Default for Document {
             header_footers: Arc::default(),
             footnotes: Arc::default(),
             footnote_separators: default_note_separators(),
+            footnote_notice: Arc::default(),
             endnotes: Arc::default(),
             endnote_separators: default_note_separators(),
             comments: Arc::default(),

@@ -493,7 +493,7 @@ fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps,
         };
     }
     clear_if_styled!(
-        align, indent_left, indent_right, indent_first, indent_left_chars, indent_right_chars, indent_first_chars, space_before, space_after, before_auto, after_auto, line, contextual_spacing,
+        align, indent_left, indent_right, indent_first, indent_left_chars, indent_right_chars, indent_first_chars, space_before, space_after, before_lines, after_lines, text_alignment, before_auto, after_auto, line, contextual_spacing,
         keep_next, keep_lines, page_break_before, widow_control, suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, auto_space_de, auto_space_dn, tabs,
         borders, shading, outline_level, bidi, drop_cap
     );
@@ -536,7 +536,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    flip!(bold, italic, strike, dstrike, caps, small_caps, hidden, outline, shadow, emboss, imprint);
+    flip!(bold, italic, cs_bold, cs_italic, strike, dstrike, caps, small_caps, hidden, outline, shadow, emboss, imprint);
     style.merge_from(&run);
     macro_rules! clear_if_styled {
         ($($f:ident),*) => {
@@ -545,7 +545,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    clear_if_styled!(size, underline, underline_color, vert_align, color, highlight, shading, shade_pattern, border, spacing, scale, kern, rtl, position, lang);
+    clear_if_styled!(size, cs_size, underline, underline_color, vert_align, color, highlight, shading, shade_pattern, border, spacing, scale, kern, rtl, complex, position, lang, cs_lang);
     if style.fonts.ascii.is_some() {
         out.fonts.ascii = None;
     }

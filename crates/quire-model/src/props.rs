@@ -508,6 +508,13 @@ pub struct CharProps {
     pub text_fill: Option<TextFill>,
     /// Right-to-left run (`w:rtl`).
     pub rtl: Option<bool>,
+    /// Complex script run (`w:cs`): it takes the complex script font and size.
+    pub complex: Option<bool>,
+    /// Bold and italic of right-to-left and complex script runs (`w:bCs`, `w:iCs`), and their
+    /// language (`w:lang/@w:bidi`).
+    pub cs_bold: Option<bool>,
+    pub cs_italic: Option<bool>,
+    pub cs_lang: Option<Arc<str>>,
     /// Raised/lowered position in half-points (`w:position`).
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
@@ -600,6 +607,10 @@ impl CharProps {
             text_reflection,
             text_fill,
             rtl,
+            complex,
+            cs_bold,
+            cs_italic,
+            cs_lang,
             position,
             link,
             clear,
@@ -630,6 +641,17 @@ impl CharProps {
             ..self.clone()
         }
     }
+}
+
+/// How the letters and pictures of a line stand beside each other (`w:textAlignment`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextAlignment {
+    #[default]
+    Auto,
+    Top,
+    Center,
+    Baseline,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -883,6 +905,11 @@ pub struct ParaProps {
     pub indent_first_chars: Option<i32>,
     pub space_before: Option<Twips>,
     pub space_after: Option<Twips>,
+    /// The space in hundredths of a line of the document grid (`w:beforeLines`, `w:afterLines`):
+    /// other than 0, it goes before the one above.
+    pub before_lines: Option<i32>,
+    pub after_lines: Option<i32>,
+    pub text_alignment: Option<TextAlignment>,
     pub before_auto: Option<bool>,
     pub after_auto: Option<bool>,
     pub line: Option<LineSpacing>,
@@ -934,6 +961,9 @@ impl ParaProps {
             indent_first_chars,
             space_before,
             space_after,
+            before_lines,
+            after_lines,
+            text_alignment,
             before_auto,
             after_auto,
             line,
@@ -960,6 +990,13 @@ impl ParaProps {
         if let Some(t) = &o.tabs {
             self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
         }
+    }
+
+    /// Sets the space before and after to that in lines `line` twips high.
+    pub fn space_from_lines(&mut self, line: f32) {
+        let of = |lines: Option<i32>| lines.filter(|&l| l != 0).map(|l| (l as f32 / 100.0 * line).round() as Twips);
+        self.space_before = of(self.before_lines).or(self.space_before);
+        self.space_after = of(self.after_lines).or(self.space_after);
     }
 
     /// Whether any indent is given in characters.

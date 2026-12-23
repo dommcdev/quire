@@ -500,6 +500,19 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x4455 => p.props.indent_right_chars = Some(w),
             0x4456 => p.props.indent_left_chars = Some(w),
             0x4457 => p.props.indent_first_chars = Some(w),
+            // sprmPWAlignFont.
+            0x4439 => {
+                p.props.text_alignment = Some(match w {
+                    0 => TextAlignment::Top,
+                    1 => TextAlignment::Center,
+                    2 => TextAlignment::Baseline,
+                    3 => TextAlignment::Bottom,
+                    _ => TextAlignment::Auto,
+                })
+            }
+            // sprmPDylBefore, sprmPDylAfter: in hundredths of a line.
+            0x4458 => p.props.before_lines = Some(w),
+            0x4459 => p.props.after_lines = Some(w),
             0xA413 => p.props.space_before = Some(u16_at(s.arg, 0) as i32),
             0xA414 => p.props.space_after = Some(u16_at(s.arg, 0) as i32),
             0x6412 => {
@@ -2302,6 +2315,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         // MS-DOC's default SEP: 1.25" side margins, unlike OOXML's 1".
         let mut s = Section { margin_left: 1800, margin_right: 1800, ..Default::default() };
         let mut pgn_restart = false;
+        let mut chapter = (0, '-');
         let mut pgn_start = 1u32;
         let mut v_align = 0u8;
         let mut grid = None;
@@ -2335,6 +2349,9 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x3019 => s.column_sep = b != 0,
                     0x300A => s.title_page = b != 0,
                     0x3011 => pgn_restart = b != 0,
+                    // sprmScnsPgn, sprmSiHeadingPgn.
+                    0x3000 => chapter.1 = ['-', '.', ':', '—', '–'].get(b as usize).copied().unwrap_or('-'),
+                    0x3001 => chapter.0 = b,
                     0x501C => pgn_start = w as u32,
                     0x300E => {
                         s.page_num_format = match b {
@@ -2399,6 +2416,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
             s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"/>").into());
         }
         s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
+        s.page_num_chapter = (1..=9).contains(&chapter.0).then_some(chapter);
         if pgn_restart {
             s.page_num_start = Some(pgn_start);
         }
@@ -2473,8 +2491,10 @@ fn read_dop(dop: &[u8]) -> Settings {
     if dop.len() >= 88 {
         st.suppress_top_spacing_wp = u16_at(dop, 86) & 1 << 6 != 0;
     }
+    st.grid_in_tables = true;
     if dop.len() >= 516 {
         let copts = u32_at(dop, 512);
+        st.grid_in_tables = copts & 1 << 3 == 0;
         st.footnote_layout_like_ww8 = copts & 1 << 1 != 0;
         st.do_not_use_html_auto_spacing = copts & 1 << 2 != 0;
         st.dont_break_wrapped_tables = copts & 1 << 10 != 0;
