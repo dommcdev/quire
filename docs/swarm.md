@@ -157,6 +157,9 @@ Next time: a review pass by a strong model before each release, looking for exac
     work survives in their worktrees; resume the same session afterwards.
   - Hand a stopped diagnosis agent's document back to the list (`release.py` in the corpus state folder)
     only after it has really stopped.
+- **Disk:** the test builds of eight worktrees took over 500 GB. Debug info is off for them now, and
+  `swarm.py` clears a worktree's test builds past 25 GB when it takes a task (the gate: at each submission).
+  Delete `target/` in worktrees that are finished.
 - **Tooling traps:**
   - `git branch -f` fails silently on a branch another worktree has checked out: use `git update-ref`.
   - `swarm.py` once left a `__pycache__` that an agent committed: it is ignored now.
