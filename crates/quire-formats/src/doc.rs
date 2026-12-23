@@ -2229,9 +2229,12 @@ fn read_dop(dop: &[u8]) -> Settings {
         st.do_not_use_html_auto_spacing = copts & 1 << 2 != 0;
         st.dont_break_wrapped_tables = copts & 1 << 10 != 0;
         st.split_pg_break_and_para_mark = copts & 1 << 27 != 0;
+        st.dont_align_cell_with_float = copts & 1 << 28 != 0;
     }
-    // Before Word 2007 (Dop2007 is 674 bytes) there was no such setting: the mark was always split off.
+    // Before Word 2007 (Dop2007 is 674 bytes) there were no such settings: the mark was always split
+    // off, and cells with floating objects never aligned.
     st.split_pg_break_and_para_mark |= dop.len() < 674;
+    st.dont_align_cell_with_float |= dop.len() < 674;
     st
 }
 
