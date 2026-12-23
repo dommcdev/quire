@@ -1169,6 +1169,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         if geom.bidi {
             (left, right) = (width - right, width - left);
         }
+        // A line of paragraphs run together has the spacing of the one it ends in (measured in Word).
+        let end = range.end.checked_sub(1).map_or(0, |k| cl[k].end as usize);
+        let own = if is_last { shaped.joins.len() } else { shaped.joins.partition_point(|&start| start < end) };
+        let spaced = shaped.join_spacing.get(own).filter(|&&line| line != geom.line).map(|&line| ParaGeom { line, ..geom.clone() });
+        let geom = spaced.as_ref().unwrap_or(&geom);
         // Height.
         let mut text_asc = 0.0f32;
         let mut text_desc = 0.0f32;
