@@ -998,7 +998,9 @@ pub fn symbol_to_unicode(font: &str, c: char) -> Option<char> {
 }
 
 /// The U+F0xx code point of symbol font `font`'s glyph that draws Unicode character `c`.
+/// (A no-break space is its blank.)
 pub fn unicode_to_symbol(font: &str, c: char) -> Option<char> {
+    let c = if c == '\u{A0}' { ' ' } else { c };
     (0xF020..=0xF0FF).filter_map(char::from_u32).find(|&s| symbol_to_unicode(font, s) == Some(c))
 }
 
