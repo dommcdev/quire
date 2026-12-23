@@ -496,26 +496,22 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let lw = (part.line_w * k).max(0.75);
         // Drop shadow behind the shape.
         if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
-            let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
-            let (ox, oy) = (shadow.ax * pw * k, shadow.ay * ph * k);
-            for c in paths.iter().flatten() {
-                let shifted: Vec<[f32; 2]> = c
-                    .points
-                    .iter()
-                    .map(|p| [ox + (p[0] - ox) * shadow.sx + sdx, oy + (p[1] - oy) * shadow.sy + sdy])
-                    .collect();
-                if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some()) {
-                    sh = sh.fill(shifted, rgba(quire_layout::halo::shadow_color(shadow.color, part.fill)));
-                } else if c.stroke && part.line.is_some() {
-                    sh = sh.stroke_with(shifted, c.closed, lw, rune::LineCap::Butt, rgba(quire_layout::halo::shadow_color(shadow.color, part.line)));
+            let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
+            let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
+            let mut cast = rune::Shape::new();
+            for c in quire_layout::halo::shadow_paths(part, &shadow, pw * k, ph * k, k).into_iter().flatten() {
+                let fill = c.fill && c.closed && filled;
+                if c.stroke && part.line.is_some() && (shadow.outline || !fill) {
+                    cast = cast.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(color | 0xFF));
+                }
+                if fill {
+                    cast = cast.fill(c.points, rgba(color | 0xFF));
                 }
             }
+            // The fill's and the outline's are one: they don't darken each other.
+            out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(cast).opacity((color & 0xFF) as f32 / 255.0).inert());
         }
         let halos = quire_layout::halo::halos(part, pw, ph);
-        if (!halos.is_empty() || part.image.is_some()) && part.effects.shadow.is_some_and(|s| s.blur <= 0.0) {
-            // The sharp shadow goes behind the glow and the picture.
-            out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(std::mem::take(&mut sh)).inert());
-        }
         for halo in &halos {
             let Some((mask, [mx, my, mw, mh])) = halo_mask(halo) else { continue };
             out.push(el().absolute((px + mx) * k, (py + my) * k).size(mw * k, mh * k).pixels(&mask).pixels_tint(rgba(halo.color)).inert());
@@ -523,6 +519,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         if let Some(media) = &part.image {
             out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
+        let gradient = quire_layout::geom::painted_gradient(part);
         for mut contours in paths {
             if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
                 let mut path = rune::Path::new();
@@ -540,7 +537,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
             }
             for c in contours {
                 if c.fill && c.points.len() >= 3 {
-                    if let Some(grad) = &part.effects.gradient {
+                    if let Some(grad) = &gradient {
                         for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
                             sh = sh.fill(strip, rgba(c.fill_mod.apply(col)));
                         }

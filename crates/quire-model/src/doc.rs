@@ -194,6 +194,7 @@ impl ShapePart {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeEffects {
     pub gradient: Option<LinearGradient>,
+    pub gradient_blend: GradientBlend,
     /// VML text-path fill, distinct from the shape's background.
     pub text_gradient: Option<LinearGradient>,
     pub line_dash: LineDash,
@@ -251,6 +252,34 @@ pub struct LinearGradient {
     pub angle: f32,
     /// Sorted stops `(position 0.0..=1.0, rgba 0xRRGGBBAA)`.
     pub stops: Vec<(f32, u32)>,
+}
+
+/// How a gradient's colours go from one stop to the next (VML's `v:fill/@method`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GradientBlend {
+    /// Slowly at both ends, as the area under a bell curve grows.
+    pub bell: bool,
+    /// Evenly in brightness, not in colour values.
+    pub bright: bool,
+}
+
+impl GradientBlend {
+    /// The colour (`0xRRGGBBAA`) at `t` (0–1) between two (all measured in Word).
+    pub fn mix(self, a: u32, b: u32, t: f32) -> u32 {
+        // The bell spans two standard deviations each side (Abramowitz and Stegun 7.1.27).
+        let share = |t: f32| {
+            let x = (t - 0.5) * 4.0 / std::f32::consts::SQRT_2;
+            let v = x.abs();
+            let erf = 1.0 - (1.0 + v * (0.278393 + v * (0.230389 + v * (0.000972 + v * 0.078108)))).powi(-4);
+            (0.5 + 0.5 * erf.copysign(x) / 0.9545).clamp(0.0, 1.0)
+        };
+        let t = if self.bell { share(t) } else { t };
+        [24, 16, 8, 0].iter().fold(0, |c, &s| {
+            let gamma = if self.bright && s > 0 { 2.2 } else { 1.0 };
+            let [a, b] = [a, b].map(|v| ((v >> s & 255) as f32 / 255.0).powf(gamma));
+            c << 8 | ((a + (b - a) * t).powf(1.0 / gamma) * 255.0).round() as u32
+        })
+    }
 }
 
 /// DrawingML preset line dash (`a:prstDash`).
@@ -315,12 +344,18 @@ pub struct ShapeShadow {
     pub ay: f32,
     /// Blur radius in points (`blurRad`).
     pub blur: f32,
+    /// How far it goes right per unit down, and down per unit right (`kx`/`ky`).
+    pub skew: [f32; 2],
+    /// Turns and mirrors with the shape (`rotWithShape`).
+    pub turns: bool,
+    /// A filled shape's outline casts it too.
+    pub outline: bool,
 }
 
 impl ShapeShadow {
-    /// An unscaled, unblurred offset shadow.
+    /// An unscaled, unblurred offset shadow of a shape's fill, or its outline if it has none.
     pub fn new(dx: f32, dy: f32, color: u32) -> Self {
-        Self { dx, dy, color, sx: 1.0, sy: 1.0, ax: 0.5, ay: 0.5, blur: 0.0 }
+        Self { dx, dy, color, sx: 1.0, sy: 1.0, ax: 0.5, ay: 0.5, blur: 0.0, skew: [0.0; 2], turns: false, outline: false }
     }
 
     /// The unblurred shadow box `(x, y, w, h)` for an object box `(x, y, w, h)`.
@@ -333,7 +368,8 @@ impl ShapeShadow {
     pub fn transform_point(&self, px: f32, py: f32, w: f32, h: f32) -> [f32; 2] {
         let ox = self.ax * w;
         let oy = self.ay * h;
-        [ox + (px - ox) * self.sx + self.dx, oy + (py - oy) * self.sy + self.dy]
+        let (x, y) = (px - ox, py - oy);
+        [ox + x * self.sx + y * self.skew[0] + self.dx, oy + y * self.sy + x * self.skew[1] + self.dy]
     }
 }
 

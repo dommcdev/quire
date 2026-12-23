@@ -680,14 +680,16 @@ impl Ctx<'_> {
             let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
             if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
-                for c in paths.iter().flatten() {
-                    let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| shadow.transform_point(p[0], p[1], pw, ph)).collect();
-                    if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some()) {
-                        draw_poly(s, &shifted, true, Some(quire_layout::halo::shadow_color(shadow.color, part.fill)), None);
-                    } else if c.stroke && part.line.is_some() {
-                        draw_poly(s, &shifted, c.closed, None, Some((quire_layout::halo::shadow_color(shadow.color, part.line), lw)));
-                    }
+                let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
+                let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
+                // The fill's and the outline's are one: they don't darken each other.
+                s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
+                for c in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0).iter().flatten() {
+                    let fill = c.fill && c.closed && filled;
+                    let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill);
+                    draw_poly(s, &c.points, c.closed, fill.then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
                 }
+                s.pop();
             }
             for halo in quire_layout::halo::halos(part, pw, ph) {
                 let Some(m) = halo.mask() else { continue };
@@ -702,6 +704,7 @@ impl Ctx<'_> {
             if let Some(m) = &part.image {
                 self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
             }
+            let gradient = quire_layout::geom::painted_gradient(part);
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
                     let mut pb = PathBuilder::new();
@@ -724,7 +727,7 @@ impl Ctx<'_> {
                 }
                 for c in contours {
                     if c.fill && c.points.len() >= 3 {
-                        if let Some(grad) = &part.effects.gradient {
+                        if let Some(grad) = &gradient {
                             for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
                                 draw_poly(s, &strip, true, Some(c.fill_mod.apply(col)), None);
                             }

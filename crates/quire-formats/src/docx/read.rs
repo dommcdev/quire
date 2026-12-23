@@ -2207,7 +2207,7 @@ impl Reader<'_> {
         });
         // The picture shows its fill through transparent parts, but never its outline (measured in Word).
         let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
-        let adjust = ImageAdjust { transparency: 0.0, back, bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        let adjust = ImageAdjust { transparency: 0.0, back, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2278,7 +2278,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let stroke = shape.find("v:stroke");
         let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
         let text_gradient = shape.find("v:fill").filter(|_| !outlined)
-            .and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
+            .and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32)).map(|g| g.0);
         let stroked = !outlined && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
         let text_stroke = stroked.then(|| TextStroke {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
@@ -2633,7 +2633,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 0.0
             };
 
-            let gradient = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON)));
+            let shadow = el.child("v:shadow").and_then(|s| vml_shadow(s, fill.map_or(0xFFFFFF, |f| f >> 8), line_w));
+            let (gradient, blend) = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON))).unzip();
             let mut auto_fit_height = false;
 
             let mut text = Vec::new();
@@ -2674,12 +2675,13 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
 
             let effects = ShapeEffects {
                 gradient,
+                gradient_blend: blend.unwrap_or_default(),
                 text_gradient: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
                 glow: None,
-                shadow: None,
+                shadow,
                 auto_fit_height,
                 picture: picture.unwrap_or_default(),
                 rule: None,
@@ -3642,8 +3644,9 @@ impl Reader<'_> {
         let sh = sp_pr?.child("a:effectLst")?.child("a:outerShdw")?;
         let dist = sh.int("dist").unwrap_or(0) as f32 / 12_700.0;
         let dir = (sh.int("dir").unwrap_or(0) as f32 / 60_000.0).to_radians();
-        let sx = (sh.int("sx").unwrap_or(100_000) as f32 / 100_000.0).max(0.0);
-        let sy = (sh.int("sy").unwrap_or(100_000) as f32 / 100_000.0).max(0.0);
+        let [sx, sy] = ["sx", "sy"].map(|k| sh.int(k).unwrap_or(100_000) as f32 / 100_000.0);
+        let skew = ["kx", "ky"].map(|k| (sh.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().tan());
+        let turns = !matches!(sh.attr("rotWithShape"), Some("0" | "false"));
         let (ax, ay) = match sh.attr("algn").unwrap_or("b") {
             "tl" => (0.0, 0.0),
             "t" => (0.5, 0.0),
@@ -3657,7 +3660,7 @@ impl Reader<'_> {
         };
         let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
         let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
-        Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur })
+        Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, turns, outline: true })
     }
 
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
@@ -4298,33 +4301,40 @@ pub(super) fn vml_fraction(v: &str) -> Option<f32> {
     }
 }
 
-fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<LinearGradient> {
+fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<(LinearGradient, GradientBlend)> {
     if f.attr("type") != Some("gradient") {
         return None;
     }
     // VML zero runs upwards, ±90 runs left. Word scales the direction to the shape.
     let a = f.attr("angle").and_then(vml_fraction).unwrap_or(0.0).rem_euclid(180.0).to_radians();
     let angle = (-a.cos() * aspect).atan2(-a.sin()).to_degrees();
-    let mut stops: Vec<_> = f.attr("colors").unwrap_or("").split(';').filter_map(|s| {
-        let (pos, color) = s.trim().split_once(char::is_whitespace)?;
-        let t = vml_fraction(pos)?;
-        let rgb = vml_color(color)?;
-        (0.0..=1.0).contains(&t).then_some((t, (rgb << 8) | (start & 255)))
-    }).collect();
-    if stops.len() >= 2 {
-        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-    } else {
-        let rgb = vml_color(f.attr("color2").unwrap_or("white"))?;
-        let opacity = f.attr("o:opacity2").and_then(vml_fraction).unwrap_or(1.0);
-        let end = (rgb << 8) | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let focus = f.attr("focus").and_then(vml_fraction).unwrap_or(0.0);
-        stops = if focus > 0.0 && focus < 1.0 {
-            vec![(0.0, start), (focus, end), (1.0, start)]
-        } else {
-            vec![(0.0, start), (1.0, end)]
-        };
+    let (stops, mut blend) = super::background::stops(f, start);
+    // Only page backgrounds' colours go by brightness then (measured in Word).
+    blend.bright &= blend.bell;
+    Some((LinearGradient { angle, stops }, blend))
+}
+
+/// A `v:shadow` that's on. Its offset is on the page, however the shape is turned, and a filled
+/// shape's outline has a part in it from 1.5pt (measured in Word). (The second copy of a double or
+/// embossed one isn't drawn.)
+fn vml_shadow(s: &El, fill: u32, line_w: f32) -> Option<ShapeShadow> {
+    if !matches!(s.attr("on"), Some("t" | "true" | "True" | "1")) {
+        return None;
     }
-    Some(LinearGradient { angle, stops })
+    let color = s.attr("color").and_then(|c| super::background::shade(c, fill).or_else(|| vml_color(c))).unwrap_or(0x808080);
+    let opacity = s.attr("opacity").and_then(vml_fraction).unwrap_or(1.0).clamp(0.0, 1.0);
+    let list = |k: &str| s.attr(k).unwrap_or("").split(',').map(|v| v.trim().to_owned()).collect::<Vec<_>>();
+    let offset = list("offset");
+    let [dx, dy] = [0, 1].map(|i| offset.get(i).and_then(|v| units::parse_length_twips(v)).map_or(2.0, units::twips_to_pt));
+    let mut shadow = ShapeShadow { outline: line_w >= 1.5, ..ShapeShadow::new(dx, dy, color << 8 | (opacity * 255.0).round() as u32) };
+    if s.attr("type") == Some("perspective") {
+        let (matrix, origin) = (list("matrix"), list("origin"));
+        let number = |l: &[String], i: usize, or: f32| l.get(i).and_then(|v| vml_fraction(v)).unwrap_or(or);
+        (shadow.sx, shadow.sy) = (number(&matrix, 0, 1.0), number(&matrix, 3, 1.0));
+        shadow.skew = [number(&matrix, 1, 0.0), number(&matrix, 2, 0.0)];
+        (shadow.ax, shadow.ay) = (0.5 + number(&origin, 0, 0.0), 0.5 + number(&origin, 1, 0.0));
+    }
+    Some(shadow)
 }
 
 pub(super) fn vml_color(v: &str) -> Option<u32> {

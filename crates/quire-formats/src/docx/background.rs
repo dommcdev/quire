@@ -3,6 +3,7 @@
 
 use super::read::{vml_color, vml_fraction};
 use crate::xml::El;
+use quire_model::GradientBlend;
 
 /// The tile's name in the document's media: it isn't saved.
 pub(super) const TILE: &str = "quire-background.png";
@@ -19,14 +20,10 @@ pub(super) fn gradient_tile(vml: &El, page: u32) -> Option<(Vec<u8>, f32, f32)> 
         _ => return None,
     };
     let start = fill.attr("color").or_else(|| vml.attr("fillcolor")).and_then(vml_color).unwrap_or(page);
-    let mut focus = fill.attr("focus").and_then(vml_fraction).unwrap_or(0.0).clamp(-1.0, 1.0);
+    let focus = fill.attr("focus").and_then(vml_fraction).unwrap_or(0.0).clamp(-1.0, 1.0);
     let angle = fill.attr("angle").and_then(vml_fraction).unwrap_or(0.0);
-    let there_and_back = focus.abs() > 0.0 && focus.abs() < 1.0;
     let diagonal = angle == -45.0 || angle == -135.0;
-    if !radial && there_and_back && (diagonal || angle == -90.0) {
-        focus = -focus;
-    }
-    let ramp = Ramp::new(fill, start, focus);
+    let (stops, blend) = stops(fill, start << 8 | 255);
     let pair = |k: &str| fill.attr(k).map(|v| {
         let mut n = v.split(',').map(|v| vml_fraction(v).unwrap_or(0.0));
         [n.next().unwrap_or(0.0), n.next().unwrap_or(0.0)]
@@ -34,7 +31,7 @@ pub(super) fn gradient_tile(vml: &El, page: u32) -> Option<(Vec<u8>, f32, f32)> 
     let (at, size) = (pair("focusposition").unwrap_or_default(), pair("focussize").unwrap_or_default());
     let from_corner = fill.child("o:fill").and_then(|f| f.attr("type")) == Some("gradientCenter") && !(at == [0.5; 2] && size == [0.0; 2]);
     // The large one is for gradients that aren't among those Word itself makes.
-    let large = if radial { !from_corner } else { !diagonal && (there_and_back || ![0.0, -90.0, 180.0, -180.0].contains(&angle)) };
+    let large = if radial { !from_corner } else { !diagonal && (there_and_back(focus) || ![0.0, -90.0, 180.0, -180.0].contains(&angle)) };
     let (w, h) = if large { (122.88, 92.28) } else { (61.44, 46.08) };
     // Lines of one colour follow a linear gradient's angle in a square, stretched to the tile.
     // Each tile's length along it mirrors the one before.
@@ -64,78 +61,67 @@ pub(super) fn gradient_tile(vml: &El, page: u32) -> Option<(Vec<u8>, f32, f32)> 
             let v = v.rem_euclid(2.0);
             if v > 1.0 { 2.0 - v } else { v }
         };
-        image::Rgb(ramp.at(t))
+        let i = stops.partition_point(|s| s.0 <= t).clamp(1, stops.len() - 1);
+        let ((a, from), (b, to)) = (stops[i - 1], stops[i]);
+        let [r, g, b, _] = blend.mix(from, to, ((t - a) / (b - a).max(f32::EPSILON)).clamp(0.0, 1.0)).to_be_bytes();
+        image::Rgb([r, g, b])
     });
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some((out.into_inner(), tw, th))
 }
 
-/// The colours along a gradient, from its edge to its focus.
-struct Ramp {
-    stops: Vec<(f32, [f32; 3])>,
-    sigma: bool,
-    gamma: f32,
+/// The colours (`0xRRGGBBAA`) along a gradient fill from its edge to its far end, and how they
+/// blend. A colour is at the focus, counted from the far end, and the other at the ends; with a
+/// negative focus they swap and it counts from the near end.
+pub(super) fn stops(fill: &El, start: u32) -> (Vec<(f32, u32)>, GradientBlend) {
+    let mut blend = match fill.attr("method").unwrap_or("linear sigma") {
+        "none" => GradientBlend::default(),
+        "sigma" => GradientBlend { bell: true, bright: false },
+        "linear" => GradientBlend { bell: false, bright: true },
+        _ => GradientBlend { bell: true, bright: true },
+    };
+    let listed = fill.attr("colors").unwrap_or("");
+    // A list of colours goes evenly from one to the next, whatever the method.
+    if listed.contains(';') {
+        blend = GradientBlend::default();
+    }
+    let mut colors: Vec<_> = listed.split(';').filter_map(|s| {
+        let (pos, color) = s.trim().split_once(char::is_whitespace)?;
+        Some((vml_fraction(pos).filter(|t| (0.0..=1.0).contains(t))?, vml_color(color)? << 8 | start & 255))
+    }).collect();
+    colors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if colors.len() < 2 {
+        let end = fill.attr("color2").and_then(|v| shade(v, start >> 8).or_else(|| vml_color(v))).unwrap_or(0xFFFFFF);
+        let opacity = fill.attr("o:opacity2").and_then(vml_fraction).unwrap_or(1.0).clamp(0.0, 1.0);
+        colors = vec![(0.0, start), (1.0, end << 8 | (opacity * 255.0).round() as u32)];
+    }
+    let angle = fill.attr("angle").and_then(vml_fraction).unwrap_or(0.0);
+    let mut focus = fill.attr("focus").and_then(vml_fraction).unwrap_or(0.0).clamp(-1.0, 1.0);
+    if fill.attr("type") == Some("gradient") {
+        if there_and_back(focus) && [-45.0, -90.0, -135.0].contains(&angle) {
+            focus = -focus;
+        } else if angle == 180.0 {
+            focus = if focus.abs() == 1.0 { 0.0 } else if focus == 0.0 { 1.0 } else { focus };
+        }
+    }
+    let back = focus < 0.0;
+    let peak = if back { -focus } else { 1.0 - focus };
+    let ways = [(0.0, peak), (1.0, peak - 1.0)];
+    let mut stops: Vec<_> = ways.iter().filter(|w| w.1 != 0.0).flat_map(|(from, by)| {
+        colors.iter().map(move |(t, c)| (from + by * if back { 1.0 - t } else { *t }, *c))
+    }).collect();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    stops.dedup();
+    (stops, blend)
 }
 
-impl Ramp {
-    fn new(fill: &El, start: u32, focus: f32) -> Self {
-        let method = fill.attr("method").unwrap_or("linear sigma");
-        let (mut sigma, mut gamma) = match method {
-            "none" => (false, 1.0),
-            "sigma" => (true, 1.0),
-            "linear" => (false, 2.2),
-            _ => (true, 2.2),
-        };
-        // A list of colours goes evenly from one to the next, whatever the method.
-        if fill.attr("colors").is_some_and(|c| c.contains(';')) {
-            (sigma, gamma) = (false, 1.0);
-        }
-        let rgb = |c: u32| [c >> 16, c >> 8, c].map(|v| ((v & 255) as f32 / 255.0).powf(gamma));
-        // From the start colour to the other one.
-        let mut colors: Vec<(f32, [f32; 3])> = fill.attr("colors").unwrap_or("").split(';').filter_map(|s| {
-            let (pos, color) = s.trim().split_once(char::is_whitespace)?;
-            Some((vml_fraction(pos).filter(|t| (0.0..=1.0).contains(t))?, rgb(vml_color(color)?)))
-        }).collect();
-        colors.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if colors.len() < 2 {
-            let end = fill.attr("color2").and_then(|v| shade(v, start).or_else(|| vml_color(v))).unwrap_or(0xFFFFFF);
-            colors = vec![(0.0, rgb(start)), (1.0, rgb(end))];
-        }
-        // It gets to the other colour at the focus, counted from the far end, and goes back; with
-        // a negative one the colours swap and it counts from the near end.
-        let back = focus < 0.0;
-        let peak = if back { -focus } else { 1.0 - focus };
-        let ways = [(0.0, peak), (1.0, peak - 1.0)];
-        let mut stops: Vec<_> = ways.iter().filter(|w| w.1 != 0.0).flat_map(|(from, by)| {
-            colors.iter().map(move |(t, c)| (from + by * if back { 1.0 - t } else { *t }, *c))
-        }).collect();
-        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Ramp { stops, sigma, gamma }
-    }
-
-    fn at(&self, t: f32) -> [u8; 3] {
-        let i = self.stops.partition_point(|s| s.0 <= t).clamp(1, self.stops.len() - 1);
-        let ((a, from), (b, to)) = (self.stops[i - 1], self.stops[i]);
-        let mut f = ((t - a) / (b - a).max(f32::EPSILON)).clamp(0.0, 1.0);
-        if self.sigma {
-            f = bell(f);
-        }
-        [0, 1, 2].map(|k| ((from[k] + (to[k] - from[k]) * f).powf(1.0 / self.gamma) * 255.0).round() as u8)
-    }
-}
-
-/// A normal distribution's share up to `t`, over two standard deviations each side.
-fn bell(t: f32) -> f32 {
-    let x = (t - 0.5) * 4.0 / std::f32::consts::SQRT_2;
-    // Abramowitz and Stegun 7.1.27.
-    let a = x.abs();
-    let erf = 1.0 - (1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)))).powi(-4);
-    (0.5 + 0.5 * erf.copysign(x) / 0.9545).clamp(0.0, 1.0)
+fn there_and_back(focus: f32) -> bool {
+    focus.abs() > 0.0 && focus.abs() < 1.0
 }
 
 /// `fill darken(118)` and `fill lighten(118)`: that share, of 255, of the way from black or white.
-fn shade(v: &str, fill: u32) -> Option<u32> {
+pub(super) fn shade(v: &str, fill: u32) -> Option<u32> {
     let (kind, n) = v.trim().strip_prefix("fill ")?.trim_end_matches(')').split_once('(')?;
     let to = match kind {
         "darken" => 0.0,
