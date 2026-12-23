@@ -1591,11 +1591,18 @@ fn fixed_columns(t: &Table, ncols: usize, target: Option<f32>, avail: f32, spaci
         }
         put(row.props.grid_after as usize, skipped("w:wAfter"));
     }
-    let mut ends = vec![0.0f32; ncols + 1];
+    pushed(&cells, ncols).0
+}
+
+/// The widths of `ncols` columns that each end as far right as one of `cells` ending there (from,
+/// to, wide) puts them, and whether they say so for all.
+fn pushed(cells: &[(usize, usize, f32)], ncols: usize) -> (Vec<f32>, bool) {
+    let mut ends = vec![(0.0f32, true); ncols + 1];
     for i in 1..=ncols {
-        ends[i] = cells.iter().filter(|c| c.1 == i).fold(ends[i - 1], |x, c| x.max(ends[c.0] + c.2));
+        let to = cells.iter().filter(|c| c.1 == i && ends[c.0].1).map(|c| ends[c.0].0 + c.2).reduce(f32::max);
+        ends[i] = (to.map_or(ends[i - 1].0, |x| x.max(ends[i - 1].0)), to.is_some());
     }
-    ends.windows(2).map(|e| e[1] - e[0]).collect()
+    (ends.windows(2).map(|e| e[1].0 - e[0].0).collect(), ends.iter().all(|e| e.1))
 }
 
 /// What Word's autofit layout sizes a column, or the cells across several, by.
@@ -1849,6 +1856,16 @@ fn autofit_columns(
         }
     }
     spans.sort_by_key(|(r, _)| r.len());
+    // Where cells with widths end at every column, they alone say how wide it is, the same way as a
+    // fixed table's do (measured in Word).
+    let sized: Vec<(usize, usize, f32)> = cols.iter().enumerate().map(|(i, c)| (i..i + 1, c)).chain(spans.iter().map(|(r, c)| (r.clone(), c))).filter(|(_, c)| c.dxa > 0.0).map(|(r, c)| (r.start, r.end, c.dxa)).collect();
+    let (said, all) = pushed(&sized, ncols);
+    if all && cols.iter().chain(spans.iter().map(|s| &s.1)).all(|c| c.pct == 0.0) {
+        for (c, w) in cols.iter_mut().zip(said) {
+            c.dxa = w.max(0.01);
+        }
+        spans.iter_mut().for_each(|(_, c)| c.dxa = 0.0);
+    }
     // Spanned columns with no width of their own get what the others leave of their cells'.
     let own: Vec<bool> = cols.iter().map(|c| c.dxa == 0.0 && c.pct == 0.0 && c.max == 0.0).collect();
     loop {
@@ -1902,7 +1919,14 @@ fn autofit_columns(
             }
         }
         share(cols, cell.pct, |c| c.pct == 0.0, |c| &mut c.pct);
-        share(cols, cell.min, |_| true, |c| &mut c.min);
+        // Words that need more than the columns would take spread over them by what each needs and
+        // would take together (measured in Word).
+        if cell.min > cols.iter().map(ColWidth::pref).sum() {
+            let of: f32 = cols.iter().map(|c| c.min + c.pref()).sum();
+            for c in cols.iter_mut() {
+                c.min = c.min.max(cell.min * (c.min + c.pref()) / of.max(0.01));
+            }
+        }
         if cols.iter().all(unsized_) {
             share(cols, cell.max, |_| true, |c| &mut c.max);
         }
