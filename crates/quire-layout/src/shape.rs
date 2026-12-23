@@ -853,13 +853,8 @@ impl Shaper {
                         }
                     }
                     Some(ObjBox::Text { w, .. }) => c.adv = *w,
-                    // (An equation with a line to itself is all that sizes it, measured in Word.)
-                    Some(ObjBox::Math { w, asc, desc, display: Some(_), .. }) => (c.adv, c.ascent, c.descent) = (*w, *asc, *desc),
-                    Some(ObjBox::Math { w, asc, desc, .. }) => {
-                        c.adv = *w;
-                        c.ascent = c.ascent.max(*asc);
-                        c.descent = c.descent.max(*desc);
-                    }
+                    // (An equation takes its own height, not a line of the font around it, measured in Word.)
+                    Some(ObjBox::Math { w, asc, desc, .. }) => (c.adv, c.ascent, c.descent) = (*w, *asc, *desc),
                     // (The run around it doesn't size it.)
                     Some(ObjBox::Ruby { w, asc, desc, .. }) => (c.adv, c.ascent, c.descent) = (*w, *asc, *desc),
                     _ => c.adv = 0.0,

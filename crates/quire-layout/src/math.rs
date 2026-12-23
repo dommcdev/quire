@@ -334,7 +334,7 @@ impl MathCx<'_> {
 
     fn text(&mut self, s: &str, size: f32, italic: bool, bold: bool) -> MathBox {
         let st = self.style(size, italic, bold);
-        let (asc, desc) = if self.inline { (st.css_ascent, st.css_descent) } else { (size * LINE.0, size * LINE.1) };
+        let (asc, desc) = (size * LINE.0, size * LINE.1);
         let mut b = MathBox { asc, desc, ..Default::default() };
         // Each glyph sits at Word's advance for it (Cambria Math's, not the stand-in's), so an
         // equation keeps Word's widths and spacing.
@@ -594,8 +594,8 @@ impl MathCx<'_> {
         let rule_x = lead + (ink.x_max - rule).min(sign_w);
         let mut b = MathBox {
             w: end,
-            asc: e.asc.max(-rule_y + rule + size * INK_TOP),
-            desc: e.desc.max(sign_y - ink.y_min),
+            asc: (size * LINE.0).max(-rule_y + rule + size * INK_TOP),
+            desc: (size * LINE.1).max(sign_y - ink.y_min),
             ..Default::default()
         };
         b.parts.push((lead, sign_y, Piece::Text(sign.into(), st)));

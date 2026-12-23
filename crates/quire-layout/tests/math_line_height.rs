@@ -7,11 +7,15 @@ use quire_layout::*;
 use quire_model::*;
 
 fn height(size: u16, run: Option<u16>, math: &dyn Fn(&dyn Fn(&str) -> String) -> String) -> f32 {
+    line("", size, run, math)
+}
+
+fn line(before: &str, size: u16, run: Option<u16>, math: &dyn Fn(&dyn Fn(&str) -> String) -> String) -> f32 {
     let rpr = run.map(|s| format!("<w:rPr><w:sz w:val=\"{}\"/></w:rPr>", s * 2)).unwrap_or_default();
     let r = |t: &str| format!("<m:r>{rpr}<m:t>{t}</m:t></m:r>");
     let chars = Arc::new(CharProps { size: Some(size * 2), ..Default::default() });
-    let mut p = Paragraph::new("", chars.clone());
-    p.insert_object(0, Inline::Opaque(format!("<m:oMath>{}</m:oMath>", math(&r)).into()), &chars);
+    let mut p = Paragraph::new(before, chars.clone());
+    p.insert_object(before.len(), Inline::Opaque(format!("<m:oMath>{}</m:oMath>", math(&r)).into()), &chars);
     p.props.space_after = Some(0);
     p.props.line = Some(LineSpacing::Multiple(1.0));
     let mut d = Document { body: vec![Block::para(p)], ..Default::default() };
@@ -76,4 +80,10 @@ fn root_signs_come_in_sizes() {
 fn fractions_in_fractions_are_compact() {
     near(height(20, None, &|r| fraction("bar", fraction("bar", r("a"), r("b")), r("b"))), 56.92, "above");
     near(height(20, None, &|r| fraction("bar", r("a"), fraction("bar", r("a"), r("b")))), 56.59, "below");
+}
+
+#[test]
+fn equations_in_text_have_their_own_height() {
+    near(line("q ", 20, None, &|r| root(r("1"))), 26.32, "a root");
+    near(line("q ", 20, None, &|r| root(r("y"))), 29.08, "a root with a descender");
 }
