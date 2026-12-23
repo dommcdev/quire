@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -35,6 +35,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let langs = settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang"));
         r.theme = read_theme(&x, langs.and_then(|l| l.attr("w:bidi")), langs.and_then(|l| l.attr("w:eastAsia")));
         r.fill_styles = x.find("a:fillStyleLst").cloned();
+        r.line_styles = x.find("a:lnStyleLst").cloned();
         r.effect_styles = x.find("a:effectStyleLst").cloned();
         // Office 2007's line style shades the grey that charts give it (measured in Word).
         if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
@@ -46,7 +47,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_STYLES)
         && let Some(x) = pkg.xml(&t)
     {
-        doc.styles = Arc::new(r.read_styles(&x));
+        let mut styles = r.read_styles(&x);
+        // Styles kept up to date with those of the template (`w:linkStyles`) that aren't from
+        // another one get those of Word's own.
+        if settings_xml.as_ref().is_some_and(|s| s.child("w:linkStyles").is_some_and(|e| e.on()) && s.child("w:attachedTemplate").is_none()) {
+            styles = word_template_styles(styles, &r.theme);
+        }
+        doc.styles = Arc::new(styles);
     } else {
         doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
     }
@@ -55,6 +62,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         doc.numbering = Arc::new(r.with_part(&t, |r| r.read_numbering(&x)));
     }
+    levels_to_one_style(Arc::make_mut(&mut doc.styles), &doc.numbering);
     let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
     let mut display_background = false;
@@ -64,6 +72,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             // Word keeps this in 16 bits: 65536 means 0, tabs with no width (measured in Word).
             settings.default_tab = e.int("w:val").map_or(720, |v| v as u16 as i32);
         }
+        settings.compress_punctuation = x.child("w:characterSpacingControl").and_then(|e| e.val()).is_some_and(|v| v.starts_with("compress"));
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
@@ -691,6 +700,8 @@ struct Reader<'a> {
     /// The document's own names for the theme's colours, `w:clrSchemeMapping`.
     color_names: Option<El>,
     fill_styles: Option<El>,
+    /// The theme's line styles (`a:lnStyleLst`).
+    line_styles: Option<El>,
     /// The theme's effect styles (`a:effectStyleLst`).
     effect_styles: Option<El>,
     /// The line of a chart's parts that have none of their own, by the theme.
@@ -739,6 +750,28 @@ fn word_default_chars(theme: &Theme) -> CharProps {
 /// `w:line="278"`, where 276 and 259 measure 1.15 and 1.08).
 fn word_default_para() -> ParaProps {
     ParaProps { space_after: Some(160), line: Some(LineSpacing::Multiple(278.0 / 240.0)), ..Default::default() }
+}
+
+/// `sheet` updated from Word's own template, which only has the default styles: the rest stay, as
+/// do the document's defaults (measured in Word).
+fn word_template_styles(sheet: StyleSheet, theme: &Theme) -> StyleSheet {
+    let mut styles = sheet.styles.clone();
+    for s in &mut styles {
+        match (s.kind, &*s.name) {
+            (StyleKind::Paragraph, "Normal") => {
+                s.chars = word_default_chars(theme);
+                s.para = ParaProps { space_before: Some(0), align: sheet.default_para.align.map(|_| Align::Left), ..word_default_para() };
+            }
+            (StyleKind::Table, "Normal Table") => {
+                s.chars = CharProps::default();
+                let cell_margins = Margins { left: Some(108), right: Some(108), top: Some(0), bottom: Some(0) };
+                s.table = Some(TableProps { cell_margins, ..Default::default() });
+                s.table_cond.clear();
+            }
+            _ => {}
+        }
+    }
+    StyleSheet::new(sheet.default_chars.clone(), sheet.default_para.clone(), styles)
 }
 
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
@@ -1897,7 +1930,8 @@ impl Reader<'_> {
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
                                     // (`rl` and `lr` are the strict names.)
-                                    Some("tbRl" | "tbRlV" | "rl" | "rlV") => TextDirection::TbRl,
+                                    Some("tbRl" | "rl") => TextDirection::TbRl,
+                                    Some("tbRlV" | "rlV") => TextDirection::TbRlV,
                                     Some("btLr" | "lr") => TextDirection::BtLr,
                                     Some("tbLrV" | "lrV") => TextDirection::TbLr,
                                     _ => TextDirection::Horizontal,
@@ -2624,7 +2658,7 @@ impl Reader<'_> {
         };
         let tstyle = vml_css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
+        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Arial".into());
         // Text goes between or along the lines of its type's path. What the type says of its text
         // holds for the shape's too: an arch's is kerned and fills it (measured in Word).
         let own = Self::vml_type(shape).and_then(|id| types.get(id));
@@ -2901,6 +2935,7 @@ impl Reader<'_> {
             let mut insets = vml_insets("");
             let mut v_align = VAlign::Top;
             let mut text_rot = 0.0;
+            let mut east_upright = false;
             if let Some(tb) = el.child("v:textbox") {
                 if let Some(ins) = tb.attr("inset") {
                     insets = vml_insets(ins);
@@ -2921,11 +2956,13 @@ impl Reader<'_> {
                 }
                 // Vertical text: `mso-layout-flow-alt` wins over `layout-flow` (vertical is
                 // top-to-bottom).
-                text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
+                let flow = css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow"));
+                text_rot = match flow {
                     Some("bottom-to-top") => 270.0,
-                    Some("vertical" | "top-to-bottom") => 90.0,
+                    Some("vertical" | "top-to-bottom" | "vertical-ideographic") => 90.0,
                     _ => 0.0,
                 };
+                east_upright = flow == Some("vertical-ideographic");
                 if let Some(content) = tb.child("w:txbxContent") {
                     let mut fs = FieldState::default();
                     this.read_blocks(content, &mut text, &mut fs, false);
@@ -2953,6 +2990,7 @@ impl Reader<'_> {
                 on_side: false,
                 canvas: None,
                 lines_rightwards: false,
+                east_upright,
                 upright: Upright::WithInsets,
                 clip: None,
                 text_rect: None,
@@ -3047,8 +3085,8 @@ impl Reader<'_> {
                     let ly2 = ((y2 - doy) / dsh - 0.5) * gh;
                     let (dx, dy) = apply_orient(orient, (lx1 + lx2) / 2.0, (ly1 + ly2) / 2.0);
                     let (pcx, pcy) = (gcx + dx, gcy + dy);
-                    let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
-                    let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
+                    let rw = (lx2 - lx1).abs() / gw0;
+                    let rh = (ly2 - ly1).abs() / gh0;
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
                     build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), lx2 < lx1, ly2 < ly1)
                 } else {
@@ -3788,7 +3826,7 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 let m0 = l - c / 2.0;
                 (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
             }
-            // Tints and shades mix with white and black in linear RGB (measured in Word).
+            // Tints and shades mix in linear RGB (measured in Word).
             "tint" | "shade" => {
                 for c in [&mut r, &mut g, &mut b] {
                     let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
@@ -3876,7 +3914,13 @@ impl Reader<'_> {
     /// Outline colour and width (points).
     fn dml_line(&self, sp_pr: Option<&El>, style: Option<&El>) -> (Option<u32>, f32) {
         let ln = sp_pr.and_then(|p| p.child("a:ln"));
-        let w = ln.and_then(|l| l.int("w")).map(|w| w as f32 / 12_700.0);
+        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
+        // The theme's one-based line style, or its last, gives the width and the shade of the
+        // style's colour that the shape doesn't have itself (measured in Word).
+        let r = style.and_then(|s| s.child("a:lnRef"));
+        let idx = r.and_then(|r| r.int("idx")).unwrap_or(0) as usize;
+        let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
+        let w = ln.and_then(width).or_else(|| themed.and_then(width));
         if let Some(l) = ln {
             if l.child("a:noFill").is_some() {
                 return (None, 0.0);
@@ -3888,11 +3932,10 @@ impl Reader<'_> {
                 return (self.dml_color(f, None), w.unwrap_or(0.75));
             }
         }
-        if let Some(r) = style.and_then(|s| s.child("a:lnRef")) {
-            let idx = r.int("idx").unwrap_or(0);
-            if idx > 0 {
-                return (self.dml_color(r, None), w.unwrap_or([0.5, 0.75, 1.5][(idx as usize - 1).min(2)]));
-            }
+        if let Some(r) = r.filter(|_| idx > 0) {
+            let color = self.dml_color(r, None);
+            let shaded = themed.and_then(|l| l.child("a:solidFill")).and_then(|f| self.dml_color(f, color));
+            return (shaded.or(color), w.unwrap_or([0.5, 0.75, 1.5][(idx - 1).min(2)]));
         }
         (None, 0.0)
     }
@@ -4106,6 +4149,7 @@ impl Reader<'_> {
                     _ => 0.0,
                 };
                 part.effects.lines_rightwards = b.attr("vert") == Some("mongolianVert");
+                part.effects.east_upright = b.attr("vert") == Some("eaVert");
                 if matches!(b.attr("upright"), Some("1" | "true")) {
                     part.effects.upright = Upright::InsideInsets;
                 }
@@ -4294,6 +4338,42 @@ impl Reader<'_> {
             _ => [0.0; 4],
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
+    }
+}
+
+/// A list level numbers one paragraph style: the one it names if that one is on it, or else the first
+/// that is. The others, but for ones based on it in the same list, only get its indents (measured in
+/// Word).
+fn levels_to_one_style(styles: &mut StyleSheet, numbering: &Numbering) {
+    let level = |s: &Style| {
+        let nr = s.para.numbering.flatten().filter(|_| s.kind == StyleKind::Paragraph)?;
+        Some((numbering.resolved_abstract(numbering.abstract_of(nr.num_id)).map_or(i32::MIN ^ nr.num_id, |a| a.id), nr.level))
+    };
+    let mut owners: HashMap<(i32, u8), &Style> = HashMap::new();
+    for s in &styles.styles {
+        let Some(at) = level(s) else { continue };
+        let named = numbering.abstract_num(at.0).and_then(|a| a.levels.iter().find(|l| l.ilvl == at.1)).is_some_and(|l| l.p_style.as_ref() == Some(&s.id));
+        if named {
+            owners.insert(at, s);
+        } else {
+            owners.entry(at).or_insert(s);
+        }
+    }
+    let lost: Vec<(usize, ParaProps)> = (styles.styles.iter().enumerate())
+        .filter_map(|(i, s)| {
+            let owner = owners[&level(s)?];
+            if styles.chain(&s.id).iter().any(|b| b.id == owner.id && b.para.numbering == s.para.numbering) {
+                return None;
+            }
+            let nr = s.para.numbering.flatten()?;
+            let mut para = numbering.level(nr.num_id, nr.level).map(|l| l.para.clone()).unwrap_or_default();
+            para.merge_from(&s.para);
+            para.numbering = Some(None);
+            Some((i, para))
+        })
+        .collect();
+    for (i, para) in lost {
+        styles.styles[i].para = para;
     }
 }
 

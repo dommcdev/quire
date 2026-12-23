@@ -303,6 +303,19 @@ impl Ctx<'_> {
                         location: None,
                     })
                     .collect();
+                if st.upright {
+                    // Each letter is turned back around its middle.
+                    for (g, (_, gx, _, adv, _)) in glyphs.iter().zip(&run.glyphs) {
+                        let (mx, my) = (x + dx + (gx + adv / 2.0) * sx, base + dy - st.middle());
+                        s.push_transform(&Transform::from_row(0.0, -1.0, 1.0, 0.0, mx - my, my + mx));
+                        let back = Transform::from_row(0.0, 1.0, -1.0, 0.0, my + mx, my - mx);
+                        s.set_fill(fill(back));
+                        s.set_stroke(stroke(back));
+                        s.draw_glyphs(Point::from_xy(mx - adv / 2.0, my + st.middle()), std::slice::from_ref(g), font.clone(), text, size, outlined);
+                        s.pop();
+                    }
+                    continue;
+                }
                 let skew = run.skew;
                 let need_xform = skew != 0.0 || (sx - 1.0).abs() > 0.005;
                 if need_xform {
@@ -510,6 +523,7 @@ impl Ctx<'_> {
                 draw_halo(s, &halo, pp.x, baseline);
             }
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+                let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
                 if let Some(c) = st.highlight
@@ -918,7 +932,15 @@ impl Ctx<'_> {
                         && let Some(l) = part.line
                     {
                         let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects) };
-                        match quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw) {
+                        let dashes = quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw);
+                        if !heads.is_empty()
+                            && let Some(shaft) = shaft(dashes.as_deref().unwrap_or(std::slice::from_ref(&points)), lw)
+                        {
+                            let heads = heads.iter().map(|h| clockwise(h.points.clone()));
+                            fill_outlines(s, [px, py], shaft.into_iter().chain(heads), l, FillRule::NonZero);
+                            continue;
+                        }
+                        match dashes {
                             None => draw_poly(s, [px, py], &points, c.closed, None, Some((l, lw))),
                             Some(dashes) => dashes.iter().for_each(|seg| draw_poly(s, [px, py], seg, false, None, Some((l, lw)))),
                         }
@@ -1036,7 +1058,32 @@ fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], closed: bool
 }
 
 /// Outlines filled together, with holes where they overlap.
-fn draw_compound(s: &mut Surface, [px, py]: [f32; 2], outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32) {
+fn draw_compound(s: &mut Surface, at: [f32; 2], outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32) {
+    fill_outlines(s, at, outlines.map(<[_]>::to_vec), color, FillRule::EvenOdd);
+}
+
+/// The outlines of straight strokes `width` wide, to fill as one with their arrow heads as Word
+/// does: viewers draw a thin stroke heavier. `None` if some have a corner.
+fn shaft(lines: &[Vec<[f32; 2]>], width: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+    let outline = |line: &Vec<[f32; 2]>| {
+        let &[a, b] = &line[..] else { return None };
+        let k = width / 2.0 / (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-3);
+        let (dx, dy) = ((a[1] - b[1]) * k, (b[0] - a[0]) * k);
+        Some(clockwise(vec![[a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy], [b[0] - dx, b[1] - dy], [a[0] - dx, a[1] - dy]]))
+    };
+    lines.iter().map(outline).collect()
+}
+
+/// An outline in the direction that lets several be filled as one where they overlap.
+fn clockwise(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    let next = points.iter().cycle().skip(1);
+    if points.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>() < 0.0 {
+        points.reverse();
+    }
+    points
+}
+
+fn fill_outlines(s: &mut Surface, [px, py]: [f32; 2], outlines: impl Iterator<Item = Vec<[f32; 2]>>, color: u32, rule: FillRule) {
     let mut pb = PathBuilder::new();
     for c in outlines.filter(|c| c.len() >= 3) {
         pb.move_to(px + c[0][0], py + c[0][1]);
@@ -1047,7 +1094,7 @@ fn draw_compound(s: &mut Surface, [px, py]: [f32; 2], outlines: &mut dyn Iterato
     }
     if let Some(path) = pb.finish() {
         let (paint, opacity) = paint(color);
-        s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
+        s.set_fill(Some(Fill { paint, opacity, rule }));
         s.set_stroke(None);
         s.draw_path(&path);
     }

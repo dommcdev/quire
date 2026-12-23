@@ -178,6 +178,27 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
     if s.is_empty() || st.hidden {
         return;
     }
+    if st.upright {
+        // Letters that stand upright on a turned page: each is turned back around its middle.
+        let side = DrawStyle { upright: false, ..st.clone() };
+        let step = st.size * st.scale_x + st.letter_spacing;
+        for (i, c) in s.chars().enumerate() {
+            let left = x + step * i as f32;
+            // Brackets and dashes run along the text anyway.
+            if matches!(c, '（' | '）' | '「'..='』' | '〈'..='》' | '【' | '】' | '〔'..='〗' | '［' | '］' | '｛' | '｝' | 'ー' | '〜' | '～' | '：' | '；') {
+                frag_marked(c.encode_utf8(&mut [0; 4]), &side, left, 0.0, baseline, k, &[], &[], out);
+                continue;
+            }
+            // Commas and full stops go to the upper right.
+            let (dx, dy) = if matches!(c, '、' | '。' | '，' | '．') { (0.55, -0.55) } else { (0.0, 0.0) };
+            let (half, em) = (st.size, st.size);
+            let mut letter = Vec::new();
+            frag_marked(c.encode_utf8(&mut [0; 4]), &side, half + (dx - 0.5) * em, 0.0, half + st.middle() + dy * em, k, &[], &[], &mut letter);
+            let (mx, my) = (left + em / 2.0, baseline - st.middle());
+            out.push(el().absolute((mx - half) * k, (my - half) * k).size(2.0 * half * k, 2.0 * half * k).rotate(-std::f32::consts::FRAC_PI_2).children(letter).inert());
+        }
+        return;
+    }
     let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
     let mut ts = TextStyle::new(st.size * k, if st.bold { 700.0 } else { 400.0 }).family(Family::Named(st.family)).lh(lh * k);
     if st.italic {
@@ -354,6 +375,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             out.extend(halo_el(&halo, pp.x, baseline, k));
         }
         for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+            let baseline = baseline - f.rise;
             let st = &sh.styles[f.style as usize];
             let x = pp.x + f.x;
             if let Some(c) = st.highlight

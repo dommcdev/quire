@@ -799,6 +799,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             }
             match c.text_dir {
                 TextDirection::TbRl => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRl\"/>".into())),
+                TextDirection::TbRlV => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRlV\"/>".into())),
                 TextDirection::BtLr => k.push(("w:textDirection", "<w:textDirection w:val=\"btLr\"/>".into())),
                 TextDirection::TbLr => k.push(("w:textDirection", "<w:textDirection w:val=\"tbLrV\"/>".into())),
                 TextDirection::Horizontal => {}
@@ -2936,8 +2937,9 @@ fn default_settings(doc: &Document) -> String {
     if st.reflow_track_bottom_word {
         compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
     }
+    let spacing = if st.compress_punctuation { "compressPunctuation" } else { "doNotCompress" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}</w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
     )
 }
 
