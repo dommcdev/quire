@@ -146,15 +146,16 @@ impl Ctx<'_> {
         let bytes = &m.data;
         let data: krilla::Data = bytes.to_vec().into();
         // By content: names and MIME types in documents aren't reliable.
+        // Only JPEGs are smoothed when enlarged (measured in Word).
         let raster = |r: Option<(u32, u32, Vec<u8>)>| r.map(|(w, h, px)| Image::from_rgba8(px, w, h));
         let img = if bytes.starts_with(b"\x89PNG") {
-            Image::from_png(data, true).ok()
+            Image::from_png(data, false).ok()
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
             Image::from_jpeg(data, true).ok()
         } else if bytes.starts_with(b"GIF8") {
-            Image::from_gif(data, true).ok()
+            Image::from_gif(data, false).ok()
         } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-            Image::from_webp(data, true).ok()
+            Image::from_webp(data, false).ok()
         } else if quire_formats::metafile::is_metafile(bytes) {
             raster(quire_formats::metafile::raster_fallback(bytes, 4.0, 3000))
         } else if &*m.mime == "image/svg+xml" || bytes.windows(4).take(512).any(|w| w == b"<svg") {
