@@ -1131,7 +1131,7 @@ impl Engine {
         }
         // Line heights depend on this document setting; shaped paragraphs cached under the other
         // rule are stale.
-        let old = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+        let old = doc.settings.no_compat_mode || doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
         let heights = (old && doc.settings.suppress_top_spacing_wp, old && doc.settings.no_leading);
         if (self.shaper.wp_line_height, self.shaper.no_leading) != heights {
             (self.shaper.wp_line_height, self.shaper.no_leading) = heights;

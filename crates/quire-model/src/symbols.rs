@@ -941,6 +941,16 @@ pub fn symbol_ascent(font: &str) -> Option<f32> {
     }
 }
 
+/// A symbol font's descent (em, `hhea`), which with WordPerfect line heights tells how much of the
+/// line is above its label (measured in Word).
+pub fn symbol_descent(font: &str) -> Option<f32> {
+    match font.to_ascii_lowercase().as_str() {
+        "symbol" => Some(450.0 / 2048.0),
+        "wingdings" | "wingdings 2" | "wingdings 3" => Some(432.0 / 2048.0),
+        _ => None,
+    }
+}
+
 /// Whether `font` is one of the symbol fonts this module knows (Symbol, Wingdings 1–3).
 pub fn is_symbol_font(font: &str) -> bool {
     widths(font).is_some()
