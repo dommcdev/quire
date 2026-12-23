@@ -493,7 +493,7 @@ impl Ctx<'_> {
                 if let Some((media, h)) = &label.picture {
                     self.draw_image(s, media, pp.x + lx, baseline - h, label.width, *h, [0.0; 4], &Default::default());
                 }
-                self.text(s, &label.text, &label.style, pp.x + lx, baseline);
+                self.text(s, &label.text, &label.style, pp.x + lx + label.dx, baseline);
                 self.underline(s, &label.style, &[(*lx, label.width)], pp.x, baseline);
                 if let Some((x, w)) = quire_layout::label_strike(&pl) {
                     self.strike(s, &label.style, pp.x + x, w, baseline);

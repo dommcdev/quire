@@ -333,7 +333,13 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
-    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
+    // The stand-in is where the symbol font has its glyph, and as large.
+    let ink = symbol.filter(|_| picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::bullet_ink(f, raw.chars().next()?));
+    let dx = ink.map_or(0.0, |ink| {
+        let size = style.size;
+        eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))
+    });
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width, dx })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
