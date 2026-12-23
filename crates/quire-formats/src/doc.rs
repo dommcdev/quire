@@ -1714,7 +1714,7 @@ impl Ctx<'_> {
             let color = rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000);
             ShapeShadow { outline: shape.line_w >= 19_050, ..ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), color) }
         });
-        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, ..Default::default() };
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, upright: Upright::WithInsets, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
         let (v_align, anchor) = match shape.text_anchor {
             1 | 4 => (VAlign::Center, "ctr"),

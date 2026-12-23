@@ -766,7 +766,8 @@ fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
 }
 
 /// The room an aligned VML shape takes beyond its box, or that box on its side: up to the bounds of
-/// what's drawn, outline included but not its shadow, in whole pixels of 0.75pt (measured in Word).
+/// what's drawn, outline included and, but for WordArt, its shadow, in whole pixels of 0.75pt
+/// (measured in Word).
 fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> Option<[f32; 4]> {
     let [part] = &d.parts[..] else { return None };
     if !d.is_vml() {
@@ -784,6 +785,9 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
         for i in 0..4 {
             room[i] = room[i].max(((past[i] + half - 0.01) / 0.75).ceil() * 0.75);
         }
+    }
+    if let Some(s) = part.effects.shadow.filter(|_| part.effects.text_path.is_none()) {
+        room = std::array::from_fn(|i| room[i] + s.room()[i]);
     }
     Some(room)
 }
@@ -1564,10 +1568,35 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             pw *= r - l;
             ph *= b - t;
         }
-        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         // Text sits inside the outline too: half its width adds to each inset (Word).
         let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
-        let ins = part.insets.map(|i| i + half);
+        let mut ins = part.insets.map(|i| i + half);
+        // Text is upside down in a shape mirrored top to bottom, unless it stays upright (measured
+        // in Word).
+        let mut text_turn = part.rot + if part.flip_v { 180.0 } else { 0.0 };
+        let quarters = ((part.rot.rem_euclid(360.0) + 45.0) / 90.0) as usize % 4;
+        if part.effects.upright == Upright::InsideInsets && !part.fit_text {
+            text_turn = 0.0;
+            if quarters % 2 == 1 {
+                let (iw, ih) = (pw - ins[0] - ins[2], ph - ins[1] - ins[3]);
+                (px, py) = (px + ins[0] + (iw - ih) / 2.0, py + ins[1] + (ih - iw) / 2.0);
+                (pw, ph, ins) = (ih, iw, [0.0; 4]);
+            }
+        } else if part.effects.upright == Upright::WithInsets && !part.fit_text {
+            let (bx, by, bw, bh) = (x + rx * w, y + ry * h, rw * w, rh * h);
+            ins = [ins[0] + px - bx, ins[1] + py - by, ins[2] + bx + bw - px - pw, ins[3] + by + bh - py - ph];
+            if part.flip_h {
+                ins.swap(0, 2);
+            }
+            if part.flip_v {
+                ins.swap(1, 3);
+            }
+            ins.rotate_right(quarters);
+            (pw, ph) = if quarters % 2 == 1 { (bh, bw) } else { (bw, bh) };
+            (px, py) = (bx + (bw - pw) / 2.0, by + (bh - ph) / 2.0);
+            text_turn = 0.0;
+        }
+        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let iw = (pw - ins[0] - ins[2]).max(4.0);
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
@@ -1680,10 +1709,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             false => (px + ins[0], py + ins[1]),
         };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
-        let rot = part.rot + if turned { part.text_rot } else { 0.0 };
+        let rot = text_turn + if turned { part.text_rot } else { 0.0 };
         // Text past the bottom inset, or the side one the lines of turned text end at, is cut off
         // there (measured in Word).
-        let past = part.rot == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height;
+        let past = text_turn == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height;
         let bottom = (past && !turned).then_some(oy + avail);
         let sides = (past && turned).then(|| {
             if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] }
@@ -1986,7 +2015,7 @@ fn layout_unpaged_impl(
                         items.push(offset(&item, x - fr.ox, y - fr.oy));
                     }
                     if tf.wrap != "none" {
-                        box_excl.push(Excl {
+                        let ex = Excl {
                             x0: x - tf.h_space - reach_l,
                             y0: y - tf.v_space,
                             x1: x + frame_width + tf.h_space + reach_r,
@@ -1994,7 +2023,15 @@ fn layout_unpaged_impl(
                             full: tf.wrap == "notBeside",
                             side: WrapSide::BothSides,
                             poly: false,
-                        });
+                        };
+                        // The body goes around it, but the header's or footer's own text only does
+                        // from Word 2013 on (measured in Word).
+                        if let Some(out) = hf_excl.as_deref_mut() {
+                            out.0.push(ex);
+                        }
+                        if !tf.legacy {
+                            box_excl.push(ex);
+                        }
                     }
                     skip_until = end;
                     continue;
@@ -3316,7 +3353,7 @@ impl<'a> Paginator<'a> {
             };
             let floats = hf.blocks.iter().any(|b| match b {
                 Block::Table(t) => t.props.float.is_some() || t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks).filter_map(|b| b.as_para()).any(|p| wraps(p, true)),
-                Block::Para(p) => wraps(p, false),
+                Block::Para(p) => wraps(p, false) || TextFrame::of(self.doc, p, true).is_some(),
             });
             if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);

@@ -225,6 +225,19 @@ pub struct ShapeEffects {
     pub canvas: Option<[f32; 2]>,
     /// The lines of its turned text stack rightwards (`mongolianVert`).
     pub lines_rightwards: bool,
+    pub upright: Upright,
+}
+
+/// Whether text stays upright in a shape that's turned or mirrored (measured in Word).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Upright {
+    /// It turns with the shape, and is upside down in one mirrored top to bottom.
+    #[default]
+    No,
+    /// Only its box turns, by quarters, and the insets with it (VML text boxes).
+    WithInsets,
+    /// Only the box inside its insets turns, by quarters (`bodyPr upright`).
+    InsideInsets,
 }
 
 /// How VML WordArt's text fills its shape (`v:textpath`).
@@ -410,6 +423,14 @@ impl ShapeShadow {
         (x + self.ax * (w - sw) + self.dx, y + self.ay * (h - sh) + self.dy, sw, sh)
     }
 
+    /// How far an unscaled one reaches past the left, top, right and bottom of its object.
+    pub fn room(&self) -> [f32; 4] {
+        if (self.sx, self.sy, self.skew, self.recede) != (1.0, 1.0, [0.0; 2], [0.0; 2]) {
+            return [0.0; 4];
+        }
+        [-self.dx, -self.dy, self.dx, self.dy].map(|d| d.max(0.0))
+    }
+
     /// Maps a local point `(px, py)` inside a `w × h` shape into the shadow's local space.
     pub fn transform_point(&self, px: f32, py: f32, w: f32, h: f32) -> [f32; 2] {
         let ox = self.ax * w;
@@ -502,17 +523,17 @@ impl ImageAdjust {
         let duo = self.duotone.map(|[d, l]| [d.0, l.0].map(|v| [((v >> 16) & 255) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32]));
         for p in px.chunks_exact_mut(4) {
             let mut rgb = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
-            let luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+            let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
             if let Some([d, l]) = duo {
                 rgb = std::array::from_fn(|i| (d[i] + (l[i] - d[i]) * luma) / 255.0);
             } else if self.gray {
                 rgb = [luma; 3];
             }
             for v in &mut rgb {
-                // Contrast about mid grey, then brightness toward white or black.
-                *v = if c >= 0.0 { (*v - 0.5) / (1.0 - c).max(0.01) + 0.5 } else { (*v - 0.5) * (1.0 + c) + 0.5 };
-                *v = if b >= 0.0 { *v + (1.0 - *v) * b } else { *v * (1.0 + b) };
-                *v = v.clamp(0.0, 1.0);
+                // Contrast about mid grey, with half the brightness added before it and half after
+                // (measured in Word).
+                let gain = if c >= 0.0 { 1.0 / (1.0 - c).max(0.01) } else { 1.0 + c };
+                *v = ((*v + b / 2.0 - 0.5) * gain + 0.5 + b / 2.0).clamp(0.0, 1.0);
             }
             for i in 0..3 {
                 p[i] = (rgb[i] * 255.0).round() as u8;

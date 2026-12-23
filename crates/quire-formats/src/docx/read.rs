@@ -2371,52 +2371,7 @@ impl Reader<'_> {
         let len = |k: &str| get(k).and_then(units::parse_length_twips).map(units::twips_to_emu);
         let cx = len("width").or_else(|| c.int("w:dxaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
         let cy = len("height").or_else(|| c.int("w:dyaOrig").filter(|&v| v > 0).map(|v| units::twips_to_emu(v as i32)))?;
-        let anchor = (get("position") == Some("absolute")).then(|| {
-            let rel = |k: &str, para: AnchorRel| match get(k) {
-                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
-                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
-                Some("inner-margin-area") => AnchorRel::InsideMargin,
-                Some("outer-margin-area") => AnchorRel::OutsideMargin,
-                Some("page") => AnchorRel::Page,
-                Some("margin") => AnchorRel::Margin,
-                Some("text") => para,
-                _ => para,
-            };
-            let wrap = match shape.find("w10:wrap").and_then(|w| w.attr("type")) {
-                Some("topAndBottom") => Wrap::TopBottom,
-                Some("tight") => Wrap::Tight,
-                Some("through") => Wrap::Through,
-                Some("square") => Wrap::Square,
-                _ => Wrap::None,
-            };
-            let wrap_polygon = shape.attr("wrapcoords").and_then(parse_vml_wrapcoords);
-            let wrap_side = match shape.find("w10:wrap").and_then(|w| w.attr("side")) {
-                Some("left") => WrapSide::Left,
-                Some("right") => WrapSide::Right,
-                Some("largest") => WrapSide::Largest,
-                _ => WrapSide::BothSides,
-            };
-            Anchor {
-                wrap,
-                wrap_side,
-                behind: get("z-index").is_some_and(|z| z.starts_with('-')),
-                height: vml_height(get("z-index")),
-                x: len("margin-left").or(len("left")).unwrap_or(0),
-                y: len("margin-top").or(len("top")).unwrap_or(0),
-                rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
-                rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
-                dist: [
-                    len("mso-wrap-distance-top").unwrap_or(0),
-                    len("mso-wrap-distance-bottom").unwrap_or(0),
-                    len("mso-wrap-distance-left").unwrap_or(0),
-                    len("mso-wrap-distance-right").unwrap_or(0),
-                ],
-                wrap_polygon,
-                allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                ..Default::default()
-            }
-        });
+        let anchor = vml_anchor(shape, &style, 0, 0);
         let alt = shape.attr("alt").or_else(|| data.attr("o:title")).filter(|s| !s.is_empty()).map(Into::into);
         // Crops are fractions, or 1/65536ths with an "f" suffix.
         let crop = ["cropleft", "croptop", "cropright", "cropbottom"].map(|n| {
@@ -2438,7 +2393,7 @@ impl Reader<'_> {
         });
         // The picture shows its fill through transparent parts, but never its outline (measured in Word).
         let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
-        let adjust = ImageAdjust { transparency: 0.0, back, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| (g - 1.0).clamp(-1.0, 1.0)), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        let adjust = ImageAdjust { transparency: 0.0, back, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2807,14 +2762,12 @@ impl Reader<'_> {
                     };
                 }
                 // Vertical text: `mso-layout-flow-alt` wins over `layout-flow` (vertical is
-                // top-to-bottom). Rotated boxes keep their horizontal text (Word's rotation alone).
-                if rot == 0.0 {
-                    text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
-                        Some("bottom-to-top") => 270.0,
-                        Some("vertical" | "top-to-bottom") => 90.0,
-                        _ => 0.0,
-                    };
-                }
+                // top-to-bottom).
+                text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
+                    Some("bottom-to-top") => 270.0,
+                    Some("vertical" | "top-to-bottom") => 90.0,
+                    _ => 0.0,
+                };
                 if let Some(content) = tb.child("w:txbxContent") {
                     let mut fs = FieldState::default();
                     this.read_blocks(content, &mut text, &mut fs, false);
@@ -2839,6 +2792,7 @@ impl Reader<'_> {
                 on_side: false,
                 canvas: None,
                 lines_rightwards: false,
+                upright: Upright::WithInsets,
             };
 
             ShapePart {
@@ -3405,8 +3359,8 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
     }
 
-    /// A blip's colour effects: transparency, brightness/contrast (Word 2010's or the older
-    /// luminance), greyscale and duotone recolouring.
+    /// A blip's colour effects: transparency, luminance, greyscale and duotone recolouring. (Word
+    /// 2010's own ones are in the picture already; measured in Word.)
     fn blip_adjust(&self, blip: &El) -> ImageAdjust {
         let pct = |e: &El, n: &str| e.int(n).unwrap_or(0) as f32 / 100_000.0;
         let mut a = ImageAdjust::default();
@@ -3415,9 +3369,6 @@ impl Reader<'_> {
         }
         if let Some(l) = blip.child("a:lum") {
             (a.bright, a.contrast) = (pct(l, "bright"), pct(l, "contrast"));
-        }
-        if let Some(bc) = blip.find("a14:brightnessContrast") {
-            (a.bright, a.contrast) = (pct(bc, "bright"), pct(bc, "contrast"));
         }
         a.gray = blip.child("a:grayscl").is_some();
         if let Some(d) = blip.child("a:duotone") {
@@ -3993,6 +3944,9 @@ impl Reader<'_> {
                     _ => 0.0,
                 };
                 part.effects.lines_rightwards = b.attr("vert") == Some("mongolianVert");
+                if matches!(b.attr("upright"), Some("1" | "true")) {
+                    part.effects.upright = Upright::InsideInsets;
+                }
             }
         }
         Some(part)
@@ -4223,7 +4177,8 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
         return None;
     }
     let wrap_el = el.find("w10:wrap");
-    let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+    // (Word doesn't go by `w10:wrap`'s `anchorx` and `anchory`.)
+    let rel = |k: &str, text: AnchorRel| match css_get(style, k) {
         Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
         Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
         Some("inner-margin-area") => AnchorRel::InsideMargin,
@@ -4231,9 +4186,8 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
         Some("page") => AnchorRel::Page,
         Some("margin") => AnchorRel::Margin,
         Some("column") => AnchorRel::Column,
-        Some("text" | "paragraph") => AnchorRel::Paragraph,
         Some("line") => AnchorRel::Line,
-        _ => fallback,
+        _ => text,
     };
     let align = |k: &str| match css_get(style, k) {
         Some("center") => Some(PosAlign::Center),
@@ -4295,8 +4249,8 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
             height: vml_height(css_get(style, "z-index")),
         x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
         y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
-        rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
-        rel_y: rel("mso-position-vertical-relative", "anchory", AnchorRel::Paragraph),
+        rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
+        rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
         align_x: align("mso-position-horizontal"),
         align_y: align("mso-position-vertical"),
         dist,
@@ -4313,9 +4267,11 @@ fn vml_css(s: Option<&str>) -> Vec<(String, String)> {
 }
 
 /// The room Word gives a legacy floating shape's outline: the half of it outside the box, in whole
-/// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6; measured in Word).
+/// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6), and its shadow's
+/// reach (measured in Word).
 pub(crate) fn outline_pad(part: &ShapePart) -> [f32; 4] {
-    [if part.line.is_some() { (part.line_w / 1.5).ceil() * 0.75 } else { 0.0 }; 4]
+    let outline = if part.line.is_some() { (part.line_w / 1.5).ceil() * 0.75 } else { 0.0 };
+    part.effects.shadow.map_or([0.0; 4], |s| s.room()).map(|s| outline + s)
 }
 
 /// The room Word leaves around an in-line group with text in it, `w`×`h` points: for outlines that
