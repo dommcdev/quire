@@ -38,6 +38,23 @@ fn boxes(runs: &[(&str, CharProps)], mark: CharProps) -> (Vec<Option<[f32; 4]>>,
 }
 
 #[test]
+fn a_narrow_gradient_fragment_cannot_be_its_own_neighbour() {
+    let out = Engine::new().layout(&doc(&[("H", filled())], CharProps::default()));
+    let mut pl = out.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Para(p) => Some(p.layout.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let pl = Arc::make_mut(&mut pl);
+    pl.frags[0].w = 0.02;
+    let [l, _, r, _] = gradient_box(pl, &pl.frags[0]).unwrap();
+    assert!((r - l - 0.02).abs() < 0.001);
+}
+
+#[test]
 fn a_gradient_goes_across_all_its_neighbouring_text() {
     let plain = CharProps { fonts: Fonts::all("Calibri"), size: Some(96), ..Default::default() };
     let bold = CharProps { bold: Some(true), ..filled() };

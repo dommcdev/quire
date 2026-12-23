@@ -275,8 +275,6 @@ impl Ctx<'_> {
         // Copies (shadows, relief) are drawn as glyph outlines, so they add no text to the text layer.
         // The paints are asked for with what puts something on the page into the glyphs' space.
         let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: &dyn Fn(Transform) -> Option<Fill>, stroke: &dyn Fn(Transform) -> Option<Stroke>, outlined: bool| {
-            s.set_fill(fill(Transform::identity()));
-            s.set_stroke(stroke(Transform::identity()));
             for run in &runs {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
@@ -308,6 +306,9 @@ impl Ctx<'_> {
                     s.pop();
                     s.pop();
                 } else {
+                    // A preceding fallback run may have used a synthetic slant.
+                    s.set_fill(fill(Transform::identity()));
+                    s.set_stroke(stroke(Transform::identity()));
                     s.draw_glyphs(Point::from_xy(x + dx + x0, base + dy), &glyphs, font, text, size, outlined);
                 }
             }
@@ -508,7 +509,9 @@ impl Ctx<'_> {
                 let t = f.text(sh);
                 let across = quire_layout::gradient_box(&pl, f).map(|[l, t, r, b]| [pp.x + l, baseline + t, pp.x + r, baseline + b]);
                 self.text_across(s, &t, st, x, baseline, across);
-                self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
+                if st.underline != Underline::None {
+                    self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
+                }
                 for m in quire_layout::emphasis_marks(&pl, f) {
                     let mut pb = PathBuilder::new();
                     for (i, p) in m.points.iter().enumerate() {
@@ -798,23 +801,24 @@ impl Ctx<'_> {
 
     /// The picture filling a part whose unturned box is `(x, y, w, h)`, inside its outline.
     #[allow(clippy::too_many_arguments)]
-    fn picture_fill(&mut self, s: &mut Surface, media: &Arc<str>, part: &quire_model::ShapePart, x: f32, y: f32, w: f32, h: f32) {
+    fn picture_fill(&mut self, s: &mut Surface, media: &Arc<str>, part: &quire_model::ShapePart, paths: &[Vec<quire_layout::geom::Contour>], x: f32, y: f32, w: f32, h: f32) {
         let fill = part.effects.picture;
         let ([fx, fy, fw, fh], (rot, flip_h, flip_v)) = quire_layout::geom::picture_frame(part, w, h);
         let (fx, fy) = (x + fx, y + fy);
         let mut pb = PathBuilder::new();
-        for c in quire_layout::geom::part_paths(part, w, h).iter().flatten().filter(|c| c.fill && c.points.len() >= 3) {
+        for c in paths.iter().flatten().filter(|c| c.fill && c.points.len() >= 3) {
             pb.move_to(x + c.points[0][0], y + c.points[0][1]);
             for p in &c.points[1..] {
                 pb.line_to(x + p[0], y + p[1]);
             }
             pb.close();
         }
-        let outline = pb.finish();
+        // A stroke-only shape has no area for a stretched or tiled picture.
+        let Some(outline) = pb.finish() else { return };
         if let Some(tile) = fill.tile {
             // A pattern's tile has a unit for each of its pixels, as Word's do: viewers round them alike.
             let k = if tile.on_page { 16.0 / tile.size[0] } else { 1.0 };
-            let (Some(path), Some(img), Some(size)) = (outline, self.image(media), Size::from_wh(tile.size[0] * k, tile.size[1] * k)) else { return };
+            let (Some(img), Some(size)) = (self.image(media), Size::from_wh(tile.size[0] * k, tile.size[1] * k)) else { return };
             let mut builder = s.stream_builder();
             let mut one = builder.surface();
             one.draw_image(img, size);
@@ -836,15 +840,14 @@ impl Ctx<'_> {
             let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
             s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
             s.set_stroke(None);
-            s.draw_path(&path);
+            s.draw_path(&outline);
             return;
         }
         let adjust = quire_model::ImageAdjust { rot, flip_h, flip_v, transparency: fill.transparency, ..Default::default() };
         // An unturned rectangle needs no clip.
         let plain = part.rot == 0.0 && fill.inset.iter().all(|v| *v >= 0.0) && matches!(&part.geom, quire_model::Geom::Preset(n, _) if &**n == "rect");
-        let clip = outline.filter(|_| !plain);
-        if let Some(c) = &clip {
-            s.push_clip_path(c, &FillRule::NonZero);
+        if !plain {
+            s.push_clip_path(&outline, &FillRule::NonZero);
         }
         let [l, t, r, b] = fill.inset;
         // (The picture turns about the box's centre, so an uneven inset turns with it.)
@@ -856,7 +859,7 @@ impl Ctx<'_> {
         if iw > 0.0 && ih > 0.0 {
             self.draw_image(s, media, cx - iw / 2.0, cy - ih / 2.0, iw, ih, fill.crop, &adjust);
         }
-        if clip.is_some() {
+        if !plain {
             s.pop();
         }
     }
@@ -875,7 +878,7 @@ impl Ctx<'_> {
             }
             draw_shadow(s, part, px, py, pw, ph);
             if let Some(m) = &part.image {
-                self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
+                self.picture_fill(s, m, part, &paths, px, py, pw.max(0.1), ph.max(0.1));
             }
             let gradient = quire_layout::geom::painted_gradient(part);
             for mut contours in paths {

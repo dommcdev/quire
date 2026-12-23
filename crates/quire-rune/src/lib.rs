@@ -238,14 +238,15 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         out.push(e);
         return;
     }
-    if let Some(stroke) = &fx.stroke {
+    if let Some(stroke) = fx.stroke.as_ref().filter(|s| s.alpha > 0.0) {
         let o = stroke.width / 2.0;
-        let col = rgb(stroke.color.unwrap_or(st.color));
+        let col = rgb(stroke.color.unwrap_or(st.color)).alpha(stroke.alpha.clamp(0.0, 1.0));
         for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
             out.push(make(dx, dy, col));
         }
     }
-    let mut e = make(0.0, 0.0, rgb(fx.fill.as_ref().map_or(st.color, |f| f.color)));
+    let col = fx.fill.as_ref().map_or_else(|| rgb(st.color), |f| rgb(f.color).alpha(f.alpha.clamp(0.0, 1.0)));
+    let mut e = make(0.0, 0.0, col);
     if !misspelled.is_empty() || !grammar.is_empty() {
         e = e.text_decorations(proof_marks(misspelled, grammar, k));
     }
@@ -366,7 +367,9 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 list.iter().filter(|&&(a, b)| a < fb && b > fa && marks.typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
             };
             frag_marked(s, st, x, f.w, baseline, k, &clip(&marks.misspelled), &clip(&marks.grammar), out);
-            underline(st, &quire_layout::underline_spans(pl, f, st.underline), pp.x, baseline, k, out);
+            if st.underline != Underline::None {
+                underline(st, &quire_layout::underline_spans(pl, f, st.underline), pp.x, baseline, k, out);
+            }
             for m in quire_layout::emphasis_marks(pl, f) {
                 let pts: Vec<[f32; 2]> = m.points.iter().map(|p| [p[0] * k, p[1] * k]).collect();
                 let col = rgb(st.color);
@@ -565,7 +568,9 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
         let lw = (part.line_w * k).max(0.75);
         shadow_els(part, px, py, pw, ph, k, out);
-        if let Some(media) = &part.image {
+        if let Some(media) = &part.image
+            && paths.iter().flatten().any(|c| c.fill && c.points.len() >= 3)
+        {
             out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
         let gradient = quire_layout::geom::painted_gradient(part);
@@ -621,9 +626,9 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
 #[allow(clippy::too_many_arguments)]
 fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
     let fill = part.effects.picture;
-    let ([fx, fy, fw, fh], (rot, _, _)) = quire_layout::geom::picture_frame(part, w, h);
-    let picture = match (fill.tile, host.picture(media, None)) {
-        (Some(t), Pic::Ready(px)) => {
+    let ([fx, fy, fw, fh], (rot, flip_h, flip_v)) = quire_layout::geom::picture_frame(part, w, h);
+    let picture = match fill.tile.map(|t| (t, host.picture(media, None))) {
+        Some((t, Pic::Ready(px))) => {
             // Start a tile or less before the box.
             let on_page = [-(x + fx), -(y + fy)];
             let start = |i: usize, len: f32| if t.on_page { on_page[i] } else { t.at[i] * len + t.by[i] }.rem_euclid(t.size[i]) - t.size[i];
@@ -651,6 +656,7 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         .child(picture)
         .opacity(1.0 - fill.transparency)
         .rotate(rot.to_radians())
+        .scale_xy(if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 })
 }
 
 /// The shadow of a picture in `(x, y, w, h)`.

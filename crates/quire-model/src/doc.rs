@@ -1153,6 +1153,8 @@ pub enum HeightRule {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowProps {
+    /// Direct `w:trPr` insertions/deletions and their original XML, including extension attributes.
+    pub revisions: Vec<(Arc<Revision>, Arc<str>)>,
     pub height: Option<(Twips, HeightRule)>,
     pub header: bool,
     pub cant_split: bool,

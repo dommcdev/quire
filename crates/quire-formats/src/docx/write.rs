@@ -751,6 +751,9 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
         if row.props.header {
             k.push(("w:tblHeader", "<w:tblHeader/>".into()));
         }
+        for (rev, xml) in &row.props.revisions {
+            k.push((if rev.kind == RevKind::Insert { "w:ins" } else { "w:del" }, xml.to_string()));
+        }
         let extra = row.props.extra.as_deref().map(|e| strip_known(e, &k));
         ordered("w:trPr", k, extra.as_deref(), TRPR_ORDER, out);
         let mut cell_close: Vec<&str> = Vec::new();

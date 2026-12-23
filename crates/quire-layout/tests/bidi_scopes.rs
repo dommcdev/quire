@@ -40,6 +40,14 @@ const RLO: (&str, bool) = ("\u{202E}", false);
 const END: (&str, bool) = ("\u{202C}", false);
 
 #[test]
+fn excessive_embeddings_preserve_the_outer_override() {
+    let text = format!("{}{}ab{}cd", RLO.0.repeat(256), END.0.repeat(255), END.0);
+    let layout = lay(false, &[(&text, false)], &CharProps::default());
+    assert!(layout.shaped.clusters.iter().all(|c| c.level <= 126));
+    assert_eq!(seen(false, &[(&text, false)]), "bacd");
+}
+
+#[test]
 fn runs_in_a_scope_go_in_its_direction() {
     let (a, d) = (("אבג ", true), ("(דהו).", true));
     for bidi in [false, true] {
@@ -80,14 +88,14 @@ fn runs_of_different_directions_keep_their_places() {
 fn right_to_left_runs_take_the_complex_script_font_but_for_numbers() {
     let props = CharProps { fonts: Fonts { cs: Some(FontRef::Name("Caladea".into())), ..Fonts::default() }, size: Some(40), cs_size: Some(30), ..Default::default() };
     let fonts = |rtl| {
-        let l = lay(true, &[("ב 1.5% a2", rtl)], &props);
+        let l = lay(true, &[("ב 1.5% 23 a2", rtl)], &props);
         let cl = &l.shaped.clusters;
         cl.iter().map(|c| &l.shaped.styles[c.style as usize]).map(|s| (if s.family == "Caladea" { 'c' } else { 'l' }, s.size)).unzip::<_, _, String, Vec<f32>>()
     };
     let (of, sizes) = fonts(true);
-    assert_eq!(of, "ccllllccc");
+    assert_eq!(of, "ccllllcllccc");
     assert!(sizes.iter().all(|&s| s == 15.0));
     let (of, sizes) = fonts(false);
-    assert_eq!(of, "cllllllll");
+    assert_eq!(of, "clllllllllll");
     assert!(sizes[1..].iter().all(|&s| s == 20.0));
 }

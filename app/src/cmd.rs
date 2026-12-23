@@ -857,6 +857,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 style: first.map_or(BorderStyle::Single, |b| if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) { b.style } else { BorderStyle::Single }),
                 color: first.and_then(|b| if let Color::Rgb(c) = b.color { Some(c) } else { None }),
                 shading: p.shading.flatten(),
+                shading_changed: false,
                 padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
             };
             s.dialog = Some(Dialog::ParaBorders);
@@ -2537,6 +2538,7 @@ fn cell_color(s: &mut App, color: Option<Rgb>) {
         for (i, &g) in cols.iter().enumerate() {
             if g >= g0 && g <= g1 {
                 t.rows[r].cells[i].props.shading = Some(color);
+                t.rows[r].cells[i].props.shade_pattern = None;
             }
         }
     }

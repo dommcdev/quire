@@ -10,7 +10,10 @@ use quire_model::{Block, Inline, Rgb};
 
 /// The drawn objects of a document holding each of `picts` in a `w:pict`, in order.
 fn objects(picts: &[&str]) -> Vec<Inline> {
-    let runs: String = picts.iter().map(|p| format!("<w:r><w:pict>{p}</w:pict></w:r>")).collect();
+    let runs: String = picts
+        .iter()
+        .map(|p| format!("<w:r><w:pict>{p}</w:pict></w:r>"))
+        .collect();
     let files = [
         (
             "[Content_Types].xml",
@@ -33,18 +36,26 @@ fn objects(picts: &[&str]) -> Vec<Inline> {
     let mut bytes = Vec::new();
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
     for (name, body) in files {
-        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         z.write_all(&body).unwrap();
     }
     z.finish().unwrap();
     let doc = quire_formats::docx::read(&bytes).unwrap();
-    let Block::Para(p) = &doc.body[0] else { panic!("a paragraph") };
-    p.objects.iter().cloned().filter(|o| matches!(o, Inline::Shape(_) | Inline::Image(_))).collect()
+    let Block::Para(p) = &doc.body[0] else {
+        panic!("a paragraph")
+    };
+    p.objects
+        .iter()
+        .cloned()
+        .filter(|o| matches!(o, Inline::Shape(_) | Inline::Image(_)))
+        .collect()
 }
 
 /// A 40×20 control preview: a blue background, and at (10, 5) a 2×2 bitmap, red over green.
 fn checkbox_wmf() -> Vec<u8> {
-    let words = |b: &mut Vec<u8>, w: &[u16]| w.iter().for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
+    let words =
+        |b: &mut Vec<u8>, w: &[u16]| w.iter().for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
     let mut b = Vec::new();
     // Placeable header (96 units an inch), then the metafile's own.
     words(&mut b, &[0xCDD7, 0x9AC6, 0, 0, 0, 40, 20, 96, 0, 0, 0]);
@@ -61,7 +72,9 @@ fn checkbox_wmf() -> Vec<u8> {
     rec(&mut b, 0x061D, &[0x21, 0xF0, 20, 40, 0, 0]);
     // DIBBitBlt(SRCCOPY, ySrc, xSrc, h, w, y, x) and a bottom-up 24-bit 2×2 DIB.
     let mut dib = vec![0x20, 0xCC, 0, 0, 2, 2, 5, 10];
-    dib.extend([40, 0, 2, 0, 2, 0, 1, 24, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    dib.extend([
+        40, 0, 2, 0, 2, 0, 1, 24, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
     dib.extend([0xFF00, 0x0000, 0x00FF, 0, 0x0000, 0x00FF, 0xFF00, 0]);
     rec(&mut b, 0x0940, &dib);
     rec(&mut b, 0, &[]);
@@ -85,7 +98,9 @@ fn shapes_take_fill_and_outline_from_their_type() {
     let paint: Vec<_> = got
         .iter()
         .map(|o| {
-            let Inline::Shape(d) = o else { panic!("a shape") };
+            let Inline::Shape(d) = o else {
+                panic!("a shape")
+            };
             let p = &d.parts[0];
             (p.fill, p.line, p.line_w)
         })
@@ -103,18 +118,48 @@ fn shapes_take_fill_and_outline_from_their_type() {
 }
 
 #[test]
+fn grouped_textbox_keeps_its_nested_picture() {
+    let got = objects(&[
+        r##"<v:group style="width:120pt;height:60pt" coordsize="1200,600">
+        <v:shape type="#_x0000_t202" style="position:absolute;left:50;top:50;width:1100;height:500">
+            <v:textbox><w:txbxContent><w:p><w:r><w:pict>
+                <v:shape type="#_x0000_t75" style="width:80pt;height:40pt">
+                    <v:imagedata r:id="rId9"/>
+                </v:shape>
+            </w:pict></w:r></w:p></w:txbxContent></v:textbox>
+        </v:shape>
+    </v:group>"##,
+    ]);
+    let [Inline::Shape(group)] = got.as_slice() else {
+        panic!("expected the outer group")
+    };
+    assert_eq!((group.cx, group.cy), (120 * 12_700, 60 * 12_700));
+    let Block::Para(p) = &group.parts[0].text[0] else {
+        panic!("expected a textbox paragraph")
+    };
+    let Some(Inline::Image(image)) = p.objects.first() else {
+        panic!("expected a nested picture")
+    };
+    assert_eq!((image.cx, image.cy), (80 * 12_700, 40 * 12_700));
+}
+
+#[test]
 fn pictures_show_their_fill() {
     let size = r#"style="width:80pt;height:40pt""#;
     let image = r#"<v:imagedata r:id="rId9"/>"#;
     let got = objects(&[
         &format!(r##"<v:shape type="#_x0000_t75" {size} fillcolor="red">{image}</v:shape>"##),
-        &format!(r##"<v:shape type="#_x0000_t75" {size} filled="t" fillcolor="red">{image}</v:shape>"##),
+        &format!(
+            r##"<v:shape type="#_x0000_t75" {size} filled="t" fillcolor="red">{image}</v:shape>"##
+        ),
         &format!(r##"<v:rect {size} fillcolor="red">{image}</v:rect>"##),
     ]);
     let back: Vec<_> = got
         .iter()
         .map(|o| {
-            let Inline::Image(i) = o else { panic!("a picture") };
+            let Inline::Image(i) = o else {
+                panic!("a picture")
+            };
             i.adjust.back
         })
         .collect();
@@ -131,5 +176,8 @@ fn control_previews_draw_pattern_fills_and_bitmaps() {
     assert_eq!(at(38, 18), [0, 0, 255, 255]);
     // The bitmap covers x 10–12, y 5–7 and nothing beside it.
     let strongest = |p: &[u8]| (0..3).max_by_key(|&i| p[i]).unwrap();
-    assert_eq!([at(10, 5), at(10, 6), at(8, 5), at(14, 5), at(10, 9)].map(strongest), [0, 1, 2, 2, 2]);
+    assert_eq!(
+        [at(10, 5), at(10, 6), at(8, 5), at(14, 5), at(10, 9)].map(strongest),
+        [0, 1, 2, 2, 2]
+    );
 }

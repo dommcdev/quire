@@ -151,9 +151,11 @@ impl InnerRow {
     pub fn of(tl: &TableOut, x: f32, mut y: f32) -> Vec<InnerRow> {
         let w = tl.edges.last().copied().unwrap_or(0.0);
         let mut out = Vec::new();
+        let mut header = true;
         for (ri, row) in tl.rows.iter().enumerate() {
+            header &= row.header;
             if let Some(parted) = &row.parted {
-                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, header: tl.rows[..=ri].iter().all(|r| r.header), parted: parted.clone() });
+                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, header, parted: parted.clone() });
                 out.extend(row.inner.iter().map(|r| InnerRow { depth: r.depth + 1, x: r.x + x, y: r.y + y, ..r.clone() }));
             }
             y += row.height;
@@ -1016,6 +1018,7 @@ fn layout_table_inner(
         .collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
+    let headers = t.rows.iter().take_while(|r| r.props.header).count();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let borders = tables[ri];
         let mut items = Vec::new();
@@ -1354,7 +1357,7 @@ fn layout_table_inner(
         out.push(RowOut {
             margins: row_margins[ri],
             whole: match t.rows[ri].props.height {
-                _ if t.rows[ri].props.cant_split || t.rows[..=ri].iter().all(|r| r.props.header) => row_h,
+                _ if t.rows[ri].props.cant_split || ri < headers => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
                 Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1),
                 None => 0.0,

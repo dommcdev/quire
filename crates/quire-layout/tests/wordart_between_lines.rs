@@ -60,9 +60,12 @@ fn untrimmed_text_is_an_em_high() {
 #[test]
 fn along_one_line_text_keeps_its_size() {
     let line = "M 0 0.5 L 1 0.5";
-    // 36pt capitals, centred on the line: about 25.8pt high.
+    // 36pt capitals, centred on the line: Arial 25.8pt, Liberation Sans 24.77pt.
     let b = ink("HH", line, false, false);
-    assert!((b[3] - b[1] - 25.8).abs() < 1.0 && ((b[0] + b[2]) / 2.0 - 60.0).abs() < 0.2, "{b:?}");
+    assert!(
+        (24.7..26.8).contains(&(b[3] - b[1])) && ((b[0] + b[2]) / 2.0 - 60.0).abs() < 0.2,
+        "{b:?}"
+    );
     // Fitted, it's as wide as the line.
     let b = ink("HH", line, false, true);
     assert!(b[2] - b[0] > 100.0 && b[2] < 120.0, "{b:?}");

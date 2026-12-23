@@ -140,7 +140,12 @@ pub fn gradient_box(pl: &ParaLayout, f: &Frag) -> Option<[f32; 4]> {
     };
     let alike = |g: &&Frag| g.line == f.line && same(g.style);
     let (mut left, mut right) = (f.x, f.x + f.w);
-    while let Some(g) = pl.frags.iter().filter(alike).find(|g| g.w > 0.01 && ((g.x + g.w - left).abs() < 0.05 || (g.x - right).abs() < 0.05)) {
+    // A fragment narrower than the adjacency tolerance can match itself.
+    // Require every step to extend an edge of the box.
+    while let Some(g) = pl.frags.iter().filter(alike).find(|g| {
+        g.w > 0.01 && ((g.x < left && (g.x + g.w - left).abs() < 0.05)
+            || (g.x + g.w > right && (g.x - right).abs() < 0.05))
+    }) {
         (left, right) = (left.min(g.x), right.max(g.x + g.w));
     }
     // The paragraph's mark after them counts.

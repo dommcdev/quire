@@ -175,12 +175,22 @@ fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Rang
     }
     let ends = |c: char| matches!(c, '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK);
     let mut scopes: Vec<(u8, bool)> = Vec::new();
+    let mut overflow = 0usize;
     // The scopes opened in a left-to-right run of a right-to-left paragraph, which it ends.
     let mut in_run = false;
     // The direction of the runs that follow a scope's end.
     let mut after = None;
     let mut last = bidi;
-    for (k, (range, rtl)) in rtl_runs.iter().enumerate() {
+    // Look past consecutive controls once, even when they span several runs.
+    let mut following = rtl_runs
+        .iter()
+        .flat_map(|(range, rtl)| {
+            text[range.clone()]
+                .char_indices()
+                .filter_map(move |(i, c)| (!MARKS.contains(&c)).then_some((range.start + i, *rtl)))
+        })
+        .peekable();
+    for (range, rtl) in rtl_runs {
         let mut at = range.start;
         while at < range.end {
             let rest = &text[at..range.end];
@@ -189,6 +199,7 @@ fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Rang
                 let end = at + rest.find(|c| MARKS.contains(&c) || ends(c)).unwrap_or(rest.len());
                 if in_run && *rtl {
                     scopes.clear();
+                    overflow = 0;
                     in_run = false;
                 }
                 if after != Some(*rtl) {
@@ -206,16 +217,16 @@ fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Rang
             }
             out.push((at..at + c.len_utf8(), Part::Mark, *rtl));
             at += c.len_utf8();
-            let next = || {
-                let here = text[at..range.end].chars().any(|c| !MARKS.contains(&c)).then_some(*rtl);
-                here.or_else(|| rtl_runs[k + 1..].iter().find(|(r, _)| text[r.clone()].chars().any(|c| !MARKS.contains(&c))).map(|r| r.1))
-            };
+            while following.next_if(|&(i, _)| i < at).is_some() {}
+            let next = following.peek().map(|&(_, rtl)| rtl);
             match c {
                 c if ends(c) => {
                     scopes.clear();
+                    overflow = 0;
                     (in_run, after, last) = (false, None, bidi);
                 }
-                '\u{202C}' if next() == Some(!*rtl) => {}
+                '\u{202C}' if next == Some(!*rtl) => {}
+                '\u{202C}' if overflow > 0 => overflow -= 1,
                 '\u{202C}' => {
                     if scopes.pop().is_some() && scopes.is_empty() {
                         after = (!in_run).then_some(*rtl);
@@ -226,13 +237,20 @@ fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Rang
                     let right = matches!(c, '\u{202B}' | '\u{202E}');
                     if scopes.is_empty() {
                         // (It goes on from right-to-left text before it.)
-                        if right && !bidi && last && next() == Some(true) {
+                        if right && !bidi && last && next == Some(true) {
                             continue;
                         }
                         in_run = bidi && !last;
                     }
                     let level = scopes.last().map_or(if bidi { 2 } else { 0 }, |s| s.0);
-                    scopes.push((level + if (level % 2 == 1) == right { 2 } else { 1 }, c >= '\u{202D}'));
+                    // UAX #9 limits explicit levels to 125. Count ignored controls
+                    // so their ends don't pop real scopes.
+                    let new_level = level + if (level % 2 == 1) == right { 2 } else { 1 };
+                    if overflow > 0 || new_level > 125 {
+                        overflow += 1;
+                    } else {
+                        scopes.push((new_level, c >= '\u{202D}'));
+                    }
                 }
             }
         }
@@ -301,13 +319,29 @@ pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bo
         }
     }
     // The marks don't come between their neighbours.
-    let level = |c: &Cluster| if bidi && c.rtl_run == Some(false) { c.level + 2 } else { c.level };
-    for i in 0..clusters.len() {
-        if text[clusters[i].start as usize..].starts_with(MARKS) {
-            let before = i.checked_sub(1).map(|i| level(&clusters[i]));
-            let after = clusters[i + 1..].iter().find(|c| !text[c.start as usize..].starts_with(MARKS)).map(level);
-            let near = before.into_iter().chain(after).min().unwrap_or(bidi as u8);
-            (clusters[i].level, clusters[i].rtl_run) = (near, None);
+    let level = |c: &Cluster| {
+        if bidi && c.rtl_run == Some(false) {
+            c.level + 2
+        } else {
+            c.level
+        }
+    };
+    let mark = |c: &Cluster| text[c.start as usize..].starts_with(MARKS);
+    let mut i = 0;
+    while i < clusters.len() {
+        if !mark(&clusters[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < clusters.len() && mark(&clusters[i]) {
+            i += 1;
+        }
+        let before = start.checked_sub(1).map(|k| level(&clusters[k]));
+        let after = clusters.get(i).map(level);
+        let near = before.into_iter().chain(after).min().unwrap_or(bidi as u8);
+        for c in &mut clusters[start..i] {
+            (c.level, c.rtl_run) = (near, None);
         }
     }
 }

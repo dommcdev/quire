@@ -494,16 +494,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
-    let mut advs: Vec<f32> = cl
-        .iter()
-        .map(|c| {
-            if geom.char_space != 0.0 && matches!(c.kind, Kind::Text | Kind::Space) && !shaped.styles[c.style as usize].hidden {
-                (c.adv + geom.char_space).max(0.0)
-            } else {
-                c.adv
-            }
-        })
-        .collect();
+    let advance = |k: usize| {
+        let c = &cl[k];
+        if geom.char_space != 0.0 && matches!(c.kind, Kind::Text | Kind::Space) && !shaped.styles[c.style as usize].hidden {
+            (c.adv + geom.char_space).max(0.0)
+        } else {
+            c.adv
+        }
+    };
+    let mut advs: Vec<f32> = (0..n).map(advance).collect();
     // A break ending the paragraph can leave its mark on a line of its own: always after a column
     // break (measured in Word), after a page break only under `w:splitPgBreakAndParaMark`.
     let mark_after_break = cl.last().is_some_and(|c| match c.kind {
@@ -567,11 +566,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let saved_leaders = tab_leaders.len();
         let saved_label = label_place.clone();
         let saved_consec = consec_hyph;
-        let saved_advs = if !bands.is_empty() && wrap_after > 0.0 && !retried_line {
-            Some(advs[i..].to_vec())
-        } else {
-            None
-        };
         // Wrapping: this line's usable horizontal spans, and space to skip to clear objects.
         let lo = geom.left.min(geom.left + geom.first);
         let need = if bands.is_empty() {
@@ -1157,13 +1151,16 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
             let (gap2, spans2) = spans_below(bands, top, above, full, lo, full_right, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
+                // Undo justification and tab widths even when only the line height changed.
+                // Recompute just this line instead of copying the remaining paragraph on every line.
+                for k in saved_i..i {
+                    advs[k] = advance(k);
+                }
                 i = saved_i;
+                below = above;
                 tab_leaders.truncate(saved_leaders);
                 label_place = saved_label;
                 consec_hyph = saved_consec;
-                if let Some(sa) = saved_advs {
-                    advs[i..].copy_from_slice(&sa);
-                }
                 retry_spans = Some((gap2, spans2));
                 retried_line = true;
                 continue;
@@ -1291,6 +1288,20 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retrying_a_tall_justified_line_uses_original_space_widths() {
+        let mut p = Paragraph::new("one two three four five six seven eight nine ten eleven twelve thirteen fourteen", Arc::default());
+        p.props.align = Some(Align::Justify);
+        p.props.line = Some(LineSpacing::Exact(1200));
+        let mut eng = crate::Engine::new();
+        let doc = Document::default();
+        let band = |top| Band { top, bottom: 500.0, left: 95.0, right: 180.0, largest_only: false, poly: false };
+        let direct = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(0.0)]);
+        let retried = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(50.0)]);
+        assert_eq!(retried.advs, direct.advs);
+        assert_eq!(retried.xs, direct.xs);
+    }
 
     #[test]
     fn polygon_wrap_uses_the_line_center_for_tight_clearance() {

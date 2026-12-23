@@ -176,7 +176,40 @@ pub struct BorderDialog {
     pub style: BorderStyle,
     pub color: Option<Rgb>,
     pub shading: Option<Rgb>,
+    pub shading_changed: bool,
     pub padding: TextEdit,
+}
+
+impl BorderDialog {
+    pub fn set_shading(&mut self, color: Option<Rgb>) {
+        self.shading = color;
+        self.shading_changed = true;
+    }
+
+    pub fn apply_shading(&self, p: &mut ParaProps) {
+        // Border-only edits must preserve each paragraph's inheritance and pattern.
+        if self.shading_changed {
+            p.shading = Some(self.shading);
+            p.shade_pattern = None;
+        }
+    }
+}
+
+#[test]
+fn paragraph_background_distinguishes_inheritance_from_clear() {
+    let mut d = BorderDialog::default();
+    let mut p = ParaProps::default();
+    d.apply_shading(&mut p);
+    assert_eq!(p.shading, None);
+    p.shading = Some(None);
+    d.apply_shading(&mut p);
+    assert_eq!(p.shading, Some(None));
+    d.set_shading(Some(Rgb::WHITE));
+    d.apply_shading(&mut p);
+    assert_eq!(p.shading, Some(Some(Rgb::WHITE)));
+    d.set_shading(None);
+    d.apply_shading(&mut p);
+    assert_eq!(p.shading, Some(None));
 }
 
 /// Header & footer options: the header's and footer's distance from the page edge (inches, as
