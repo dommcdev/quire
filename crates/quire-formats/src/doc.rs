@@ -1173,6 +1173,16 @@ impl Pictures<'_> {
         Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None })
     }
 
+    /// The horizontal rule whose `PICF` starts at `fc` in the Data stream.
+    fn rule(&self, fc: u32) -> Option<(officeart::Rule, Option<u32>)> {
+        let at = fc as usize;
+        let (lcb, header) = (u32_at(self.data, at) as usize, u16_at(self.data, at + 4) as usize);
+        let mut shapes = Vec::new();
+        officeart::shapes(self.data.get(at + header..at.checked_add(lcb)?)?, &mut shapes);
+        let s = shapes.first()?;
+        Some((s.rule?, s.fill))
+    }
+
     /// The floating shape anchored at `cp` (main document or header stories).
     fn spa(&self, cp: u32) -> Option<(Fspa, &officeart::Shape)> {
         let spa = match self.spa_main.get(&cp) {
@@ -1618,6 +1628,11 @@ impl Ctx<'_> {
                         let mut c = props.clone();
                         c.link = None;
                         p.insert_object(at, Inline::Shape(Arc::new(d)), &Arc::new(c));
+                    } else if ch == 0x01
+                        && let Some((rule, fill)) = self.pic_location(fc).and_then(|at| self.pics.rule(at))
+                    {
+                        flush(&mut p, &mut buf, &cur);
+                        p.insert_object(p.len(), Inline::Shape(Arc::new(self.rule(&rule, fill))), &Arc::new(props.clone()));
                     }
                 }
                 // The separator above footnotes or endnotes, and the one above continued notes.
@@ -1727,6 +1742,34 @@ impl Ctx<'_> {
         d.source_xml = x.into();
         crate::docx::anchor_drawing(&mut d, anchor, spa.spid);
         Some(d)
+    }
+
+    /// A horizontal rule, as the VML Word saves it as.
+    fn rule(&self, r: &officeart::Rule, fill: Option<u32>) -> Drawing {
+        let (w, h) = (units::twips_to_pt(r.width as i32), units::twips_to_pt(r.height as i32));
+        let mut d = crate::docx::rich_text_box(&self.xml_doc, Vec::new(), w, h);
+        let rgb = fill.map(|c| if c >> 24 != 0 { 0xA0A0A0 } else { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF });
+        let share = r.share.min(1000);
+        let (align, side) = match r.align {
+            1 => (Align::Center, "center"),
+            2 => (Align::Right, "right"),
+            _ => (Align::Left, "left"),
+        };
+        let shaded = r.standard && !r.no_shade;
+        (d.cx, d.cy, d.pad) = (units::pt_to_emu(w), units::pt_to_emu(h), [0.0, 2.5, 0.0, 2.5]);
+        let part = &mut d.parts[0];
+        part.text.clear();
+        (part.fill, part.line) = (rgb.map(|c| c << 8 | 0xFF), None);
+        part.effects.rule = Some(HorizontalRule { share: (share > 0).then_some(share as f32 / 1000.0), align, shaded });
+        let on = |k: &str, v: bool| if v { format!(" o:{k}=\"t\"") } else { String::new() };
+        let fill = rgb.map_or("filled=\"f\"".into(), |c| format!("fillcolor=\"#{c:06X}\""));
+        d.source_xml = format!(
+            "<w:pict><v:rect style=\"width:{w}pt;height:{h}pt\" o:hrpct=\"{share}\" o:hralign=\"{side}\"{}{} o:hr=\"t\" {fill} stroked=\"f\"/></w:pict>",
+            on("hrstd", r.standard),
+            on("hrnoshade", r.no_shade),
+        )
+        .into();
+        d
     }
 
     /// Blocks of a story `a..b`, building tables from in-table paragraphs.
