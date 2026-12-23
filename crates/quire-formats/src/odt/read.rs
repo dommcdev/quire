@@ -40,6 +40,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if faces.iter().flatten().flat_map(|d| d.children_named("style:font-face")).any(|f| f.attr("style:name") == Some("OpenSymbol") && f.attr("style:font-charset") == Some("x-symbol")) {
         r.doc.font_alts = Arc::new(vec![(Arc::from("OpenSymbol"), Arc::from("Segoe UI Symbol"))]);
     }
+    r.doc.listed_fonts = Arc::new(
+        faces
+            .iter()
+            .flatten()
+            .flat_map(|d| d.children_named("style:font-face"))
+            .filter_map(|f| Some(ListedFont { name: f.attr("style:name")?.into(), roman: f.attr("style:font-family-generic") == Some("roman"), charset: 0 }))
+            .collect(),
+    );
     if let Some(st) = &styles
         && let Some(ms) = st.child("office:master-styles")
     {

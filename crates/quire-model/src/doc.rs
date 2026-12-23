@@ -1855,6 +1855,16 @@ pub struct EmbeddedFont {
     pub data: Arc<[u8]>,
 }
 
+/// A font table's entry (`w:font`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedFont {
+    pub name: Arc<str>,
+    /// Its family is `roman`, not another or none.
+    pub roman: bool,
+    /// The Windows character set.
+    pub charset: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
     pub body: Vec<Block>,
@@ -1881,6 +1891,9 @@ pub struct Document {
     /// Fonts the font table names a stand-in for (`w:font/w:altName`): Word sets text in the
     /// stand-in when it doesn't have the font.
     pub font_alts: Arc<Vec<(Arc<str>, Arc<str>)>>,
+    /// The fonts the font table lists, which tells what Word sets their text in when it doesn't
+    /// have them (see [`fonts::stand_in`]).
+    pub listed_fonts: Arc<Vec<ListedFont>>,
     pub preserved: Arc<Preserved>,
     pub title: Option<Arc<str>>,
     /// Bumped whenever styles, numbering, theme or settings change: layout caches key on it.
@@ -1916,6 +1929,7 @@ impl Default for Document {
             media: Arc::default(),
             embedded_fonts: Arc::default(),
             font_alts: Arc::default(),
+            listed_fonts: Arc::default(),
             preserved: Arc::default(),
             title: None,
             styles_rev: next_rev(),

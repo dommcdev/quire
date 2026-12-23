@@ -4126,7 +4126,9 @@ impl<'a> Paginator<'a> {
                     let lines = if chain && nl.geom.keep_lines {
                         lines_need(&nl.lines)
                     } else {
-                        nl.lines.first().map_or(0.0, |l| self.fit_height(l))
+                        let first_breaks = nl.lines.first().is_some_and(|l| l.page_break_after || l.column_break_after);
+                        let k = if nl.geom.widow_control && !first_breaks { 2 } else { 1 };
+                        lines_need(&nl.lines[..nl.lines.len().min(k)])
                     };
                     total += lines;
                     if step == 0 && !chain || !nl.geom.keep_next {

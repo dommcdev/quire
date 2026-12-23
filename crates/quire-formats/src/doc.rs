@@ -288,6 +288,7 @@ struct Pap {
     tbl_width: Option<TblWidth>,
     /// A positioned (floating) table: sprmTPc, sprmTDxaAbs/TDyaAbs and distances from text.
     tbl_float: Option<TableFloat>,
+    frame: Frame,
 }
 
 /// A table being read: its finished rows, and the finished cells and the open cell of the next.
@@ -374,6 +375,76 @@ fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))
     }
 }
 
+/// A paragraph's text frame (sprmPPc, sprmPDxaAbs, …): what the paragraph or style sets of it.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Frame {
+    pc: Option<u8>,
+    x: Option<i32>,
+    y: Option<i32>,
+    w: Option<i32>,
+    h: Option<u16>,
+    wrap: Option<u8>,
+    /// Distances from the text around it.
+    h_space: Option<i32>,
+    v_space: Option<i32>,
+    drop_cap: Option<u8>,
+}
+
+impl Frame {
+    /// Whether it only takes away a frame.
+    fn clears(&self) -> bool {
+        [self.x, self.y, self.w].into_iter().flatten().all(|v| v == 0) && self.h.unwrap_or(0) == 0 && self.drop_cap.unwrap_or(0) & 7 == 0
+    }
+
+    /// The frame as DOCX has it, if anything of it is set.
+    fn xml(&self) -> Option<String> {
+        if *self == Frame::default() {
+            return None;
+        }
+        let mut s = String::from("<w:framePr");
+        let mut put = |k: &str, v: &str| s.push_str(&format!(" w:{k}=\"{v}\""));
+        if let Some(d) = self.drop_cap.filter(|d| matches!(d & 7, 1 | 2)) {
+            put("dropCap", if d & 7 == 1 { "drop" } else { "margin" });
+            put("lines", &(d >> 3).to_string());
+        }
+        for (k, v) in [("w", self.w), ("hSpace", self.h_space), ("vSpace", self.v_space)] {
+            if let Some(v) = v {
+                put(k, &v.to_string());
+            }
+        }
+        if let Some(h) = self.h {
+            put("h", &(h & 0x7FFF).to_string());
+            put("hRule", if h == 0 { "auto" } else if h & 0x8000 != 0 { "atLeast" } else { "exact" });
+        }
+        if let Some(w) = self.wrap.and_then(|w| ["auto", "notBeside", "around", "none", "tight", "through"].get(w as usize)) {
+            put("wrap", w);
+        }
+        if let Some(pc) = self.pc {
+            put("vAnchor", ["margin", "page", "text", "text"][(pc >> 4 & 3) as usize]);
+            put("hAnchor", ["text", "margin", "page", "page"][(pc >> 6) as usize]);
+        }
+        match self.x {
+            Some(-4) => put("xAlign", "center"),
+            Some(-8) => put("xAlign", "right"),
+            Some(-12) => put("xAlign", "inside"),
+            Some(-16) => put("xAlign", "outside"),
+            Some(x) => put("x", &x.to_string()),
+            None => {}
+        }
+        match self.y {
+            Some(-4) => put("yAlign", "top"),
+            Some(-8) => put("yAlign", "center"),
+            Some(-12) => put("yAlign", "bottom"),
+            Some(-16) => put("yAlign", "inside"),
+            Some(-20) => put("yAlign", "outside"),
+            Some(y) => put("y", &y.to_string()),
+            None => {}
+        }
+        s.push_str("/>");
+        Some(s)
+    }
+}
+
 fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
     let mut physical_align = false;
     for s in sprms(g) {
@@ -412,6 +483,15 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             // even when the corresponding auto flag is set.
             0x245B if !settings.do_not_use_html_auto_spacing => p.props.before_auto = Some(b != 0),
             0x245C if !settings.do_not_use_html_auto_spacing => p.props.after_auto = Some(b != 0),
+            0x261B => p.frame.pc = Some(b),
+            0x8418 => p.frame.x = Some(w),
+            0x8419 => p.frame.y = Some(w),
+            0x841A => p.frame.w = Some(w),
+            0x442B => p.frame.h = Some(w as u16),
+            0x442C => p.frame.drop_cap = Some(b),
+            0x2423 => p.frame.wrap = Some(b),
+            0x842E => p.frame.v_space = Some(w),
+            0x842F => p.frame.h_space = Some(w),
             0x2405 => p.props.keep_lines = Some(b != 0),
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
@@ -794,7 +874,14 @@ fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
     (out, default_ftc)
 }
 
-fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<String> {
+struct FontName {
+    name: String,
+    alt: Option<String>,
+    roman: bool,
+    charset: u8,
+}
+
+fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<FontName> {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let n = u16_at(b, 0) as usize;
     let mut o = 4;
@@ -802,17 +889,13 @@ fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<String> {
     for _ in 0..n {
         let len = u8_at(b, o) as usize;
         let ffn = b.get(o + 1..o + 1 + len).unwrap_or(&[]);
-        let mut name = String::new();
-        let mut i = 39;
-        while i + 1 < ffn.len() {
-            let u = u16_at(ffn, i);
-            if u == 0 {
-                break;
-            }
-            name.push(char::from_u32(u as u32).unwrap_or('?'));
-            i += 2;
-        }
-        out.push(name);
+        let text = |from: usize| -> String {
+            let units: Vec<u16> = (39 + 2 * from..ffn.len().saturating_sub(1)).step_by(2).map(|i| u16_at(ffn, i)).take_while(|&u| u != 0).collect();
+            String::from_utf16_lossy(&units)
+        };
+        // `ff` is 1 for roman, `ixchSzAlt` where the alternative's name starts.
+        let alt = u8_at(ffn, 4) as usize;
+        out.push(FontName { name: text(0), alt: (alt > 0).then(|| text(alt)).filter(|a| !a.is_empty()), roman: (u8_at(ffn, 0) >> 4) & 7 == 1, charset: u8_at(ffn, 3) as u8 });
         o += 1 + len;
     }
     out
@@ -1308,6 +1391,10 @@ impl Ctx<'_> {
                 }
             }
         }
+        // (A table's rows place the table with these.)
+        if !p.in_table || p.frame.clears() {
+            p.props.extra = p.frame.xml().map(Into::into);
+        }
         if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
             && id != "Normal"
         {
@@ -1454,17 +1541,13 @@ impl Ctx<'_> {
             if let Some((ftc, xch)) = sym {
                 let font = self.fonts.get(ftc as usize).cloned().unwrap_or_default();
                 let raw = char::from_u32(xch as u32).unwrap_or('\u{25A1}');
-                match quire_model::symbols::symbol_to_unicode(&font, raw) {
-                    Some(u) => buf.push(u),
-                    None => {
-                        // A symbol font we don't know: its own glyph, in that font.
-                        flush(&mut p, &mut buf, &cur);
-                        let mut c = props.clone();
-                        c.fonts = Fonts::all(&font);
-                        let at = p.len();
-                        p.insert_str(at, &raw.to_string(), &Arc::new(c));
-                    }
-                }
+                // As the Unicode character it draws, in its own font, whose widths and height it keeps.
+                let ch = quire_model::symbols::symbol_to_unicode(&font, raw).unwrap_or(raw);
+                flush(&mut p, &mut buf, &cur);
+                let mut c = props.clone();
+                c.fonts = Fonts::all(&font);
+                let at = p.len();
+                p.insert_str(at, &ch.to_string(), &Arc::new(c));
                 continue;
             }
             match ch {
@@ -2044,11 +2127,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         (0..n).map(|k| (txbx_base + u32_at(plc, k * 4) as usize, txbx_base + u32_at(plc, (k + 1) * 4) as usize)).collect()
     };
     let text = read_text(&word, &table, fc_clx, lcb_clx, total_ccp, fc_min);
-    let fonts = read_fonts(&table, fc_ffn, lcb_ffn);
+    let font_table = read_fonts(&table, fc_ffn, lcb_ffn);
+    let fonts: Vec<String> = font_table.iter().map(|f| f.name.clone()).collect();
     let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
     let style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
 
     let mut doc = Document::default();
+    doc.font_alts = Arc::new(font_table.iter().filter_map(|f| Some((f.name.as_str().into(), f.alt.as_deref()?.into()))).collect());
+    doc.listed_fonts = Arc::new(font_table.iter().map(|f| ListedFont { name: f.name.as_str().into(), roman: f.roman, charset: f.charset }).collect());
     doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
     let mut default_chars = CharProps { size: Some(20), ..Default::default() };
@@ -2076,6 +2162,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             levels.insert(st.id.clone(), pap.ilvl);
         }
         st.para = pap.props;
+        st.para.extra = pap.frame.xml().map(Into::into);
         if (1..=9).contains(&d.sti) {
             st.para.outline_level = Some(d.sti as u8 - 1);
         }
@@ -2627,5 +2714,18 @@ mod tests {
         apply_pap(&mut p, &g, &Settings::default());
         let f = p.tbl_float.expect("floating");
         assert_eq!((f.h_anchor, f.v_anchor, f.x_align, f.y, f.dist[1]), (AnchorRel::Margin, AnchorRel::Paragraph, Some(PosAlign::Center), 30, 180));
+    }
+
+    #[test]
+    fn paragraph_frames_are_read_as_docx_has_them() {
+        let mut p = Pap::default();
+        // The page number Word puts at the right margin: x -8, y 1, from the text and the margin.
+        apply_pap(&mut p, &[0x18, 0x84, 0xF8, 0xFF, 0x19, 0x84, 1, 0, 0x1B, 0x26, 0x60, 0x23, 0x24, 2], &Settings::default());
+        assert_eq!(p.frame.xml().as_deref(), Some(r#"<w:framePr w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="1"/>"#));
+        assert!(!p.frame.clears());
+        let mut p = Pap::default();
+        apply_pap(&mut p, &[0x19, 0x84, 0, 0], &Settings::default());
+        assert!(p.frame.clears());
+        assert_eq!(Pap::default().frame.xml(), None);
     }
 }

@@ -46,6 +46,8 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         ("pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
         (k, b, i) => crate::metric_tables::lookup(k)?.1[b as usize + 2 * i as usize],
     };
+    // A symbol font's glyph may be given as the Unicode character it draws.
+    let ch = if (ch as u32) > 0xFF && key.is_some_and(quire_model::symbols::is_symbol_font) { quire_model::symbols::unicode_to_symbol(key?, ch).unwrap_or(ch) } else { ch };
     let c = u16::try_from(ch as u32).ok()?;
     table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / 2048.0)
 }

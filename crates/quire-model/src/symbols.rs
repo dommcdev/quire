@@ -970,6 +970,11 @@ pub fn symbol_to_unicode(font: &str, c: char) -> Option<char> {
     table.iter().find(|(k, _)| *k == code).map(|(_, v)| *v)
 }
 
+/// The U+F0xx code point of symbol font `font`'s glyph that draws Unicode character `c`.
+pub fn unicode_to_symbol(font: &str, c: char) -> Option<char> {
+    (0xF020..=0xF0FF).filter_map(char::from_u32).find(|&s| symbol_to_unicode(font, s) == Some(c))
+}
+
 /// The text a bullet level shows: private-use symbol code points become their Unicode look
 /// (by the level's font when known, else as a Symbol/Wingdings bullet), anything else a "•".
 pub fn bullet_text(font: Option<&str>, raw: &str) -> String {
