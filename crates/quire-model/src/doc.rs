@@ -216,6 +216,9 @@ pub struct ShapeEffects {
     pub link: Option<Arc<TextLink>>,
     /// The drawing whose first part this is takes the room of its box on its side.
     pub on_side: bool,
+    /// The drawing whose first part this is, is a locked canvas of this width and height in points:
+    /// a picture of what's painted at that size, stretched over the drawing's box.
+    pub canvas: Option<[f32; 2]>,
 }
 
 /// How VML WordArt's text fills its shape (`v:textpath`).

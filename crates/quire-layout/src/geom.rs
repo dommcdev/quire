@@ -314,8 +314,10 @@ fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Conto
                         }
                         let cx = pos[0] - wr * t0.cos();
                         let cy = pos[1] - hr * t0.sin();
-                        let steps =
-                            ((t1 - t0).abs() / (PI / 16.0)).ceil().clamp(4.0, 64.0) as usize;
+                        // Fine enough to stay within 0.03pt of a large curve.
+                        let r = wr.abs().max(hr.abs()) / 12_700.0;
+                        let step = (2.0 * (1.0 - 0.03 / r.max(0.06)).acos()).min(PI / 16.0);
+                        let steps = ((t1 - t0).abs() / step).ceil().clamp(4.0, 256.0) as usize;
                         for k in 1..=steps {
                             let t = t0 + (t1 - t0) * (k as f64 / steps as f64);
                             pos = [cx + wr * t.cos(), cy + hr * t.sin()];
