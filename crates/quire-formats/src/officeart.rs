@@ -241,9 +241,25 @@ pub struct Shape {
     pub posrelh: Option<u32>,
     pub posv: Option<u32>,
     pub posrelv: Option<u32>,
+    /// A horizontal rule, if it's one.
+    pub rule: Option<Rule>,
     /// Distances text keeps (`dxWrapDistLeft`, `dyWrapDistTop`, `dxWrapDistRight`,
     /// `dyWrapDistBottom`) in EMUs, where set.
     pub wrap_dist: [Option<i32>; 4],
+}
+
+/// A horizontal rule's options.
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    /// Its share of the column's width in thousandths (`pctHR`), 0 if it has a width of its own.
+    pub share: u32,
+    /// 0 left, 1 centred, 2 right (`alignHR`).
+    pub align: u32,
+    /// Its own height and width in twips (`dxHeightHR`, `dxWidthHR`).
+    pub height: u32,
+    pub width: u32,
+    pub standard: bool,
+    pub no_shade: bool,
 }
 
 /// `MSOLINEDASHING`.
@@ -454,6 +470,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 let mut s = Shape { line_w: 9525, fill_opacity: 0x10000, insets: [91440, 45720, 91440, 45720], ..Default::default() };
                 let (mut fill, mut line) = (0x00FF_FFFFu32, 0u32);
                 let (mut filled, mut lined) = (true, true);
+                let (mut rule, mut is_rule) = (Rule { share: 1000, align: 0, height: 0, width: 0, standard: false, no_shade: false }, false);
                 let (mut shadow, mut shadowed, mut shadow_kind) = ((0x0080_8080, 0x10000, 25400, 25400), false, 0);
                 for c in records(r.body) {
                     match c.ty {
@@ -483,10 +500,17 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                         if v & 0x0002_0000 != 0 {
                                             s.hidden = v & 0x02 != 0;
                                         }
+                                        is_rule = v & 0x0800_0800 == 0x0800_0800;
+                                        rule.no_shade = v & 0x1000_1000 == 0x1000_1000;
+                                        rule.standard = v & 0x2000_2000 == 0x2000_2000;
                                         if v & 0x8000_0000 != 0 {
                                             s.layout_in_cell = Some(v & 0x8000 != 0);
                                         }
                                     }
+                                    0x0393 => rule.share = v,
+                                    0x0394 => rule.align = v,
+                                    0x0395 => rule.height = v,
+                                    0x0396 => rule.width = v,
                                     0x0104 => s.pib = Some(v),
                                     // OfficeArt pictureContrast is a 16.16 gain, neutral at 1.
                                     // ImageAdjust expresses gains above 1 as 1/(1-contrast).
@@ -529,6 +553,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 s.fill = filled.then_some(fill);
                 s.line = lined.then_some(line);
                 s.shadow = (shadowed && shadow_kind == 0).then_some(shadow);
+                s.rule = is_rule.then_some(rule);
                 out.push(s);
             }
             0xF002 | 0xF003 => shapes(r.body, out),
