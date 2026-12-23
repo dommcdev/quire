@@ -1588,7 +1588,7 @@ impl Reader<'_> {
         }
         const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:bidi", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").unwrap_or(0) == 0) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
         }
         s
@@ -1678,10 +1678,11 @@ impl Reader<'_> {
                 "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblStyleColBandSize" => t.col_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblpPr" => {
-                    let anchor = |n: &str, text: AnchorRel| match c.attr(n) {
+                    let anchor = |n: &str, text: AnchorRel, unsaid: AnchorRel| match c.attr(n) {
                         Some("page") => AnchorRel::Page,
                         Some("margin") => AnchorRel::Margin,
-                        _ => text,
+                        Some(_) => text,
+                        None => unsaid,
                     };
                     let spec = |n: &str| {
                         c.attr(n).map(|v| match v {
@@ -1698,8 +1699,9 @@ impl Reader<'_> {
                         y: tw("w:tblpY"),
                         x_align: spec("w:tblpXSpec"),
                         y_align: spec("w:tblpYSpec").filter(|_| c.attr("w:tblpYSpec") != Some("inline")),
-                        h_anchor: anchor("w:horzAnchor", AnchorRel::Column),
-                        v_anchor: anchor("w:vertAnchor", AnchorRel::Paragraph),
+                        h_anchor: anchor("w:horzAnchor", AnchorRel::Column, AnchorRel::Column),
+                        // From the margin when it doesn't say (measured in Word).
+                        v_anchor: anchor("w:vertAnchor", AnchorRel::Paragraph, AnchorRel::Margin),
                         dist: [tw("w:leftFromText"), tw("w:rightFromText"), tw("w:topFromText"), tw("w:bottomFromText")],
                     });
                 }
@@ -3648,8 +3650,8 @@ impl Reader<'_> {
                 s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
             }
         }
-        // Without w:countBy, Word numbers no lines (it keeps the other settings for later).
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_some()) {
+        // Without w:countBy or with 0, Word numbers no lines (it keeps the other settings for later).
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").unwrap_or(0) != 0) {
             let count_by = ln.int("w:countBy").unwrap_or(1).clamp(1, 100) as u16;
             let start = ln.int("w:start").map_or(1, |v| (v.max(0) + 1) as u32);
             let distance = ln.int("w:distance").map(|v| v.max(0) as i32);
