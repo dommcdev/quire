@@ -2098,6 +2098,12 @@ fn block_at<'b>(blocks: &'b [Block], path: &[u32]) -> Option<&'b Block> {
     }
 }
 
+/// Where a footer is laid out to find its height: from the bottom margin at `bottom`, or before
+/// Word 2013 away from what's placed on the page `h` tall.
+fn footer_probe(doc: &Document, h: f32, bottom: f32) -> f32 {
+    if legacy(doc) { h } else { bottom }
+}
+
 pub(crate) fn layout_unpaged(
     eng: &mut Engine,
     doc: &Document,
@@ -2175,8 +2181,60 @@ fn next_shown(blocks: &[Block]) -> Option<&Block> {
     blocks.iter().enumerate().find(|(i, b)| i + 1 == blocks.len() || !matches!(b, Block::Para(p) if vanishes(p))).map(|(_, b)| b)
 }
 
+/// What's wrapped at a header's or footer's block, and how far down that block was when it was placed.
+struct EarlyFloat {
+    block: usize,
+    top: f32,
+    excl: Vec<Excl>,
+}
+
+/// From Word 2013 on, a header's or footer's text above an object's anchor goes around it too, and
+/// the object stays where it was placed before that moved the text (measured in Word).
 #[allow(clippy::too_many_arguments)]
 fn layout_unpaged_impl(
+    eng: &mut Engine,
+    doc: &Document,
+    blocks: &[Block],
+    story: Story,
+    prefix: &Path,
+    width: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    frame: Option<&Frame>,
+    items: &mut Vec<Item>,
+    allow_text_frames: bool,
+    around: [Option<Arc<str>>; 2],
+    mut hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
+    fixed_items: Option<&mut Vec<Item>>,
+    cell: Option<(f32, f32)>,
+) -> f32 {
+    let mut floats = Vec::new();
+    let Some(fr) = frame.filter(|_| prefix.is_empty() && blocks.len() > 1 && matches!(story, Story::HeaderFooter(_)) && !legacy(doc)) else {
+        return layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around, hf_excl, fixed_items, cell, &[], &mut floats);
+    };
+    let (start, first) = (counter.clone(), items.len());
+    let kept = hf_excl.as_deref().map_or((0, 0), |e| (e.0.len(), e.1.len()));
+    let h = layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around.clone(), hf_excl.as_deref_mut(), None, cell, &[], &mut floats);
+    let reached = |e: &Excl, block: usize| {
+        items[first..].iter().any(|it| {
+            matches!(it, Item::Para(p) if p.path.len() == 1 && (p.path[0] as usize) < block)
+                && para_lines(it).is_some_and(|(y, h)| e.y0 < fr.oy + y + h && e.wrap_bottom() > fr.oy + y && e.x1 > fr.ox && e.x0 < fr.ox + width)
+        })
+    };
+    if !floats.iter().any(|f| f.excl.iter().any(|e| reached(e, f.block))) {
+        return h;
+    }
+    *counter = start;
+    items.truncate(first);
+    if let Some(e) = hf_excl.as_deref_mut() {
+        e.0.truncate(kept.0);
+        e.1.truncate(kept.1);
+    }
+    layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around, hf_excl, fixed_items, cell, &floats, &mut Vec::new())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_unpaged_pass(
     eng: &mut Engine,
     doc: &Document,
     blocks: &[Block],
@@ -2192,6 +2250,8 @@ fn layout_unpaged_impl(
     mut hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
     mut fixed_items: Option<&mut Vec<Item>>,
     cell: Option<(f32, f32)>,
+    early: &[EarlyFloat],
+    floats: &mut Vec<EarlyFloat>,
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
@@ -2209,6 +2269,7 @@ fn layout_unpaged_impl(
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
     let mut float_bottom = 0.0f32;
     let mut skip_until = 0usize;
+    let placed_at = |i: usize, y: f32| early.iter().find(|f| f.block == i).map_or(y, |f| f.top);
     for (i, b) in blocks.iter().enumerate() {
         if i < skip_until {
             continue;
@@ -2323,7 +2384,7 @@ fn layout_unpaged_impl(
                 let first_float = box_excl.len();
                 let before_up = join.above() + if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
                 let (earlier, placed) = (box_excl.len(), box_placed.len());
-                floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
+                floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + placed_at(i, top), before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.extend_from_slice(&box_excl[earlier..]);
                     out.1.extend_from_slice(&box_placed[placed..]);
@@ -2332,6 +2393,9 @@ fn layout_unpaged_impl(
                 // (measured in Word).
                 if legacy(doc) && !in_cell && matches!(story, Story::HeaderFooter(_)) {
                     box_excl.truncate(earlier);
+                }
+                if box_excl.len() > earlier {
+                    floats.push(EarlyFloat { block: i, top, excl: box_excl[earlier..].to_vec() });
                 }
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
@@ -2343,7 +2407,8 @@ fn layout_unpaged_impl(
                 // An empty last paragraph isn't moved below a floating table before it (measured in
                 // Word).
                 let stays = in_cell && i + 1 == blocks.len() && p.text.is_empty() && i > 0 && matches!(&blocks[i - 1], Block::Table(t) if t.props.float.is_some());
-                if !box_excl.is_empty() && !stays {
+                let below = || early.iter().filter(|f| f.block > i).flat_map(|f| &f.excl);
+                if (!box_excl.is_empty() || below().next().is_some()) && !stays {
                     let py = fr.oy + top;
                     let last = i + 1 == blocks.len();
                     let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
@@ -2351,6 +2416,7 @@ fn layout_unpaged_impl(
                         let span = pl.height + wrap_after + 1.0;
                         let mut bands: Vec<Band> = box_excl
                             .iter()
+                            .chain(below())
                             .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                             .map(|e| Band {
                                 top: e.y0 - py,
@@ -2413,7 +2479,10 @@ fn layout_unpaged_impl(
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
-                    _ => (fr.oy + y + pending_after, fr.oy + y + pending_after),
+                    _ => {
+                        let y = fr.oy + placed_at(i, y + pending_after);
+                        (y, y)
+                    }
                 };
                 let (y_align, inset) = float_table_y_align(f, fr.even);
                 let y0 = place(v0 + inset, v1 - inset, th, y_align, pt(f.y)).max(0.0);
@@ -2430,6 +2499,7 @@ fn layout_unpaged_impl(
                 // own (measured in Word).
                 if !legacy(doc) {
                     box_excl.push(ex);
+                    floats.push(EarlyFloat { block: i, top: y + pending_after, excl: vec![ex] });
                 }
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.push(ex);
@@ -3611,7 +3681,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body: (pt(mt), h - pt(mb)), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
+        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -3632,17 +3702,33 @@ impl<'a> Paginator<'a> {
             if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);
             }
-            // (A footer is measured away from what's placed on the page above it.)
-            let mut fr = hf_frame(if is_footer { h } else { pt(s.header_dist) });
-            if !is_footer {
-                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp, Some(&mut hf_excl))
-            } else {
-                let fh = layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp);
-                fr.oy = h - pt(s.footer_dist) - fh;
+            // What's placed by the margins goes by where the header or footer pushes them. From Word
+            // 2013 on a footer is laid out from the bottom margin, so that what's wrapped there can
+            // push its text on, and again from where that pushes the margin (measured in Word).
+            let mut body = (pt(mt), h - pt(mb));
+            let mut fr = hf_frame(if is_footer { footer_probe(self.doc, h, body.1) } else { pt(s.header_dist) }, body);
+            let mut measure = |eng: &mut Engine, fr: &Frame, excl: Option<&mut _>| {
                 tmp.clear();
-                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp, Some(&mut hf_excl));
-                fh
+                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(fr), &mut tmp, excl)
+            };
+            let mut height = measure(eng, &fr, None);
+            if !is_footer {
+                if !s.exact_top {
+                    fr.body.0 = fr.body.0.max(fr.oy + height);
+                }
+                measure(eng, &fr, Some(&mut hf_excl));
+                return height;
             }
+            let top = |height: f32| h - pt(s.footer_dist) - height;
+            let pushed = height;
+            if !s.exact_bottom && top(height) < body.1 {
+                body.1 = top(height);
+                fr = hf_frame(footer_probe(self.doc, h, body.1), body);
+                height = measure(eng, &fr, None);
+            }
+            fr.oy = top(height);
+            measure(eng, &fr, Some(&mut hf_excl));
+            pushed
         };
         let hh = hf_h(eng, header, false);
         let fh = hf_h(eng, footer, true);
@@ -6228,9 +6314,8 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: page.h, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
-                // The footer's top depends on its height: measure (away from what's placed on the page
-                // above it), then place.
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
+                // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
                 fr.oy = top;

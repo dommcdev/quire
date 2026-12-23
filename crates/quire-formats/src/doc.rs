@@ -2069,6 +2069,8 @@ impl Ctx<'_> {
                 left: first.cell_mar.left.or(Some(gap)),
                 right: first.cell_mar.right.or(Some(gap)),
             };
+            // Mode 11 (pre-2013) indents place the first cell's text, not its border.
+            let text_in = first.tcs.first().and_then(|tc| resolve_cell_margins(first, &tc.margins).left).or(cell_margins.left).unwrap_or(0);
             // sprmTJc90 says which side of the page, `w:jc` where the columns start.
             let align = |p: &Pap| match p.tbl_jc {
                 Some(Align::Right) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Left),
@@ -2078,9 +2080,8 @@ impl Ctx<'_> {
             let mut t = Table {
                 props: TableProps {
                     borders: Some(first.tbl_borders.unwrap_or_default()),
-                    // Mode 11 (pre-2013) indents place the first cell's text, not its border.
                     // (A nested table's place its border.)
-                    indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { cell_margins.left.unwrap_or(0) }),
+                    indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { text_in }),
                     cell_margins,
                     align: align(first),
                     bidi: first.tbl_bidi.then_some(true),
