@@ -1166,6 +1166,11 @@ struct Pictures<'a> {
     seen: RefCell<HashMap<String, Arc<str>>>,
 }
 
+/// OfficeArt crops are 16.16 fractions.
+fn officeart_crop(v: i32) -> f32 {
+    (v as f32 / 65536.0).clamp(-1.0, 0.99)
+}
+
 impl Pictures<'_> {
     fn add(&self, key: String, blip: &Blip) -> Arc<str> {
         if let Some(n) = self.seen.borrow().get(&key) {
@@ -1197,13 +1202,27 @@ impl Pictures<'_> {
         if mm == 0x66 {
             o += 1 + u8_at(d, o) as usize;
         }
-        let blip = officeart::first_blip(&d[o.min(at + lcb)..at + lcb])?;
+        let art = &d[o.min(at + lcb)..at + lcb];
+        let blip = officeart::first_blip(art)?;
+        let mut shapes = Vec::new();
+        officeart::shapes(art, &mut shapes);
         let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
         let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
         let media = self.add(format!("fc:{fc}"), &blip);
         let frac = |c: i64, goal: i64| if goal > 0 { (c as f32 / goal as f32).clamp(-1.0, 0.99) } else { 0.0 };
-        let crop = [frac(crop[0], goal_w), frac(crop[1], goal_h), frac(crop[2], goal_w), frac(crop[3], goal_h)];
-        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None })
+        let crop = match shapes.first() {
+            // The shape's crop is already off the size (measured in Word).
+            Some(s) if crop == [0; 4] => s.crop.map(officeart_crop),
+            _ => [frac(crop[0], goal_w), frac(crop[1], goal_h), frac(crop[2], goal_w), frac(crop[3], goal_h)],
+        };
+        let mut adjust = ImageAdjust::default();
+        // Its border stands around it and takes room there (measured in Word).
+        if let Some(b) = decode_brc80(&d[at + 46..at + 50]).filter(|b| b.size > 0) {
+            let color = if let Color::Rgb(c) = b.color { c.0 << 8 | 0xFF } else { 0xFF };
+            let width = b.size as f32 / 8.0;
+            (adjust.outline, adjust.pad) = (Some(PictureOutline { color, width, dash: LineDash::Solid }), [width; 4]);
+        }
+        Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust, anchor: None, source_xml: None })
     }
 
     /// The WordArt whose `PICF` starts at `fc` in the Data stream.
@@ -1246,8 +1265,7 @@ impl Pictures<'_> {
             cx: units::twips_to_emu((spa.right - spa.left).max(1)),
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
             alt: None,
-            // OfficeArt crops are 16.16 fractions.
-            crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
+            crop: shape.crop.map(officeart_crop),
             adjust: ImageAdjust { shape: Self::cut(&spa, shape), ..match shape.line {
                 // It stands on the picture's edges and takes room there (measured in Word).
                 Some(c) if shape.kind == 75 => {
