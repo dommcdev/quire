@@ -2149,7 +2149,7 @@ fn item_ends(items: &[Item], h: f32) -> Vec<f32> {
 
 /// Whether `para` is hidden down to its mark: Word lays out what's around it as if it weren't there
 /// (measured in Word).
-fn vanishes(para: &Paragraph) -> bool {
+pub(crate) fn vanishes(para: &Paragraph) -> bool {
     para.mark.hidden == Some(true) && para.section.is_none() && para.objects.is_empty() && para.runs.iter().all(|r| r.props.hidden == Some(true))
 }
 
@@ -5196,6 +5196,9 @@ impl<'a> Paginator<'a> {
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let doc = self.doc;
         self.long_chain = false;
+        let whole = t;
+        let shown = crate::table::shown_rows(t);
+        let t = shown.as_ref().map_or(t, |s| &s.0);
         // "Page break before" on the first paragraph of the first cell starts the table on a new page.
         if t.props.float.is_none()
             && !self.at_top
@@ -5213,11 +5216,14 @@ impl<'a> Paginator<'a> {
         self.pending_after = 0.0;
         self.open_box = None;
         self.prev = None;
+        if t.rows.is_empty() {
+            return;
+        }
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
         eng.column = self.col_w;
         eng.outside = legacy(doc).then(Vec::new);
-        let mut tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
+        let mut tl = crate::table::layout_table(eng, doc, whole, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         eng.outside = None;
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
@@ -5732,6 +5738,8 @@ impl<'a> Paginator<'a> {
     /// is kept with the next stays with the next row, or what follows the table, whatever its
     /// other paragraphs say (measured in Word).
     fn rows_need(&self, eng: &mut Engine, t: &Table, tl: &crate::table::TableOut, from: usize, at: usize) -> f32 {
+        let shown = crate::table::shown_rows(t);
+        let t = shown.as_ref().map_or(t, |s| &s.0);
         let mut need = 0.0;
         for (ri, row) in tl.rows.iter().enumerate().skip(from) {
             if !row.header && !row.kept {
