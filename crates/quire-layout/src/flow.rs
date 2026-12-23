@@ -593,16 +593,25 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
     (tw > 0.0).then_some(tw + ins + if part.line.is_some() { part.line_w } else { 0.0 } + 0.05)
 }
 
+/// The room an object `w`×`h` points large takes beyond its box.
+fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
+    match obj {
+        Inline::Image(img) => img.adjust.room(w, h),
+        Inline::Shape(d) => d.room(w, h),
+        _ => [0.0; 4],
+    }
+}
+
 /// The widest of a paragraph's floats that text wraps around and that stay in its table cell,
 /// effects included: an autofit column is at least that wide, wherever they're placed in it
 /// (measured in Word).
 pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph, room: f32) -> f32 {
     let mut widest = 0.0f32;
     for obj in &p.objects {
-        let (a, cx, pad) = match obj {
-            Inline::Image(Image { anchor: Some(a), cx, adjust, .. }) => (a, *cx, adjust.pad),
+        let (a, cx, cy) = match obj {
+            Inline::Image(Image { anchor: Some(a), cx, cy, .. }) => (a, *cx, *cy),
             Inline::Shape(d) => match &d.anchor {
-                Some(a) => (a, d.cx, d.pad),
+                Some(a) => (a, d.cx, d.cy),
                 None => continue,
             },
             _ => continue,
@@ -613,8 +622,10 @@ pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph,
         let w = match obj {
             Inline::Shape(d) => no_wrap_width(eng, doc, d, room),
             _ => None,
-        };
-        widest = widest.max(w.unwrap_or(units::emu_to_pt(cx)) + pad[0] + pad[2]);
+        }
+        .unwrap_or(units::emu_to_pt(cx));
+        let pad = object_room(obj, w, units::emu_to_pt(cy));
+        widest = widest.max(w + pad[0] + pad[2]);
     }
     widest
 }
@@ -885,15 +896,23 @@ fn floating_images(
         let off_y = if a.align_y.is_some() { 0 } else { a.y };
         // Aligned anchors position the outer box including `wp:effectExtent`; before Word 2013,
         // aligning either axis shifts both axes by `effectExtent` (measured in Word).
-        let pad = match obj {
-            Inline::Image(img) => img.adjust.pad,
-            Inline::Shape(s) => s.pad,
-            _ => [0.0; 4],
+        let pad = object_room(obj, w, h);
+        let (effects, on_side) = match obj {
+            Inline::Image(img) => (img.adjust.pad, img.adjust.on_side),
+            Inline::Shape(s) => (s.pad, s.on_side()),
+            _ => ([0.0; 4], false),
         };
+        // (One on its side is aligned by the box it takes then.)
+        if on_side && a.align_x.is_some() {
+            turned.0 = 0.0;
+        }
+        if on_side && aligned_y.is_some() {
+            turned.1 = 0.0;
+        }
         let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && aligned_y.is_some()));
         let eff_y = a.rel_size[1].is_none() && (aligned_y.is_some() || (legacy && a.align_x.is_some()));
         let mut x = if eff_x {
-            place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + pad[0]
+            place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + if a.align_x.is_some() { pad[0] } else { effects[0] }
         } else {
             place(rx0, rx1, w, a.align_x, a.x)
         } + turned.0;
@@ -907,7 +926,7 @@ fn floating_images(
             x = x.clamp(left, left + (width - w - pad[0] - pad[2]).max(0.0));
         }
         let mut y = if eff_y {
-            place(ry0, ry1, h + pad[1] + pad[3], align_y, off_y) + pad[1]
+            place(ry0, ry1, h + pad[1] + pad[3], align_y, off_y) + if aligned_y.is_some() { pad[1] } else { effects[1] }
         } else {
             place(ry0, ry1, h, align_y, off_y)
         } + turned.1;
@@ -954,11 +973,6 @@ fn floating_images(
         if a.wrap != Wrap::None {
             let d = a.dist.map(units::emu_to_pt);
             // Text keeps clear of the object's effects too (`wp:effectExtent`, measured in Word).
-            let pad = match obj {
-                Inline::Image(img) => img.adjust.pad,
-                Inline::Shape(s) => s.pad,
-                _ => [0.0; 4],
-            };
             let d = [d[0] + pad[1], d[1] + pad[3], d[2] + pad[0], d[3] + pad[2]];
             if matches!(a.wrap, Wrap::Tight | Wrap::Through)
                 && let Some(pts) = a.wrap_polygon.as_deref()
@@ -1540,7 +1554,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         let d = match para.objects.get(o.index as usize) {
             Some(Inline::Shape(d)) if d.anchor.is_none() => d,
             Some(Inline::Image(img)) if img.anchor.is_none() => {
-                let pad = img.adjust.pad;
+                let pad = img.adjust.room(units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
                 out.extend(missing_picture(eng, doc, img, x + o.x + pad[0], baseline - units::emu_to_pt(img.cy) - pad[3], true));
                 continue;
             }
