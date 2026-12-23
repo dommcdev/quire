@@ -1688,10 +1688,11 @@ impl Reader<'_> {
                 "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblStyleColBandSize" => t.col_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblpPr" => {
-                    let anchor = |n: &str, text: AnchorRel| match c.attr(n) {
+                    let anchor = |n: &str, text: AnchorRel, unsaid: AnchorRel| match c.attr(n) {
                         Some("page") => AnchorRel::Page,
                         Some("margin") => AnchorRel::Margin,
-                        _ => text,
+                        Some(_) => text,
+                        None => unsaid,
                     };
                     let spec = |n: &str| {
                         c.attr(n).map(|v| match v {
@@ -1708,8 +1709,9 @@ impl Reader<'_> {
                         y: tw("w:tblpY"),
                         x_align: spec("w:tblpXSpec"),
                         y_align: spec("w:tblpYSpec").filter(|_| c.attr("w:tblpYSpec") != Some("inline")),
-                        h_anchor: anchor("w:horzAnchor", AnchorRel::Column),
-                        v_anchor: anchor("w:vertAnchor", AnchorRel::Paragraph),
+                        h_anchor: anchor("w:horzAnchor", AnchorRel::Column, AnchorRel::Column),
+                        // From the margin when it doesn't say (measured in Word).
+                        v_anchor: anchor("w:vertAnchor", AnchorRel::Paragraph, AnchorRel::Margin),
                         dist: [tw("w:leftFromText"), tw("w:rightFromText"), tw("w:topFromText"), tw("w:bottomFromText")],
                     });
                 }
