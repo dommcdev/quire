@@ -96,7 +96,10 @@ fn table_top(rows: usize, y: f32) -> i32 {
     let mut t = table(rows);
     t.props.no_overlap = true;
     t.props.float = Some(TableFloat { x: 0, y: 3600, x_align: None, y_align: None, h_anchor: AnchorRel::Column, v_anchor: AnchorRel::Page, dist: [180, 180, 0, 0] });
-    let layout = Engine::new().layout(&page(vec![Block::para(p), Block::Table(Arc::new(t)), Block::para(plain("y"))]));
+    let mut doc = page(vec![Block::para(p), Block::Table(Arc::new(t)), Block::para(plain("y"))]);
+    // (So that the object ends in the text area: it would be moved up into it.)
+    Arc::make_mut(&mut doc.final_section).page_h = 8400;
+    let layout = Engine::new().layout(&doc);
     layout.tables[0].top.round() as i32
 }
 

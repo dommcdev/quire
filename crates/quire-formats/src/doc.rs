@@ -1095,7 +1095,8 @@ struct Ctx<'a> {
     endnote_refs: HashMap<u32, u32>,
     pics: Pictures<'a>,
     /// Text box stories (absolute CP ranges, each ending in its paragraph mark), by index.
-    txbx: Vec<(usize, usize)>,
+    /// Of the main document, then of the headers.
+    txbx: [Vec<(usize, usize)>; 2],
     /// The document's styles and lists, for writing text boxes' DOCX XML.
     xml_doc: Document,
 }
@@ -1202,6 +1203,10 @@ impl Pictures<'_> {
         let mut a = Self::spa_anchor(spa);
         // OfficeArt can specify the origin of an absolute FSPA offset even without alignment.
         if shape.posrelh == Some(1) {
+            if a.rel_x == AnchorRel::Column && a.wrap != Wrap::None {
+                // (Offset from the column all the same, it stays on the page, measured in Word.)
+                a.x = a.x.max(0);
+            }
             a.rel_x = AnchorRel::Page;
         }
         if shape.posrelv == Some(1) {
@@ -1645,7 +1650,8 @@ impl Ctx<'_> {
     /// paragraphs and insets.
     fn shape(&self, cp: u32) -> Option<Drawing> {
         let (mut spa, shape) = self.pics.spa(cp)?;
-        let story = shape.txid.and_then(|t| self.txbx.get(((t >> 16) as usize).checked_sub(1)?));
+        let boxes = &self.txbx[!self.pics.spa_main.contains_key(&cp) as usize];
+        let story = shape.txid.and_then(|t| boxes.get(((t >> 16) as usize).checked_sub(1)?));
         // Groups, pictures and form controls (without their picture) have no outline of their own,
         // and WordArt's (136-175) is its text's.
         if shape.hidden || (story.is_none() && (matches!(shape.kind, 75 | 136..=175 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()))) {
@@ -2152,15 +2158,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (fc_lst, lcb_lst) = fc(73);
     let (fc_lfo, lcb_lfo) = fc(74);
 
-    let (fc_txbx, lcb_txbx) = fc(56);
     let txbx_base = ccp_text + ccp_ftn + ccp_hdd + ccp_mcr + ccp_atn + ccp_edn;
     let total_ccp = txbx_base + ccp_txbx + ccp_hdr_txbx + 1;
     // Text box stories: a PLC of CPs (relative to the text box story) and 22-byte FTXBXS.
-    let txbx: Vec<(usize, usize)> = {
-        let plc = table.get(fc_txbx as usize..(fc_txbx as usize).saturating_add(lcb_txbx as usize)).unwrap_or(&[]);
-        let n = if plc.len() >= 4 { (plc.len() - 4) / 26 } else { 0 };
-        (0..n).map(|k| (txbx_base + u32_at(plc, k * 4) as usize, txbx_base + u32_at(plc, (k + 1) * 4) as usize)).collect()
+    let boxes = |(fc, lcb): (u32, u32), base: usize| -> Vec<(usize, usize)> {
+        let plc = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+        let n = plc.len().saturating_sub(4) / 26;
+        (0..n).map(|k| (base + u32_at(plc, k * 4) as usize, base + u32_at(plc, (k + 1) * 4) as usize)).collect()
     };
+    let txbx = [boxes(fc(56), txbx_base), boxes(fc(58), txbx_base + ccp_txbx)];
     let text = read_text(&word, &table, fc_clx, lcb_clx, total_ccp, fc_min);
     let font_table = read_fonts(&table, fc_ffn, lcb_ffn);
     let fonts: Vec<String> = font_table.iter().map(|f| f.name.clone()).collect();

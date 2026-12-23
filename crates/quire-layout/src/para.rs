@@ -1521,7 +1521,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     leaders.push(place);
                 }
             }
-            if let Kind::Object(o) = c.kind {
+            if let Kind::Object(o) = c.kind
+                && !(style_hidden && matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { .. } | ObjBox::Shape { .. })))
+            {
                 objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
