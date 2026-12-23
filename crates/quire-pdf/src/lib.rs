@@ -353,6 +353,9 @@ impl Ctx<'_> {
                 st.letter_spacing += extra / st.scale_x;
                 self.text(s, &t, &st, pp.x + x, baseline);
             }
+            for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
+                draw_halo(s, &halo, pp.x, baseline);
+            }
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
@@ -754,14 +757,7 @@ impl Ctx<'_> {
                 s.pop();
             }
             for halo in quire_layout::halo::halos(part, pw, ph) {
-                let Some(m) = halo.mask() else { continue };
-                let [mx, my, mw, mh] = m.rect;
-                let Some(size) = Size::from_wh(mw, mh) else { continue };
-                let c = halo.color.to_be_bytes();
-                let rgba = m.alpha.iter().flat_map(|&a| [c[0], c[1], c[2], (a as u32 * c[3] as u32 / 255) as u8]).collect();
-                s.push_transform(&Transform::from_translate(px + mx, py + my));
-                s.draw_image(Image::from_rgba8(rgba, m.cols as u32, m.rows as u32), size);
-                s.pop();
+                draw_halo(s, &halo, px, py);
             }
             if let Some(m) = &part.image {
                 self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
@@ -867,4 +863,16 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         p.finish();
     }
     pdf.finish().map_err(|e| format!("PDF: {e:?}"))
+}
+
+/// Draws a soft copy of what's at `(x, y)`.
+fn draw_halo(s: &mut Surface, halo: &quire_layout::halo::Halo, x: f32, y: f32) {
+    let Some(m) = halo.mask() else { return };
+    let [mx, my, mw, mh] = m.rect;
+    let Some(size) = Size::from_wh(mw, mh) else { return };
+    let c = halo.color.to_be_bytes();
+    let rgba = m.alpha.iter().flat_map(|&a| [c[0], c[1], c[2], (a as u32 * c[3] as u32 / 255) as u8]).collect();
+    s.push_transform(&Transform::from_translate(x + mx, y + my));
+    s.draw_image(Image::from_rgba8(rgba, m.cols as u32, m.rows as u32), size);
+    s.pop();
 }

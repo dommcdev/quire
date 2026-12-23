@@ -9,6 +9,8 @@ mod flow;
 mod linked;
 pub mod geom;
 pub mod halo;
+mod soft;
+pub use soft::{SoftEffects, soft_copies};
 pub mod math;
 mod metric_override;
 mod math_heights;

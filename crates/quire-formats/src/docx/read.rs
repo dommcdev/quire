@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -125,7 +125,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
     r.keep_space = root_start_tag(raw_doc).contains(r#"xml:space="preserve""#);
     let mut blocks = Vec::new();
-    let mut fields = FieldState::default();
+    let mut fields = FieldState { body: true, ..Default::default() };
     let mut final_sect: Option<Section> = None;
     let mut background_rid = None;
     let mut background_gradient = None;
@@ -180,6 +180,16 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         doc.final_section = Arc::new(sp);
     }
     flush_unclosed_field(&mut fields, &mut blocks);
+    // Bookmarks that end after the last paragraph end with its text.
+    if let Some(Block::Para(p)) = blocks.last_mut() {
+        let p = Arc::make_mut(p);
+        let at = p.len() as u32;
+        p.markers.extend(r.pending_markers.drain(..).map(|kind| Marker { at, kind }));
+    }
+    if !r.split_refs.is_empty() {
+        let joined: Vec<_> = r.split_refs.iter().map(|i| i.split_whitespace().nth(1).is_some_and(|b| !bookmark_spans(&blocks, b.trim_matches('"'))).then(|| i.clone())).collect();
+        join_split_refs(&mut blocks, &joined);
+    }
     resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
@@ -490,11 +500,15 @@ struct FieldState {
     depth: u32,
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
+    /// A `REF` whose result runs over paragraphs: its number in [`SPLIT_REF`] markers.
+    split_ref: Option<u32>,
     link: Option<Arc<str>>,
     /// The top-level block the paragraph being read will occupy.
     block: Option<usize>,
     /// Where the open field began: top-level block, offset in its paragraph, run props.
     begin: Option<(usize, usize, Arc<CharProps>)>,
+    /// Reading the document's body, not a header, note or text box.
+    body: bool,
     /// Serial number of the paragraph being read (nested fields must end where they began).
     para: u32,
     /// Fields nested inside this one (a TOC's `PAGEREF`s), innermost last.
@@ -534,6 +548,71 @@ fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
     *fields = FieldState::default();
 }
 
+/// Starts the raw markers around a `REF` result that runs over paragraphs, until all is read.
+const SPLIT_REF: &str = "split-ref:";
+
+/// Whether the paragraphs of `blocks` say that bookmark `name` runs over paragraphs.
+fn bookmark_spans(blocks: &[Block], name: &str) -> bool {
+    blocks.iter().any(|b| match b {
+        Block::Para(p) => p.markers.iter().any(|m| matches!(&m.kind, MarkerKind::BookmarkStart { id, name: n }
+            if n.eq_ignore_ascii_case(name) && !p.markers.iter().any(|e| matches!(&e.kind, MarkerKind::BookmarkEnd { id: end } if end == id)))),
+        Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).any(|c| bookmark_spans(&c.blocks, name)),
+    })
+}
+
+/// Word refreshes a `REF` when it prints, and a bookmark within one paragraph gives a result
+/// without paragraph marks: the text around a saved result that has them is one paragraph, the
+/// last one (measured in Word). `joined` has the instructions of those fields, by number.
+fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<Arc<str>>]) {
+    let mark = |b: &Block, last: bool| {
+        let Block::Para(p) = b else { return None };
+        let mut found = p.markers.iter().filter_map(|m| match &m.kind {
+            MarkerKind::Raw(x) => Some((x.strip_prefix(SPLIT_REF)?.parse::<usize>().ok()?, m.at as usize)),
+            _ => None,
+        });
+        if last { found.last() } else { found.next() }
+    };
+    let mut i = 0;
+    while i < blocks.len() {
+        if let Some((n, at)) = mark(&blocks[i], true)
+            && let Some(instr) = joined.get(n).cloned().flatten()
+            && let Some(len) = blocks[i + 1..].iter().position(|b| mark(b, false).is_some_and(|m| m.0 == n))
+            && let end = i + 1 + len
+            && blocks[i..end].iter().all(|b| b.as_para().is_some_and(|p| p.section.is_none() && p.sdt.is_none()))
+            && let Some((_, to)) = mark(&blocks[end], false)
+            && let (Some(first), Some(last)) = (blocks[i].as_para().cloned(), blocks[end].as_para().cloned())
+        {
+            let mut p = first;
+            let props = p.props_at(at + 1);
+            let result = std::iter::once(&p.text[at..]).chain(blocks[i + 1..end].iter().filter_map(|b| b.as_para().map(|p| &*p.text))).chain([&last.text[..to]]).collect::<Vec<_>>().join(" ").replace(OBJ, "");
+            p.remove_range(at, p.len());
+            p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr, result: result.trim().into(), form: None }), &props);
+            let mut rest = last;
+            rest.remove_range(0, to);
+            (p.props, p.mark) = (rest.props.clone(), rest.mark.clone());
+            p.sdt = rest.sdt.clone();
+            p.append(&rest);
+            blocks.splice(i..=end, [Block::para(p)]);
+            // The rest may have another.
+            continue;
+        }
+        match &mut blocks[i] {
+            Block::Para(p) if !p.markers.iter().any(is_split_ref) => {}
+            Block::Para(p) => Arc::make_mut(p).markers.retain(|m| !is_split_ref(m)),
+            Block::Table(t) => {
+                for c in Arc::make_mut(t).rows.iter_mut().flat_map(|r| &mut r.cells) {
+                    join_split_refs(&mut c.blocks, joined);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn is_split_ref(m: &Marker) -> bool {
+    matches!(&m.kind, MarkerKind::Raw(x) if x.starts_with(SPLIT_REF))
+}
+
 struct Reader<'a> {
     /// The document's root element has `xml:space="preserve"`, which holds for all its text.
     keep_space: bool,
@@ -561,6 +640,8 @@ struct Reader<'a> {
     /// Bookmark starts and ends found between blocks (Word writes them before a content control's
     /// first paragraph), waiting for the next paragraph to carry them.
     pending_markers: Vec<MarkerKind>,
+    /// The instructions of the `REF`s whose results run over paragraphs.
+    split_refs: Vec<Arc<str>>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -969,7 +1050,24 @@ impl Reader<'_> {
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
-                "w14:shadow" => c.text_shadow = self.text_shadow(e),
+                "w14:shadow" => {
+                    c.text_shadow = self.text_shadow(e);
+                    c.text_cast = c.text_shadow.map(|s| text_cast(e, &s).into());
+                }
+                "w14:glow" => {
+                    let color = e.elements().find_map(|c| self.w14_color(c));
+                    c.text_glow = color.map(|(c, a)| TextGlow { radius: w14_pt(e, "w14:rad"), color: with_alpha(c, a) });
+                }
+                "w14:reflection" => {
+                    let part = |k: &str, or: i64| e.int(k).unwrap_or(or) as f32 / 100_000.0;
+                    c.text_reflection = Some(TextReflection {
+                        blur: w14_pt(e, "w14:blurRad"),
+                        dist: w14_pt(e, "w14:dist"),
+                        start: [part("w14:stA", 100_000), part("w14:stPos", 0)],
+                        end: [part("w14:endA", 0), part("w14:endPos", 100_000)],
+                        sy: part("w14:sy", 100_000),
+                    });
+                }
                 "w14:textFill" => c.text_fill = self.text_fill_color(e),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
@@ -1409,6 +1507,20 @@ impl Reader<'_> {
                 // carries on the one before, which keeps its own formatting (measured in Word).
                 let joins = fields.in_instruction() && matches!(out.last(), Some(Block::Para(p)) if p.section.is_none());
                 fields.block = top.then_some(out.len());
+                if fields.depth == 1
+                    && fields.in_result
+                    && !fields.spans_paragraphs
+                    && !fields.locked
+                    && fields.body
+                    && fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("REF"))
+                    && let Some(Block::Para(previous)) = out.last_mut()
+                {
+                    let previous = Arc::make_mut(previous);
+                    let n = self.split_refs.len() as u32;
+                    self.split_refs.push(fields.instr.trim().into());
+                    previous.markers.push(Marker { at: previous.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+                    fields.split_ref = Some(n);
+                }
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
                         let previous = Arc::make_mut(previous);
@@ -1826,7 +1938,7 @@ impl Reader<'_> {
                             if fields.depth == 1 {
                                 let para = fields.para;
                                 let block = fields.block;
-                                *fields = FieldState { depth: 1, in_instr: true, para, block, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
+                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
                                 fields.begin = block.map(|b| (b, p.len(), props.clone()));
                                 fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
@@ -1867,6 +1979,9 @@ impl Reader<'_> {
                                     let xml = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
                                     p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
                                 }
+                                if let Some(n) = fields.split_ref {
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+                                }
                                 let kind = field_kind(fields.instr.trim());
                                 let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
                                 if !keep_text && !fields.instr.trim().is_empty() {
@@ -1879,7 +1994,7 @@ impl Reader<'_> {
                                     );
                                 }
                                 let para = fields.para;
-                                *fields = FieldState { para, ..Default::default() };
+                                *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
                                 if let Some(n) = fields.nested.pop()
@@ -3610,17 +3725,7 @@ impl Reader<'_> {
         let [sx, sy] = ["sx", "sy"].map(|k| sh.int(k).unwrap_or(100_000) as f32 / 100_000.0);
         let skew = ["kx", "ky"].map(|k| (sh.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().tan());
         let turns = !matches!(sh.attr("rotWithShape"), Some("0" | "false"));
-        let (ax, ay) = match sh.attr("algn").unwrap_or("b") {
-            "tl" => (0.0, 0.0),
-            "t" => (0.5, 0.0),
-            "tr" => (1.0, 0.0),
-            "l" => (0.0, 0.5),
-            "ctr" => (0.5, 0.5),
-            "r" => (1.0, 0.5),
-            "bl" => (0.0, 1.0),
-            "br" => (1.0, 1.0),
-            _ => (0.5, 1.0),
-        };
+        let (ax, ay) = rect_align(sh.attr("algn"));
         let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
         let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
         Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, recede: [0.0; 2], turns, outline: true })
@@ -4739,6 +4844,39 @@ fn run_text(t: &El, keep: bool) -> String {
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
     (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
+}
+
+/// The point of a box an `algn` names, as shares of its width and height.
+fn rect_align(algn: Option<&str>) -> (f32, f32) {
+    match algn.unwrap_or("b") {
+        "tl" => (0.0, 0.0),
+        "t" => (0.5, 0.0),
+        "tr" => (1.0, 0.0),
+        "l" => (0.0, 0.5),
+        "ctr" => (0.5, 0.5),
+        "r" => (1.0, 0.5),
+        "bl" => (0.0, 1.0),
+        "br" => (1.0, 1.0),
+        _ => (0.5, 1.0),
+    }
+}
+
+/// A length of a Word 2010 text effect, in points.
+fn w14_pt(e: &El, key: &str) -> f32 {
+    e.int(key).unwrap_or(0).clamp(0, 20_116_800) as f32 / 12_700.0
+}
+
+fn with_alpha(c: Rgb, alpha: f32) -> u32 {
+    (c.0 << 8) | (alpha * 255.0).round() as u32
+}
+
+/// All of a `w14:shadow`, whose offset and colour are `s`.
+fn text_cast(e: &El, s: &TextShadow) -> ShapeShadow {
+    let (dist, dir) = (s.dist as f32 / 12_700.0, s.dir.to_radians());
+    let [sx, sy] = ["w14:sx", "w14:sy"].map(|k| e.int(k).unwrap_or(100_000) as f32 / 100_000.0);
+    let skew = ["w14:kx", "w14:ky"].map(|k| (e.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().tan());
+    let (ax, ay) = rect_align(e.attr("w14:algn"));
+    ShapeShadow { sx, sy, ax, ay, blur: s.blur as f32 / 12_700.0, skew, ..ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), with_alpha(s.color, s.alpha)) }
 }
 
 /// The height of a VML shape in the stack; one that doesn't say is at 0.

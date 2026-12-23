@@ -23,6 +23,8 @@ pub struct TextEffects {
     pub relief: Relief,
     /// The letters' fill (`w14:textFill`), instead of the run's colour.
     pub fill: Option<Rgb>,
+    /// Its glow, blurred shadow and reflection.
+    pub soft: crate::SoftEffects,
 }
 
 /// An outline stroke: width in points, colour (`None` = the text's colour), opacity.
@@ -305,6 +307,9 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
+    /// The outlines of letters with soft effects, by where they start in the text, from their left
+    /// edge on the baseline.
+    pub(crate) outlines: rustc_hash::FxHashMap<u32, Vec<Vec<[f32; 2]>>>,
     /// Metrics of the paragraph mark (an empty line's height).
     pub mark_ascent: f32,
     pub mark_descent: f32,
@@ -818,6 +823,7 @@ impl Shaper {
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
         let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
+        let mut outlines = rustc_hash::FxHashMap::default();
         if !shape_text.is_empty() {
             let mut b = self
                 .lcx
@@ -870,6 +876,17 @@ impl Shaper {
                             _ => Kind::Text,
                         };
                         let hidden = st.hidden;
+                        if st.fx.soft.any() && kind == Kind::Text && !hidden {
+                            let skew = run.synthesis().skew().unwrap_or(0.0).to_radians().tan();
+                            let mut paths = Vec::new();
+                            let mut x = 0.0;
+                            for g in cl.glyphs() {
+                                let place = |[px, py]: [f32; 2]| [(x + g.x + px - py * skew) * st.scale_x, py - g.y - st.shift];
+                                paths.extend(crate::soft::outline(run.font(), g.id, size).into_iter().map(|p| p.into_iter().map(place).collect::<Vec<_>>()));
+                                x += g.advance;
+                            }
+                            outlines.insert(r.start as u32, paths);
+                        }
                         let metrics = crate::metric_override::apply_vertical(wm, st.metrics);
                         let script = st.shift != st.raise
                             && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
@@ -915,6 +932,20 @@ impl Shaper {
                 let extra = styles[c.style as usize].size * VERTICAL_LEADING;
                 c.ascent += extra;
                 c.descent += extra;
+            }
+        }
+        // The lines of letters with soft effects have the room for them (measured in Word).
+        let mut rooms = Vec::new();
+        for (i, st) in styles.iter_mut().enumerate().filter(|(_, st)| st.fx.soft.any()) {
+            st.fx.soft.line = self.mark_metrics(st).into();
+            rooms.push((i as u16, st.fx.soft.room()));
+        }
+        if !rooms.is_empty() {
+            for c in &mut clusters {
+                if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == c.style) {
+                    c.ascent += up;
+                    c.descent += down;
+                }
             }
         }
         // Objects: their advance and height come from the object.
@@ -1017,7 +1048,11 @@ impl Shaper {
             clusters = out;
         }
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
-        let (mark_ascent, mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
+        let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
+        if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
+            mark_ascent += up;
+            mark_descent += down;
+        }
         for st in &mut styles {
             let m = self.style_metrics(st);
             st.css_ascent = m.0;
@@ -1032,6 +1067,7 @@ impl Shaper {
             clusters,
             styles,
             objects,
+            outlines,
             mark_ascent,
             mark_descent,
             mark_style,
@@ -1861,7 +1897,10 @@ fn is_complex_script(ch: char) -> bool {
 /// The effects a run's properties draw with its glyphs. Word's legacy shadow is grey, offset by
 /// about 0.045 of the font size; a `w14:shadow` is its colour, offset by 0.62 of its distance.
 fn text_effects(c: &CharProps, size: f32) -> TextEffects {
-    let shadow = if let Some(sh) = c.text_shadow {
+    let soft = crate::SoftEffects::new(c.text_glow, c.text_cast.as_deref().copied(), c.text_reflection, size);
+    let shadow = if soft.shadow.is_some() {
+        soft.sharp()
+    } else if let Some(sh) = c.text_shadow {
         // A blurred shadow is soft: a sharp copy of it would be wrong, so it isn't drawn.
         let d = sh.dist as f32 / 12_700.0 * 0.62;
         let dir = sh.dir.to_radians();
@@ -1885,5 +1924,6 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
             _ => Relief::None,
         },
         fill: c.text_fill,
+        soft,
     }
 }
