@@ -15,6 +15,8 @@ pub struct RowOut {
     /// It stays with the next row: its first cell's first paragraph is kept with the next, even
     /// one hidden by a vertical merge (measured in Word).
     pub kept: bool,
+    /// The top and bottom margins of its cells.
+    pub margins: (f32, f32),
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
     /// How the row's edges change at a page break (tables in the body).
@@ -57,7 +59,7 @@ impl RowOut {
             it => table_offset(doc, it, 0.0, by),
         };
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, items, parted: None, outside: Vec::new() })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new() })
     }
 }
 
@@ -603,6 +605,7 @@ fn layout_table_inner(
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
     let mut outside: Vec<Vec<Outside>> = Vec::with_capacity(t.rows.len());
+    let mut row_margins = Vec::new();
     for (ri, row) in t.rows.iter().enumerate() {
         let mut cells = Vec::new();
         let mut col = row.props.grid_before as usize;
@@ -774,6 +777,7 @@ fn layout_table_inner(
         }
         outside.push(eng.outside.as_mut().map(std::mem::take).unwrap_or_default());
         rows.push((cells, row_h.max(0.0)));
+        row_margins.push((mt, mb));
         last_bottom_w = bottom_w;
     }
     // Vertically merged cells: make the merged rows tall enough for the first cell's content. The
@@ -1163,6 +1167,7 @@ fn layout_table_inner(
         });
         items.extend(lines);
         out.push(RowOut {
+            margins: row_margins[ri],
             height: row_h,
             header: t.rows[ri].props.header,
             kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),

@@ -2326,8 +2326,9 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
         return row.height;
     }
-    let mut start = table_row_first_lines_height(&row_blocks(doc, row, cell_depth), 0.0).unwrap_or(row.height);
-    let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h));
+    // (Below the lines goes the row's bottom margin; its height is for the text between margins.)
+    let mut start = table_row_first_lines_height(&row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1);
+    let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h) + row.margins.0 + row.margins.1);
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it
@@ -4835,6 +4836,9 @@ impl<'a> Paginator<'a> {
                     let blocks = row_blocks(doc, row, cell_depth);
                     // Where the row's side borders start, over a page's opening border.
                     let mut opened_h = 0.0f32;
+                    // Each part has the row's top and bottom margins (measured in Word): the first
+                    // has the top one in what's cut, the last the bottom one.
+                    let (mut lead, margin_b) = (0.0f32, row.margins.1);
                     while remaining_h > EPS {
                         let space = if inline_header {
                             let available = self.bottom - self.y - self.footnote_h - extra;
@@ -4842,7 +4846,9 @@ impl<'a> Paginator<'a> {
                         } else {
                             (self.bottom - self.y).max(24.0)
                         };
-                        let space = if remaining_h + closing > space + EPS && space > close_w + EPS { space - close_w } else { space };
+                        let space = (space - lead).max(EPS);
+                        let goes_on = remaining_h + closing > space + EPS;
+                        let space = if goes_on && space > close_w + margin_b + EPS { space - close_w - margin_b } else { space };
                         let mut slice_h = remaining_h.min(space);
                         // A line never splits across pages (Word), nor lines kept together: what
                         // the cut would cross moves to the next page, unless it starts this one.
@@ -4857,7 +4863,11 @@ impl<'a> Paginator<'a> {
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
-                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least - slice_h).max(0.0) } else { 0.0 };
+                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
+                        let tail = if slice_h < remaining_h - EPS { margin_b } else { 0.0 };
+                        // How far what goes on over the part's top and bottom reaches into its margins.
+                        let reach = |y: f32, h: f32| (if y < y_lo - EPS { lead } else { 0.0 }, if y + h > y_hi + EPS { tail } else { 0.0 });
+                        self.y += lead;
                         let ends = |y: f32| if y >= row.height - close_w - EPS { more } else { 0.0 };
                         for it in &row.items {
                             match it {
@@ -4887,7 +4897,8 @@ impl<'a> Paginator<'a> {
                                     let ry0 = y.max(y_lo);
                                     let ry1 = (y + h).min(y_hi);
                                     if ry1 > ry0 + EPS {
-                                        self.push(Item::Rect { x: self.col_x + tx.get() + x, y: self.y + (ry0 - y_lo), w: *w, h: ry1 - ry0 + ends(y + h), color: *color });
+                                        let (up, down) = reach(*y, *h);
+                                        self.push(Item::Rect { x: self.col_x + tx.get() + x, y: self.y + (ry0 - y_lo) - up, w: *w, h: ry1 - ry0 + up + down + ends(y + h), color: *color });
                                     }
                                 }
                                 Item::Line { x, y, w, h, color, style } => {
@@ -4895,8 +4906,9 @@ impl<'a> Paginator<'a> {
                                         let ly0 = y.max(y_lo);
                                         let ly1 = (y + h).min(y_hi);
                                         if ly1 > ly0 + EPS {
-                                            let up = if ly0 <= y_lo { opened_h } else { 0.0 };
-                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + ends(y + h), color: *color, style: *style });
+                                            let (lead, down) = reach(*y, *h);
+                                            let up = lead + if ly0 <= y_lo { opened_h } else { 0.0 };
+                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style: *style });
                                         }
                                     } else if *y >= y_lo - EPS && *y <= y_hi + EPS {
                                         self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style });
@@ -4909,8 +4921,9 @@ impl<'a> Paginator<'a> {
                                 }
                             }
                         }
-                        self.y += slice_h + more;
+                        self.y += slice_h + more + tail;
                         self.at_top = false;
+                        lead = row.margins.0;
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
@@ -4926,7 +4939,7 @@ impl<'a> Paginator<'a> {
                             let mut next_h = 0.0;
                             if inline_header {
                                 extra = notes_h(self, eng);
-                                next_h = table_row_first_lines_height(&blocks, cut_y).unwrap_or(remaining_h);
+                                next_h = table_row_first_lines_height(&blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead;
                             }
                             header_omitted = repeat_header(self, ri, next_h, extra);
                             if self.y == seg_top && let Some(p) = &tl.rows[ri].parted {
