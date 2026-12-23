@@ -2198,6 +2198,7 @@ impl Reader<'_> {
                 wrap,
                 wrap_side,
                 behind: get("z-index").is_some_and(|z| z.starts_with('-')),
+                height: vml_height(get("z-index")),
                 x: len("margin-left").or(len("left")).unwrap_or(0),
                 y: len("margin-top").or(len("top")).unwrap_or(0),
                 rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
@@ -2376,6 +2377,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             wrap: Wrap::None,
             wrap_side: WrapSide::BothSides,
             behind: get("z-index").is_some_and(|z| z.starts_with('-')),
+                height: vml_height(get("z-index")),
             x: len("margin-left").or(len("left")).unwrap_or(0),
             y: len("margin-top").or(len("top")).unwrap_or(0),
             rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
@@ -2513,6 +2515,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 wrap,
                 wrap_side,
                 behind: css_get(style, "z-index").is_some_and(|z| z.starts_with('-')),
+                height: vml_height(css_get(style, "z-index")),
                 x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
                 y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
                 rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
@@ -2604,6 +2607,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.16667).clamp(0.0, 0.5);
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
+                // A text box, whose type has the outline of a rectangle.
+                _ if el.attr("path").is_none() && this.vml_spt(el) == Some(202) => Geom::Preset("rect".into(), Vec::new()),
                 _ => {
                     let st = Self::vml_type(el).and_then(|id| this.vml_types.get(id));
                     vml_path(el, st).unwrap_or_else(|| {
@@ -2733,7 +2738,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 insets,
                 v_align,
                 fit_text: false,
-                no_wrap: false,
+                no_wrap: css_get(&style, "mso-wrap-style") == Some("none"),
                 text_rot,
                 warp: None,
                 effects,
@@ -3198,7 +3203,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let fits = container.find_outside("a:spAutoFit", "w:txbxContent").is_some()
                 && container.find_outside("wps:bodyPr", "w:txbxContent").and_then(|b| b.attr("vert")).is_none_or(|v| v == "horz");
             let rel_size = [rel("wp14:sizeRelH", "wp14:pctWidth"), rel("wp14:sizeRelV", "wp14:pctHeight").filter(|_| !fits)];
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
+            let height = container.attr("relativeHeight").and_then(|v| v.trim().parse().ok()).map_or(Anchor::HEIGHT, Anchor::drawing_height);
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), height, x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
         })
     }
 
@@ -4669,4 +4675,9 @@ fn vml_insets(inset: &str) -> [f32; 4] {
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
     (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
+}
+
+/// The height of a VML shape in the stack; one that doesn't say is at 0.
+fn vml_height(z: Option<&str>) -> u32 {
+    Anchor::vml_height(z.and_then(|z| z.trim().parse().ok()).unwrap_or(0))
 }

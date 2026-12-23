@@ -520,6 +520,9 @@ pub struct Anchor {
     /// Which sides text wraps on for `Wrap::Square` (`wp:wrapSquare/@wrapText`).
     pub wrap_side: WrapSide,
     pub behind: bool,
+    /// Where it is in the stack of the floating objects behind or in front of the text; see
+    /// [`Anchor::drawing_height`] and [`Anchor::vml_height`].
+    pub height: u32,
     /// Offset from the paragraph/column/page reference, in EMUs.
     pub x: Emu,
     pub y: Emu,
@@ -562,6 +565,7 @@ impl Default for Anchor {
             wrap: Wrap::Square,
             wrap_side: WrapSide::BothSides,
             behind: false,
+            height: Anchor::HEIGHT,
             x: 0,
             y: 0,
             rel_x: AnchorRel::Column,
@@ -574,6 +578,37 @@ impl Default for Anchor {
             layout_in_cell: true,
             rel_size: [None, None],
         }
+    }
+}
+
+impl Anchor {
+    /// One more than Word's highest `relativeHeight`.
+    const HEIGHTS: i64 = 0x1E00_0000;
+    /// The height of an object that hasn't been given one.
+    pub const HEIGHT: u32 = Anchor::drawing_height(0x0F00_0400);
+
+    /// The height for a `wp:anchor/@relativeHeight`: 0, 1 and what's too high are the highest
+    /// (measured in Word).
+    pub const fn drawing_height(relative: u32) -> u32 {
+        let top = Anchor::HEIGHTS as u32 - 1;
+        (if relative < 2 || relative > top { top } else { relative }) * 2 + 1
+    }
+
+    /// The height for a VML `z-index`: just under a drawing's of the same number. Those behind
+    /// the text count up from the lowest, and what's too high starts over (measured in Word).
+    pub const fn vml_height(z: i64) -> u32 {
+        z.rem_euclid(Anchor::HEIGHTS) as u32 * 2
+    }
+
+    /// The `wp:anchor/@relativeHeight` for its height.
+    pub fn relative_height(&self) -> u32 {
+        (self.height / 2).max(2)
+    }
+
+    /// Whether it's drawn over the text. Since Word 2013 a drawing that text wraps around always
+    /// is (measured in Word).
+    pub fn in_front(&self, compat_mode: u32) -> bool {
+        !self.behind || (compat_mode >= 15 && self.wrap != Wrap::None && self.height % 2 == 1)
     }
 }
 

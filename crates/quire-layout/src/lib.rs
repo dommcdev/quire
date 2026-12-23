@@ -76,12 +76,31 @@ pub enum Item {
     Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb },
     /// A border segment.
     Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
-    /// A floating image positioned on the page.
-    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool },
+    /// A floating image positioned on the page, in front of the text or not, at its height among
+    /// the objects there.
+    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool, height: u32 },
     /// A drawing (shapes, text boxes): its box, and its text laid out on the page.
-    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool },
+    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool, height: u32 },
     /// Standalone margin text (e.g. line numbers), positioned by left edge and baseline.
     Label { x: f32, baseline: f32, text: Arc<str>, style: DrawStyle },
+}
+
+/// Puts the floating objects among `items` in the order of their heights, each in the place of
+/// another; those of the same height stay as they are (measured in Word).
+fn stack_objects(items: &mut [Item]) {
+    let key = |it: &Item| match it {
+        Item::Image { front, height, .. } | Item::Shape { front, height, .. } => Some((*front, *height)),
+        _ => None,
+    };
+    if items.iter().filter_map(key).is_sorted() {
+        return;
+    }
+    let at: Vec<usize> = (0..items.len()).filter(|&i| key(&items[i]).is_some()).collect();
+    let mut objects: Vec<Item> = at.iter().map(|&i| items[i].clone()).collect();
+    objects.sort_by_key(key);
+    for (i, it) in at.into_iter().zip(objects) {
+        items[i] = it;
+    }
 }
 
 /// Where an image is drawn: page and box (page points), and whether it floats.
@@ -954,6 +973,10 @@ impl Engine {
         if need_pageref_pass || need_fn_pass {
             self.generation += 1;
             out = flow::layout_document(self, doc, pageless_w, max_pages);
+        }
+        for page in &mut out.pages {
+            stack_objects(&mut page.items);
+            stack_objects(&mut page.hf_items);
         }
         // Only prune caches on full layouts so incremental passes never evict later pages.
         if max_pages.is_none() {
