@@ -156,7 +156,7 @@ impl Cluster {
 
 /// A glyph's outlines as path data, each point moved to its `place`, with edges longer than `bend`
 /// in pieces. `None` for a blank one.
-fn glyph_path(outlines: &[Vec<[f32; 2]>], bend: Option<f32>, place: impl Fn([f32; 2]) -> [f32; 2]) -> Option<Arc<str>> {
+pub(crate) fn glyph_path(outlines: &[Vec<[f32; 2]>], bend: Option<f32>, place: impl Fn([f32; 2]) -> [f32; 2]) -> Option<Arc<str>> {
     let mut d = String::new();
     for c in outlines {
         let mut from = *c.last()?;
@@ -175,7 +175,7 @@ fn glyph_path(outlines: &[Vec<[f32; 2]>], bend: Option<f32>, place: impl Fn([f32
 }
 
 /// Where shares of a line's length are on it; straight on past its ends.
-fn along(line: &[[f32; 2]]) -> impl Fn(f32) -> [f32; 2] {
+pub(crate) fn along(line: &[[f32; 2]]) -> impl Fn(f32) -> [f32; 2] {
     let mut lengths = vec![0.0f32];
     for p in line.windows(2) {
         lengths.push(lengths[lengths.len() - 1] + (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]));
@@ -1241,7 +1241,7 @@ impl Shaper {
     /// one that makes the widest line fill the path, the block of text centred on it (measured in
     /// Word).
     pub(crate) fn text_path_outlines(&mut self, doc: &Document, part: &ShapePart, path: &TextPath, w: f32, h: f32) -> Option<Geom> {
-        use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}, outline::DrawSettings};
+        use skrifa::{MetadataProvider, instance::{LocationRef, Size}};
         const EM: f32 = 100.0;
         let flat = ShapePart { geom: path.lines.clone(), rot: 0.0, flip_h: false, flip_v: false, ..part.clone() };
         let curves: Vec<Vec<[f32; 2]>> = crate::geom::part_paths(&flat, w, h).into_iter().flatten().map(|c| c.points).collect();
@@ -1271,17 +1271,8 @@ impl Shaper {
                 let size = Size::new(run.size);
                 let m = font.metrics(size, LocationRef::default());
                 (ascent, descent) = (ascent.max(m.ascent), descent.max(-m.descent));
-                let slant = run.skew.to_radians().tan();
-                for &(id, x, y, ..) in &run.glyphs {
+                for (paths, &(_, x, ..)) in run.outlines()?.into_iter().zip(&run.glyphs) {
                     let adv = next.next()? - x;
-                    let mut pen = Outline::default();
-                    if let Some(g) = font.outline_glyphs().get(GlyphId::new(id)) {
-                        g.draw(DrawSettings::unhinted(size, LocationRef::default()), &mut pen).ok()?;
-                    }
-                    let mut paths = pen.done;
-                    for p in paths.iter_mut().flatten() {
-                        *p = [x + p[0] + p[1] * slant, -y - p[1]];
-                    }
                     let blank = paths.is_empty();
                     // (A space's ink is its width.)
                     let edges = if blank { vec![[x, f32::NAN], [x + adv, f32::NAN]] } else { paths.concat() };
@@ -1393,7 +1384,11 @@ impl Shaper {
         let mut rows = Vec::new();
         for p in part.text.iter().filter_map(|b| b.as_para()) {
             let style = self.draw_style(doc, doc.styles.para_style_id(&p.props), &p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone())).0;
-            let letters: Vec<(String, f32)> = p.text.chars().filter(|c| *c != OBJ).map(|c| (c.to_string(), self.measure(&c.to_string(), &style))).collect();
+            let chars: Vec<char> = p.text.chars().filter(|c| *c != OBJ).collect();
+            let mut letters: Vec<(String, f32)> = chars.iter().map(|c| (c.to_string(), self.measure(&c.to_string(), &style))).collect();
+            for (i, pair) in chars.windows(2).enumerate().filter(|_| style.kern) {
+                letters[i].1 = self.measure(&String::from_iter(pair), &style) - letters[i + 1].1;
+            }
             let (mut x, mut ink) = (0.0, None::<[f32; 4]>);
             for (text, adv) in &letters {
                 if let Some([l, t, r, b]) = self.ink_box(text, &style).filter(|b| b[2] > b[0]) {
@@ -1940,6 +1935,24 @@ pub struct GlyphRunOut {
     pub skew: f32,
     /// (glyph id, x from the run start of the text, y offset, advance, cluster byte range)
     pub glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)>,
+}
+
+impl GlyphRunOut {
+    /// Each glyph's outlines as polygons from the start of the text's baseline, y down.
+    pub(crate) fn outlines(&self) -> Option<Vec<Vec<Vec<[f32; 2]>>>> {
+        use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}, outline::DrawSettings};
+        let font = skrifa::FontRef::from_index(self.font.data.as_ref(), self.font.index).ok()?;
+        let slant = self.skew.to_radians().tan();
+        let glyphs = self.glyphs.iter().map(|&(id, x, y, ..)| {
+            let mut pen = Outline::default();
+            if let Some(g) = font.outline_glyphs().get(GlyphId::new(id)) {
+                g.draw(DrawSettings::unhinted(Size::new(self.size), LocationRef::default()), &mut pen).ok()?;
+            }
+            pen.done.iter_mut().flatten().for_each(|p| *p = [x + p[0] + p[1] * slant, -y - p[1]]);
+            Some(pen.done)
+        });
+        glyphs.collect()
+    }
 }
 
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,

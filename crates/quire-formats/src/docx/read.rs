@@ -697,12 +697,13 @@ struct Reader<'a> {
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
-/// part): the theme's minor font at 12pt. Measured in Word.
+/// part): the theme's minor font at 12pt, kerned. Measured in Word.
 fn word_default_chars(theme: &Theme) -> CharProps {
     let font = FontRef::Name(theme.minor_latin.clone());
     CharProps {
         fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
         size: Some(24),
+        kern: Some(2),
         ..Default::default()
     }
 }
@@ -2640,16 +2641,16 @@ impl Reader<'_> {
         };
         let parse_dash = |v: Option<&str>| -> LineDash {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
-                "dot" => LineDash::Dot,
-                "dash" => LineDash::Dash,
-                "dashdot" => LineDash::DashDot,
-                "longdash" => LineDash::LongDash,
-                "longdashdot" => LineDash::LongDashDot,
-                "longdashdotdot" => LineDash::LongDashDotDot,
+                "dot" | "1 3" => LineDash::Dot,
+                "dash" | "4 3" => LineDash::Dash,
+                "dashdot" | "4 3 1 3" => LineDash::DashDot,
+                "longdash" | "8 3" => LineDash::LongDash,
+                "longdashdot" | "8 3 1 3" => LineDash::LongDashDot,
+                "longdashdotdot" | "8 3 1 3 1 3" => LineDash::LongDashDotDot,
                 "shortdot" | "1 1" => LineDash::SysDot,
                 "shortdash" | "3 1" => LineDash::SysDash,
-                "shortdashdot" => LineDash::SysDashDot,
-                "shortdashdotdot" => LineDash::SysDashDotDot,
+                "shortdashdot" | "3 1 1 1" => LineDash::SysDashDot,
+                "shortdashdotdot" | "3 1 1 1 1 1" => LineDash::SysDashDotDot,
                 _ => LineDash::Solid,
             }
         };
@@ -2809,10 +2810,12 @@ impl Reader<'_> {
             }
 
             let effects = ShapeEffects {
+                warp_adj: Vec::new(),
                 gradient,
                 gradient_blend: blend.unwrap_or_default(),
                 text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
+                dashes: None,
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
                 glow: None,
@@ -3803,6 +3806,16 @@ impl Reader<'_> {
                     _ => LineDash::Solid,
                 };
             }
+            // Lengths in line widths, in thousandths of a percent or with a percent sign; no
+            // lengths are a solid line (measured in Word).
+            if let Some(own) = ln.child("a:custDash") {
+                let len = |ds: &El, k: &str| ds.attr(k).and_then(|v| match v.strip_suffix('%') {
+                    Some(v) => v.parse::<f32>().ok().map(|v| v / 100.0),
+                    None => v.parse::<f32>().ok().map(|v| v / 100_000.0),
+                }).unwrap_or(0.0).max(0.001);
+                let dashes: Arc<[f32]> = own.children_named("a:ds").flat_map(|ds| [len(ds, "d"), len(ds, "sp")]).collect();
+                eff.dashes = (!dashes.is_empty()).then_some(dashes);
+            }
             let arrow = |tag: &str| match ln.child(tag).and_then(|e| e.attr("type")) {
                 Some("triangle") => ArrowEnd::Triangle,
                 Some("stealth") => ArrowEnd::Stealth,
@@ -3838,19 +3851,7 @@ impl Reader<'_> {
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
         let Some(p) = sp_pr else { return Geom::Preset("rect".into(), Vec::new()) };
         if let Some(g) = p.child("a:prstGeom") {
-            let adj: Vec<(Arc<str>, i64)> = g
-                .find("a:avLst")
-                .map(|l| {
-                    l.children_named("a:gd")
-                        .filter_map(|gd| {
-                            let name = gd.attr("name").unwrap_or("");
-                            let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
-                            Some((Arc::from(name), val))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adj);
+            return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adjust_values(g));
         }
         if let Some(cg) = p.child("a:custGeom") {
             let mut paths = Vec::new();
@@ -3964,12 +3965,11 @@ impl Reader<'_> {
                     Some("b") => VAlign::Bottom,
                     _ => VAlign::Top,
                 };
-                // WordArt warps: plain stretches text to the shape, curved and envelope warps
-                // transform each letter along its curve or envelope.
-                match b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) {
-                    Some("textPlain") => part.fit_text = true,
-                    Some("textNoShape") | None => {}
-                    Some(w) => part.warp = Some(w.into()),
+                if let Some(warp) = b.child("a:prstTxWarp")
+                    && let Some(name) = warp.attr("prst").filter(|w| *w != "textNoShape")
+                {
+                    part.warp = Some(name.into());
+                    part.effects.warp_adj = adjust_values(warp);
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
                 part.text_rot = match b.attr("vert") {
@@ -4974,6 +4974,15 @@ fn w14_pt(e: &El, key: &str) -> f32 {
 
 fn with_alpha(c: Rgb, alpha: f32) -> u32 {
     (c.0 << 8) | (alpha * 255.0).round() as u32
+}
+
+/// A preset's named adjust values (`a:avLst`).
+fn adjust_values(preset: &El) -> Vec<(Arc<str>, i64)> {
+    let value = |gd: &El| {
+        let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
+        Some((Arc::from(gd.attr("name").unwrap_or("")), val))
+    };
+    preset.find("a:avLst").map(|l| l.children_named("a:gd").filter_map(value).collect()).unwrap_or_default()
 }
 
 /// All of a `w14:shadow`, whose offset and colour are `s`.

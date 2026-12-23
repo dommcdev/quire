@@ -137,8 +137,8 @@ pub struct ShapePart {
     pub no_wrap: bool,
     /// The text runs turned this many degrees clockwise (vertical text: 90 or 270).
     pub text_rot: f32,
-    /// A curved WordArt warp (`textArchUp`, `textArchDown`, `textCircle`): the text follows the
-    /// ellipse in the shape.
+    /// A WordArt warp (`a:prstTxWarp`): the text is bent to it, or follows the ellipse in the
+    /// shape (`textArchUp`, `textArchDown`, `textCircle`, `textButton`).
     pub warp: Option<Arc<str>>,
     /// Extra DrawingML styling: gradients, dashed outlines, arrow heads, drop shadows.
     pub effects: ShapeEffects,
@@ -199,9 +199,13 @@ impl ShapePart {
 pub struct ShapeEffects {
     pub gradient: Option<LinearGradient>,
     pub gradient_blend: GradientBlend,
+    /// The warp's named adjust values.
+    pub warp_adj: Vec<(Arc<str>, i64)>,
     /// VML WordArt whose text is drawn as outlines with the shape's paint.
     pub text_path: Option<Arc<TextPath>>,
     pub line_dash: LineDash,
+    /// Dashes and gaps of its own (`a:custDash`), in line widths, instead of `line_dash`.
+    pub dashes: Option<Arc<[f32]>>,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
     pub shadow: Option<ShapeShadow>,

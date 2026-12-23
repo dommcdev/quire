@@ -2097,9 +2097,13 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
     };
     let ln = match p.line {
         Some(c) => {
-            let dash = match p.effects.line_dash {
-                LineDash::Solid => String::new(),
-                d => format!("<a:prstDash val=\"{}\"/>", d.name()),
+            let dash = match (&p.effects.dashes, p.effects.line_dash) {
+                (Some(own), _) => {
+                    let ds = |c: &[f32]| format!("<a:ds d=\"{:.0}\" sp=\"{:.0}\"/>", c[0] * 100_000.0, c[1] * 100_000.0);
+                    format!("<a:custDash>{}</a:custDash>", own.chunks_exact(2).map(ds).collect::<String>())
+                }
+                (_, LineDash::Solid) => String::new(),
+                (_, d) => format!("<a:prstDash val=\"{}\"/>", d.name()),
             };
             let w = (p.line_w * 12_700.0).round() as i64;
             format!("<a:ln w=\"{w}\">{}{dash}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end), end("tailEnd", p.effects.tail_end))
