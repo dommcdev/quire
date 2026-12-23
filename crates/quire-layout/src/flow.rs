@@ -7,7 +7,7 @@ use quire_model::symbols;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaLayout};
-use crate::table::{InnerRow, compound, edge_width};
+use crate::table::{Fit, InnerRow, RowOut, compound, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
@@ -556,6 +556,21 @@ pub(crate) struct Outside {
     /// How far up and down it and its effects reach, if that has to stay on the page.
     stays: Option<[f32; 2]>,
     behind: bool,
+}
+
+/// What a page has of something that goes by its cell's height there ([`crate::table::Held`]).
+#[derive(Clone)]
+struct OnPage {
+    /// Its items on the page.
+    items: std::ops::Range<usize>,
+    /// The first row the cell doesn't reach.
+    end: usize,
+    /// The table's left edge, and where the cell starts on the page.
+    x: f32,
+    y: f32,
+    fit: Fit,
+    /// It started on a page before.
+    goes_on: bool,
 }
 
 impl Excl {
@@ -5169,6 +5184,7 @@ impl<'a> Paginator<'a> {
             false
         };
         let mut header_omitted = false;
+        let mut held = Vec::new();
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tx.get() + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
@@ -5231,9 +5247,13 @@ impl<'a> Paginator<'a> {
                     let e = edges(self);
                     let pg = self.page_no();
                     self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
+                    let mut below = 0.0;
                     if ri > 0 && let Some(p) = &tl.rows[ri - 1].parted {
                         edge(self, &p.close);
+                        below = p.close_w;
                     }
+                    self.fit_held(eng, &mut held, ri, self.y, below);
+                    let fills = self.held_items(&held);
                     self.advance(eng, false);
                     tx.set(tl.x);
                     over.append(&mut self.place_outside(&tl, &mut outside, ri));
@@ -5243,6 +5263,7 @@ impl<'a> Paginator<'a> {
                     seg_top = self.y;
                     extra = notes_h(self, eng);
                     header_omitted = repeat_header(self, ri, min_h, extra);
+                    self.go_on_held(&mut held, &fills, self.y);
                     if ri > 0 && self.y == seg_top && let Some(r) = row.opening(doc) {
                         opened = r;
                         row = &opened;
@@ -5318,7 +5339,16 @@ impl<'a> Paginator<'a> {
                             }
                         }
                         let ends = |y: f32| if y >= row.height - close_w - EPS { more } else { 0.0 };
-                        for it in &row.items {
+                        let own = |i: usize| row.held.iter().find(|h| h.items.start == i && !matches!(h.fit, Fit::Upright { .. }) && (h.rows > 1 || matches!(h.fit, Fit::Turned(_))));
+                        for (i, it) in row.items.iter().enumerate() {
+                            if let Some(h) = own(i) {
+                                if cut_y < EPS {
+                                    let (x, y, at) = (self.col_x + tx.get(), self.y, self.page().items.len());
+                                    self.push(table_offset(doc, it, x, y));
+                                    held.push(OnPage { items: at..at + 1, end: ri + h.rows, x, y, fit: h.fit.clone(), goes_on: false });
+                                }
+                                continue;
+                            }
                             match it {
                                 Item::Para(pp) => {
                                     let mut s_l = None;
@@ -5380,6 +5410,8 @@ impl<'a> Paginator<'a> {
                             if let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.close);
                             }
+                            self.fit_held(eng, &mut held, ri, self.y, close_w);
+                            let fills = self.held_items(&held);
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
@@ -5391,6 +5423,7 @@ impl<'a> Paginator<'a> {
                                 next_h = table_row_first_lines_height(row, &blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead + inner_around(row, cut_y, 0).1;
                             }
                             header_omitted = repeat_header(self, ri, next_h, extra);
+                            self.go_on_held(&mut held, &fills, self.y);
                             if self.y == seg_top && let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.open);
                                 opened_h = p.open_w;
@@ -5398,12 +5431,14 @@ impl<'a> Paginator<'a> {
                             }
                         }
                     }
+                    self.let_go(&mut held, ri, self.y);
                     over.into_iter().for_each(|it| self.push(it));
                     self.footnote_h += extra;
                     self.footnotes.extend(ids);
                     continue;
                 }
             }
+            self.hold(&mut held, row, ri, self.col_x + tx.get(), self.y);
             for it in &row.items {
                 let it = table_offset(doc, it, self.col_x + tx.get(), self.y);
                 self.push(it);
@@ -5411,6 +5446,7 @@ impl<'a> Paginator<'a> {
             over.into_iter().for_each(|it| self.push(it));
             self.excl.append(&mut self.own_excl);
             self.y += row.height;
+            self.let_go(&mut held, ri, self.y);
             self.at_top = false;
             self.footnote_h += extra;
             self.footnotes.extend(ids);
@@ -5423,6 +5459,69 @@ impl<'a> Paginator<'a> {
         if header_omitted {
             self.y = self.y.max(self.bottom - self.footnote_h);
         }
+    }
+
+    /// Notes what of row `ri`, whose items go on the page from here on, goes by the height of its
+    /// cells on the page.
+    fn hold(&mut self, held: &mut Vec<OnPage>, row: &RowOut, ri: usize, x: f32, y: f32) {
+        let base = self.page().items.len();
+        held.extend(row.held.iter().filter(|h| h.rows > 1).map(|h| OnPage { items: base + h.items.start..base + h.items.end, end: ri + h.rows, x, y, fit: h.fit.clone(), goes_on: false }));
+    }
+
+    /// Fits what's `held` in cells that go on on the next page, from row `ri`, to what the page
+    /// has of them, down to `bottom`, `below` of it the border closing the page.
+    fn fit_held(&mut self, eng: &mut Engine, held: &mut Vec<OnPage>, ri: usize, bottom: f32, below: f32) {
+        let doc = self.doc;
+        held.retain(|h| h.end > ri);
+        for h in held.iter() {
+            let height = bottom - h.y;
+            let turned = match &h.fit {
+                Fit::Turned(text) => Some(offset(&text.item(eng, doc, Story::Body, None, height.max(1.0), below), h.x, h.y)),
+                _ => None,
+            };
+            let on_page = &mut self.page().items[h.items.clone()];
+            match h.fit {
+                Fit::Turned(_) => on_page.iter_mut().zip(turned).for_each(|(it, new)| *it = new),
+                Fit::Upright { v_align, dy, need } => {
+                    let spare = (height - need).max(0.0);
+                    let by = match v_align {
+                        VAlign::Top => 0.0,
+                        VAlign::Center => spare / 2.0,
+                        VAlign::Bottom => spare,
+                    } - dy;
+                    on_page.iter_mut().for_each(|it| *it = offset(it, 0.0, by));
+                }
+                Fit::Fill => on_page.iter_mut().for_each(|it| if let Item::Rect { h, .. } = it { *h = height }),
+            }
+        }
+        held.retain(|h| matches!(h.fit, Fit::Fill));
+    }
+
+    /// Goes on with the shading held on the page before.
+    fn go_on_held(&mut self, held: &mut [OnPage], from: &[Item], y: f32) {
+        for (h, it) in held.iter_mut().zip(from) {
+            let at = self.page().items.len();
+            if let Item::Rect { x, w, color, .. } = *it {
+                self.push(Item::Rect { x, y, w, h: 0.0, color });
+                *h = OnPage { items: at..at + 1, y, goes_on: true, ..h.clone() };
+            }
+        }
+    }
+
+    /// The first items of what's `held`.
+    fn held_items(&mut self, held: &[OnPage]) -> Vec<Item> {
+        let items = &self.page().items;
+        held.iter().map(|h| items[h.items.start].clone()).collect()
+    }
+
+    /// Lets go of what ends with row `ri`: shading from the page before now has its height.
+    fn let_go(&mut self, held: &mut Vec<OnPage>, ri: usize, bottom: f32) {
+        for o in held.iter().filter(|o| o.end == ri + 1 && o.goes_on) {
+            if let Item::Rect { h, .. } = &mut self.page().items[o.items.start] {
+                *h = bottom - o.y;
+            }
+        }
+        held.retain(|o| o.end > ri + 1);
     }
 
     /// Places the objects on the page that are anchored in row `ri`, and those of the rows after it
@@ -5713,6 +5812,7 @@ impl<'a> Paginator<'a> {
         let mut seg_top = y0;
         let mut y = y0;
         let mut placed_any = false;
+        let mut held = Vec::new();
         let mut on_first_page = true;
         for (ri, row) in tl.rows.iter().enumerate() {
             let opened;
@@ -5730,11 +5830,15 @@ impl<'a> Paginator<'a> {
                 self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
+                let mut below = 0.0;
                 if let Some(p) = &tl.rows[ri - 1].parted {
                     for it in &p.close {
                         self.push(table_offset(self.doc, it, x, y));
                     }
+                    below = p.close_w;
                 }
+                self.fit_held(eng, &mut held, ri, y, below);
+                let fills = self.held_items(&held);
                 self.advance(eng, false);
                 y = self.top;
                 seg_top = y;
@@ -5760,16 +5864,19 @@ impl<'a> Paginator<'a> {
                     }
                     y += hr.height;
                 }
+                self.go_on_held(&mut held, &fills, y);
                 if header_rows.is_empty() && let Some(r) = row.opening(self.doc) {
                     opened = r;
                     row = &opened;
                 }
             }
             place_outside(self, &outside[ri], seg_top, &mut over);
+            self.hold(&mut held, row, ri, x, y);
             for it in &row.items {
                 self.push(table_offset(self.doc, it, x, y));
             }
             y += row.height;
+            self.let_go(&mut held, ri, y);
             placed_any = true;
         }
         over.into_iter().for_each(|it| self.push(it));
