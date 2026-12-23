@@ -802,6 +802,26 @@ struct ShapeKey {
     field_state: u64,
 }
 
+/// The formatting of the default paragraph style's text.
+fn normal_chars(doc: &Document) -> CharProps {
+    let normal = doc.styles.default_of(StyleKind::Paragraph).map(|s| &*s.id);
+    doc.styles.resolve_char(normal, &CharProps::default())
+}
+
+/// The properties of `para` with its indents in twips; the document's grid makes each character
+/// `char_space` points wider, for those in characters too.
+pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32) -> ParaProps {
+    let mut props = doc.styles.resolve_para(&para.props, &doc.numbering);
+    if props.has_char_indents() {
+        let first = para.runs.first().map_or(&para.mark, |r| &r.props);
+        let own = doc.styles.resolve_char(doc.styles.para_style_id(&para.props), first);
+        // Scaled text and letter spacing count too (measured in Word).
+        let wide = |c: &CharProps| c.size.unwrap_or(20) as f32 * 10.0 * c.scale.unwrap_or(100) as f32 / 100.0 + c.spacing.unwrap_or(0) as f32 + char_space * 20.0;
+        props.resolve_char_indents(wide(&normal_chars(doc)), wide(&own));
+    }
+    props
+}
+
 /// Section document grid settings resolved to points (`w:docGrid`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DocGrid {
@@ -818,9 +838,7 @@ impl DocGrid {
         let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
         let (char_space, char_pitch) = match sect.char_grid_space() {
             Some(cs) => {
-                let normal = doc.styles.default_of(StyleKind::Paragraph).map(|s| &*s.id);
-                let sz = doc.styles.resolve_char(normal, &CharProps::default()).size.unwrap_or(20) as f32 / 2.0;
-                (cs, (sz + cs).max(0.0))
+                (cs, (normal_chars(doc).size.unwrap_or(20) as f32 / 2.0 + cs).max(0.0))
             }
             None => (0.0, 0.0),
         };
@@ -1057,7 +1075,7 @@ impl Engine {
             *g = generation;
             return l.clone();
         }
-        let props = doc.styles.resolve_para(&para.props, &doc.numbering);
+        let props = para_props(doc, para, grid.char_space);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;

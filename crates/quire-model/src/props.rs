@@ -876,6 +876,11 @@ pub struct ParaProps {
     pub indent_right: Option<Twips>,
     /// First-line indent; negative = hanging.
     pub indent_first: Option<Twips>,
+    /// The indents in hundredths of a character (`w:leftChars`, `w:rightChars`, `w:firstLineChars`
+    /// or, negative, `w:hangingChars`): other than 0, they go before the ones above.
+    pub indent_left_chars: Option<i32>,
+    pub indent_right_chars: Option<i32>,
+    pub indent_first_chars: Option<i32>,
     pub space_before: Option<Twips>,
     pub space_after: Option<Twips>,
     pub before_auto: Option<bool>,
@@ -924,6 +929,9 @@ impl ParaProps {
             indent_left,
             indent_right,
             indent_first,
+            indent_left_chars,
+            indent_right_chars,
+            indent_first_chars,
             space_before,
             space_after,
             before_auto,
@@ -952,6 +960,29 @@ impl ParaProps {
         if let Some(t) = &o.tabs {
             self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
         }
+    }
+
+    /// Whether any indent is given in characters.
+    pub fn has_char_indents(&self) -> bool {
+        [self.indent_left_chars, self.indent_right_chars, self.indent_first_chars].iter().any(|c| c.is_some_and(|c| c != 0))
+    }
+
+    /// Turns indents in characters into twips. One is as wide as the default paragraph style's text
+    /// is high (`normal`, in twips), on the first line as the paragraph's own (`own`). What hangs
+    /// goes on top of a left indent in characters, and one that hangs by characters is all there is
+    /// of any other (measured in Word).
+    pub fn resolve_char_indents(&mut self, normal: f32, own: f32) {
+        let set = |c: Option<i32>, of: f32| c.filter(|&c| c != 0).map(|c| (c as f32 * of / 100.0).round() as Twips);
+        let first = set(self.indent_first_chars, own);
+        self.indent_first = first.or(self.indent_first);
+        let hangs = -self.indent_first.unwrap_or(0).min(0);
+        if let Some(left) = set(self.indent_left_chars, normal) {
+            self.indent_left = Some(left + hangs);
+        } else if first.is_some_and(|f| f < 0) {
+            self.indent_left = Some(hangs);
+        }
+        self.indent_right = set(self.indent_right_chars, normal).or(self.indent_right);
+        (self.indent_left_chars, self.indent_right_chars, self.indent_first_chars) = (None, None, None);
     }
 }
 
