@@ -502,6 +502,7 @@ impl Ctx<'_> {
             if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
+                let baseline = baseline - label.rise;
                 if let Some(c) = label.style.highlight
                     && let Some((x, y, w, h)) = quire_layout::label_box(&pl)
                 {
@@ -583,6 +584,7 @@ impl Ctx<'_> {
                 self.text(s, "-", &st, pp.x + ld.x, baseline);
             }
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
+                let baseline = baseline - o.rise;
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                         let (media, adjust) = (media.clone(), *adjust);

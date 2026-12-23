@@ -346,6 +346,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
+            let baseline = baseline - label.rise;
             if let Some(c) = label.style.highlight
                 && let Some((x, y, w, h)) = quire_layout::label_box(pl)
             {
@@ -404,6 +405,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             strike(st, x, f.w, baseline, k, out);
         }
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
+            let baseline = baseline - o.rise;
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                     let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);

@@ -20,6 +20,8 @@ use crate::math::Piece;
 #[derive(Clone, Copy, Debug)]
 pub struct PageInfo<'a> {
     pub page: &'a str,
+    /// The chapter `page` starts with, and its separator.
+    pub chapter: &'a str,
     pub num_pages: &'a str,
     pub page_num: u32,
     pub total_pages: u32,
@@ -61,6 +63,8 @@ pub struct FieldState {
     pub num_chars: usize,
     /// Per rendered page (0-based): lowercased style id/name -> `(first_on_page, last_on_page)`.
     pub page_stylerefs: Vec<FxHashMap<String, (String, String)>>,
+    /// The styles (lowercased ids and names) of the text in the body, when `STYLEREF` fields need them.
+    pub used_styles: rustc_hash::FxHashSet<String>,
     /// Every bookmark name (lowercased) in the body, when `REF` fields need them.
     pub bookmark_names: rustc_hash::FxHashSet<String>,
     /// Bookmarks (lowercased) whose text is known in full: within a paragraph, without objects or
@@ -87,6 +91,7 @@ impl FieldState {
         self.num_words = 0;
         self.num_chars = 0;
         self.page_stylerefs.clear();
+        self.used_styles.clear();
     }
 
     /// Scans the document once to populate field evaluation state. Does virtually no work when
@@ -202,6 +207,23 @@ impl FieldState {
                     names(blocks, &mut self.bookmark_names);
                 }
             }
+        }
+        if self.has_styleref {
+            fn used<'a>(blocks: &'a [Block], doc: &'a Document, out: &mut rustc_hash::FxHashSet<&'a str>) {
+                for b in blocks {
+                    match b {
+                        Block::Para(p) if !p.plain_text().trim().is_empty() => {
+                            out.extend(doc.styles.para_style_id(&p.props));
+                            out.extend(p.runs.iter().filter_map(|r| r.props.style.as_deref()));
+                        }
+                        Block::Para(_) => {}
+                        Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).for_each(|c| used(&c.blocks, doc, out)),
+                    }
+                }
+            }
+            let mut ids = Default::default();
+            used(&doc.body, doc, &mut ids);
+            self.used_styles = ids.into_iter().flat_map(|id| style_keys(doc, id)).collect();
         }
         if need_bookmarks || need_seq || need_counts {
             let mut open_bm: Vec<(u32, String, String)> = Vec::new();
@@ -470,7 +492,7 @@ pub fn eval_field(
         match cmd {
             "PAGE" => {
                 let raw = if let Some(sw) = &parsed.format_switch {
-                    format_number_switch(p.page_num, sw).unwrap_or_else(|| p.page.to_owned())
+                    format_number_switch(p.page_num, sw).map_or_else(|| p.page.to_owned(), |n| format!("{}{n}", p.chapter))
                 } else {
                     p.page.to_owned()
                 };
@@ -507,7 +529,7 @@ pub fn eval_field(
                         return apply_case_switch(found, parsed.format_switch.as_deref()).into();
                     }
                     // No text in that style anywhere: Word's message.
-                    if !state.page_stylerefs.is_empty() {
+                    if !state.page_stylerefs.is_empty() || state.active && !state.used_styles.contains(&style_arg.trim().to_ascii_lowercase()) {
                         return format!("Error! Use the Home tab to apply {} to the text that you want to appear here.", style_arg.trim()).into();
                     }
                 }
@@ -651,6 +673,43 @@ pub(crate) fn printable_lines(para: &Paragraph, lines: &[LineBox], page: Option<
     let numbers = |o: &Inline| matches!(o, Inline::Field(f) if f.kind == FieldKind::Page && parse_instr(&f.instr).format_switch.is_none());
     let field = para.text.char_indices().filter(|c| c.1 == OBJ).zip(&para.objects).find(|(_, o)| numbers(o));
     field.and_then(|((at, _), _)| lines.iter().position(|l| l.bytes.contains(&(at as u32)))).unwrap_or(lines.len())
+}
+
+/// What goes before the number of each of the `pages` as its section has it (`w:chapStyle`): the
+/// number of the last heading of a level up to its end, or else of the document's first, without
+/// what's around it, and a separator (measured in Word).
+pub fn page_chapters(doc: &Document, pages: &[crate::Page]) -> Vec<String> {
+    let sections = doc.sections();
+    let wanted = |p: &crate::Page| sections.get(p.section as usize).and_then(|s| s.1.page_num_chapter);
+    let mut out = vec![String::new(); pages.len()];
+    let mut levels: Vec<u8> = pages.iter().filter_map(|p| wanted(p).map(|c| c.0)).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    for level in levels {
+        let name = format!("heading {level}");
+        let number = |pp: &crate::ParaPlace| {
+            let (label, _) = pp.layout.label.as_ref().filter(|_| pp.story == Story::Body && pp.lines.start == 0)?;
+            let props = &doc.para(pp.story, &pp.path)?.props;
+            let style = doc.styles.get(doc.styles.para_style_id(props)?)?;
+            if !style.name.eq_ignore_ascii_case(&name) {
+                return None;
+            }
+            let nr = doc.styles.resolve_para(props, &doc.numbering).numbering.flatten()?;
+            let around = &doc.numbering.level(nr.num_id, nr.level)?.text;
+            let after = around.len() - around.rfind('%')? - 2;
+            let number = label.text.get(around.find('%')?..label.text.len().checked_sub(after)?)?;
+            Some(number.to_owned()).filter(|n| !n.is_empty())
+        };
+        let last: Vec<Option<String>> = pages.iter().map(|p| p.items.iter().rev().find_map(|it| if let crate::Item::Para(pp) = it { number(pp) } else { None })).collect();
+        let mut current = pages.iter().flat_map(|p| &p.items).find_map(|it| if let crate::Item::Para(pp) = it { number(pp) } else { None });
+        for ((page, last), out) in pages.iter().zip(last).zip(&mut out) {
+            current = last.or(current);
+            if let (Some((_, sep)), Some(chapter)) = (wanted(page).filter(|c| c.0 == level), &current) {
+                *out = format!("{chapter}{sep}");
+            }
+        }
+    }
+    out
 }
 
 /// Page `n` as a section with page-number format `fmt` prints it (`w:pgNumType/@w:fmt`).
