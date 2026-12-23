@@ -35,6 +35,8 @@ struct Series<'a> {
     /// Its own `c:spPr`.
     sp: Option<&'a El>,
     name: String,
+    /// The name is its own, not one made up for it.
+    named: bool,
     cats: Vec<String>,
     vals: Vec<Option<f64>>,
     xs: Vec<f64>,
@@ -1214,6 +1216,20 @@ fn log_axis_scale(
     (min, max, ticks)
 }
 
+/// A legend above or below the plot whose entries don't fit in a row.
+struct LegendGrid {
+    cols: usize,
+    /// The columns' width.
+    pitch: f32,
+    /// The width names wrap at.
+    room: f32,
+    row_h: f32,
+    /// How far above its last line it starts.
+    above: f32,
+    /// How many entries it shows.
+    shown: usize,
+}
+
 /// A legend entry's key: a colour swatch, or a line series' line with its marker.
 enum LegendKey<'a> {
     Swatch { hollow: bool, outline: Option<Outline>, sp: Option<&'a El> },
@@ -1574,6 +1590,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     .unwrap_or_else(|| rich_text(t))
             })
             .unwrap_or_else(|| format!("Series {}", si + 1));
+        ser.named = s.child("c:tx").is_some();
         // Numeric categories show in their cached format, so a date column shows its dates.
         let cat_code = s.child("c:cat").and_then(|c| c.child("c:numRef")).and_then(|r| r.child("c:numCache")).and_then(|n| n.child("c:formatCode")).map(|f| f.text());
         ser.cats = dense(
@@ -1717,7 +1734,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     let ink = base_color.unwrap_or(ink);
     if let Some(t) = chart.child("c:title") {
         // A title without text shows its series' name for a single series, else Word's placeholder.
-        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { "Chart Title".into() });
+        let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 && series[0].named { series[0].name.clone() } else { "Chart Title".into() });
         let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, title_size(t, if t.child("c:tx").is_some() { 10.0 } else { 14.0 }));
         let room = w * 0.8 - 6.0;
         let lines = wrapped(&text, size, room);
@@ -1794,13 +1811,36 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         let middle = (h + top - MARGIN + singles) / 2.0 + 2.4 - all;
         let (lx, ly, lw) = match (ml, pos.as_str()) {
             (Some(m), _) => (m[0] * w, m[1] * h, if m[2] > 0.0 { m[2] * w } else { longest }),
-            (None, "b") => (0.2 * lsize, h - 9.5 - entry_h, w),
-            (None, "t") => (0.2 * lsize, top - 2.55, w),
+            (None, "b") => (0.0, h - 9.5 - entry_h, w),
+            (None, "t") => (0.0, top - 2.55, w),
             (None, "tr") => (w - 10.0 - longest, top - 2.55, longest),
             (None, "l") => (10.7, middle, longest),
             _ => (w - 10.0 - longest, middle, longest),
         };
         let overlay_legend = legend.is_some_and(|l| overlays(l, !old));
+        // Entries across: what each takes besides its name, with some of it before its key. A row of
+        // them is a fifth wider than they are, up to nine tenths of the chart, the rest shared out
+        // around them. More go in rows of columns as wide as the widest, as many as there need to
+        // be; what would take more than about half the height isn't shown (measured in Word).
+        let cell = if key_w == 21.3 { 24.0 } else { lsize * 1.1 };
+        let pad = cell - key_w + 0.4;
+        let all_w: f32 = entries.iter().map(|e| text_w(&e.0, lsize) + cell).sum();
+        let gap = (all_w * 0.2).min(w * 0.9 - all_w).max(0.0) / (entries.len() + 1) as f32;
+        let grid = (all_w > w * 0.9 + 1.0 && !vertical && ml.is_none()).then(|| {
+            let room = w * 0.9 - cell;
+            let names: Vec<Vec<f32>> = entries.iter().map(|e| wrapped(&e.0, lsize, room)).collect();
+            let pitch = names.iter().flatten().fold(0.0f32, |a, b| a.max(*b)) + cell;
+            let fit = (((w * 0.9 - 1.2) / pitch) as usize).clamp(1, entries.len());
+            let rows = entries.len().div_ceil(fit);
+            let cols = entries.len().div_ceil(rows);
+            // (The last row is as high as what's in it, the others as the highest of all.)
+            let more = |names: &[Vec<f32>]| (names.iter().map(Vec::len).max().unwrap_or(1) - 1) as f32 * entry_h;
+            let last = more(&names[(rows - 1) * cols..]);
+            let row_h = row_h + more(&names);
+            let most = (((h * 0.5 + 12.0) / row_h) as usize).max(1);
+            let above = if rows > most { most as f32 * row_h } else { (rows - 1) as f32 * row_h + last };
+            LegendGrid { cols, pitch, room, row_h, above, shown: most * cols }
+        });
         if vertical {
             let mut y = ly;
             for ((name, c, key), row) in entries.iter().zip(&rows) {
@@ -1834,19 +1874,32 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     cv.text(name, x + adv, ly, (cw - adv + lsize).max(lsize * 2.0), row_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
                     x += cw + gap;
                 }
+            } else if let Some(g) = &grid {
+                let left = (lw - g.pitch * g.cols as f32) / 2.0 + pad;
+                let ly = match pos.as_str() {
+                    "t" => ly,
+                    _ => ly + 1.5 - g.above,
+                };
+                for (i, (name, c, key)) in entries.iter().take(g.shown).enumerate() {
+                    let (x, y) = (left + (i % g.cols) as f32 * g.pitch, ly + (i / g.cols) as f32 * g.row_h);
+                    let adv = legend_key(&mut cv, x, y + entry_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
+                    let lines = wrapped(name, lsize, g.room).len() as f32;
+                    cv.text(name, x + adv, y, if lines > 1.0 { g.room } else { text_w(name, lsize) + 1.0 }, lines * entry_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                }
             } else {
-                let widths: Vec<f32> = entries.iter().map(|(name, _, key)| text_w(name, lsize) + key.advance(lsize)).collect();
-                let gap = lsize * 0.88;
-                let total = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
-                let mut x = lx + ((lw - total) / 2.0).max(0.0);
-                for ((name, c, key), ew) in entries.iter().zip(widths) {
+                let mut x = (lw - all_w - gap * (entries.len() - 1) as f32) / 2.0 + pad;
+                for (name, c, key) in &entries {
                     let adv = legend_key(&mut cv, x, ly + entry_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
-                    cv.text(name, x + adv, ly, ew - adv + 1.0, entry_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
-                    x += ew + gap;
+                    let name_w = text_w(name, lsize);
+                    cv.text(name, x + adv, ly, name_w + 1.0, entry_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                    x += name_w + cell + gap;
                 }
             }
         }
-        let across = line_h(lsize) + 11.85;
+        let across = match &grid {
+            Some(g) => g.above + row_h + 4.5,
+            None => line_h(lsize) + 11.85,
+        };
         if matches!(pos.as_str(), "b" | "t") {
             room_h -= across;
         }
@@ -1903,14 +1956,14 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             };
             let hole = if kind == Kind::Doughnut { val(group, "c:holeSize").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v >= 10.0).unwrap_or(50.0) / 100.0 } else { 0.0 };
             // Word insets unlabelled pie charts by 11 pt from the chart frame and shrinks the
-            // radius by min(w, h) / 16 when outside or bestFit data labels are enabled.
+            // radius by an eighth when outside or bestFit data labels are enabled.
             let base_r = if manual_plot {
                 pw.min(ph) / 2.0
             } else {
                 (pw.min(ph) / 2.0).min((w.min(h) - 22.0).max(16.0) / 2.0)
             };
             let r = if !manual_plot && hole == 0.0 && has_labels && matches!(dlbl_pos.as_str(), "outEnd" | "bestFit") {
-                (base_r - w.min(h) / 16.0).max(8.0)
+                (base_r * 0.875 - 1.0).max(8.0)
             } else {
                 base_r
             };
