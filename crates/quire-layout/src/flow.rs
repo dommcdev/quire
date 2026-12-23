@@ -3363,9 +3363,9 @@ impl<'a> Paginator<'a> {
                     Inline::Shape(d) => d.anchor.as_ref(),
                     _ => None,
                 };
-                a.is_some_and(|a| a.wrap != Wrap::None && (a.y < 0 || !matches!(a.rel_y, AnchorRel::Column | AnchorRel::Paragraph)))
+                a.is_some_and(|a| a.wrap != Wrap::None && (a.y < a.dist[0] || !matches!(a.rel_y, AnchorRel::Column | AnchorRel::Paragraph)))
             }),
-            Block::Table(t) => t.props.float.as_ref().is_some_and(|f| f.v_anchor != AnchorRel::Paragraph || f.y < 0),
+            Block::Table(t) => t.props.float.as_ref().is_some_and(|f| f.v_anchor != AnchorRel::Paragraph || f.y < f.dist[2]),
         }
     }
 
