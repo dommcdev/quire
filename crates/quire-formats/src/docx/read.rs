@@ -1809,15 +1809,26 @@ impl Reader<'_> {
                 }
                 "w:fldSimple" => {
                     let instr = e.attr("w:instr").unwrap_or("").trim().to_owned();
-                    let kind = field_kind(&instr);
                     if let Some(url) = hyperlink_instr(&instr) {
                         let url: Arc<str> = url.into();
                         self.read_inline(e, p, fields, Some(&url), _base);
-                    } else if kind != FieldKind::Other || !instr.is_empty() {
-                        let result = e.text();
-                        let props = e.find("w:rPr").map(|r| Arc::new(self.read_rpr(r))).unwrap_or_default();
-                        let at = p.len();
-                        p.insert_object(at, Inline::Field(Field { kind, instr: instr.into(), result: result.into(), form: None }), &props);
+                    } else if !instr.is_empty() {
+                        // Its result is runs like any field's, so it's read as the characters it
+                        // stands for.
+                        let run = |name: &str, attrs: &[(&str, &str)], text: &str| {
+                            let mut c = El::new(name);
+                            c.attrs = attrs.iter().map(|&(n, v)| (n.into(), v.into())).collect();
+                            c.children.push(Node::Text(text.into()));
+                            let mut r = El::new("w:r");
+                            r.children.push(Node::El(c));
+                            r
+                        };
+                        let lock = e.attr("w:fldLock").unwrap_or("0");
+                        self.read_run(&run("w:fldChar", &[("w:fldCharType", "begin"), ("w:fldLock", lock)], ""), p, fields, link);
+                        self.read_run(&run("w:instrText", &[], &instr), p, fields, link);
+                        self.read_run(&run("w:fldChar", &[("w:fldCharType", "separate")], ""), p, fields, link);
+                        self.read_inline(e, p, fields, link, _base);
+                        self.read_run(&run("w:fldChar", &[("w:fldCharType", "end")], ""), p, fields, link);
                     }
                 }
                 "w:bookmarkStart" => {
