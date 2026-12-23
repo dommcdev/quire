@@ -1759,8 +1759,7 @@ impl Shaper {
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
     /// font's ascent with its external leading and never its descent (measured).
     pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
-        let (asc, desc) = self.mark_metrics(st);
-        if self.wp_line_height { (asc, desc) } else { (asc, 0.0) }
+        (self.mark_metrics(st).0, 0.0)
     }
 
     /// Word metrics (ascent, descent in points) of `st`'s font.

@@ -313,11 +313,11 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     };
     let width = if style.hidden { 0.0 } else { width };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
-    // A symbol-font label sizes its line by its ascent alone, others by their ascent without
-    // external leading and their descent (measured in Word).
-    let (ascent, descent) = match symbol.and_then(|(f, _)| symbols::symbol_ascent(f)) {
+    // A label sizes its line by its ascent alone (measured in Word).
+    let of_symbol = |(f, _): &(Arc<str>, Arc<str>)| if eng.shaper.wp_line_height { Some(1.0 + 2.0 / style.size - symbols::symbol_descent(f)?) } else { symbols::symbol_ascent(f) };
+    let (ascent, descent) = match symbol.and_then(of_symbol) {
         _ if text.is_empty() || style.hidden => (0.0, 0.0),
-        Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
+        Some(a) => (a * style.size, 0.0),
         _ => {
             // Its Chinese, Japanese and Korean characters count in their own font (measured in Word).
             let (mut asc, mut desc) = eng.shaper.label_metrics(&style);
