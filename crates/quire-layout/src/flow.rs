@@ -2433,6 +2433,13 @@ fn layout_unpaged_pass(
                     fr.grid
                 };
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
+                let printed = crate::fields::printable_lines(p, &pl.lines, page_info);
+                if let Some(l) = pl.lines.get(printed) {
+                    let height = l.top;
+                    let cut = Arc::make_mut(&mut pl);
+                    cut.lines.truncate(printed);
+                    cut.height = height;
+                }
                 let gap = if first == 0 {
                     // Word drops HTML auto spacing before the first paragraph of a table cell, text
                     // box, header, footer or note.
@@ -3723,7 +3730,7 @@ impl<'a> Paginator<'a> {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
-            let probe_info = crate::fields::PageInfo { page: "1", num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
+            let probe_info = crate::fields::PageInfo { page: if self.sect.page_num_format == NumberFormatKind::None { crate::fields::UNPRINTABLE } else { "1" }, num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
             let wraps = |p: &Paragraph, outside: bool| {
                 let anchors = p.objects.iter().filter_map(|o| match o {
                     Inline::Image(i) => i.anchor.as_ref(),
@@ -5223,13 +5230,10 @@ impl<'a> Paginator<'a> {
                         if num % count_by == 0 {
                             let style = ln_style
                                 .get_or_insert_with(|| {
-                                    let cp = if doc.styles.get("LineNumber").is_some() {
-                                        CharProps { style: Some("LineNumber".into()), ..Default::default() }
-                                    } else {
-                                        // Word's latent Line Number style is the default font.
-                                        CharProps::default()
-                                    };
-                                    eng.shaper.draw_style(doc, None, &cp).0
+                                    // As ordinary text, in the style of that name (measured in Word).
+                                    let named = doc.styles.styles.iter().find(|s| s.name.eq_ignore_ascii_case("line number"));
+                                    let cp = CharProps { style: named.map(|s| s.id.clone()), ..Default::default() };
+                                    eng.shaper.draw_style(doc, doc.styles.para_style_id(&ParaProps::default()), &cp).0
                                 })
                                 .clone();
                             let text: Arc<str> = num.to_string().into();
@@ -5237,7 +5241,7 @@ impl<'a> Paginator<'a> {
                             // A line pushed right by a wrapped float takes its number along (Word).
                             let indent = pl.geom.left + if li == pl.lead { pl.geom.first } else { 0.0 };
                             let pushed = if li == pl.lead && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
-                            let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(4.0);
+                            let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(0.0);
                             let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
                             self.push(Item::Label { x: lx, baseline, text, style });
                         }

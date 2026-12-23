@@ -926,6 +926,8 @@ impl Shaper {
                     }
                 }
                 Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
+                // Outside a note, its own number is 1 (measured in Word).
+                Inline::Opaque(xml) if xml.starts_with("<w:footnoteRef") || xml.starts_with("<w:endnoteRef") => ObjBox::Text { text: "1".into(), style: style_at, w: 0.0 },
                 // The line above notes is a 2in wide character (measured in Word).
                 Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },
                 _ => ObjBox::Empty,

@@ -509,6 +509,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             NumberFormatKind::UpperRoman => Some("upperRoman"),
             NumberFormatKind::LowerLetter => Some("lowerLetter"),
             NumberFormatKind::UpperLetter => Some("upperLetter"),
+            NumberFormatKind::None => Some("none"),
         };
         if let Some(f) = fmt {
             write!(t, " w:fmt=\"{f}\"").ok();

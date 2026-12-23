@@ -1386,6 +1386,8 @@ pub enum NumberFormatKind {
     UpperRoman,
     LowerLetter,
     UpperLetter,
+    /// Page numbers can't be printed.
+    None,
 }
 
 /// Header/footer references by kind: indexes into `Document::header_footers`.

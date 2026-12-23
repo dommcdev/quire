@@ -639,6 +639,20 @@ pub fn eval_field(
     }
 }
 
+/// What a page number says where its section's format is `none`.
+pub const UNPRINTABLE: &str = "Error! Number cannot be represented in specified format.";
+
+/// How many lines of a header's or footer's paragraph show. From the one with a page number that
+/// can't be printed on, none do, and they take no room (measured in Word).
+pub(crate) fn printable_lines(para: &Paragraph, lines: &[LineBox], page: Option<&PageInfo>) -> usize {
+    if page.is_none_or(|p| p.page != UNPRINTABLE) {
+        return lines.len();
+    }
+    let numbers = |o: &Inline| matches!(o, Inline::Field(f) if f.kind == FieldKind::Page && parse_instr(&f.instr).format_switch.is_none());
+    let field = para.text.char_indices().filter(|c| c.1 == OBJ).zip(&para.objects).find(|(_, o)| numbers(o));
+    field.and_then(|((at, _), _)| lines.iter().position(|l| l.bytes.contains(&(at as u32)))).unwrap_or(lines.len())
+}
+
 /// Page `n` as a section with page-number format `fmt` prints it (`w:pgNumType/@w:fmt`).
 pub fn page_number_text(n: u32, fmt: NumberFormatKind) -> String {
     use quire_model::numbering::NumFormat;
@@ -648,6 +662,7 @@ pub fn page_number_text(n: u32, fmt: NumberFormatKind) -> String {
         NumberFormatKind::UpperRoman => NumFormat::UpperRoman.format(n),
         NumberFormatKind::LowerLetter => NumFormat::LowerLetter.format(n),
         NumberFormatKind::UpperLetter => NumFormat::UpperLetter.format(n),
+        NumberFormatKind::None => UNPRINTABLE.into(),
     }
 }
 
