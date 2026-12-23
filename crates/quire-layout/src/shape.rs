@@ -13,6 +13,33 @@ use crate::fonts::{FontSystem, LineMetrics};
 /// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
 const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
 
+/// Whether text or a paragraph mark outside WordArt is in `font`, as bold and italic as `like`, or
+/// the document brings the font.
+fn has_text_in(doc: &Document, font: &str, like: &CharProps) -> bool {
+    let face = |c: &CharProps| (c.bold == Some(true), c.italic == Some(true));
+    let fits = |style: Option<&str>, props: &CharProps| {
+        let c = doc.styles.resolve_char(style, props);
+        let named = match c.fonts.ascii.as_ref().or(c.fonts.h_ansi.as_ref()) {
+            Some(FontRef::Name(n)) => n.eq_ignore_ascii_case(font),
+            Some(FontRef::Theme(t)) => doc.theme.font(*t).eq_ignore_ascii_case(font),
+            None => false,
+        };
+        named && face(&c) == face(like)
+    };
+    fn any(blocks: &[Block], fits: &dyn Fn(Option<&str>, &CharProps) -> bool) -> bool {
+        blocks.iter().any(|b| match b {
+            Block::Para(p) => {
+                let style = p.props.style.as_deref();
+                fits(style, &p.mark)
+                    || p.runs.iter().any(|r| fits(style, &r.props))
+                    || p.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.parts.iter().any(|part| part.effects.text_path.is_none() && any(&part.text, fits))))
+            }
+            Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).any(|c| any(&c.blocks, fits)),
+        })
+    }
+    doc.embedded_fonts.iter().any(|f| f.family.eq_ignore_ascii_case(font)) || doc.stories().into_iter().filter_map(|s| doc.story(s)).any(|b| any(b, &fits))
+}
+
 /// Font effects drawn with the glyphs (Word's text effects).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEffects {
@@ -1409,10 +1436,12 @@ impl Shaper {
             return None;
         }
         let mut props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
-        // Any font Word doesn't have is Arial here, whatever the font table says of it.
+        // Any font Word doesn't have is Arial here, whatever the font table says of it. WordArt isn't
+        // enough for it to download one.
         if let Some(FontRef::Name(n)) = &props.fonts.ascii
-            && !quire_model::fonts::word_font(n)
-            && (NOT_WORDS.iter().any(|f| n.to_ascii_lowercase().starts_with(f) && !n.eq_ignore_ascii_case("Palatino Linotype")) || !self.fonts.word_has(n) && !self.fonts.is_installed(n))
+            && (quire_model::fonts::downloaded(n) && !has_text_in(doc, n, &props)
+                || !quire_model::fonts::word_font(n)
+                    && (NOT_WORDS.iter().any(|f| n.to_ascii_lowercase().starts_with(f) && !n.eq_ignore_ascii_case("Palatino Linotype")) || !self.fonts.word_has(n) && !self.fonts.is_installed(n)))
         {
             Arc::make_mut(&mut props).fonts = Fonts::all("Arial");
         }
