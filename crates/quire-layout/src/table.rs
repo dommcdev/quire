@@ -539,6 +539,23 @@ fn styled_blocks(doc: &Document, blocks: &[Block], c: &TableCond, key: u64) -> O
     )
 }
 
+/// `t` without the rows Word leaves out, if there are any, and the numbers of the others: those with
+/// `w:hidden` whose text is hidden too, down to every mark (measured in Word).
+pub(crate) fn shown_rows(t: &Table) -> Option<(Table, Vec<u32>)> {
+    fn gone(row: &Row) -> bool {
+        row_tag(row, "w:hidden").is_some_and(|tag| !["\"0\"", "\"false\"", "\"off\""].iter().any(|v| tag.contains(v)))
+            && row.cells.iter().flat_map(|c| &c.blocks).all(|b| match b {
+                Block::Para(p) => crate::flow::vanishes(p),
+                Block::Table(t) => t.rows.iter().all(gone),
+            })
+    }
+    let numbers: Vec<u32> = (0..t.rows.len()).filter(|&i| !gone(&t.rows[i])).map(|i| i as u32).collect();
+    (numbers.len() < t.rows.len()).then(|| {
+        let rows = numbers.iter().map(|&i| t.rows[i as usize].clone()).collect();
+        (Table { props: t.props.clone(), grid: t.grid.clone(), rows, rev: t.rev }, numbers)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn layout_table(
     eng: &mut Engine,
@@ -556,7 +573,9 @@ pub(crate) fn layout_table(
     let was_fixed = std::mem::replace(&mut eng.fixed_columns, t.props.fixed_layout);
     let was_outside = if path.len() > 1 { eng.outside.take() } else { None };
     let was_inner = std::mem::take(&mut eng.inner);
-    let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame, style_before);
+    let shown = shown_rows(t);
+    let (t, numbers) = shown.as_ref().map_or((t, None), |(t, numbers)| (t, Some(&numbers[..])));
+    let out = layout_table_inner(eng, doc, t, numbers, story, path, avail, counter, page_info, page_frame, style_before);
     eng.inner = was_inner;
     if path.len() > 1 {
         eng.outside = was_outside;
@@ -571,6 +590,7 @@ fn layout_table_inner(
     eng: &mut Engine,
     doc: &Document,
     t: &Table,
+    numbers: Option<&[u32]>,
     story: Story,
     path: &Path,
     avail: f32,
@@ -818,7 +838,7 @@ fn layout_table_inner(
             eng.shaper.ground = shading.or(ground);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
-                prefix.push(ri as u32);
+                prefix.push(numbers.map_or(ri as u32, |n| n[ri]));
                 prefix.push(ci as u32);
                 let vertical = cell.props.text_dir != TextDirection::Horizontal;
                 if vertical {
@@ -1068,7 +1088,7 @@ fn layout_table_inner(
                 }
                 if let Some((before, own, _)) = &c.turned {
                     let mut prefix = path.clone();
-                    prefix.push(ri as u32);
+                    prefix.push(numbers.map_or(ri as u32, |n| n[ri]));
                     prefix.push(ci as u32);
                     let text = TurnedText {
                         blocks: own.clone().unwrap_or_else(|| t.rows[ri].cells[ci].blocks.clone()),
@@ -1587,10 +1607,15 @@ fn cell_margins(doc: &Document, t: &Table) -> (f32, f32, f32, f32) {
     )
 }
 
+/// The tag `name` among the row's preserved properties.
+fn row_tag<'a>(row: &'a Row, name: &str) -> Option<&'a str> {
+    row.props.extra.as_deref()?.split('<').find(|t| t.split(|c: char| c.is_whitespace() || c == '/' || c == '>').next() == Some(name))
+}
+
 /// The width of the columns a row leaves out at an end (`w:wBefore`, `w:wAfter`), and whether it is
 /// in percent.
 fn skipped_width(row: &Row, name: &str) -> Option<(f32, bool)> {
-    let tag = row.props.extra.as_deref()?.split('<').find(|t| t.split_whitespace().next() == Some(name))?;
+    let tag = row_tag(row, name)?;
     let attr = |a: &str| tag.split_once(a)?.1.split('"').nth(1);
     let w = attr(" w:w=")?.parse::<f32>().ok().filter(|&w| w > 0.0)?;
     match attr("w:type=") {

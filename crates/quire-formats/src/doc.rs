@@ -2058,6 +2058,10 @@ impl Ctx<'_> {
                 let (cell_end, row_end) = if depth > 1 { (pap.inner_cell, pap.inner_ttp) } else { (ch == 0x07, ch == 0x07 && pap.ttp) };
                 let t = &mut open[depth - 1];
                 if row_end {
+                    let mut pap = pap;
+                    if self.chp_at(fc, pap.istd).hidden == Some(true) {
+                        pap.row_props.extra = Some(format!("{}<w:hidden/>", pap.row_props.extra.as_deref().unwrap_or_default()).into());
+                    }
                     t.rows.push((std::mem::take(&mut t.row), pap));
                     start = cp + 1;
                     continue;
