@@ -498,6 +498,22 @@ pub enum PosAlign {
     Start,
     Center,
     End,
+    /// The start on odd pages and the end on even ones.
+    Inside,
+    /// The end on odd pages and the start on even ones.
+    Outside,
+}
+
+impl PosAlign {
+    /// The side `Inside` and `Outside` mean on an even- or odd-numbered page.
+    pub fn on_page(self, even: bool) -> PosAlign {
+        match self {
+            PosAlign::Inside if even => PosAlign::End,
+            PosAlign::Outside if !even => PosAlign::End,
+            PosAlign::Inside | PosAlign::Outside => PosAlign::Start,
+            a => a,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -508,10 +524,26 @@ pub enum AnchorRel {
     StartMargin,
     /// The corresponding right or bottom strip.
     EndMargin,
+    /// `StartMargin` on odd pages and `EndMargin` on even ones.
+    InsideMargin,
+    /// `EndMargin` on odd pages and `StartMargin` on even ones.
+    OutsideMargin,
     Column,
     Paragraph,
     /// The top of the line the anchor is in.
     Line,
+}
+
+impl AnchorRel {
+    /// The strip `InsideMargin` and `OutsideMargin` mean on an even- or odd-numbered page.
+    pub fn on_page(self, even: bool) -> AnchorRel {
+        match self {
+            AnchorRel::InsideMargin if even => AnchorRel::EndMargin,
+            AnchorRel::OutsideMargin if !even => AnchorRel::EndMargin,
+            AnchorRel::InsideMargin | AnchorRel::OutsideMargin => AnchorRel::StartMargin,
+            r => r,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
