@@ -5205,10 +5205,12 @@ impl<'a> Paginator<'a> {
                 };
                 let fit2 = if n > 1 { self.fit_height(&pl.lines[1]) } else { 0.0 };
                 // A note that fits whole splits after all when the paragraph couldn't stay on the
-                // page otherwise (measured in Word).
+                // page otherwise, or its line would go on with the paragraph's last one (measured in
+                // Word).
                 let least = if n == 3 { 3 } else { 2 };
-                let kept = start == 0
-                    && end < least
+                let widow = end + 1 == n && line_notes.last().is_some_and(|l| !l.0.is_empty());
+                let least = if start == 0 && end < least { least } else if widow { n } else { 0 };
+                let kept = end < least
                     && !self.at_top
                     && line_notes.iter().all(|l| l.2.is_empty() && !l.3)
                     && (end..least).all(|k| Self::line_footnotes(&pl, para, k).is_empty())
