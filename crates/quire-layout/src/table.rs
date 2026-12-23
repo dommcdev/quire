@@ -98,7 +98,9 @@ impl TurnedText {
         let ink = std::mem::replace(&mut eng.shaper.ink, self.ink);
         eng.shaper.vertical = true;
         eng.shaper.upright = self.dir == TextDirection::TbRlV;
+        eng.shade_from_text = self.dir == TextDirection::BtLr;
         let content_h = layout_unpaged(eng, doc, &self.blocks, story, &self.path, (h - mt - mb).max(1.0), &mut self.before.clone(), page_info, None, &mut text);
+        eng.shade_from_text = false;
         eng.shaper.vertical = false;
         eng.shaper.upright = false;
         eng.shaper.ink = ink;
