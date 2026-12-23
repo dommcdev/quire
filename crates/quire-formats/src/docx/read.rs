@@ -2031,7 +2031,8 @@ impl Reader<'_> {
                             img.source_xml = Some(c.to_xml().into());
                             return Some(Inline::Image(img));
                         }
-                        if let Some(mut sh) = Self::read_vml_textpath(branch) {
+                        self.note_vml_types(branch);
+                        if let Some(mut sh) = Self::read_vml_textpath(branch, &self.vml_types) {
                             sh.source_xml = c.to_xml().into();
                             return Some(Inline::Shape(Arc::new(sh)));
                         }
@@ -2050,9 +2051,10 @@ impl Reader<'_> {
                 }
                 "w:pict" | "w:object" => {
                     let at = p.len();
+                    self.note_vml_types(c);
                     match self.read_vml_picture(c) {
                         Some(img) => p.insert_object(at, Inline::Image(img), &props),
-                        None => match Self::read_vml_textpath(c).or_else(|| self.read_vml_shape(c)) {
+                        None => match Self::read_vml_textpath(c, &self.vml_types).or_else(|| self.read_vml_shape(c)) {
                             Some(sh) => p.insert_object(at, Inline::Shape(Arc::new(sh)), &props),
                             None => p.insert_object(at, Inline::Opaque(c.to_xml().into()), &props),
                         },
@@ -2228,36 +2230,64 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
-/// The WordArt warp of a VML text path's shape type (its `o:spt`): Word's `_x0000_t144` is an
-/// arch up, `_x0000_t172` a slant up. Plain text (136) and the other types keep the plain fit.
-fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
-    Some(match spt {
-        144 => "textArchUp",
-        145 => "textArchDown",
-        146 => "textCircle",
-        172 => "textSlantUp",
-        173 => "textSlantDown",
-        _ => return None,
-    })
-}
+    /// The path of a WordArt shape type (its `o:spt`) for a shape that doesn't come with it.
+    fn vml_textpath_lines(spt: Option<i64>) -> &'static str {
+        match spt {
+            Some(144) => "al10800,10800,10800,10800,11796480,-11796480e",
+            Some(145) => "al10800,10800,10800,10800,11796480,11796480e",
+            Some(146) => "al10800,10800,10800,10800,11796480,-23592960e",
+            Some(172) => "m,12000l21600,em,21600l21600,9600e",
+            Some(173) => "m,l21600,9600em,12000l21600,21600e",
+            _ => "m,l21600,em,21600l21600,21600e",
+        }
+    }
 
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
     /// the shape, turned by its rotation, in its fill colour faded by the fill's opacity. Kept
     /// verbatim for saving.
-    fn read_vml_textpath(c: &El) -> Option<Drawing> {
-        let shape = c.find("v:shape")?;
-        let tp = shape.find("v:textpath")?;
+    fn read_vml_textpath(c: &El, types: &HashMap<String, El>) -> Option<Drawing> {
+        let shape = c.find("v:shape").filter(|_| c.find("v:group").is_none())?;
         if vml_hidden(shape) {
             return None;
         }
-        let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
-        // Word ignores a single trailing line break in v:textpath/@string (measured in Word).
-        let string = string.strip_suffix("\r\n").or_else(|| string.strip_suffix(['\r', '\n'])).unwrap_or(string);
-        let css = |s: Option<&str>| -> Vec<(String, String)> { s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect() };
-        let style = css(shape.attr("style"));
+        let style = vml_css(shape.attr("style"));
         let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let len = |k: &str| get(k).and_then(units::parse_length_twips).map(units::twips_to_emu);
         let (cx, cy) = (len("width")?, len("height")?);
+        let mut part = Self::vml_textpath_part(shape, types, cx, cy)?;
+        // Without a position it's in line with the text.
+        let anchor = vml_anchor(shape, &style, 0, 0);
+        // In line, it takes the room of its outline and shadow; trimmed, at least a pixel left of
+        // and above it (measured in Word).
+        let mut pad = [0.0; 4];
+        if let Some(path) = &part.effects.text_path {
+            let half = part.line_w / 2.0;
+            let least = if path.trim { 0.75f32.max(half) } else { half };
+            pad = [least, least, half, half];
+            if let Some(s) = &part.effects.shadow {
+                let (w, h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
+                let half = if s.outline { half } else { 0.0 };
+                for (x, y) in [(-half, -half), (w + half, -half), (-half, h + half), (w + half, h + half)] {
+                    let [x, y] = s.transform_point(x, y, w, h);
+                    pad = [pad[0].max(-x), pad[1].max(-y), pad[2].max(x - w), pad[3].max(y - h)];
+                }
+            }
+        }
+        let rot = part.rot;
+        for (p, t) in pad.iter_mut().zip(vml_turned(&mut part, rot, cx, cy, anchor.is_none())) {
+            *p += t;
+        }
+        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad, source_xml: c.to_xml().into() })
+    }
+
+    /// A shape `cx`×`cy` EMUs large whose text is WordArt, filling a drawing's box.
+    fn vml_textpath_part(shape: &El, types: &HashMap<String, El>, cx: units::Emu, cy: units::Emu) -> Option<ShapePart> {
+        let tp = shape.find("v:textpath")?;
+        let string = tp.attr("string").filter(|s| !s.trim().is_empty())?;
+        // Word ignores a single trailing line break in v:textpath/@string (measured in Word).
+        let string = string.strip_suffix("\r\n").or_else(|| string.strip_suffix(['\r', '\n'])).unwrap_or(string);
+        let style = vml_css(shape.attr("style"));
+        let get = |k: &str| style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         // Degrees, or 1/65536ths with an "fd" suffix.
         let rot = get("rotation").and_then(|r| match r.strip_suffix("fd") {
             Some(n) => n.trim().parse::<f32>().ok().map(|v| v / 65536.0),
@@ -2279,23 +2309,39 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         } else {
             fade(16) << 16 | fade(8) << 8 | fade(0)
         };
-        let tstyle = css(tp.attr("style"));
+        let tstyle = vml_css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
-        // The shape type names the warp (`_x0000_t144` is an arch up); plain text fits the shape.
-        let mut types = Vec::new();
-        c.find_all("v:shapetype", &mut types);
-        let spt = shape
-            .attr("type")
-            .map(|t| t.trim_start_matches('#'))
-            .and_then(|id| types.iter().find(|st| st.attr("id") == Some(id)))
-            .and_then(|st| st.int("o:spt"));
-        let warp = spt.and_then(Self::vml_textpath_warp);
+        // Text goes between or along the lines of its type's path. What the type says of its text
+        // holds for the shape's too: an arch's is kerned and fills it (measured in Word).
+        let ty = Self::vml_type(shape).and_then(|id| types.get(id));
+        let spt = ty.and_then(|t| t.int("o:spt")).or_else(|| Self::vml_type(shape)?.strip_prefix("_x0000_t")?.parse().ok());
+        let own = shape.attr("path").is_some() || ty.is_some_and(|t| t.attr("path").is_some());
+        let lines = vml_path(shape, ty).filter(|g| own && matches!(g, Geom::Paths(p) if p.iter().any(|p| p.2.contains(['L', 'C'])))).or_else(|| {
+            let d = Self::vml_textpath_lines(spt);
+            vml_path(&crate::xml::parse(format!("<v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" path=\"{d}\"/>").as_bytes()).ok()?, None)
+        })?;
+        let ty_tp = ty.and_then(|t| t.child("v:textpath"));
+        let ty_style = vml_css(ty_tp.and_then(|t| t.attr("style")));
+        let yes = |v: Option<&str>| v.is_some_and(|v| matches!(v, "t" | "true" | "True" | "1"));
+        let says = |k: &str| tget(k).or_else(|| ty_style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()));
+        let arch = ty_tp.is_none() && matches!(spt, Some(144..=146));
+        let text_path = Some(Arc::new(TextPath {
+            lines,
+            fit: arch || yes(tp.attr("fitpath").or_else(|| ty_tp?.attr("fitpath"))),
+            trim: yes(tp.attr("trim").or_else(|| ty_tp?.attr("trim"))),
+            align: match says("v-text-align") {
+                Some("left") => Align::Left,
+                Some("right") => Align::Right,
+                Some("justify" | "letter-justify" | "stretch-justify") => Align::Justify,
+                _ => Align::Center,
+            },
+        }));
+        let kern = arch || yes(says("v-text-kern"));
         // Word outlines VML WordArt unless `stroked="f"` or `v:stroke on="f"` (0.75pt black default; measured in Word).
         let stroke = shape.find("v:stroke");
         let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
-        let text_gradient = shape.find("v:fill").filter(|_| !outlined)
-            .and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32)).map(|g| g.0);
+        let gradient = shape.find("v:fill").filter(|_| !outlined).and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
         let stroked = !outlined && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
         let text_stroke = stroked.then(|| TextStroke {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
@@ -2319,9 +2365,15 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 alpha: sh.attr("opacity").and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0),
             }
         });
+        let line_w = text_stroke.map_or(0.0, |s: TextStroke| s.width as f32 / 12_700.0);
+        let line = text_stroke.or(outlined.then_some(TextStroke { width: 9_525, color: Some(Rgb(color)), alpha: 1.0 })).map(|s| s.color.unwrap_or(Rgb::BLACK).0 << 8 | 0xFF);
+        let line_w = if outlined { 0.75 } else { line_w };
+        let shadow = shape.find("v:shadow").and_then(|s| vml_shadow(s, rgb, line_w));
+        let (gradient, gradient_blend) = gradient.map_or((None, GradientBlend::default()), |(g, b)| (Some(g), b));
         let props = CharProps {
             fonts: Fonts::all(&font),
-            size: Some(72),
+            size: Some(tget("font-size").and_then(units::parse_length_twips).map_or(72, |s| (s / 10).max(2) as u16)),
+            kern: kern.then_some(1),
             color: Some(Color::Rgb(Rgb(color))),
             bold: tget("font-weight").map(|w| w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600)),
             italic: tget("font-style").map(|s| s == "italic"),
@@ -2330,75 +2382,32 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             text_shadow,
             ..Default::default()
         };
-        // Slant envelopes fit each textpath line into its own band. Arch layout
-        // still consumes a single paragraph for the whole path.
-        let props = Arc::new(props);
-        let slant = matches!(warp, Some("textSlantUp" | "textSlantDown"));
-        let text = string.split(|c| slant && c == '\n').map(|line| {
-            let line = line.trim_end_matches('\r');
-            let mut para = Paragraph::new(line, props.clone());
-            para.mark = props.clone();
-            para.props.align = Some(Align::Center);
-            para.props.space_before = Some(0);
-            para.props.space_after = Some(0);
-            para.props.line = Some(LineSpacing::Multiple(1.0));
-            Block::para(para)
-        }).collect();
-        let align = |k: &str| match get(k) {
-            Some("center") => Some(PosAlign::Center),
-            Some("left" | "top") => Some(PosAlign::Start),
-            Some("right" | "bottom") => Some(PosAlign::End),
-            Some("inside") => Some(PosAlign::Inside),
-            Some("outside") => Some(PosAlign::Outside),
-            _ => None,
-        };
-        let rel = |k: &str, para: AnchorRel| match get(k) {
-            Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
-            Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
-            Some("inner-margin-area") => AnchorRel::InsideMargin,
-            Some("outer-margin-area") => AnchorRel::OutsideMargin,
-            Some("page") => AnchorRel::Page,
-            Some("margin") => AnchorRel::Margin,
-            _ => para,
-        };
-        let anchor = Anchor {
-            wrap: Wrap::None,
-            wrap_side: WrapSide::BothSides,
-            behind: get("z-index").is_some_and(|z| z.starts_with('-')),
-            x: len("margin-left").or(len("left")).unwrap_or(0),
-            y: len("margin-top").or(len("top")).unwrap_or(0),
-            rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
-            rel_y: rel("mso-position-vertical-relative", AnchorRel::Paragraph),
-            align_x: align("mso-position-horizontal"),
-            align_y: align("mso-position-vertical"),
-            dist: [0; 4],
-            wrap_polygon: None,
-            allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-            layout_in_cell: !shape.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-            rel_size: [None, None],
-        };
-        let part = ShapePart {
+        let mut para = Paragraph::new(&string.replace('\r', ""), Arc::new(props));
+        para.mark = para.runs.first().map_or_else(Arc::default, |r| r.props.clone());
+        para.props.align = Some(Align::Center);
+        para.props.space_before = Some(0);
+        para.props.space_after = Some(0);
+        para.props.line = Some(LineSpacing::Multiple(1.0));
+        let text = vec![Block::para(para)];
+        Some(ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: rot.unwrap_or(0.0),
             flip_h: false,
             flip_v: false,
-            geom: Geom::Preset("rect".into(), Vec::new()),
-            fill: None,
-            line: None,
-            line_w: 0.0,
+            geom: Geom::Paths(Vec::new()),
+            fill: (!outlined).then_some(rgb << 8 | (opacity * 255.0).round() as u32),
+            line,
+            line_w,
             image: None,
             text,
             insets: [0.0; 4],
             v_align: VAlign::Center,
-            fit_text: matches!(warp, None | Some("textArchUp")),
+            fit_text: true,
             no_wrap: false,
             text_rot: 0.0,
-            warp: warp.map(Into::into),
-            effects: ShapeEffects { text_gradient, ..Default::default() },
-        };
-        // Without a position it's in line with the text.
-        let anchor = (get("position") == Some("absolute")).then_some(anchor);
-        Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() })
+            warp: None,
+            effects: ShapeEffects { gradient, gradient_blend, shadow, text_path, ..Default::default() },
+        })
     }
 
     /// Legacy VML shapes, lines, groups, and text boxes (`v:rect`, `v:roundrect`, `v:oval`,
@@ -2406,13 +2415,6 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
     /// round-trip while rendering geometry, fill/stroke/dash/arrows, and `v:textbox/w:txbxContent`.
     fn read_vml_shape(&mut self, c: &El) -> Option<Drawing> {
         self.note_vml_types(c);
-        let parse_css = |s: Option<&str>| -> Vec<(String, String)> {
-            s.unwrap_or("")
-                .split(';')
-                .filter_map(|kv| kv.split_once(':'))
-                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
-                .collect()
-        };
         fn css_get<'a>(style: &'a [(String, String)], k: &str) -> Option<&'a str> {
             style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
         }
@@ -2427,93 +2429,6 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     None => r.trim().parse::<f32>().ok(),
                 })
                 .unwrap_or(0.0)
-        };
-        let parse_vml_anchor = |el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64| -> Option<Anchor> {
-            if css_get(style, "position") != Some("absolute") {
-                return None;
-            }
-            let wrap_el = el.find("w10:wrap");
-            let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
-                Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
-                Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
-                Some("inner-margin-area") => AnchorRel::InsideMargin,
-                Some("outer-margin-area") => AnchorRel::OutsideMargin,
-                Some("page") => AnchorRel::Page,
-                Some("margin") => AnchorRel::Margin,
-                Some("column") => AnchorRel::Column,
-                Some("text" | "paragraph") => AnchorRel::Paragraph,
-                Some("line") => AnchorRel::Line,
-                _ => fallback,
-            };
-            let align = |k: &str| match css_get(style, k) {
-                Some("center") => Some(PosAlign::Center),
-                Some("left" | "top") => Some(PosAlign::Start),
-                Some("right" | "bottom") => Some(PosAlign::End),
-                Some("inside") => Some(PosAlign::Inside),
-                Some("outside") => Some(PosAlign::Outside),
-                _ => None,
-            };
-            let wrap = match wrap_el.and_then(|w| w.attr("type")) {
-                Some("topAndBottom") => Wrap::TopBottom,
-                Some("tight") => Wrap::Tight,
-                Some("through") => Wrap::Through,
-                Some("square") => Wrap::Square,
-                _ => Wrap::None,
-            };
-            let wrap_side = match wrap_el.and_then(|w| w.attr("side")) {
-                Some("left") => WrapSide::Left,
-                Some("right") => WrapSide::Right,
-                Some("largest") => WrapSide::Largest,
-                _ => WrapSide::BothSides,
-            };
-            let dist = [
-                css_emu(style, "mso-wrap-distance-top").unwrap_or(0),
-                css_emu(style, "mso-wrap-distance-bottom").unwrap_or(0),
-                css_emu(style, "mso-wrap-distance-left").unwrap_or(114_300),
-                css_emu(style, "mso-wrap-distance-right").unwrap_or(114_300),
-            ];
-            let fits = el.child("v:textbox").is_some_and(|tb| {
-                let tb_style = parse_css(tb.attr("style"));
-                css_get(&tb_style, "mso-fit-shape-to-text").is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"))
-            });
-            let css_last = |k: &str| style.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-            let rel_size_dim = |pct_k: &str, rel_k: &str| -> Option<(RelSizeFrom, u32)> {
-                let pct = css_last(pct_k)?.trim().parse::<u32>().ok().filter(|&v| v > 0)?;
-                // VML `mso-{width,height}-percent` is in tenths of a percent; Anchor stores
-                // thousandths of a percent (`wp14:pctWidth`). When omitted, VML relative sizing
-                // defaults to the page (measured in Word).
-                let from = match css_last(rel_k) {
-                    Some("margin") => RelSizeFrom::Margin,
-                    Some("left-margin-area") => RelSizeFrom::LeftMargin,
-                    Some("right-margin-area") => RelSizeFrom::RightMargin,
-                    Some("top-margin-area") => RelSizeFrom::TopMargin,
-                    Some("bottom-margin-area") => RelSizeFrom::BottomMargin,
-                    Some("inner-margin-area") => RelSizeFrom::InsideMargin,
-                    Some("outer-margin-area") => RelSizeFrom::OutsideMargin,
-                    _ => RelSizeFrom::Page,
-                };
-                Some((from, pct.saturating_mul(100)))
-            };
-            let rel_size = [
-                rel_size_dim("mso-width-percent", "mso-width-relative"),
-                rel_size_dim("mso-height-percent", "mso-height-relative").filter(|_| !fits),
-            ];
-            Some(Anchor {
-                wrap,
-                wrap_side,
-                behind: css_get(style, "z-index").is_some_and(|z| z.starts_with('-')),
-                x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
-                y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
-                rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
-                rel_y: rel("mso-position-vertical-relative", "anchory", AnchorRel::Paragraph),
-                align_x: align("mso-position-horizontal"),
-                align_y: align("mso-position-vertical"),
-                dist,
-                wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
-                allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
-                rel_size,
-            })
         };
         let parse_arrow = |v: Option<&str>| -> ArrowEnd {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
@@ -2576,7 +2491,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
         let build_part = |this: &mut Self, el: &El, rect: [f32; 4], (box_w, box_h): (f32, f32), line_flip_h: bool, line_flip_v: bool| -> ShapePart {
             let aspect = box_w / box_h.max(1e-3);
-            let style = parse_css(el.attr("style"));
+            let style = vml_css(el.attr("style"));
             let css_rot = parse_rot(&style);
             let css_flip = css_get(&style, "flip").unwrap_or("");
             let (rot, flip_h, flip_v) = compose_orient(
@@ -2663,7 +2578,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 if let Some(ins) = tb.attr("inset") {
                     insets = vml_insets(ins);
                 }
-                let tb_style = parse_css(tb.attr("style"));
+                let tb_style = vml_css(tb.attr("style"));
                 link = el.attr("id").map(|id| {
                     let next = css_get(&tb_style, "mso-next-textbox").and_then(|n| n.strip_prefix('#')).unwrap_or("");
                     Arc::new(TextLink { id: id.into(), next: next.into() })
@@ -2695,7 +2610,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let effects = ShapeEffects {
                 gradient,
                 gradient_blend: blend.unwrap_or_default(),
-                text_gradient: None,
+                text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
@@ -2734,7 +2649,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             if vml_hidden(grp) {
                 return None;
             }
-            let style = parse_css(grp.attr("style"));
+            let style = vml_css(grp.attr("style"));
             let (cx, cy) = (css_emu(&style, "width")?, css_emu(&style, "height")?);
             if cx <= 0 || cy <= 0 {
                 return None;
@@ -2762,7 +2677,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     continue;
                 }
                 if el.name == "v:group" {
-                    let cstyle = parse_css(el.attr("style"));
+                    let cstyle = vml_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
                     let (cox, coy) = el.attr("coordorigin").and_then(parse_vml_origin).unwrap_or((0.0, 0.0));
                     let (csw, csh) = el.attr("coordsize").and_then(parse_pair_f32).unwrap_or((dsw, dsh));
@@ -2802,7 +2717,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
                     build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), lx2 < lx1, ly2 < ly1)
                 } else {
-                    let cstyle = parse_css(el.attr("style"));
+                    let cstyle = vml_css(el.attr("style"));
                     let fnum = |k: &str| css_get(&cstyle, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
                     let lx = fnum("left").unwrap_or(dox);
                     let ly = fnum("top").unwrap_or(doy);
@@ -2815,7 +2730,11 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     let rw = ((w / dsw * gw).abs() / gw0).max(0.0);
                     let rh = ((h / dsh * gh).abs() / gh0).max(0.0);
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
-                    build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), false, false)
+                    let size = ((w / dsw * gw).abs() as units::Emu, (h / dsh * gh).abs() as units::Emu);
+                    match Self::vml_textpath_part(el, &self.vml_types, size.0, size.1) {
+                        Some(part) => ShapePart { rect: r, ..part },
+                        None => build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), false, false),
+                    }
                 };
                 let (rot, flip_h, flip_v) = compose_orient(orient, (part.rot, part.flip_h, part.flip_v));
                 part.rot = rot;
@@ -2826,7 +2745,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             if parts.is_empty() {
                 return None;
             }
-            let anchor = parse_vml_anchor(grp, &style, 0, 0);
+            let anchor = vml_anchor(grp, &style, 0, 0);
             let pad = vml_turned(&mut parts[0], root_orient.0, cx, cy, anchor.is_none());
             return Some(Drawing { cx, cy, anchor, parts, chart_data: None, pad, source_xml: c.to_xml().into() });
         }
@@ -2838,7 +2757,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         if vml_hidden(shape) {
             return None;
         }
-        let style = parse_css(shape.attr("style"));
+        let style = vml_css(shape.attr("style"));
         let on = |k: &str| shape.attr(k).is_some_and(|v| matches!(v, "t" | "true" | "1"));
         if on("o:hr") && css_get(&style, "position") != Some("absolute") {
             // A horizontal rule's width is its share of the paragraph's, all of it if not given; its
@@ -2874,7 +2793,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             }
             (cx, cy, 0, 0, false, false)
         };
-        let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
+        let anchor = vml_anchor(shape, &style, extra_x, extra_y);
         let mut part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
         let mut pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part) } else { [0.0; 4] };
         let rot = part.rot;
@@ -3680,7 +3599,7 @@ impl Reader<'_> {
         };
         let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
         let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
-        Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, turns, outline: true })
+        Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, recede: [0.0; 2], turns, outline: true })
     }
 
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
@@ -4031,6 +3950,105 @@ fn vml_turned(part: &mut ShapePart, rot: f32, cx: units::Emu, cy: units::Emu, in
     if inline { [0.0, 0.0, x, y] } else { [x / 2.0, y / 2.0, x / 2.0, y / 2.0] }
 }
 
+/// Where a VML shape with `style` floats, `extra_x` and `extra_y` off its position; `None` if it's in
+/// line with the text.
+fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -> Option<Anchor> {
+    fn css_get<'a>(style: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+    let css_emu = |style: &[(String, String)], k: &str| css_get(style, k).and_then(units::parse_length_twips).map(units::twips_to_emu);
+    if css_get(style, "position") != Some("absolute") {
+        return None;
+    }
+    let wrap_el = el.find("w10:wrap");
+    let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
+        Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
+        Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
+        Some("inner-margin-area") => AnchorRel::InsideMargin,
+        Some("outer-margin-area") => AnchorRel::OutsideMargin,
+        Some("page") => AnchorRel::Page,
+        Some("margin") => AnchorRel::Margin,
+        Some("column") => AnchorRel::Column,
+        Some("text" | "paragraph") => AnchorRel::Paragraph,
+        Some("line") => AnchorRel::Line,
+        _ => fallback,
+    };
+    let align = |k: &str| match css_get(style, k) {
+        Some("center") => Some(PosAlign::Center),
+        Some("left" | "top") => Some(PosAlign::Start),
+        Some("right" | "bottom") => Some(PosAlign::End),
+        Some("inside") => Some(PosAlign::Inside),
+        Some("outside") => Some(PosAlign::Outside),
+        _ => None,
+    };
+    let wrap = match wrap_el.and_then(|w| w.attr("type")) {
+        Some("topAndBottom") => Wrap::TopBottom,
+        Some("tight") => Wrap::Tight,
+        Some("through") => Wrap::Through,
+        Some("square") => Wrap::Square,
+        _ => Wrap::None,
+    };
+    let wrap_side = match wrap_el.and_then(|w| w.attr("side")) {
+        Some("left") => WrapSide::Left,
+        Some("right") => WrapSide::Right,
+        Some("largest") => WrapSide::Largest,
+        _ => WrapSide::BothSides,
+    };
+    let dist = [
+        css_emu(style, "mso-wrap-distance-top").unwrap_or(0),
+        css_emu(style, "mso-wrap-distance-bottom").unwrap_or(0),
+        css_emu(style, "mso-wrap-distance-left").unwrap_or(114_300),
+        css_emu(style, "mso-wrap-distance-right").unwrap_or(114_300),
+    ];
+    let fits = el.child("v:textbox").is_some_and(|tb| {
+        let tb_style = vml_css(tb.attr("style"));
+        css_get(&tb_style, "mso-fit-shape-to-text").is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"))
+    });
+    let css_last = |k: &str| style.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let rel_size_dim = |pct_k: &str, rel_k: &str| -> Option<(RelSizeFrom, u32)> {
+        let pct = css_last(pct_k)?.trim().parse::<u32>().ok().filter(|&v| v > 0)?;
+        // VML `mso-{width,height}-percent` is in tenths of a percent; Anchor stores
+        // thousandths of a percent (`wp14:pctWidth`). When omitted, VML relative sizing
+        // defaults to the page (measured in Word).
+        let from = match css_last(rel_k) {
+            Some("margin") => RelSizeFrom::Margin,
+            Some("left-margin-area") => RelSizeFrom::LeftMargin,
+            Some("right-margin-area") => RelSizeFrom::RightMargin,
+            Some("top-margin-area") => RelSizeFrom::TopMargin,
+            Some("bottom-margin-area") => RelSizeFrom::BottomMargin,
+            Some("inner-margin-area") => RelSizeFrom::InsideMargin,
+            Some("outer-margin-area") => RelSizeFrom::OutsideMargin,
+            _ => RelSizeFrom::Page,
+        };
+        Some((from, pct.saturating_mul(100)))
+    };
+    let rel_size = [
+        rel_size_dim("mso-width-percent", "mso-width-relative"),
+        rel_size_dim("mso-height-percent", "mso-height-relative").filter(|_| !fits),
+    ];
+    Some(Anchor {
+        wrap,
+        wrap_side,
+        behind: css_get(style, "z-index").is_some_and(|z| z.starts_with('-')),
+        x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
+        y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
+        rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
+        rel_y: rel("mso-position-vertical-relative", "anchory", AnchorRel::Paragraph),
+        align_x: align("mso-position-horizontal"),
+        align_y: align("mso-position-vertical"),
+        dist,
+        wrap_polygon: el.attr("wrapcoords").and_then(parse_vml_wrapcoords),
+        allow_overlap: !el.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+        layout_in_cell: !el.attr("o:allowincell").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
+        rel_size,
+    })
+}
+
+/// The properties of a VML `style`, names in lower case.
+fn vml_css(s: Option<&str>) -> Vec<(String, String)> {
+    s.unwrap_or("").split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect()
+}
+
 /// The room Word gives a legacy floating shape's outline: the half of it outside the box, in whole
 /// pixels of 0.75pt (0.75pt a side for lines of 0.25 to 1.5pt, 1.5 for 3, 3 for 6; measured in Word).
 pub(crate) fn outline_pad(part: &ShapePart) -> [f32; 4] {
@@ -4263,7 +4281,7 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
     let (mut fill, mut stroke) = (true, true);
     let (mut x, mut y) = (0., 0.);
     while !s.is_empty() {
-        let cmd = ["nf", "ns", "ar", "wr", "m", "l", "r", "x", "e"].into_iter().find(|c| s.starts_with(c))?;
+        let cmd = ["nf", "ns", "al", "ar", "wr", "at", "wa", "qx", "qy", "m", "l", "c", "v", "r", "t", "x", "e"].into_iter().find(|c| s.starts_with(c))?;
         s = s[cmd.len()..].trim_start();
         match cmd {
             "nf" => fill = false,
@@ -4280,9 +4298,34 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
                 let vals = parse_vml_path_args(&s[..end], &formulas, &adjs)?;
                 s = &s[end..];
                 let mut args = vals.into_iter();
+                let mut flat = cmd == "qx";
                 while let Some(a) = args.next() {
                     let b = args.next()?;
-                    if matches!(cmd, "ar" | "wr") {
+                    if cmd == "al" {
+                        // Around a centre, from an angle on by another, anticlockwise from the right.
+                        let (rx, ry) = (args.next()?, args.next()?);
+                        let [start, sweep] = [args.next()?, args.next()?].map(|a| (a / 65_536.0).to_radians());
+                        let n = (sweep.to_degrees().abs().ceil() as usize).clamp(2, 720);
+                        for i in 0..=n {
+                            let t = start + sweep * i as f32 / n as f32;
+                            (x, y) = (a + rx * t.cos() - ox, b - ry * t.sin() - oy);
+                            write!(d, "{}{x} {y} ", if i == 0 { 'M' } else { 'L' }).ok()?;
+                        }
+                    } else if matches!(cmd, "c" | "v") {
+                        let (px, py) = if cmd == "v" { (x, y) } else { (-ox, -oy) };
+                        write!(d, "C{} {} {} {} ", px + a, py + b, px + args.next()?, py + args.next()?).ok()?;
+                        (x, y) = (px + args.next()?, py + args.next()?);
+                        write!(d, "{x} {y} ").ok()?;
+                    } else if matches!(cmd, "qx" | "qy") {
+                        // Quarters of ellipses, setting off level and upright in turn.
+                        const K: f32 = 0.552_284_8;
+                        let (tx, ty) = (a - ox, b - oy);
+                        let (dx, dy) = ((tx - x) * K, (ty - y) * K);
+                        let [bx, by, cx, cy] = if flat { [x + dx, y, tx, ty - dy] } else { [x, y + dy, tx - dx, ty] };
+                        write!(d, "C{bx} {by} {cx} {cy} {tx} {ty} ").ok()?;
+                        (x, y) = (tx, ty);
+                        flat = !flat;
+                    } else if matches!(cmd, "ar" | "wr" | "at" | "wa") {
                         // The last two pairs are rays from the ellipse centre.
                         let (rx, ry) = ((args.next()? - a) / 2., (args.next()? - b) / 2.);
                         if rx <= 0. || ry <= 0. { return None; }
@@ -4290,7 +4333,7 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
                         let angle = |u: f32, v: f32| ((v - cy) / ry).atan2((u - cx) / rx);
                         let start = angle(args.next()?, args.next()?);
                         let end = angle(args.next()?, args.next()?);
-                        let dir = if cmd == "wr" { 1. } else { -1. };
+                        let dir = if matches!(cmd, "wr" | "wa") { 1. } else { -1. };
                         let sweep = dir * ((end - start) * dir).rem_euclid(std::f32::consts::TAU);
                         // Match DrawingML's ten-degree arc subdivision.
                         let n = ((sweep.to_degrees().abs() / 10.).ceil() as usize).max(2);
@@ -4301,8 +4344,8 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
                             write!(d, "{op}{x} {y} ").ok()?;
                         }
                     } else {
-                        (x, y) = if cmd == "r" { (x + a, y + b) } else { (a - ox, b - oy) };
-                        let op = if cmd == "m" { 'M' } else { 'L' };
+                        (x, y) = if matches!(cmd, "r" | "t") { (x + a, y + b) } else { (a - ox, b - oy) };
+                        let op = if matches!(cmd, "m" | "t") { 'M' } else { 'L' };
                         write!(d, "{op}{x} {y} ").ok()?;
                     }
                 }
@@ -4357,6 +4400,8 @@ fn vml_shadow(s: &El, fill: u32, line_w: f32) -> Option<ShapeShadow> {
         let number = |l: &[String], i: usize, or: f32| l.get(i).and_then(|v| vml_fraction(v)).unwrap_or(or);
         (shadow.sx, shadow.sy) = (number(&matrix, 0, 1.0), number(&matrix, 3, 1.0));
         shadow.skew = [number(&matrix, 1, 0.0), number(&matrix, 2, 0.0)];
+        // (The last two go by the EMU.)
+        shadow.recede = [number(&matrix, 4, 0.0) * 12_700.0, number(&matrix, 5, 0.0) * 12_700.0];
         (shadow.ax, shadow.ay) = (0.5 + number(&origin, 0, 0.0), 0.5 + number(&origin, 1, 0.0));
     }
     Some(shadow)
@@ -4423,7 +4468,8 @@ pub fn watermark(text: &str, font: &str, color: u32, opacity: f32, diagonal: boo
     );
     let root = crate::xml::parse(format!("<x{}>{pict}</x>", crate::xml::all_ooxml_decls()).as_bytes()).ok()?;
     let el = root.child("w:pict")?;
-    Reader::read_vml_textpath(el)
+    let ty = el.child("v:shapetype")?;
+    Reader::read_vml_textpath(el, &HashMap::from([(ty.attr("id")?.to_owned(), ty.clone())]))
 }
 
 /// Parses `w:cnfStyle` into a 12-bit mask (ECMA-376 §17.4.8):

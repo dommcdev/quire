@@ -490,6 +490,19 @@ fn halo_mask(halo: &quire_layout::halo::Halo) -> Option<(Pixels, [f32; 4])> {
     })
 }
 
+/// Outlines as one path.
+fn compound<'a>(outlines: impl Iterator<Item = &'a [[f32; 2]]>) -> rune::Path {
+    let mut path = rune::Path::new();
+    for c in outlines.filter(|c| c.len() >= 3) {
+        path = path.move_to(c[0]);
+        for &p in &c[1..] {
+            path = path.line_to(p);
+        }
+        path = path.close();
+    }
+    path
+}
+
 /// A drawing's parts: filled and stroked outlines, and pictures.
 #[allow(clippy::too_many_arguments)]
 fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
@@ -504,14 +517,14 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
             let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
             let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
             let mut cast = rune::Shape::new();
-            for c in quire_layout::halo::shadow_paths(part, &shadow, pw * k, ph * k, k).into_iter().flatten() {
-                let fill = c.fill && c.closed && filled;
-                if c.stroke && part.line.is_some() && (shadow.outline || !fill) {
-                    cast = cast.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(color | 0xFF));
+            for path in quire_layout::halo::shadow_paths(part, &shadow, pw * k, ph * k, k) {
+                let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
+                for c in &path {
+                    if c.stroke && part.line.is_some() && (shadow.outline || !fill(c)) {
+                        cast = cast.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(color | 0xFF));
+                    }
                 }
-                if fill {
-                    cast = cast.fill(c.points, rgba(color | 0xFF));
-                }
+                cast = cast.fill_path_with(&compound(path.iter().filter(|c| fill(c)).map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(color | 0xFF));
             }
             // The fill's and the outline's are one: they don't darken each other.
             out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(cast).opacity((color & 0xFF) as f32 / 255.0).inert());
@@ -527,18 +540,12 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let gradient = quire_layout::geom::painted_gradient(part);
         for mut contours in paths {
             if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                let mut path = rune::Path::new();
-                for c in &contours {
-                    if c.points.len() < 3 {
-                        continue;
-                    }
-                    path = path.move_to(c.points[0]);
-                    for &p in &c.points[1..] {
-                        path = path.line_to(p);
-                    }
-                    path = path.close();
+                sh = sh.fill_path_with(&compound(contours.iter().map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(f));
+            } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some()) {
+                for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw * k, ph * k) {
+                    sh = sh.fill_path_with(&compound(cut.iter().map(|c| &c[..])), rune::FillRule::EvenOdd, rgba(col));
                 }
-                sh = sh.fill_path_with(&path, rune::FillRule::EvenOdd, rgba(f));
+                contours.iter_mut().for_each(|c| c.fill = false);
             }
             for c in contours {
                 if c.fill && c.points.len() >= 3 {

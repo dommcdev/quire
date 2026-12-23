@@ -27,7 +27,7 @@ fn slanted_wordart_keeps_explicit_lines() {
     let lines: Vec<_> = sh.parts[0]
         .text
         .iter()
-        .map(|b| b.as_para().unwrap().text.to_string())
+        .flat_map(|b| b.as_para().unwrap().text.split('\n'))
         .collect();
     assert_eq!(lines, ["AAA", "BBB", "CCC"]);
 }

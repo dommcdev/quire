@@ -710,6 +710,38 @@ pub fn gradient_strips(
     out
 }
 
+/// The bands of a gradient fill of one path, each of its outlines cut to the band and filled
+/// together (even-odd) in the band's colour. The gradient runs across the part's `w`×`h` box if
+/// it's WordArt, else across the path.
+pub fn compound_strips(part: &ShapePart, contours: &[Contour], grad: &LinearGradient, w: f32, h: f32) -> Vec<(Vec<Vec<[f32; 2]>>, u32)> {
+    let (uy, ux) = grad.angle.to_radians().sin_cos();
+    let filled: Vec<&Contour> = contours.iter().filter(|c| c.fill && c.points.len() >= 3).collect();
+    let along = |p: &[f32; 2]| p[0] * ux + p[1] * uy;
+    let ends = |c: &[&Contour]| c.iter().flat_map(|c| &c.points).map(along).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    let (from, to) = ends(&filled);
+    let (lo, hi) = if part.effects.text_path.is_some() {
+        let (mid, half) = ((w * ux + h * uy) / 2.0, ((w * ux).abs() + (h * uy).abs()) / 2.0);
+        (mid - half, mid + half)
+    } else {
+        (from, to)
+    };
+    let span = (hi - lo).max(1e-4);
+    const BANDS: i32 = 64;
+    let band = |d: f32| (((d - lo) / span * BANDS as f32).floor() as i32).clamp(0, BANDS - 1);
+    if filled.is_empty() {
+        return Vec::new();
+    }
+    (band(from)..=band(to))
+        .map(|i| {
+            // (The first and last go on past the ends; each goes a little under the next.)
+            let d0 = if i == 0 { f32::MIN / 4.0 } else { lo + span * i as f32 / BANDS as f32 };
+            let d1 = if i == BANDS - 1 { f32::MAX / 4.0 } else { lo + span * (i + 1) as f32 / BANDS as f32 + 0.3 };
+            let cut = filled.iter().map(|c| clip_half_plane(&clip_half_plane(&c.points, ux, uy, d0), -ux, -uy, -d1)).filter(|c| c.len() >= 3).collect();
+            (cut, sample_gradient(grad, (i as f32 + 0.5) / BANDS as f32))
+        })
+        .collect()
+}
+
 /// Subdivides a polyline according to `dash` into stroked sub-polylines.
 pub fn dash_polyline(
     pts: &[[f32; 2]],

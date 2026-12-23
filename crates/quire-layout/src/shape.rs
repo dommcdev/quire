@@ -1,6 +1,7 @@
 //! Shaping a paragraph once into a flat list of clusters (advance, font metrics, kind) that line
 //! breaking, painting and hit testing all work from. Cached per paragraph revision.
 
+use std::fmt::Write;
 use std::sync::Arc;
 
 use parley::style::{FontFamily, FontFamilyName, FontStyle, FontWeight, StyleProperty};
@@ -131,6 +132,82 @@ pub struct Cluster {
     /// Word-compatible ascent/descent in points (shift applied).
     pub ascent: f32,
     pub descent: f32,
+}
+
+/// A glyph's outlines as path data, each point moved to its `place`, with edges longer than `bend`
+/// in pieces. `None` for a blank one.
+fn glyph_path(outlines: &[Vec<[f32; 2]>], bend: Option<f32>, place: impl Fn([f32; 2]) -> [f32; 2]) -> Option<Arc<str>> {
+    let mut d = String::new();
+    for c in outlines {
+        let mut from = *c.last()?;
+        for (k, &to) in c.iter().enumerate() {
+            let steps = bend.filter(|_| k > 0).map_or(1.0, |b| ((to[0] - from[0]).hypot(to[1] - from[1]) / b).ceil().max(1.0)) as usize;
+            for s in 1..=steps {
+                let f = s as f32 / steps as f32;
+                let [x, y] = place([from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f]);
+                write!(d, "{}{x:.3} {y:.3} ", if k == 0 { "M " } else { "L " }).ok();
+            }
+            from = to;
+        }
+        d.push_str("Z ");
+    }
+    (!d.is_empty()).then(|| d.into())
+}
+
+/// Where shares of a line's length are on it; straight on past its ends.
+fn along(line: &[[f32; 2]]) -> impl Fn(f32) -> [f32; 2] {
+    let mut lengths = vec![0.0f32];
+    for p in line.windows(2) {
+        lengths.push(lengths[lengths.len() - 1] + (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]));
+    }
+    move |u| {
+        let at = u * lengths[lengths.len() - 1];
+        let i = lengths[1..lengths.len() - 1].partition_point(|l| *l < at);
+        let f = (at - lengths[i]) / (lengths[i + 1] - lengths[i]).max(1e-6);
+        let (a, b) = (line[i], line[i + 1]);
+        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+    }
+}
+
+/// A glyph's outlines as polygons, y up.
+#[derive(Default)]
+struct Outline {
+    done: Vec<Vec<[f32; 2]>>,
+}
+
+impl Outline {
+    fn curve(&mut self, steps: usize, at: impl Fn([f32; 2], f32) -> [f32; 2]) {
+        if let Some(c) = self.done.last_mut()
+            && let Some(&from) = c.last()
+        {
+            c.extend((1..=steps).map(|i| at(from, i as f32 / steps as f32)));
+        }
+    }
+}
+
+impl skrifa::outline::OutlinePen for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.done.push(vec![[x, y]]);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.curve(1, |_, _| [x, y]);
+    }
+
+    fn quad_to(&mut self, ax: f32, ay: f32, x: f32, y: f32) {
+        let mix = |a: f32, b: f32, c: f32, t: f32| (1.0 - t) * (1.0 - t) * a + 2.0 * t * (1.0 - t) * b + t * t * c;
+        self.curve(8, |p, t| [mix(p[0], ax, x, t), mix(p[1], ay, y, t)]);
+    }
+
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        let mix = |a: f32, b: f32, c: f32, d: f32, t: f32| {
+            let u = 1.0 - t;
+            u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+        };
+        self.curve(10, |p, t| [mix(p[0], ax, bx, x, t), mix(p[1], ay, by, y, t)]);
+    }
+
+    fn close(&mut self) {}
 }
 
 /// A letter of text on an arch, in its shape's box: the middle of its baseline, its turn
@@ -1053,42 +1130,144 @@ impl Shaper {
             * st.scale_x
     }
 
-    /// The letters of `part`'s text run along the top half of the ellipse in a box `w` by `h`, as
-    /// Word fits VML WordArt to an arch: as large as makes them fill the path, whatever font size
-    /// is set, each turned with the path, unbent, the middle of its em (less the font's descent)
-    /// on it. Measured in Word.
-    pub(crate) fn arch_letters(&mut self, doc: &Document, part: &ShapePart, w: f32, h: f32) -> Vec<ArchLetter> {
-        const STEPS: usize = 720;
-        let Some(p) = part.text.iter().find_map(|b| b.as_para()) else { return Vec::new() };
-        let mut style = self.draw_style(doc, None, &p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone())).0;
-        style.size = 100.0;
-        let letters: Vec<(String, f32)> = p.text.chars().filter(|c| *c != OBJ).map(|c| (c.to_string(), self.measure(&c.to_string(), &style) / style.size)).collect();
-        let ems: f32 = letters.iter().map(|l| l.1).sum();
-        // The path from its left end, with the length up to each point.
-        let (rx, ry) = (w / 2.0, h / 2.0);
-        let angle = |i: usize| std::f32::consts::PI * (1.0 + i as f32 / STEPS as f32);
-        let mut lengths = vec![0.0f32];
-        for i in 0..STEPS {
-            let (a, b) = (angle(i), angle(i + 1));
-            lengths.push(lengths[i] + (rx * (b.cos() - a.cos())).hypot(ry * (b.sin() - a.sin())));
+    /// VML WordArt's text as outlines in its `w`×`h` box, stretched between the lines of its path:
+    /// each pair of lines takes its share of the text's, all of them stretched alike. Trimmed text's
+    /// ink fills the box; other text's advance widths do, with an em for the first line's height.
+    /// Along a path of an odd number of lines letters are turned, unbent, at their own size or the
+    /// one that makes the widest line fill the path, the block of text centred on it (measured in
+    /// Word).
+    pub(crate) fn text_path_outlines(&mut self, doc: &Document, part: &ShapePart, path: &TextPath, w: f32, h: f32) -> Option<Geom> {
+        use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}, outline::DrawSettings};
+        const EM: f32 = 100.0;
+        let flat = ShapePart { geom: path.lines.clone(), rot: 0.0, flip_h: false, flip_v: false, ..part.clone() };
+        let curves: Vec<Vec<[f32; 2]>> = crate::geom::part_paths(&flat, w, h).into_iter().flatten().map(|c| c.points).collect();
+        if curves.is_empty() || curves.iter().any(|c| c.len() < 2) {
+            return None;
         }
-        if ems <= 0.0 || lengths[STEPS] <= 0.0 {
-            return Vec::new();
+        let props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
+        let mut style = self.draw_style(doc, None, &props).0;
+        let set_size = std::mem::replace(&mut style.size, EM);
+        /// A line's outlines (each glyph's own, with its place and advance), its ink from left to right and top to bottom, and
+        /// its advance width.
+        struct Row {
+            glyphs: Vec<(Vec<Vec<[f32; 2]>>, f32, f32)>,
+            ink: Option<[f32; 4]>,
+            width: f32,
         }
-        style.size = lengths[STEPS] / ems;
-        let inside = style.size / 2.0 - self.mark_metrics(&style).1;
-        let mut along = 0.0;
-        letters
-            .into_iter()
-            .map(|(text, em)| {
-                let width = em * style.size;
-                let mid = along + width / 2.0;
-                along += width;
-                let t = angle(lengths.partition_point(|l| *l < mid).min(STEPS));
-                let rot = (ry * t.cos()).atan2(-rx * t.sin());
-                ArchLetter { x: rx + rx * t.cos() - inside * rot.sin(), y: ry + ry * t.sin() + inside * rot.cos(), rot, width, text: text.into(), style: style.clone() }
-            })
-            .collect()
+        let mut rows = Vec::new();
+        let (mut ascent, mut descent) = (0.0f32, 0.0f32);
+        for line in part.text.iter().filter_map(|b| b.as_para()).flat_map(|p| p.text.split('\n')) {
+            let mut row = Row { glyphs: Vec::new(), ink: None, width: 0.0 };
+            let runs = self.glyph_runs(line.trim_end_matches('\r'), &style);
+            // From each glyph's origin to the next: kerning is part of the first one's advance.
+            let end: f32 = runs.iter().flat_map(|r| &r.glyphs).map(|g| g.3).sum();
+            let mut next = runs.iter().flat_map(|r| &r.glyphs).map(|g| g.1).skip(1).chain([end]).collect::<Vec<_>>().into_iter();
+            for run in runs {
+                let font = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
+                let size = Size::new(run.size);
+                let m = font.metrics(size, LocationRef::default());
+                (ascent, descent) = (ascent.max(m.ascent), descent.max(-m.descent));
+                let slant = run.skew.to_radians().tan();
+                for &(id, x, y, ..) in &run.glyphs {
+                    let adv = next.next()? - x;
+                    let mut pen = Outline::default();
+                    if let Some(g) = font.outline_glyphs().get(GlyphId::new(id)) {
+                        g.draw(DrawSettings::unhinted(size, LocationRef::default()), &mut pen).ok()?;
+                    }
+                    let mut paths = pen.done;
+                    for p in paths.iter_mut().flatten() {
+                        *p = [x + p[0] + p[1] * slant, -y - p[1]];
+                    }
+                    let blank = paths.is_empty();
+                    // (A space's ink is its width.)
+                    let edges = if blank { vec![[x, f32::NAN], [x + adv, f32::NAN]] } else { paths.concat() };
+                    for [px, py] in edges {
+                        let ink = row.ink.get_or_insert([px, px, f32::MAX, f32::MIN]);
+                        *ink = [ink[0].min(px), ink[1].max(px), ink[2].min(py), ink[3].max(py)];
+                    }
+                    row.width = row.width.max(x + adv);
+                    row.glyphs.push((paths, x, adv));
+                }
+            }
+            rows.push(row);
+        }
+        let pitch = ascent + descent;
+        let mut out = Vec::new();
+        if curves.len() % 2 != 0 {
+            let widest = rows.iter().map(|r| r.width).fold(0.0, f32::max);
+            for (chunk, line) in rows.chunks(rows.len().div_ceil(curves.len())).zip(&curves) {
+                let long: f32 = line.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+                if widest <= 0.0 || long <= 0.0 {
+                    return None;
+                }
+                let k = if path.fit { long / widest } else { set_size / EM };
+                let at = along(line);
+                let mid = ((chunk.len() - 1) as f32 * pitch - EM) / 2.0 + descent;
+                for (i, row) in chunk.iter().enumerate() {
+                    let spare = long - row.width * k;
+                    let (start, gap) = match path.align {
+                        Align::Left => (0.0, 0.0),
+                        Align::Right => (spare, 0.0),
+                        Align::Justify => (0.0, spare / (row.glyphs.len().max(2) - 1) as f32),
+                        _ => (spare / 2.0, 0.0),
+                    };
+                    for (n, (paths, x, adv)) in row.glyphs.iter().enumerate() {
+                        let u = (start + gap * n as f32 + (x + adv / 2.0) * k) / long;
+                        let ([cx, cy], a, b) = (at(u), at(u - 0.004), at(u + 0.004));
+                        let (sin, cos) = (b[1] - a[1]).atan2(b[0] - a[0]).sin_cos();
+                        let place = |[px, py]: [f32; 2]| {
+                            let (px, py) = ((px - x - adv / 2.0) * k, (py + i as f32 * pitch - mid) * k);
+                            [cx + px * cos - py * sin, cy + px * sin + py * cos]
+                        };
+                        out.extend(glyph_path(paths, None, place).map(|d| (w, h, d, true, true)));
+                    }
+                }
+            }
+            return Some(Geom::Paths(out));
+        }
+        let widest = rows.iter().map(|r| if path.trim { r.ink.map_or(0.0, |i| i[1] - i[0]) } else { r.width }).fold(0.0, f32::max);
+        if widest <= 0.0 {
+            return None;
+        }
+        let pairs = curves.len() / 2;
+        let each = rows.len().div_ceil(pairs);
+        // The top and bottom of some of the text's lines, from the first one's baseline.
+        let extent = |rows: &[Row]| -> (f32, f32) {
+            let last = (rows.len() - 1) as f32 * pitch;
+            if !path.trim {
+                return (descent - EM, last + descent);
+            }
+            let ink = rows.iter().enumerate().filter_map(|(i, r)| r.ink.filter(|k| k[3] >= k[2]).map(|k| (i as f32 * pitch + k[2], i as f32 * pitch + k[3])));
+            ink.fold((f32::MAX, f32::MIN), |(t, b), (y0, y1)| (t.min(y0), b.max(y1)))
+        };
+        let tall = rows.chunks(each).map(extent).map(|(t, b)| b - t).fold(0.0, f32::max);
+        if tall <= 0.0 {
+            return None;
+        }
+        // Long straight edges bend with curved lines.
+        let bend = curves.iter().any(|c| c.len() > 2).then_some(EM / 16.0);
+        for (chunk, lines) in rows.chunks(each).zip(curves.chunks(2)) {
+            let (t, b) = extent(chunk);
+            let along = [along(&lines[0]), along(&lines[1])];
+            for (i, row) in chunk.iter().enumerate() {
+                let Some(ink) = row.ink else { continue };
+                let (left, right) = if path.trim { (ink[0], ink[1]) } else { (0.0, row.width) };
+                let wide = (right - left).max(1e-3);
+                let place = |[x, y]: [f32; 2]| {
+                    let u = match path.align {
+                        Align::Left => (x - left) / widest,
+                        Align::Right => 1.0 - (right - x) / widest,
+                        Align::Justify => (x - left) / wide,
+                        _ => 0.5 + (x - (left + right) / 2.0) / widest,
+                    };
+                    let v = 0.5 + (y + i as f32 * pitch - (t + b) / 2.0) / tall;
+                    let (a, b) = (along[0](u), along[1](u));
+                    [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v]
+                };
+                out.extend(row.glyphs.iter().filter_map(|(paths, ..)| glyph_path(paths, bend, place)).map(|d| (w, h, d, true, true)));
+            }
+        }
+        Some(Geom::Paths(out))
     }
 
     /// WordArt text following a line in its `w`×`h` box (`textArchUp`, `textArchDown`, `textCircle`,
@@ -1203,18 +1382,15 @@ impl Shaper {
         let mut pad = d.room(units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
         if d.anchor.is_none()
             && let [part] = &d.parts[..]
-            && part.is_vml_arch()
+            && let Some(path) = &part.effects.text_path
+            && path.fit
+            && path.runs_along()
         {
-            let w = units::emu_to_pt(d.cx);
-            for l in self.arch_letters(doc, part, w, units::emu_to_pt(d.cy)) {
-                let Some([x0, y0, x1, y1]) = self.ink_box(&l.text, &l.style) else { continue };
-                let (sn, cs) = l.rot.sin_cos();
-                let clear = 1.0 + l.style.fx.stroke.map_or(0.0, |s| s.width / 2.0);
-                for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-                    let x = x - l.width / 2.0;
-                    let (px, py) = (l.x + x * cs - y * sn, l.y + x * sn + y * cs);
-                    pad = [pad[0].max(clear - px), pad[1].max(clear - py), pad[2].max(px - w + clear), pad[3]];
-                }
+            let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+            let Some(geom) = self.text_path_outlines(doc, part, path, w, h) else { return pad };
+            let clear = if part.line.is_some() { 1.0f32.max(part.line_w / 2.0) } else { 0.5 };
+            for [x, y] in crate::geom::part_paths(&ShapePart { geom, ..part.clone() }, w, h).into_iter().flatten().flat_map(|c| c.points) {
+                pad = [pad[0].max(clear - x), pad[1].max(clear - y), pad[2].max(x - w + clear), pad[3].max(y - h + clear)];
             }
         }
         pad

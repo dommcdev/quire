@@ -677,6 +677,23 @@ impl Ctx<'_> {
                 s.draw_path(&path);
                 s.set_stroke(None);
             };
+            // Outlines filled together, with holes where they overlap.
+            let draw_compound = |s: &mut Surface, outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32| {
+                let mut pb = PathBuilder::new();
+                for c in outlines.filter(|c| c.len() >= 3) {
+                    pb.move_to(px + c[0][0], py + c[0][1]);
+                    for p in &c[1..] {
+                        pb.line_to(px + p[0], py + p[1]);
+                    }
+                    pb.close();
+                }
+                if let Some(path) = pb.finish() {
+                    let (paint, opacity) = paint(color);
+                    s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
+                    s.set_stroke(None);
+                    s.draw_path(&path);
+                }
+            };
             let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
             if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
@@ -684,10 +701,15 @@ impl Ctx<'_> {
                 let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
                 // The fill's and the outline's are one: they don't darken each other.
                 s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
-                for c in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0).iter().flatten() {
-                    let fill = c.fill && c.closed && filled;
-                    let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill);
-                    draw_poly(s, &c.points, c.closed, fill.then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
+                for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
+                    let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
+                    if path.len() > 1 {
+                        draw_compound(s, &mut path.iter().filter(|c| fill(c)).map(|c| &c.points[..]), color | 0xFF);
+                    }
+                    for c in &path {
+                        let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
+                        draw_poly(s, &c.points, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
+                    }
                 }
                 s.pop();
             }
@@ -707,23 +729,12 @@ impl Ctx<'_> {
             let gradient = quire_layout::geom::painted_gradient(part);
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                    let mut pb = PathBuilder::new();
-                    for c in &contours {
-                        if c.points.len() < 3 {
-                            continue;
-                        }
-                        pb.move_to(px + c.points[0][0], py + c.points[0][1]);
-                        for p in &c.points[1..] {
-                            pb.line_to(px + p[0], py + p[1]);
-                        }
-                        pb.close();
+                    draw_compound(s, &mut contours.iter().map(|c| &c.points[..]), f);
+                } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some()) {
+                    for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
+                        draw_compound(s, &mut cut.iter().map(|c| &c[..]), col);
                     }
-                    if let Some(path) = pb.finish() {
-                        let (paint, opacity) = paint(f);
-                        s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
-                        s.set_stroke(None);
-                        s.draw_path(&path);
-                    }
+                    contours.iter_mut().for_each(|c| c.fill = false);
                 }
                 for c in contours {
                     if c.fill && c.points.len() >= 3 {

@@ -22,8 +22,8 @@ fn wordart_focus_places_second_color_at_mid_height() {
         panic!()
     };
     let effects = &sh.parts[0].effects;
-    assert!(effects.gradient.is_none());
-    let g = effects.text_gradient.as_ref().unwrap();
+    assert!(effects.text_path.is_some());
+    let g = effects.gradient.as_ref().unwrap();
     assert_eq!(g.angle, -90.0);
     assert_eq!(
         g.stops,

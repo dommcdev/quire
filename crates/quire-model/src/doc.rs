@@ -176,17 +176,21 @@ impl Drawing {
     pub fn is_dml_shape(&self) -> bool {
         self.source_xml.contains("<wps:wsp")
     }
+
+    pub fn is_vml(&self) -> bool {
+        self.source_xml.starts_with("<w:pict")
+    }
+
+    /// Whether it's a VML shape or group, not WordArt by itself.
+    pub fn is_vml_shape(&self) -> bool {
+        self.is_vml() && !matches!(&self.parts[..], [p] if p.effects.text_path.is_some())
+    }
 }
 
 impl ShapePart {
     /// Whether its text is WordArt that follows a line: an arch, a circle or a button's three lines.
     pub fn follows_path(&self) -> bool {
         !self.fit_text && matches!(self.warp.as_deref(), Some("textArchUp" | "textArchDown" | "textCircle" | "textButton"))
-    }
-
-    /// Whether it's VML WordArt arching up: its text is sized to fill the arch.
-    pub fn is_vml_arch(&self) -> bool {
-        self.fit_text && self.warp.as_deref() == Some("textArchUp")
     }
 }
 
@@ -195,8 +199,8 @@ impl ShapePart {
 pub struct ShapeEffects {
     pub gradient: Option<LinearGradient>,
     pub gradient_blend: GradientBlend,
-    /// VML text-path fill, distinct from the shape's background.
-    pub text_gradient: Option<LinearGradient>,
+    /// VML WordArt whose text is drawn as outlines with the shape's paint.
+    pub text_path: Option<Arc<TextPath>>,
     pub line_dash: LineDash,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
@@ -212,6 +216,27 @@ pub struct ShapeEffects {
     pub link: Option<Arc<TextLink>>,
     /// The drawing whose first part this is takes the room of its box on its side.
     pub on_side: bool,
+}
+
+/// How VML WordArt's text fills its shape (`v:textpath`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextPath {
+    /// The lines the text stretches between, a top one and a bottom one each time, as a geometry
+    /// of the shape's box. Of an odd number, each is one the text runs along unbent.
+    pub lines: Geom,
+    /// Text running along a line is as large as makes it fill the line, not its own size (`fitpath`).
+    pub fit: bool,
+    /// The text's ink fills the shape, not its line boxes (`trim`).
+    pub trim: bool,
+    /// `v-text-align`.
+    pub align: Align,
+}
+
+impl TextPath {
+    /// Whether the text runs along lines, not between them.
+    pub fn runs_along(&self) -> bool {
+        matches!(&self.lines, Geom::Paths(p) if p.iter().map(|p| p.2.matches('M').count()).sum::<usize>() % 2 != 0)
+    }
 }
 
 /// The name of a linked text box and of the one its text goes on in.
@@ -354,6 +379,8 @@ pub struct ShapeShadow {
     pub blur: f32,
     /// How far it goes right per unit down, and down per unit right (`kx`/`ky`).
     pub skew: [f32; 2],
+    /// How much further off it is, per point right and per point down (VML's perspective).
+    pub recede: [f32; 2],
     /// Turns and mirrors with the shape (`rotWithShape`).
     pub turns: bool,
     /// A filled shape's outline casts it too.
@@ -363,7 +390,7 @@ pub struct ShapeShadow {
 impl ShapeShadow {
     /// An unscaled, unblurred offset shadow of a shape's fill, or its outline if it has none.
     pub fn new(dx: f32, dy: f32, color: u32) -> Self {
-        Self { dx, dy, color, sx: 1.0, sy: 1.0, ax: 0.5, ay: 0.5, blur: 0.0, skew: [0.0; 2], turns: false, outline: false }
+        Self { dx, dy, color, sx: 1.0, sy: 1.0, ax: 0.5, ay: 0.5, blur: 0.0, skew: [0.0; 2], recede: [0.0; 2], turns: false, outline: false }
     }
 
     /// The unblurred shadow box `(x, y, w, h)` for an object box `(x, y, w, h)`.
@@ -377,7 +404,8 @@ impl ShapeShadow {
         let ox = self.ax * w;
         let oy = self.ay * h;
         let (x, y) = (px - ox, py - oy);
-        [ox + x * self.sx + y * self.skew[0] + self.dx, oy + y * self.sy + x * self.skew[1] + self.dy]
+        let far = (1.0 + x * self.recede[0] + y * self.recede[1]).max(0.01);
+        [ox + (x * self.sx + y * self.skew[0]) / far + self.dx, oy + (y * self.sy + x * self.skew[1]) / far + self.dy]
     }
 }
 
