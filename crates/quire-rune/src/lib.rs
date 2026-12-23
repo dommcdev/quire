@@ -626,7 +626,8 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
     let picture = match (fill.tile, host.picture(media, None)) {
         (Some(t), Pic::Ready(px)) => {
             // Start a tile or less before the box.
-            let start = |i: usize, len: f32| (t.at[i] * len + t.by[i]).rem_euclid(t.size[i]) - t.size[i];
+            let on_page = [-(x + fx), -(y + fy)];
+            let start = |i: usize, len: f32| if t.on_page { on_page[i] } else { t.at[i] * len + t.by[i] }.rem_euclid(t.size[i]) - t.size[i];
             let (ox, oy) = (start(0, fw), start(1, fh));
             el().absolute(ox * k, oy * k).size((fw - ox) * k, (fh - oy) * k).pixels_tile(&px, [t.size[0] * k, t.size[1] * k])
         }

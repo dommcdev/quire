@@ -638,20 +638,27 @@ impl Ctx<'_> {
         }
         let outline = pb.finish();
         if let Some(tile) = fill.tile {
-            let (Some(path), Some(img), Some(size)) = (outline, self.image(media), Size::from_wh(tile.size[0], tile.size[1])) else { return };
+            // A pattern's tile has a unit for each of its pixels, as Word's do: viewers round them alike.
+            let k = if tile.on_page { 16.0 / tile.size[0] } else { 1.0 };
+            let (Some(path), Some(img), Some(size)) = (outline, self.image(media), Size::from_wh(tile.size[0] * k, tile.size[1] * k)) else { return };
             let mut builder = s.stream_builder();
             let mut one = builder.surface();
             one.draw_image(img, size);
             one.finish();
             let stream = builder.finish();
             // From the first tile to the turned box, about its centre.
-            let (ox, oy) = (fx + tile.at[0] * fw + tile.by[0], fy + tile.at[1] * fh + tile.by[1]);
+            let (ox, oy) = if tile.on_page {
+                // The one above the box's corner, on the page's grid.
+                ((fx / tile.size[0]).floor() * tile.size[0], ((fy / tile.size[1]).floor() - 1.0) * tile.size[1])
+            } else {
+                (fx + tile.at[0] * fw + tile.by[0], fy + tile.at[1] * fh + tile.by[1])
+            };
             let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
             let (sn, cs) = rot.to_radians().sin_cos();
             let (mx, my) = (if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 });
             let (a, b, c, d) = (cs * mx, sn * mx, -sn * my, cs * my);
-            let transform = Transform::from_row(a, b, c, d, cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
-            let pattern = krilla::paint::Pattern { stream, transform, width: tile.size[0], height: tile.size[1] };
+            let transform = Transform::from_row(a / k, b / k, c / k, d / k, cx + a * (ox - cx) + c * (oy - cy), cy + b * (ox - cx) + d * (oy - cy));
+            let pattern = krilla::paint::Pattern { stream, transform, width: tile.size[0] * k, height: tile.size[1] * k };
             let opacity = NormalizedF32::new(1.0 - fill.transparency).unwrap_or(NormalizedF32::ONE);
             s.set_fill(Some(Fill { paint: pattern.into(), opacity, rule: FillRule::NonZero }));
             s.set_stroke(None);
