@@ -413,8 +413,15 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         s.push_str("/>");
         k.push(("w:spacing", s));
     }
-    if p.indent_left.is_some() || p.indent_right.is_some() || p.indent_first.is_some() {
+    if p.indent_left.is_some() || p.indent_right.is_some() || p.indent_first.is_some() || p.indent_chars != Default::default() {
         let mut s = String::from("<w:ind");
+        let c = p.indent_chars;
+        let first = if c.first < Some(0) { "hanging" } else { "firstLine" };
+        for (name, v) in [("left", c.left), ("right", c.right), (first, c.first.map(i32::abs))] {
+            if let Some(v) = v {
+                write!(s, " w:{name}Chars=\"{v}\"").ok();
+            }
+        }
         if let Some(l) = p.indent_left {
             write!(s, " w:left=\"{l}\"").ok();
         }
@@ -2915,6 +2922,7 @@ fn default_settings(doc: &Document) -> String {
     for (on, name) in [
         (st.use_single_border_for_contiguous_cells, "useSingleBorderforContiguousCells"),
         (st.no_leading, "noLeading"),
+        (st.balance_double_byte, "balanceSingleByteDoubleByteWidth"),
         (st.ul_trail_space, "ulTrailSpace"),
         (st.do_not_expand_shift_return, "doNotExpandShiftReturn"),
         (st.suppress_top_spacing, "suppressTopSpacing"),

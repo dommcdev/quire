@@ -818,9 +818,7 @@ impl DocGrid {
         let line = sect.line_grid_pitch().map_or(0.0, units::twips_to_pt);
         let (char_space, char_pitch) = match sect.char_grid_space() {
             Some(cs) => {
-                let normal = doc.styles.default_of(StyleKind::Paragraph).map(|s| &*s.id);
-                let sz = doc.styles.resolve_char(normal, &CharProps::default()).size.unwrap_or(20) as f32 / 2.0;
-                (cs, (sz + cs).max(0.0))
+                (cs, (doc.styles.normal_size() + cs).max(0.0))
             }
             None => (0.0, 0.0),
         };
@@ -1064,6 +1062,13 @@ impl Engine {
         }
         geom.char_space = grid.char_space;
         geom.char_grid = grid.char_pitch;
+        if props.indent_chars.any() {
+            // The first line's characters are as wide as its first one, hidden or not, or the
+            // paragraph mark in an empty paragraph (measured in Word).
+            let first = doc.styles.resolve_char(props.style.as_deref(), para.runs.first().map_or(&para.mark, |r| &r.props));
+            let first = first.size.unwrap_or(20) as f32 / 2.0 * first.scale.unwrap_or(100) as f32 / 100.0 + first.spacing.map_or(0.0, units::twips_to_pt) * if doc.settings.balance_double_byte { 2.0 } else { 1.0 };
+            [geom.left, geom.right, geom.first] = props.indent_chars.over([geom.left, geom.right, geom.first], doc.styles.normal_size() + grid.char_space, first + grid.char_space);
+        }
         let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], wrap_room));
         self.broken.insert(bkey, (l.clone(), generation));
         l

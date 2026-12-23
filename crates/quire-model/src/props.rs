@@ -866,6 +866,38 @@ pub struct DropCap {
     pub h_space: Option<Twips>,
 }
 
+/// Indents in hundredths of a character (`w:leftChars` and the like), which go before those in
+/// twips. A character is as wide as the Normal style's font size, with the character spacing of the
+/// document grid; the first line's as its first character. Zero lifts an inherited one (measured in Word).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IndentChars {
+    pub left: Option<i32>,
+    pub right: Option<i32>,
+    /// First-line indent; negative = hanging.
+    pub first: Option<i32>,
+}
+
+impl IndentChars {
+    pub fn any(&self) -> bool {
+        [self.left, self.right, self.first].iter().any(|v| v.unwrap_or(0) != 0)
+    }
+
+    /// The left, right and first-line indents, instead of the given ones, for characters `unit`
+    /// wide, or `first_unit` for the first line's. One from the left is where a hanging first line
+    /// starts.
+    pub fn over(&self, [left, right, first]: [f32; 3], unit: f32, first_unit: f32) -> [f32; 3] {
+        let of = |v: Option<i32>, unit: f32| v.filter(|&v| v != 0).map(|v| v as f32 / 100.0 * unit);
+        let hangs = self.first.is_some_and(|f| f < 0);
+        let first = of(self.first, first_unit).unwrap_or(first);
+        let left = match of(self.left, unit) {
+            Some(l) => l + (-first).max(0.0),
+            None if hangs => -first,
+            None => left,
+        };
+        [left, of(self.right, unit).unwrap_or(right), first]
+    }
+}
+
 /// Paragraph properties. `None` = inherit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParaProps {
@@ -876,6 +908,7 @@ pub struct ParaProps {
     pub indent_right: Option<Twips>,
     /// First-line indent; negative = hanging.
     pub indent_first: Option<Twips>,
+    pub indent_chars: IndentChars,
     pub space_before: Option<Twips>,
     pub space_after: Option<Twips>,
     pub before_auto: Option<bool>,
@@ -949,6 +982,8 @@ impl ParaProps {
             format_change,
             extra
         );
+        let (c, by) = (&mut self.indent_chars, o.indent_chars);
+        *c = IndentChars { left: by.left.or(c.left), right: by.right.or(c.right), first: by.first.or(c.first) };
         if let Some(t) = &o.tabs {
             self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
         }

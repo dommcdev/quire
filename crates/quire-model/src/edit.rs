@@ -383,9 +383,25 @@ impl Document {
 
     /// Applies `f` to paragraph properties of every paragraph touched by `start..=end`.
     pub fn format_paras(&mut self, start: &Pos, end: &Pos, f: &dyn Fn(&mut ParaProps)) {
+        let (styles, numbering) = (self.styles.clone(), self.numbering.clone());
         for path in self.paras_in(start, end) {
             if let Some(p) = self.para_mut(start.story, &path) {
+                let indents = |p: &ParaProps| [p.indent_left, p.indent_right, p.indent_first];
+                let before = indents(&p.props);
+                let old = styles.resolve_para(&p.props, &numbering);
                 f(&mut p.props);
+                // A new indent only counts without those in characters.
+                if old.indent_chars.any() && indents(&p.props) != before {
+                    if indents(&p.props) == [None; 3] {
+                        p.props.indent_chars = Default::default();
+                        continue;
+                    }
+                    p.props.indent_chars = IndentChars { left: Some(0), right: Some(0), first: Some(0) };
+                    let set = |new: &mut Option<i32>, before: Option<i32>, old: Option<i32>| if *new == before { *new = old };
+                    set(&mut p.props.indent_left, before[0], old.indent_left);
+                    set(&mut p.props.indent_right, before[1], old.indent_right);
+                    set(&mut p.props.indent_first, before[2], old.indent_first);
+                }
             }
         }
     }
