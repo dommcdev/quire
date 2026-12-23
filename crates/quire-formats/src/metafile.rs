@@ -146,6 +146,8 @@ impl Blit {
 
 /// The raster operation that leaves the picture alone.
 const ROP_NOP: u32 = 0x00AA_0029;
+const R2_XORPEN: u32 = 7;
+const R2_COPYPEN: u32 = 13;
 
 #[derive(Clone, Debug)]
 enum Obj {
@@ -285,6 +287,10 @@ struct Gdi {
     clips: usize,
     /// Whether what's drawn now is inside a clipped `<g>`.
     clipped: bool,
+    /// The raster operation shapes are drawn with (`SetROP2`), and where in `out` the parts of a
+    /// masked picture begin (see [`Gdi::set_rop`]).
+    rop: u32,
+    masked: Vec<usize>,
     /// Device units per logical unit for mapping modes other than text/anisotropic.
     dev_per_mm: f64,
 }
@@ -324,6 +330,8 @@ impl Gdi {
             ready: None,
             clips: 0,
             clipped: false,
+            rop: R2_COPYPEN,
+            masked: Vec::new(),
             dev_per_mm,
         }
     }
@@ -695,6 +703,47 @@ impl Gdi {
     fn fill_rects(&mut self, rects: &[Box4]) {
         let d: String = rects.iter().map(|&[l, t, r, b]| self.poly_d(&[(l, t), (r, t), (r, b), (l, b)], true)).collect();
         self.emit_path(&d, true, false);
+    }
+
+    /// SetROP2. A picture drawn by exclusive or, a black shape over it and the same picture again
+    /// leave the picture inside the shape and what was there before around it: how programs clip a
+    /// gradient to a shape.
+    fn set_rop(&mut self, rop: u32) {
+        if rop == std::mem::replace(&mut self.rop, rop) {
+            return;
+        }
+        match (rop, self.masked.len()) {
+            (R2_XORPEN, 0 | 2) | (R2_COPYPEN, 1) => self.masked.push(self.out.len()),
+            (R2_COPYPEN, 3) => {
+                let at = std::mem::take(&mut self.masked);
+                self.mask(at[0], at[1], at[2]);
+            }
+            _ => self.masked.clear(),
+        }
+    }
+
+    /// Clips the picture written from `again` on to the black shapes from `mask` on, in place of
+    /// the same picture from `first` on.
+    fn mask(&mut self, first: usize, mask: usize, again: usize) {
+        let picture = &self.out[again..];
+        let drawn = |part: &str| part.lines().filter(|l| !l.starts_with("<clipPath") && !l.starts_with("<g")).map(str::to_owned).collect::<Vec<_>>();
+        let balanced = picture.matches("<g ").count() == picture.matches("</g>").count();
+        if !balanced || drawn(picture) != drawn(&self.out[first..mask]) {
+            return;
+        }
+        let shapes: Option<String> = self.out[mask..again]
+            .lines()
+            .map(|l| {
+                let (d, rest) = l.strip_prefix("<path d=\"")?.split_once('"')?;
+                let rule = rest.strip_prefix(" fill=\"#000000\" fill-rule=\"")?.split('"').next()?;
+                Some(format!("<path d=\"{d}\" clip-rule=\"{rule}\"/>"))
+            })
+            .collect();
+        let Some(shapes) = shapes.filter(|s| !s.is_empty()) else { return };
+        let picture = picture.to_owned();
+        self.out.truncate(first);
+        let id = self.clip_path(&shapes, None);
+        write!(self.out, "<g clip-path=\"url(#c{id})\">\n{picture}</g>\n").ok();
     }
 
     /// Clips what's drawn from here on.
@@ -1123,6 +1172,7 @@ fn wmf(b: &[u8]) -> Option<String> {
             0x0201 => g.dc.back_color = u32_at(p, 0),
             0x0209 => g.dc.text_color = u32_at(p, 0),
             0x012E => g.dc.text_align = u16_at(p, 0) as u32,
+            0x0104 => g.set_rop(u16_at(p, 0) as u32),
             0x0106 => g.dc.fill_rule_winding = u16_at(p, 0) == 2,
             0x001E => g.saved.push(g.dc.clone()),
             0x0127 => {
@@ -1486,6 +1536,7 @@ fn emf(b: &[u8]) -> Option<String> {
             11 => g.dc.vp_ext = (l(0), l(1)),
             12 => g.dc.vp_org = (l(0), l(1)),
             17 => g.dc.map_mode = u32_at(p, 0),
+            20 => g.set_rop(u32_at(p, 0)),
             19 => g.dc.fill_rule_winding = u32_at(p, 0) == 2,
             22 => g.dc.text_align = u32_at(p, 0),
             24 => g.dc.text_color = u32_at(p, 0),
