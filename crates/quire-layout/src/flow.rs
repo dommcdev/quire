@@ -579,7 +579,7 @@ pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph,
             },
             _ => continue,
         };
-        if a.wrap == Wrap::None || !a.layout_in_cell {
+        if a.wrap == Wrap::None || !in_cell(doc, a) {
             continue;
         }
         let w = match obj {
@@ -593,9 +593,8 @@ pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph,
 
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
 /// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
-/// `cell` gives the left inset and full width of the enclosing cell. Floats with
-/// `layout_in_cell == true` resolve relative to the cell box `(0..w)`, whereas `layout_in_cell == false`
-/// resolve relative to the page `fr`.
+/// `cell` gives the left inset and full width of the enclosing cell. Floats laid out in it
+/// ([`in_cell`]) resolve relative to the cell box `(0..w)`, others relative to the page `fr`.
 #[allow(clippy::too_many_arguments)]
 fn floating_images(
     eng: &mut Engine,
@@ -637,7 +636,7 @@ fn floating_images(
         // Its top left corner stays: that of its box on its side when it's turned nearer a quarter.
         let mut turned = (0.0, 0.0);
         // In a table of fixed column widths its cell limits it instead (measured in Word).
-        let room = if cell.is_some() && a.layout_in_cell && eng.fixed_columns { col.1 } else { fr.w - fr.ml - fr.mr };
+        let room = if cell.is_some() && in_cell(doc, a) && eng.fixed_columns { col.1 } else { fr.w - fr.ml - fr.mr };
         if let Inline::Shape(d) = obj
             && let Some(fit) = no_wrap_width(eng, doc, d, room)
         {
@@ -769,12 +768,17 @@ fn floating_images(
                 fitted = Some(Arc::new(g));
             }
         }
-        let in_cell_box = cell.filter(|_| a.layout_in_cell).map(|_| col.1);
+        let in_cell_box = cell.filter(|_| in_cell(doc, a)).map(|_| col.1);
         let para_top = top - before_up;
         let (rx0, mut rx1) = if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
-            // horizontal references to the enclosing table cell box.
-            (fr.ox, fr.ox + cw)
+            // horizontal references to the enclosing table cell box. The areas outside the
+            // margins have no width there: they are its edges (measured in Word).
+            match a.rel_x {
+                AnchorRel::StartMargin => (fr.ox, fr.ox),
+                AnchorRel::EndMargin => (fr.ox + cw, fr.ox + cw),
+                _ => (fr.ox, fr.ox + cw),
+            }
         } else if cell.is_some() && legacy_column_anchor(doc, a) {
             fr.column.unwrap_or((fr.ml, fr.w - fr.mr))
         } else {
@@ -788,11 +792,18 @@ fn floating_images(
         };
         let (ry0, ry1) = if a.rel_y == AnchorRel::Line {
             let pl = eng.para_layout(doc, para, col.1, None, None);
-            let y = top + pl.lines.get(pl.line_of(off)).map_or(0.0, |l| l.top);
-            (y, y)
+            let at = pl.line_of(off);
+            let (lo, hi) = pl.lines.get(at).map_or((top, top), |l| (top + l.top, top + l.top + l.height));
+            if a.align_y.is_none() || in_cell_box.is_some() || legacy(doc) {
+                (lo, lo)
+            } else {
+                // From Word 2013 on an object is aligned to the whole line, with the paragraph's
+                // space above its first line and below its last (measured in Word).
+                (if at == 0 { para_top } else { lo }, if at + 1 == pl.lines.len() { hi + pl.geom.after } else { hi })
+            }
         } else if in_cell_box.is_some() {
             // Page and margin offsets start at the cell top, even on a later paragraph.
-            let origin = if a.align_y.is_none() && matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin) { fr.oy } else { para_top };
+            let origin = if matches!(a.rel_y, AnchorRel::Column | AnchorRel::Paragraph) { para_top } else { fr.oy };
             (origin, origin)
         } else {
             match a.rel_y {
@@ -831,8 +842,11 @@ fn floating_images(
             Some(PosAlign::End) => hi - size,
             None => lo + units::emu_to_pt(off),
         };
-        // Word has no alignment to a paragraph: the object starts at its top (measured in Word).
-        let align_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+        // Word has no alignment to a paragraph, nor to anything in a cell: the object, in a cell
+        // with its effects, starts at its top (measured in Word).
+        let aligned_y = a.align_y.filter(|_| a.rel_y != AnchorRel::Paragraph);
+        let align_y = aligned_y.filter(|_| in_cell_box.is_none());
+        let off_y = if a.align_y.is_some() { 0 } else { a.y };
         // Aligned anchors position the outer box including `wp:effectExtent`; before Word 2013,
         // aligning either axis shifts both axes by `effectExtent` (measured in Word).
         let pad = match obj {
@@ -840,8 +854,8 @@ fn floating_images(
             Inline::Shape(s) => s.pad,
             _ => [0.0; 4],
         };
-        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && align_y.is_some()));
-        let eff_y = a.rel_size[1].is_none() && (align_y.is_some() || (legacy && a.align_x.is_some()));
+        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && aligned_y.is_some()));
+        let eff_y = a.rel_size[1].is_none() && (aligned_y.is_some() || (legacy && a.align_x.is_some()));
         let mut x = if eff_x {
             place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + pad[0]
         } else {
@@ -849,17 +863,17 @@ fn floating_images(
         } + turned.0;
         if let Some((inset, width)) = cell
             && a.wrap != Wrap::None
-            && (a.layout_in_cell || (!legacy && a.rel_x == AnchorRel::Column && a.align_x.is_none()))
+            && in_cell(doc, a)
         {
-            // A wrapped float and its effects stop at either cell edge, from Word 2013 on even
-            // with layoutInCell off. An unwrapped one can extend into the next cell.
+            // A wrapped float and its effects stop at either cell edge. An unwrapped one can
+            // extend into the next cell.
             let left = fr.ox - inset + pad[0];
             x = x.clamp(left, left + (width - w - pad[0] - pad[2]).max(0.0));
         }
         let mut y = if eff_y {
-            place(ry0, ry1, h + pad[1] + pad[3], align_y, a.y) + pad[1]
+            place(ry0, ry1, h + pad[1] + pad[3], align_y, off_y) + pad[1]
         } else {
-            place(ry0, ry1, h, align_y, a.y)
+            place(ry0, ry1, h, align_y, off_y)
         } + turned.1;
         if in_cell_box.is_some() && a.wrap != Wrap::None {
             // Nor does it rise above the text of its cell (measured in Word).
@@ -1834,11 +1848,16 @@ fn layout_unpaged_impl(
     (y + pending_after).max(float_bottom)
 }
 
-// Before Word 2013 a wrapped object outside cell layout uses the page column
+/// Whether an object anchored in a table cell is placed against that cell. From Word 2013 on it
+/// always is: `layoutInCell="0"` only counts in older documents (measured in Word).
+fn in_cell(doc: &Document, a: &Anchor) -> bool {
+    a.layout_in_cell || (doc.settings.compat_mode >= 15 && !doc.settings.no_compat_mode)
+}
+
+// Before Word 2013 an object outside cell layout uses the page column
 // even when anchored in the second or a subsequent cell.
 fn legacy_column_anchor(doc: &Document, a: &Anchor) -> bool {
-    !a.layout_in_cell && a.rel_x == AnchorRel::Column && a.wrap != Wrap::None
-        && (doc.settings.no_compat_mode || (1..15).contains(&doc.settings.compat_mode))
+    !a.layout_in_cell && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) && legacy(doc)
 }
 
 /// Cell content moves with the row, except on axes already resolved against
@@ -1856,7 +1875,7 @@ pub(crate) fn table_offset(doc: &Document, it: &Item, dx: f32, dy: f32) -> Item 
         }),
         _ => None,
     };
-    if let Some(a) = anchor.filter(|a| !a.layout_in_cell) {
+    if let Some(a) = anchor.filter(|a| !in_cell(doc, a)) {
         let delta = |rel, d| match rel {
             AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin => 0.0,
             _ => d,
