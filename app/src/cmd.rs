@@ -1603,9 +1603,9 @@ fn update_style_to_match(s: &mut App, id: &str) {
     let para = current_para_props(s);
     s.ed.checkpoint(EditKind::Other);
     st.chars.fonts = chars.fonts;
-    st.chars.size = chars.size;
-    st.chars.bold = chars.bold;
-    st.chars.italic = chars.italic;
+    (st.chars.size, st.chars.cs_size) = (chars.size, chars.cs_size);
+    (st.chars.bold, st.chars.cs_bold) = (chars.bold, chars.cs_bold);
+    (st.chars.italic, st.chars.cs_italic) = (chars.italic, chars.cs_italic);
     st.chars.underline = chars.underline;
     st.chars.underline_color = chars.underline_color;
     st.chars.color = chars.color;

@@ -748,6 +748,7 @@ fn word_default_chars(theme: &Theme) -> CharProps {
     CharProps {
         fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
         size: Some(24),
+        cs_size: Some(24),
         kern: Some(2),
         ..Default::default()
     }
@@ -916,6 +917,9 @@ impl Reader<'_> {
         if default_chars.size.is_none() {
             default_chars.size = Some(20);
         }
+        default_chars.cs_size.get_or_insert(20);
+        default_chars.cs_bold.get_or_insert(false);
+        default_chars.cs_italic.get_or_insert(false);
         let mut styles = Vec::new();
         let mut levels = HashMap::new();
         for s in x.children_named("w:style") {
@@ -1202,7 +1206,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:cs", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -1244,6 +1248,9 @@ impl Reader<'_> {
                 "w:em" => c.emphasis = e.val().map(Emphasis::from_ooxml),
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
+                "w:cs" => c.complex = Some(e.on()),
+                "w:bCs" => c.cs_bold = Some(e.on()),
+                "w:iCs" => c.cs_italic = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
                 "w14:shadow" => {
                     c.text_shadow = self.text_shadow(e);
@@ -1287,7 +1294,7 @@ impl Reader<'_> {
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:szCs" => c.cs_size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
-                "w:lang" => c.lang = e.val().map(Into::into),
+                "w:lang" => (c.lang, c.cs_lang) = (e.val().map(Into::into), e.attr("w:bidi").map(Into::into)),
                 "w:rPrChange" => {
                     let prev = e.child("w:rPr").map(|pr| self.read_rpr(pr)).unwrap_or_default();
                     c.format_change = Some(Arc::new(CharFormatChange { rev: revision(e, RevKind::Format), prev: Arc::new(prev) }));

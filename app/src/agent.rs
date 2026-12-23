@@ -873,8 +873,8 @@ fn format_text(s: &mut App, p: &Value) -> Result<(), String> {
         s.ed.format(|c| {
             for (k, v) in &flags {
                 match *k {
-                    "bold" => c.bold = Some(*v),
-                    "italic" => c.italic = Some(*v),
+                    "bold" => (c.bold, c.cs_bold) = (Some(*v), Some(*v)),
+                    "italic" => (c.italic, c.cs_italic) = (Some(*v), Some(*v)),
                     "underline" => c.underline = Some(if *v { Underline::Single } else { Underline::None }),
                     "strike" => c.strike = Some(*v),
                     "small_caps" => c.small_caps = Some(*v),

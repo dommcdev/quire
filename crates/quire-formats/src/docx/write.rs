@@ -129,7 +129,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         k.push(("w:rFonts", s));
     }
     onoff("w:b", c.bold, &mut k);
+    onoff("w:bCs", c.cs_bold, &mut k);
     onoff("w:i", c.italic, &mut k);
+    onoff("w:iCs", c.cs_italic, &mut k);
     onoff("w:caps", c.caps, &mut k);
     onoff("w:smallCaps", c.small_caps, &mut k);
     onoff("w:strike", c.strike, &mut k);
@@ -157,7 +159,7 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(sz) = c.size {
         k.push(("w:sz", format!("<w:sz w:val=\"{sz}\"/>")));
     }
-    if let Some(sz) = c.cs_size.or(c.size) {
+    if let Some(sz) = c.cs_size.or(c.size.filter(|_| ONE_SIZE.with(|o| o.get()))) {
         k.push(("w:szCs", format!("<w:szCs w:val=\"{sz}\"/>")));
     }
     let mut shd = c.shading;
@@ -196,10 +198,12 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(e) = c.emphasis {
         k.push(("w:em", format!("<w:em w:val=\"{}\"/>", e.ooxml())));
     }
-    if let Some(l) = &c.lang {
-        k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
+    if c.lang.is_some() || c.cs_lang.is_some() {
+        let attr = |name: &str, l: &Option<Arc<str>>| l.as_ref().map_or(String::new(), |l| format!(" w:{name}=\"{}\"", escape(l)));
+        k.push(("w:lang", format!("<w:lang{}{}/>", attr("val", &c.lang), attr("bidi", &c.cs_lang))));
     }
     onoff("w:rtl", c.rtl, &mut k);
+    onoff("w:cs", c.complex, &mut k);
     if let Some(r) = &c.mark_move {
         let tag = if r.kind == RevKind::Delete { "w:moveFrom" } else { "w:moveTo" };
         k.push((tag, format!("<{tag}{}/>", rev_attrs(r))));
@@ -881,6 +885,9 @@ fn mark_rpr_xml(m: &CharProps) -> String {
 thread_local! {
     /// Text is being written inside `w:del` (as `w:delText`).
     static IN_DEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Text of a complex script has the size of other text where it has none itself: the document
+    /// isn't from a DOCX.
+    static ONE_SIZE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 fn write_text_run(rpr: &str, text: &str, clear: Option<[bool; 2]>, out: &mut String) {
@@ -2967,6 +2974,7 @@ fn core_xml(doc: &Document) -> String {
 
 /// Serializes `doc` as a DOCX package.
 pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
+    ONE_SIZE.with(|o| o.set(doc.styles.default_chars.cs_size.is_none()));
     let src = Package::from_document(doc);
     let main = src.as_ref().map(|p| p.main.clone()).unwrap_or_else(|| "word/document.xml".into());
     let word_dir = main.rsplit_once('/').map_or("word".to_owned(), |(d, _)| d.to_owned());

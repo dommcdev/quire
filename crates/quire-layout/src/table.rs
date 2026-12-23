@@ -520,7 +520,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    flip!(bold, italic, strike, dstrike, caps, small_caps, hidden, outline, shadow, emboss, imprint);
+    flip!(bold, italic, cs_bold, cs_italic, strike, dstrike, caps, small_caps, hidden, outline, shadow, emboss, imprint);
     style.merge_from(&run);
     macro_rules! clear_if_styled {
         ($($f:ident),*) => {
@@ -529,7 +529,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    clear_if_styled!(size, underline, underline_color, vert_align, color, highlight, shading, shade_pattern, border, spacing, scale, kern, rtl, position, lang);
+    clear_if_styled!(size, cs_size, underline, underline_color, vert_align, color, highlight, shading, shade_pattern, border, spacing, scale, kern, rtl, complex, position, lang, cs_lang);
     if style.fonts.ascii.is_some() {
         out.fonts.ascii = None;
     }

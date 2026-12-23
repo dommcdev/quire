@@ -96,6 +96,6 @@ fn right_to_left_runs_take_the_complex_script_font_but_for_numbers() {
     assert_eq!(of, "ccllllcllccc");
     assert!(sizes.iter().all(|&s| s == 15.0));
     let (of, sizes) = fonts(false);
-    assert_eq!(of, "clllllllllll");
-    assert!(sizes[1..].iter().all(|&s| s == 20.0));
+    assert_eq!(of, "llllllllllll");
+    assert!(sizes.iter().all(|&s| s == 20.0));
 }

@@ -244,7 +244,7 @@ impl Document {
                 tail.props.style = if styles.get(&n).is_some_and(|s| s.is_default) { None } else { Some(n) };
                 tail.props.outline_level = None;
                 // A new body paragraph after a heading drops the heading's direct character size/colour.
-                tail.mark = Arc::new(CharProps { size: None, color: None, bold: None, italic: None, ..(*tail.mark).clone() });
+                tail.mark = Arc::new(CharProps { size: None, cs_size: None, color: None, bold: None, cs_bold: None, italic: None, cs_italic: None, ..(*tail.mark).clone() });
             }
             tail.props.page_break_before = None;
         }
