@@ -413,15 +413,9 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         s.push_str("/>");
         k.push(("w:spacing", s));
     }
-    if p.indent_left.is_some() || p.indent_right.is_some() || p.indent_first.is_some() || p.indent_chars != Default::default() {
+    let in_chars = [("left", p.indent_left_chars), ("right", p.indent_right_chars), (if p.indent_first_chars < Some(0) { "hanging" } else { "firstLine" }, p.indent_first_chars.map(i32::abs))];
+    if p.indent_left.is_some() || p.indent_right.is_some() || p.indent_first.is_some() || in_chars.iter().any(|c| c.1.is_some()) {
         let mut s = String::from("<w:ind");
-        let c = p.indent_chars;
-        let first = if c.first < Some(0) { "hanging" } else { "firstLine" };
-        for (name, v) in [("left", c.left), ("right", c.right), (first, c.first.map(i32::abs))] {
-            if let Some(v) = v {
-                write!(s, " w:{name}Chars=\"{v}\"").ok();
-            }
-        }
         if let Some(l) = p.indent_left {
             write!(s, " w:left=\"{l}\"").ok();
         }
@@ -436,6 +430,11 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
                 write!(s, " w:firstLine=\"{f}\"").ok();
             }
             None => {}
+        }
+        for (side, c) in in_chars {
+            if let Some(c) = c {
+                write!(s, " w:{side}Chars=\"{c}\"").ok();
+            }
         }
         s.push_str("/>");
         k.push(("w:ind", s));
@@ -614,7 +613,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         ("w:bidi", String::new()),
         ("w:rtlGutter", String::new()),
     ];
-    // Line numbering that's off (no w:countBy) is kept verbatim in `extra`.
+    // Line numbering that's off (no w:countBy, or by 0) is kept verbatim in `extra`.
     if s.line_numbers.is_some() {
         known.push(("w:lnNumType", String::new()));
     }

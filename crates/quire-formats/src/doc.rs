@@ -497,9 +497,9 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x840E | 0x845D => p.props.indent_right = Some(w),
             0x8411 | 0x8460 => p.props.indent_first = Some(w),
             // sprmPDxcRight, sprmPDxcLeft, sprmPDxcLeft1: in hundredths of a character.
-            0x4455 => p.props.indent_chars.right = Some(w),
-            0x4456 => p.props.indent_chars.left = Some(w),
-            0x4457 => p.props.indent_chars.first = Some(w),
+            0x4455 => p.props.indent_right_chars = Some(w),
+            0x4456 => p.props.indent_left_chars = Some(w),
+            0x4457 => p.props.indent_first_chars = Some(w),
             0xA413 => p.props.space_before = Some(u16_at(s.arg, 0) as i32),
             0xA414 => p.props.space_after = Some(u16_at(s.arg, 0) as i32),
             0x6412 => {

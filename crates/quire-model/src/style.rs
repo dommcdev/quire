@@ -268,7 +268,7 @@ impl StyleSheet {
             }
             if s.para.numbering == Some(None) {
                 (out.indent_left, out.indent_first) = (Some(0), Some(0));
-                (out.indent_chars.left, out.indent_chars.first) = (None, None);
+                (out.indent_left_chars, out.indent_first_chars) = (None, None);
             }
             out.merge_from(&s.para);
             if s.para.outline_level.is_none()
@@ -278,9 +278,8 @@ impl StyleSheet {
             }
         }
         if direct.numbering == Some(None) {
-            out.indent_left = Some(0);
-            out.indent_first = Some(0);
-            (out.indent_chars.left, out.indent_chars.first) = (None, None);
+            (out.indent_left, out.indent_first) = (Some(0), Some(0));
+            (out.indent_left_chars, out.indent_first_chars) = (None, None);
         }
         // A list set on the paragraph puts its level's indents over every style's.
         if direct.numbering.is_some() {
@@ -293,25 +292,7 @@ impl StyleSheet {
         d.style = None;
         out.merge_from(&d);
         out.style = self.para_style_id(direct).map(Into::into);
-        self.indents_from_chars(&mut out);
         out
-    }
-
-    /// Puts the indents in characters in those in twips, without what depends on the paragraph's
-    /// text and the document grid.
-    fn indents_from_chars(&self, p: &mut ParaProps) {
-        if p.indent_chars.any() {
-            let old = [p.indent_left, p.indent_right, p.indent_first].map(|v| v.unwrap_or(0) as f32);
-            let unit = self.normal_size() * 20.0;
-            let new = p.indent_chars.over(old, unit, unit).map(|v| Some(v.round() as i32));
-            [p.indent_left, p.indent_right, p.indent_first] = new;
-        }
-    }
-
-    /// The font size (pt) of the default paragraph style.
-    pub fn normal_size(&self) -> f32 {
-        let normal = self.default_of(StyleKind::Paragraph).map(|s| &*s.id);
-        self.resolve_char(normal, &CharProps::default()).size.unwrap_or(20) as f32 / 2.0
     }
 
     /// Infers Word's built-in outline level (0..=8) for Heading 1..9 styles when `w:outlineLvl` is

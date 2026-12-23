@@ -387,20 +387,18 @@ impl Document {
         for path in self.paras_in(start, end) {
             if let Some(p) = self.para_mut(start.story, &path) {
                 let indents = |p: &ParaProps| [p.indent_left, p.indent_right, p.indent_first];
-                let before = indents(&p.props);
-                let old = styles.resolve_para(&p.props, &numbering);
+                let was = indents(&p.props);
                 f(&mut p.props);
-                // A new indent only counts without those in characters.
-                if old.indent_chars.any() && indents(&p.props) != before {
-                    if indents(&p.props) == [None; 3] {
-                        p.props.indent_chars = Default::default();
-                        continue;
+                // Indents that are set go before those in characters.
+                let set = indents(&p.props);
+                if set != was && styles.resolve_para(&p.props, &numbering).has_char_indents() {
+                    if set[1] != was[1] {
+                        p.props.indent_right_chars = set[1].map(|_| 0);
                     }
-                    p.props.indent_chars = IndentChars { left: Some(0), right: Some(0), first: Some(0) };
-                    let set = |new: &mut Option<i32>, before: Option<i32>, old: Option<i32>| if *new == before { *new = old };
-                    set(&mut p.props.indent_left, before[0], old.indent_left);
-                    set(&mut p.props.indent_right, before[1], old.indent_right);
-                    set(&mut p.props.indent_first, before[2], old.indent_first);
+                    if (set[0], set[2]) != (was[0], was[2]) {
+                        let zero = set[0].or(set[2]).map(|_| 0);
+                        (p.props.indent_left_chars, p.props.indent_first_chars) = (zero, zero);
+                    }
                 }
             }
         }

@@ -182,7 +182,7 @@ fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(Pa
     match next {
         // A paragraph opening with a break has a bare line there, outside its borders.
         Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => {
-            let props = doc.styles.resolve_para(&np.props, &doc.numbering);
+            let props = crate::para_props(doc, np, pl.geom.char_space);
             // Nor does it go on to one that starts a page.
             if props.page_break_before == Some(true) {
                 return None;
@@ -1390,7 +1390,7 @@ fn floating_images(
         // Before Word 2013, `relativeFrom="column"` with left/right alignment aligns to the
         // paragraph's left/right indents (center and posOffset use the column box; measured in Word).
         if legacy && in_cell_box.is_none() && a.rel_x == AnchorRel::Column && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End)) {
-            let ppr = doc.styles.resolve_para(&para.props, &doc.numbering);
+            let ppr = crate::para_props(doc, para, 0.0);
             rx0 += units::twips_to_pt(ppr.indent_left.unwrap_or(0));
             rx1 -= units::twips_to_pt(ppr.indent_right.unwrap_or(0));
         }

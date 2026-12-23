@@ -931,12 +931,12 @@ impl Reader<'_> {
             st.q_format = s.child("w:qFormat").is_some_and(|e| e.on());
             if let Some(p) = s.child("w:pPr") {
                 st.para = self.read_ppr(p).0;
-                // In a style, an indent in characters sets the one in twips to that number, which
-                // shows once the other is lifted (measured in Word).
-                let c = st.para.indent_chars;
-                st.para.indent_left = st.para.indent_left.or(c.left);
-                st.para.indent_right = st.para.indent_right.or(c.right);
-                st.para.indent_first = st.para.indent_first.or(c.first);
+                // A style's indent in characters alone is also as many twips, for what's based on it
+                // and turns the characters off (measured in Word).
+                let own = &mut st.para;
+                own.indent_left = own.indent_left.or(own.indent_left_chars);
+                own.indent_right = own.indent_right.or(own.indent_right_chars);
+                own.indent_first = own.indent_first.or(own.indent_first_chars);
                 if let Some(level) = p.child("w:numPr").and_then(|n| n.child("w:ilvl")).and_then(|l| l.int("w:val")) {
                     levels.insert(st.id.clone(), level.clamp(0, 8) as u8);
                 }
@@ -1470,11 +1470,9 @@ impl Reader<'_> {
                     } else if let Some(f) = e.int("w:firstLine") {
                         p.indent_first = Some(f as i32);
                     }
-                    p.indent_chars = IndentChars {
-                        left: g("w:leftChars", "w:startChars"),
-                        right: g("w:rightChars", "w:endChars"),
-                        first: g("w:hangingChars", "w:hangingChars").filter(|&h| h != 0).map(|h| -h).or_else(|| g("w:firstLineChars", "w:hangingChars")),
-                    };
+                    p.indent_left_chars = g("w:leftChars", "w:startChars");
+                    p.indent_right_chars = g("w:rightChars", "w:endChars");
+                    p.indent_first_chars = e.int("w:hangingChars").map(|h| -h as i32).or_else(|| e.int("w:firstLineChars").map(|f| f as i32));
                 }
                 "w:spacing" => {
                     p.space_before = e.int("w:before").map(|v| v as i32);
@@ -1600,7 +1598,7 @@ impl Reader<'_> {
         }
         const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:bidi", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").is_none_or(|n| n <= 0)) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
         }
         s
@@ -3660,8 +3658,8 @@ impl Reader<'_> {
                 s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
             }
         }
-        // Without w:countBy, Word numbers no lines (it keeps the other settings for later).
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_some()) {
+        // Without w:countBy, or by 0, Word numbers no lines (it keeps the other settings for later).
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").is_some_and(|n| n > 0)) {
             let count_by = ln.int("w:countBy").unwrap_or(1).clamp(1, 100) as u16;
             let start = ln.int("w:start").map_or(1, |v| (v.max(0) + 1) as u32);
             let distance = ln.int("w:distance").map(|v| v.max(0) as i32);
