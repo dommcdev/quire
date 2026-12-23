@@ -505,8 +505,17 @@ fn layout_table_inner(
     let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) || cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
     let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
     let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(1.0);
+    // What a width in percent is of: before Word 2013 the text area and the margins, or half the
+    // borders if wider, at the ends of the first row (measured in Word).
+    let whole = || {
+        let own = |c: Option<&Cell>, side: fn(&Margins) -> Option<i32>, table: f32| c.and_then(|c| side(&c.props.margins)).map_or(table, side_margin);
+        let cells = t.rows.first().map(|r| &r.cells);
+        let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(bwidth(first_left) / 2.0);
+        let right = own(cells.and_then(|c| c.last()), |m| m.right, margins.3).max(bwidth(last_right) / 2.0);
+        if legacy { (avail + left + right).max(1.0) } else { room_for_grid + pos_indent }
+    };
     let table_target = match t.props.width.kind {
-        WidthType::Pct if t.props.width.w > 0 => Some((room_for_grid + pos_indent) * (t.props.width.w as f32 / 5000.0)),
+        WidthType::Pct if t.props.width.w > 0 => Some(whole() * (t.props.width.w as f32 / 5000.0)),
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
@@ -686,6 +695,7 @@ fn layout_table_inner(
     let mut row_margins = Vec::new();
     // Each row's exceptions replace the table's borders side by side (measured in Word).
     let tables: Vec<Borders> = t.rows.iter().map(|r| over(r.props.borders, &borders)).collect();
+    let ground = eng.shaper.ground;
     for (ri, row) in t.rows.iter().enumerate() {
         let borders = tables[ri];
         let mut cells = Vec::new();
@@ -707,6 +717,8 @@ fn layout_table_inner(
             let mut turned = None;
             let (cond, styled) = &styled[ri][ci];
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
+            let shading = cell.props.shading.or(cond.shading).flatten();
+            eng.shaper.ground = shading.or(ground);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
                 prefix.push(ri as u32);
@@ -793,7 +805,7 @@ fn layout_table_inner(
                 v_align: cell.props.v_align,
                 text_dir: cell.props.text_dir,
                 turned,
-                shading: cell.props.shading.or(cond.shading).flatten(),
+                shading,
                 borders: Borders {
                     top: cell.props.borders.top.or(cond.borders.top),
                     left: cell.props.borders.left.or(cond.borders.left),
@@ -813,6 +825,7 @@ fn layout_table_inner(
             });
             col += span;
         }
+        eng.shaper.ground = ground;
         // Turned text runs along whatever height the row's other cells give it. A row of nothing
         // else is one line high (measured in Word).
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
@@ -966,8 +979,10 @@ fn layout_table_inner(
                     let blocks = own.as_deref().unwrap_or(&t.rows[ri].cells[ci].blocks);
                     let mut text = Vec::new();
                     eng.shaper.vertical = true;
+                    eng.shaper.ground = c.shading.or(ground);
                     let content_h = layout_unpaged(eng, doc, blocks, story, &prefix, (ch - c.mt - mb).max(1.0), &mut before.clone(), page_info, None, &mut text);
                     eng.shaper.vertical = false;
+                    eng.shaper.ground = ground;
                     // The far side's margin doesn't count, and lines that don't fit stick out past
                     // both sides of a centered cell, where they're cut off (measured in Word).
                     let spare = cw - across - content_h;

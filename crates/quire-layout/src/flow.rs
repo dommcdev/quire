@@ -221,7 +221,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     chars.underline = None;
     // The level's character style does nothing (measured in Word).
     chars.merge_from(&CharProps { style: None, ..level.chars.clone() });
+    let ground = eng.shaper.ground;
+    eng.shaper.ground = props.shading.flatten().or(ground);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    eng.shaper.ground = ground;
     // The paragraph's highlight goes behind its number too, but only the level's own shading does
     // (measured in Word).
     if style.shaded && level.chars.shading.is_none() {
@@ -1631,7 +1634,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;
     let mut bent = Vec::new();
+    let ground = eng.shaper.ground;
     for (i, part) in d.parts.iter().enumerate() {
+        // Without a fill of its own, text doesn't look at what's behind the box (measured in Word).
+        eng.shaper.ground = part.fill.filter(|f| f & 0xFF >= 0x80).map(|f| Rgb(f >> 8));
         if let Some(path) = &part.effects.text_path
             && let Some(geom) = eng.shaper.text_path_outlines(doc, part, path, part.rect[2] * w, part.rect[3] * h)
         {
@@ -1802,6 +1808,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         });
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
     }
+    eng.shaper.ground = ground;
     // Bent text goes right over its shape.
     for (i, parts) in bent.into_iter().rev() {
         outlined.get_or_insert_with(|| (**d).clone()).parts.splice(i + 1..i + 1, parts);
@@ -5894,6 +5901,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         max_pages,
         stopped_early: false,
     };
+    eng.shaper.ground = doc.settings.background.filter(|_| !doc.settings.hide_background);
     let mut counter = Counter::default();
     let sections = doc.sections();
     for (si, (range, sect)) in sections.iter().enumerate() {

@@ -17,13 +17,16 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
     // applies, whose fonts are Aptos Display and Aptos.
+    const WORDS_OWN: [u32; 12] = [0, 0xFFFFFF, 0x0E2841, 0xE8E8E8, 0x156082, 0xE97132, 0x196B24, 0x0F9ED5, 0xA02B93, 0x4EA72E, 0x467886, 0x96607D];
     let settings_xml = r.target_of_type(REL_SETTINGS).and_then(|t| pkg.xml(&t));
+    r.color_names = settings_xml.as_ref().and_then(|s| s.child("w:clrSchemeMapping")).cloned();
+    r.theme.colors = WORDS_OWN.map(Rgb);
     r.theme.major_latin = "Aptos Display".into();
     r.theme.minor_latin = "Aptos".into();
     if let Some(t) = r.target_of_type(REL_THEME)
@@ -685,6 +688,8 @@ struct Reader<'a> {
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
     theme: Theme,
+    /// The document's own names for the theme's colours, `w:clrSchemeMapping`.
+    color_names: Option<El>,
     fill_styles: Option<El>,
     /// The theme's effect styles (`a:effectStyleLst`).
     effect_styles: Option<El>,
@@ -912,7 +917,7 @@ impl Reader<'_> {
                 // conditional parts.
                 let cell = |tc: Option<&El>, cond: &mut TableCond| {
                     if let Some(tc) = tc {
-                        cond.shading = tc.child("w:shd").and_then(cell_shading);
+                        cond.shading = tc.child("w:shd").and_then(|s| self.cell_shading(s));
                         if let Some(b) = tc.child("w:tcBorders") {
                             cond.borders = self.borders(b);
                         }
@@ -1065,17 +1070,78 @@ impl Reader<'_> {
 
     // ---- properties ---------------------------------------------------------------------------
 
-    /// Word writes the computed colour in `w:val` alongside any theme reference (whose
-    /// tint/shade we'd otherwise have to apply), so `w:val` wins.
-    fn color(&self, e: &El) -> Option<Color> {
-        match e.val() {
-            Some("auto") => return Some(Color::Auto),
-            Some(v) if hex_or_name(v).is_some() => return hex_or_name(v).map(Color::Rgb),
-            _ => {}
+    /// The colour in an attribute, `w:color`, `w:fill` or the like. One from the theme wins over it,
+    /// `none` is automatic, and names there are none of don't count (measured in Word).
+    fn color(&self, e: &El, key: &str) -> Option<Color> {
+        let [theme, tint, shade] = match key {
+            "w:fill" => ["w:themeFill", "w:themeFillTint", "w:themeFillShade"],
+            _ => ["w:themeColor", "w:themeTint", "w:themeShade"],
+        };
+        let themed = e.attr(theme).and_then(|name| match name {
+            "none" => Some(Color::Auto),
+            _ => self.theme_color(name, e.attr(tint), e.attr(shade)).map(Color::Rgb),
+        });
+        themed.or_else(|| match e.attr(key)? {
+            "auto" => Some(Color::Auto),
+            v => hex_or_name(v).map(Color::Rgb),
+        })
+    }
+
+    /// A theme colour by the document's own names for them (`w:clrSchemeMapping`), with that much
+    /// (of 255, in hex) of its lightness left, up to white for a tint or down to black for a shade.
+    /// A tint wins over a shade (measured in Word).
+    fn theme_color(&self, name: &str, tint: Option<&str>, shade: Option<&str>) -> Option<Rgb> {
+        let own = match name {
+            "text1" => "w:t1",
+            "background1" => "w:bg1",
+            "text2" => "w:t2",
+            "background2" => "w:bg2",
+            _ => &format!("w:{name}"),
+        };
+        let mapped = self.color_names.as_ref().and_then(|m| self.theme.color(m.attr(own)?));
+        let rgb = mapped.or_else(|| self.theme.color(name))?;
+        let share = |v: Option<&str>| u8::from_str_radix(v?, 16).ok().map(|v| v as f32 / 255.0);
+        let (h, s, l) = rgb_to_hsl((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
+        let l = match (share(tint), share(shade)) {
+            (Some(k), _) => l * k + 1.0 - k,
+            (None, Some(k)) => l * k,
+            _ => return Some(rgb),
+        };
+        let (r, g, b) = hsl_to_rgb(h, s, l);
+        Some(Rgb(r << 16 | g << 8 | b))
+    }
+
+    /// A `w:shd` with the theme's colours filled in.
+    fn themed(&self, shd: &El) -> El {
+        let mut e = shd.clone();
+        for key in ["w:color", "w:fill"] {
+            let value = match self.color(shd, key) {
+                Some(Color::Rgb(c)) => c.hex(),
+                Some(Color::Auto) => "auto".into(),
+                None => continue,
+            };
+            match e.attrs.iter_mut().find(|(k, _)| k == key) {
+                Some(a) => a.1 = value,
+                None => e.attrs.push((key.into(), value)),
+            }
         }
-        let tc = e.attr("w:themeColor")?;
-        let rgb = self.theme.color(tc)?;
-        Some(Color::Rgb(rgb))
+        e
+    }
+
+    /// A cell's or paragraph's shading: one without a colour takes away the table style's, `nil`
+    /// doesn't (measured in Word).
+    fn cell_shading(&self, shd: &El) -> Option<Option<Rgb>> {
+        (shd.val() != Some("nil")).then(|| shading(&self.themed(shd)))
+    }
+
+    /// `extra` with the element's `w:shd` too where that says more than the colour it shows, for
+    /// writing it back.
+    fn with_shading(&self, extra: Option<Arc<str>>, e: &El) -> Option<Arc<str>> {
+        let Some(shd) = e.child("w:shd") else { return extra };
+        if shd.val() == Some("clear") && matches!(shd.attr("w:color"), None | Some("auto")) && !shd.attrs.iter().any(|(k, _)| k.starts_with("w:theme")) {
+            return extra;
+        }
+        Some(format!("{}{}", extra.as_deref().unwrap_or(""), self.themed(shd).to_xml()).into())
     }
 
     fn read_rpr(&self, rpr: &El) -> CharProps {
@@ -1111,11 +1177,7 @@ impl Reader<'_> {
                 "w:i" => c.italic = Some(e.on()),
                 "w:u" => {
                     c.underline = Some(e.val().map_or(Underline::Single, Underline::parse));
-                    c.underline_color = match e.attr("w:color") {
-                        Some("auto") => Some(Color::Auto),
-                        Some(v) => hex_or_name(v).map(Color::Rgb),
-                        None => e.attr("w:themeColor").and_then(|tc| self.theme.color(tc)).map(Color::Rgb),
-                    };
+                    c.underline_color = self.color(e, "w:color");
                 }
                 "w:strike" => c.strike = Some(e.on()),
                 "w:dstrike" => c.dstrike = Some(e.on()),
@@ -1155,10 +1217,10 @@ impl Reader<'_> {
                         _ => VertAlign::Baseline,
                     })
                 }
-                "w:color" => c.color = self.color(e),
+                "w:color" => c.color = self.color(e, "w:val"),
                 "w:highlight" => c.highlight = e.val().map(Highlight::from_name),
                 "w:shd" => {
-                    c.shading = shading(e);
+                    c.shading = shading(&self.themed(e));
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
@@ -1178,7 +1240,7 @@ impl Reader<'_> {
                 _ => {}
             }
         }
-        c.extra = with_shading(rpr.extra_children(KNOWN), rpr);
+        c.extra = self.with_shading(rpr.extra_children(KNOWN), rpr);
         c
     }
 
@@ -1310,7 +1372,7 @@ impl Reader<'_> {
             style,
             size: e.int("w:sz").unwrap_or(4).clamp(0, 96) as u16,
             space: e.int("w:space").unwrap_or(0).clamp(0, 31) as u16,
-            color: self.color(&El { name: "x".into(), attrs: vec![("w:val".into(), e.attr("w:color").unwrap_or("auto").into())], children: Vec::new() }).unwrap_or(Color::Auto),
+            color: self.color(e, "w:color").unwrap_or(Color::Auto),
         })
     }
 
@@ -1427,7 +1489,7 @@ impl Reader<'_> {
                     p.tabs = Some(tabs.into());
                 }
                 "w:pBdr" => p.borders = Some(self.borders(e)),
-                "w:shd" => p.shading = cell_shading(e),
+                "w:shd" => p.shading = self.cell_shading(e),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:framePr" => {
@@ -1456,7 +1518,7 @@ impl Reader<'_> {
                 _ => {}
             }
         }
-        p.extra = with_shading(ppr.extra_children(KNOWN), ppr);
+        p.extra = self.with_shading(ppr.extra_children(KNOWN), ppr);
         (p, mark, sect)
     }
 
@@ -1570,7 +1632,7 @@ impl Reader<'_> {
                 "w:tblCellMar" => t.cell_margins = read_margins(c),
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
                 "w:bidiVisual" => t.bidi = Some(c.on()),
-                "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name),
+                "w:shd" => t.shading = self.themed(c).attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name),
                 "w:tblLook" => t.look = Some(c.to_xml().into()),
                 "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblStyleColBandSize" => t.col_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
@@ -1815,7 +1877,7 @@ impl Reader<'_> {
                                 cp.diag_down = c.child("w:tl2br").and_then(|b| self.border(b));
                                 cp.diag_up = c.child("w:tr2bl").and_then(|b| self.border(b));
                             }
-                            "w:shd" => cp.shading = cell_shading(c),
+                            "w:shd" => cp.shading = self.cell_shading(c),
                             "w:vAlign" => {
                                 cp.v_align = match c.val() {
                                     Some("center") => VAlign::Center,
@@ -1838,7 +1900,7 @@ impl Reader<'_> {
                             _ => {}
                         }
                     }
-                    cp.extra = with_shading(tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]), tcpr);
+                    cp.extra = self.with_shading(tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]), tcpr);
                 }
                 let mut blocks = Vec::new();
                 self.read_blocks(&tc, &mut blocks, fields, false);
@@ -5005,12 +5067,6 @@ fn run_text(t: &El, keep: bool) -> String {
     text.trim_matches([' ', '\t']).replace('\t', " ")
 }
 
-/// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in
-/// Word).
-fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
-    (shd.val() != Some("nil")).then(|| shading(shd))
-}
-
 /// The colour of a `w:shd`: its pattern's share of `w:color` over `w:fill`, automatically black and
 /// white, unless there's nothing but an automatic fill (measured in Word).
 pub(super) fn shading(shd: &El) -> Option<Rgb> {
@@ -5034,16 +5090,6 @@ pub(super) fn shading(shd: &El) -> Option<Rgb> {
         return None;
     }
     Some(crate::halftone(fore.unwrap_or(Rgb(0)), back.unwrap_or(Rgb(0xFFFFFF)), share))
-}
-
-/// `extra` with the element's `w:shd` too where that says more than the colour it shows, for
-/// writing it back.
-fn with_shading(extra: Option<Arc<str>>, e: &El) -> Option<Arc<str>> {
-    let Some(shd) = e.child("w:shd") else { return extra };
-    if shd.val() == Some("clear") && matches!(shd.attr("w:color"), None | Some("auto")) && !shd.attrs.iter().any(|(k, _)| k.starts_with("w:theme")) {
-        return extra;
-    }
-    Some(format!("{}{}", extra.as_deref().unwrap_or(""), shd.to_xml()).into())
 }
 
 /// The point of a box an `algn` names, as shares of its width and height.
