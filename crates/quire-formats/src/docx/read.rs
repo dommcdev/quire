@@ -2552,18 +2552,6 @@ impl Reader<'_> {
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
-    /// The path of a WordArt shape type (its `o:spt`) for a shape that doesn't come with it.
-    fn vml_textpath_lines(spt: Option<i64>) -> &'static str {
-        match spt {
-            Some(144) => "al10800,10800,10800,10800,11796480,-11796480e",
-            Some(145) => "al10800,10800,10800,10800,11796480,11796480e",
-            Some(146) => "al10800,10800,10800,10800,11796480,-23592960e",
-            Some(172) => "m,12000l21600,em,21600l21600,9600e",
-            Some(173) => "m,l21600,9600em,12000l21600,21600e",
-            _ => "m,l21600,em,21600l21600,21600e",
-        }
-    }
-
     /// VML WordArt (`v:textpath`), as Word's classic watermarks are made: text stretched over
     /// the shape, turned by its rotation, in its fill colour faded by the fill's opacity. Kept
     /// verbatim for saving.
@@ -2620,11 +2608,14 @@ impl Reader<'_> {
             None => v.trim().parse::<f32>().ok(),
         };
         let opacity = shape.find("v:fill").and_then(|f| f.attr("opacity")).and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0);
-        let rgb = vml_color(shape.attr("fillcolor").unwrap_or("black")).unwrap_or(0);
+        let off = |v: Option<&str>| v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
+        let rgb = vml_color(shape.attr("fillcolor").unwrap_or("white")).unwrap_or(0);
         let fade = |shift: u32| (((rgb >> shift) & 0xFF) as f32 * opacity + 255.0 * (1.0 - opacity)).round() as u32;
         // A picture fill (a texture, `v:fill r:id`) isn't drawn on WordArt: the text is outlined
         // in its stroke colour (black by default) over the page.
         let outlined = shape.find("v:fill").is_some_and(|f| f.attr("r:id").is_some());
+        // (Unfilled, only its outline is drawn.)
+        let filled = !outlined && !off(shape.attr("filled")) && !off(shape.find("v:fill").and_then(|f| f.attr("on")));
         let color = if outlined {
             let stroke = shape.find("v:stroke").and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor"));
             stroke.and_then(vml_color).unwrap_or(0)
@@ -2636,21 +2627,18 @@ impl Reader<'_> {
         let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
         // Text goes between or along the lines of its type's path. What the type says of its text
         // holds for the shape's too: an arch's is kerned and fills it (measured in Word).
-        let ty = Self::vml_type(shape).and_then(|id| types.get(id));
-        let spt = ty.and_then(|t| t.int("o:spt")).or_else(|| Self::vml_type(shape)?.strip_prefix("_x0000_t")?.parse().ok());
-        let own = shape.attr("path").is_some() || ty.is_some_and(|t| t.attr("path").is_some());
-        let lines = vml_path(shape, ty).filter(|g| own && matches!(g, Geom::Paths(p) if p.iter().any(|p| p.2.contains(['L', 'C'])))).or_else(|| {
-            let d = Self::vml_textpath_lines(spt);
-            vml_path(&crate::xml::parse(format!("<v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" path=\"{d}\"/>").as_bytes()).ok()?, None)
-        })?;
-        let ty_tp = ty.and_then(|t| t.child("v:textpath"));
+        let own = Self::vml_type(shape).and_then(|id| types.get(id));
+        let spt = own.and_then(|t| t.int("o:spt")).or_else(|| Self::vml_type(shape)?.strip_prefix("_x0000_t")?.parse().ok());
+        let builtin = super::wordart::shape_type(spt.unwrap_or(136));
+        let ty = own.filter(|t| t.attr("path").is_some()).or(builtin.as_ref());
+        let lines = vml_path(shape, ty).filter(|g| matches!(g, Geom::Paths(p) if p.iter().any(|p| p.2.contains(['L', 'C'])))).or_else(|| vml_path(builtin.as_ref()?, None))?;
+        let ty_tp = own.and_then(|t| t.child("v:textpath")).or_else(|| builtin.as_ref()?.child("v:textpath"));
         let ty_style = vml_css(ty_tp.and_then(|t| t.attr("style")));
         let yes = |v: Option<&str>| v.is_some_and(|v| matches!(v, "t" | "true" | "True" | "1"));
         let says = |k: &str| tget(k).or_else(|| ty_style.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()));
-        let arch = ty_tp.is_none() && matches!(spt, Some(144..=146));
         let text_path = Some(Arc::new(TextPath {
             lines,
-            fit: arch || yes(tp.attr("fitpath").or_else(|| ty_tp?.attr("fitpath"))),
+            fit: yes(tp.attr("fitpath").or_else(|| ty_tp?.attr("fitpath"))),
             trim: yes(tp.attr("trim").or_else(|| ty_tp?.attr("trim"))),
             align: match says("v-text-align") {
                 Some("left") => Align::Left,
@@ -2658,13 +2646,13 @@ impl Reader<'_> {
                 Some("justify" | "letter-justify" | "stretch-justify") => Align::Justify,
                 _ => Align::Center,
             },
+            spacing: says("v-text-spacing").and_then(frac).filter(|s| *s > 0.0).unwrap_or(1.0),
         }));
-        let kern = arch || yes(says("v-text-kern"));
+        let kern = yes(says("v-text-kern"));
         // Word outlines VML WordArt unless `stroked="f"` or `v:stroke on="f"` (0.75pt black default; measured in Word).
         let stroke = shape.find("v:stroke");
-        let on = |v: Option<&str>| !v.is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
-        let gradient = shape.find("v:fill").filter(|_| !outlined).and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
-        let stroked = !outlined && on(shape.attr("stroked")) && on(stroke.and_then(|s| s.attr("on")));
+        let gradient = shape.find("v:fill").filter(|_| filled).and_then(|f| vml_gradient(f, (color << 8) | 255, cx as f32 / cy.max(1) as f32));
+        let stroked = !outlined && !off(shape.attr("stroked")) && !off(stroke.and_then(|s| s.attr("on")));
         let text_stroke = stroked.then(|| TextStroke {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
             color: Some(Rgb(stroke.and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor")).and_then(vml_color).unwrap_or(0))),
@@ -2716,10 +2704,10 @@ impl Reader<'_> {
         Some(ShapePart {
             rect: [0.0, 0.0, 1.0, 1.0],
             rot: rot.unwrap_or(0.0),
-            flip_h: false,
-            flip_v: false,
+            flip_h: get("flip").is_some_and(|f| f.contains('x')),
+            flip_v: get("flip").is_some_and(|f| f.contains('y')),
             geom: Geom::Paths(Vec::new()),
-            fill: (!outlined).then_some(rgb << 8 | (opacity * 255.0).round() as u32),
+            fill: filled.then_some(rgb << 8 | (opacity * 255.0).round() as u32),
             line,
             line_w,
             image: None,
@@ -4891,6 +4879,11 @@ pub fn watermark(text: &str, font: &str, color: u32, opacity: f32, diagonal: boo
         font = esc(font),
         text = esc(text),
     );
+    text_path_drawing(&pict)
+}
+
+/// The WordArt of a `w:pict` that comes with its shape type.
+pub(crate) fn text_path_drawing(pict: &str) -> Option<Drawing> {
     let root = crate::xml::parse(format!("<x{}>{pict}</x>", crate::xml::all_ooxml_decls()).as_bytes()).ok()?;
     let el = root.child("w:pict")?;
     let ty = el.child("v:shapetype")?;

@@ -9,7 +9,7 @@ use quire_model::*;
 /// The bounds (left, top, right, bottom) of what's drawn of `text` in a 120×60pt box.
 fn ink(text: &str, lines: &str, trim: bool, fit: bool) -> [f32; 4] {
     let props = Arc::new(CharProps { fonts: Fonts::all("Arial"), size: Some(72), ..Default::default() });
-    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, lines.into(), false, true)]), fit, trim, align: Align::Center };
+    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, lines.into(), false, true)]), fit, trim, align: Align::Center, spacing: 1.0 };
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
         rot: 0.0,

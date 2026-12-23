@@ -11,7 +11,7 @@ use quire_model::*;
 fn arch_text_fills_the_ellipse() {
     let props = Arc::new(CharProps { fonts: Fonts::all("Arial"), size: Some(72), ..Default::default() });
     let arch: String = (0..=180).map(|i| (180.0 - i as f32).to_radians()).map(|a| format!("{} {} {} ", if a > 3.14 { "M" } else { "L" }, 0.5 + a.cos() / 2.0, 0.5 - a.sin() / 2.0)).collect();
-    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, arch.into(), false, true)]), fit: true, trim: false, align: Align::Center };
+    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, arch.into(), false, true)]), fit: true, trim: false, align: Align::Center, spacing: 1.0 };
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
         rot: 0.0,

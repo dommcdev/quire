@@ -259,6 +259,8 @@ pub struct TextPath {
     pub trim: bool,
     /// `v-text-align`.
     pub align: Align,
+    /// How many times its width each letter but the last takes (`v-text-spacing`).
+    pub spacing: f32,
 }
 
 impl TextPath {

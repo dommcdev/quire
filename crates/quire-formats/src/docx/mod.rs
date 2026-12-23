@@ -11,13 +11,15 @@ mod chart;
 mod databind;
 mod read;
 pub mod validate;
+mod wordart;
 mod write;
 
 use std::collections::HashMap;
 
 use quire_model::{Blob, Document, PreservedPart};
 
-pub(crate) use read::outline_pad;
+pub(crate) use read::{outline_pad, text_path_drawing};
+pub(crate) use wordart::type_xml;
 pub use read::{is_watermark, read, watermark};
 pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{
