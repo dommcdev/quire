@@ -44,6 +44,8 @@ pub(crate) struct InnerRow {
     pub whole: f32,
     pub margins: (f32, f32),
     pub first: bool,
+    /// It's one of the table's header rows.
+    pub header: bool,
     pub parted: Arc<Parted>,
 }
 
@@ -54,7 +56,7 @@ impl InnerRow {
         let mut out = Vec::new();
         for (ri, row) in tl.rows.iter().enumerate() {
             if let Some(parted) = &row.parted {
-                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, parted: parted.clone() });
+                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, header: tl.rows[..=ri].iter().all(|r| r.header), parted: parted.clone() });
                 out.extend(row.inner.iter().map(|r| InnerRow { depth: r.depth + 1, x: r.x + x, y: r.y + y, ..r.clone() }));
             }
             y += row.height;
@@ -1252,7 +1254,7 @@ fn layout_table_inner(
         out.push(RowOut {
             margins: row_margins[ri],
             whole: match t.rows[ri].props.height {
-                _ if t.rows[ri].props.cant_split => row_h,
+                _ if t.rows[ri].props.cant_split || t.rows[..=ri].iter().all(|r| r.props.header) => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
                 Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1),
                 None => 0.0,

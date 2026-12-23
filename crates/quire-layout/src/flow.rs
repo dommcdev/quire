@@ -2346,6 +2346,10 @@ fn row_blocks(doc: &Document, row: &crate::table::RowOut, cell_depth: usize) -> 
             }
             !in_it
         });
+        // From Word 2013 on, header rows stay with the first part of the row after them.
+        if r.header && !legacy(doc) && let Some(next) = out.iter().position(|b| b.0 == r.cell && (b.1 - bottom).abs() <= EPS) {
+            whole.2 = out.remove(next).2;
+        }
         out.insert(at, whole);
     }
     // The end of a cell after a table takes no room.
@@ -2412,6 +2416,14 @@ fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, eve
     refs.default
 }
 
+/// What becomes of a paragraph kept with the next.
+#[derive(PartialEq)]
+enum Kept {
+    Stays,
+    Splits,
+    Moves,
+}
+
 struct Paginator<'a> {
     vertical: bool,
     doc: &'a Document,
@@ -2443,6 +2455,8 @@ struct Paginator<'a> {
     styles_have_frames: bool,
     /// True specifically when the current page began via an explicit page break (`w:br type="page"` / `pageBreakBefore`).
     after_pg_brk: bool,
+    /// The paragraphs kept together here don't fit a page.
+    long_chain: bool,
     /// The borders and space after of the paragraph whose page break started this page: a paragraph
     /// with the same borders goes on with its box.
     open_box: Option<(Borders, f32)>,
@@ -2512,6 +2526,8 @@ struct Checkpoint {
     at_top: bool,
     explicit_top: bool,
     after_pg_brk: bool,
+    /// The paragraphs kept together here don't fit a page.
+    long_chain: bool,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -2626,6 +2642,7 @@ impl<'a> Paginator<'a> {
             at_top: self.at_top,
             explicit_top: self.explicit_top,
             after_pg_brk: self.after_pg_brk,
+            long_chain: self.long_chain,
             prev: self.prev.clone(),
             pending_after: self.pending_after,
             footnote_h: self.footnote_h,
@@ -2663,6 +2680,7 @@ impl<'a> Paginator<'a> {
         self.at_top = c.at_top;
         self.explicit_top = c.explicit_top;
         self.after_pg_brk = c.after_pg_brk;
+        self.long_chain = c.long_chain;
         self.prev = c.prev.clone();
         self.pending_after = c.pending_after;
         self.footnote_h = c.footnote_h;
@@ -4065,6 +4083,59 @@ impl<'a> Paginator<'a> {
         (h - before, lines)
     }
 
+    /// What becomes of a paragraph kept with the next, laid out as `pl` at `y`: it moves on with
+    /// those after it that are kept too, when one doesn't fit whole or at least with its first
+    /// lines, unless one before that can split instead (measured in Word).
+    fn keep_with_next(&self, eng: &mut Engine, pl: &Arc<ParaLayout>, path: &Path, next: Option<&Block>, mut y: f32, counter: &Counter) -> Kept {
+        let doc = self.doc;
+        let mut current = pl.clone();
+        let mut block = next;
+        let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
+        let mut splits = None;
+        let mut step = 0;
+        let fails = |splits: Option<usize>| match splits {
+            Some(0) => Kept::Splits,
+            Some(_) => Kept::Stays,
+            None => Kept::Moves,
+        };
+        loop {
+            let g = &current.geom;
+            let n = current.lines.len();
+            let over = |k: usize| k > 0 && y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&current.lines[k - 1]) > self.bottom + EPS;
+            // What follows a page break is on the next page anyway.
+            if step > 0 && (g.page_break_before || n > 0 && only_break(&current, 0)) {
+                return Kept::Stays;
+            }
+            if let Some(k) = current.lines.iter().position(|l| l.page_break_after || l.column_break_after) {
+                return if over(k + 1) { fails(splits) } else { Kept::Stays };
+            }
+            let first = if g.keep_lines || g.widow_control && n < 4 { n } else if g.widow_control { 2 } else { 1 };
+            if over(first) {
+                return fails(splits);
+            }
+            if step > 0 && !g.keep_next || over(n) {
+                return Kept::Stays;
+            }
+            if !legacy(doc) && first < n {
+                splits = Some(step);
+            }
+            y += current.height;
+            if let (Some(Block::Table(t)), Some(i)) = (block, index) {
+                // The start of a table is kept too (measured in Word).
+                let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), None);
+                let need = self.rows_need(eng, t, &tl, 0, i);
+                return if y + g.after + need > self.bottom + EPS && need <= self.bottom - self.top + EPS { fails(splits) } else { Kept::Stays };
+            }
+            let Some(Block::Para(np)) = block else { return Kept::Stays };
+            let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
+            y += nl.geom.before.max(g.after);
+            current = nl;
+            block = index.and_then(|i| doc.body.get(i + 1));
+            index = index.map(|i| i + 1);
+            step += 1;
+        }
+    }
+
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
         let doc = self.doc;
         // Drop cap: split off the leading character, emit its framed Label, and exclude its box.
@@ -4185,7 +4256,7 @@ impl<'a> Paginator<'a> {
                     None => 0.0,
                 }
             };
-            let mut need = before
+            let need = before
                 + if g.keep_lines {
                     lines_need(&pl.lines)
                 } else {
@@ -4195,48 +4266,24 @@ impl<'a> Paginator<'a> {
                     let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
-            if g.keep_next {
-                let mut current = g.clone();
-                let mut block = next;
-                let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
-                let mut total = before + pl.height;
-                let chain = doc.settings.compat_mode >= 15;
-                // Keep-with-next is transitive: if the next paragraph also keeps with its next,
-                // the whole chain must move together. This matters for consecutive Heading 1
-                // paragraphs (including an empty heading before a section title), as in Word.
-                for step in 0..if chain { 16 } else { 1 } {
-                    if let (Some(Block::Table(t)), Some(i)) = (block, index) {
-                        // The start of a table is kept too (measured in Word).
-                        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), None);
-                        total += current.after + self.rows_need(eng, t, &tl, 0, i);
-                        break;
-                    }
-                    let Some(Block::Para(np)) = block else { break };
-                    let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
-                    total += nl.geom.before.max(current.after);
-                    let lines = if chain && nl.geom.keep_lines {
-                        lines_need(&nl.lines)
-                    } else {
-                        let first_breaks = nl.lines.first().is_some_and(|l| l.page_break_after || l.column_break_after);
-                        let k = if nl.geom.widow_control && !first_breaks { 2 } else { 1 };
-                        lines_need(&nl.lines[..nl.lines.len().min(k)])
-                    };
-                    total += lines;
-                    if step == 0 && !chain || !nl.geom.keep_next {
-                        break;
-                    }
-                    current = nl.geom.clone();
-                    block = index.and_then(|i| doc.body.get(i + 1));
-                    index = index.map(|i| i + 1);
-                }
-                need = total;
-            }
             let page_h = self.bottom - self.top;
             let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
-            if self.y + need > self.bottom + EPS && need <= page_h + EPS && !(only_break && self.y <= self.bottom + EPS) {
+            let over = if g.keep_next && need <= page_h + EPS {
+                !self.long_chain && self.keep_with_next(eng, &pl, &path, next, self.y + before, counter) == Kept::Moves
+            } else {
+                self.y + need > self.bottom + EPS && need <= page_h + EPS
+            };
+            if over && !(only_break && self.y <= self.bottom + EPS) {
                 self.advance(eng, false);
             }
         }
+        // Paragraphs kept together that don't fit a page fill it, starting at its top (measured in
+        // Word).
+        self.long_chain = g.keep_next
+            && (self.long_chain || self.at_top && self.keep_with_next(eng, &pl, &path, next, self.y + gap(self), counter) == Kept::Moves);
+        // From Word 2013 on the last of them that can split gives its last lines to the next page
+        // for what would go there alone (measured in Word).
+        let splits = g.keep_next && !self.long_chain && !legacy(doc) && self.keep_with_next(eng, &pl, &path, next, self.y + gap(self), counter) == Kept::Splits;
         let before = gap(self);
         // Before Word 2013, balanced columns make room for the space before their first paragraph
         // though it isn't drawn (measured in Word).
@@ -4482,6 +4529,10 @@ impl<'a> Paginator<'a> {
                 if self.pageless_w.is_none() && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after) {
                     break;
                 }
+            }
+            if splits && start == 0 && end == n && n > 1 {
+                end = n - if g.widow_control { 2 } else { 1 };
+                line_notes.truncate(end);
             }
             // Widow and orphan control.
             let broke_on_char = end > start && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after);
@@ -4747,6 +4798,7 @@ impl<'a> Paginator<'a> {
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let doc = self.doc;
+        self.long_chain = false;
         // "Page break before" on the first paragraph of the first cell starts the table on a new page.
         if t.props.float.is_none()
             && !self.at_top
@@ -5567,6 +5619,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         next_continuous: false,
         styles_have_frames: doc.styles.styles.iter().any(|s| s.para.extra.as_deref().is_some_and(|x| x.contains("<w:framePr"))),
         after_pg_brk: false,
+        long_chain: false,
         open_box: None,
         prev: None,
         pending_after: 0.0,
