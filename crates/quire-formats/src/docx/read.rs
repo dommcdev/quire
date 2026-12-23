@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: (0x000000FF, 0.5), cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -29,6 +29,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         r.theme = read_theme(&x);
         r.fill_styles = x.find("a:fillStyleLst").cloned();
+        // Office 2007's line style shades the grey that charts give it (measured in Word).
+        if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
+            r.chart_line = (if l.find("a:shade").is_some() { 0x868686FF } else { 0x000000FF }, l.int("w").map_or(0.5, |w| w as f32 / 12_700.0));
+        }
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -537,6 +541,8 @@ struct Reader<'a> {
     hf_parts: HashMap<String, u32>,
     theme: Theme,
     fill_styles: Option<El>,
+    /// The line of a chart's parts that have none of their own.
+    chart_line: (u32, f32),
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -3882,12 +3888,13 @@ impl Reader<'_> {
                     std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                 let color = |e: &El| self.dml_color(e, None);
                 out.extend(
-                    super::chart::chart_parts(
+                    super::chart::themed_chart_parts(
                         &cs,
                         units::emu_to_pt(ex as i64),
                         units::emu_to_pt(ey as i64),
                         &color,
                         accents,
+                        Some(self.chart_line),
                     )
                     .into_iter()
                     .map(|mut part| {
@@ -3968,7 +3975,7 @@ impl Reader<'_> {
                     if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
-                        parts.extend(super::chart::chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents));
+                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, Some(self.chart_line)));
                         chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
