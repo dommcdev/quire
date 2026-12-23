@@ -7,7 +7,12 @@ use std::sync::Arc;
 /// The lines on each page (as distances from the page's margins) of an inner table with `rows` of
 /// that many 10 point lines, in a table starting `gap` points over the bottom.
 fn lines(gap: i32, rows: &[usize], props: RowProps, margins: Margins) -> Vec<Vec<f32>> {
+    lines_in(15, gap, rows, props, margins)
+}
+
+fn lines_in(compat: u8, gap: i32, rows: &[usize], props: RowProps, margins: Margins) -> Vec<Vec<f32>> {
     let mut d = Document::default();
+    Arc::make_mut(&mut d.settings).compat_mode = compat;
     let line = |text: &str, height: i32| {
         let mut p = Paragraph::new(text, Arc::default());
         p.props.line = Some(LineSpacing::Exact(height));
@@ -18,8 +23,10 @@ fn lines(gap: i32, rows: &[usize], props: RowProps, margins: Margins) -> Vec<Vec
     let (top, room) = (s.margin_top as f32 / 20.0, s.page_h - s.margin_top - s.margin_bottom);
     let mut inner = Table::new(rows.len(), 1, 2000, Arc::default());
     inner.props.borders = None;
+    let mut first = true;
     for (row, n) in inner.rows.iter_mut().zip(rows) {
-        row.props = props.clone();
+        row.props = RowProps { header: props.header && first, ..props.clone() };
+        first = false;
         row.cells[0].props.margins = margins.clone();
         row.cells[0].blocks = (0..*n).map(|_| line("r", 200)).collect();
     }
@@ -65,4 +72,14 @@ fn each_part_of_an_inner_row_has_its_margins() {
     assert_eq!(pages[0].len(), 2);
     // The rest of the first row, then the second.
     near(&pages[1], &[5.0, 30.0, 40.0, 50.0, 70.0]);
+}
+
+#[test]
+fn an_inner_header_row_is_whole_and_stays_with_the_next_from_word_2013_on() {
+    let header = RowProps { header: true, ..Default::default() };
+    let on_first = |compat, gap, rows: &[usize]| lines_in(compat, gap, rows, header.clone(), Margins::default())[0].len();
+    assert_eq!(on_first(12, 25, &[3, 1]), 0);
+    assert_eq!(on_first(12, 35, &[3, 1]), 3);
+    assert_eq!(on_first(15, 35, &[3, 1]), 0);
+    assert_eq!(on_first(15, 45, &[3, 2]), 4);
 }
