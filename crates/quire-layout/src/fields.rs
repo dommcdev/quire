@@ -63,6 +63,9 @@ pub struct FieldState {
     pub page_stylerefs: Vec<FxHashMap<String, (String, String)>>,
     /// Every bookmark name (lowercased) in the body, when `REF` fields need them.
     pub bookmark_names: rustc_hash::FxHashSet<String>,
+    /// Bookmarks (lowercased) whose text is known in full: within a paragraph, without objects or
+    /// tracked changes. `REF` shows it whatever result was saved.
+    pub plain_bookmarks: FxHashMap<String, String>,
     /// `bookmark_pages` holds the rendered pages: `PAGEREF` shows them (as Word does on printing).
     pub pages_ready: bool,
 }
@@ -75,6 +78,7 @@ impl FieldState {
         self.hash = 0;
         self.bookmarks.clear();
         self.bookmark_names.clear();
+        self.plain_bookmarks.clear();
         self.pages_ready = false;
         self.bookmark_pages.clear();
         self.bookmark_labels.clear();
@@ -298,6 +302,9 @@ impl FieldState {
         self.num_words.hash(&mut h);
         self.num_chars.hash(&mut h);
         self.bookmarks.len().hash(&mut h);
+        let mut plain: Vec<_> = self.plain_bookmarks.iter().collect();
+        plain.sort();
+        plain.hash(&mut h);
         self.bookmark_pages.len().hash(&mut h);
         self.seq_values.len().hash(&mut h);
         self.doc_props.len().hash(&mut h);
@@ -388,6 +395,17 @@ impl FieldState {
                             let chunk: String = p.text[prev..].chars().filter(|&c| c != OBJ).collect();
                             for (_, _, buf) in open_bm.iter_mut() {
                                 buf.push_str(&chunk);
+                            }
+                        }
+                    }
+                    if need_bookmarks {
+                        for m in &p.markers {
+                            let MarkerKind::BookmarkStart { id, name } = &m.kind else { continue };
+                            let Some(end) = p.markers.iter().find(|e| matches!(&e.kind, MarkerKind::BookmarkEnd { id: end } if end == id)) else { continue };
+                            let (a, b) = (m.at as usize, (end.at as usize).min(p.text.len()));
+                            let changed = |i: usize| p.runs[i].props.rev.is_some() && p.run_range(i).start < b && p.run_range(i).end > a;
+                            if a < b && !p.text[a..b].contains(OBJ) && !(0..p.runs.len()).any(changed) {
+                                self.plain_bookmarks.entry(name.to_ascii_lowercase()).or_insert_with(|| p.text[a..b].to_owned());
                             }
                         }
                     }
@@ -540,6 +558,12 @@ pub fn eval_field(
         && !state.bookmark_names.contains(&bm.to_ascii_lowercase())
     {
         return "Error! Reference source not found.".into();
+    }
+    if cmd == "REF"
+        && parsed.flags.iter().all(|(c, _)| c.eq_ignore_ascii_case(&'h'))
+        && let Some(text) = parsed.args.first().and_then(|bm| state.plain_bookmarks.get(&bm.to_ascii_lowercase()))
+    {
+        return apply_case_switch(text.clone(), parsed.format_switch.as_deref()).into();
     }
     let force = force || (cmd == "PAGEREF" && state.pages_ready);
 
