@@ -582,6 +582,18 @@ pub(crate) struct Frame {
     pub even: bool,
 }
 
+/// The anchor of the object at `at` in one of a text frame's own paragraphs.
+fn frame_anchor<'a>(blocks: &'a [Block], at: &Pos) -> Option<&'a Anchor> {
+    let [i] = at.path[..] else { return None };
+    let Block::Para(p) = blocks.get(i as usize)? else { return None };
+    let k = p.text.match_indices(OBJ).position(|(off, _)| off == at.offset as usize)?;
+    match p.objects.get(k)? {
+        Inline::Image(img) => img.anchor.as_ref(),
+        Inline::Shape(d) => d.anchor.as_ref(),
+        _ => None,
+    }
+}
+
 /// How far inside and outside alignment stay from the page's top and bottom (measured in Word).
 const INSIDE_PAGE: f32 = 18.0;
 
@@ -789,7 +801,8 @@ impl TextFrame {
                 let left = if pl.geom.align == Align::Left { line.left } else { pl.geom.left };
                 // (Up to a whole twip.)
                 let fitted = units::twips_to_pt(units::pt_to_twips(left + text_w + pl.geom.right) + 1);
-                if fitted < width - 0.5 {
+                // (A picture can be wider than the column.)
+                if (fitted - width).abs() > 0.5 {
                     width = fitted;
                     items.clear();
                     probe = counter.clone();
@@ -878,7 +891,8 @@ impl TextFrame {
             _ if self.in_line() => flow_y,
             _ => lo,
         };
-        (x, y)
+        // It stays on the page (measured in Word).
+        (x, if y > 0.0 && fr.h > 0.0 { y.min((fr.h - h).max(0.0)) } else { y })
     }
 }
 
@@ -2770,6 +2784,8 @@ fn lines_fitting(pp: &ParaPlace, from: usize, room: f32) -> usize {
 /// one of exact height or whose text fits a page, nor, before Word 2013, one that can't split
 /// (measured in Word).
 fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
+    let raised = row.raised(doc);
+    let row = raised.as_ref().unwrap_or(row);
     !matches!(props.height, Some((_, HeightRule::Exact)))
         && !(legacy(doc) && props.cant_split)
         && row_blocks(doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
@@ -2793,8 +2809,10 @@ fn row_blocks(doc: &Document, row: &crate::table::RowOut, cell_depth: usize) -> 
         for (k, line) in p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().enumerate() {
             let top = p.oy + line.top;
             let mut bottom = top + line.height;
-            if ends_cell && k + 1 == n && !g.after_auto {
-                bottom = (bottom + g.after).min(row.height).max(bottom);
+            // A paragraph's last line needs the room for the space after it (measured in Word).
+            if k + 1 == n && !(ends_cell && g.after_auto) {
+                let next = paras.get(i + 1).filter(|_| !ends_cell).map_or(row.height, |(_, p)| p.layout.lines.get(p.lines.start as usize).map_or(row.height, |l| p.oy + l.top + l.gap));
+                bottom = (bottom + g.after).min(next).max(bottom);
             }
             let kept = k > 0 && !legacy(doc) && (g.keep_lines || g.widow_control && (k == 1 || k + 1 == n));
             match out.last_mut() {
@@ -2870,8 +2888,10 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     if props.cant_split || matches!(props.height, Some((_, HeightRule::Exact))) {
         return row.height;
     }
+    let raised = row.raised(doc);
+    let row = raised.as_ref().unwrap_or(row);
     // (Below the lines goes the row's bottom margin; its height is for the text between margins.)
-    let mut start = table_row_first_lines_height(row, &row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1);
+    let mut start = table_row_first_lines_height(row, &row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
     let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h) + row.margins.0 + row.margins.1);
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
@@ -3472,23 +3492,37 @@ impl<'a> Paginator<'a> {
         let (x, y) = raised.unwrap_or_else(|| tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y));
         self.frames_bottom = self.frames_bottom.max(y + h);
         let (reach_l, reach_r) = frame_reach(&items, width);
+        let tops: Vec<(Path, f32)> = items.iter().filter_map(|it| if let Item::Para(pp) = it { Some((pp.path.clone(), pp.oy)) } else { None }).collect();
         for mut it in items {
             let (mut dx, mut dy) = (x, y);
-            match &mut it {
-                Item::Para(pp) => pp.path[0] += range.start as u32,
-                Item::Image { src: Some(s), .. } => s.path[0] += range.start as u32,
-                Item::Shape { src: Some(s), drawing, .. } => {
-                    s.path[0] += range.start as u32;
-                    // A page offset is already absolute, even inside a positioned paragraph frame.
-                    if let Some(a) = &drawing.anchor {
-                        if a.rel_x == AnchorRel::Page && a.align_x.is_none() {
-                            dx = 0.0;
-                        }
-                        if a.rel_y == AnchorRel::Page && a.align_y.is_none() {
-                            dy = 0.0;
-                        }
+            // Objects anchored in the frame go by it as if it were the page. Before Word 2013 they
+            // go by the page, and those placed by their paragraph miss how far the frame's text is
+            // down the page's and their paragraph down the frame (measured in Word).
+            if let Item::Image { src: Some(s), .. } | Item::Shape { src: Some(s), .. } = &it
+                && let Some(a) = frame_anchor(&self.doc.body[range.clone()], s)
+            {
+                let set = &self.doc.settings;
+                if !set.no_compat_mode && set.compat_mode >= 15 {
+                    dy += if a.rel_y == AnchorRel::Margin && a.align_y.is_none() { fr.mt } else { 0.0 };
+                } else {
+                    match a.rel_x {
+                        _ if a.align_x.is_some() => {}
+                        AnchorRel::Page => dx = 0.0,
+                        AnchorRel::Margin => dx = fr.ml,
+                        _ => {}
+                    }
+                    match a.rel_y {
+                        _ if a.align_y.is_some() => {}
+                        AnchorRel::Page => dy = 0.0,
+                        AnchorRel::Margin => dy = fr.mt,
+                        AnchorRel::Paragraph | AnchorRel::Line => dy -= flow_y + tops.iter().find(|t| t.0 == s.path).map_or(0.0, |t| t.1),
+                        _ => {}
                     }
                 }
+            }
+            match &mut it {
+                Item::Para(pp) => pp.path[0] += range.start as u32,
+                Item::Image { src: Some(s), .. } | Item::Shape { src: Some(s), .. } => s.path[0] += range.start as u32,
                 _ => {}
             }
             self.push(offset(&it, dx, dy));
@@ -4129,6 +4163,52 @@ impl<'a> Paginator<'a> {
             }
         }
         v
+    }
+
+    /// The notes of a table row's lines, with the top and bottom of the `blocks` those are in.
+    fn row_notes(&self, items: &[Item], blocks: &[(u32, f32, f32)]) -> Vec<(f32, f32, u32)> {
+        let mut out = Vec::new();
+        for it in items {
+            let Item::Para(pp) = it else { continue };
+            for li in pp.lines.clone() {
+                let line = &pp.layout.lines[li as usize];
+                let only = ParaPlace { lines: li..li + 1, ..pp.clone() };
+                let top = pp.oy + line.top;
+                let bottom = top + line.height;
+                let (top, bottom) = blocks.iter().find(|b| b.1 <= top + EPS && b.2 >= bottom - EPS).map_or((top, bottom), |b| (b.1, b.2));
+                out.extend(self.row_footnotes(&[Item::Para(only)]).into_iter().map(|id| (top, bottom, id)));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    /// How far a row's part from `from` can go in `space` with its `notes` below it: the room
+    /// those take, the part's greatest height, and whether the last of them runs over. Before Word
+    /// 2013 the line before one whose note doesn't fit moves on with it (measured in Word).
+    fn part_notes(&self, eng: &mut Engine, notes: &[(f32, f32, u32)], blocks: &[(u32, f32, f32)], from: f32, space: f32) -> (f32, f32, bool) {
+        let mut prev = self.footnotes.last().copied();
+        let mut h = if notes.is_empty() || !(self.footnotes.is_empty() && self.footnote_cont.is_empty()) { 0.0 } else { self.footnote_sep_h(eng, false) };
+        let mut taken = 0.0;
+        for (i, &(top, bottom, id)) in notes.iter().enumerate() {
+            if top - from > space - taken + EPS {
+                break;
+            }
+            let (all, head) = self.footnote_heights(eng, id, prev.replace(id));
+            let first = i == 0 && self.at_top && top - from <= EPS;
+            if bottom - from + h + all > space + EPS {
+                if !self.note_split && (bottom - from + h + head <= space + EPS || first) {
+                    return (h + head, bottom - from, true);
+                }
+                let above = |at: f32| blocks.iter().filter(|b| b.1 < at - EPS && b.2 <= at + EPS).map(|b| b.1).fold(from, f32::max);
+                let fits = bottom - from + taken <= space + EPS;
+                let cut = if legacy(self.doc) && fits && above(top) > from + EPS { above(top) } else { top };
+                return (taken, cut - from, false);
+            }
+            h += all;
+            taken = h;
+        }
+        (taken, f32::INFINITY, false)
     }
 
     fn line_footnotes(pl: &ParaLayout, para: &Paragraph, li: usize) -> Vec<u32> {
@@ -5550,6 +5630,13 @@ impl<'a> Paginator<'a> {
                 };
                 // (A row of exact height stays whole.)
                 let min_part = table_row_min_height(doc, row, props, cell_depth);
+                // Only the notes of the part of the row on the page have to fit with it.
+                let raised = row.raised(doc);
+                let first: Vec<u32> = if ids.is_empty() { Vec::new() } else {
+                    let row = raised.as_ref().unwrap_or(row);
+                    self.row_notes(&row.items, &row_blocks(doc, row, cell_depth)).iter().filter(|n| n.0 < min_part - EPS).map(|n| n.2).collect()
+                };
+                let first_h = |s: &Self, eng: &mut Engine| if first.is_empty() { 0.0 } else { (s.notes_need(eng, &first) - s.footnote_h).max(0.0) };
                 let can_split_row = |s: &Self, row: &crate::table::RowOut, extra: f32| {
                     let avail = s.bottom - s.y - close_w;
                     if inline_header {
@@ -5560,7 +5647,8 @@ impl<'a> Paginator<'a> {
                             && row.items.iter().any(|it| matches!(it, Item::Para(_)))
                     }
                 };
-                let mut split = !moves && can_split_row(self, row, extra);
+                let need = first_h(self, eng);
+                let mut split = !moves && can_split_row(self, row, need);
                 if !split && !self.at_top {
                     let e = edges(self);
                     let pg = self.page_no();
@@ -5586,29 +5674,35 @@ impl<'a> Paginator<'a> {
                         opened = r;
                         row = &opened;
                     }
-                    split = inline_header && overflows(self, row, extra) && can_split_row(self, row, extra);
+                    let need = first_h(self, eng);
+                    split = inline_header && overflows(self, row, extra) && can_split_row(self, row, need);
                 }
                 if split {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
+                    let raised = row.raised(doc);
+                    let row = raised.as_ref().unwrap_or(row);
                     let blocks = row_blocks(doc, row, cell_depth);
+                    let mut notes = if ids.is_empty() { Vec::new() } else { self.row_notes(&row.items, &blocks) };
                     // Where the row's side borders start, over a page's opening border.
                     let mut opened_h = 0.0f32;
                     // Each part has the row's top and bottom margins (measured in Word): the first
                     // has the top one in what's cut, the last the bottom one.
-                    let (mut lead, margin_b) = (0.0f32, row.margins.1);
+                    let (mut lead, margin_b) = (0.0f32, row.margins.1 + row.spacing);
                     while remaining_h > EPS {
                         let space = if inline_header {
-                            let available = self.bottom - self.y - self.footnote_h - extra;
+                            let available = self.bottom - self.y - self.footnote_h;
                             if available > EPS { available } else { remaining_h }
                         } else {
-                            (self.bottom - self.y).max(24.0)
+                            (self.bottom - self.y - self.footnote_h).max(24.0)
                         };
                         let inner_lead = if cut_y > EPS { inner_around(row, cut_y, 0).1 } else { 0.0 };
                         let space = (space - lead - inner_lead).max(EPS);
+                        let (notes_h, most, runs_over) = self.part_notes(eng, &notes, &blocks, cut_y, space - close_w - margin_b);
+                        let space = (space - notes_h).max(EPS);
                         let goes_on = remaining_h + closing > space + EPS;
                         let space = if goes_on && space > close_w + margin_b + EPS { space - close_w - margin_b } else { space };
-                        let mut slice_h = remaining_h.min(space);
+                        let mut slice_h = remaining_h.min(space).min(if most > EPS { most } else { f32::INFINITY });
                         // A line never splits across pages (Word), nor lines kept together: what
                         // the cut would cross moves to the next page, unless it starts this one.
                         let mut inner_tail = 0.0;
@@ -5636,7 +5730,7 @@ impl<'a> Paginator<'a> {
                         let reach = |x: f32, y: f32, h: f32| {
                             let (goes_up, goes_on) = (y < y_lo - EPS, y + h > y_hi + EPS);
                             if !goes_up && !goes_on || row.inner.is_empty() {
-                                return (if goes_up { lead } else { 0.0 }, if goes_on { tail } else { 0.0 });
+                                return (if goes_up { (lead - row.spacing).max(0.0) } else { 0.0 }, if goes_on { tail - row.spacing } else { 0.0 });
                             }
                             let holds = |r: &&InnerRow| x > r.x - 3.0 && x < r.x + r.w + 3.0 && y > r.y - EPS && y + h < r.y + r.h + EPS;
                             let depth = row.inner.iter().filter(holds).map(|r| r.depth).max();
@@ -5657,6 +5751,13 @@ impl<'a> Paginator<'a> {
                             }
                         }
                         let ends = |y: f32| if y >= row.height - close_w - EPS { more } else { 0.0 };
+                        // Text that ends on the row's first page is aligned in the row's part there
+                        // (measured in Word).
+                        let lowered = |i: usize| {
+                            let l = row.lowered.iter().find(|l| cut_y < EPS && l.items.contains(&i) && l.bottom <= y_hi + EPS)?;
+                            let free = y_hi - l.bottom;
+                            Some(if l.v_align == VAlign::Center { free / 2.0 } else { free })
+                        };
                         let own = |i: usize| row.held.iter().find(|h| h.items.start == i && !matches!(h.fit, Fit::Upright { .. }) && (h.rows > 1 || matches!(h.fit, Fit::Turned(_))));
                         for (i, it) in row.items.iter().enumerate() {
                             if let Some(h) = own(i) {
@@ -5667,6 +5768,8 @@ impl<'a> Paginator<'a> {
                                 }
                                 continue;
                             }
+                            let moved = lowered(i).map(|dy| table_offset(doc, it, 0.0, dy));
+                            let it = moved.as_ref().unwrap_or(it);
                             match it {
                                 Item::Para(pp) => {
                                     let mut s_l = None;
@@ -5720,7 +5823,19 @@ impl<'a> Paginator<'a> {
                         }
                         self.y += slice_h + more + tail;
                         self.at_top = false;
-                        lead = row.margins.0;
+                        let on = notes.partition_point(|n| n.0 < y_hi - EPS);
+                        for (_, _, id) in notes.drain(..on) {
+                            let sep = if self.footnotes.is_empty() && self.footnote_cont.is_empty() { self.footnote_sep_h(eng, false) } else { 0.0 };
+                            let h = self.footnote_heights(eng, id, self.footnotes.last().copied()).0;
+                            self.footnote_h += sep + h;
+                            self.footnotes.push(id);
+                        }
+                        // The rest of the page belongs to a note that runs over.
+                        if runs_over {
+                            self.note_split = true;
+                            self.footnote_h = self.bottom - self.y;
+                        }
+                        lead = row.margins.0 + row.spacing;
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
@@ -5738,7 +5853,6 @@ impl<'a> Paginator<'a> {
                             seg_top = self.y;
                             let mut next_h = 0.0;
                             if inline_header {
-                                extra = notes_h(self, eng);
                                 next_h = table_row_first_lines_height(row, &blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead + inner_around(row, cut_y, 0).1;
                             }
                             header_omitted = repeat_header(self, ri, next_h, extra);
@@ -5752,8 +5866,6 @@ impl<'a> Paginator<'a> {
                     }
                     self.let_go(&mut held, ri, self.y);
                     over.into_iter().for_each(|it| self.push(it));
-                    self.footnote_h += extra;
-                    self.footnotes.extend(ids);
                     continue;
                 }
             }
