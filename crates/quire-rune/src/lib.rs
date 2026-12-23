@@ -441,15 +441,19 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                 drawing_els(host, drawing, *x, *y, *w, *h, k, target);
                 // The shape's own text sits on its fill, in its layer, turned and stretched with it.
                 for t in text {
-                    if t.upright() || t.cx <= 0.0 || t.cy <= 0.0 {
+                    let turning = !t.upright() && t.cx > 0.0 && t.cy > 0.0;
+                    if !turning && t.clip.is_none() {
                         draw_items(host, &t.items, k, target, false);
                         continue;
                     }
                     let mut els = Vec::new();
                     draw_items(host, &t.items, k, &mut els, false);
                     // A box centred on the turning point, so its default origin is that point.
-                    let turned = |left: f32, top: f32| el().absolute(left, top).size(2.0 * t.cx * k, 2.0 * t.cy * k).rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]).children(els).inert();
-                    target.push(if t.clip {
+                    let turned = |left: f32, top: f32| {
+                        let e = el().absolute(left, top).size(2.0 * t.cx * k, 2.0 * t.cy * k).children(els).inert();
+                        if turning { e.rotate(t.rot.to_radians()).scale_xy(t.scale[0], t.scale[1]) } else { e }
+                    };
+                    target.push(if let Some([x, y, w, h]) = t.clip {
                         el().absolute(x * k, y * k).size(w * k, h * k).clip_soft(0.0).children(vec![turned(-x * k, -y * k)]).inert()
                     } else {
                         turned(0.0, 0.0)

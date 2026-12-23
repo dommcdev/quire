@@ -6,6 +6,7 @@
 pub mod fields;
 pub mod fonts;
 mod flow;
+mod linked;
 pub mod geom;
 pub mod halo;
 pub mod math;
@@ -138,8 +139,8 @@ pub struct ShapeText {
     pub cy: f32,
     pub rot: f32,
     pub scale: [f32; 2],
-    /// Cut off at the shape's box (a turned table cell's text).
-    pub clip: bool,
+    /// The page's part it's cut off at (left, top, width, height).
+    pub clip: Option<[f32; 4]>,
 }
 
 impl ShapeText {
@@ -674,6 +675,7 @@ pub struct Engine {
     pub(crate) hide_mark: bool,
     /// Width of the page's column around what is being laid out, whatever cell or box it's in.
     pub(crate) column: f32,
+    pub(crate) chains: Arc<linked::Chains>,
 }
 
 impl Default for Engine {
@@ -685,6 +687,7 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Engine {
         Engine {
+            chains: Default::default(),
             joined: None,
             shaper: Shaper::new(),
             shaped: FxHashMap::default(),
@@ -894,6 +897,7 @@ impl Engine {
         self.last_shaped = 0;
         let has_each_page = self.prepare_note_labels(doc);
         self.field_state.prepare(doc);
+        self.chains = Arc::new(linked::Chains::of(doc));
         let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
         let need_pageref_pass = self.field_state.has_pageref && pageless_w.is_none();
         let need_fn_pass = has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() && self.apply_each_page_footnotes(doc, &out);

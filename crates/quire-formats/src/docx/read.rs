@@ -2648,6 +2648,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let shadow = el.child("v:shadow").and_then(|s| vml_shadow(s, fill.map_or(0xFFFFFF, |f| f >> 8), line_w));
             let (gradient, blend) = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON))).unzip();
             let mut auto_fit_height = false;
+            let mut link = None;
 
             let mut text = Vec::new();
             let mut insets = [7.2, 3.6, 7.2, 3.6];
@@ -2661,6 +2662,10 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     }
                 }
                 let tb_style = parse_css(tb.attr("style"));
+                link = el.attr("id").map(|id| {
+                    let next = css_get(&tb_style, "mso-next-textbox").and_then(|n| n.strip_prefix('#')).unwrap_or("");
+                    Arc::new(TextLink { id: id.into(), next: next.into() })
+                });
                 auto_fit_height = css_get(&tb_style, "mso-fit-shape-to-text")
                     .is_some_and(|v| v.eq_ignore_ascii_case("t") || v.eq_ignore_ascii_case("true"));
                 if let Some(va) = css_get(&tb_style, "v-text-anchor").or_else(|| css_get(&style, "v-text-anchor")) {
@@ -2697,6 +2702,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 auto_fit_height,
                 picture: picture.unwrap_or_default(),
                 rule: None,
+                link,
                 on_side: false,
             };
 
@@ -3782,6 +3788,11 @@ impl Reader<'_> {
             (part.line, part.line_w) = self.dml_line(sp_pr, style);
             part.effects = self.dml_effects(sp_pr, style);
             let body = sp.child("a:txSp").and_then(|t| t.child("a:txBody")).or_else(|| sp.child("a:txBody"));
+            // The boxes of a chain have its number and their places in it.
+            let chained = sp.child("wps:txbx").map(|t| (t, 0)).or_else(|| sp.child("wps:linkedTxbx").map(|t| (t, t.int("seq").unwrap_or(1))));
+            part.effects.link = chained.and_then(|(t, seq)| Some((t.attr("id")?, seq))).map(|(id, seq)| {
+                Arc::new(TextLink { id: format!("{id}/{seq}").into(), next: format!("{id}/{}", seq + 1).into() })
+            });
             if let Some(tb) = sp.find("w:txbxContent") {
                 let mut blocks = Vec::new();
                 self.read_blocks(tb, &mut blocks, &mut FieldState::default(), false);

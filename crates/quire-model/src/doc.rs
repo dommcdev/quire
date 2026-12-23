@@ -209,8 +209,16 @@ pub struct ShapeEffects {
     pub picture: PictureFill,
     /// The shape is a horizontal rule, as wide as its paragraph makes it.
     pub rule: Option<HorizontalRule>,
+    pub link: Option<Arc<TextLink>>,
     /// The drawing whose first part this is takes the room of its box on its side.
     pub on_side: bool,
+}
+
+/// The name of a linked text box and of the one its text goes on in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLink {
+    pub id: Arc<str>,
+    pub next: Arc<str>,
 }
 
 /// A horizontal rule (VML's `o:hr`): a line of its own across the paragraph.
