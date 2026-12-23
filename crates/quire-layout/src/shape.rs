@@ -1313,13 +1313,17 @@ impl Shaper {
             // From each glyph's origin to the next: kerning is part of the first one's advance.
             let end: f32 = runs.iter().flat_map(|r| &r.glyphs).map(|g| g.3).sum();
             let mut next = runs.iter().flat_map(|r| &r.glyphs).map(|g| g.1).skip(1).chain([end]).collect::<Vec<_>>().into_iter();
+            let mut spread = 0.0;
             for run in runs {
                 let font = skrifa::FontRef::from_index(run.font.data.as_ref(), run.font.index).ok()?;
                 let size = Size::new(run.size);
                 let m = font.metrics(size, LocationRef::default());
                 (ascent, descent) = (ascent.max(m.ascent), descent.max(-m.descent));
-                for (paths, &(_, x, ..)) in run.outlines()?.into_iter().zip(&run.glyphs) {
+                for (mut paths, &(_, x, ..)) in run.outlines()?.into_iter().zip(&run.glyphs) {
                     let adv = next.next()? - x;
+                    paths.iter_mut().flatten().for_each(|p| p[0] += spread);
+                    let x = x + spread;
+                    spread += adv * (path.spacing - 1.0);
                     let blank = paths.is_empty();
                     // (A space's ink is its width.)
                     let edges = if blank { vec![[x, f32::NAN], [x + adv, f32::NAN]] } else { paths.concat() };

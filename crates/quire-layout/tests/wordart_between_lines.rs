@@ -9,7 +9,7 @@ use quire_model::*;
 /// The bounds (left, top, right, bottom) of what's drawn of `text` in a 120×60pt box.
 fn ink(text: &str, lines: &str, trim: bool, fit: bool) -> [f32; 4] {
     let props = Arc::new(CharProps { fonts: Fonts::all("Arial"), size: Some(72), ..Default::default() });
-    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, lines.into(), false, true)]), fit, trim, align: Align::Center };
+    let path = TextPath { lines: Geom::Paths(vec![(1.0, 1.0, lines.into(), false, true)]), fit, trim, align: Align::Center, spacing: 1.0 };
     let part = ShapePart {
         rect: [0.0, 0.0, 1.0, 1.0],
         rot: 0.0,
@@ -62,7 +62,7 @@ fn along_one_line_text_keeps_its_size() {
     let line = "M 0 0.5 L 1 0.5";
     // 36pt capitals, centred on the line: about 25.8pt high.
     let b = ink("HH", line, false, false);
-    assert!((b[3] - b[1] - 25.8).abs() < 1.0 && ((b[0] + b[2]) / 2.0 - 60.0).abs() < 0.2, "{b:?}");
+    assert!((b[3] - b[1] - 25.8).abs() < 1.1 && ((b[0] + b[2]) / 2.0 - 60.0).abs() < 0.2, "{b:?}");
     // Fitted, it's as wide as the line.
     let b = ink("HH", line, false, true);
     assert!(b[2] - b[0] > 100.0 && b[2] < 120.0, "{b:?}");

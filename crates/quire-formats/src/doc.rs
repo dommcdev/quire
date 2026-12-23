@@ -1206,6 +1206,16 @@ impl Pictures<'_> {
         Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust: Default::default(), anchor: None, source_xml: None })
     }
 
+    /// The WordArt whose `PICF` starts at `fc` in the Data stream.
+    fn inline_wordart(&self, fc: u32) -> Option<Drawing> {
+        let at = fc as usize;
+        let (lcb, header) = (u32_at(self.data, at) as usize, u16_at(self.data, at + 4) as usize);
+        let mut shapes = Vec::new();
+        officeart::shapes(self.data.get(at + header..at.checked_add(lcb)?)?, &mut shapes);
+        let size = |goal: usize, scale: usize| i16_at(self.data, at + goal) as i32 * u16_at(self.data, at + scale) as i32 / 1000;
+        wordart(shapes.first()?, size(28, 32), size(30, 34), None)
+    }
+
     /// The horizontal rule whose `PICF` starts at `fc` in the Data stream.
     fn rule(&self, fc: u32) -> Option<(officeart::Rule, Option<u32>)> {
         let at = fc as usize;
@@ -1345,6 +1355,109 @@ impl Pictures<'_> {
             ..Default::default()
         }
     }
+}
+
+/// A WordArt shape `w` by `h` twips large, floating or in line, as the VML Word saves it as.
+fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Option<Drawing> {
+    let art = &s.art;
+    let esc = |t: &str| crate::xml::escape(&t.replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n"));
+    let rgb = |c: u32, dflt: u32| if c >> 24 != 0 { dflt } else { (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF };
+    let pt = units::twips_to_pt;
+    let fixed = |v: u32| v as i32 as f32 / 65536.0;
+    let mut style = anchor.map_or_else(String::new, |a| format!("position:absolute;margin-left:{}pt;margin-top:{}pt;", units::emu_to_pt(a.x), units::emu_to_pt(a.y)));
+    style.push_str(&format!("width:{}pt;height:{}pt", pt(w), pt(h)));
+    if s.rot != 0.0 {
+        style.push_str(&format!(";rotation:{}", s.rot));
+    }
+    if s.flip_h || s.flip_v {
+        style.push_str(&format!(";flip:{}{}", if s.flip_h { "x" } else { "" }, if s.flip_v { "y" } else { "" }));
+    }
+    let mut wrap = String::new();
+    if let Some(a) = anchor {
+        style.push_str(if a.behind { ";z-index:-1" } else { ";z-index:1" });
+        let mut place = |axis: &str, align: Option<PosAlign>, start: &str, end: &str, rel: AnchorRel| {
+            let align = align.map(|al| match al {
+                PosAlign::Start => start,
+                PosAlign::Center => "center",
+                PosAlign::End => end,
+                PosAlign::Inside => "inside",
+                PosAlign::Outside => "outside",
+            });
+            if let Some(al) = align {
+                style.push_str(&format!(";mso-position-{axis}:{al}"));
+            }
+            let rel = match rel {
+                AnchorRel::Page => "page",
+                AnchorRel::Margin => "margin",
+                AnchorRel::Line => "line",
+                _ => "text",
+            };
+            style.push_str(&format!(";mso-position-{axis}-relative:{rel}"));
+        };
+        place("horizontal", a.align_x, "left", "right", a.rel_x);
+        place("vertical", a.align_y, "top", "bottom", a.rel_y);
+        for (side, d) in ["top", "bottom", "left", "right"].iter().zip(a.dist) {
+            style.push_str(&format!(";mso-wrap-distance-{side}:{}pt", units::emu_to_pt(d)));
+        }
+        wrap = match a.wrap {
+            Wrap::None => "",
+            Wrap::TopBottom => "<w10:wrap type=\"topAndBottom\"/>",
+            _ => "<w10:wrap type=\"square\"/>",
+        }
+        .into();
+    }
+    let mut attrs = String::new();
+    if s.adj.iter().any(|a| a.is_some()) {
+        let adj: Vec<String> = s.adj.iter().map(|a| a.map_or_else(String::new, |v| v.to_string())).collect();
+        attrs.push_str(&format!(" adj=\"{}\"", adj.join(",").trim_end_matches(',')));
+    }
+    if anchor.is_some_and(|a| !a.layout_in_cell) {
+        attrs.push_str(" o:allowincell=\"f\"");
+    }
+    // Filled with a picture, only its outline is drawn.
+    attrs.push_str(&match s.fill.filter(|_| !art.fill_picture) {
+        Some(c) => format!(" fillcolor=\"#{:06X}\"", rgb(c, 0xFFFFFF)),
+        None => " filled=\"f\"".into(),
+    });
+    attrs.push_str(&match s.line {
+        Some(c) => format!(" strokecolor=\"#{:06X}\" strokeweight=\"{}pt\"", rgb(c, 0), s.line_w as f32 / 12700.0),
+        None => " stroked=\"f\"".into(),
+    });
+    let mut kids = String::new();
+    if art.fill_type == 7 {
+        let back = rgb(art.fill_back.unwrap_or(0xFFFFFF), 0xFFFFFF);
+        kids = format!("<v:fill opacity=\"{}f\" color2=\"#{back:06X}\" angle=\"{}\" focus=\"{}%\" type=\"gradient\"/>", s.fill_opacity, art.fill_angle as f32 / 65536.0, art.fill_focus);
+    } else if s.fill_opacity < 0x10000 {
+        kids = format!("<v:fill opacity=\"{}f\"/>", s.fill_opacity);
+    }
+    if let Some((c, opacity, dx, dy)) = s.shadow {
+        kids.push_str(&format!("<v:shadow on=\"t\" color=\"#{:06X}\" opacity=\"{opacity}f\" offset=\"{}pt,{}pt\"/>", rgb(c, 0x808080), dx as f32 / 12700.0, dy as f32 / 12700.0));
+    }
+    let mut text = format!("font-family:&quot;{}&quot;;font-size:{}pt", esc(&art.font), art.size.map_or(36.0, fixed));
+    let flag = |bit: u32| (art.flags >> (16 + bit) & 1 != 0).then_some(art.flags >> bit & 1 != 0);
+    let tf = |v: bool| if v { "t" } else { "f" };
+    for (bit, on) in [(4, ";font-style:italic"), (5, ";font-weight:bold"), (13, ";v-rotate-letters:t"), (7, ";v-same-letter-heights:t")] {
+        if flag(bit) == Some(true) {
+            text.push_str(on);
+        }
+    }
+    if let Some(v) = flag(12) {
+        text.push_str(&format!(";v-text-kern:{}", tf(v)));
+    }
+    if let Some(al) = art.align.and_then(|al| ["stretch-justify", "center", "left", "right", "letter-justify", "justify"].get(al as usize)) {
+        text.push_str(&format!(";v-text-align:{al}"));
+    }
+    if let Some(v) = art.spacing {
+        text.push_str(&format!(";v-text-spacing:{v}f"));
+    }
+    let fits: String = [(10, "fitshape"), (9, "trim"), (8, "fitpath"), (6, "xscale")].iter().filter_map(|(bit, k)| Some(format!(" {k}=\"{}\"", tf(flag(*bit)?)))).collect();
+    crate::docx::text_path_drawing(&format!(
+        "<w:pict>{}<v:shape id=\"_x0000_s{}\" type=\"#_x0000_t{}\" style=\"{style}\"{attrs}>{kids}<v:textpath style=\"{text}\"{fits} string=\"{}\"/>{wrap}</v:shape></w:pict>",
+        crate::docx::type_xml(s.kind)?,
+        s.spid,
+        s.kind,
+        esc(&art.text),
+    ))
 }
 
 /// What a character typed in a symbol font (Wingdings' `o` is an empty box) looks like.
@@ -1700,6 +1813,11 @@ impl Ctx<'_> {
                         c.link = None;
                         p.insert_object(at, Inline::Shape(Arc::new(d)), &Arc::new(c));
                     } else if ch == 0x01
+                        && let Some(d) = self.pic_location(fc).and_then(|at| self.pics.inline_wordart(at))
+                    {
+                        flush(&mut p, &mut buf, &cur);
+                        p.insert_object(p.len(), Inline::Shape(Arc::new(d)), &Arc::new(props.clone()));
+                    } else if ch == 0x01
                         && let Some((rule, fill)) = self.pic_location(fc).and_then(|at| self.pics.rule(at))
                     {
                         flush(&mut p, &mut buf, &cur);
@@ -1741,9 +1859,8 @@ impl Ctx<'_> {
         let (mut spa, shape) = self.pics.spa(cp)?;
         let boxes = &self.txbx[!self.pics.spa_main.contains_key(&cp) as usize];
         let story = shape.txid.and_then(|t| boxes.get(((t >> 16) as usize).checked_sub(1)?));
-        // Groups, pictures and form controls (without their picture) have no outline of their own,
-        // and WordArt's (136-175) is its text's.
-        if shape.hidden || (story.is_none() && (matches!(shape.kind, 75 | 136..=175 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()))) {
+        // Groups, pictures and form controls (without their picture) have no outline of their own.
+        if shape.hidden || (story.is_none() && (matches!(shape.kind, 75 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()))) {
             return None;
         }
         // Turned nearer to upright than to level, the FSPA has the box lying as it's seen.
@@ -1752,6 +1869,12 @@ impl Ctx<'_> {
             spa.left += (w - h) / 2;
             spa.top += (h - w) / 2;
             (spa.right, spa.bottom) = (spa.left + h, spa.top + w);
+        }
+        if story.is_none() && matches!(shape.kind, 136..=175) {
+            let anchor = Pictures::anchor(&spa, shape);
+            let mut d = wordart(shape, spa.right - spa.left, spa.bottom - spa.top, Some(&anchor))?;
+            d.anchor = Some(anchor);
+            return Some(d);
         }
         let blocks = story.map(|&(a, b)| self.blocks(a, b.saturating_sub(1).max(a), &[])).unwrap_or_default();
         let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));

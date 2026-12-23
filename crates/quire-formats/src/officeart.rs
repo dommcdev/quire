@@ -245,9 +245,31 @@ pub struct Shape {
     pub posrelv: Option<u32>,
     /// A horizontal rule, if it's one.
     pub rule: Option<Rule>,
+    pub art: WordArt,
     /// Distances text keeps (`dxWrapDistLeft`, `dyWrapDistTop`, `dxWrapDistRight`,
     /// `dyWrapDistBottom`) in EMUs, where set.
     pub wrap_dist: [Option<i32>; 4],
+}
+
+/// The text of a WordArt shape (136-175) and how it's drawn.
+#[derive(Clone, Debug, Default)]
+pub struct WordArt {
+    pub text: String,
+    pub font: String,
+    /// `gtextSize` and `gtextSpacing` (16.16 points, and times the letters' width).
+    pub size: Option<u32>,
+    pub spacing: Option<u32>,
+    /// `gtextAlign`: 0 stretched, 1 centred, 2 left, 3 right, 4 letters and 5 words justified.
+    pub align: Option<u32>,
+    /// The geometry text booleans: a value in the low half counts where its high half's bit is set.
+    pub flags: u32,
+    /// The fill's type (7: a gradient by its angle; others don't matter), its other colour, angle
+    /// (16.16 degrees) and focus (percent), and the picture filling it.
+    pub fill_type: u32,
+    pub fill_back: Option<u32>,
+    pub fill_angle: i32,
+    pub fill_focus: i32,
+    pub fill_picture: bool,
 }
 
 /// A horizontal rule's options.
@@ -293,26 +315,28 @@ fn arrow(v: u32) -> ArrowEnd {
     }
 }
 
+/// The data of the arrays and strings (complex properties) among a table's: (property id, bytes).
+fn complex<'a>(r: &Rec<'a>) -> Vec<(u16, &'a [u8])> {
+    let props = fopt(r);
+    // They follow the fixed part, in the order of their properties; their value is their size.
+    let mut at = props.len() * 6;
+    let mut out = Vec::new();
+    for (i, &(id, v)) in props.iter().enumerate() {
+        if u16_at(r.body, i * 6) & 0x8000 != 0 {
+            out.push((id, r.body.get(at..at.saturating_add(v as usize)).unwrap_or(&[])));
+            at = at.saturating_add(v as usize);
+        }
+    }
+    out
+}
+
 /// A freeform's outline from its `pVertices` and `pSegmentInfo` arrays, within its
 /// `geoLeft`/`geoTop`/`geoRight`/`geoBottom` box.
 fn freeform(r: &Rec) -> Option<(f32, f32, String)> {
     let props = fopt(r);
-    // Arrays follow the fixed part, in the order of their properties; their value is their size.
-    let mut at = props.len() * 6;
-    let (mut verts, mut segs) = (None, None);
-    for (i, &(id, v)) in props.iter().enumerate() {
-        if u16_at(r.body, i * 6) & 0x8000 == 0 {
-            continue;
-        }
-        let data = r.body.get(at..at.saturating_add(v as usize)).unwrap_or(&[]);
-        at = at.saturating_add(v as usize);
-        match id {
-            0x0145 => verts = Some(data),
-            0x0146 => segs = Some(data),
-            _ => {}
-        }
-    }
-    let (verts, segs) = (verts?, segs?);
+    let arrays = complex(r);
+    let array = |id: u16| arrays.iter().rfind(|a| a.0 == id).map(|a| a.1);
+    let (verts, segs) = (array(0x0145)?, array(0x0146)?);
     let geo = |id: u16, dflt: i32| props.iter().find(|p| p.0 == id).map_or(dflt, |p| p.1 as i32) as f32;
     let (l, t) = (geo(0x0140, 0), geo(0x0141, 0));
     let (w, h) = (geo(0x0142, 21600) - l, geo(0x0143, 21600) - t);
@@ -489,6 +513,17 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                             if c.ty == 0xF00B {
                                 s.path = freeform(&c);
                             }
+                            for (id, data) in complex(&c) {
+                                let text = || {
+                                    let units: Vec<u16> = data.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|c| *c != 0).collect();
+                                    String::from_utf16_lossy(&units)
+                                };
+                                match id {
+                                    0x00C0 => s.art.text = text(),
+                                    0x00C5 => s.art.font = text(),
+                                    _ => {}
+                                }
+                            }
                             for (id, v) in fopt(&c) {
                                 match id {
                                     0x0004 => s.rot = (v as i32 as f32 / 65536.0).rem_euclid(360.0),
@@ -496,6 +531,15 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0085 => s.no_wrap = v == 2,
                                     0x0087 => s.text_anchor = v,
                                     0x00BF if v & 0x0002_0000 != 0 => s.fit_to_text = v & 0x02 != 0,
+                                    0x00C2 => s.art.align = Some(v),
+                                    0x00C3 => s.art.size = Some(v),
+                                    0x00C4 => s.art.spacing = Some(v),
+                                    0x00FF => s.art.flags = v,
+                                    0x0180 => s.art.fill_type = v,
+                                    0x0183 => s.art.fill_back = Some(v),
+                                    0x0186 => s.art.fill_picture = v != 0,
+                                    0x018B => s.art.fill_angle = v as i32,
+                                    0x018C => s.art.fill_focus = v as i32,
                                     0x0182 => s.fill_opacity = v,
                                     0x01CE => s.dash = dash(v),
                                     0x01D0 => s.head_end = arrow(v),
