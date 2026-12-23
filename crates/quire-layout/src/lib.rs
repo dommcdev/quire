@@ -125,6 +125,8 @@ pub struct Page {
     pub margin_right: f32,
     pub margin_top: f32,
     pub margin_bottom: f32,
+    /// The body's top and bottom, which a tall header or footer pushes in from the margins.
+    pub body: (f32, f32),
     /// Body coordinates run down the page, then left: (x,y) paints at (w-y,x).
     pub vertical: bool,
     /// Body items (paragraphs, tables, footnotes) in paint order.

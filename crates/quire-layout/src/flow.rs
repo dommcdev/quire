@@ -396,6 +396,10 @@ pub(crate) struct Frame {
     pub mr: f32,
     pub mt: f32,
     pub mb: f32,
+    /// The body's top and bottom, which its header and footer can push in: drawings placed by the
+    /// top and bottom margins go by these, floating tables and frames by the margins (measured in
+    /// Word).
+    pub body: (f32, f32),
     pub ox: f32,
     pub oy: f32,
     /// Left and right edges of the body column containing a table.
@@ -731,6 +735,29 @@ fn object_room(obj: &Inline, w: f32, h: f32) -> [f32; 4] {
     }
 }
 
+/// The room an aligned VML shape takes beyond its box, or that box on its side: up to the bounds of
+/// what's drawn, outline included but not its shadow, in whole pixels of 0.75pt (measured in Word).
+fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> Option<[f32; 4]> {
+    let [part] = &d.parts[..] else { return None };
+    if !d.is_vml() {
+        return None;
+    }
+    let mut part = part.clone();
+    if let Some(path) = part.effects.text_path.clone() {
+        part.geom = eng.shaper.text_path_outlines(doc, &part, &path, w, h)?;
+    }
+    let (sw, sh) = if d.on_side() { (h, w) } else { (w, h) };
+    let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
+    let mut room = [0.0f32; 4];
+    for p in crate::geom::part_paths(&part, w, h).iter().flatten().flat_map(|c| &c.points) {
+        let past = [(w - sw) / 2.0 - p[0], (h - sh) / 2.0 - p[1], p[0] - (w + sw) / 2.0, p[1] - (h + sh) / 2.0];
+        for i in 0..4 {
+            room[i] = room[i].max(((past[i] + half - 0.01) / 0.75).ceil() * 0.75);
+        }
+    }
+    Some(room)
+}
+
 /// The widest of a paragraph's floats that text wraps around and that stay in its table cell,
 /// effects included: an autofit column is at least that wide, wherever they're placed in it
 /// (measured in Word).
@@ -997,9 +1024,9 @@ fn floating_images(
         } else {
             match a.rel_y {
                 AnchorRel::Page => (page_inset, fr.h - page_inset),
-                AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
-                AnchorRel::StartMargin => (0.0, fr.mt),
-                AnchorRel::EndMargin => (fr.h - fr.mb, fr.h),
+                AnchorRel::Margin => fr.body,
+                AnchorRel::StartMargin => (0.0, fr.body.0),
+                AnchorRel::EndMargin => (fr.body.1, fr.h),
                 _ => (para_top, para_top),
             }
         };
@@ -1038,12 +1065,22 @@ fn floating_images(
         let off_y = if a.align_y.is_some() { 0 } else { a.y };
         // Aligned anchors position the outer box including `wp:effectExtent`; before Word 2013,
         // aligning either axis shifts both axes by `effectExtent` (measured in Word).
-        let pad = object_room(obj, w, h);
-        let (effects, on_side) = match obj {
+        let mut pad = object_room(obj, w, h);
+        let (mut effects, on_side) = match obj {
             Inline::Image(img) => (img.adjust.pad, img.adjust.on_side),
             Inline::Shape(s) => (s.pad, s.on_side()),
             _ => ([0.0; 4], false),
         };
+        if (a.align_x.is_some() || a.align_y.is_some())
+            && let Inline::Shape(d) = obj
+            && (a.wrap == Wrap::None || d.parts.first().is_some_and(|p| p.effects.text_path.is_some()))
+            && let Some(spare) = drawn_room(eng, doc, d, w, h)
+        {
+            for i in 0..4 {
+                pad[i] += spare[i] - effects[i];
+            }
+            effects = spare;
+        }
         // (One on its side is aligned by the box it takes then.)
         if on_side && a.align_x.is_some() {
             turned.0 = 0.0;
@@ -1051,8 +1088,10 @@ fn floating_images(
         if on_side && aligned_y.is_some() {
             turned.1 = 0.0;
         }
-        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && aligned_y.is_some()));
-        let eff_y = a.rel_size[1].is_none() && (aligned_y.is_some() || (legacy && a.align_x.is_some()));
+        // (VML aligned to its paragraph has its effects below the top of it.)
+        let inset_y = aligned_y.is_some() || (a.align_y.is_some() && matches!(obj, Inline::Shape(d) if d.is_vml()));
+        let eff_x = a.rel_size[0].is_none() && (a.align_x.is_some() || (legacy && inset_y));
+        let eff_y = a.rel_size[1].is_none() && (inset_y || (legacy && a.align_x.is_some()));
         let mut x = if eff_x {
             place(rx0, rx1, w + pad[0] + pad[2], a.align_x, a.x) + if a.align_x.is_some() { pad[0] } else { effects[0] }
         } else {
@@ -1294,7 +1333,14 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
 pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, layer: (bool, u32)) -> Item {
     let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
     let mut text = Vec::new();
-    for part in &d.parts {
+    let mut outlined: Option<Drawing> = None;
+    for (i, part) in d.parts.iter().enumerate() {
+        if let Some(path) = &part.effects.text_path
+            && let Some(geom) = eng.shaper.text_path_outlines(doc, part, path, part.rect[2] * w, part.rect[3] * h)
+        {
+            outlined.get_or_insert_with(|| (**d).clone()).parts[i].geom = geom;
+            continue;
+        }
         let share = crate::linked::share(eng, doc, part);
         let blocks = share.as_ref().map_or(&part.text, |s| &s.blocks);
         if blocks.is_empty() {
@@ -1356,7 +1402,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                 } else {
                     cy - th / 2.0
                 };
-                let mut items: Vec<Item> = tmp
+                let items: Vec<Item> = tmp
                     .iter()
                     .map(|it| match it {
                         Item::Para(pp) => {
@@ -1369,13 +1415,6 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                     .collect();
                 let vert = if lines == 1 { 1.0 } else { avail.max(1.0) / th };
                 let scale = [iw.max(1.0) / tw, vert];
-                if let Some(grad) = &part.effects.text_gradient {
-                    for item in &mut items {
-                        if let Item::Para(pp) = item {
-                            Arc::make_mut(&mut pp.layout).wordart_gradient(grad, [pp.x - cx, pp.oy - cy], scale, [iw, avail]);
-                        }
-                    }
-                }
                 text.push(ShapeText { items, cx, cy, rot: part.rot, scale, clip: false, bottom: None });
             }
             continue;
@@ -1416,7 +1455,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let bottom = (rot == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height).then_some(oy + avail);
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom });
     }
-    Item::Shape { x, y, w, h, drawing: d.clone(), text, src, front: layer.0, height: layer.1 }
+    Item::Shape { x, y, w, h, drawing: outlined.map_or_else(|| d.clone(), Arc::new), text, src, front: layer.0, height: layer.1 }
 }
 
 /// Normalized vertical envelope `(top, bottom)` in `0..=1` of the shape's height and optional
@@ -1495,12 +1534,13 @@ fn curved_text(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &str, (
     let paras: Vec<&Paragraph> = part.text.iter().filter_map(|b| b.as_para()).collect();
     let Some(p) = paras.first().copied() else { return Vec::new() };
     let base_warp = warp.trim_end_matches("Pour");
-    if part.is_vml_arch() || part.follows_path() {
+    if part.follows_path() {
         // Turned about the shape's centre with the shape.
         let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let (sn, cs) = part.rot.to_radians().sin_cos();
-        let letters = if part.is_vml_arch() { eng.shaper.arch_letters(doc, part, pw, ph) } else { eng.shaper.path_letters(doc, part, pw, ph) };
-        return letters
+        return eng
+            .shaper
+            .path_letters(doc, part, pw, ph)
             .into_iter()
             .map(|l| {
                 let (dx, dy) = (px + l.x - cx, py + l.y - cy);
@@ -2846,7 +2886,7 @@ impl<'a> Paginator<'a> {
             for it in &mut items {
                 if let Item::Shape { drawing, src: Some(src), .. } = it
                     && drawing.anchor.is_none()
-                    && drawing.is_dml_shape()
+                    && (drawing.is_dml_shape() || drawing.is_vml_shape())
                 {
                     let top = tops.iter().find(|t| t.0 == src.path).map_or(0.0, |t| t.1);
                     *it = offset(it, 0.0, -up - top);
@@ -3054,6 +3094,7 @@ impl<'a> Paginator<'a> {
                 margin_right: ml,
                 margin_top: 36.0,
                 margin_bottom: 36.0,
+                body: (36.0, 100_000_000.0 - 36.0),
                 ..Default::default()
             };
             self.out.pages.push(page);
@@ -3113,7 +3154,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
+        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body: (pt(mt), h - pt(mb)), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -3180,6 +3221,7 @@ impl<'a> Paginator<'a> {
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.
         page.vertical = self.vertical;
+        page.body = (top, bottom);
         if page.vertical {
             page.margin_top = top;
             page.margin_bottom = h - bottom;
@@ -3230,7 +3272,7 @@ impl<'a> Paginator<'a> {
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
         let grid = crate::DocGrid { line: 0.0, char_space: self.grid.char_space, char_pitch: 0.0 };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
     /// The areas text `span` tall from the current y down keeps clear of, `down` further down in
@@ -5308,7 +5350,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -5317,7 +5359,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;

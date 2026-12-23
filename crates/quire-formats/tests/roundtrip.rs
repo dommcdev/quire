@@ -1822,7 +1822,8 @@ fn vml_wordart_shape_type_names_its_warp() {
     let Inline::Shape(sh) = &p.objects[0] else {
         panic!("expected WordArt shape")
     };
-    assert_eq!(sh.parts[0].warp.as_deref(), Some("textArchUp"));
+    let path = sh.parts[0].effects.text_path.as_ref().expect("a text path");
+    assert!(path.runs_along() && path.fit);
     // Word sizes the text to the arch, and an unpositioned shape is in line with the text.
     assert!(sh.parts[0].fit_text && sh.anchor.is_none());
 }
