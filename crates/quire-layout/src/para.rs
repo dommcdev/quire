@@ -1032,7 +1032,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
         retried_line = false;
-        last_h = height;
+        // From Word 2013 on the leading below a line may run into an object (measured in Word).
+        last_h = if geom.legacy { height } else { height.min(baseline + desc) };
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;

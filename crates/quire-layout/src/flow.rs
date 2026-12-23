@@ -328,7 +328,7 @@ impl Frame {
 }
 
 /// An area text keeps clear of, in page points; `full` clears the whole width (top and bottom).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Excl {
     x0: f32,
     y0: f32,
@@ -568,6 +568,30 @@ pub(crate) struct PlacedFloat {
     x1: f32,
     y1: f32,
     allow_overlap: bool,
+}
+
+/// What the block being placed put on the page for text to wrap around: a paragraph's floating
+/// objects, a frame or a floating table.
+#[derive(Clone)]
+struct Raised {
+    block: usize,
+    page: usize,
+    /// A frame's or table's corner.
+    at: (f32, f32),
+    excl: Vec<Excl>,
+    /// A paragraph's objects.
+    items: Vec<Item>,
+    placed: Vec<PlacedFloat>,
+}
+
+/// Where layout can start again to have text wrap around a float anchored below it.
+#[derive(Clone)]
+struct Restart {
+    block: usize,
+    col: usize,
+    carry: Option<Prev>,
+    open_box: Option<(Borders, f32)>,
+    at: Checkpoint,
 }
 
 /// How wide a text box whose lines don't wrap is with text up to `room` points wide.
@@ -2121,10 +2145,19 @@ struct Paginator<'a> {
     overflowed: bool,
     /// While balancing columns: the bottom they share.
     balance: Option<f32>,
+    /// Placing a section whose columns are balanced.
+    balancing: bool,
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
     /// Placed floating objects on this page, for `allowOverlap="0"` collision avoidance.
     placed_floats: Vec<PlacedFloat>,
+    /// Floats the text above their anchor wraps around too, placed before their page's text.
+    raised: Vec<(Raised, Restart)>,
+    /// What the last block placed (see [`Raised`]).
+    last_float: Option<Raised>,
+    /// Blocks that wrapping the text above their float would push off the page: they leave it, and
+    /// its text is as it was without them (measured in Word).
+    pushed: Vec<(usize, usize)>,
     /// Next line number to assign when `sect.line_numbers` is active.
     line_num: u32,
     /// When set, lay out onto a single continuous page of this width (pt) without page breaks.
@@ -2134,6 +2167,7 @@ struct Paginator<'a> {
     stopped_early: bool,
 }
 
+#[derive(Clone)]
 struct Checkpoint {
     pages: usize,
     tables: usize,
@@ -2322,7 +2356,42 @@ impl<'a> Paginator<'a> {
     fn place_range(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let doc = self.doc;
         let mut i = range.start;
-        while i < range.end {
+        // Text wraps around a float wherever its anchor is on the page (measured in Word), so one
+        // that reaches above its anchor has the page laid out again from `restart`, the last block
+        // that started before it.
+        let raising = self.pageless_w.is_none() && self.balance.is_none() && self.sect.v_align().is_none_or(|v| v == "top") && !self.balancing && doc.body[range.clone()].iter().any(|b| self.may_rise(b));
+        let mut restart: Option<Restart> = None;
+        let mut block_start: Option<Restart> = None;
+        let mut placed: Option<usize> = None;
+        while i < range.end || raising && placed.is_some() {
+            if raising {
+                if let Some(b) = placed.take()
+                    && let Some(from) = self.raise(b, restart.as_ref())
+                {
+                    self.restore(&from.at, counter);
+                    self.col = from.col.min(self.cols.len() - 1);
+                    (self.col_x, self.col_w) = self.cols[self.col];
+                    (self.carry, self.open_box) = (from.carry.clone(), from.open_box.clone());
+                    self.raise_floats();
+                    i = from.block;
+                    block_start = Some(from.clone());
+                    restart = Some(from);
+                }
+                if i >= range.end {
+                    break;
+                }
+                if block_start.as_ref().is_none_or(|b| b.at.pages != self.out.pages.len()) {
+                    restart = block_start.take();
+                }
+                let here = Restart { block: i, col: self.col, carry: self.carry.clone(), open_box: self.open_box.clone(), at: self.checkpoint(counter) };
+                restart.get_or_insert_with(|| here.clone());
+                block_start = Some(here);
+                self.last_float = None;
+                placed = Some(i);
+                if !self.at_top && self.pushed.contains(&(i, self.out.pages.len())) {
+                    self.advance(eng, false);
+                }
+            }
             if let Some(lim) = self.max_pages
                 && self.out.pages.len() > lim
             {
@@ -2436,6 +2505,74 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// Whether `block` may be, or have, a float that reaches above its anchor.
+    fn may_rise(&self, block: &Block) -> bool {
+        if let Some(tf) = TextFrame::of_block(self.doc, block, self.styles_have_frames) {
+            return tf.wrap != "none" && !tf.in_line() && (tf.v_anchor != "text" || tf.y < 0.0);
+        }
+        match block {
+            Block::Para(p) => p.objects.iter().any(|o| {
+                let a = match o {
+                    Inline::Image(i) => i.anchor.as_ref(),
+                    Inline::Shape(d) => d.anchor.as_ref(),
+                    _ => None,
+                };
+                a.is_some_and(|a| a.wrap != Wrap::None && (a.y < 0 || !matches!(a.rel_y, AnchorRel::Column | AnchorRel::Paragraph)))
+            }),
+            Block::Table(t) => t.props.float.as_ref().is_some_and(|f| f.v_anchor != AnchorRel::Paragraph || f.y < 0),
+        }
+    }
+
+    /// The float of `block` placed before the text of the current page.
+    fn raised(&self, block: u32) -> Option<&Raised> {
+        self.raised.iter().map(|r| &r.0).find(|f| f.block == block as usize && f.page == self.out.pages.len())
+    }
+
+    /// Has the text of the page being started wrap around the floats anchored further down it.
+    fn raise_floats(&mut self) {
+        for f in self.raised.iter().map(|r| &r.0).filter(|f| f.page == self.out.pages.len()) {
+            for e in &f.excl {
+                if !self.excl.contains(e) {
+                    self.excl.push(*e);
+                }
+            }
+        }
+    }
+
+    /// Where to lay the page out again from now that `block` is placed, for the text above its
+    /// float to wrap around it. `from` is where the page's text starts.
+    fn raise(&mut self, block: usize, from: Option<&Restart>) -> Option<Restart> {
+        let float = self.last_float.take().filter(|f| !f.excl.is_empty())?;
+        if let Some(k) = self.raised.iter().position(|(f, _)| f.block == block) {
+            if float.page <= self.raised[k].0.page {
+                return None;
+            }
+            // Wrapping pushed the anchor off the page.
+            let (f, from) = self.raised.remove(k);
+            self.pushed.push((block, f.page));
+            return Some(from);
+        }
+        let from = from.filter(|r| r.at.pages <= float.page && r.block < block && !self.pushed.iter().any(|p| p.0 == block))?;
+        let after = legacy(self.doc);
+        let doc = self.doc;
+        let above = self.out.pages[float.page - 1].items.iter().any(|it| {
+            let Item::Para(pp) = it else { return false };
+            let k = pp.path[0] as usize;
+            if pp.story != Story::Body || k >= block || k < from.block || pp.lines.is_empty() || matches!(&doc.body[k], Block::Table(t) if t.props.float.is_some()) {
+                return false;
+            }
+            let lines = &pp.layout.lines;
+            let (first, last) = (&lines[pp.lines.start as usize], &lines[pp.lines.end as usize - 1]);
+            let (top, bottom) = (pp.oy + first.top, pp.oy + last.top + last.height + if after { pp.layout.geom.after } else { 0.0 });
+            float.excl.iter().any(|e| e.wrap_bottom() > top && e.y0 < bottom && (e.full || e.x0 < pp.x + pp.layout.width && e.x1 > pp.x))
+                && TextFrame::of_block(doc, &doc.body[k], self.styles_have_frames).is_none()
+        });
+        above.then(|| {
+            self.raised.push((float, from.clone()));
+            from.clone()
+        })
+    }
+
     /// Places the text frame made of body paragraphs `range` (see [`TextFrame`]): laid out at the
     /// frame's width, positioned against its anchors, with body text wrapping around it. It takes
     /// no space in the flow itself.
@@ -2509,7 +2646,8 @@ impl<'a> Paginator<'a> {
         while let Some(e) = self.excl.iter().find(|e| e.full && e.y0 <= flow_y && flow_y < e.y1 && e.x0 < self.col_x + self.col_w && self.col_x < e.x1) {
             flow_y = e.y1;
         }
-        let (x, y) = tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y);
+        let raised = self.raised(range.start as u32).map(|f| f.at);
+        let (x, y) = raised.unwrap_or_else(|| tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y));
         let (reach_l, reach_r) = frame_reach(&items, width);
         for mut it in items {
             let (mut dx, mut dy) = (x, y);
@@ -2533,22 +2671,37 @@ impl<'a> Paginator<'a> {
             self.push(offset(&it, dx, dy));
         }
         if tf.wrap != "none" {
-            self.excl.push(Excl {
+            let excl = Excl {
                 x0: x - tf.h_space - reach_l,
                 y0: y - tf.v_space,
                 x1: x + width + tf.h_space + reach_r,
                 y1: y + h + tf.v_space,
                 full: tf.wrap == "notBeside",
                 side: WrapSide::BothSides,
-               poly: false,
-           });
+                poly: false,
+            };
+            self.wrap_around(range.start as u32, (x, y), excl);
         }
         self.at_top = false;
+    }
+
+    /// Has text wrap around `excl`, a frame or floating table of `block` placed `at`.
+    fn wrap_around(&mut self, block: u32, at: (f32, f32), excl: Excl) {
+        if self.raised(block).is_none() {
+            self.excl.push(excl);
+        }
+        self.last_float.get_or_insert(Raised { block: block as usize, page: self.out.pages.len(), at, excl: vec![excl], items: Vec::new(), placed: Vec::new() });
     }
 
     /// Places a multi-column section that ends at a continuous break with its columns balanced:
     /// the shortest column height that keeps it on this page.
     fn place_balanced(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
+        self.balancing = true;
+        self.place_columns(eng, range, counter);
+        self.balancing = false;
+    }
+
+    fn place_columns(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let mut start = self.checkpoint(counter);
         self.place_range(eng, range.clone(), counter);
         let fits_page = self.out.pages.len() == start.pages;
@@ -2846,6 +2999,7 @@ impl<'a> Paginator<'a> {
         self.excl.clear();
         self.excl.extend(hf_excl);
         self.placed_floats.clear();
+        self.raise_floats();
         if let Some(ln) = self.sect.line_numbers
             && (ln.restart == LineNumberRestart::NewPage || self.line_num == 0)
         {
@@ -2865,7 +3019,24 @@ impl<'a> Paginator<'a> {
     #[allow(clippy::too_many_arguments)]
     fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
-        floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+        if let Some(f) = self.raised(path[0]).cloned() {
+            floats.extend_from_slice(&f.items);
+            self.placed_floats.extend_from_slice(&f.placed);
+            self.last_float = Some(f);
+        } else {
+            let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
+            floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            if self.excl.len() > marks.0 {
+                self.last_float = Some(Raised {
+                    block: path[0] as usize,
+                    page: self.out.pages.len(),
+                    at: (0.0, 0.0),
+                    excl: self.excl[marks.0..].to_vec(),
+                    items: floats[marks.1..].to_vec(),
+                    placed: self.placed_floats[marks.2..].to_vec(),
+                });
+            }
+        }
         if self.excl.is_empty() {
             return base.clone();
         }
@@ -4422,6 +4593,10 @@ impl<'a> Paginator<'a> {
         }
         let x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         let d = f.dist.map(pt);
+        let block = path[0];
+        if let Some(raised) = self.raised(block) {
+            y0 = raised.at.1;
+        }
         // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
         // rows together even when they extend into the bottom margin, splitting remaining rows onto
         // the next page; text-anchored tables and Word 2013+ split at `self.bottom`.
@@ -4439,7 +4614,7 @@ impl<'a> Paginator<'a> {
                 }
                 y += row.height;
             }
-            self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+            self.wrap_around(block, (x, y0), Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
             let pg = self.page_no();
             self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
             return;
@@ -4457,7 +4632,7 @@ impl<'a> Paginator<'a> {
                 placed_any && y + row.height > self.bottom + EPS
             };
             if split_here {
-                self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+                self.wrap_around(block, (x, seg_top), Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
                 self.advance(eng, false);
@@ -4478,7 +4653,7 @@ impl<'a> Paginator<'a> {
             y += row.height;
             placed_any = true;
         }
-        self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+        self.wrap_around(block, (x, seg_top), Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
     }
@@ -4637,8 +4812,12 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         max_y: 0.0,
         overflowed: false,
         balance: None,
+        balancing: false,
         excl: Vec::new(),
         placed_floats: Vec::new(),
+        raised: Vec::new(),
+        last_float: None,
+        pushed: Vec::new(),
         line_num: 0,
         pageless_w,
         max_pages,
