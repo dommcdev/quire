@@ -193,7 +193,7 @@ fn write_blocks(doc: &Document, blocks: &[Block], out: &mut String) {
                             continue;
                         }
                         let span = if c.span() > 1 { format!(" colspan=\"{}\"", c.span()) } else { String::new() };
-                        let bg = c.props.shading.map(|s| format!("background-color:{};", css_color(s))).unwrap_or_default();
+                        let bg = c.props.shading.flatten().map(|s| format!("background-color:{};", css_color(s))).unwrap_or_default();
                         write!(out, "<td{span} style=\"border:1px solid #000;padding:4pt;{bg}\">").ok();
                         write_blocks(doc, &c.blocks, out);
                         out.push_str("</td>");

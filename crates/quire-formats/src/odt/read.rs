@@ -218,7 +218,7 @@ impl Reader<'_> {
             }
         }
         if let Some(c) = s.child("style:table-cell-properties") {
-            o.cell.shading = c.attr("fo:background-color").and_then(parse_color);
+            o.cell.shading = c.attr("fo:background-color").and_then(parse_color).map(Some);
             let all = c.attr("fo:border").and_then(border_of);
             o.cell.borders = Borders {
                 top: c.attr("fo:border-top").and_then(border_of).or(all),
@@ -1091,6 +1091,12 @@ impl Reader<'_> {
         }
         // Tables default to a thin grid in LibreOffice; borders live on cells.
         let mut props = tstyle.table.clone();
+        // DOCX tables have no background of their own that shows: it's the cells'.
+        if let Some(c) = props.shading.take() {
+            for cell in rows.iter_mut().flat_map(|r| &mut r.cells) {
+                cell.props.shading.get_or_insert(Some(c));
+            }
+        }
         props.cell_margins = Margins { left: Some(100), right: Some(100), top: Some(0), bottom: Some(0) };
         Some(Table { props, grid, rows, rev: next_rev() })
     }

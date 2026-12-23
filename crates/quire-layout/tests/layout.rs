@@ -718,14 +718,14 @@ fn paragraph_borders_pad_and_join() {
     assert!((ys[1] - plain[1] - 5.0).abs() < 0.1, "{ys:?} {plain:?}");
     assert!((ys[2] - plain[2] - 14.0).abs() < 0.1, "{ys:?} {plain:?}");
     assert!((ys[3] - plain[3] - 19.0).abs() < 0.1, "{ys:?} {plain:?}");
-    // Two horizontal dashed edges per paragraph (top or between, and the bottom), in pieces.
     let horizontal = items
         .iter()
-        .filter(|i| matches!(i, Item::Line { w, h, .. } if w > h))
+        .filter(|i| matches!(i, Item::Line { w, .. } if *w > 10.0))
         .count();
     assert_eq!(horizontal, 3, "top, between and bottom");
     assert!(dashes(0.0, 0.0, 100.0, 1.0, BorderStyle::Dashed).len() > 10);
-    // The shading runs from the top border down through the gap to the bottom one.
+    // The shading runs from the top border down through the gap to the bottom one, but not behind
+    // the between line.
     let shade: Vec<(f32, f32)> = items
         .iter()
         .filter_map(|i| {
@@ -736,7 +736,8 @@ fn paragraph_borders_pad_and_join() {
             }
         })
         .collect();
-    assert_eq!(shade.len(), 2);
+    assert_eq!(shade.len(), 3);
+    assert!((shade[2].0 - shade[1].0 - shade[1].1 - 1.0).abs() < 0.01, "{shade:?}");
     assert!(
         (shade[0].0 + shade[0].1 - shade[1].0).abs() < 0.5,
         "{shade:?}"
@@ -2068,7 +2069,7 @@ fn table_autofit_and_cnf_style_layout() {
     ts.table = Some(TableProps::default());
     ts.table_cond.push(TableCond {
         kind: Some(CondKind::FirstRow),
-        shading: Some(Rgb(0x112233)),
+        shading: Some(Some(Rgb(0x112233))),
         ..Default::default()
     });
     let mut styles = d.styles.styles.clone();
@@ -4114,7 +4115,8 @@ fn symbol_bullet_label_takes_the_original_glyph_width() {
 }
 
 /// Paragraphs joined in one border box sit apart by the between line's width and its padding
-/// both above and below it, and top/between/bottom lines run across the side borders (Word).
+/// both above and below it. Top and bottom lines run across the side borders, the one between
+/// stays inside them (Word).
 #[test]
 fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     let mut eng = Engine::new();
@@ -4132,7 +4134,10 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
     let line_h = 12.65;
     assert!((tops[1] - tops[0] - (line_h + 1.0 + 2.0 * 3.0)).abs() < 0.1, "{tops:?}");
     let lines: Vec<(f32, f32)> = l.pages[0].items.iter().filter_map(|i| if let Item::Line { x, w, h, .. } = i { (*h < 2.0 && *w > 10.0).then_some((*x, *w)) } else { None }).collect();
-    assert!(lines.iter().all(|&(x, _)| (x - (72.0 - 5.0 - 1.5)).abs() < 0.01), "horizontal lines start at the left border's outer edge: {lines:?}");
+    let outer = 72.0 - 5.0 - 1.5;
+    let mut starts: Vec<f32> = lines.iter().map(|l| l.0 - outer).collect();
+    starts.sort_by(f32::total_cmp);
+    assert!(starts.iter().zip([0.0, 0.0, 1.0]).all(|(a, b)| (a - b).abs() < 0.01) && starts.len() == 3, "{lines:?}");
 }
 
 /// A line referencing two notes where only the first fits stays on the page: a second note

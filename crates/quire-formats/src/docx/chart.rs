@@ -110,7 +110,7 @@ fn rich_text(e: &El) -> String {
     ts.iter().map(|t| t.text()).collect()
 }
 
-/// Whether a title takes no room, as it does unless it says otherwise.
+/// Whether a title or legend takes no room, as it does unless it says otherwise.
 fn overlays(title: &El) -> bool {
     val(title, "c:overlay").is_none_or(|v| v != "0")
 }
@@ -638,33 +638,37 @@ fn nice_axis(lo: f64, hi: f64) -> (f64, f64, f64) {
 
 /// Excel's automatic value axis: from zero unless the data sit in the top sixth of their range
 /// (then half the data's spread below them), a 5% headroom above, and the finest 1-2-5 major unit
-/// whose labels fit the axis length `len` (points) — about 2.2 label heights apiece.
-fn excel_axis(lo: f64, hi: f64, len: f32) -> (f64, f64, f64) {
+/// that makes at most `fit` intervals (see [`interval_fit`]). A 3-D chart has no headroom (`head`).
+fn excel_axis(lo: f64, hi: f64, fit: usize, head: f64) -> (f64, f64, f64) {
     let (mut min, max) = if lo >= 0.0 && hi > 0.0 {
         let min = if hi > lo && (hi - lo) / hi <= 1.0 / 6.0 + 1e-12 { lo - (hi - lo) / 2.0 } else { 0.0 };
-        (min, hi + 0.05 * (hi - min))
+        (min, hi + head * (hi - min))
     } else if hi <= 0.0 && lo < 0.0 {
         let max = if hi > lo && (hi - lo) / -lo <= 1.0 / 6.0 + 1e-12 { hi + (hi - lo) / 2.0 } else { 0.0 };
-        (lo - 0.05 * (max - lo), max)
+        (lo - head * (max - lo), max)
     } else {
-        (lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
+        (lo - head * (hi - lo), hi + head * (hi - lo))
     };
     if lo >= 0.0 && min < 0.0 {
         min = 0.0;
     }
-    match major_unit(min, max, len) {
+    match major_unit(min, max, fit) {
         Some(step) => ((min / step + 1e-9).floor() * step, (max / step - 1e-9).ceil() * step, step),
         None => nice_axis(lo, hi),
     }
 }
 
-/// The least length an interval of a value axis gets.
-const AXIS_STEP: f32 = 9.0 * 2.2;
+/// How many intervals an automatic value axis may have at most in a chart `room` points tall (wide
+/// for a horizontal axis) without its titles and legend: one per `each` points after `ends` of them
+/// and the chart's margins, up to 10, however much of that the plot takes (measured in Word).
+fn interval_fit(room: f32, each: f32, ends: f32) -> usize {
+    ((room - 22.0) / each - ends).floor().clamp(1.0, 10.0) as usize
+}
 
-/// The finest 1-2-5 major unit whose labels fit an axis of `len` points from `min` to `max`.
-fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
+/// The finest 1-2-5 major unit that makes at most `fit` intervals from `min` to `max`.
+fn major_unit(min: f64, max: f64, fit: usize) -> Option<f64> {
     let span = (max - min).max(1e-12);
-    let fit = ((len / AXIS_STEP).floor() as f64).max(1.0);
+    let fit = fit as f64;
     let mut mag = 10f64.powf((span / fit).log10().floor() - 1.0);
     for _ in 0..40 {
         for k in [1.0, 2.0, 5.0] {
@@ -679,16 +683,24 @@ fn major_unit(min: f64, max: f64, len: f32) -> Option<f64> {
     None
 }
 
-fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, len: f32) -> (f64, f64, f64) {
-    let (auto_min, auto_max, auto_step) = excel_axis(lo, hi, len);
+fn axis_scale(lo: f64, hi: f64, ax: Option<&El>, fit: usize, head: f64) -> (f64, f64, f64) {
+    let (auto_min, auto_max, auto_step) = excel_axis(lo, hi, fit, head);
     let Some(ax) = ax else { return (auto_min, auto_max, auto_step) };
     let exp_min = ax.child("c:scaling").and_then(|s| val(s, "c:min")).and_then(|v| v.parse::<f64>().ok());
     let exp_max = ax.child("c:scaling").and_then(|s| val(s, "c:max")).and_then(|v| v.parse::<f64>().ok());
     let exp_unit = val(ax, "c:majorUnit").and_then(|v| v.parse::<f64>().ok()).filter(|&u| u > 0.0);
+    // Below a fixed maximum the minimum is that of data reaching up to it (measured in Word).
+    let auto_min = match exp_max {
+        Some(max) if lo >= 0.0 && max > lo => {
+            let min = if (max - lo) / max <= 1.0 / 6.0 + 1e-12 { (lo - (max - lo) / 2.0).max(0.0) } else { 0.0 };
+            major_unit(min, max, fit).map_or(auto_min, |step| (min / step + 1e-9).floor() * step)
+        }
+        _ => auto_min,
+    };
     let vmin = exp_min.unwrap_or(auto_min);
     let vmax = exp_max.unwrap_or(auto_max).max(vmin + 1e-9);
     // A fixed range keeps Excel's automatic major unit for its length.
-    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, len).unwrap_or(auto_step) } else { auto_step });
+    let step = exp_unit.unwrap_or_else(|| if exp_min.is_some() || exp_max.is_some() { major_unit(vmin, vmax, fit).unwrap_or(auto_step) } else { auto_step });
     (vmin, vmax, step)
 }
 
@@ -1169,9 +1181,8 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
     if matches!(kind, Kind::Col | Kind::Area) {
         for g in groups.iter().skip(1).filter(|g| matches!(g.name.as_str(), "c:lineChart" | "c:line3DChart")) {
             let more = read_series(g, Kind::Line, series.len() + overlay.len());
-            // A deleted axis leaves its lines to the columns'.
-            let kept = |id: &str| plot.children_named("c:valAx").any(|a| val(a, "c:axId").as_deref() == Some(id) && val(a, "c:delete").is_none_or(|v| v != "1"));
-            let second = val_axis(g).is_some_and(|id| val_axis(group).is_some_and(|own| own != id) && kept(&id));
+            let gone = |id: &str| plot.children_named("c:valAx").any(|a| val(a, "c:axId").as_deref() == Some(id) && val(a, "c:delete").is_some_and(|v| v == "1"));
+            let second = val_axis(g).is_some_and(|id| val_axis(group).as_ref() != Some(&id) && !gone(&id));
             secondary.extend(std::iter::repeat_n(second, more.len()));
             overlay.extend(more);
         }
@@ -1259,8 +1270,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
         entries.reverse();
     }
     let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, base_size);
-    // (Its right margin is a hair narrower than Word's.)
-    let mut plot_box = [MARGIN, top, w - MARGIN - 10.75, h - top - MARGIN];
+    let mut plot_box = [MARGIN, top, w - 2.0 * MARGIN, h - top - MARGIN];
     if legend.is_some() && !entries.is_empty() {
         let ml = manual(legend);
         let entry_h = if ml.is_some() { lsize * 1.5 } else { line_h(lsize) };
@@ -1289,7 +1299,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             (None, "l") => (10.7, middle, longest),
             _ => (w - 10.0 - longest, middle, longest),
         };
-        let overlay_legend = legend.and_then(|l| val(l, "c:overlay")).is_some_and(|v| v == "1");
+        let overlay_legend = legend.is_some_and(overlays);
         if vertical {
             let mut y = ly;
             for ((name, c, key), row) in entries.iter().zip(&rows) {
@@ -1356,6 +1366,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             }
         }
     }
+    let room_h = plot_box[3] + 2.0 * MARGIN;
     if let Some(m) = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0) {
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
@@ -1365,7 +1376,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             .and_then(|d| d.child("c:txPr"))
             .or_else(|| group_dlbls.and_then(|d| d.child("c:txPr"))),
         color,
-        9.0,
+        base_size,
     );
 
     match kind {
@@ -1617,15 +1628,20 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             };
             let (asize, a_ink) = label_style(val_ax);
             let (csize, c_ink) = label_style(if kind == Kind::Scatter { x_ax } else { cat_ax });
-            // The value axis runs along the plot's height (its width for bar charts). Up the side
-            // it takes two intervals fewer than labels fit between the chart's margins.
-            let axis_len = if horizontal {
-                pw * 0.5 * 9.0 / asize
-            } else {
-                let room = if auto_plot { ph - foot_title.as_ref().filter(|t| !t.overlay).map_or(0.0, |t| t.extent()[1] + 6.0) } else { ph + 12.2 };
-                (((room / line_h(asize)).floor() - 2.0).clamp(1.0, 10.0) + 0.02) * AXIS_STEP
+            // A vertical axis has a line of text for each interval, and a horizontal one 4 em or 1.25
+            // times its widest label.
+            let deep = group.name.contains("3D");
+            let head = if deep { 0.0 } else { 0.05 };
+            let room_h = room_h - foot_title.as_ref().filter(|t| !t.overlay).map_or(0.0, |t| t.extent()[1] + 6.0);
+            // (The depth of a 3-D chart takes room too.)
+            let fit_v = if deep { interval_fit(room_h, line_h(asize) * 1.18, 4.3) } else { interval_fit(room_h, line_h(asize), 2.0) };
+            let fit_h = |lo: f64, hi: f64, ax: Option<&El>, code: Option<&str>| {
+                let fit = |each: f32| interval_fit(w, each, 0.0);
+                let (min, max, step) = axis_scale(lo, hi, ax, fit(asize * 4.0), head);
+                let widest = [min, max, max - step].iter().map(|v| fmt_num_fmt(*v, step, code).chars().count()).max().unwrap_or(1);
+                fit((asize * 4.0).max(widest as f32 * asize * 0.507 * 1.25))
             };
-            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, axis_len);
+            let (vmin2, vmax2, step2) = axis_scale(lo2, if hi2 <= lo2 { lo2 + 1.0 } else { hi2 }, val_ax2, fit_v, head);
             let log_base = val_ax
                 .and_then(|a| a.child("c:scaling"))
                 .and_then(|s| val(s, "c:logBase"))
@@ -1636,6 +1652,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 val_ax.and_then(|a| a.child("c:numFmt")),
                 source_num_fmt.as_deref(),
             );
+            let fit = if horizontal { fit_h(lo, hi, val_ax, num_fmt.as_deref()) } else { fit_v };
             let (vmin, vmax, step, ticks): (f64, f64, f64, Vec<f64>) = if let Some(base) = log_base {
                 let min_pos = series
                     .iter()
@@ -1652,15 +1669,15 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             } else {
                 // A 100%-stacked chart's axis runs exactly to 100%.
                 let (vmin, vmax, step) = if percent && val_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:max")).is_none() {
-                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, axis_len);
+                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, fit, head);
                     (0.0, 100.0, step)
                 } else {
-                    axis_scale(lo, hi, val_ax, axis_len)
+                    axis_scale(lo, hi, val_ax, fit, head)
                 };
                 let mut ts = Vec::new();
                 let mut v = vmin;
                 let mut guard = 0;
-                while v <= vmax + step * 0.5 && guard < 50 {
+                while v <= vmax + step * 1e-6 && guard < 50 {
                     ts.push(v);
                     v += step;
                     guard += 1;
@@ -1804,7 +1821,15 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 let up = if show_vals { (line_h(asize) / 2.0 - 6.0).max(0.0) } else { 0.0 };
                 let title = beyond(&foot_title, false, None);
                 let tall = (ph - up - title).min((ph - up - cat_h) / (1.0 - crossing).max(1e-3)).max(10.0);
-                (px + left, py + up, (pw - left - right).max(10.0), tall)
+                // The depth of 3-D columns, about 0.7 of their width, lowers the plot and moves it
+                // from its labels.
+                let (dx, dy) = if deep && kind == Kind::Col {
+                    let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
+                    (6.0, est_slot / (if stacked { 1.0 } else { series.len() as f32 } + gap) * 0.7)
+                } else {
+                    (0.0, 0.0)
+                };
+                (px + left + dx, py + up + dy, (pw - left - right - dx).max(10.0), (tall - dy).max(10.0))
             };
             // The titles go beyond the labels.
             {
@@ -1959,15 +1984,15 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     }
                     for ((i, name), end) in level.iter().zip(ends) {
                         let (a, b) = (edge(*i).min(edge(end)), edge(*i).max(edge(end)));
-                        let (len, tall) = (b - a, *lines as f32 * line_h(csize));
+                        let len = b - a;
+                        let tall = wrapped(name, csize, len).len() as f32 * line_h(csize);
                         if horizontal {
-                            let cx = px - to + csize * 0.285 + 0.35 + tall / 2.0;
+                            let cx = px - from - csize * 0.89 - 0.45 - tall / 2.0;
                             cv.text(name, cx - len / 2.0, py + (a + b) / 2.0 - tall / 2.0, len, tall, csize, c_ink, false, Align::Center);
                             if let Some(p) = cv.parts.last_mut() {
                                 p.rot = 270.0;
                             }
                         } else {
-                            let tall = wrapped(name, csize, len).len() as f32 * line_h(csize);
                             cv.text(name, px + a, py + ph + from + cat_gap, len, tall, csize, c_ink, false, Align::Center);
                         }
                     }
@@ -2081,7 +2106,8 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                                 x_data_min,
                                 x_data_max,
                                 x_ax,
-                                pw,
+                                fit_h(x_data_min, x_data_max, x_ax, None),
+                                head,
                             );
                             let mut ticks = Vec::new();
                             let mut x = min;
@@ -2390,13 +2416,14 @@ mod tests {
 
     #[test]
     fn excel_automatic_axes() {
-        // (data low, data high, axis length) -> Word's (min, max, major unit), measured.
-        assert_eq!(excel_axis(4.3, 4.3, 200.0), (0.0, 5.0, 0.5));
-        assert_eq!(excel_axis(1.8, 5.0, 200.0), (0.0, 6.0, 1.0));
-        assert_eq!(excel_axis(23.0, 32.0, 200.0), (0.0, 35.0, 5.0));
-        let (lo, hi, step) = excel_axis(5.0, 6.0, 200.0);
+        // (data low, data high, most intervals) -> Word's (min, max, major unit), measured.
+        assert_eq!(excel_axis(4.3, 4.3, 10, 0.05), (0.0, 5.0, 0.5));
+        assert_eq!(excel_axis(1.8, 5.0, 10, 0.05), (0.0, 6.0, 1.0));
+        assert_eq!(excel_axis(23.0, 32.0, 10, 0.05), (0.0, 35.0, 5.0));
+        let (lo, hi, step) = excel_axis(5.0, 6.0, 10, 0.05);
         assert!((lo - 4.4).abs() < 1e-9 && (hi - 6.2).abs() < 1e-9 && (step - 0.2).abs() < 1e-12, "{lo} {hi} {step}");
-        assert_eq!(excel_axis(1.0, 3.0, 60.0), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
+        assert_eq!(excel_axis(1.0, 3.0, 3, 0.05), (0.0, 4.0, 2.0), "a short axis takes fewer, wider steps");
+        assert_eq!(excel_axis(1.8, 5.0, 10, 0.0), (0.0, 5.0, 0.5), "a 3-D chart's reaches just to the data");
         assert_eq!(fmt_num(4.0, 0.5), "4");
         assert_eq!(fmt_num(4.5, 0.5), "4.5");
     }
@@ -2629,7 +2656,7 @@ mod tests {
     }
 
     #[test]
-    fn plot_area_insets_leave_a_quarter_of_a_chart_width_at_the_right() {
+    fn plot_areas_end_11_points_from_the_right() {
         let accents = [0x4472C4FF, 0xED7D31FF, 0xA5A5A5FF, 0xFFC000FF, 0x5B9BD5FF, 0x70AD47FF];
         let none = |_: &El| None;
         // One category, one column, no legend: the column is centred in the single slot and
@@ -2639,7 +2666,7 @@ mod tests {
         let bar = parts.iter().find(|p| matches!(p.geom, Geom::Preset(..)) && p.fill == Some(accents[0])).expect("the column").rect;
         let (slot, centre) = (bar[2] * 2.5, bar[0] + bar[2] / 2.0);
         let right = centre + slot / 2.0;
-        assert!((right - 0.975).abs() < 0.002, "plot right edge at {right} of the chart width");
+        assert!((right - (1.0 - 11.0 / 400.0)).abs() < 0.001, "plot right edge at {right} of the chart width");
     }
 
     #[test]

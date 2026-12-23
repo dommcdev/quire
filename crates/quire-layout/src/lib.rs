@@ -166,7 +166,7 @@ pub fn dashes(x: f32, y: f32, w: f32, h: f32, style: BorderStyle) -> Vec<(f32, f
     let (len, t) = if w >= h { (w, h) } else { (h, w) };
     let (on, off) = match style {
         BorderStyle::Dotted => (t, t),
-        BorderStyle::Dashed => (t * 3.0, t * 2.0),
+        BorderStyle::Dashed => (t * 3.0, t),
         _ => return vec![(x, y, w, h)],
     };
     let (on, off) = (on.max(0.5), off.max(0.5));

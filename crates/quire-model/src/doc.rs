@@ -918,7 +918,8 @@ pub struct CellProps {
     pub diag_down: Option<Border>,
     /// Diagonal cell border from top-right to bottom-left (`w:tr2bl`).
     pub diag_up: Option<Border>,
-    pub shading: Option<Rgb>,
+    /// `Some(None)` takes away the table style's.
+    pub shading: Option<Option<Rgb>>,
     pub v_align: VAlign,
     pub text_dir: TextDirection,
     pub margins: Margins,
@@ -996,6 +997,7 @@ pub struct TableProps {
     pub cell_spacing: Option<Twips>,
     pub cell_margins: Margins,
     pub fixed_layout: bool,
+    /// Kept for round-trip: Word doesn't show it.
     pub shading: Option<Rgb>,
     /// `w:tblLook` flags kept for round-trip and conditional formatting.
     pub look: Option<Arc<str>>,
