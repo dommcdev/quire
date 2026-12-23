@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::props::*;
 
@@ -550,50 +550,65 @@ impl Numbering {
 /// Counts list items in document order and renders labels.
 #[derive(Clone, Default)]
 pub struct Counter {
-    /// Per counting key: current value at each level (`NOT_STARTED` before its first paragraph).
-    counts: FxHashMap<i64, [u32; 9]>,
+    /// Per abstract definition: its instances count together.
+    counts: FxHashMap<i32, [Count; 9]>,
+    /// The instances whose start overrides have had their one go.
+    started: FxHashSet<i32>,
+}
+
+/// Where a list level has got to.
+#[derive(Clone, Copy, Default)]
+struct Count {
+    /// The number labels show.
+    shown: u32,
+    /// The number of the level's next paragraph.
+    next: u32,
+    /// No paragraph has had the number shown.
+    pending: bool,
+}
+
+impl Count {
+    fn restart(start: u32) -> Self {
+        Count { shown: start, next: start, pending: true }
+    }
 }
 
 impl Counter {
     /// Advances the count for a paragraph at `nr` and returns its label (empty for `none`).
+    ///
+    /// The instances of a definition continue each other's count. An instance's start overrides
+    /// apply once, at its first paragraph on a level that has one; after that they only say where
+    /// the levels below its paragraphs start (measured in Word).
     pub fn next(&mut self, numbering: &Numbering, nr: NumRef) -> Option<String> {
         let num = numbering.num(nr.num_id)?;
         // Undefined levels neither draw a label nor advance a valid level's counter.
         let level = numbering.level(nr.num_id, nr.level)?;
         let lvl_ix = nr.level.min(8) as usize;
-        // Instances with start overrides count on their own; others share their definition.
-        let key = if num.overrides.iter().any(|o| o.start.is_some()) {
-            (1i64 << 40) | nr.num_id as i64
-        } else {
-            num.abstract_id as i64
-        };
+        let own: [u32; 9] = std::array::from_fn(|i| numbering.resolved_abstract(num.abstract_id).and_then(|a| a.levels.iter().find(|l| l.ilvl as usize == i)).map_or(1, |l| l.start));
+        // (A redefined level's own start goes before a start override.)
         let starts: [u32; 9] = std::array::from_fn(|i| {
-            numbering
-                .start_override(nr.num_id, i as u8)
-                .or_else(|| numbering.level(nr.num_id, i as u8).map(|l| l.start))
-                .unwrap_or(1)
+            let o = num.overrides.iter().find(|o| o.ilvl as usize == i);
+            o.and_then(|o| o.level.as_ref().map(|l| l.start).or(o.start)).unwrap_or(own[i])
         });
-        let counts = self.counts.entry(key).or_insert([NOT_STARTED; 9]);
-        counts[lvl_ix] = if counts[lvl_ix] == NOT_STARTED { starts[lvl_ix] } else { counts[lvl_ix] + 1 };
+        let counts = self.counts.entry(num.abstract_id).or_insert_with(|| own.map(Count::restart));
+        let applies = numbering.start_override(nr.num_id, nr.level).is_some() && self.started.insert(nr.num_id);
+        let n = if applies { starts[lvl_ix] } else { counts[lvl_ix].next };
+        counts[lvl_ix] = Count { shown: n, next: n.saturating_add(1), pending: false };
         for deeper in lvl_ix + 1..9 {
             let restart = numbering.level(nr.num_id, deeper as u8).and_then(|l| l.restart);
-            if restart.is_none_or(|r| r != 0 && (r as usize) > lvl_ix) {
-                counts[deeper] = NOT_STARTED;
+            if applies || restart.is_none_or(|r| r != 0 && (r as usize) > lvl_ix) {
+                counts[deeper] = Count::restart(starts[deeper]);
             }
         }
-        // Levels above that never started count from their start, as Word shows them.
-        for upper in 0..lvl_ix {
-            if counts[upper] == NOT_STARTED {
-                counts[upper] = starts[upper];
+        // Levels above that never started show their start, and go on from this instance's.
+        for (c, start) in counts[..lvl_ix].iter_mut().zip(starts) {
+            if c.pending {
+                *c = Count { shown: c.shown, next: start.saturating_add(1), pending: false };
             }
         }
-        // Deeper levels not yet started show their start value (a start of 0 is a value).
-        let shown: [u32; 9] = std::array::from_fn(|i| if counts[i] == NOT_STARTED { starts[i] } else { counts[i] });
-        Some(render(numbering, nr.num_id, level, &shown))
+        Some(render(numbering, nr.num_id, level, &counts.map(|c| c.shown)))
     }
 }
-
-const NOT_STARTED: u32 = u32::MAX;
 
 fn render(numbering: &Numbering, num_id: i32, level: &Level, counts: &[u32; 9]) -> String {
     if level.format == NumFormat::Bullet {

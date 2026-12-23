@@ -133,6 +133,8 @@ impl ParaGeom {
 /// A list label to draw at the start of the first line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    /// The list's abstract definition.
+    pub list: i32,
     pub text: Arc<str>,
     pub style: crate::shape::DrawStyle,
     pub width: f32,

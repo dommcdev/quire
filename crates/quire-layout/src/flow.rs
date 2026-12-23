@@ -18,8 +18,8 @@ pub(crate) struct Prev {
     contextual: bool,
     after: f32,
     borders: Borders,
-    /// A list item, and whether its space after is HTML auto spacing.
-    list: bool,
+    /// The list definition it's an item of, and whether its space after is HTML auto spacing.
+    list: Option<i32>,
     after_auto: bool,
 }
 
@@ -141,7 +141,7 @@ fn legacy(doc: &Document) -> bool {
 /// Before Word 2013 (`compatMode < 15`), a paragraph's last line checks float overlap using its
 /// effective space after (unless suppressed by contextual spacing or HTML auto-spacing rules).
 fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_cell_last: bool, style_after: Option<&Arc<str>>) -> f32 {
-    if !legacy(doc) || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto) {
+    if !legacy(doc) || pl.geom.after <= 0.0 || (in_cell_last && pl.geom.after_auto && pl.label.is_none()) {
         return 0.0;
     }
     if pl.geom.contextual {
@@ -154,9 +154,10 @@ fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_c
             return 0.0;
         }
     }
-    if pl.geom.after_auto && pl.label.is_some()
+    if pl.geom.after_auto
+        && let Some(label) = &pl.label
         && let Some(Block::Para(np)) = next
-        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().is_some_and(|nr| nr.num_id != 0)
+        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().and_then(|nr| doc.numbering.num(nr.num_id)).is_some_and(|n| n.abstract_id == label.0.list)
     {
         return 0.0;
     }
@@ -176,8 +177,8 @@ fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     if g.contextual && same {
         before = 0.0;
     }
-    // HTML auto spacing vanishes between list items (Word).
-    let list = pl.label.is_some() && prev.list;
+    // HTML auto spacing vanishes between items of one list definition (measured in Word).
+    let list = pl.label.as_ref().is_some_and(|l| prev.list == Some(l.0.list));
     if list && g.before_auto {
         before = 0.0;
     }
@@ -217,7 +218,8 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
         _ => eng.shaper.label_metrics(&style),
     };
-    Some(Label { text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
+    let list = doc.numbering.num(nr.num_id)?.abstract_id;
+    Some(Label { list, text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
@@ -1890,8 +1892,8 @@ fn layout_unpaged_impl(
                 let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
                 // Nothing comes after a line break that ends a cell with `w:hideMark`.
                 let broken = hide_end && p.text.ends_with(LINE_BREAK);
-                pending_after = if joined || broken || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
-                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
+                pending_after = if joined || broken || framed.is_some() || (pl.geom.after_auto && in_cell && last && pl.label.is_none()) { 0.0 } else { pl.geom.after };
+                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.as_ref().map(|l| l.0.list), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if matches!(story, Story::HeaderFooter(_)) && !in_cell && t.props.float.is_some() => {
                 // A floating table in a header or footer sits at its anchor without inflating the
@@ -2457,15 +2459,15 @@ impl<'a> Paginator<'a> {
                     let g = &pl.geom;
                     if self.at_top {
                         let after = self.carry.as_ref().filter(|_| !self.next_continuous).map_or(0.0, |c| c.after).max(g.after);
-                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: None, after_auto: false });
                     } else if self.next_continuous {
                         // The next section starts below the space after what's here; the mark's own
                         // only takes from the next paragraph's space before (measured in Word).
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, borders: g.borders, list: false, after_auto: false });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, borders: g.borders, list: None, after_auto: false });
                     } else {
                         // Its space after only consolidates with the next paragraph's space before.
                         let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: false, after_auto: false });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: None, after_auto: false });
                         self.pending_after = self.pending_after.max(g.after);
                     }
                     let lines = 0..pl.lines.len() as u32;
@@ -3237,7 +3239,7 @@ impl<'a> Paginator<'a> {
         let gap = match above {
             Some(p) => {
                 let g = &p.geom;
-                let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: p.label.is_some(), after_auto: g.after_auto };
+                let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: p.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto };
                 gap_before(Some(&prev), &pl) - g.after
             }
             None if pl.geom.before_auto => 0.0,
@@ -4287,7 +4289,7 @@ impl<'a> Paginator<'a> {
             }
         }
         self.y += join.bottom_pad;
-        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: pl.label.is_some(), after_auto: g.after_auto });
+        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: pl.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto });
         self.pending_after = g.after;
     }
 
