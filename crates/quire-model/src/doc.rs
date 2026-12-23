@@ -2051,6 +2051,8 @@ pub struct Document {
     /// The paragraphs above the footnotes, and above those carried over to a further page
     /// (`w:footnote/@w:type` `separator` and `continuationSeparator`).
     pub footnote_separators: Arc<[Vec<Block>; 2]>,
+    /// The paragraphs below footnotes that go on on a further page (`continuationNotice`).
+    pub footnote_notice: Arc<Vec<Block>>,
     pub endnotes: Arc<Vec<Note>>,
     /// The paragraphs above the endnotes, and above those carried over to a further page
     /// (`w:endnote/@w:type` `separator` and `continuationSeparator`).
@@ -2094,6 +2096,7 @@ impl Default for Document {
             header_footers: Arc::default(),
             footnotes: Arc::default(),
             footnote_separators: default_note_separators(),
+            footnote_notice: Arc::default(),
             endnotes: Arc::default(),
             endnote_separators: default_note_separators(),
             comments: Arc::default(),

@@ -2978,6 +2978,8 @@ struct Paginator<'a> {
     noted_splits: bool,
     /// The section starting this page places footnotes beneath text (`w:footnotePr/w:pos="beneathText"`).
     footnotes_beneath_text: bool,
+    /// The room kept below this page's footnotes for the notice that they go on.
+    notice_h: f32,
     /// The mandatory empty paragraph after a final table has been accounted for before notes.
     table_tail_done: bool,
     /// Column boxes (x, width) on the current page, the current column, where the column set
@@ -4241,8 +4243,21 @@ impl<'a> Paginator<'a> {
         v
     }
 
+    /// The room the separator needs, with that kept below the notes.
     fn footnote_sep_h(&self, eng: &mut Engine, continued: bool) -> f32 {
-        self.footnote_separator(eng, self.col_w, continued).0
+        let notice = if self.doc.settings.compat_mode < 15 { self.footnote_notice(eng, self.col_w).0 } else { 0.0 };
+        self.footnote_separator(eng, self.col_w, continued).0 + notice
+    }
+
+    /// The notice below notes that go on on the next page. Before Word 2013 its room is kept on
+    /// every page with notes (measured in Word).
+    fn footnote_notice(&self, eng: &mut Engine, width: f32) -> (f32, Vec<Item>) {
+        let mut items = Vec::new();
+        if self.doc.footnote_notice.is_empty() || self.footnotes_beneath_text {
+            return (0.0, items);
+        }
+        let h = layout_unpaged(eng, self.doc, &self.doc.footnote_notice, Story::Footnote(u32::MAX), &Path::new(), width, &mut Counter::default(), None, None, &mut items);
+        (h, items)
     }
 
     /// The separator's height and line. At the bottom of the page its space before doesn't count
@@ -4346,7 +4361,7 @@ impl<'a> Paginator<'a> {
                 if rest.is_empty() && s_line < e_all {
                     let mut take_end = s_line;
                     let mut dy = 0.0f32;
-                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom + EPS {
+                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom - self.notice_h + EPS {
                         dy += pp.layout.lines[take_end].height;
                         take_end += 1;
                     }
@@ -4384,7 +4399,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             other => {
-                if rest.is_empty() && *y + 12.0 <= self.bottom + EPS {
+                if rest.is_empty() && *y + 12.0 <= self.bottom - self.notice_h + EPS {
                     self.push(offset(other, x, *y));
                 } else {
                     rest.push((other.clone(), 12.0));
@@ -4434,7 +4449,18 @@ impl<'a> Paginator<'a> {
             self.push(offset(it, x, base));
         }
         let mut y = base + sep_h;
-        let limit_y = self.bottom;
+        let (notice_h, notice) = self.footnote_notice(eng, fn_w);
+        self.notice_h = 0.0;
+        if notice_h > 0.0 {
+            let mut need: f32 = cont.iter().map(|(_, h)| *h).sum();
+            for (k, &id) in ids.iter().enumerate() {
+                need += self.footnote_items(eng, id, k.checked_sub(1).map(|k| ids[k]), fn_w).0;
+            }
+            if self.doc.settings.compat_mode < 15 || !defer.is_empty() || y + need > self.bottom + EPS {
+                self.notice_h = notice_h;
+            }
+        }
+        let limit_y = self.bottom - self.notice_h;
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
             if next_overflow.is_empty() && y + ih <= limit_y + EPS {
@@ -4486,6 +4512,9 @@ impl<'a> Paginator<'a> {
             }
         }
         if !next_overflow.is_empty() {
+            for it in &notice {
+                self.push(offset(it, x, limit_y));
+            }
             let cont_h: f32 = next_overflow.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true);
             self.footnote_cont = next_overflow;
             self.footnote_h = cont_h;
@@ -6551,6 +6580,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         note_split: false,
         noted_splits: false,
         footnotes_beneath_text: false,
+        notice_h: 0.0,
         table_tail_done: false,
         cols: Vec::new(),
         col: 0,

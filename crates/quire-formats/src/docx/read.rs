@@ -229,6 +229,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     seps[i] = blocks;
                 }
             }
+            // The notice counts when the settings list it (measured in Word).
+            let listed = |n: &&El| settings_xml.as_ref().and_then(|s| s.child("w:footnotePr")).is_some_and(|p| p.elements().any(|l| l.int("w:id") == n.int("w:id")));
+            if let Some(n) = x.elements().find(|n| n.attr("w:type") == Some("continuationNotice")).filter(|_| id_type).filter(listed) {
+                let mut blocks = Vec::new();
+                r.with_part(&t, |r| r.read_blocks(n, &mut blocks, &mut FieldState::default(), false));
+                doc.footnote_notice = Arc::new(blocks);
+            }
         }
     }
     if let Some(t) = r.target_of_type(REL_COMMENTS)

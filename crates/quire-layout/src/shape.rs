@@ -1029,11 +1029,7 @@ impl Shaper {
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
                         }
-                        let script = st.shift != st.raise
-                            && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
-                        // A signed w:position moves both edges of the font box. Only
-                        // the automatic shift of a footnote marker extends one edge.
-                        let marker_shift = st.shift - st.raise;
+                        let script = st.shift != st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -1050,17 +1046,17 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // Word measures script text at full size. Only w:position
-                            // shifts its line box. Keep footnote markers separate.
+                            // Word measures script text, footnote marks too, at full size.
+                            // Only w:position shifts its line box, both edges of it.
                             ascent: if script || (self.wp_line_height && st.line_size != st.size) {
                                 self.line_ascent(&metrics, st.line_size) + st.raise
                             } else {
-                                self.line_ascent(&metrics, size) + st.raise + marker_shift.max(0.0)
+                                self.line_ascent(&metrics, size) + st.raise
                             },
                             descent: if script {
                                 metrics.descent * st.line_size - st.raise
                             } else {
-                                metrics.descent * size - st.raise - marker_shift.min(0.0)
+                                metrics.descent * size - st.raise
                             },
                             // Room after it, until its neighbours are known.
                             gap: match script_of(ch) {
