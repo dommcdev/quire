@@ -487,7 +487,7 @@ impl Excl {
     /// Lines starting above this keep clear. A line whose top is right at the object's bottom still
     /// goes beside it, one a twip lower doesn't (measured in Word).
     fn wrap_bottom(&self) -> f32 {
-        if self.full || self.poly { self.y1 } else { self.y1 + units::twips_to_pt(1) / 2.0 }
+        if self.full { self.y1 } else { self.y1 + units::twips_to_pt(1) / 2.0 }
     }
 }
 
@@ -1308,7 +1308,12 @@ fn floating_images(
                     Inline::Shape(s) if s.parts.len() == 1 => (s.parts[0].rot, s.parts[0].flip_h, s.parts[0].flip_v),
                     _ => (0.0, false, false),
                 };
-                polygon_excls(x, y, w, h, turn, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // Before Word 2013 the distances above and below don't count (measured in Word).
+                let mut d = a.dist.map(units::emu_to_pt);
+                if legacy {
+                    (d[0], d[1]) = (0.0, 0.0);
+                }
+                polygon_excls(x, y, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
             } else {
                 excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
@@ -1328,7 +1333,8 @@ fn floating_images(
 /// Converts a `wp:wrapPolygon` (in Word's 0..=21600 coordinate space) into horizontal exclusion
 /// bands. For `Tight` (`through == false`), each strip spans `[min_x, max_x]` of the contour; for
 /// `Through` (`through == true`), each filled even-odd segment becomes its own exclusion band so
-/// text can flow into concave pockets. `turn` is how the object is turned (degrees) and mirrored.
+/// text can flow into concave pockets. The distances above and below move each strip's reach up and
+/// down (measured in Word). `turn` is how the object is turned (degrees) and mirrored.
 #[allow(clippy::too_many_arguments)]
 fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bool, bool), d: [f32; 4], pts: &[(i32, i32)], through: bool, side: WrapSide, excl: &mut Vec<Excl>) {
     let (sin, cos) = rot.to_radians().sin_cos();
@@ -1358,15 +1364,14 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
         xs.chunks_exact(2).map(|c| (c[0], c[1])).collect()
     };
     let span = py_max - py_min;
-    let steps = ((span / 3.0).ceil() as usize).clamp(1, 256);
+    let steps = ((span * 2.0).ceil() as usize).clamp(1, 512);
     let step = span / steps as f32;
     let start_len = excl.len();
     for k in 0..steps {
         let s0 = py_min + k as f32 * step;
         let s1 = if k + 1 == steps { py_max } else { py_min + (k + 1) as f32 * step };
-        let y0 = if k == 0 { s0 - d[0] } else { s0 };
-        let y1 = if k + 1 == steps { s1 + d[1] } else { s1 };
-        let samples = [s0 + 0.15 * (s1 - s0), 0.5 * (s0 + s1), s1 - 0.15 * (s1 - s0)];
+        let (y0, y1) = (s0 - d[0], s1 + d[1]);
+        let samples = [s0 + 0.01 * (s1 - s0), 0.5 * (s0 + s1), s1 - 0.01 * (s1 - s0)];
         if !through {
             let mut lo = f32::MAX;
             let mut hi = f32::MIN;
@@ -1388,7 +1393,7 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                     && let Some(prev) = excl.last_mut()
                     && (prev.x0 - x0).abs() < 0.5
                     && (prev.x1 - x1).abs() < 0.5
-                    && (prev.y1 - y0).abs() < 0.05
+                    && (prev.y1 - d[1] - s0).abs() < 0.05
                 {
                     prev.y1 = y1;
                 } else {
@@ -1417,7 +1422,11 @@ fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bo
                 }
             }
             for (x0, x1) in merged {
-                excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true });
+                let above = excl[start_len..].iter_mut().rev().find(|e| (e.x0 - x0).abs() < 0.5 && (e.x1 - x1).abs() < 0.5 && (e.y1 - d[1] - s0).abs() < 0.05);
+                match above {
+                    Some(e) => e.y1 = y1,
+                    None => excl.push(Excl { x0, y0, x1, y1, full: false, side, poly: true }),
+                }
             }
         }
     }
@@ -3523,7 +3532,7 @@ impl<'a> Paginator<'a> {
             return base.clone();
         }
         let mut pl = base.clone();
-        for _ in 0..4 {
+        for _ in 0..64 {
             let bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
             if bands.is_empty() {
                 return pl;
@@ -3535,7 +3544,22 @@ impl<'a> Paginator<'a> {
                 break;
             }
         }
-        pl
+        if self.no_room(para, &pl, 0) { base.clone() } else { pl }
+    }
+
+    /// Whether line `li` of a paragraph, the first on its page, clears the objects placed by the
+    /// paragraph only below the page's bottom. Word then takes no notice of them (measured).
+    fn no_room(&self, para: &Paragraph, pl: &ParaLayout, li: usize) -> bool {
+        let line = &pl.lines[li];
+        let mut anchors = para.objects.iter().filter_map(|o| match o {
+            Inline::Image(i) => i.anchor.as_ref(),
+            Inline::Shape(d) => d.anchor.as_ref(),
+            _ => None,
+        });
+        if !anchors.any(|a| a.wrap != Wrap::None && matches!(a.rel_y, AnchorRel::Paragraph | AnchorRel::Line)) {
+            return false;
+        }
+        self.at_top && line.gap > EPS && self.y + line.height > self.bottom + EPS && line.height - line.gap <= self.bottom - self.y
     }
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
@@ -4527,8 +4551,9 @@ impl<'a> Paginator<'a> {
                     let ends: Vec<usize> = pl.lines[..start].iter().map(|l| l.clusters.end as usize).collect();
                     let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                     let mut plain = crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends);
+                    let bare = plain.clone();
                     let down = plain.lines[start].top;
-                    for _ in 0..4 {
+                    for _ in 0..64 {
                         let mut bands = self.bands(plain.height - down + wrap_after + 1.0, down);
                         for b in &mut bands {
                             b.top = b.top.max(down);
@@ -4545,7 +4570,7 @@ impl<'a> Paginator<'a> {
                         }
                     }
                     if rewrapped {
-                        pl = Arc::new(plain);
+                        pl = Arc::new(if self.no_room(para, &plain, start) { bare } else { plain });
                     }
                 }
             }
