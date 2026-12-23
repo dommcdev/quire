@@ -2639,16 +2639,16 @@ impl Reader<'_> {
         };
         let parse_dash = |v: Option<&str>| -> LineDash {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
-                "dot" => LineDash::Dot,
-                "dash" => LineDash::Dash,
-                "dashdot" => LineDash::DashDot,
-                "longdash" => LineDash::LongDash,
-                "longdashdot" => LineDash::LongDashDot,
-                "longdashdotdot" => LineDash::LongDashDotDot,
+                "dot" | "1 3" => LineDash::Dot,
+                "dash" | "4 3" => LineDash::Dash,
+                "dashdot" | "4 3 1 3" => LineDash::DashDot,
+                "longdash" | "8 3" => LineDash::LongDash,
+                "longdashdot" | "8 3 1 3" => LineDash::LongDashDot,
+                "longdashdotdot" | "8 3 1 3 1 3" => LineDash::LongDashDotDot,
                 "shortdot" | "1 1" => LineDash::SysDot,
                 "shortdash" | "3 1" => LineDash::SysDash,
-                "shortdashdot" => LineDash::SysDashDot,
-                "shortdashdotdot" => LineDash::SysDashDotDot,
+                "shortdashdot" | "3 1 1 1" => LineDash::SysDashDot,
+                "shortdashdotdot" | "3 1 1 1 1 1" => LineDash::SysDashDotDot,
                 _ => LineDash::Solid,
             }
         };
@@ -2812,6 +2812,7 @@ impl Reader<'_> {
                 gradient_blend: blend.unwrap_or_default(),
                 text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
+                dashes: None,
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
                 glow: None,
@@ -3800,6 +3801,16 @@ impl Reader<'_> {
                     "sysDashDotDot" => LineDash::SysDashDotDot,
                     _ => LineDash::Solid,
                 };
+            }
+            // Lengths in line widths, in thousandths of a percent or with a percent sign; no
+            // lengths are a solid line (measured in Word).
+            if let Some(own) = ln.child("a:custDash") {
+                let len = |ds: &El, k: &str| ds.attr(k).and_then(|v| match v.strip_suffix('%') {
+                    Some(v) => v.parse::<f32>().ok().map(|v| v / 100.0),
+                    None => v.parse::<f32>().ok().map(|v| v / 100_000.0),
+                }).unwrap_or(0.0).max(0.001);
+                let dashes: Arc<[f32]> = own.children_named("a:ds").flat_map(|ds| [len(ds, "d"), len(ds, "sp")]).collect();
+                eff.dashes = (!dashes.is_empty()).then_some(dashes);
             }
             let arrow = |tag: &str| match ln.child(tag).and_then(|e| e.attr("type")) {
                 Some("triangle") => ArrowEnd::Triangle,

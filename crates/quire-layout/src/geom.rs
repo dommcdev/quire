@@ -751,9 +751,6 @@ pub fn dash_polyline(
     dash: LineDash,
     line_w: f32,
 ) -> Vec<Vec<[f32; 2]>> {
-    if pts.len() < 2 || dash == LineDash::Solid {
-        return vec![pts.to_vec()];
-    }
     let w = line_w.max(0.75);
     // Dashes and gaps in line widths (measured in Word).
     let pattern: &[f32] = match dash {
@@ -769,6 +766,35 @@ pub fn dash_polyline(
         LineDash::SysDashDot => &[3.0, 1.0, 1.0, 1.0],
         LineDash::SysDashDotDot => &[3.0, 1.0, 1.0, 1.0, 1.0, 1.0],
     };
+    dash_by(pts, closed, pattern, w)
+}
+
+/// The dashes of an outline with `effects`; `None` where it's solid.
+pub fn outline_dashes(pts: &[[f32; 2]], closed: bool, effects: &ShapeEffects, line_w: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+    // Those of an upright box go from its bottom left corner along the bottom (measured in Word).
+    let square = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 || (a[1] - b[1]).abs() < 0.01;
+    let around: [[f32; 2]; 4];
+    let mut pts = pts;
+    if closed
+        && let [a, b, c, d] = *pts
+        && square(a, b) && square(b, c) && square(c, d) && square(d, a)
+    {
+        let (l, r) = (a[0].min(c[0]), a[0].max(c[0]));
+        let (t, b) = (a[1].min(c[1]), a[1].max(c[1]));
+        around = [[l, b], [r, b], [r, t], [l, t]];
+        pts = &around;
+    }
+    match &effects.dashes {
+        Some(own) => Some(dash_by(pts, closed, own, line_w)),
+        None => (effects.line_dash != LineDash::Solid).then(|| dash_polyline(pts, closed, effects.line_dash, line_w)),
+    }
+}
+
+/// Cuts a polyline into the dashes of `pattern`: dashes and gaps in turn, in units of `w`.
+fn dash_by(pts: &[[f32; 2]], closed: bool, pattern: &[f32], w: f32) -> Vec<Vec<[f32; 2]>> {
+    if pts.len() < 2 || pattern.iter().sum::<f32>() * w < 0.01 {
+        return vec![pts.to_vec()];
+    }
     let n_segs = if closed { pts.len() } else { pts.len() - 1 };
     let mut out = Vec::new();
     let mut cur: Vec<[f32; 2]> = Vec::new();
