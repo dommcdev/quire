@@ -147,6 +147,23 @@ fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern
     s.draw_path(&path);
 }
 
+/// `crop` to whole pixels of a picture of `size`: what's left of it starts at the nearest one and is
+/// a rounded number of them (measured in Word).
+fn whole_pixels(crop: [f32; 4], size: (u32, u32)) -> [f32; 4] {
+    // (Halves go up whatever the floats make of them.)
+    let whole = |v: f32| (v + 0.51).floor();
+    let mut out = crop;
+    for (k, n) in [size.0 as f32, size.1 as f32].into_iter().enumerate() {
+        let (from, to) = (crop[k], crop[k + 2]);
+        let left = whole((1.0 - from - to) * n);
+        if from >= 0.0 && to >= 0.0 && left >= 1.0 {
+            out[k] = whole(from * n) / n;
+            out[k + 2] = 1.0 - out[k] - left / n;
+        }
+    }
+    out
+}
+
 fn fill_rect_rgba(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
     let a = (rgba & 0xFF) as f32 / 255.0;
     if a <= 0.0 {
@@ -728,8 +745,11 @@ impl Ctx<'_> {
             self.draw_image_shadow(s, media, x, y, w, h, crop, adjust, sh);
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
+        let Some(img) = self.adjusted(media, adjust) else { return };
+        let pixels = self.doc.media(media).is_some_and(|m| !quire_formats::metafile::is_metafile(&m.data) && !m.data.windows(4).take(512).any(|w| w == b"<svg"));
+        let crop = if cropped && pixels { whole_pixels(crop, img.size()) } else { crop };
         let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
-        let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
+        let Some(size) = Size::from_wh(fw.max(0.1), fh.max(0.1)) else { return };
         let clip = match quire_layout::geom::picture_clip(adjust, x, y, w, h) {
             Some(outlines) => {
                 let mut pb = PathBuilder::new();
@@ -1135,4 +1155,21 @@ fn draw_halo(s: &mut Surface, halo: &quire_layout::halo::Halo, x: f32, y: f32) {
     s.push_transform(&Transform::from_translate(x + mx, y + my));
     s.draw_image(Image::from_rgba8(rgba, m.cols as u32, m.rows as u32), size);
     s.pop();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pictures_are_cropped_to_whole_pixels() {
+        let part = |crop, (w, h): (u32, u32)| {
+            let [l, t, r, b] = super::whole_pixels(crop, (w, h));
+            let (w, h) = (w as f32, h as f32);
+            [l * w, t * h, (1.0 - l - r) * w, (1.0 - t - b) * h].map(|v| (v * 100.0).round() / 100.0)
+        };
+        // 149.3 to 1287.6 and 244.7 to 464.7.
+        assert_eq!(part([0.04912, 0.27185, 0.57646, 0.48371], (3040, 900)), [149.0, 245.0, 1138.0, 220.0]);
+        assert_eq!(part([0.0, 0.0, 0.0, 0.19756], (841, 661)), [0.0, 0.0, 841.0, 530.0]);
+        // One with room around it stays.
+        assert_eq!(super::whole_pixels([-0.1, 0.0, 0.05, 0.0], (10, 10))[0], -0.1);
+    }
 }
