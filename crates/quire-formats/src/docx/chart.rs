@@ -28,6 +28,8 @@ struct Trendline {
     color: Option<u32>,
 }
 
+type Outline = (u32, f32, LineDash);
+
 #[derive(Default)]
 struct Series {
     name: String,
@@ -36,7 +38,15 @@ struct Series {
     xs: Vec<f64>,
     color: Option<u32>,
     line: Option<u32>,
+    /// The outline of its bars, area or slices: colour, width in points and dashes.
+    outline: Option<Outline>,
+    /// Its bars or area have no fill (`a:noFill`).
+    hollow: bool,
+    /// Bars below zero are white in an outline of this width (`c:invertIfNegative`).
+    invert: Option<f32>,
     points: Vec<(usize, u32)>,
+    /// Points with outlines of their own.
+    point_outlines: Vec<(usize, Option<Outline>)>,
     labels: Vec<(usize, String)>,
     num_fmt: Option<String>,
     markers: bool,
@@ -207,6 +217,23 @@ impl Canvas {
         let mut sp = part(r, Geom::Preset("rect".into(), Vec::new()), fill, lc, lw);
         sp.effects.line_dash = dash;
         self.parts.push(sp);
+    }
+
+    /// A bar or its legend key. Dashes go around it from its top left corner, unlike those of shapes
+    /// (measured in Word).
+    fn outlined_rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Option<u32>, line: Option<Outline>) {
+        match line {
+            Some((c, lw, dash)) if dash != LineDash::Solid => {
+                let (r, b) = (x + w, y + h);
+                self.path(format!("M{x} {y} L{r} {y} L{r} {b} L{x} {b} L{x} {y} Z"), fill, Some(c), lw);
+                self.last().line_dash = dash;
+            }
+            _ => self.styled_rect(x, y, w, h, fill, line),
+        }
+    }
+
+    fn last(&mut self) -> &mut ShapeEffects {
+        &mut self.parts.last_mut().expect("a part was drawn").effects
     }
 
     /// A path in chart points (SVG data), filled and/or stroked.
@@ -766,22 +793,26 @@ fn log_axis_scale(
 
 /// A legend entry's key: a colour swatch, or a line series' line with its marker.
 enum LegendKey {
-    Swatch,
+    Swatch { hollow: bool, outline: Option<Outline> },
     Line(Option<(String, f32)>),
 }
 
 impl LegendKey {
     /// How far right of it its name starts.
     fn advance(&self, lsize: f32) -> f32 {
-        if matches!(self, LegendKey::Swatch) { lsize * 0.795 } else { 21.3 }
+        if matches!(self, LegendKey::Swatch { .. }) { lsize * 0.795 } else { 21.3 }
     }
 }
 
 /// Draws a legend key whose vertical centre is `cy` at `x` in colour `c`; returns its advance.
 fn legend_key(cv: &mut Canvas, x: f32, cy: f32, lsize: f32, c: u32, key: &LegendKey) -> f32 {
     match key {
-        LegendKey::Swatch => {
-            cv.rect(x, cy - lsize * 0.275, lsize * 0.55, lsize * 0.55, Some(c), None);
+        LegendKey::Swatch { hollow, outline } => {
+            // Its outline is as wide as the series', up to a width that goes by the text's size
+            // (measured in Word).
+            let widest = (lsize - 2.0).floor().max(0.5) / 2.0;
+            let outline = outline.map(|(c, lw, dash)| (c, lw.min(widest), dash));
+            cv.outlined_rect(x, cy - lsize * 0.275, lsize * 0.55, lsize * 0.55, (!hollow).then_some(c), outline);
             key.advance(lsize)
         }
         LegendKey::Line(marker) => {
@@ -1138,6 +1169,12 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
         let sp = s.child("c:spPr");
         ser.color = sp.and_then(|p| p.child("a:solidFill")).and_then(color).or(Some(accent));
         ser.line = sp.and_then(|p| p.child("a:ln")).and_then(|l| l.child("a:solidFill")).and_then(color);
+        ser.outline = sp_pr_style(sp, color).1;
+        ser.hollow = sp.is_some_and(|p| p.child("a:noFill").is_some());
+        // (Left out, it's on; measured in Word.)
+        if s.child("c:invertIfNegative").is_none_or(|e| !matches!(e.attr("val"), Some("0" | "false"))) {
+            ser.invert = Some(sp.and_then(|p| p.child("a:ln")).and_then(|l| l.int("w")).map_or(0.75, |w| w as f32 / 12_700.0));
+        }
         if sp.and_then(|p| p.child("a:ln")).is_some_and(|l| l.child("a:noFill").is_some()) && kind == Kind::Line {
             ser.color = None;
         }
@@ -1145,6 +1182,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             let idx = d.int("c:idx").or_else(|| d.child("c:idx").and_then(|i| i.int("val"))).unwrap_or(0).max(0) as usize;
             if let Some(c) = d.child("c:spPr").and_then(|p| p.child("a:solidFill")).and_then(color) {
                 ser.points.push((idx, c));
+            }
+            if let Some(p) = d.child("c:spPr").filter(|p| p.child("a:ln").is_some()) {
+                ser.point_outlines.push((idx, sp_pr_style(Some(p), color).1));
             }
         }
         if let Some(dl) = s.child("c:dLbls") {
@@ -1276,7 +1316,10 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
     let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
     let mut entries: Vec<(String, u32, LegendKey)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
         let s = &series[0];
-        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]), LegendKey::Swatch)).collect()
+        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| {
+            let outline = s.point_outlines.iter().find(|p| p.0 == i).map_or(s.outline, |p| p.1);
+            (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]), LegendKey::Swatch { hollow: s.hollow, outline })
+        }).collect()
     } else {
         // Line and scatter series (without bubble sizes) show their line and marker in the key.
         let primary_line = matches!(kind, Kind::Line) || kind == Kind::Scatter;
@@ -1285,7 +1328,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             .enumerate()
             .filter(|(i, _)| !deleted.contains(i))
             .map(|(_, (s, line))| {
-                let key = if line { LegendKey::Line(s.markers.then(|| (s.marker.clone(), s.marker_size))) } else { LegendKey::Swatch };
+                let key = if line { LegendKey::Line(s.markers.then(|| (s.marker.clone(), s.marker_size))) } else { LegendKey::Swatch { hollow: s.hollow, outline: s.outline } };
                 (s.name.clone(), s.color.or(s.line).unwrap_or(accents[0]), key)
             })
             .collect()
@@ -1466,7 +1509,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 }
                 d.push('Z');
                 let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(if vary { accents[i % 6] } else { s.color.unwrap_or(accents[0]) });
-                cv.path(d, Some(fill), Some(0xFFFFFFFF), 0.75);
+                let (lc, lw, dash) = s.point_outlines.iter().find(|p| p.0 == i).map_or(s.outline, |p| p.1).unwrap_or((0xFFFFFFFF, 0.75, LineDash::Solid));
+                cv.path(d, Some(fill), Some(lc), lw);
+                cv.last().line_dash = dash;
                 let custom = s.labels.iter().find(|l| l.0 == i).map(|l| l.1.clone());
                 let text = custom.or_else(|| {
                     let mut parts_txt: Vec<String> = Vec::new();
@@ -2046,6 +2091,8 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     from = to;
                 }
             }
+            // Wide outlines are cut off at the plot's edge, a pixel further right and down (measured in Word).
+            let plot_clip = cv.frac(px, py, pw + 0.7, ph + 0.7);
             match kind {
                 Kind::Col | Kind::Bar => {
                     // Bars are `bw` wide; neighbours in a cluster overlap by `overlap` of a bar, and
@@ -2057,16 +2104,17 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     let bw = slot / (units + gap);
                     let group_w = bw * units;
                     let step = bw * (1.0 - overlap);
-                    for i in 0..ncat {
-                        let (mut pos_acc, mut neg_acc) = (0.0f64, 0.0f64);
-                        let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
-                        for (si, s) in series.iter().enumerate() {
+                    let mut acc = vec![(0.0f64, 0.0f64); ncat];
+                    // Each series is drawn over the one before.
+                    for (si, s) in series.iter().enumerate() {
+                        for (i, (pos_acc, neg_acc)) in acc.iter_mut().enumerate() {
+                            let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
                             let Some(v) = s.vals.get(i).copied().flatten() else { continue };
                             let v = if percent { v / tot * 100.0 } else { v };
                             let (a, b) = if stacked {
-                                let base = if v < 0.0 { neg_acc } else { pos_acc };
-                                if v < 0.0 { neg_acc += v } else { pos_acc += v }
-                                (base, base + v)
+                                let acc = if v < 0.0 { neg_acc } else { pos_acc };
+                                *acc += v;
+                                (*acc - v, *acc)
                             } else {
                                 (0.0, v)
                             };
@@ -2074,11 +2122,18 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                             let off = slot * at(i) + (slot - group_w) / 2.0 + if stacked { 0.0 } else { step * k as f32 };
                             let (p0, p1) = (vpos(a.clamp(vmin, vmax)), vpos(b.clamp(vmin, vmax)));
                             let fill = s.points.iter().find(|p| p.0 == i).map(|p| p.1).or(s.color).unwrap_or(accents[si % 6]);
-                            if horizontal {
-                                cv.rect(p0.min(p1), py + off, (p1 - p0).abs(), bw, Some(fill), s.line);
-                            } else {
-                                cv.rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), Some(fill), s.line);
+                            let mut fill = (!s.hollow || s.points.iter().any(|p| p.0 == i)).then_some(fill);
+                            let mut outline = s.point_outlines.iter().find(|p| p.0 == i).map_or(s.outline, |p| p.1);
+                            if let Some(lw) = s.invert.filter(|_| v < 0.0) {
+                                fill = fill.map(|_| 0xFFFFFFFF);
+                                outline = outline.or(Some((0x000000FF, lw, LineDash::Solid)));
                             }
+                            if horizontal {
+                                cv.outlined_rect(p0.min(p1), py + off, (p1 - p0).abs(), bw, fill, outline);
+                            } else {
+                                cv.outlined_rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), fill, outline);
+                            }
+                            cv.last().clip = outline.map(|_| plot_clip);
                             if let Some(eb) = &s.err_bars {
                                 let (dm, dp) = error_deltas(s, eb, i, v);
                                 let ec = eb.color.unwrap_or(INK);
@@ -2262,7 +2317,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                             let mut a = d.clone();
                             a.push_str(&format!("L{x1} {zero} L{x0} {zero} Z"));
                             let fill = s.color.unwrap_or(c);
-                            cv.path(a, Some(fill), None, 0.0);
+                            cv.path(a, (!s.hollow).then_some(fill), s.outline.map(|o| o.0), s.outline.map_or(0.0, |o| o.1));
+                            cv.last().line_dash = s.outline.map_or(LineDash::Solid, |o| o.2);
+                            cv.last().clip = Some(plot_clip);
                         } else if s.color.is_some() || s.line.is_some() || kind == Kind::Line {
                             cv.path(d, None, Some(c), 2.25);
                         }

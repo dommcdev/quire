@@ -604,7 +604,14 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 }
             }
         }
-        out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert());
+        out.push(match part.effects.clip {
+            Some([cx, cy, cw, ch]) => {
+                let (cx, cy) = (x + cx * w, y + cy * h);
+                let inner = el().absolute((px - cx) * k, (py - cy) * k).size(pw * k, ph * k).shape(sh).inert();
+                el().absolute(cx * k, cy * k).size(cw * w * k, ch * h * k).clip_soft(0.0).children(vec![inner]).inert()
+            }
+            None => el().absolute(px * k, py * k).size(pw * k, ph * k).shape(sh).inert(),
+        });
     }
 }
 
