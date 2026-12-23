@@ -1247,20 +1247,26 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
         // A title without text shows its series' name for a single series, else Word's placeholder.
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 { series[0].name.clone() } else { "Chart Title".into() });
         let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, title_size(t, if t.child("c:tx").is_some() { 10.0 } else { 14.0 }));
-        let th = wrapped(&text, size, w * 0.8 - 6.0).len() as f32 * line_h(size);
-        // A manual layout places the title's top-left corner; otherwise it's centred at the top.
-        let (x, y, tw, align) = match manual(Some(t)) {
-            Some(m) => (m[0] * w, m[1] * h, w * (1.0 - m[0]), Align::Left),
-            None => (w * 0.1 + 3.0, 7.4, w * 0.8 - 6.0, Align::Center),
+        let room = w * 0.8 - 6.0;
+        let lines = wrapped(&text, size, room);
+        let th = lines.len() as f32 * line_h(size);
+        // A manual layout places its box's top left corner, but inside the chart; otherwise it's
+        // centred at the top. Its lines are centred and it leaves the plot the same room either way
+        // (measured in Word).
+        let (x, y) = match manual_at(t) {
+            Some([x, y]) => {
+                let text = lines.iter().fold(0.0f32, |a, b| a.max(*b));
+                let left = (x * w).min(w - text - 6.0).max(0.0);
+                (left + 3.0 + (text - room) / 2.0, y * h + 1.5)
+            }
+            None => (w * 0.1 + 3.0, 7.4),
         };
         // Only an unformatted default title is bold; one with text properties follows them.
         let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
-        cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(ink), (bold, italic), align);
-        if manual(Some(t)).is_none() {
-            title_h = th + 8.13;
-            if !overlays(t, !old) {
-                top += th + 9.0;
-            }
+        cv.styled_text(&text, [x, y, room, th], size, c.unwrap_or(ink), (bold, italic), Align::Center);
+        title_h = th + 8.13;
+        if !overlays(t, !old) {
+            top += th + 9.0;
         }
     }
 
