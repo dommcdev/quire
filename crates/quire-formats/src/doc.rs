@@ -1311,7 +1311,13 @@ impl Pictures<'_> {
                 _ => AnchorRel::Margin,
             };
         }
-        a.layout_in_cell = shape.layout_in_cell.unwrap_or(true);
+        // Wrapped column anchors can escape the cell. Other binary anchor
+        // types still use the cell-local coordinates from the FSPA.
+        if a.rel_x == AnchorRel::Column && a.rel_y == AnchorRel::Paragraph && a.wrap != Wrap::None
+            && let Some(in_cell) = shape.layout_in_cell
+        {
+            a.layout_in_cell = in_cell;
+        }
         a
     }
 
