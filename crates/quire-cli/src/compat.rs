@@ -191,7 +191,7 @@ pub fn generate_fixtures(dir: &Path) {
             let t = Arc::make_mut(t);
             t.rows[0].props.header = true;
             for (ci, label) in ["Column A", "Column B", "Column C"].into_iter().enumerate() {
-                t.rows[0].cells[ci].props.shading = Some(Rgb(0xD9E2F3));
+                t.rows[0].cells[ci].props.shading = Some(Some(Rgb(0xD9E2F3)));
                 t.rows[0].cells[ci].blocks = vec![para_with(label, ParaProps::default(), CharProps { bold: Some(true), ..Default::default() })];
             }
             for r in 1..4 {
@@ -476,10 +476,10 @@ pub fn generate_fixtures(dir: &Path) {
         tbl.rows[0].cells[0].props.diag_down = Some(Border::single(8, Rgb(0x1A73E8)));
         tbl.rows[0].cells[0].blocks = vec![Block::para(Paragraph::new("Diag Down", Arc::default()))];
         tbl.rows[0].cells[1].props.text_dir = TextDirection::TbRl;
-        tbl.rows[0].cells[1].props.shading = Some(Rgb(0xEEF3FD));
+        tbl.rows[0].cells[1].props.shading = Some(Some(Rgb(0xEEF3FD)));
         tbl.rows[0].cells[1].blocks = vec![Block::para(Paragraph::new("Vertical CW", Arc::default()))];
         tbl.rows[0].cells[2].props.text_dir = TextDirection::BtLr;
-        tbl.rows[0].cells[2].props.shading = Some(Rgb(0xFCE8E6));
+        tbl.rows[0].cells[2].props.shading = Some(Some(Rgb(0xFCE8E6)));
         tbl.rows[0].cells[2].blocks = vec![Block::para(Paragraph::new("Vertical CCW", Arc::default()))];
         tbl.rows[1].cells[0].props.diag_up = Some(Border { style: BorderStyle::Dashed, size: 6, space: 0, color: Color::Rgb(Rgb(0xD93025)) });
         tbl.rows[1].cells[0].blocks = vec![Block::para(Paragraph::new("Diag Up", Arc::default()))];
@@ -592,13 +592,13 @@ pub fn generate_fixtures(dir: &Path) {
         tbl.rows[2].props.grid_before = 1;
         tbl.rows[2].cells.pop();
         for (ci, txt) in ["Short", "Medium Column Header", "Much wider description column that autofits cleanly"].into_iter().enumerate() {
-            tbl.rows[0].cells[ci].props.shading = Some(Rgb(0x1A73E8));
+            tbl.rows[0].cells[ci].props.shading = Some(Some(Rgb(0x1A73E8)));
             tbl.rows[0].cells[ci].blocks = vec![para_with(txt, ParaProps::default(), CharProps { bold: Some(true), color: Some(Color::Rgb(Rgb::WHITE)), ..Default::default() })];
         }
         for r in 1..4 {
             let row_shade = if r % 2 == 1 { Some(Rgb(0xF1F3F4)) } else { None };
             for (c, cell) in tbl.rows[r].cells.iter_mut().enumerate() {
-                cell.props.shading = row_shade;
+                cell.props.shading = row_shade.map(Some);
                 cell.blocks = vec![para_with(&format!("Row {r} Col {c} autofit data"), ParaProps::default(), CharProps::default())];
             }
         }

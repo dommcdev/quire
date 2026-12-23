@@ -749,7 +749,7 @@ impl Reader<'_> {
                 // conditional parts.
                 let cell = |tc: Option<&El>, cond: &mut TableCond| {
                     if let Some(tc) = tc {
-                        cond.shading = tc.child("w:shd").and_then(|d| d.attr("w:fill")).filter(|f| *f != "auto").and_then(Rgb::from_hex);
+                        cond.shading = tc.child("w:shd").and_then(cell_shading);
                         if let Some(b) = tc.child("w:tcBorders") {
                             cond.borders = self.borders(b);
                         }
@@ -1565,7 +1565,7 @@ impl Reader<'_> {
                                 cp.diag_down = c.child("w:tl2br").and_then(|b| self.border(b));
                                 cp.diag_up = c.child("w:tr2bl").and_then(|b| self.border(b));
                             }
-                            "w:shd" => cp.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                            "w:shd" => cp.shading = cell_shading(c),
                             "w:vAlign" => {
                                 cp.v_align = match c.val() {
                                     Some("center") => VAlign::Center,
@@ -4651,4 +4651,10 @@ fn vml_insets(inset: &str) -> [f32; 4] {
         }
     }
     out
+}
+
+/// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in
+/// Word).
+fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
+    (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
 }

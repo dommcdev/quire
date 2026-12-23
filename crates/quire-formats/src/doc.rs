@@ -1703,7 +1703,7 @@ impl Ctx<'_> {
                     }
                     c.props.width = TblWidth { w: a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0)), kind: WidthType::Dxa };
                     c.props.grid_span = span;
-                    c.props.shading = pap.shd.get(k).copied().flatten();
+                    c.props.shading = pap.shd.get(k).copied().flatten().map(Some);
                     c.props.v_merge = tc.v_merge;
                     c.props.v_align = tc.v_align;
                     c.props.margins = resolve_cell_margins(&pap, &tc.margins);

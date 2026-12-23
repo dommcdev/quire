@@ -689,7 +689,7 @@ fn layout_table_inner(
                 v_align: cell.props.v_align,
                 text_dir: cell.props.text_dir,
                 turned,
-                shading: cell.props.shading.or(cond.shading),
+                shading: cell.props.shading.or(cond.shading).flatten(),
                 borders: Borders {
                     top: cell.props.borders.top.or(cond.borders.top),
                     left: cell.props.borders.left.or(cond.borders.left),
@@ -825,7 +825,7 @@ fn layout_table_inner(
             }
             let (x0, x1) = (col_x[c.col], col_x[(c.col + c.span).min(ncols)]);
             if c.v_merge != VMerge::Continue {
-                if let Some(s) = c.shading.or(t.props.shading) {
+                if let Some(s) = c.shading {
                     let (sx, sy, sw, sh) = if let Some(sp) = cell_sp {
                         let end = c.col + c.span;
                         let gl = if c.col == 0 { 2.0 * sp } else { sp };

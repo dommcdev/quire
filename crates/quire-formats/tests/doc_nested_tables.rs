@@ -71,7 +71,7 @@ fn a_nested_table_stays_in_its_cell() {
     let Block::Table(outer) = &d.body[0] else { panic!() };
     let c = &outer.rows[0].cells[0];
     assert_eq!((outer.rows.len(), outer.rows[0].cells.len(), c.blocks.len()), (1, 1, 3));
-    assert_eq!(c.props.shading, Some(Rgb(0x00FF00)));
+    assert_eq!(c.props.shading, Some(Some(Rgb(0x00FF00))));
     let Block::Table(inner) = &c.blocks[1] else { panic!() };
     assert_eq!(inner.props.indent, Some(5));
     let texts: Vec<_> = inner.rows.iter().flat_map(|r| &r.cells).map(|c| c.blocks[0].as_para().unwrap().text.to_string()).collect();
