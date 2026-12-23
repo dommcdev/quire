@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -123,7 +123,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
     let mut blocks = Vec::new();
-    let mut fields = FieldState::default();
+    let mut fields = FieldState { body: true, ..Default::default() };
     let mut final_sect: Option<Section> = None;
     let mut background_rid = None;
     let mut background_gradient = None;
@@ -178,6 +178,16 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         doc.final_section = Arc::new(sp);
     }
     flush_unclosed_field(&mut fields, &mut blocks);
+    // Bookmarks that end after the last paragraph end with its text.
+    if let Some(Block::Para(p)) = blocks.last_mut() {
+        let p = Arc::make_mut(p);
+        let at = p.len() as u32;
+        p.markers.extend(r.pending_markers.drain(..).map(|kind| Marker { at, kind }));
+    }
+    if !r.split_refs.is_empty() {
+        let joined: Vec<_> = r.split_refs.iter().map(|i| i.split_whitespace().nth(1).is_some_and(|b| !bookmark_spans(&blocks, b.trim_matches('"'))).then(|| i.clone())).collect();
+        join_split_refs(&mut blocks, &joined);
+    }
     resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
@@ -488,11 +498,15 @@ struct FieldState {
     depth: u32,
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
+    /// A `REF` whose result runs over paragraphs: its number in [`SPLIT_REF`] markers.
+    split_ref: Option<u32>,
     link: Option<Arc<str>>,
     /// The top-level block the paragraph being read will occupy.
     block: Option<usize>,
     /// Where the open field began: top-level block, offset in its paragraph, run props.
     begin: Option<(usize, usize, Arc<CharProps>)>,
+    /// Reading the document's body, not a header, note or text box.
+    body: bool,
     /// Serial number of the paragraph being read (nested fields must end where they began).
     para: u32,
     /// Fields nested inside this one (a TOC's `PAGEREF`s), innermost last.
@@ -532,6 +546,71 @@ fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
     *fields = FieldState::default();
 }
 
+/// Starts the raw markers around a `REF` result that runs over paragraphs, until all is read.
+const SPLIT_REF: &str = "split-ref:";
+
+/// Whether the paragraphs of `blocks` say that bookmark `name` runs over paragraphs.
+fn bookmark_spans(blocks: &[Block], name: &str) -> bool {
+    blocks.iter().any(|b| match b {
+        Block::Para(p) => p.markers.iter().any(|m| matches!(&m.kind, MarkerKind::BookmarkStart { id, name: n }
+            if n.eq_ignore_ascii_case(name) && !p.markers.iter().any(|e| matches!(&e.kind, MarkerKind::BookmarkEnd { id: end } if end == id)))),
+        Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).any(|c| bookmark_spans(&c.blocks, name)),
+    })
+}
+
+/// Word refreshes a `REF` when it prints, and a bookmark within one paragraph gives a result
+/// without paragraph marks: the text around a saved result that has them is one paragraph, the
+/// last one (measured in Word). `joined` has the instructions of those fields, by number.
+fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<Arc<str>>]) {
+    let mark = |b: &Block, last: bool| {
+        let Block::Para(p) = b else { return None };
+        let mut found = p.markers.iter().filter_map(|m| match &m.kind {
+            MarkerKind::Raw(x) => Some((x.strip_prefix(SPLIT_REF)?.parse::<usize>().ok()?, m.at as usize)),
+            _ => None,
+        });
+        if last { found.last() } else { found.next() }
+    };
+    let mut i = 0;
+    while i < blocks.len() {
+        if let Some((n, at)) = mark(&blocks[i], true)
+            && let Some(instr) = joined.get(n).cloned().flatten()
+            && let Some(len) = blocks[i + 1..].iter().position(|b| mark(b, false).is_some_and(|m| m.0 == n))
+            && let end = i + 1 + len
+            && blocks[i..end].iter().all(|b| b.as_para().is_some_and(|p| p.section.is_none() && p.sdt.is_none()))
+            && let Some((_, to)) = mark(&blocks[end], false)
+            && let (Some(first), Some(last)) = (blocks[i].as_para().cloned(), blocks[end].as_para().cloned())
+        {
+            let mut p = first;
+            let props = p.props_at(at + 1);
+            let result = std::iter::once(&p.text[at..]).chain(blocks[i + 1..end].iter().filter_map(|b| b.as_para().map(|p| &*p.text))).chain([&last.text[..to]]).collect::<Vec<_>>().join(" ").replace(OBJ, "");
+            p.remove_range(at, p.len());
+            p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr, result: result.trim().into(), form: None }), &props);
+            let mut rest = last;
+            rest.remove_range(0, to);
+            (p.props, p.mark) = (rest.props.clone(), rest.mark.clone());
+            p.sdt = rest.sdt.clone();
+            p.append(&rest);
+            blocks.splice(i..=end, [Block::para(p)]);
+            // The rest may have another.
+            continue;
+        }
+        match &mut blocks[i] {
+            Block::Para(p) if !p.markers.iter().any(is_split_ref) => {}
+            Block::Para(p) => Arc::make_mut(p).markers.retain(|m| !is_split_ref(m)),
+            Block::Table(t) => {
+                for c in Arc::make_mut(t).rows.iter_mut().flat_map(|r| &mut r.cells) {
+                    join_split_refs(&mut c.blocks, joined);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn is_split_ref(m: &Marker) -> bool {
+    matches!(&m.kind, MarkerKind::Raw(x) if x.starts_with(SPLIT_REF))
+}
+
 struct Reader<'a> {
     pkg: &'a Package,
     rels: Vec<Rel>,
@@ -557,6 +636,8 @@ struct Reader<'a> {
     /// Bookmark starts and ends found between blocks (Word writes them before a content control's
     /// first paragraph), waiting for the next paragraph to carry them.
     pending_markers: Vec<MarkerKind>,
+    /// The instructions of the `REF`s whose results run over paragraphs.
+    split_refs: Vec<Arc<str>>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -1400,6 +1481,20 @@ impl Reader<'_> {
                 // carries on the one before, which keeps its own formatting (measured in Word).
                 let joins = fields.in_instruction() && matches!(out.last(), Some(Block::Para(p)) if p.section.is_none());
                 fields.block = top.then_some(out.len());
+                if fields.depth == 1
+                    && fields.in_result
+                    && !fields.spans_paragraphs
+                    && !fields.locked
+                    && fields.body
+                    && fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("REF"))
+                    && let Some(Block::Para(previous)) = out.last_mut()
+                {
+                    let previous = Arc::make_mut(previous);
+                    let n = self.split_refs.len() as u32;
+                    self.split_refs.push(fields.instr.trim().into());
+                    previous.markers.push(Marker { at: previous.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+                    fields.split_ref = Some(n);
+                }
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
                         let previous = Arc::make_mut(previous);
@@ -1817,7 +1912,7 @@ impl Reader<'_> {
                             if fields.depth == 1 {
                                 let para = fields.para;
                                 let block = fields.block;
-                                *fields = FieldState { depth: 1, in_instr: true, para, block, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
+                                *fields = FieldState { depth: 1, in_instr: true, para, block, body: fields.body, form: c.child("w:ffData").map(|f| f.to_xml().into()), ..Default::default() };
                                 fields.begin = block.map(|b| (b, p.len(), props.clone()));
                                 fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
@@ -1858,6 +1953,9 @@ impl Reader<'_> {
                                     let xml = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
                                     p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(xml.into()) });
                                 }
+                                if let Some(n) = fields.split_ref {
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+                                }
                                 let kind = field_kind(fields.instr.trim());
                                 let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
                                 if !keep_text && !fields.instr.trim().is_empty() {
@@ -1870,7 +1968,7 @@ impl Reader<'_> {
                                     );
                                 }
                                 let para = fields.para;
-                                *fields = FieldState { para, ..Default::default() };
+                                *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
                                 if let Some(n) = fields.nested.pop()
