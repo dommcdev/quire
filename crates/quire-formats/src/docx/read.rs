@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -35,6 +35,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let langs = settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang"));
         r.theme = read_theme(&x, langs.and_then(|l| l.attr("w:bidi")), langs.and_then(|l| l.attr("w:eastAsia")));
         r.fill_styles = x.find("a:fillStyleLst").cloned();
+        r.line_styles = x.find("a:lnStyleLst").cloned();
         r.effect_styles = x.find("a:effectStyleLst").cloned();
         // Office 2007's line style shades the grey that charts give it (measured in Word).
         if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
@@ -691,6 +692,8 @@ struct Reader<'a> {
     /// The document's own names for the theme's colours, `w:clrSchemeMapping`.
     color_names: Option<El>,
     fill_styles: Option<El>,
+    /// The theme's line styles (`a:lnStyleLst`).
+    line_styles: Option<El>,
     /// The theme's effect styles (`a:effectStyleLst`).
     effect_styles: Option<El>,
     /// The line of a chart's parts that have none of their own, by the theme.
@@ -3046,8 +3049,8 @@ impl Reader<'_> {
                     let ly2 = ((y2 - doy) / dsh - 0.5) * gh;
                     let (dx, dy) = apply_orient(orient, (lx1 + lx2) / 2.0, (ly1 + ly2) / 2.0);
                     let (pcx, pcy) = (gcx + dx, gcy + dy);
-                    let rw = ((lx2 - lx1).abs() / gw0).max(0.002);
-                    let rh = ((ly2 - ly1).abs() / gh0).max(0.002);
+                    let rw = (lx2 - lx1).abs() / gw0;
+                    let rh = (ly2 - ly1).abs() / gh0;
                     let r = [pcx / gw0 - rw / 2.0, pcy / gh0 - rh / 2.0, rw, rh];
                     build_part(self, el, r, (units::emu_to_pt(cx), units::emu_to_pt(cy)), lx2 < lx1, ly2 < ly1)
                 } else {
@@ -3787,16 +3790,14 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
                 let m0 = l - c / 2.0;
                 (r, g, b) = (r1 + m0, g1 + m0, b1 + m0);
             }
-            // Theme gradient tints and shades mix the placeholder in linear RGB.
-            "tint" | "shade" if e.attr("val") == Some("phClr") => {
+            // Tints and shades mix in linear RGB (measured in Word).
+            "tint" | "shade" => {
                 for c in [&mut r, &mut g, &mut b] {
                     let linear = if *c <= 0.04045 { *c / 12.92 } else { ((*c + 0.055) / 1.055).powf(2.4) };
                     let mixed = linear * v + if m.local() == "tint" { 1.0 - v } else { 0.0 };
                     *c = if mixed <= 0.0031308 { mixed * 12.92 } else { 1.055 * mixed.powf(1.0 / 2.4) - 0.055 };
                 }
             }
-            "shade" => (r, g, b) = (r * v, g * v, b * v),
-            "tint" => (r, g, b) = (1.0 - (1.0 - r) * v, 1.0 - (1.0 - g) * v, 1.0 - (1.0 - b) * v),
             "alpha" => alpha = v,
             _ => {}
         }
@@ -3877,7 +3878,13 @@ impl Reader<'_> {
     /// Outline colour and width (points).
     fn dml_line(&self, sp_pr: Option<&El>, style: Option<&El>) -> (Option<u32>, f32) {
         let ln = sp_pr.and_then(|p| p.child("a:ln"));
-        let w = ln.and_then(|l| l.int("w")).map(|w| w as f32 / 12_700.0);
+        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
+        // The theme's one-based line style, or its last, gives the width and the shade of the
+        // style's colour that the shape doesn't have itself (measured in Word).
+        let r = style.and_then(|s| s.child("a:lnRef"));
+        let idx = r.and_then(|r| r.int("idx")).unwrap_or(0) as usize;
+        let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
+        let w = ln.and_then(width).or_else(|| themed.and_then(width));
         if let Some(l) = ln {
             if l.child("a:noFill").is_some() {
                 return (None, 0.0);
@@ -3889,11 +3896,10 @@ impl Reader<'_> {
                 return (self.dml_color(f, None), w.unwrap_or(0.75));
             }
         }
-        if let Some(r) = style.and_then(|s| s.child("a:lnRef")) {
-            let idx = r.int("idx").unwrap_or(0);
-            if idx > 0 {
-                return (self.dml_color(r, None), w.unwrap_or([0.5, 0.75, 1.5][(idx as usize - 1).min(2)]));
-            }
+        if let Some(r) = r.filter(|_| idx > 0) {
+            let color = self.dml_color(r, None);
+            let shaded = themed.and_then(|l| l.child("a:solidFill")).and_then(|f| self.dml_color(f, color));
+            return (shaded.or(color), w.unwrap_or([0.5, 0.75, 1.5][(idx - 1).min(2)]));
         }
         (None, 0.0)
     }
