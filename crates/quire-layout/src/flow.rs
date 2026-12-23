@@ -2994,6 +2994,9 @@ struct Paginator<'a> {
     balance: Option<f32>,
     /// Placing a section whose columns are balanced.
     balancing: bool,
+    /// The columns placed so far in a section: how high their contents are together, and where the
+    /// longest ends, without its last space after.
+    filled: (f32, f32),
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
     /// The lowest bottom of a text frame on this page.
@@ -3090,9 +3093,14 @@ impl<'a> Paginator<'a> {
         self.col_w = self.cols[0].1;
     }
 
+    fn fill_column(&mut self) {
+        self.filled = (self.filled.0 + self.y + self.pending_after - self.region_top, self.filled.1.max(self.y));
+    }
+
     /// Moves on to the next column, or the next page after the last.
     fn advance(&mut self, eng: &mut Engine, explicit: bool) {
         self.max_y = self.max_y.max(self.y + self.pending_after);
+        self.fill_column();
         self.overflowed |= self.runs_over();
         // The box of a paragraph's borders and shading goes on on the next page (measured in Word).
         self.open_box = self.prev.as_ref().filter(|_| !explicit).and_then(|p| Some((p.boxed.clone()?, p.after)));
@@ -3578,6 +3586,7 @@ impl<'a> Paginator<'a> {
 
     fn place_columns(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
         let mut start = self.checkpoint(counter);
+        self.filled = (0.0, 0.0);
         self.place_range(eng, range.clone(), counter);
         let fits_page = self.out.pages.len() == start.pages;
         if !fits_page || self.cols.len() < 2 {
@@ -3597,8 +3606,18 @@ impl<'a> Paginator<'a> {
             reserve = self.footnote_h;
         }
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - start.region_top).max(1.0));
-        for _ in 0..10 {
-            let mid = (lo + hi) / 2.0;
+        // Before Word 2013 the columns are at least as high as if all spacing were spread over them
+        // evenly, and what follows starts there, whatever the last space after (measured in Word).
+        let even = legacy(self.doc).then(|| {
+            self.fill_column();
+            self.filled.0 / self.cols.len() as f32
+        });
+        let even = even.filter(|&h| h < hi);
+        for i in 0..11 {
+            let mid = match even {
+                Some(h) if i == 0 => h,
+                _ => (lo + hi) / 2.0,
+            };
             self.restore(&start, counter);
             self.bottom = start.region_top + mid + reserve;
             self.balance = Some(self.bottom);
@@ -3607,17 +3626,26 @@ impl<'a> Paginator<'a> {
             let ok = self.out.pages.len() == start.pages && !self.overflowed && !self.runs_over();
             if ok {
                 hi = mid;
+                if i == 0 && even.is_some() {
+                    break;
+                }
             } else {
                 lo = mid;
             }
         }
         self.restore(&start, counter);
+        self.filled = (0.0, 0.0);
         self.bottom = start.region_top + hi + reserve + 0.5;
         self.balance = Some(self.bottom);
         self.place_range(eng, range, counter);
         self.balance = None;
         self.bottom = full_bottom;
         self.max_y = self.max_y.max(self.y);
+        if let Some(h) = even {
+            self.fill_column();
+            self.max_y = start.max_y.max(self.filled.1).max(self.region_top + h);
+            self.pending_after = 0.0;
+        }
     }
 
     /// Moves the page's text down for a section centred or bottom-aligned on its pages
@@ -6560,6 +6588,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         overflowed: false,
         balance: None,
         balancing: false,
+        filled: (0.0, 0.0),
         own_excl: Vec::new(),
         excl: Vec::new(),
         frames_bottom: 0.0,
