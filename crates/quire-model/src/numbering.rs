@@ -289,7 +289,26 @@ pub struct Level {
     /// `text`: the font and the original `lvlText`. Layout gives the label the original glyphs'
     /// width and the font's line metrics; saving writes them back.
     pub symbol: Option<(Arc<str>, Arc<str>)>,
+    /// The picture shown in place of `text`.
+    pub picture: Option<PictureBullet>,
     pub source_xml: Option<Arc<str>>,
+}
+
+/// A picture bullet (`w:numPicBullet`), as a level refers to it (`w:lvlPicBulletId`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureBullet {
+    pub id: i32,
+    /// Without one it takes its room and draws nothing.
+    pub media: Option<Arc<str>>,
+    /// Its width and height for each point of [`PictureBullet::base`].
+    pub scale: [f32; 2],
+}
+
+impl PictureBullet {
+    /// The height, before scaling, of a picture bullet in text of `size` points (measured in Word).
+    pub fn base(size: f32) -> f32 {
+        (size - 2.0).max(2.0)
+    }
 }
 
 impl Level {
@@ -307,6 +326,7 @@ impl Level {
             para: ParaProps { indent_left: Some(left), indent_first: Some(-hanging), ..Default::default() },
             chars: CharProps::default(),
             symbol: None,
+            picture: None,
             source_xml: None,
         }
     }

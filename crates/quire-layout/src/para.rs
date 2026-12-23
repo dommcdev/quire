@@ -154,6 +154,8 @@ pub struct Label {
     /// The list's abstract definition.
     pub list: i32,
     pub text: Arc<str>,
+    /// The picture standing on the baseline in place of text, and its height.
+    pub picture: Option<(Arc<str>, f32)>,
     pub style: crate::shape::DrawStyle,
     pub width: f32,
     pub align: Align,
@@ -1331,7 +1333,7 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
     let x = lx + lb.room + lb.width;
     // An empty label (`w:lvlText w:val=""`) or a hidden one takes its tab only under a first-line
     // or hanging indent (measured in Word).
-    let suffix = if (lb.text.is_empty() || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
+    let suffix = if (lb.text.is_empty() && lb.width <= 0.0 || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
     match suffix {
         numbering::Suffix::Tab => {
             // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
