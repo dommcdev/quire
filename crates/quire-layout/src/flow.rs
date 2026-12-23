@@ -189,7 +189,7 @@ fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(Pa
             }
             let below = ParaGeom::from_props_settings(&props, &doc.settings);
             let g = &pl.geom;
-            let list = || pl.label.as_ref().is_some_and(|l| props.numbering.flatten().and_then(|n| doc.numbering.num(n.num_id)).map(|n| n.abstract_id) == Some(l.0.list));
+            let list = || pl.label.as_ref().is_some_and(|l| props.numbering.flatten().map(|n| doc.numbering.abstract_of(n.num_id)) == Some(l.0.list));
             let none = g.contextual && below.style == g.style || g.after_auto && list();
             Some((ParaBox::of(&below), if none { 0.0 } else { g.after }))
         }
@@ -231,7 +231,7 @@ fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_c
     if pl.geom.after_auto
         && let Some(label) = &pl.label
         && let Some(Block::Para(np)) = next
-        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().and_then(|nr| doc.numbering.num(nr.num_id)).is_some_and(|n| n.abstract_id == label.0.list)
+        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().is_some_and(|nr| doc.numbering.abstract_of(nr.num_id) == label.0.list)
     {
         return 0.0;
     }
@@ -269,8 +269,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     if para.section.is_some() && para.is_empty() {
         return None;
     }
-    let text = counter.next(&doc.numbering, nr)?;
-    let level = doc.numbering.level(nr.num_id, nr.level)?;
+    // A level that isn't defined has an empty number, though with a tab (measured in Word).
+    let undefined = numbering::Level::new(nr.level, numbering::NumFormat::None, "", 0, 0);
+    let text = counter.next(&doc.numbering, nr).unwrap_or_default();
+    let level = doc.numbering.level(nr.num_id, nr.level).unwrap_or(&undefined);
     let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
     let mut chars = (*para.mark).clone();
     chars.link = None;
@@ -331,8 +333,7 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
-    let list = doc.numbering.num(nr.num_id)?.abstract_id;
-    Some(Label { list, text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
@@ -912,7 +913,9 @@ struct Restart {
     at: Checkpoint,
 }
 
-/// How wide a text box whose lines don't wrap is with text up to `room` points wide.
+/// How wide a text box whose lines don't wrap is with text up to `room` points wide: what's beside
+/// its text in the size it's stored with adds to it, and an empty paragraph is as wide as its mark
+/// (measured in Word).
 fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Option<f32> {
     let [part] = &d.parts[..] else { return None };
     if !part.no_wrap
@@ -921,16 +924,21 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
         || part.follows_path()
         || part.text_rot != 0.0
         || part.rect != [0.0, 0.0, 1.0, 1.0]
-        || !matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+        || d.is_vml() && !part.geom.is_box()
     {
         return None;
     }
-    let ins = part.insets[0] + part.insets[2];
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
     let max = (room - ins).max(4.0);
     let mut probe = Vec::new();
     layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
     let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
     let tw = lines.map(|l| if let [l] = &l[..] { (l.right - l.left).min(max) } else { max }).fold(0.0f32, f32::max);
+    let tw = if tw > 0.0 { tw } else { part.text.iter().filter_map(Block::as_para).map(|p| {
+        let mark = eng.shaper.draw_style(doc, doc.styles.para_style_id(&p.props), &p.mark).0;
+        eng.shaper.measure("¶", &mark)
+    }).fold(0.0f32, f32::max) };
     // (A hair more than the text, so it fits when laid out again.)
     (tw > 0.0).then_some(tw + ins + if part.line.is_some() { part.line_w } else { 0.0 } + 0.05)
 }
@@ -1786,9 +1794,11 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         }
         let [rx, ry, rw, rh] = part.rect;
         let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
-        if let Some([l, t, r, b]) = crate::geom::preset_text_rect(&part.geom, pw, ph) {
-            px += l * pw;
-            py += t * ph;
+        if let Some([l, t, r, b]) = crate::geom::text_rect(part, pw, ph) {
+            // It's mirrored with the shape (measured in Word).
+            let mirrors = part.effects.upright == Upright::No || part.fit_text;
+            px += if mirrors && part.flip_h { 1.0 - r } else { l } * pw;
+            py += if mirrors && part.flip_v { 1.0 - b } else { t } * ph;
             pw *= r - l;
             ph *= b - t;
         }
@@ -1820,7 +1830,6 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             (px, py) = (bx + (bw - pw) / 2.0, by + (bh - ph) / 2.0);
             text_turn = 0.0;
         }
-        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let iw = (pw - ins[0] - ins[2]).max(4.0);
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
@@ -1837,6 +1846,14 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                 continue;
             }
         }
+        // It turns about the shape's centre, not its own (measured in Word).
+        let mid = |x: f32, y: f32, w: f32, h: f32| [x + w / 2.0, y + h / 2.0];
+        let ([sx, sy], [tx, ty]) = (mid(x + rx * w, y + ry * h, rw * w, rh * h), mid(px, py, pw, ph));
+        let [cx, cy] = if text_turn == 0.0 { [tx, ty] } else {
+            let (sin, cos) = text_turn.to_radians().sin_cos();
+            [sx + (tx - sx) * cos - (ty - sy) * sin, sy + (tx - sx) * sin + (ty - sy) * cos]
+        };
+        (px, py) = (px + cx - tx, py + cy - ty);
         if part.fit_text {
             // Laid out on one line at about the shape's size (so it's drawn sharp), centred on
             // the shape, and stretched to fill it.
@@ -1907,10 +1924,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         } else {
             (iw, 0.0)
         };
-        let vertical = eng.shaper.vertical;
-        eng.shaper.vertical = turned;
+        let before = (eng.shaper.vertical, eng.shaper.upright);
+        (eng.shaper.vertical, eng.shaper.upright) = (turned, turned && part.effects.east_upright);
         let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, None, &mut tmp);
-        eng.shaper.vertical = vertical;
+        (eng.shaper.vertical, eng.shaper.upright) = before;
         let more = share.as_ref().is_some_and(|s| s.more);
         let th = more.then(|| crate::linked::cut(doc, blocks, &mut tmp, avail)).flatten().map_or(th, |c| c.y);
         let mut dy = match part.v_align {
@@ -2675,6 +2692,15 @@ fn lines_fitting(pp: &ParaPlace, from: usize, room: f32) -> usize {
         }
     }
     n
+}
+
+/// Whether a floating table's `row`, taller than a page's `page_h`, goes on on the next page: not
+/// one of exact height or whose text fits a page, nor, before Word 2013, one that can't split
+/// (measured in Word).
+fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
+    !matches!(props.height, Some((_, HeightRule::Exact)))
+        && !(legacy(doc) && props.cant_split)
+        && row_blocks(doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
 }
 
 /// The parts of a row's text that a page break can't part, as (cell, top, bottom) in the row: its
@@ -5314,19 +5340,58 @@ impl<'a> Paginator<'a> {
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the
-        // text (Word), so it takes the flow's path.
+        // text (Word), so it takes the flow's path, from its own place.
         let page_h = self.bottom - self.top;
-        let tall_row = tl.rows.iter().any(|r| r.height > page_h - EPS);
+        let tall_row = tl.rows.iter().zip(&t.rows).any(|(r, row)| r.height > page_h - EPS && tall_row_splits(doc, r, &row.props, page_h, path.len() + 1));
         if let Some(f) = &tl.float
             && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
             self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale, outside);
             return;
         }
+        let floats = tl.float.clone();
+        let width = tl.edges.last().copied().unwrap_or(0.0);
+        let own_x = |s: &Self| match (&floats, s.out.pages.last()) {
+            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, p.margin_left, p.margin_right, s.col_x, s.col_w) - s.col_x,
+            _ => tl.x,
+        };
+        // The text after a floating table goes on where this is: at the top of its last page.
+        let after = std::cell::Cell::new((self.y, self.at_top));
+        let full_bottom = std::cell::Cell::new(None);
+        if let Some(f) = &floats {
+            let blocks: Vec<_> = tl.rows.iter().map(|r| row_blocks(doc, r, path.len() + 1)).collect();
+            let mut at = self.tall_float_y(f, &tl, &blocks);
+            if let Some(raised) = self.raised(path[0]) {
+                at = Some((raised.at.1, at.map_or(self.bottom, |a| a.1)));
+            } else if at.is_none() && !self.at_top {
+                self.advance(eng, false);
+                after.set((self.y, self.at_top));
+                at = self.tall_float_y(f, &tl, &blocks);
+            }
+            if let Some((y, bottom)) = at {
+                full_bottom.set(Some(self.bottom));
+                (self.y, self.bottom) = (y, bottom);
+            }
+        }
+        // Text wraps around the part of a floating table from `top` to here.
+        let wrap = |s: &mut Self, top: f32| {
+            let Some(f) = &floats else { return };
+            let (x, y, d) = (s.col_x + own_x(s), s.y, f.dist.map(units::twips_to_pt));
+            s.wrap_around(path[0], (x, top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+            s.placed_others.push(PlacedFloat { x0: x, y0: top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
+        };
+        let go_on = |s: &mut Self, eng: &mut Engine, top: f32| {
+            wrap(s, top);
+            if let Some(b) = full_bottom.take() {
+                s.bottom = b;
+            }
+            s.advance(eng, false);
+            after.set((s.y, s.at_top));
+        };
         // Avoid scanning the remaining rows for objects on every row of an ordinary table.
         outside.truncate(outside.iter().rposition(|o| !o.is_empty()).map_or(0, |i| i + 1));
         // Where the table is now: beside a wrapped object, it's moved to its right.
-        let tx = std::cell::Cell::new(tl.x);
+        let tx = std::cell::Cell::new(own_x(self));
         // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
         // leave it no room, and the ones after it stay under it; from then on, the table does as a
         // whole (measured in Word).
@@ -5446,7 +5511,7 @@ impl<'a> Paginator<'a> {
                     if inline_header {
                         min_h < row.height - EPS && min_h <= avail - s.footnote_h - extra + EPS
                     } else {
-                        !props.cant_split
+                        (!props.cant_split || floats.is_some())
                             && (row.height > s.bottom - s.top - EPS || (min_part < row.height - EPS && min_part <= avail - s.footnote_h - extra + EPS && !s.at_top))
                             && row.items.iter().any(|it| matches!(it, Item::Para(_)))
                     }
@@ -5463,8 +5528,8 @@ impl<'a> Paginator<'a> {
                     }
                     self.fit_held(eng, &mut held, ri, self.y, below);
                     let fills = self.held_items(&held);
-                    self.advance(eng, false);
-                    tx.set(tl.x);
+                    go_on(self, eng, seg_top);
+                    tx.set(own_x(self));
                     over.append(&mut self.place_outside(&tl, &mut outside, ri));
                     if t.props.float.is_none() {
                         clear(self, ri);
@@ -5624,7 +5689,8 @@ impl<'a> Paginator<'a> {
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
-                            self.advance(eng, false);
+                            go_on(self, eng, seg_top);
+                            tx.set(if floats.is_some() { own_x(self) } else { tx.get() });
                             seg_top = self.y;
                             let mut next_h = 0.0;
                             if inline_header {
@@ -5662,12 +5728,66 @@ impl<'a> Paginator<'a> {
         }
         let e = edges(self);
         let pg = self.page_no();
-        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
+        self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
         // Word can place more rows on a headerless continuation, but content following
         // the table starts in the next column/page if the final continuation omitted its header.
         if header_omitted {
             self.y = self.y.max(self.bottom - self.footnote_h);
         }
+        if floats.is_some() {
+            wrap(self, seg_top);
+            (self.y, self.at_top) = after.get();
+            if let Some(b) = full_bottom.take() {
+                self.bottom = b;
+            }
+        }
+    }
+
+    /// Where on this page a floating table with a row taller than the page starts, and the bottom
+    /// of its part there; `None` sends it to the next page (measured in Word).
+    fn tall_float_y(&self, f: &TableFloat, tl: &crate::table::TableOut, blocks: &[Vec<(u32, f32, f32)>]) -> Option<(f32, f32)> {
+        let pt = units::twips_to_pt;
+        let page = self.out.pages.last()?;
+        let by_text = f.v_anchor == AnchorRel::Paragraph;
+        // Its first part is as high as if it started here in the text.
+        let part = |from: f32| {
+            let mut room = self.bottom - from;
+            let mut part = 0.0;
+            for (row, blocks) in tl.rows.iter().zip(blocks) {
+                if row.height + row.closing() <= room + EPS {
+                    part += row.height;
+                    room -= row.height;
+                    continue;
+                }
+                let more = row.margins.1 + row.parted.as_ref().map_or(0.0, |p| p.close_w);
+                let cut = room - more;
+                let cut = blocks.iter().filter(|b| b.1 < cut - EPS && b.2 > cut + EPS).map(|b| b.1).fold(cut, f32::min);
+                if blocks.iter().any(|b| b.2 <= cut + EPS) {
+                    part += cut + more;
+                }
+                break;
+            }
+            part
+        };
+        if by_text {
+            let y = (self.y + pt(f.y)).max(0.0);
+            return (self.at_top || y >= self.y - EPS && part(y) > 0.0).then_some((y, self.bottom));
+        }
+        let h = part(self.y);
+        let (v0, v1) = if f.v_anchor == AnchorRel::Page { (0.0, page.h) } else { (page.margin_top, page.h - page.margin_bottom) };
+        let (align, inset) = float_table_y_align(f, self.frame().even);
+        let y = match align {
+            Some(PosAlign::Start) => v0 + inset,
+            Some(PosAlign::Center) => (v0 + v1 - h) / 2.0,
+            Some(_) => v1 - inset - h,
+            None => v0 + pt(f.y),
+        };
+        let y = y.min(page.h - h).max(0.0);
+        // Before Word 2013 the text before it goes around it, and it may reach below the margin.
+        if legacy(self.doc) {
+            return (self.at_top || h > 0.0).then_some((y, y + self.bottom - self.y));
+        }
+        (self.at_top || h > 0.0 && y >= self.y - EPS).then_some((y, self.bottom))
     }
 
     /// Notes what of row `ri`, whose items go on the page from here on, goes by the height of its
@@ -6280,16 +6400,16 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         if p.stopped_early {
             break;
         }
-        // A quarter turn handles sideways text. Upright East Asian glyphs need
-        // vertical advances and substitutions before the page can be turned.
+        let direction = |names: &[&str]| sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
+            .and_then(|(_, tail)| tail.split_once('>'))
+            .is_some_and(|(tag, _)| names.iter().any(|v| tag.contains(&format!("w:val=\"{v}\""))));
+        // (Tables and pictures aren't turned with the page yet.)
         p.vertical = pageless_w.is_none()
-            && sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
-                .and_then(|(_, tail)| tail.split_once('>'))
-                .is_some_and(|(tag, _)| ["rl", "tbRl", "btLr"].iter().any(|v| tag.contains(&format!("w:val=\"{v}\""))))
-            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para)
-                if para.objects.is_empty() && !para.text.chars().any(crate::shape::is_east_asian)));
+            && direction(&["rl", "tbRl", "btLr"])
+            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para) if para.objects.is_empty()));
         p.begin_section(eng, si as u32, sect);
         eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
+        eng.shaper.upright = eng.shaper.vertical && !direction(&["btLr"]);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         p.next_continuous = next_continuous;
         // Endnotes gathered at the end of the document follow the last section the way a
@@ -6301,6 +6421,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
             p.place_range(eng, range.clone(), &mut counter);
         }
         eng.shaper.vertical = false;
+        eng.shaper.upright = false;
         if !p.stopped_early && doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty() {
             let mut ids = Vec::new();
             for bi in range.clone() {

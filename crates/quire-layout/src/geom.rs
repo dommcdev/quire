@@ -196,6 +196,11 @@ fn preset_vars(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)
     vars
 }
 
+/// Where a shape's text goes in it, in fractions of its size, when that isn't all of it.
+pub fn text_rect(part: &ShapePart, w: f32, h: f32) -> Option<[f32; 4]> {
+    part.effects.text_rect.or_else(|| preset_text_rect(&part.geom, w, h))
+}
+
 /// Returns the preset definition's DrawingML text rectangle in normalized shape coordinates.
 pub fn preset_text_rect(geom: &Geom, w: f32, h: f32) -> Option<[f32; 4]> {
     let Geom::Preset(name, adj) = geom else {

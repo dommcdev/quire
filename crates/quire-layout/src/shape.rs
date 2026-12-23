@@ -115,6 +115,9 @@ pub struct DrawStyle {
     pub emphasis: Emphasis,
     /// Circles over the letters come from the theme's Korean font, which has them higher.
     pub high_circles: bool,
+    /// Its letters stand upright in turned text: each is drawn turned back around its middle
+    /// (`middle`), in the form its font has for that.
+    pub upright: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,6 +267,11 @@ pub(crate) struct ArchLetter {
 }
 
 impl DrawStyle {
+    /// How far above the baseline the middle of its letters is, which vertical text lines up.
+    pub fn middle(&self) -> f32 {
+        if self.upright { self.size * 0.38 } else { (self.css_ascent - self.css_descent) / 2.0 }
+    }
+
     /// The room the character border takes on each side of the text (measured in Word).
     pub(crate) fn border_room(&self) -> f32 {
         let shadow = |b: Border| if self.border_shadow { b.width_pt() } else { 0.0 };
@@ -346,6 +354,9 @@ pub struct Shaped {
     /// The outlines of letters with soft effects, by where they start in the text, from their left
     /// edge on the baseline.
     pub(crate) outlines: rustc_hash::FxHashMap<u32, Vec<Vec<[f32; 2]>>>,
+    /// It's turned text whose East Asian letters stay upright: its lines have the middles of all
+    /// letters at one height.
+    pub(crate) upright: bool,
     /// Metrics of the paragraph mark (an empty line's height).
     pub mark_ascent: f32,
     pub mark_descent: f32,
@@ -399,6 +410,8 @@ pub struct Shaper {
     pub no_leading: bool,
     /// Shaping text of a turned table cell, whose lines are a little taller (`VERTICAL_LEADING`).
     pub vertical: bool,
+    /// And East Asian letters in it stay upright.
+    pub upright: bool,
     /// The colour of what's behind the text being laid out: the cell, text box or page. Automatic
     /// text on a dark one is white.
     pub ground: Option<Rgb>,
@@ -445,6 +458,7 @@ impl Shaper {
             wp_line_height: false,
             no_leading: false,
             vertical: false,
+            upright: false,
             ground: None,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
@@ -561,6 +575,7 @@ impl Shaper {
             border_shadow: c.border_shadow == Some(true),
             emphasis: c.emphasis.unwrap_or_default(),
             high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
+            upright: false,
         };
         (style, full)
     }
@@ -693,6 +708,26 @@ impl Shaper {
         }
         let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &para.mark);
         let mark_style = intern(mark_st);
+        if self.upright && para.text.chars().any(stands_upright) {
+            for (r, run) in std::mem::take(&mut segs) {
+                let up = {
+                    let style = DrawStyle { upright: true, ..styles[run.style as usize].clone() };
+                    styles.iter().position(|s| *s == style).unwrap_or_else(|| {
+                        styles.push(style);
+                        styles.len() - 1
+                    }) as u16
+                };
+                let mut start = r.start;
+                let mut chars = para.text[r.clone()].char_indices().map(|(i, c)| (r.start + i, stands_upright(c))).peekable();
+                while let Some((_, upright)) = chars.next() {
+                    let end = chars.peek().map_or(r.end, |c| c.0);
+                    if chars.peek().is_none_or(|c| c.1 != upright) {
+                        segs.push((start..end, ResolvedRun { style: if upright { up } else { run.style }, size: run.size }));
+                        start = end;
+                    }
+                }
+            }
+        }
 
         // Inline objects: measure field text etc.
         let mut objects = Vec::with_capacity(para.objects.len());
@@ -1152,6 +1187,7 @@ impl Shaper {
         let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
         Shaped {
             mark_width,
+            upright: self.upright,
             joins,
             text,
             clusters,
@@ -1738,7 +1774,11 @@ fn word_features(kern: bool) -> parley::FontFeatures<'static> {
 }
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
-    b.push_default(StyleProperty::FontFeatures(word_features(st.kern)));
+    let features = match (st.upright, st.kern) {
+        (false, kern) => word_features(kern),
+        (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
+    };
+    b.push_default(StyleProperty::FontFeatures(features));
     b.push_default(StyleProperty::FontFamily(family_stack(st.family)));
     b.push_default(StyleProperty::FontSize(st.size));
     if st.bold {
@@ -2083,6 +2123,11 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// Letters that aren't turned with vertical text (measured in Word).
+fn stands_upright(ch: char) -> bool {
+    is_east_asian(ch) || matches!(ch, '§' | '℃' | '\u{2460}'..='\u{24FF}')
 }
 
 fn is_complex_script(ch: char) -> bool {

@@ -799,6 +799,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             }
             match c.text_dir {
                 TextDirection::TbRl => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRl\"/>".into())),
+                TextDirection::TbRlV => k.push(("w:textDirection", "<w:textDirection w:val=\"tbRlV\"/>".into())),
                 TextDirection::BtLr => k.push(("w:textDirection", "<w:textDirection w:val=\"btLr\"/>".into())),
                 TextDirection::TbLr => k.push(("w:textDirection", "<w:textDirection w:val=\"tbLrV\"/>".into())),
                 TextDirection::Horizontal => {}
@@ -949,7 +950,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         alt = alt,
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
-        shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g)),
+        shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g, None)),
         room = match img.adjust.outline {
             Some(_) => {
                 let [l, t, r, b] = img.adjust.pad.map(units::pt_to_emu);
@@ -1950,7 +1951,7 @@ pub fn preset_shape(
 pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &[(String, Vec<f64>)]) -> String {
     let mut sers_xml = String::new();
     for (si, (name, vals)) in series.iter().enumerate() {
-        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
+        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx>{}<c:cat><c:strRef><c:strCache>", escape(name), if kind == "line" { "<c:marker/>" } else { "" }).ok();
         for (i, c) in categories.iter().enumerate() {
             write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", escape(c)).ok();
         }
@@ -1958,7 +1959,9 @@ pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &
         for (i, v) in vals.iter().enumerate() {
             write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{v}</c:v></c:pt>").ok();
         }
-        sers_xml.push_str("</c:numCache></c:numRef></c:val></c:ser>");
+        sers_xml.push_str("</c:numCache></c:numRef></c:val>");
+        // (Left out, Word smooths a line.)
+        sers_xml.push_str(if kind == "line" { "<c:smooth val=\"0\"/></c:ser>" } else { "</c:ser>" });
     }
     let plot_xml = match kind {
         "bar" => format!("<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>{sers_xml}</c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx>"),
@@ -2043,7 +2046,7 @@ pub fn update_chart_drawing(d: &mut Drawing, kind: &str, title: &str, categories
 }
 
 /// A geometry as `a:prstGeom` or `a:custGeom`.
-fn geom_xml(geom: &Geom) -> String {
+fn geom_xml(geom: &Geom, text_rect: Option<[f32; 4]>) -> String {
     match geom {
         Geom::Preset(name, adj) => {
             if adj.is_empty() {
@@ -2058,7 +2061,13 @@ fn geom_xml(geom: &Geom) -> String {
             }
         }
         Geom::Paths(paths) => {
-            let mut pl = String::from("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:pathLst>");
+            let (mut guides, mut rect) = ("<a:gdLst/>".to_owned(), String::new());
+            if let Some(r) = text_rect {
+                let gd = |(i, v): (usize, f32)| format!("<a:gd name=\"t{i}\" fmla=\"*/ {} {} 100000\"/>", ["w", "h"][i % 2], (v * 100_000.0).round() as i64);
+                guides = format!("<a:gdLst>{}</a:gdLst>", r.into_iter().enumerate().map(gd).collect::<String>());
+                rect = "<a:rect l=\"t0\" t=\"t1\" r=\"t2\" b=\"t3\"/>".into();
+            }
+            let mut pl = format!("<a:custGeom><a:avLst/>{guides}<a:ahLst/><a:cxnLst/>{rect}<a:pathLst>");
             for (pw, ph, d, fill, stroke) in paths {
                 let iw = (*pw * 100.0).round().max(1.0) as i64;
                 let ih = (*ph * 100.0).round().max(1.0) as i64;
@@ -2163,7 +2172,7 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
     }
     format!(
         "<a:xfrm{xfrm}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{}{}{ln}{effects}",
-        geom_xml(&p.geom),
+        geom_xml(&p.geom, p.effects.text_rect),
         p.fill.map_or("<a:noFill/>".to_owned(), solid)
     )
 }
@@ -2176,7 +2185,7 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
         let oy = (p.rect[1] * cy as f32).round() as i64;
         let ex = (p.rect[2] * cx as f32).round().max(1.0) as i64;
         let ey = (p.rect[3] * cy as f32).round().max(1.0) as i64;
-        let geom_xml = geom_xml(&p.geom);
+        let geom_xml = geom_xml(&p.geom, p.effects.text_rect);
         let fill_xml = match p.fill {
             Some(c) => format!("<a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill>", c >> 8),
             None => "<a:noFill/>".into(),
@@ -2928,8 +2937,9 @@ fn default_settings(doc: &Document) -> String {
     if st.reflow_track_bottom_word {
         compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
     }
+    let spacing = if st.compress_punctuation { "compressPunctuation" } else { "doNotCompress" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"doNotCompress\"/><w:compat>{compat}</w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
     )
 }
 

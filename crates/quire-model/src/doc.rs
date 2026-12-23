@@ -230,9 +230,13 @@ pub struct ShapeEffects {
     pub canvas: Option<[f32; 2]>,
     /// The lines of its turned text stack rightwards (`mongolianVert`).
     pub lines_rightwards: bool,
+    /// East Asian letters of its turned text stay upright (`eaVert`).
+    pub east_upright: bool,
     pub upright: Upright,
     /// The part is only seen in this box, in fractions of the drawing's (bars of a chart in its plot).
     pub clip: Option<[f32; 4]>,
+    /// The box of the text in a shape of custom paths, in fractions of the shape.
+    pub text_rect: Option<[f32; 4]>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).
@@ -1099,6 +1103,8 @@ pub enum TextDirection {
     TbRl,
     /// Bottom-to-top, left-to-right (rotated 270° clockwise / 90° CCW: `btLr`).
     BtLr,
+    /// The same with East Asian letters left upright (`tbRlV`).
+    TbRlV,
     /// Top-to-bottom, left-to-right (letters rotated 90° clockwise: `tbLrV`, Mongolian).
     TbLr,
 }
@@ -1937,6 +1943,9 @@ pub struct Settings {
     /// A DOCX without `w:compatibilityMode`: Word places its tables by their text as before Word
     /// 2013, though it otherwise lays it out like a current document.
     pub no_compat_mode: bool,
+    /// `w:characterSpacingControl` other than `doNotCompress`: East Asian punctuation in justified
+    /// text gives up some of its room for another character on the line.
+    pub compress_punctuation: bool,
     /// `w:compat/w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.

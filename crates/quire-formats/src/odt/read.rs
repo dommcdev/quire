@@ -955,26 +955,42 @@ impl Reader<'_> {
                     "draw:custom-shape" | "draw:rect" | "draw:ellipse" => {
                         let w_pt = len(c, "svg:width").map_or(144.0, |t| t as f32 / 20.0);
                         let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
-                        let prst = match c.name.as_str() {
-                            "draw:ellipse" => "ellipse",
-                            "draw:custom-shape" => match c.child("draw:enhanced-geometry").and_then(|g| g.attr("draw:type")) {
-                                Some("round-rectangle") => "roundRect",
-                                Some("ellipse") => "ellipse",
-                                Some("diamond") => "diamond",
-                                Some("right-arrow") => "rightArrow",
-                                Some("down-arrow") => "downArrow",
-                                Some("star5") => "star5",
-                                _ => "rect",
-                            },
-                            _ => "rect",
-                        };
-                        let gp = c.attr("draw:style-name").and_then(|n| self.auto.get(n).or_else(|| self.named.get(n))).and_then(|s| s.graphic.clone());
-                        let fill = gp.as_ref().and_then(|g| g.attr("draw:fill-color")).and_then(parse_color).or(Some(Rgb(0xD3E3FD)));
-                        let stroke = gp.as_ref().and_then(|g| g.attr("svg:stroke-color")).and_then(parse_color).or(Some(Rgb(0x5F6368)));
                         let mut box_blocks = Vec::new();
                         self.read_inner(c, &mut box_blocks);
-                        let label: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
-                        let mut dr = crate::docx::preset_shape(prst, &label.join("\n"), w_pt, h_pt, fill, stroke, 1.0);
+                        let mut dr = crate::docx::rich_text_box(&self.doc, box_blocks, w_pt, h_pt);
+                        let chain = self.graphic_props(c);
+                        let g = |n: &str| chain.iter().find_map(|g| g.attr(n));
+                        let color = |c: Rgb| (c.0 << 8) | 0xFF;
+                        let part = &mut dr.parts[0];
+                        (part.geom, part.effects.text_rect) = match (c.name.as_str(), c.child("draw:enhanced-geometry")) {
+                            ("draw:ellipse", _) => (Geom::Preset("ellipse".into(), Vec::new()), None),
+                            (_, Some(e)) => super::enhanced::geometry(e, w_pt, h_pt),
+                            _ => (Geom::Preset("rect".into(), Vec::new()), None),
+                        };
+                        part.fill = (g("draw:fill") != Some("none")).then(|| color(g("draw:fill-color").and_then(parse_color).unwrap_or(Rgb(0x729FCF))));
+                        part.line = (g("draw:stroke") != Some("none")).then(|| color(g("svg:stroke-color").and_then(parse_color).unwrap_or(Rgb(0x3465A4))));
+                        // (Word draws LibreOffice's hairline 1pt wide.)
+                        part.line_w = g("svg:stroke-width").and_then(parse_length_twips).filter(|t| *t > 0).map_or(1.0, |t| t as f32 / 20.0);
+                        let pad = |side: &str| g(&format!("fo:padding-{side}")).or_else(|| g("fo:padding")).and_then(parse_length_twips).map_or(0.0, |t| t as f32 / 20.0);
+                        part.insets = ["left", "top", "right", "bottom"].map(pad);
+                        part.no_wrap = g("fo:wrap-option") == Some("no-wrap");
+                        let anchor;
+                        (part.v_align, anchor) = match g("draw:textarea-vertical-align") {
+                            Some("middle") => (VAlign::Center, "ctr"),
+                            Some("bottom") => (VAlign::Bottom, "b"),
+                            _ => (VAlign::Top, "t"),
+                        };
+                        let wrap = if part.no_wrap { "none" } else { "square" };
+                        let [l, t, r, b] = part.insets.map(units::pt_to_emu);
+                        let mut x = dr.source_xml.replacen("<wps:cNvSpPr txBox=\"1\"/>", "<wps:cNvSpPr/>", 1).replacen(
+                            "<wps:bodyPr lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" wrap=\"square\" anchor=\"t\"",
+                            &format!("<wps:bodyPr lIns=\"{l}\" tIns=\"{t}\" rIns=\"{r}\" bIns=\"{b}\" wrap=\"{wrap}\" anchor=\"{anchor}\""),
+                            1,
+                        );
+                        if let (Some(a), Some(b)) = (x.find("<wps:spPr>"), x.find("</wps:spPr>")) {
+                            x.replace_range(a + "<wps:spPr>".len()..b, &crate::docx::sp_pr_xml(part, dr.cx, dr.cy));
+                        }
+                        dr.source_xml = x.into();
                         dr.anchor = self.frame_anchor(c);
                         turn_frame(c, &mut dr);
                         crate::docx::patch_shape_geometry(&mut dr, None);

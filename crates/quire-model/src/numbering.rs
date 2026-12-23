@@ -1,7 +1,7 @@
 //! Lists (`numbering.xml`): abstract definitions with nine levels, instances that point at them,
 //! and the counting pass that turns paragraphs into labels ("1.", "a)", "•").
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -427,13 +427,22 @@ impl Numbering {
 
     /// The effective level definition for `num_id`/`ilvl`, overrides applied.
     pub fn level(&self, num_id: i32, ilvl: u8) -> Option<&Level> {
-        let num = self.num(num_id)?;
+        // A list that isn't there counts 1. 2. 3. on each level, 36pt further in than the one
+        // above (measured in Word).
+        static MISSING: LazyLock<[Level; 9]> = LazyLock::new(|| std::array::from_fn(|i| Level::new(i as u8, NumFormat::Decimal, &format!("%{}.", i + 1), 720 * (i as i32 + 1), 720)));
+        let Some(num) = self.num(num_id) else { return MISSING.get(ilvl as usize).filter(|_| num_id != 0) };
         if let Some(o) = num.overrides.iter().find(|o| o.ilvl == ilvl)
             && let Some(l) = &o.level
         {
             return Some(l);
         }
         self.resolved_abstract(num.abstract_id)?.levels.iter().find(|l| l.ilvl == ilvl)
+    }
+
+    /// The definition list `num_id` counts with. Those that aren't there share one, which each
+    /// starts anew (measured in Word).
+    pub fn abstract_of(&self, num_id: i32) -> i32 {
+        self.num(num_id).map_or(i32::MIN, |n| n.abstract_id)
     }
 
     pub fn start_override(&self, num_id: i32, ilvl: u8) -> Option<u32> {
@@ -600,18 +609,19 @@ impl Counter {
     /// apply once, at its first paragraph on a level that has one; after that they only say where
     /// the levels below its paragraphs start (measured in Word).
     pub fn next(&mut self, numbering: &Numbering, nr: NumRef) -> Option<String> {
-        let num = numbering.num(nr.num_id)?;
+        let abstract_id = numbering.abstract_of(nr.num_id);
+        let overrides = numbering.num(nr.num_id).map_or(&[][..], |n| &n.overrides);
         // Undefined levels neither draw a label nor advance a valid level's counter.
         let level = numbering.level(nr.num_id, nr.level)?;
         let lvl_ix = nr.level.min(8) as usize;
-        let own: [u32; 9] = std::array::from_fn(|i| numbering.resolved_abstract(num.abstract_id).and_then(|a| a.levels.iter().find(|l| l.ilvl as usize == i)).map_or(1, |l| l.start));
+        let own: [u32; 9] = std::array::from_fn(|i| numbering.resolved_abstract(abstract_id).and_then(|a| a.levels.iter().find(|l| l.ilvl as usize == i)).map_or(1, |l| l.start));
         // (A redefined level's own start goes before a start override.)
         let starts: [u32; 9] = std::array::from_fn(|i| {
-            let o = num.overrides.iter().find(|o| o.ilvl as usize == i);
+            let o = overrides.iter().find(|o| o.ilvl as usize == i);
             o.and_then(|o| o.level.as_ref().map(|l| l.start).or(o.start)).unwrap_or(own[i])
         });
-        let counts = self.counts.entry(num.abstract_id).or_insert_with(|| own.map(Count::restart));
-        let applies = numbering.start_override(nr.num_id, nr.level).is_some() && self.started.insert(nr.num_id);
+        let counts = self.counts.entry(abstract_id).or_insert_with(|| own.map(Count::restart));
+        let applies = (abstract_id == i32::MIN || numbering.start_override(nr.num_id, nr.level).is_some()) && self.started.insert(nr.num_id);
         let n = if applies { starts[lvl_ix] } else { counts[lvl_ix].next };
         counts[lvl_ix] = Count { shown: n, next: n.saturating_add(1), pending: false };
         for deeper in lvl_ix + 1..9 {
