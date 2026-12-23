@@ -7,6 +7,25 @@ use quire_model::*;
 
 use crate::presets::{self, AVS, CMDS, GDS, NUM_BUILTINS, PATHS, PRESETS, VAR_BASE};
 
+/// Preset definitions and the lists they point into.
+pub struct Tables {
+    pub presets: &'static [presets::PresetDef],
+    pub avs: &'static [(&'static str, i32)],
+    pub gds: &'static [(u8, i32, i32, i32)],
+    pub paths: &'static [presets::PathDef],
+    pub cmds: &'static [(u8, i32, i32, i32, i32)],
+}
+
+static SHAPES: Tables = Tables { presets: &PRESETS, avs: &AVS, gds: &GDS, paths: &PATHS, cmds: &CMDS };
+
+/// The lines a DrawingML text warp (`a:prstTxWarp`) bends text between, or has it run along, in a
+/// `w`×`h` box: a top and a bottom one for each share of the text. `None` if there's no such warp.
+pub(crate) fn warp_lines(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+    let tables = &crate::warp_presets::TABLES;
+    let at = tables.presets.binary_search_by_key(&name, |p| p.name).ok()?;
+    Some(eval_def(tables, &tables.presets[at], adj, w, h).into_iter().map(|c| c.points).collect())
+}
+
 /// DrawingML `<a:path fill="...">` colour shading modifier (ECMA-376 §20.1.10.37).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FillMod {
@@ -70,7 +89,7 @@ fn resolve_guide(arg: i32, vars: &[f64; 280]) -> f64 {
     }
 }
 
-fn preset_vars(def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> [f64; 280] {
+fn preset_vars(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> [f64; 280] {
     const EMU_PER_PT: f64 = 12_700.0;
     const FD_TO_RAD: f64 = std::f64::consts::PI / 10_800_000.0;
     const RAD_TO_FD: f64 = 10_800_000.0 / std::f64::consts::PI;
@@ -107,7 +126,7 @@ fn preset_vars(def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32
     vars[25] = 5_400_000.0;
     vars[26] = 16_200_000.0;
     let mut slot = NUM_BUILTINS;
-    let av_slice = &AVS[def.av_start as usize..def.av_start as usize + def.av_len as usize];
+    let av_slice = &tables.avs[def.av_start as usize..def.av_start as usize + def.av_len as usize];
     for (i, &(av_name, default_val)) in av_slice.iter().enumerate() {
         let val = adj
             .iter()
@@ -118,7 +137,7 @@ fn preset_vars(def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32
         vars[slot] = val;
         slot += 1;
     }
-    let gd_slice = &GDS[def.gd_start as usize..def.gd_start as usize + def.gd_len as usize];
+    let gd_slice = &tables.gds[def.gd_start as usize..def.gd_start as usize + def.gd_len as usize];
     for &(op, a_raw, b_raw, c_raw) in gd_slice {
         let (a, b, c) = (
             resolve_guide(a_raw, &vars),
@@ -189,7 +208,7 @@ pub fn preset_text_rect(geom: &Geom, w: f32, h: f32) -> Option<[f32; 4]> {
     if !def.has_text_rect || w <= 0.0 || h <= 0.0 {
         return None;
     }
-    let mut vars = preset_vars(def, adj, w, h);
+    let mut vars = preset_vars(&SHAPES, def, adj, w, h);
     // These DrawingML built-ins appear in text rects but not in the path guide tables. Keep them
     // after all per-preset guides so they don't shift the generated path guide indices.
     vars[276] = w as f64 * 12_700.0 / 5.0; // wd5
@@ -209,10 +228,6 @@ pub fn preset_text_rect(geom: &Geom, w: f32, h: f32) -> Option<[f32; 4]> {
 /// Evaluates any of the 187 ECMA-376 DrawingML preset shapes using exact guide formulas and
 /// adjustment values from `presetShapeDefinitions.xml`.
 fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Contour> {
-    use std::f64::consts::{PI, TAU};
-    const EMU_PER_PT: f64 = 12_700.0;
-    const FD_TO_RAD: f64 = PI / 10_800_000.0;
-
     let idx = match PRESETS.binary_search_by_key(&name, |p| p.name) {
         Ok(i) => i,
         Err(_) => {
@@ -226,10 +241,16 @@ fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Conto
             }];
         }
     };
-    let def = &PRESETS[idx];
+    eval_def(&SHAPES, &PRESETS[idx], adj, w, h)
+}
+
+fn eval_def(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Contour> {
+    use std::f64::consts::{PI, TAU};
+    const EMU_PER_PT: f64 = 12_700.0;
+    const FD_TO_RAD: f64 = PI / 10_800_000.0;
 
     // Evaluate guides in EMU scale (f64) for exact parity with Word's DrawingML math.
-    let vars = preset_vars(def, adj, w, h);
+    let vars = preset_vars(tables, def, adj, w, h);
     let resolve = |arg: i32, vars: &[f64; 280]| -> f64 {
         if arg >= VAR_BASE {
             vars[(arg - VAR_BASE) as usize]
@@ -240,7 +261,7 @@ fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Conto
 
     let mut out = Vec::new();
     let path_slice =
-        &PATHS[def.path_start as usize..def.path_start as usize + def.path_len as usize];
+        &tables.paths[def.path_start as usize..def.path_start as usize + def.path_len as usize];
     for p in path_slice {
         let (sx, sy) = if p.w > 0 && p.h > 0 {
             (w as f64 / p.w as f64, h as f64 / p.h as f64)
@@ -256,7 +277,7 @@ fn eval_preset(name: &str, adj: &[(Arc<str>, i64)], w: f32, h: f32) -> Vec<Conto
             _ => (true, FillMod::Norm),
         };
         let stroke = p.stroke;
-        let cmd_slice = &CMDS[p.cmd_start as usize..p.cmd_start as usize + p.cmd_len as usize];
+        let cmd_slice = &tables.cmds[p.cmd_start as usize..p.cmd_start as usize + p.cmd_len as usize];
 
         let mut cur: Vec<[f32; 2]> = Vec::new();
         let mut pos = [0.0f64, 0.0f64];
