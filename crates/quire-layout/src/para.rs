@@ -1331,9 +1331,13 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
         numbering::Suffix::Tab => {
             // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
             // a custom stop past it still wins (Word).
-            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS);
+            // A stop or indent right where the label ends holds the text there, but a default
+            // stop or one where an empty label starts doesn't (measured in Word).
+            let held = |p: f32| p > lx + EPS && (p - x).abs() < EPS;
+            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS || held(p));
             match custom {
-                Some(p) if geom.no_indent_number_tab => p,
+                Some(p) if geom.no_indent_number_tab || held(p) => p,
+                _ if held(geom.left) => geom.left,
                 _ => next_tab(geom, x, Some(geom.left), right_edge).0,
             }
         }
