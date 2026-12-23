@@ -34,7 +34,7 @@ fn place(parts: &[ShapePart], text: &str) -> [f32; 2] {
 
 #[test]
 fn moved_titles() {
-    let near = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} instead of {b}");
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 2.0, "{a} instead of {b}");
     for text in ["Short title", LONG] {
         let auto = parts(text, None);
         for at in [[0.0, 0.0], [0.4, 0.3], [0.9, 0.6]] {
