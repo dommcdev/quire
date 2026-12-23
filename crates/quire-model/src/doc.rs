@@ -239,6 +239,8 @@ pub struct ShapeEffects {
     pub clip: Option<[f32; 4]>,
     /// The box of the text in a shape of custom paths, in fractions of the shape.
     pub text_rect: Option<[f32; 4]>,
+    /// The colour of its automatic text (the style's `a:fontRef`).
+    pub ink: Option<Rgb>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).

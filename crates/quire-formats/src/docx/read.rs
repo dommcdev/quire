@@ -3004,6 +3004,7 @@ impl Reader<'_> {
                 upright: Upright::WithInsets,
                 clip: None,
                 text_rect: None,
+                ink: None,
             };
 
             ShapePart {
@@ -3546,9 +3547,8 @@ impl Reader<'_> {
         // drawing an image. Only a top-level picture graphic does.
         let picture = container.find("a:graphicData")?.child("pic:pic")?;
         let blip = picture.child("pic:blipFill")?.child("a:blip")?;
-        let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
-        // A picture whose part is missing still takes its room, as in Word (it draws nothing).
-        let media = self.media_for(rid).unwrap_or_else(|| "".into());
+        // A picture whose part is missing, or that names none, still takes its room, as in Word.
+        let media = blip.attr("r:embed").or_else(|| blip.attr("r:link")).and_then(|rid| self.media_for(rid)).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
@@ -3922,16 +3922,28 @@ impl Reader<'_> {
         self.dml_color(r, None)
     }
 
+    /// The width a shape's outline has, drawn or not: its own, else that of the theme's line style.
+    fn dml_line_width(&self, sp_pr: Option<&El>, style: Option<&El>) -> Option<f32> {
+        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
+        sp_pr.and_then(|p| p.child("a:ln")).and_then(width).or_else(|| {
+            let idx = style?.child("a:lnRef")?.int("idx")? as usize;
+            match &self.line_styles {
+                Some(l) => l.children_named("a:ln").take(idx).last().and_then(width),
+                // (Those of a document without a theme.)
+                None => Some([1.0, 1.5, 2.0][idx.checked_sub(1)?.min(2)]),
+            }
+        })
+    }
+
     /// Outline colour and width (points).
     fn dml_line(&self, sp_pr: Option<&El>, style: Option<&El>) -> (Option<u32>, f32) {
         let ln = sp_pr.and_then(|p| p.child("a:ln"));
-        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
         // The theme's one-based line style, or its last, gives the width and the shade of the
         // style's colour that the shape doesn't have itself (measured in Word).
         let r = style.and_then(|s| s.child("a:lnRef"));
         let idx = r.and_then(|r| r.int("idx")).unwrap_or(0) as usize;
         let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
-        let w = ln.and_then(width).or_else(|| themed.and_then(width));
+        let w = self.dml_line_width(sp_pr, style);
         if let Some(l) = ln {
             if l.child("a:noFill").is_some() {
                 return (None, 0.0);
@@ -4167,6 +4179,14 @@ impl Reader<'_> {
                 part.effects.east_upright = b.attr("vert") == Some("eaVert");
                 if matches!(b.attr("upright"), Some("1" | "true")) {
                     part.effects.upright = Upright::InsideInsets;
+                }
+            }
+            if sp.child("wps:txbx").is_some() {
+                part.effects.ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None)).map(|c| Rgb(c >> 8));
+                // Text keeps clear of an outline that isn't drawn too (measured in Word).
+                if part.line.is_none() {
+                    let width = self.dml_line_width(sp_pr, style).unwrap_or(0.0);
+                    part.insets = part.insets.map(|i| i + width / 2.0);
                 }
             }
         }

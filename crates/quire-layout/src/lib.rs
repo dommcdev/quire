@@ -60,7 +60,16 @@ impl ParaPlace {
         if joins.is_empty() || pos.path == self.path {
             return pos.off();
         }
-        pos.off() + joins[(pos.path[0] - self.path[0] - 1) as usize]
+        pos.off() + joins[(pos.path[pos.path.len() - 1] - self.path[self.path.len() - 1] - 1) as usize]
+    }
+
+    /// The position of byte `off` of the text, in the paragraph it comes from.
+    fn source_pos(&self, off: usize) -> Pos {
+        let joins = &self.layout.shaped.joins;
+        let n = joins.partition_point(|&start| start <= off);
+        let mut path = self.path.clone();
+        *path.last_mut().unwrap() += n as u32;
+        Pos { story: self.story, path, offset: (off - n.checked_sub(1).map_or(0, |n| joins[n])) as u32 }
     }
 
     pub fn line_top(&self, i: usize) -> f32 {
@@ -592,14 +601,7 @@ impl DocLayout {
         }
         let (pp, li, _) = best?;
         let off = pp.layout.hit(li, x - pp.x);
-        let mut path = pp.path.clone();
-        let joins = &pp.layout.shaped.joins;
-        let n = joins.partition_point(|&start| start <= off);
-        if n > 0 {
-            path[0] += n as u32;
-            return Some(Pos { story: pp.story, path, offset: (off - joins[n - 1]) as u32 });
-        }
-        Some(Pos { story: pp.story, path, offset: off as u32 })
+        Some(pp.source_pos(off))
     }
 
     /// The image whose object character is at `pos` (its `OBJ` byte), where it's drawn.
@@ -617,7 +619,7 @@ impl DocLayout {
         }
         let (page, pp, li) = self.locate(pos, prefer_page)?;
         let sh = &pp.layout.shaped;
-        let k = sh.text[..pos.off().min(sh.text.len())].matches(OBJ).count();
+        let k = sh.text[..pp.layout_offset(pos).min(sh.text.len())].matches(OBJ).count();
         let o = pp.layout.objs.iter().find(|o| o.index as usize == k && o.line as usize == li).or_else(|| pp.layout.objs.iter().find(|o| o.index as usize == k))?;
         let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = sh.objects.get(k) else { return None };
         let l = &pp.layout.lines[o.line as usize];
@@ -651,8 +653,7 @@ impl DocLayout {
                 let (w, h) = (&w, &h);
                 if inside(bx, by, *w, *h) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
-                    let pos = Pos { story: pp.story, path: pp.path.clone(), offset: off as u32 };
-                    return Some((pos, ImageBox { page, x: bx, y: by, w: *w, h: *h, floating: false }));
+                    return Some((pp.source_pos(off), ImageBox { page, x: bx, y: by, w: *w, h: *h, floating: false }));
                 }
             }
         }
@@ -794,7 +795,7 @@ struct ShapeKey {
     styles: u64,
     vertical: bool,
     upright: bool,
-    dark: bool,
+    ink: Rgb,
     in_cell: bool,
     page_info: u64,
     note_labels: u64,
@@ -838,8 +839,8 @@ struct BreakKey {
 
 /// The layout engine. Keep one per document window; it caches across edits.
 pub struct Engine {
-    /// Temporary paragraph revision and original body blocks for a style separator chain.
-    joined: Option<(u64, Range<usize>)>,
+    /// Temporary paragraph revision and original blocks for a style separator chain.
+    joined: Option<(u64, Vec<Block>)>,
     pub shaper: Shaper,
     shaped: FxHashMap<ShapeKey, (Arc<Shaped>, u32)>,
     broken: FxHashMap<BreakKey, (Arc<ParaLayout>, u32)>,
@@ -919,6 +920,21 @@ impl Engine {
         self.para_layout_wrapped(doc, para, width, label, page_info, &[])
     }
 
+    /// The position of byte `off` of `para`, placed at `path`, in the paragraph it comes from.
+    fn source_pos(&self, para: &Paragraph, story: Story, path: &Path, mut off: usize) -> Pos {
+        let mut path = path.clone();
+        if let Some((_, blocks)) = self.joined.as_ref().filter(|j| j.0 == para.rev) {
+            for p in blocks[..blocks.len() - 1].iter().filter_map(Block::as_para) {
+                if off < p.text.len() {
+                    break;
+                }
+                off -= p.text.len();
+                *path.last_mut().unwrap() += 1;
+            }
+        }
+        Pos { story, path, offset: off as u32 }
+    }
+
     /// `para_layout` with text wrapping around floating objects (`bands`, paragraph-relative).
     pub(crate) fn para_layout_wrapped(
         &mut self,
@@ -972,7 +988,7 @@ impl Engine {
             styles: doc.styles_rev,
             vertical: self.shaper.vertical,
             upright: self.shaper.upright,
-            dark: self.shaper.ground.is_some_and(shape::is_dark),
+            ink: self.shaper.ink,
             in_cell: self.in_cell,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
@@ -987,11 +1003,11 @@ impl Engine {
             None => {
                 self.last_shaped += 1;
                 let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
-                let ground = self.shaper.ground;
-                self.shaper.ground = doc.styles.resolve_para(&para.props, &doc.numbering).shading.flatten().or(ground);
+                let ink = self.shaper.ink;
+                self.shaper.ink = doc.styles.resolve_para(&para.props, &doc.numbering).shading.flatten().map_or(ink, shape::ink_on);
                 let mut s = self.shaper.shape(&shape::ShapeInput {
                     sources: self.joined.as_ref().filter(|(rev, _)| *rev == para.rev)
-                        .map_or(&[], |(_, range)| &doc.body[range.clone()]),
+                        .map_or(&[], |(_, blocks)| blocks),
                     para,
                     para_style: para_style.as_deref(),
                     doc,
@@ -1000,7 +1016,7 @@ impl Engine {
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
                 });
-                self.shaper.ground = ground;
+                self.shaper.ink = ink;
                 if self.in_cell {
                     for c in &mut s.clusters {
                         if matches!(c.kind, shape::Kind::PageBreak | shape::Kind::ColumnBreak) {

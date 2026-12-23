@@ -1856,10 +1856,69 @@ pub fn rasterize(svg: &[u8], scale: f32, max_side: u32) -> Option<(u32, u32, Vec
     Some((w, h, px))
 }
 
-/// Decodes a raster image the image crate reads here (BMP, PNG) to straight RGBA.
+/// A TIFF whose samples are indices into its colour map, which the decoder doesn't read.
+struct IndexedTiff {
+    /// As a gray one, each byte of the rows a sample.
+    gray: Vec<u8>,
+    width: u32,
+    bits: usize,
+    colors: Vec<[u8; 3]>,
+}
+
+fn indexed_tiff(data: &[u8]) -> Option<IndexedTiff> {
+    let big = match data.get(..4)? {
+        b"MM\0*" => true,
+        b"II*\0" => false,
+        _ => return None,
+    };
+    let int = |at: usize, n: usize| -> Option<usize> {
+        let bytes = data.get(at..at.checked_add(n)?)?.iter();
+        let add = |v: usize, b: &u8| v << 8 | *b as usize;
+        Some(if big { bytes.fold(0, add) } else { bytes.rev().fold(0, add) })
+    };
+    let first = int(4, 4)?;
+    let tag = |id: usize| (0..int(first, 2)?).map(|k| first + 2 + k * 12).find(|&at| int(at, 2) == Some(id));
+    // A value is two bytes long or four.
+    let size = |at: usize| int(at + 2, 2).map(|kind| if kind == 3 { 2 } else { 4 });
+    let value = |at: usize| int(at + 8, size(at)?);
+    let (wide, deep, kind, map) = (tag(256)?, tag(258)?, tag(262)?, tag(320)?);
+    let (width, bits) = (value(wide)?, value(deep)?);
+    if value(kind)? != 3 || !matches!(bits, 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let (n, at) = (1 << bits, int(map + 8, 4)?);
+    let level = |k: usize| int(at + k * 2, 2).map(|v| (v >> 8) as u8);
+    let colors = (0..n).map(|i| Some([level(i)?, level(n + i)?, level(2 * n + i)?])).collect::<Option<_>>()?;
+    let mut gray = data.to_vec();
+    for (at, v) in [(wide, (width * bits).div_ceil(8)), (deep, 8), (kind, 1)] {
+        let (at, n) = (at + 8, size(at)?);
+        gray[at..at + n].copy_from_slice(&if big { (v as u32).to_be_bytes()[4 - n..].to_vec() } else { (v as u32).to_le_bytes()[..n].to_vec() });
+    }
+    Some(IndexedTiff { gray, width: width as u32, bits, colors })
+}
+
+impl IndexedTiff {
+    fn pixels(&self) -> Option<(u32, u32, Vec<u8>)> {
+        let img = image::load_from_memory(&self.gray).ok()?.into_luma8();
+        let row = |bytes: &[u8]| -> Vec<u8> {
+            let index = |x: usize| {
+                let at = x * self.bits;
+                bytes[at / 8] as usize >> (8 - self.bits - at % 8) & ((1 << self.bits) - 1)
+            };
+            (0..self.width as usize).flat_map(|x| { let [r, g, b] = self.colors[index(x)]; [r, g, b, 255] }).collect()
+        };
+        let pixels = img.as_raw().chunks((img.width() as usize).max(1)).flat_map(row).collect();
+        Some((self.width, img.height(), pixels))
+    }
+}
+
 /// A raster picture's size in pixels, from its header.
 pub fn raster_size(data: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()
+    let size = |data: &[u8]| image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok();
+    match indexed_tiff(data) {
+        Some(t) => Some((t.width, size(&t.gray)?.1)),
+        None => size(data),
+    }
 }
 
 /// The size a picture has at its own resolution, in points; 96 dots per inch when it has none.
@@ -1885,7 +1944,11 @@ pub fn natural_size(data: &[u8]) -> Option<(f32, f32)> {
     Some((w as f32 * 72.0 / dx, h as f32 * 72.0 / dy))
 }
 
+/// Decodes a raster image the image crate reads here (BMP, PNG) to straight RGBA.
 pub fn decode_raster(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if let Some(t) = indexed_tiff(data) {
+        return t.pixels();
+    }
     let img = image::load_from_memory(data).ok()?.into_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
 }
