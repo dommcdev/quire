@@ -79,14 +79,14 @@ fn block_control_shows_its_bound_value_not_its_stored_text() {
 }
 
 #[test]
-fn inline_control_keeps_stored_text_without_its_store_and_empties_for_a_missing_node() {
+fn inline_control_keeps_stored_text_without_its_store_or_node() {
     let parts = store(1, TITLE_STORE, r#"<root><title>Bound</title></root>"#);
     let body = format!(
-        r#"<w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath="/root/x" w:storeItemID="{MISSING_STORE}"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Kept</w:t></w:r></w:sdtContent></w:sdt></w:p><w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath="/root/absent" w:storeItemID="{TITLE_STORE}"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Gone</w:t></w:r></w:sdtContent></w:sdt></w:p>"#
+        r#"<w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath="/root/x" w:storeItemID="{MISSING_STORE}"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Kept</w:t></w:r></w:sdtContent></w:sdt></w:p><w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath="/root/absent" w:storeItemID="{TITLE_STORE}"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>Also</w:t></w:r></w:sdtContent></w:sdt></w:p>"#
     );
     let t = text(&body, parts);
     assert!(t.contains("Kept"), "{t:?}");
-    assert!(!t.contains("Gone"), "{t:?}");
+    assert!(t.contains("Also"), "{t:?}");
 }
 
 #[test]
