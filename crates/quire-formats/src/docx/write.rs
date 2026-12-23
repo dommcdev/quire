@@ -1087,7 +1087,7 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
         Some("insideMargin") => AnchorRel::InsideMargin,
         Some("outsideMargin") => AnchorRel::OutsideMargin,
         Some("margin") => AnchorRel::Margin,
-        Some("paragraph") => AnchorRel::Paragraph,
+        Some("paragraph" | "character") => AnchorRel::Paragraph,
         Some("line") => AnchorRel::Line,
         _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
     };
@@ -2548,7 +2548,8 @@ fn rel_from_h(r: AnchorRel) -> &'static str {
         AnchorRel::OutsideMargin => "outsideMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
-        AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => "column",
+        AnchorRel::Column => "column",
+        AnchorRel::Paragraph | AnchorRel::Line => "character",
     }
 }
 

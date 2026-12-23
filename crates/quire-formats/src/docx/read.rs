@@ -3307,7 +3307,7 @@ impl Reader<'_> {
                     Some("insideMargin") => AnchorRel::InsideMargin,
                     Some("outsideMargin") => AnchorRel::OutsideMargin,
                     Some("margin") => AnchorRel::Margin,
-                    Some("paragraph") => AnchorRel::Paragraph,
+                    Some("paragraph" | "character") => AnchorRel::Paragraph,
                     Some("line") => AnchorRel::Line,
                     _ => AnchorRel::Column,
                 };
@@ -4274,6 +4274,7 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
         Some("page") => AnchorRel::Page,
         Some("margin") => AnchorRel::Margin,
         Some("column") => AnchorRel::Column,
+        Some("char") => AnchorRel::Paragraph,
         Some("line") => AnchorRel::Line,
         _ => text,
     };
