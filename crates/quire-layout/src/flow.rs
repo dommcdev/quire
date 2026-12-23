@@ -2981,6 +2981,8 @@ struct Paginator<'a> {
     raised: Vec<(Raised, Restart)>,
     /// What the last block placed (see [`Raised`]).
     last_float: Option<Raised>,
+    /// The page, top and bottom, and vertical space of the last text frame in line before Word 2013.
+    line_frame: Option<(usize, [f32; 2], f32)>,
     /// Blocks that wrapping the text above their float would push off the page: they leave it, and
     /// its text is as it was without them (measured in Word).
     pushed: Vec<(usize, usize)>,
@@ -3323,7 +3325,7 @@ impl<'a> Paginator<'a> {
     /// Whether `block` may be, or have, a float that reaches above its anchor.
     fn may_rise(&self, block: &Block) -> bool {
         if let Some(tf) = TextFrame::of_block(self.doc, block, self.styles_have_frames) {
-            return tf.wrap != "none" && !tf.in_line() && (tf.v_anchor != "text" || tf.y < 0.0);
+            return tf.wrap != "none" && !(tf.in_line() && tf.legacy) && (tf.v_anchor != "text" || tf.y < tf.v_space);
         }
         match block {
             Block::Para(p) => p.objects.iter().any(|o| {
@@ -3456,10 +3458,21 @@ impl<'a> Paginator<'a> {
         if tf.in_line() && !self.at_top && top + h > self.bottom + EPS && h <= self.bottom - self.top + EPS {
             self.advance(eng, false);
         }
-        // The text the frame is anchored to starts below frames nothing goes beside.
+        // Before Word 2013 one in line starts below frames nothing goes beside, and below another in
+        // line with that one's space, which text ignores (measured in Word).
         let mut flow_y = if self.at_top { self.y } else { self.y + self.pending_after };
-        while let Some(e) = self.excl.iter().find(|e| e.full && e.y0 <= flow_y && flow_y < e.y1 && e.x0 < self.col_x + self.col_w && self.col_x < e.x1) {
+        let in_line = tf.in_line() && tf.legacy;
+        while in_line
+            && let Some(e) = self.excl.iter().find(|e| e.full && e.y0 <= flow_y && flow_y < e.y1 && e.x0 < self.col_x + self.col_w && self.col_x < e.x1)
+        {
             flow_y = e.y1;
+        }
+        if in_line
+            && let Some((page, [top, bottom], space)) = self.line_frame
+            && page == self.out.pages.len()
+            && (top - EPS..bottom + EPS).contains(&flow_y)
+        {
+            flow_y = bottom + space;
         }
         let raised = self.raised(range.start as u32).map(|f| f.at);
         let (x, y) = raised.unwrap_or_else(|| tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y));
@@ -3496,7 +3509,12 @@ impl<'a> Paginator<'a> {
                 side: WrapSide::BothSides,
                 poly: false,
             };
-            self.wrap_around(range.start as u32, (x, y), excl);
+            if in_line {
+                self.excl.push(Excl { y0: y, y1: y + h, ..excl });
+                self.line_frame = Some((self.out.pages.len(), [y, y + h], tf.v_space));
+            } else {
+                self.wrap_around(range.start as u32, (x, y), excl);
+            }
         }
         self.at_top = false;
     }
@@ -6431,6 +6449,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         placed_others: Vec::new(),
         raised: Vec::new(),
         last_float: None,
+        line_frame: None,
         pushed: Vec::new(),
         line_num: 0,
         pageless_w,
