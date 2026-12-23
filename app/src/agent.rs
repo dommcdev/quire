@@ -369,6 +369,7 @@ fn para_json(doc: &Document, story: Story, path: &[u32], p: &Paragraph, formatti
                         Inline::Shape(_) => ("drawing", json!({})),
                         Inline::Field(_) => ("field", json!({})),
                         Inline::CommentRef(id) => ("comment", json!({ "id": id })),
+                        Inline::Ruby(r) => ("ruby", json!({ "text": r.base.plain_text(), "reading": r.text.plain_text() })),
                         Inline::Opaque(x) if x.contains("m:oMath") => ("equation", json!({})),
                         Inline::Opaque(_) => ("object", json!({})),
                     };

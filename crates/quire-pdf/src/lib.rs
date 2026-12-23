@@ -363,7 +363,7 @@ impl Ctx<'_> {
                         let t = text.to_string();
                         self.text(s, &t, &st, pp.x + o.x, baseline);
                     }
-                    Some(ObjBox::Math { parts, .. }) => {
+                    Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;
                         let ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
                         for (px, py, piece) in parts.iter() {

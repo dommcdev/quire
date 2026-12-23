@@ -732,6 +732,7 @@ impl Ctx<'_> {
             }
             Inline::Opaque(x) if x.starts_with("<w:ptab") => out.push_str("<text:tab/>"),
             Inline::Opaque(_) => {}
+            Inline::Ruby(r) => out.push_str(&escape(&r.base.plain_text())),
             Inline::Shape(sh) => {
                 // Export text boxes as ODF draw:frame / draw:text-box.
                 let text_blocks: Vec<&Block> = sh.parts.iter().flat_map(|p| p.text.iter()).collect();

@@ -45,8 +45,38 @@ pub enum Inline {
     Field(Field),
     /// A drawing: shapes, text boxes, groups (drawn from `parts`, saved from `source_xml`).
     Shape(Arc<Drawing>),
+    /// Text with its reading above it (`w:ruby`).
+    Ruby(Arc<Ruby>),
     /// Unmodelled inline XML (math, charts, content controls), kept verbatim for round-trip.
     Opaque(Arc<str>),
+}
+
+/// Phonetic text (furigana, bopomofo) set small over or beside the text it reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ruby {
+    pub base: Paragraph,
+    /// The reading, at its own size.
+    pub text: Paragraph,
+    pub align: RubyAlign,
+    /// How far the reading's baseline is above the base's, in points.
+    pub raise: f32,
+    /// The original `w:ruby` XML, written back as it was.
+    pub source_xml: Arc<str>,
+}
+
+/// Where a reading goes over its base (`w:rubyAlign`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RubyAlign {
+    #[default]
+    Center,
+    /// Spread from edge to edge.
+    DistributeLetter,
+    /// Spread with half a gap at either edge.
+    DistributeSpace,
+    Left,
+    Right,
+    /// Top to bottom, to the right of the base.
+    RightVertical,
 }
 
 /// Editable data of a chart drawing (`c:chartSpace` or Quire-inserted chart).

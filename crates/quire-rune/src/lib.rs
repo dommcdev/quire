@@ -357,7 +357,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                     let st = &sh.styles[*style as usize];
                     frag(t, st, pp.x + o.x, baseline, k, out);
                 }
-                Some(ObjBox::Math { parts, .. }) => {
+                Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                     let x0 = pp.x + o.x;
                     let ink = parts.iter().find_map(|(_, _, p)| if let quire_layout::math::Piece::Text(_, st) = p { Some(rgb(st.color)) } else { None }).unwrap_or(Color::BLACK);
                     for (px, py, piece) in parts.iter() {

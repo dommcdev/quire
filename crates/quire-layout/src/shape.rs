@@ -181,6 +181,13 @@ pub enum ObjBox {
         /// How a displayed equation's line is aligned; None in a line of text.
         display: Option<quire_model::Align>,
     },
+    /// Text with its reading over it; it sizes its line as text does.
+    Ruby {
+        w: f32,
+        asc: f32,
+        desc: f32,
+        parts: Arc<Vec<(f32, f32, crate::math::Piece)>>,
+    },
     /// A drawing's box (drawn from the page's items).
     Shape {
         w: f32,
@@ -282,7 +289,7 @@ struct ResolvedRun {
 
 /// What each line of turned table-cell text has above and below it beyond the font's own height,
 /// per em (measured in Word: 1/32 em in all, whatever the font and size).
-const VERTICAL_LEADING: f32 = 1.0 / 64.0;
+pub(crate) const VERTICAL_LEADING: f32 = 1.0 / 64.0;
 
 /// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
 /// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
@@ -560,8 +567,8 @@ impl Shaper {
             displayed.resize(from + count, alone);
         }
         for (k, obj) in para.objects.iter().enumerate() {
-            let style_at = places
-                .next()
+            let place = places.next();
+            let style_at = place
                 .and_then(|at| segs.iter().find(|(r, _)| r.contains(&at)))
                 .map_or(mark_style, |(_, rr)| rr.style);
             objects.push(match obj {
@@ -699,6 +706,7 @@ impl Shaper {
                         }
                     }
                 }
+                Inline::Ruby(r) => crate::ruby::layout(self, input, r, place.and_then(|at| para.run_at(at, false)).and_then(|i| para.runs[i].props.rev.clone())),
                 Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
                 // The line above notes is a 2in wide character (measured in Word).
                 Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },
@@ -842,6 +850,8 @@ impl Shaper {
                         c.ascent = c.ascent.max(*asc);
                         c.descent = c.descent.max(*desc);
                     }
+                    // (The run around it doesn't size it.)
+                    Some(ObjBox::Ruby { w, asc, desc, .. }) => (c.adv, c.ascent, c.descent) = (*w, *asc, *desc),
                     _ => c.adv = 0.0,
                 }
             }
