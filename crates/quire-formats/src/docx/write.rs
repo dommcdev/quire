@@ -384,16 +384,22 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     onoff("w:snapToGrid", p.snap_to_grid, &mut k);
     onoff("w:autoSpaceDE", p.auto_space_de, &mut k);
     onoff("w:autoSpaceDN", p.auto_space_dn, &mut k);
-    if p.space_before.is_some() || p.space_after.is_some() || p.line.is_some() || p.before_auto.is_some() || p.after_auto.is_some() {
+    if p.space_before.is_some() || p.space_after.is_some() || p.before_lines.is_some() || p.after_lines.is_some() || p.line.is_some() || p.before_auto.is_some() || p.after_auto.is_some() {
         let mut s = String::from("<w:spacing");
         if let Some(b) = p.space_before {
             write!(s, " w:before=\"{b}\"").ok();
+        }
+        if let Some(l) = p.before_lines {
+            write!(s, " w:beforeLines=\"{l}\"").ok();
         }
         if let Some(v) = p.before_auto {
             write!(s, " w:beforeAutospacing=\"{}\"", u8::from(v)).ok();
         }
         if let Some(a) = p.space_after {
             write!(s, " w:after=\"{a}\"").ok();
+        }
+        if let Some(l) = p.after_lines {
+            write!(s, " w:afterLines=\"{l}\"").ok();
         }
         if let Some(v) = p.after_auto {
             write!(s, " w:afterAutospacing=\"{}\"", u8::from(v)).ok();
@@ -445,6 +451,16 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     }
     if let Some(o) = p.outline_level {
         k.push(("w:outlineLvl", format!("<w:outlineLvl w:val=\"{o}\"/>")));
+    }
+    if let Some(a) = p.text_alignment {
+        let v = match a {
+            TextAlignment::Auto => "auto",
+            TextAlignment::Top => "top",
+            TextAlignment::Center => "center",
+            TextAlignment::Baseline => "baseline",
+            TextAlignment::Bottom => "bottom",
+        };
+        k.push(("w:textAlignment", format!("<w:textAlignment w:val=\"{v}\"/>")));
     }
     if let Some(m) = mark
         && !m.is_empty()
@@ -507,7 +523,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             s.gutter
         ),
     ));
-    if s.page_num_start.is_some() || s.page_num_format != NumberFormatKind::Decimal {
+    if s.page_num_start.is_some() || s.page_num_format != NumberFormatKind::Decimal || s.page_num_chapter.is_some() {
         let mut t = String::from("<w:pgNumType");
         let fmt = match s.page_num_format {
             NumberFormatKind::Decimal => None,
@@ -522,6 +538,19 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
         }
         if let Some(st) = s.page_num_start {
             write!(t, " w:start=\"{st}\"").ok();
+        }
+        if let Some((level, sep)) = s.page_num_chapter {
+            write!(t, " w:chapStyle=\"{level}\"").ok();
+            let sep = match sep {
+                '.' => "period",
+                ':' => "colon",
+                '—' => "emDash",
+                '–' => "enDash",
+                _ => "hyphen",
+            };
+            if sep != "hyphen" {
+                write!(t, " w:chapSep=\"{sep}\"").ok();
+            }
         }
         t.push_str("/>");
         k.push(("w:pgNumType", t));
@@ -2928,6 +2957,7 @@ fn default_settings(doc: &Document) -> String {
         (st.suppress_top_spacing_wp, "suppressTopSpacingWP"),
         (st.suppress_sp_bf_after_pg_brk, "suppressSpBfAfterPgBrk"),
         (st.footnote_layout_like_ww8, "footnoteLayoutLikeWW8"),
+        (st.grid_in_tables, "adjustLineHeightInTable"),
         (st.do_not_use_html_auto_spacing, "doNotUseHTMLParagraphAutoSpacing"),
         (st.dont_break_wrapped_tables, "doNotBreakWrappedTables"),
         (st.no_indent_number_tab, "doNotUseIndentAsNumberingTabStop"),

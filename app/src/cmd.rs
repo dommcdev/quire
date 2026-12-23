@@ -1613,6 +1613,7 @@ fn update_style_to_match(s: &mut App, id: &str) {
     st.para.line = para.line;
     st.para.space_before = para.space_before;
     st.para.space_after = para.space_after;
+    (st.para.before_lines, st.para.after_lines) = (para.before_lines, para.after_lines);
     let name = st.name.clone();
     Arc::make_mut(&mut s.ed.doc.styles).upsert(st);
     s.ed.doc.styles_changed();

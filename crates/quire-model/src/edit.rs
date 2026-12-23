@@ -388,7 +388,15 @@ impl Document {
             if let Some(p) = self.para_mut(start.story, &path) {
                 let indents = |p: &ParaProps| [p.indent_left, p.indent_right, p.indent_first];
                 let was = indents(&p.props);
+                let space = (p.props.space_before, p.props.space_after);
                 f(&mut p.props);
+                // So does space before or after that in lines.
+                if p.props.space_before != space.0 {
+                    p.props.before_lines = p.props.space_before.and(styles.resolve_para(&p.props, &numbering).before_lines).map(|_| 0);
+                }
+                if p.props.space_after != space.1 {
+                    p.props.after_lines = p.props.space_after.and(styles.resolve_para(&p.props, &numbering).after_lines).map(|_| 0);
+                }
                 // Indents that are set go before those in characters.
                 let set = indents(&p.props);
                 if set != was && styles.resolve_para(&p.props, &numbering).has_char_indents() {

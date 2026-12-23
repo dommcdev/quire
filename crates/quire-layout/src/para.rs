@@ -53,6 +53,8 @@ pub struct ParaGeom {
     pub suppress_line_numbers: bool,
     /// Room between East Asian letters and Western ones, digits.
     pub auto_space: [bool; 2],
+    /// Letters and pictures standing beside each other other than on the baseline.
+    pub text_alignment: Option<TextAlignment>,
     /// `w:hyphenationZone` in points: automatic hyphenation only when wrapping the whole word
     /// would leave a wider gap.
     pub hyph_zone: f32,
@@ -76,9 +78,21 @@ pub struct ParaGeom {
     pub grid: f32,
     /// Extra horizontal character spacing in points under `w:docGrid w:type="linesAndChars"`.
     pub char_space: f32,
+    /// The document grid's pitch, which space in lines goes by; 0 = no grid.
+    pub line_pitch: f32,
     /// Horizontal character grid pitch in points under `w:docGrid w:type="linesAndChars"`
     /// (`Normal` font size + `char_space`; 0 = no character grid).
     pub char_grid: f32,
+}
+
+/// Where the baseline of something reaching `up` above it and `down` below is when lined up by its
+/// top, middle or bottom, above where those are. The bottom is halfway down (measured in Word).
+fn aligned_base(align: TextAlignment, up: f32, down: f32) -> f32 {
+    match align {
+        TextAlignment::Top => -up,
+        TextAlignment::Center => (down - up) / 2.0,
+        _ => down / 2.0,
+    }
 }
 
 impl ParaGeom {
@@ -130,6 +144,7 @@ impl ParaGeom {
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab && (settings.no_compat_mode || settings.compat_mode < 15),
             ul_trail_space: settings.ul_trail_space,
+            text_alignment: p.text_alignment.filter(|a| matches!(a, TextAlignment::Top | TextAlignment::Center | TextAlignment::Bottom)),
             auto_space: [p.auto_space_de, p.auto_space_dn].map(|s| s != Some(false)),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
@@ -141,6 +156,7 @@ impl ParaGeom {
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
             char_space: 0.0,
+            line_pitch: 0.0,
             char_grid: 0.0,
         };
         // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
@@ -180,6 +196,8 @@ pub struct Label {
     pub span: f32,
     /// How far right of its place its text is drawn.
     pub dx: f32,
+    /// How much higher than its line's baseline it stands.
+    pub rise: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -230,7 +248,7 @@ pub struct Frag {
     /// It runs right to left. A fragment has text of one direction.
     pub rtl: bool,
     /// How much higher than its line's baseline it stands, among letters of other sizes in
-    /// vertical text.
+    /// vertical text or by `w:textAlignment`.
     pub rise: f32,
 }
 
@@ -248,6 +266,8 @@ pub struct ObjPlace {
     pub index: u16,
     pub x: f32,
     pub w: f32,
+    /// How much higher than its line's baseline it stands.
+    pub rise: f32,
 }
 
 /// A tab leader (dots, hyphens, underscores) placed across a tab gap on a line.
@@ -672,6 +692,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         full_right = (cols * geom.char_grid).max(geom.left + 1.0);
     }
     let mut label_place = None;
+    // Where the baseline of each line is, above where its letters are lined up.
+    let text_alignment = geom.text_alignment.filter(|_| !shaped.upright);
+    let mut bases: Vec<f32> = Vec::new();
 
     let mut i = 0usize;
     let mut first = lead == 0;
@@ -1195,6 +1218,16 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut marks = [false; 2];
         // What sizes the text of a line with nothing but objects and whitespace.
         let mut obj_text = 0.0f32;
+        // How far what's lined up reaches above and below, and the largest letters or picture.
+        let mut stood = [[0.0f32; 3]; 2];
+        let mut stand = |object: bool, up: f32, down: f32| {
+            let Some(align) = text_alignment else { return };
+            let (base, s) = (aligned_base(align, up, down), &mut stood[object as usize]);
+            if up + down > s[0] + s[1] || s[0] + s[1] == 0.0 {
+                s[2] = base;
+            }
+            (s[0], s[1]) = (s[0].max(base + up), s[1].max(down - base));
+        };
         let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
             let c = &cl[k];
@@ -1223,6 +1256,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 match shaped.objects.get(o as usize) {
                     Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
                         obj_h = obj_h.max(*h);
+                        stand(true, *h, 0.0);
                         obj_text = obj_text.max(c.ascent + c.descent);
                         blanks_before_obj = blanks;
                         continue;
@@ -1241,6 +1275,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 Emphasis::UnderDot => marks[1] = true,
                 _ => marks[0] = true,
             }
+            stand(false, c.ascent, c.descent);
             text_asc = text_asc.max(c.ascent + box_room);
             text_desc = text_desc.max(c.descent + box_room);
         }
@@ -1254,6 +1289,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // proportional spacing scales both (measured in Word).
         if n == 0 {
             (text_asc, text_desc) = (shaped.mark_ascent, shaped.mark_descent);
+            stand(false, text_asc, text_desc);
         }
         // A label taller than its line's text adds its extra height unscaled by proportional
         // spacing, as an inline object does (measured in Word).
@@ -1274,6 +1310,17 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             desc = shaped.mark_descent;
             text_asc = asc;
             text_desc = desc;
+        }
+        let [text, object] = stood;
+        let base = if text[0] + text[1] > 0.0 { text[2] } else { object[2] };
+        if let Some(align) = text_alignment
+            && (text[0] + text[1] + object[0] + object[1]) > 0.0
+        {
+            // What a label reaches below never counts.
+            let (lbl_up, lbl_down) = label.as_ref().filter(|_| lbl_asc > 0.0).map_or((0.0, 0.0), |l| (lbl_asc, if l.picture.is_some() { 0.0 } else { l.bounds.1 }));
+            let up = text[0].max(aligned_base(align, lbl_up, lbl_down) + lbl_up);
+            (text_asc, text_desc) = (up - base, text[1] + base);
+            (asc, desc) = (up.max(object[0]) - base, text[1].max(object[1]) + base);
         }
         let mut text_nat = text_asc + text_desc;
         if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
@@ -1356,6 +1403,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             bytes_start
         };
+        bases.resize(lines.len(), 0.0);
+        bases.push(base);
         lines.push(LineBox {
             clusters: range.start as u32..range.end as u32,
             bytes: bytes_start..bytes_end,
@@ -1454,7 +1503,31 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             *x = width - *x - lb.width;
         }
     }
-    let (mut frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
+    let (mut frags, mut objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
+    if let Some(align) = text_alignment {
+        let exact = matches!(geom.line, LineSpacing::Exact(_));
+        // Exact lines have their baseline where others line things up.
+        let rise = |line: usize, up: f32, down: f32| {
+            let base = aligned_base(align, up, down);
+            if exact { base } else { base - bases.get(line).copied().unwrap_or(base) }
+        };
+        for f in &mut frags {
+            let k = shaped.clusters.partition_point(|c| c.start < f.bytes.start);
+            if let Some(c) = shaped.clusters.get(k) {
+                f.rise = rise(f.line as usize, c.ascent, c.descent);
+            }
+        }
+        for o in objs.iter_mut() {
+            o.rise = match shaped.objects.get(o.index as usize) {
+                Some(ObjBox::Image { .. } | ObjBox::Shape { .. }) if exact => 0.0,
+                Some(ObjBox::Image { h, .. } | ObjBox::Shape { h, .. }) => rise(o.line as usize, *h, 0.0),
+                _ => shaped.clusters.iter().find(|c| c.kind == Kind::Object(o.index)).map_or(0.0, |c| rise(o.line as usize, c.ascent, c.descent)),
+            };
+        }
+        if let Some((l, _)) = &mut label_place {
+            l.rise = rise(lead, l.ascent, if l.picture.is_some() { 0.0 } else { l.bounds.1 });
+        }
+    }
     if shaped.upright {
         // The middle of a line's largest letters is at the middle of the others. Exact lines have
         // it where others have the baseline (measured in Word).
@@ -1787,7 +1860,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if let Kind::Object(o) = c.kind
                 && !(style_hidden && matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { .. } | ObjBox::Shape { .. })))
             {
-                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k] });
+                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise: 0.0 });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
             // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.

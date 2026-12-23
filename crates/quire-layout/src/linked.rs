@@ -151,12 +151,12 @@ impl Cut {
         blocks.drain(..self.block);
         match blocks.first_mut() {
             Some(Block::Para(p)) if self.at > 0 => {
-                let left = crate::para_props(doc, p, 0.0).indent_left;
+                let left = crate::para_props(doc, p, 0.0, 0.0).indent_left;
                 let mut tail = Arc::make_mut(p).split_off(self.at);
                 tail.props.indent_left = left.or(tail.props.indent_left);
                 tail.props.indent_first = Some(0);
                 tail.props.numbering = Some(None);
-                tail.props.space_before = Some(0);
+                (tail.props.space_before, tail.props.before_lines) = (Some(0), None);
                 *p = Arc::new(tail);
             }
             Some(Block::Table(t)) => {
