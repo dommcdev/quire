@@ -795,10 +795,19 @@ impl TextFrame {
         if self.h_rule != HeightRule::Exact || self.h <= 0.0 {
             return (width, h.max(least));
         }
-        // It's cut off there, borders and all (measured in Word). (Not its floating objects, which
-        // can change places with others.)
-        let (left, right) = frame_reach(items, width);
-        let area = [-left - 0.12, 0.0, left + width + right + 0.24, self.h];
+        // It's cut off there, borders and all, and at the sides where its horizontal space ends;
+        // of indents out of it only one at the right with a border there makes it wider (measured in
+        // Word). (Not its floating objects, which can change places with others.)
+        let (left, right) = items.iter().fold((0.0f32, 0.0f32), |(l, r), it| match it {
+            Item::Para(pp) if pp.path.len() == 1 => {
+                let g = &pp.layout.geom;
+                let (rl, rr) = side_reach(&g.borders, true);
+                (l.max(rl - g.left.max(0.0)), r.max(if rr > 0.0 { rr - g.right } else { 0.0 }))
+            }
+            _ => (l, r),
+        });
+        let (left, right) = (left + self.h_space + 0.06, right + self.h_space + 0.06);
+        let area = [-left, 0.0, left + width + right, self.h];
         let mut on = false;
         for it in std::mem::take(items) {
             let cut = !matches!(it, Item::Image { .. } | Item::Shape { .. });
