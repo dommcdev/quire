@@ -2147,13 +2147,29 @@ fn layout_unpaged_impl(
             Block::Table(t) => {
                 y += pending_after;
                 pending_after = 0.0;
+                let hf = matches!(story, Story::HeaderFooter(_)) && !in_cell;
+                if hf {
+                    eng.outside = legacy(doc).then(Vec::new);
+                }
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
+                if hf {
+                    eng.outside = None;
+                }
                 if cell.is_some() {
                     eng.inner.extend(InnerRow::of(&tl, tl.x, y));
                 }
                 for row in &tl.rows {
                     for it in &row.items {
                         items.push(table_offset(doc, it, tl.x, y));
+                    }
+                    // In a header or footer nothing makes room for them, only the text of the
+                    // page does (measured in Word).
+                    for o in &row.outside {
+                        let dy = if o.by_row { fr.oy + y } else { 0.0 };
+                        items.extend(o.items.iter().map(|it| offset(it, -fr.ox, dy - fr.oy)));
+                        if let Some(out) = hf_excl.as_deref_mut() {
+                            out.0.extend(o.excl.iter().map(|e| Excl { y0: e.y0 + dy, y1: e.y1 + dy, ..*e }));
+                        }
                     }
                     y += row.height;
                 }
@@ -3216,13 +3232,17 @@ impl<'a> Paginator<'a> {
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
             let probe_info = crate::fields::PageInfo { page: "1", num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
+            let wraps = |p: &Paragraph, outside: bool| {
+                let anchors = p.objects.iter().filter_map(|o| match o {
+                    Inline::Image(i) => i.anchor.as_ref(),
+                    Inline::Shape(d) => d.anchor.as_ref(),
+                    _ => None,
+                });
+                anchors.into_iter().any(|a| a.wrap != Wrap::None && !(outside && in_cell(self.doc, a)))
+            };
             let floats = hf.blocks.iter().any(|b| match b {
-                Block::Table(t) => t.props.float.is_some(),
-                Block::Para(p) => p.objects.iter().any(|o| match o {
-                    Inline::Image(i) => i.anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None),
-                    Inline::Shape(d) => d.anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None),
-                    _ => false,
-                }),
+                Block::Table(t) => t.props.float.is_some() || t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks).filter_map(|b| b.as_para()).any(|p| wraps(p, true)),
+                Block::Para(p) => wraps(p, false),
             });
             if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);
@@ -5214,6 +5234,11 @@ impl<'a> Paginator<'a> {
             gaps.push((from, col1));
             let indent = if matches!(tl.align, Some(Align::Center | Align::Right)) { 0.0 } else { (tl.x - tl.around[0]).max(0.0) };
             let need = indent + width + tl.around[0] + tl.around[1] - tl.over[0].max(tl.over[1]);
+            // Before Word 2013 that's the first gap with room for text, or none (measured in Word).
+            if legacy(self.doc) {
+                gaps.retain(|(a, b)| b - a >= 18.0);
+                gaps.truncate(1);
+            }
             let fits = gaps.into_iter().find(|(a, b)| b - a > 0.0 && need <= b - a + 0.1);
             at = match fits {
                 Some((a, b)) => {
