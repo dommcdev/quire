@@ -33,6 +33,15 @@ pub struct MathBox {
     pub desc: f32,
     pub parts: Vec<(f32, f32, Piece)>,
     pub display_align: Option<quire_model::Align>,
+    /// The room between it and another displayed equation on its line.
+    pub after: f32,
+    /// The italic correction of its last letter: room before what isn't a letter, not yet in `w`.
+    corr: f32,
+    /// Whether it begins with a letter, digit or operator of a run, which that room isn't kept
+    /// before (it is before operators in Word, by 0.3 pt at 11 pt).
+    letter: bool,
+    /// The point accents are centred on, where it isn't the middle.
+    accent: Option<f32>,
 }
 
 impl MathBox {
@@ -47,7 +56,11 @@ impl MathBox {
     }
 
     fn push_right(&mut self, b: MathBox, gap: f32) {
-        let x = self.w + gap;
+        let x = self.w + gap + if b.letter { 0.0 } else { self.corr };
+        if self.parts.is_empty() {
+            self.letter = b.letter;
+        }
+        self.corr = b.corr;
         self.asc = self.asc.max(b.asc);
         self.desc = self.desc.max(b.desc);
         self.w = x + b.w;
@@ -348,6 +361,11 @@ impl MathCx<'_> {
             b.parts.push((b.w, 0.0, Piece::Text(t.into(), st.clone())));
             b.w += w;
         }
+        b.letter = s.starts_with(char::is_alphanumeric);
+        if let Some((at, corr)) = s.chars().last().and_then(crate::math_accents::accent) {
+            b.corr = corr * size;
+            b.accent = (b.parts.len() == 1).then_some(at * size);
+        }
         b
     }
 
@@ -379,10 +397,12 @@ impl MathCx<'_> {
         let script = rpr.and_then(|p| p.val("m:scr"));
         let mut out = MathBox::default();
         let mut buf = String::new();
-        let flush = |cx: &mut MathCx, buf: &mut String, out: &mut MathBox| {
+        let mut accent = None;
+        let mut flush = |cx: &mut MathCx, buf: &mut String, out: &mut MathBox| {
             if !buf.is_empty() {
                 let t = if plain && script != Some("double-struck") { buf.replace('-', "−") } else { math_alphabet(buf, sty, script) };
                 let b = cx.text(&t, size, false, bold);
+                accent = b.accent;
                 out.push_right(b, 0.0);
                 buf.clear();
             }
@@ -394,7 +414,8 @@ impl MathCx<'_> {
                 let unary = first && i == 0 && matches!(c, '-' | '−' | '+' | '±' | '∓');
                 let space = if reduced { 0.0 } else { space * size };
                 let before = if first && i == 0 { 0.0 } else { space };
-                let op = self.text(&if c == '-' { '−' } else { c }.to_string(), size, false, bold);
+                let mut op = self.text(&if c == '-' { '−' } else { c }.to_string(), size, false, bold);
+                op.letter = true;
                 out.push_right(op, before);
                 if !unary {
                     out.w += space;
@@ -404,6 +425,7 @@ impl MathCx<'_> {
             }
         }
         flush(self, &mut buf, &mut out);
+        out.accent = text.chars().nth(1).is_none().then_some(accent).flatten();
         out
     }
 
@@ -412,6 +434,7 @@ impl MathCx<'_> {
         let mut out = MathBox { asc: size * 0.7, desc: size * 0.2, ..Default::default() };
         let mut first = true;
         let mut prev_nary = false;
+        let mut accent = None;
         for c in &n.children {
             if c.name.ends_with("Pr") || c.name == "m:ctrlPr" || c.name == "w:rPr" || c.name == "w:bookmarkStart" || c.name == "w:bookmarkEnd" {
                 continue;
@@ -422,10 +445,13 @@ impl MathCx<'_> {
                 && c.all_text().chars().next().is_some_and(|ch| operator_space(ch).is_some());
             let gap = if prev_nary && !starts_with_op { size / 6.0 } else { 0.0 };
             let b = self.node(c, size, first);
+            accent = if first { b.accent } else { None };
             first = false;
             prev_nary = c.name == "m:nary" && c.child("m:e").is_some_and(|e| !e.children.is_empty());
             out.push_right(b, gap);
         }
+        out.accent = accent;
+        out.after = if prev_nary { size / 6.0 } else { 0.0 };
         out
     }
 
@@ -473,7 +499,9 @@ impl MathCx<'_> {
     }
 
     fn sub(&mut self, n: &Node, name: &str, size: f32) -> MathBox {
-        n.child(name).map(|c| self.row(c, size)).unwrap_or_default()
+        let mut b = n.child(name).map(|c| self.row(c, size)).unwrap_or_default();
+        (b.w, b.letter, b.after) = (b.w + b.corr, false, 0.0);
+        b
     }
 
     fn cramped_sub(&mut self, n: &Node, name: &str, size: f32) -> MathBox {
@@ -540,7 +568,7 @@ impl MathCx<'_> {
             base.parts.iter_mut().for_each(|(x, _, _)| *x += dx);
             (script_w - sup.w, script_w - sub.w)
         } else {
-            (base.w, base.w)
+            (base.w, base.w - base.corr)
         };
         if !sup.parts.is_empty() {
             base.asc = base.asc.max(up + sup_asc);
@@ -849,7 +877,10 @@ impl MathCx<'_> {
                 } else {
                     size * 0.12
                 };
+                let corr = e.corr;
                 b.push_right(e, e_gap);
+                // (What follows it decides whether its last letter's correction counts.)
+                (b.w, b.corr) = (b.w - corr, corr);
                 b
             }
             "m:d" => {
@@ -932,49 +963,8 @@ impl MathCx<'_> {
             }
             "m:acc" => {
                 let chr = n.child("m:accPr").and_then(|p| p.val("m:chr")).unwrap_or("\u{302}").to_owned();
-                let shown = match chr.as_str() {
-                    "\u{302}" => "ˆ",
-                    "\u{303}" => "˜",
-                    "\u{307}" => "˙",
-                    "\u{308}" => "¨",
-                    "\u{301}" => "´",
-                    "\u{300}" => "`",
-                    "\u{20D7}" | "\u{20D1}" => "→",
-                    "\u{306}" => "˘",
-                    "\u{30C}" => "ˇ",
-                    other => other,
-                }
-                .to_owned();
-                let mut b = self.sub(n, "m:e", size);
-                if matches!(chr.as_str(), "\u{304}" | "\u{305}" | "¯") {
-                    let lw = (size * 0.05).max(0.5);
-                    b.parts.push((0.0, -b.asc - lw, Piece::Rule(b.w, lw)));
-                    b.asc += lw * 2.0;
-                    return b;
-                }
-                if b.parts.len() == 1
-                    && let Piece::Text(base, st) = &b.parts[0].2
-                {
-                    // A single math atom uses a combining accent, not a separately spaced glyph.
-                    // Keeping the mark in the same shaped run matches Word's anchored accent
-                    // placement and preserves text extraction as (for example) `𝑎́`.
-                    let combined: Arc<str> = format!("{base}{chr}").into();
-                    let st = st.clone();
-                    let w = self.shaper.measure(&combined, &st);
-                    let metrics = self.shaper.style_metrics_pub(&st);
-                    b.w = w;
-                    b.asc = b.asc.max(metrics.0);
-                    b.desc = b.desc.max(metrics.1);
-                    b.parts[0].2 = Piece::Text(combined, st);
-                    return b;
-                }
-                let a = self.text(&shown, size * 0.9, false, false);
-                let y = -b.asc + a.desc + size * 0.55 - a.asc * 0.6;
-                let x = (b.w - a.w) / 2.0;
-                let top = -y + a.asc * 0.4;
-                b.asc = b.asc.max(top);
-                b.add(a, x, y - size * 0.15);
-                b
+                let e = self.sub(n, "m:e", size);
+                self.accent(e, &chr, size)
             }
             "m:bar" => {
                 let top = n.child("m:barPr").and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
@@ -1088,6 +1078,7 @@ impl MathCx<'_> {
                     desc: if flag("m:zeroDesc", false) { 0.0 } else { e.desc },
                     parts: if show { e.parts } else { Vec::new() },
                     display_align: None,
+                    ..Default::default()
                 }
             }
             "m:oMathPara" => {
@@ -1101,6 +1092,108 @@ impl MathCx<'_> {
             }
             _ => self.row(n, size),
         }
+    }
+
+    /// `b` under accent `chr`: over its letter's accent point or its middle, raised by what it is
+    /// taller than 0.475 em, and as wide as the font's widest form that fits (measured in Word).
+    fn accent(&mut self, mut b: MathBox, chr: &str, size: f32) -> MathBox {
+        // Letters lose their dot.
+        for (_, _, piece) in &mut b.parts {
+            if let Piece::Text(text, _) = piece
+                && let Some(dotless) = match &**text {
+                    "i" => Some("ı"),
+                    "j" => Some("ȷ"),
+                    "𝑖" => Some("𝚤"),
+                    "𝑗" => Some("𝚥"),
+                    _ => None,
+                }
+            {
+                *text = dotless.into();
+            }
+        }
+        let (asc, _) = self.ink(&b);
+        let raise = (asc - size * 0.475).max(0.0);
+        let at = b.accent.unwrap_or(b.w / 2.0);
+        (b.accent, b.corr, b.letter) = (Some(at), 0.0, false);
+        let half = at.min(b.w - at).max(0.0);
+        let fits = |w: f32| size * w <= half * 2.0;
+        // Its ink: how far up it begins, its height, its widths and how far off the point it is.
+        let (low, high, widths, off): (f32, f32, &[f32], f32) = match chr {
+            "\u{301}" => (0.522, 0.182, &[0.187], 0.0),
+            "\u{300}" => (0.522, 0.182, &[0.187], -0.004),
+            "\u{302}" => (0.522, 0.182, &[0.28, 0.406, 0.555, 0.945, 1.806], -0.012),
+            "\u{30C}" => (0.529, 0.182, &[0.28, 0.406, 0.555, 0.945, 1.806], -0.012),
+            "\u{306}" => (0.529, 0.145, &[0.295, 0.391, 0.555, 0.945, 1.807], -0.012),
+            "\u{303}" => (0.551, 0.116, &[0.323, 0.391, 0.567, 0.942, 1.804], -0.012),
+            "\u{30A}" => (0.523, 0.196, &[0.221], -0.014),
+            "\u{307}" => (0.564, 0.115, &[0.109], -0.015),
+            "\u{308}" => (0.564, 0.115, &[0.313], -0.015),
+            "\u{20DB}" => (0.588, 0.116, &[0.517], -0.01),
+            "\u{304}" => (0.58, 0.061, &[0.258], -0.014),
+            "\u{305}" => (0.584, 0.052, &[0.362, 0.43, 0.567], -0.012),
+            "\u{33F}" => (0.569, 0.173, &[0.362, 0.43, 0.567], -0.012),
+            "\u{20D6}" | "\u{20D7}" | "\u{20D0}" | "\u{20D1}" => (0.547, 0.24, &[0.368], if matches!(chr, "\u{20D6}" | "\u{20D0}") { -0.03 } else { 0.005 }),
+            "\u{20E1}" => (0.547, 0.24, &[0.62], -0.014),
+            "⏞" | "⏜" | "⎴" | "⏟" | "⏝" | "⎵" => (0.522, 0.312, &[0.617, 0.994, 1.465], -0.01),
+            // Others are ordinary letters set over it on its line.
+            _ => {
+                let mark = self.text(chr, size, false, false);
+                let x = at - mark.w / 2.0;
+                b.asc = b.asc.max(raise + mark.asc);
+                b.add(mark, x, -raise);
+                return b;
+            }
+        };
+        let w = size * widths.iter().rev().copied().find(|w| fits(w + 0.013)).unwrap_or(widths[0]);
+        // Lines, arrows and braces are put together at any width beyond.
+        let whole = match chr {
+            "\u{305}" | "\u{33F}" => fits(0.95),
+            "\u{20D6}" | "\u{20D7}" | "\u{20D0}" | "\u{20D1}" => fits(0.5),
+            "\u{20E1}" => fits(0.75),
+            "⏞" | "⏜" | "⎴" | "⏟" | "⏝" | "⎵" => fits(2.0),
+            _ => false,
+        };
+        let (x, w) = if whole { (at - half, half * 2.0) } else { (at + size * off - w / 2.0, w) };
+        let (top, height) = (-raise - size * (low + high), size * high);
+        let line = size * 0.046;
+        let mut stroke = |points: &[[f32; 2]]| b.parts.push((x, top, Piece::Line(points.to_vec(), line)));
+        match chr {
+            "\u{304}" | "\u{305}" => b.parts.push((x, top, Piece::Rule(w, height))),
+            "\u{33F}" => {
+                b.parts.push((x, top, Piece::Rule(w, size * 0.052)));
+                b.parts.push((x, top + height - size * 0.052, Piece::Rule(w, size * 0.052)));
+            }
+            "\u{20D6}" | "\u{20D7}" | "\u{20D0}" | "\u{20D1}" | "\u{20E1}" => {
+                let (mid, end, wing) = (height / 2.0, line * 0.7, [size * 0.125, line * 0.35]);
+                stroke(&[[0.0, mid], [w, mid]]);
+                if chr != "\u{20D6}" && chr != "\u{20D0}" {
+                    let below = if chr == "\u{20D1}" { [w - end, mid] } else { [w - wing[0], height - wing[1]] };
+                    stroke(&[[w - wing[0], wing[1]], [w - end, mid], below]);
+                }
+                if chr != "\u{20D7}" && chr != "\u{20D1}" {
+                    let below = if chr == "\u{20D0}" { [end, mid] } else { [wing[0], height - wing[1]] };
+                    stroke(&[[wing[0], wing[1]], [end, mid], below]);
+                }
+            }
+            "⏞" | "⏜" | "⎴" | "⏟" | "⏝" | "⎵" => {
+                if let Some((g, _)) = stretchy_group_chr(chr, w, size, true) {
+                    let dx = (w - g.w) / 2.0;
+                    b.add(g, x + dx, top);
+                }
+            }
+            // The stand-in's mark, put where Word's is and as wide.
+            _ => {
+                let mut st = self.style(size, false, false);
+                if let Some(ink) = self.text_ink(chr, &st) {
+                    st.scale_x *= w / (ink.x_max - ink.x_min).max(size * 0.01);
+                    let left = ink.x_min * st.scale_x;
+                    b.parts.push((x - left, ink.y_min - raise - size * low, Piece::Text(chr.into(), st)));
+                }
+            }
+        }
+        b.keep(top, height);
+        b.asc = b.asc.max(-top);
+        b
     }
 
     /// Horizontal grouping character (`m:groupChr`: overbrace, underbrace, brackets, arrows).
@@ -1411,7 +1504,7 @@ fn stretchy_group_chr(ch: &str, target_w: f32, size: f32, top: bool) -> Option<(
         }
         _ => return None,
     };
-    Some((MathBox { w, asc: 0.0, desc: h, parts, display_align: None }, is_arrow))
+    Some((MathBox { w, asc: 0.0, desc: h, parts, display_align: None, ..Default::default() }, is_arrow))
 }
 
 /// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
@@ -1420,7 +1513,7 @@ fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     let bot = desc;
     let h = bot - top;
     let lw = (size * 0.055).max(0.6);
-    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new(), display_align: None };
+    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new(), display_align: None, ..Default::default() };
     match ch {
         "[" => {
             let w = size * 0.28;
@@ -1521,8 +1614,12 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
         (b.asc, b.desc) = extent;
     }
     b.parts.retain(|(_, _, p)| !matches!(p, Piece::Rule(w, _) if *w == 0.0));
-    // A little room either side, as Word leaves.
-    let pad = size * 0.05;
+    // A little room either side of a displayed one, as Word leaves.
+    let pad = if displayed { size * 0.02 } else { 0.0 };
+    b.after = b.corr + (b.after - pad * 2.0).max(0.0);
+    if !displayed {
+        b.w += b.corr;
+    }
     b.parts.iter_mut().for_each(|p| p.0 += pad);
     b.w += pad * 2.0;
     if displayed {

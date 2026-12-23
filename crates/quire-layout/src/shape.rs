@@ -653,11 +653,15 @@ impl Shaper {
         // set as text, whether they're `m:oMathPara` or `m:oMath` (measured in Word).
         let is_math = |o: &Inline| matches!(o, Inline::Opaque(xml) if xml.starts_with("<m:"));
         let mut displayed = Vec::new();
+        let mut last = Vec::new();
         for line in para.text.split([LINE_BREAK, PAGE_BREAK, COLUMN_BREAK]) {
             let from = displayed.len();
             let count = line.matches(OBJ).count();
             let alone = line.chars().all(|c| c == OBJ) && para.objects.iter().skip(from).take(count).all(is_math);
             displayed.resize(from + count, alone);
+            if alone && count > 0 {
+                last.push(from + count - 1);
+            }
         }
         for (k, obj) in para.objects.iter().enumerate() {
             let place = places.next();
@@ -778,7 +782,7 @@ impl Shaper {
                     let base = styles[style_at as usize].clone();
                     match crate::math::layout(self, xml, &base, displayed.get(k) == Some(&true)) {
                         Some(b) => ObjBox::Math {
-                            w: b.w,
+                            w: b.w + if displayed.get(k) == Some(&true) && !last.contains(&k) { b.after } else { 0.0 },
                             asc: b.asc,
                             desc: b.desc,
                             parts: Arc::new(b.parts),

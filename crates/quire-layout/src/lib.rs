@@ -13,6 +13,7 @@ mod soft;
 pub use soft::{SoftEffects, soft_copies};
 pub mod math;
 mod metric_override;
+mod math_accents;
 mod math_heights;
 mod math_metrics;
 mod metric_tables;
