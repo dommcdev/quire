@@ -339,7 +339,8 @@ struct Tc {
 /// Latin text is unrotated (lrtbv 4) or rotated like tbrl (tbrlv 5)).
 fn text_flow(tf: u16) -> TextDirection {
     match tf & 7 {
-        1 | 5 => TextDirection::TbRl,
+        1 => TextDirection::TbRl,
+        5 => TextDirection::TbRlV,
         3 => TextDirection::BtLr,
         _ => TextDirection::Horizontal,
     }
@@ -2401,6 +2402,8 @@ fn read_dop(dop: &[u8]) -> Settings {
     let copts60 = u16_at(dop, 8);
     st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
     st.suppress_top_spacing = copts60 & 1 << 7 != 0;
+    // iJustification in DOPTYPOGRAPHY.
+    st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.
     st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;
     if dop.len() >= 88 {

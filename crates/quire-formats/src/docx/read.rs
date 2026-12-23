@@ -66,6 +66,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             // Word keeps this in 16 bits: 65536 means 0, tabs with no width (measured in Word).
             settings.default_tab = e.int("w:val").map_or(720, |v| v as u16 as i32);
         }
+        settings.compress_punctuation = x.child("w:characterSpacingControl").and_then(|e| e.val()).is_some_and(|v| v.starts_with("compress"));
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
@@ -1901,7 +1902,8 @@ impl Reader<'_> {
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
                                     // (`rl` and `lr` are the strict names.)
-                                    Some("tbRl" | "tbRlV" | "rl" | "rlV") => TextDirection::TbRl,
+                                    Some("tbRl" | "rl") => TextDirection::TbRl,
+                                    Some("tbRlV" | "rlV") => TextDirection::TbRlV,
                                     Some("btLr" | "lr") => TextDirection::BtLr,
                                     Some("tbLrV" | "lrV") => TextDirection::TbLr,
                                     _ => TextDirection::Horizontal,
@@ -2905,6 +2907,7 @@ impl Reader<'_> {
             let mut insets = vml_insets("");
             let mut v_align = VAlign::Top;
             let mut text_rot = 0.0;
+            let mut east_upright = false;
             if let Some(tb) = el.child("v:textbox") {
                 if let Some(ins) = tb.attr("inset") {
                     insets = vml_insets(ins);
@@ -2925,11 +2928,13 @@ impl Reader<'_> {
                 }
                 // Vertical text: `mso-layout-flow-alt` wins over `layout-flow` (vertical is
                 // top-to-bottom).
-                text_rot = match css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow")) {
+                let flow = css_get(&tb_style, "mso-layout-flow-alt").or_else(|| css_get(&tb_style, "layout-flow"));
+                text_rot = match flow {
                     Some("bottom-to-top") => 270.0,
-                    Some("vertical" | "top-to-bottom") => 90.0,
+                    Some("vertical" | "top-to-bottom" | "vertical-ideographic") => 90.0,
                     _ => 0.0,
                 };
+                east_upright = flow == Some("vertical-ideographic");
                 if let Some(content) = tb.child("w:txbxContent") {
                     let mut fs = FieldState::default();
                     this.read_blocks(content, &mut text, &mut fs, false);
@@ -2956,6 +2961,7 @@ impl Reader<'_> {
                 on_side: false,
                 canvas: None,
                 lines_rightwards: false,
+                east_upright,
                 upright: Upright::WithInsets,
                 clip: None,
                 text_rect: None,
@@ -4130,6 +4136,7 @@ impl Reader<'_> {
                     _ => 0.0,
                 };
                 part.effects.lines_rightwards = b.attr("vert") == Some("mongolianVert");
+                part.effects.east_upright = b.attr("vert") == Some("eaVert");
                 if matches!(b.attr("upright"), Some("1" | "true")) {
                     part.effects.upright = Upright::InsideInsets;
                 }
