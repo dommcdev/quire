@@ -88,7 +88,8 @@ pub struct TableCond {
     pub kind: Option<CondKind>,
     pub chars: CharProps,
     pub para: ParaProps,
-    pub shading: Option<Rgb>,
+    /// `Some(None)` takes away the shading of the parts below.
+    pub shading: Option<Option<Rgb>>,
     pub borders: Borders,
     /// Where the part's rows put the table (`w:trPr/w:jc`).
     pub row_align: Option<Align>,

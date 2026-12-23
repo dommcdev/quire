@@ -2069,7 +2069,7 @@ fn table_autofit_and_cnf_style_layout() {
     ts.table = Some(TableProps::default());
     ts.table_cond.push(TableCond {
         kind: Some(CondKind::FirstRow),
-        shading: Some(Rgb(0x112233)),
+        shading: Some(Some(Rgb(0x112233))),
         ..Default::default()
     });
     let mut styles = d.styles.styles.clone();

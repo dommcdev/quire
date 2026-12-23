@@ -925,7 +925,7 @@ impl Ctx<'_> {
                 write!(s, " fo:border-{name}=\"{v}\"").ok();
             }
         }
-        if let Some(sh) = c.shading {
+        if let Some(sh) = c.shading.flatten() {
             write!(s, " fo:background-color=\"{}\"", color(sh)).ok();
         }
         let m = t.props.cell_margins;

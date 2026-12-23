@@ -2536,7 +2536,7 @@ fn cell_color(s: &mut App, color: Option<Rgb>) {
         let cols = t.cell_cols(r);
         for (i, &g) in cols.iter().enumerate() {
             if g >= g0 && g <= g1 {
-                t.rows[r].cells[i].props.shading = color;
+                t.rows[r].cells[i].props.shading = Some(color);
             }
         }
     }

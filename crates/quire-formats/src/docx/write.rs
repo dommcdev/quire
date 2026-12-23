@@ -769,7 +769,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
                 k.push(("w:tcBorders", xml));
             }
             if let Some(s) = c.shading {
-                k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
+                k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex()))));
             }
             if let Some(m) = margins_xml("w:tcMar", &c.margins) {
                 k.push(("w:tcMar", m));
