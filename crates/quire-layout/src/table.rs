@@ -27,6 +27,103 @@ pub struct RowOut {
     pub(crate) whole: f32,
     /// The rows of the tables in its cells.
     pub(crate) inner: Vec<InnerRow>,
+    /// What goes by the height of its cells on the page.
+    pub(crate) held: Vec<Held>,
+}
+
+/// Items of a cell that go by its height on the page they start on, when a page break falls in the
+/// cell (measured in Word).
+#[derive(Clone)]
+pub(crate) struct Held {
+    pub items: std::ops::Range<usize>,
+    /// How many rows the cell is merged down.
+    pub rows: usize,
+    pub fit: Fit,
+}
+
+#[derive(Clone)]
+pub(crate) enum Fit {
+    /// Its shading, which goes on on the next page.
+    Fill,
+    /// Text `dy` down in the cell, which needs a height of `need`.
+    Upright { v_align: VAlign, dy: f32, need: f32 },
+    Turned(Box<TurnedText>),
+}
+
+/// The turned text of a cell.
+#[derive(Clone)]
+pub(crate) struct TurnedText {
+    blocks: Vec<Block>,
+    /// The list numbers before it.
+    before: Counter,
+    path: Path,
+    x: f32,
+    w: f32,
+    /// Top, left, bottom and right.
+    margins: [f32; 4],
+    dir: TextDirection,
+    v_align: VAlign,
+    ground: Option<Rgb>,
+}
+
+impl TurnedText {
+    /// The text in the cell `h` high, `below` of it taken by the border under it.
+    pub fn item(&self, eng: &mut Engine, doc: &Document, story: Story, page_info: Option<&crate::fields::PageInfo>, h: f32, below: f32) -> Item {
+        let w = self.w;
+        let (cx, cy) = (self.x + w / 2.0, h / 2.0);
+        let [mt, left, mb, right] = self.margins;
+        let mb = mb + below;
+        // Lines run up from the bottom and stack rightwards, or down from the top and
+        // stack leftwards, or rightwards (`tbLrV`).
+        let (rot, along, across) = match self.dir {
+            TextDirection::TbRl => (90.0, mt, right),
+            TextDirection::TbLr => (90.0, mt, left),
+            _ => (270.0, mb, left),
+        };
+        let mut text = Vec::new();
+        let ground = std::mem::replace(&mut eng.shaper.ground, self.ground);
+        eng.shaper.vertical = true;
+        let content_h = layout_unpaged(eng, doc, &self.blocks, story, &self.path, (h - mt - mb).max(1.0), &mut self.before.clone(), page_info, None, &mut text);
+        eng.shaper.vertical = false;
+        eng.shaper.ground = ground;
+        // The far side's margin doesn't count, and before Word 2013 lines that don't fit stick out
+        // past both sides of a centered cell, where they're cut off (measured in Word).
+        let spare = w - across - content_h;
+        let modern = doc.settings.compat_mode >= 15 && !doc.settings.no_compat_mode;
+        let dy = match self.v_align {
+            VAlign::Top => 0.0,
+            VAlign::Center if modern => spare.max(0.0) / 2.0,
+            VAlign::Center => spare / 2.0,
+            VAlign::Bottom => spare,
+        };
+        let mut start = across + dy;
+        if self.dir == TextDirection::TbLr {
+            text = crate::flow::stacked_upwards(&text, content_h);
+            start = w - start - content_h;
+        }
+        let (ox, oy) = (cx - h / 2.0 + along, cy - w / 2.0 + start);
+        let rotated: Vec<Item> = text.iter().map(|it| table_offset(doc, it, ox, oy)).collect();
+        let drawing = Arc::new(Drawing {
+            cx: units::pt_to_emu(w),
+            cy: units::pt_to_emu(h),
+            anchor: None,
+            parts: Vec::new(),
+            pad: [0.0; 4],
+            source_xml: "".into(),
+            chart_data: None,
+        });
+        Item::Shape {
+            x: self.x,
+            y: 0.0,
+            w,
+            h,
+            drawing,
+            text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None, sides: None }],
+            src: None,
+            front: false,
+            height: u32::MAX,
+        }
+    }
 }
 
 /// A row of a table in a cell, which a page break parts as it does the rows of one in the text
@@ -133,7 +230,7 @@ impl RowOut {
         };
         let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone() })
     }
 }
 
@@ -924,6 +1021,7 @@ fn layout_table_inner(
         // For a page break above or below the row.
         let (mut open, mut close, mut others) = (Vec::new(), Vec::new(), Vec::new());
         let mut inner = Vec::new();
+        let mut held = Vec::new();
         let paged = story == Story::Body && cell_sp.is_none();
         for (ci, c) in cells.iter().enumerate() {
             // Height of the merged block this cell starts (for shading and vertical alignment).
@@ -946,6 +1044,11 @@ fn layout_table_inner(
                 }
             }
             let (x0, x1) = span_x(c.col, c.col + c.span);
+            let mut hold = |items, fit: Fit| {
+                if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
+                    held.push(Held { items, rows: k - ri, fit });
+                }
+            };
             if c.v_merge != VMerge::Continue {
                 if let Some(s) = c.shading {
                     let (sx, sy, sw, sh) = if let Some(sp) = cell_sp {
@@ -959,65 +1062,25 @@ fn layout_table_inner(
                         (x0, 0.0, x1 - x0, span_h)
                     };
                     items.push(Item::Rect { x: sx, y: sy, w: sw, h: sh, color: s });
+                    hold(items.len() - 1..items.len(), Fit::Fill);
                 }
                 if let Some((before, own, _)) = &c.turned {
-                    let cw = (x1 - x0).max(1.0);
-                    let ch = span_h.max(1.0);
-                    let cx = x0 + cw / 2.0;
-                    let cy = ch / 2.0;
-                    let (left, mb) = (c.ml, c.mb + if k == nrows { last_bottom_w } else { 0.0 });
-                    // Lines run up from the bottom and stack rightwards, or down from the top and
-                    // stack leftwards, or rightwards (`tbLrV`).
-                    let (rot, along, across) = match c.text_dir {
-                        TextDirection::TbRl => (90.0, c.mt, c.mr),
-                        TextDirection::TbLr => (90.0, c.mt, left),
-                        _ => (270.0, mb, left),
-                    };
                     let mut prefix = path.clone();
                     prefix.push(ri as u32);
                     prefix.push(ci as u32);
-                    let blocks = own.as_deref().unwrap_or(&t.rows[ri].cells[ci].blocks);
-                    let mut text = Vec::new();
-                    eng.shaper.vertical = true;
-                    eng.shaper.ground = c.shading.or(ground);
-                    let content_h = layout_unpaged(eng, doc, blocks, story, &prefix, (ch - c.mt - mb).max(1.0), &mut before.clone(), page_info, None, &mut text);
-                    eng.shaper.vertical = false;
-                    eng.shaper.ground = ground;
-                    // The far side's margin doesn't count, and lines that don't fit stick out past
-                    // both sides of a centered cell, where they're cut off (measured in Word).
-                    let spare = cw - across - content_h;
-                    let dy = match c.v_align {
-                        VAlign::Top => 0.0,
-                        VAlign::Center => spare / 2.0,
-                        VAlign::Bottom => spare,
-                    };
-                    let mut start = across + dy;
-                    if c.text_dir == TextDirection::TbLr {
-                        text = crate::flow::stacked_upwards(&text, content_h);
-                        start = cw - start - content_h;
-                    }
-                    let (ox, oy) = (cx - ch / 2.0 + along, cy - cw / 2.0 + start);
-                    let rotated: Vec<Item> = text.iter().map(|it| table_offset(doc, it, ox, oy)).collect();
-                    let drawing = std::sync::Arc::new(Drawing {
-                        cx: units::pt_to_emu(cw),
-                        cy: units::pt_to_emu(ch),
-                        anchor: None,
-                        parts: Vec::new(),
-                        pad: [0.0; 4],
-                        source_xml: "".into(),
-                        chart_data: None,
-                    });
-                    items.push(Item::Shape {
+                    let text = TurnedText {
+                        blocks: own.clone().unwrap_or_else(|| t.rows[ri].cells[ci].blocks.clone()),
+                        before: before.clone(),
+                        path: prefix,
                         x: x0,
-                        y: 0.0,
-                        w: cw,
-                        h: ch,
-                        drawing,
-                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None, sides: None }],
-                        src: None,
-                        front: false,
-                        height: u32::MAX,
-                    });
+                        w: (x1 - x0).max(1.0),
+                        margins: [c.mt, c.ml, c.mb, c.mr],
+                        dir: c.text_dir,
+                        v_align: c.v_align,
+                        ground: c.shading.or(ground),
+                    };
+                    items.push(text.item(eng, doc, story, page_info, span_h.max(1.0), if k == nrows { last_bottom_w } else { 0.0 }));
+                    hold(items.len() - 1..items.len(), Fit::Turned(Box::new(text)));
                 } else {
                     let bot_pad = if cell_sp.is_some() {
                         let (_, end_cb, end_bg) = sep_meta[k - 1];
@@ -1031,6 +1094,7 @@ fn layout_table_inner(
                         VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb - bot_pad).max(0.0),
                     };
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
+                    hold(items.len() - c.items.len()..items.len(), Fit::Upright { v_align: c.v_align, dy, need: c.content_h + c.mt + c.mb });
                     items.extend(c.fixed_items.iter().cloned());
                     inner.extend(c.inner.iter().map(|r| InnerRow { y: r.y + c.mt + dy, ..r.clone() }));
                 }
@@ -1294,6 +1358,7 @@ fn layout_table_inner(
                 None => 0.0,
             },
             inner,
+            held,
             height: row_h,
             header: t.rows[ri].props.header,
             kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),
