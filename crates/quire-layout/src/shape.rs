@@ -349,6 +349,8 @@ pub enum ObjBox {
 pub struct Shaped {
     /// Byte offsets of subsequent body paragraphs joined by hidden marks.
     pub(crate) joins: Vec<usize>,
+    /// The line spacing of each paragraph of those, the first one too.
+    pub(crate) join_spacing: Vec<LineSpacing>,
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
     pub clusters: Vec<Cluster>,
@@ -599,6 +601,7 @@ impl Shaper {
         // Resolve each run (small caps split lowercase into a smaller uppercase style).
         let mut text = para.text.clone();
         let mut joins = Vec::new();
+        let mut join_spacing = Vec::new();
         let mut source_styles = Vec::new();
         let mut offset = 0;
         for block in input.sources {
@@ -607,6 +610,7 @@ impl Shaper {
                 joins.push(offset);
             }
             source_styles.push(doc.styles.para_style_id(&p.props));
+            join_spacing.push(doc.styles.resolve_para(&p.props, &doc.numbering).line.unwrap_or(LineSpacing::Multiple(1.0)));
             offset += p.text.len();
         }
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
@@ -793,10 +797,19 @@ impl Shaper {
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
+                    // Where a paragraph run into another has its own fields numbered.
+                    let (mut rev, mut own) = (para.rev, k);
+                    for p in input.sources.iter().filter_map(Block::as_para) {
+                        rev = p.rev;
+                        if own < p.objects.len() {
+                            break;
+                        }
+                        own -= p.objects.len();
+                    }
                     let mut t = crate::fields::eval_field(
                         f,
-                        para.rev,
-                        k as u16,
+                        rev,
+                        own as u16,
                         input.field_state,
                         input.page_info,
                         false,
@@ -1203,6 +1216,7 @@ impl Shaper {
             mark_width,
             upright: self.upright,
             joins,
+            join_spacing,
             text,
             clusters,
             styles,

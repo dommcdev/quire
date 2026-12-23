@@ -1846,7 +1846,17 @@ fn autofit_columns(
                     cw.min = cw.min.max(h + pad);
                     cw.max = cw.max.max(h + pad);
                 }
-                for b in blocks.iter().filter(|_| cell.props.text_dir == TextDirection::Horizontal) {
+                let mut skip = 0;
+                for (bi, b) in blocks.iter().enumerate().filter(|_| cell.props.text_dir == TextDirection::Horizontal) {
+                    if bi < skip {
+                        continue;
+                    }
+                    let run_in = crate::flow::run_in(doc, blocks, bi, true).map(|(p, last)| {
+                        skip = last + 1;
+                        eng.joined = Some((p.rev, blocks[bi..=last].to_vec()));
+                        Block::para(p)
+                    });
+                    let b = run_in.as_ref().unwrap_or(b);
                     match b {
                         Block::Table(nt) => {
                             let (min, max) = nested_width(eng, doc, nt, &counter, page_info, page_w);
