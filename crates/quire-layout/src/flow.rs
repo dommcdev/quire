@@ -4846,6 +4846,8 @@ impl<'a> Paginator<'a> {
         let mut late = usize::MAX;
         // The space before its first line, on the page it starts on.
         let mut wrap_before = bare_up;
+        // That above its first line after the breaks it opens with.
+        let mut lead_up = 0.0;
         // Around the last page's objects the rest of the text has been laid out for this one.
         let mut rewrapped = false;
         // Lay this part out again now that `late` is known.
@@ -4895,7 +4897,7 @@ impl<'a> Paginator<'a> {
                 let from = pl.lines[start].bytes.start as usize;
                 if anchors.iter().any(|a| (from..late).contains(a)) {
                     let fr = self.frame();
-                    floating_images(eng, doc, para, Story::Body, &path, from..late, (self.col_x, self.col_w), self.y, 0.0, &fr, None, &mut floats, &mut self.excl, &mut self.placed_floats);
+                    floating_images(eng, doc, para, Story::Body, &path, from..late, (self.col_x, self.col_w), self.y, if start == lead { lead_up } else { 0.0 }, &fr, None, &mut floats, &mut self.excl, &mut self.placed_floats);
                 }
                 if !self.excl.is_empty() && page_ends.is_empty() {
                     let ends: Vec<usize> = pl.lines[..start].iter().map(|l| l.clusters.end as usize).collect();
@@ -5283,6 +5285,7 @@ impl<'a> Paginator<'a> {
             if lead > 0 && start == lead {
                 if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
+                    lead_up = lead_before;
                 }
                 join = border_join(doc, &pl, None, next, 0.0);
                 self.y += join.top_pad;
