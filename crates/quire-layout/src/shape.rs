@@ -143,14 +143,26 @@ pub struct Cluster {
     pub gap: f32,
     pub digit_gap: bool,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
-    /// right to left (`w:rtl`).
+    /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
-    pub rtl_run: bool,
+    pub rtl_run: Option<bool>,
+    pub order: Order,
+}
+
+/// How a cluster's place among its neighbours is found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    /// By its level.
+    Level,
+    /// As written among those like it, though they're in right-to-left text.
+    Written,
+    /// By a level it was given whatever its letters (`w:bdo`): renderers can't shape it with others.
+    Forced,
 }
 
 impl Cluster {
     pub fn is_rtl(&self) -> bool {
-        self.level % 2 == 1
+        self.level % 2 == 1 && self.order != Order::Written
     }
 }
 
@@ -596,8 +608,9 @@ impl Shaper {
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
-                // Complex-script text uses w:rFonts/@cs (and w:szCs) independently of
-                // the ascii/hAnsi font slots, including when mixed into one run.
+                // Right-to-left runs are set in the complex script font (`w:rFonts/@w:cs`) and size
+                // (`w:szCs`), but for the font of their numbers (measured in Word).
+                let rtl = c.rtl == Some(true);
                 let cs_st = c.fonts.cs.as_ref().map(|font| {
                     let mut cp = (*run.props).clone();
                     cp.fonts.ascii = Some(font.clone());
@@ -605,6 +618,13 @@ impl Shaper {
                     cp.size = c.cs_size.or(c.size);
                     self.draw_style(doc, para_style, &cp).0
                 });
+                let numbers = if rtl { numbers(&para.text[r.clone()]) } else { Vec::new() };
+                let st = if rtl && c.cs_size.is_some_and(|size| Some(size) != c.size) {
+                    self.draw_style(doc, para_style, &CharProps { size: c.cs_size, ..(*run.props).clone() }).0
+                } else {
+                    st
+                };
+                let size = if rtl { st.size } else { size };
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
                 let ea_st = para.text[r.clone()].chars().any(is_east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
@@ -624,7 +644,7 @@ impl Shaper {
                 for (ci, ch) in para.text[r.clone()].char_indices() {
                     let resolved = if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
-                    } else if is_complex_script(ch) {
+                    } else if is_complex_script(ch) || rtl && !numbers.iter().any(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
                         (latin, size)
@@ -902,7 +922,7 @@ impl Shaper {
                         // A signed w:position moves both edges of the font box. Only
                         // the automatic shift of a footnote marker extends one edge.
                         let marker_shift = st.shift - st.raise;
-                        let adv = if hidden || ch == SOFT_HYPHEN {
+                        let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
                             // A stand-in font drawn at the requested font's widths.
@@ -938,7 +958,8 @@ impl Shaper {
                             },
                             digit_gap: false,
                             level: 0,
-                            rtl_run: false,
+                            rtl_run: Some(false),
+                            order: Order::Level,
                         });
                     }
                 }
@@ -1066,7 +1087,8 @@ impl Shaper {
             clusters = out;
         }
         self.space_scripts(&text, &objects, &styles, &mut clusters);
-        crate::bidi::set_levels(&text, &rtl_runs, &objects, &mut clusters);
+        let bidi = text.contains(crate::bidi::MARKS) && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true);
+        crate::bidi::set_levels(&text, &rtl_runs, bidi, &objects, &mut clusters);
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
@@ -2009,6 +2031,38 @@ pub(crate) fn is_east_asian(ch: char) -> bool {
 
 fn is_complex_script(ch: char) -> bool {
     matches!(ch as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Where the numbers of a right-to-left run are, with the separators in them, and after its first
+/// letter the signs beside them. Digits after Latin letters are part of their word.
+fn numbers(text: &str) -> Vec<std::ops::Range<usize>> {
+    let b = text.as_bytes();
+    let sign = |c: char| matches!(c, '#' | '$' | '%' | '¢'..='¥' | '°' | '±' | '\u{2030}'..='\u{2034}' | '\u{20A0}'..='\u{20CF}');
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let (mut letters, mut word) = (false, false);
+    // Where the signs before a number start.
+    let mut signs = None;
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if c.is_ascii_digit() && !word {
+            match out.last_mut() {
+                Some(n) if n.end == i || n.end + 1 == i && matches!(b[i - 1], b'.' | b',' | b':') => n.end = end,
+                _ => out.push(signs.unwrap_or(i)..end),
+            }
+        } else if letters && !word && sign(c) {
+            match out.last_mut() {
+                Some(n) if n.end == i => n.end = end,
+                _ => {
+                    signs.get_or_insert(i);
+                    continue;
+                }
+            }
+        } else if c.is_alphabetic() {
+            (letters, word) = (true, !is_complex_script(c));
+        }
+        signs = None;
+    }
+    out
 }
 
 /// The effects a run's properties draw with its glyphs. Word's legacy shadow is grey, offset by

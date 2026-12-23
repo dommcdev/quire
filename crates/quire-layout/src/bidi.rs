@@ -3,9 +3,12 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use quire_model::OBJ;
+use quire_model::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK};
 
-use crate::shape::{Cluster, Kind, ObjBox, Shaped};
+use crate::shape::{Cluster, Kind, ObjBox, Order, Shaped};
+
+/// The characters `w:dir` and `w:bdo` stand for: embeddings, their end and overrides.
+pub(crate) const MARKS: [char; 5] = ['\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}'];
 
 /// The bidirectional character types (UAX #9), as far as they're told apart here.
 #[derive(Clone, Copy, PartialEq)]
@@ -150,26 +153,121 @@ fn visual_order(levels: &[u8]) -> Vec<usize> {
     order
 }
 
+/// Text that's resolved on its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Runs with (or without) `w:rtl`.
+    Runs(bool),
+    /// In an embedding of this level, which runs' own direction doesn't matter in, or all of one
+    /// direction in an override.
+    Scope(u8, bool),
+    /// One of [`MARKS`], a tab or a break.
+    Mark,
+}
+
+/// The parts of `text` and whether each is in a right-to-left run. The scopes are as measured in
+/// Word: their end only counts before a left-to-right run, and what's in it is then in the
+/// paragraph's direction. Tabs and breaks end them all.
+fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Range<usize>, Part, bool)> {
+    let mut out: Vec<(Range<usize>, Part, bool)> = Vec::new();
+    if !text.contains(MARKS) {
+        return rtl_runs.iter().map(|(r, rtl)| (r.clone(), Part::Runs(*rtl), *rtl)).collect();
+    }
+    let ends = |c: char| matches!(c, '\t' | LINE_BREAK | PAGE_BREAK | COLUMN_BREAK);
+    let mut scopes: Vec<(u8, bool)> = Vec::new();
+    // The scopes opened in a left-to-right run of a right-to-left paragraph, which it ends.
+    let mut in_run = false;
+    // The direction of the runs that follow a scope's end.
+    let mut after = None;
+    let mut last = bidi;
+    for (k, (range, rtl)) in rtl_runs.iter().enumerate() {
+        let mut at = range.start;
+        while at < range.end {
+            let rest = &text[at..range.end];
+            let c = rest.chars().next().unwrap();
+            if !MARKS.contains(&c) && !ends(c) {
+                let end = at + rest.find(|c| MARKS.contains(&c) || ends(c)).unwrap_or(rest.len());
+                if in_run && *rtl {
+                    scopes.clear();
+                    in_run = false;
+                }
+                if after != Some(*rtl) {
+                    after = None;
+                }
+                let part = match scopes.last() {
+                    Some(&(level, forced)) => Part::Scope(level, forced),
+                    None if after.is_some() => Part::Scope(bidi as u8, false),
+                    None => Part::Runs(*rtl),
+                };
+                out.push((at..end, part, *rtl));
+                last = *rtl;
+                at = end;
+                continue;
+            }
+            out.push((at..at + c.len_utf8(), Part::Mark, *rtl));
+            at += c.len_utf8();
+            let next = || {
+                let here = text[at..range.end].chars().any(|c| !MARKS.contains(&c)).then_some(*rtl);
+                here.or_else(|| rtl_runs[k + 1..].iter().find(|(r, _)| text[r.clone()].chars().any(|c| !MARKS.contains(&c))).map(|r| r.1))
+            };
+            match c {
+                c if ends(c) => {
+                    scopes.clear();
+                    (in_run, after, last) = (false, None, bidi);
+                }
+                '\u{202C}' if next() == Some(!*rtl) => {}
+                '\u{202C}' => {
+                    if scopes.pop().is_some() && scopes.is_empty() {
+                        after = (!in_run).then_some(*rtl);
+                        in_run = false;
+                    }
+                }
+                _ => {
+                    let right = matches!(c, '\u{202B}' | '\u{202E}');
+                    if scopes.is_empty() {
+                        // (It goes on from right-to-left text before it.)
+                        if right && !bidi && last && next() == Some(true) {
+                            continue;
+                        }
+                        in_run = bidi && !last;
+                    }
+                    let level = scopes.last().map_or(if bidi { 2 } else { 0 }, |s| s.0);
+                    scopes.push((level + if (level % 2 == 1) == right { 2 } else { 1 }, c >= '\u{202D}'));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Sets the clusters' levels. Each stretch of runs with (or without) `w:rtl` is on its own: its
 /// punctuation and spaces go in its direction, whatever is beside it, and a percent or currency
-/// sign isn't part of the number in right-to-left ones (measured in Word).
-pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], objects: &[ObjBox], clusters: &mut [Cluster]) {
-    if !rtl_runs.iter().any(|r| r.1) && !has_rtl(text) && !objects.iter().any(|o| matches!(o, ObjBox::Text { text, .. } if has_rtl(text))) {
+/// sign isn't part of the number before the first letter of right-to-left ones (measured in Word).
+pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool, objects: &[ObjBox], clusters: &mut [Cluster]) {
+    if !rtl_runs.iter().any(|r| r.1) && !has_rtl(text) && !text.contains(MARKS) && !objects.iter().any(|o| matches!(o, ObjBox::Text { text, .. } if has_rtl(text))) {
         return;
     }
-    let mut runs = rtl_runs.iter().peekable();
+    let parts = parts(text, rtl_runs, bidi);
     let mut from = 0;
-    while let Some((range, rtl)) = runs.next() {
-        let mut end = range.end;
-        while let Some((next, _)) = runs.next_if(|r| r.1 == *rtl) {
-            end = next.end;
-        }
+    for stretch in parts.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
+        let end = stretch[stretch.len() - 1].0.end;
         let to = from + clusters[from..].partition_point(|c| (c.start as usize) < end);
-        let stretch = &mut clusters[from..to];
+        let part = stretch[0].1;
+        let (base, forced) = match part {
+            Part::Runs(rtl) => (rtl as u8, false),
+            Part::Scope(level, forced) => (level, forced),
+            Part::Mark => {
+                from = to;
+                continue;
+            }
+        };
+        let rtl = base % 2 == 1;
+        let stretch_clusters = &mut clusters[from..to];
         from = to;
-        let mut classes = Vec::with_capacity(stretch.len());
-        let mut starts = Vec::with_capacity(stretch.len());
-        for c in stretch.iter() {
+        let mut classes = Vec::with_capacity(stretch_clusters.len());
+        let mut starts = Vec::with_capacity(stretch_clusters.len());
+        let mut letters = false;
+        for c in stretch_clusters.iter() {
             starts.push(classes.len());
             match c.kind {
                 Kind::Object(k) => classes.push(match objects.get(k as usize) {
@@ -177,16 +275,39 @@ pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], objects:
                     _ => Class::Neutral,
                 }),
                 Kind::Text => classes.extend(text[c.start as usize..c.end as usize].chars().map(|ch| match class(ch) {
-                    Class::Unit if *rtl => Class::Neutral,
-                    class => class,
+                    Class::Unit if rtl && !letters => Class::Neutral,
+                    class => {
+                        letters |= matches!(class, Class::Left | Class::Right | Class::ArabicLetter);
+                        class
+                    }
                 })),
                 _ => classes.push(Class::Neutral),
             }
         }
-        let levels = levels(classes, *rtl);
-        for (c, at) in stretch.iter_mut().zip(starts) {
-            c.level = levels.get(at).copied().unwrap_or(*rtl as u8);
-            c.rtl_run = *rtl;
+        let strong: Vec<bool> = classes.iter().map(|c| matches!(c, Class::Left | Class::Right | Class::ArabicLetter | Class::Mark)).collect();
+        let levels = levels(classes, rtl);
+        for (c, at) in stretch_clusters.iter_mut().zip(starts) {
+            let own = levels.get(at).copied().unwrap_or(rtl as u8);
+            (c.level, c.rtl_run) = (base + own - rtl as u8, Some(rtl));
+            if let Part::Scope(..) = part {
+                c.rtl_run = None;
+                if forced {
+                    (c.level, c.order) = (base, Order::Forced);
+                } else if rtl && own == 1 && !strong.get(at).copied().unwrap_or(false) && !stretch[0].2 {
+                    // (What isn't letters in left-to-right runs stays as it is.)
+                    c.order = Order::Written;
+                }
+            }
+        }
+    }
+    // The marks don't come between their neighbours.
+    let level = |c: &Cluster| if bidi && c.rtl_run == Some(false) { c.level + 2 } else { c.level };
+    for i in 0..clusters.len() {
+        if text[clusters[i].start as usize..].starts_with(MARKS) {
+            let before = i.checked_sub(1).map(|i| level(&clusters[i]));
+            let after = clusters[i + 1..].iter().find(|c| !text[c.start as usize..].starts_with(MARKS)).map(level);
+            let near = before.into_iter().chain(after).min().unwrap_or(bidi as u8);
+            (clusters[i].level, clusters[i].rtl_run) = (near, None);
         }
     }
 }
@@ -202,7 +323,7 @@ pub(crate) fn reorder(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<
     let level = |k: usize| match &cl[k] {
         c if k >= text_end || is_tab(c) => bidi as u8,
         // (Left-to-right runs are embedded in a right-to-left paragraph.)
-        c if bidi && !c.rtl_run => c.level + 2,
+        c if bidi && c.rtl_run == Some(false) => c.level + 2,
         c => c.level,
     };
     let levels: Vec<u8> = seg.clone().map(level).collect();
@@ -210,7 +331,27 @@ pub(crate) fn reorder(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<
     let mut x = if bidi { width - xs[end] - advs[end] } else { xs[seg.start] };
     // The room before each, which is on the side it's read from.
     let room: Vec<f32> = seg.clone().map(|k| if k > seg.start { xs[k] - xs[k - 1] - advs[k - 1] } else { 0.0 }).collect();
-    for i in visual_order(&levels) {
+    // Runs of different directions each have their own place, whatever is in them (measured in Word).
+    let run = |i: usize| cl[seg.start + i].rtl_run.filter(|_| seg.start + i < text_end);
+    let apart = |i: usize| i > 0 && matches!((run(i - 1), run(i)), (Some(a), Some(b)) if a != b);
+    let mut spaced = Vec::with_capacity(levels.len());
+    let mut places = Vec::with_capacity(levels.len());
+    for (i, &level) in levels.iter().enumerate() {
+        if apart(i) {
+            spaced.push(bidi as u8);
+            places.push(None);
+        }
+        spaced.push(level);
+        places.push(Some(i));
+    }
+    let mut order: Vec<usize> = visual_order(&spaced).into_iter().filter_map(|i| places[i]).collect();
+    let written = |i: usize| cl[seg.start + i].order == Order::Written && seg.start + i < text_end;
+    for part in order.chunk_by_mut(|&a, &b| a == b + 1 && written(a) && written(b)) {
+        if written(part[0]) {
+            part.reverse();
+        }
+    }
+    for i in order {
         let k = seg.start + i;
         let (before, after) = if levels[i] % 2 == 1 { (0.0, room[i]) } else { (room[i], 0.0) };
         xs[k] = x + before;

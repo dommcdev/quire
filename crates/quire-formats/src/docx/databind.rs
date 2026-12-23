@@ -138,6 +138,8 @@ fn shown(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<El>> {
     }
 
     if let Some(stored) = content.find("w:r").and_then(|r| r.child("w:rPr")) {
+        // (Its direction is all the stored run's.)
+        rpr.children.retain(|n| !matches!(n, Node::El(e) if e.name == "w:rtl"));
         for c in stored.elements() {
             rpr.children
                 .retain(|n| !matches!(n, Node::El(e) if e.name == c.name));

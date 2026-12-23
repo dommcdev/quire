@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Shaped};
+use crate::shape::{HYPH_AUTO, HYPH_SOFT, Kind, ObjBox, Order, Shaped};
 
 /// Paragraph properties resolved to points.
 #[derive(Clone, Debug, PartialEq)]
@@ -1565,7 +1565,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
             // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
-            let invisible = shaped.text[c.start as usize..].starts_with(['\u{00AD}', quire_model::PAGE_BREAK, quire_model::COLUMN_BREAK]);
+            let invisible = shaped.text[c.start as usize..].starts_with(['\u{00AD}', quire_model::PAGE_BREAK, quire_model::COLUMN_BREAK]) || shaped.text[c.start as usize..].starts_with(crate::bidi::MARKS);
             if style_hidden || skip_trail_ul || invisible || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
@@ -1574,12 +1574,12 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             }
             match &mut cur {
                 // (Spaces ending the line aren't part of what's drawn right to left.)
-                Some(f) if f.rtl && c.is_rtl() && f.style == c.style && f.bytes.end == c.start && k != trim_end && (f.x - xs[k] - advs[k]).abs() <= slack => {
+                Some(f) if f.rtl && c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && k != trim_end && (f.x - xs[k] - advs[k]).abs() <= slack => {
                     f.bytes.end = c.end;
                     f.w += f.x - xs[k];
                     f.x = xs[k];
                 }
-                Some(f) if !f.rtl && !c.is_rtl() && f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
+                Some(f) if !f.rtl && !c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
                     f.bytes.end = c.end;
                     f.w = xs[k] + advs[k] - f.x;
                 }
@@ -1594,7 +1594,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl() });
                 }
             }
-            if breaks_frag && let Some(f) = cur.take() {
+            if (breaks_frag || c.order == Order::Forced) && let Some(f) = cur.take() {
                 frags.push(f);
             }
         }
