@@ -872,6 +872,10 @@ fn floating_images(
         if !anchors.contains(&off) {
             continue;
         }
+        // Objects in hidden text don't show (measured in Word).
+        if para.runs.get(para.runs.partition_point(|r| r.end as usize <= off)).is_some_and(|r| doc.styles.resolve_char(para.props.style.as_deref(), &r.props).hidden == Some(true)) {
+            continue;
+        }
         let (a, cx, cy) = match obj {
             Inline::Image(img) => match &img.anchor {
                 Some(a) => (a, img.cx, img.cy),
@@ -1102,6 +1106,10 @@ fn floating_images(
                 if next <= left + 0.01 {
                     break left;
                 }
+                if next > rx1 - 18.0 {
+                    // No text fits beside them: the line starts below.
+                    break rx0;
+                }
                 left = next;
             }
         } else {
@@ -1178,6 +1186,20 @@ fn floating_images(
         if in_cell_box.is_some() && a.wrap != Wrap::None {
             // Nor does it rise above the text of its cell (measured in Word).
             y = y.max(fr.oy + pad[1]);
+        }
+        if in_cell_box.is_none() && a.wrap != Wrap::None && fr.h < 100_000.0 {
+            // Offset from the column or paragraph, a wrapped object and its effects stay on the
+            // page; from Word 2013 on, only offset from a body paragraph or line, and then in the
+            // text area, unless taller than it (measured in Word).
+            let within = |v: f32, lo: f32, hi: f32| if hi >= lo { v.clamp(lo, hi) } else { v };
+            if legacy && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+                x = x.min(fr.w - w - pad[2]).max(pad[0]);
+            }
+            let (top, bottom) = if legacy { (0.0, fr.h) } else { fr.body };
+            let offset = a.align_y.is_none() && (a.rel_y == AnchorRel::Paragraph || (!legacy && a.rel_y == AnchorRel::Line));
+            if offset && (legacy || matches!(story, Story::Body)) {
+                y = within(y, top + pad[1], bottom - h - pad[3]);
+            }
         }
         // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
         // when it still fits in its column, else down below it.
