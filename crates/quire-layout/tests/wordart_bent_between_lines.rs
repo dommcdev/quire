@@ -81,7 +81,7 @@ fn letters_keep_their_paint() {
     let p = part(red.clone());
     assert_eq!((p.fill, p.line), (Some(0xCC0000FF), None));
     // Hollow with an outline of its own: nothing inside, so the outline casts the shadow.
-    let p = part(CharProps { outline: Some(true), text_stroke: Some(TextStroke { width: 12_700, color: Some(Rgb(0xFF)), alpha: 1.0 }), ..red });
+    let p = part(CharProps { outline: Some(true), text_stroke: Some(TextStroke { width: 12_700, color: Some(Rgb(0xFF)), alpha: 1.0, gradient: None, pen: Default::default() }), ..red });
     assert_eq!((p.fill, p.line, p.line_w), (None, Some(0x0000FFFF), 1.0));
 }
 

@@ -290,12 +290,85 @@ impl Highlight {
 pub type Extra = Option<Arc<str>>;
 
 /// A text outline (`w14:textOutline`): stroke width in EMU (0 = no outline), its colour (`None` =
-/// the text's own colour) and opacity.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// the text's own colour) and opacity, or its gradient.
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextStroke {
     pub width: u32,
     pub color: Option<Rgb>,
     pub alpha: f32,
+    pub gradient: Option<Arc<TextGradient>>,
+    pub pen: TextPen,
+}
+
+/// How a text outline is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextPen {
+    pub compound: LineCompound,
+    pub dash: crate::LineDash,
+    pub cap: PenEnd,
+    pub join: PenEnd,
+}
+
+/// The lines an outline is made of (`cmpd`), the outer one first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineCompound {
+    #[default]
+    Single,
+    Double,
+    ThickThin,
+    ThinThick,
+    Triple,
+}
+
+impl LineCompound {
+    /// Where each line starts and ends, from the inside (-0.5) to the outside (0.5) of the outline,
+    /// in widths of it (measured in Word).
+    pub fn bands(self) -> &'static [[f32; 2]] {
+        match self {
+            LineCompound::Single => &[[-0.5, 0.5]],
+            LineCompound::Double => &[[-0.5, -0.5 + 1.0 / 3.0], [0.5 - 1.0 / 3.0, 0.5]],
+            LineCompound::ThickThin => &[[-0.5, -0.3], [-0.1, 0.5]],
+            LineCompound::ThinThick => &[[-0.5, 0.1], [0.3, 0.5]],
+            LineCompound::Triple => &[[-0.5, -0.5 + 1.0 / 6.0], [-1.0 / 6.0, 1.0 / 6.0], [0.5 - 1.0 / 6.0, 0.5]],
+        }
+    }
+}
+
+/// The ends of an outline's dashes, or its corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PenEnd {
+    /// Cut off (`flat`, `bevel`).
+    #[default]
+    Flat,
+    Round,
+    /// Square ends, or mitred corners.
+    Sharp,
+}
+
+/// The letters' fill (`w14:textFill`): a colour and its opacity (none at all for `noFill`), which
+/// stands for the gradient where that can't be drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextFill {
+    pub color: Rgb,
+    pub alpha: f32,
+    pub gradient: Option<Arc<TextGradient>>,
+}
+
+/// A gradient across text (`w14:gradFill`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextGradient {
+    /// Positions (0 to 1) in order, and colours as `0xRRGGBBAA`.
+    pub stops: Vec<(f32, u32)>,
+    pub shape: GradientShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GradientShape {
+    /// Along an angle (degrees clockwise from the x axis), which `scaled` goes with the box.
+    Linear { angle: f32, scaled: bool },
+    /// Outwards from the middle of this rectangle: left, top, right and bottom, as shares of the
+    /// box cut off there.
+    Path([f32; 4]),
 }
 
 /// A text shadow (`w14:shadow`): a copy of the glyphs in `color` at `dist` EMU in direction `dir`
@@ -409,8 +482,8 @@ pub struct CharProps {
     pub text_cast: Option<Arc<crate::ShapeShadow>>,
     pub text_glow: Option<TextGlow>,
     pub text_reflection: Option<TextReflection>,
-    /// The letters' fill from `w14:textFill` (a solid colour), over `color`.
-    pub text_fill: Option<Rgb>,
+    /// The letters' fill from `w14:textFill`, over `color`.
+    pub text_fill: Option<TextFill>,
     /// Right-to-left run (`w:rtl`).
     pub rtl: Option<bool>,
     /// Raised/lowered position in half-points (`w:position`).

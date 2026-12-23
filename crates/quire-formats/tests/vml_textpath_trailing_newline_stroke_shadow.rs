@@ -42,7 +42,7 @@ fn vml_textpath_strips_one_trailing_newline_and_applies_stroke_and_shadow() {
     let Inline::Shape(s0) = &doc.para(Story::Body, &[0]).unwrap().objects[0] else { panic!() };
     let Block::Para(p0) = &s0.parts[0].text[0] else { panic!() };
     assert_eq!(p0.text, "ABCD");
-    let st0 = p0.runs[0].props.text_stroke.expect("explicit stroke");
+    let st0 = p0.runs[0].props.text_stroke.clone().expect("explicit stroke");
     assert_eq!(st0.color, Some(Rgb(0x99CCFF)));
     assert!((st0.width as f32 / 12_700.0 - 1.5).abs() < 0.05, "stroke width pt={}", st0.width as f32 / 12_700.0);
     let sh0 = p0.runs[0].props.text_shadow.expect("default shadow");
@@ -55,7 +55,7 @@ fn vml_textpath_strips_one_trailing_newline_and_applies_stroke_and_shadow() {
     let Inline::Shape(s1) = &doc.para(Story::Body, &[1]).unwrap().objects[0] else { panic!() };
     let Block::Para(p1) = &s1.parts[0].text[0] else { panic!() };
     assert_eq!(p1.text, "EF\n");
-    let st1 = p1.runs[0].props.text_stroke.expect("default stroke");
+    let st1 = p1.runs[0].props.text_stroke.clone().expect("default stroke");
     assert_eq!(st1.color, Some(Rgb(0)));
     assert_eq!(st1.width, 9_525);
     assert!(p1.runs[0].props.text_shadow.is_none());

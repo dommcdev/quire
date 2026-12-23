@@ -765,6 +765,61 @@ pub fn compound_strips(part: &ShapePart, contours: &[Contour], grad: &LinearGrad
         .collect()
 }
 
+/// A line `d` to the left of one through `pts` (y down; to the right if it's negative), with rounded
+/// or else cut corners where it goes around them.
+pub fn offset_line(pts: &[[f32; 2]], closed: bool, d: f32, round: bool) -> Vec<[f32; 2]> {
+    let mut p: Vec<[f32; 2]> = Vec::with_capacity(pts.len());
+    for q in pts {
+        if p.last().is_none_or(|l| (l[0] - q[0]).hypot(l[1] - q[1]) > 1e-3) {
+            p.push(*q);
+        }
+    }
+    if closed && p.len() > 2 && (p[0][0] - p[p.len() - 1][0]).hypot(p[0][1] - p[p.len() - 1][1]) <= 1e-3 {
+        p.pop();
+    }
+    let n = p.len();
+    if n < 2 {
+        return p;
+    }
+    // Each edge's length and normal.
+    let edges: Vec<(f32, [f32; 2])> = (0..n)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = dx.hypot(dy).max(1e-6);
+            (len, [dy / len, -dx / len])
+        })
+        .collect();
+    let mut out = Vec::with_capacity(n + 8);
+    for (i, &[x, y]) in p.iter().enumerate() {
+        let at = |[nx, ny]: [f32; 2], d: f32| [x + nx * d, y + ny * d];
+        let (l0, a) = edges[(i + n - 1) % n];
+        let (l1, b) = edges[i];
+        if !closed && i == 0 {
+            out.push(at(b, d));
+            continue;
+        }
+        if !closed && i == n - 1 {
+            out.push(at(a, d));
+            continue;
+        }
+        let (dot, cross) = (a[0] * b[0] + a[1] * b[1], a[0] * b[1] - a[1] * b[0]);
+        let turn = cross.atan2(dot);
+        let around = turn * d > 0.0;
+        // Where the two sides' lines meet, if that's along both.
+        if dot > 0.9 || !around && dot > -0.95 && (d * (turn / 2.0).tan()).abs() < l0.min(l1) {
+            out.push(at([a[0] + b[0], a[1] + b[1]], d / (1.0 + dot)));
+            continue;
+        }
+        let steps = if around && round { (turn.abs() / 0.3).ceil() as usize } else { 1 };
+        out.extend((0..=steps).map(|k| {
+            let (s, c) = (turn * k as f32 / steps as f32).sin_cos();
+            at([a[0] * c - a[1] * s, a[0] * s + a[1] * c], d)
+        }));
+    }
+    out
+}
+
 /// Subdivides a polyline according to `dash` into stroked sub-polylines.
 pub fn dash_polyline(
     pts: &[[f32; 2]],
@@ -772,10 +827,16 @@ pub fn dash_polyline(
     dash: LineDash,
     line_w: f32,
 ) -> Vec<Vec<[f32; 2]>> {
-    let w = line_w.max(0.75);
-    // Dashes and gaps in line widths (measured in Word).
-    let pattern: &[f32] = match dash {
-        LineDash::Solid => return vec![pts.to_vec()],
+    match dash_pattern(dash) {
+        [] => vec![pts.to_vec()],
+        pattern => dash_by(pts, closed, pattern, line_w.max(0.75)),
+    }
+}
+
+/// The dashes and gaps of `dash` in turn, in line widths (measured in Word).
+pub fn dash_pattern(dash: LineDash) -> &'static [f32] {
+    match dash {
+        LineDash::Solid => &[],
         LineDash::Dot => &[1.0, 3.0],
         LineDash::Dash => &[4.0, 3.0],
         LineDash::DashDot => &[4.0, 3.0, 1.0, 3.0],
@@ -786,8 +847,7 @@ pub fn dash_polyline(
         LineDash::SysDash => &[3.0, 1.0],
         LineDash::SysDashDot => &[3.0, 1.0, 1.0, 1.0],
         LineDash::SysDashDotDot => &[3.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    };
-    dash_by(pts, closed, pattern, w)
+    }
 }
 
 /// The dashes of an outline with `effects`; `None` where it's solid.

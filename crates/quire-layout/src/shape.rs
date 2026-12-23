@@ -11,7 +11,7 @@ use quire_model::*;
 use crate::fonts::{FontSystem, LineMetrics};
 
 /// Font effects drawn with the glyphs (Word's text effects).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEffects {
     /// Hollow letters (`w:outline`): white inside, outlined in the text colour.
     pub hollow: bool,
@@ -22,17 +22,26 @@ pub struct TextEffects {
     /// Raised or sunken letters (`w:emboss`, `w:imprint`).
     pub relief: Relief,
     /// The letters' fill (`w14:textFill`), instead of the run's colour.
-    pub fill: Option<Rgb>,
+    pub fill: Option<TextFill>,
     /// Its glow, blurred shadow and reflection.
     pub soft: crate::SoftEffects,
 }
 
+impl TextEffects {
+    /// The gradients of the letters' fill and outline.
+    pub fn gradients(&self) -> [Option<&Arc<TextGradient>>; 2] {
+        [self.fill.as_ref().and_then(|f| f.gradient.as_ref()), self.stroke.as_ref().and_then(|s| s.gradient.as_ref())]
+    }
+}
+
 /// An outline stroke: width in points, colour (`None` = the text's colour), opacity.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OutlineStroke {
     pub width: f32,
     pub color: Option<Rgb>,
     pub alpha: f32,
+    pub gradient: Option<Arc<TextGradient>>,
+    pub pen: TextPen,
 }
 
 /// A shadow copy of the glyphs: offset in points, colour, opacity.
@@ -328,6 +337,8 @@ pub struct Shaped {
     pub mark_ascent: f32,
     pub mark_descent: f32,
     pub mark_style: u16,
+    /// The mark's width, where a gradient of its effects goes across it too.
+    pub(crate) mark_width: f32,
 }
 
 impl Shaped {
@@ -954,8 +965,11 @@ impl Shaper {
         }
         // The lines of letters with soft effects have the room for them (measured in Word).
         let mut rooms = Vec::new();
-        for (i, st) in styles.iter_mut().enumerate().filter(|(_, st)| st.fx.soft.any()) {
+        for (i, st) in styles.iter_mut().enumerate().filter(|(_, st)| st.fx.soft.any() || st.fx.gradients().iter().any(Option::is_some)) {
             st.fx.soft.line = self.mark_metrics(st).into();
+            if !st.fx.soft.any() {
+                continue;
+            }
             rooms.push((i as u16, st.fx.soft.room()));
         }
         if !rooms.is_empty() {
@@ -1081,7 +1095,10 @@ impl Shaper {
             st.underline_thickness = m.3;
             st.leader_adv = m.4.map(|advance| advance * st.scale_x);
         }
+        let mark = &styles[mark_style as usize];
+        let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
         Shaped {
+            mark_width,
             joins,
             text,
             clusters,
@@ -1945,7 +1962,7 @@ pub struct GlyphRunOut {
 
 impl GlyphRunOut {
     /// Each glyph's outlines as polygons from the start of the text's baseline, y down.
-    pub(crate) fn outlines(&self) -> Option<Vec<Vec<Vec<[f32; 2]>>>> {
+    pub fn outlines(&self) -> Option<Vec<Vec<Vec<[f32; 2]>>>> {
         use skrifa::{GlyphId, MetadataProvider, instance::{LocationRef, Size}, outline::DrawSettings};
         let font = skrifa::FontRef::from_index(self.font.data.as_ref(), self.font.index).ok()?;
         let slant = self.skew.to_radians().tan();
@@ -2030,7 +2047,7 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
     };
     TextEffects {
         hollow: c.outline == Some(true),
-        stroke: c.text_stroke.filter(|s| s.width > 0).map(|s| OutlineStroke { width: s.width as f32 / 12_700.0, color: s.color, alpha: s.alpha }),
+        stroke: c.text_stroke.clone().filter(|s| s.width > 0).map(|s| OutlineStroke { width: s.width as f32 / 12_700.0, color: s.color, alpha: s.alpha, gradient: s.gradient, pen: s.pen }),
         shadow,
         // Word draws no emboss or imprint on text with a shadow.
         relief: match (c.emboss == Some(true), c.imprint == Some(true)) {
@@ -2040,7 +2057,7 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
             (false, true) => Relief::Imprint,
             _ => Relief::None,
         },
-        fill: c.text_fill,
+        fill: c.text_fill.clone(),
         soft,
     }
 }
