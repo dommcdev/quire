@@ -933,6 +933,15 @@ struct Restart {
     at: Checkpoint,
 }
 
+/// The columns of a page being tried at a height.
+struct Balance {
+    page: usize,
+    height: f32,
+    /// The page's footnotes, if they have their room before the text, and that room.
+    notes: Vec<u32>,
+    notes_h: f32,
+}
+
 /// How wide a text box whose lines don't wrap is with text up to `room` points wide: what's beside
 /// its text in the size it's stored with adds to it, and an empty paragraph is as wide as its mark
 /// (measured in Word).
@@ -2993,10 +3002,13 @@ struct Paginator<'a> {
     region_top: f32,
     max_y: f32,
     overflowed: bool,
-    /// While balancing columns: the bottom they share.
-    balance: Option<f32>,
-    /// Placing a section whose columns are balanced.
+    /// The page whose columns are being balanced.
+    balanced: Option<Balance>,
+    /// The section's columns are to be balanced: keeps where its last page starts.
     balancing: bool,
+    page_start: Option<Restart>,
+    /// On that page: the bottom the columns share.
+    balance: Option<f32>,
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
     /// The lowest bottom of a text frame on this page.
@@ -3234,23 +3246,31 @@ impl<'a> Paginator<'a> {
         // Text wraps around a float wherever its anchor is on the page (measured in Word), so one
         // that reaches above its anchor has the page laid out again from `restart`, the last block
         // that started before it.
-        let raising = self.pageless_w.is_none() && self.balance.is_none() && self.sect.v_align().is_none_or(|v| v == "top") && !self.balancing && doc.body[range.clone()].iter().any(|b| self.may_rise(b));
+        let raising = self.pageless_w.is_none() && self.sect.v_align().is_none_or(|v| v == "top") && doc.body[range.clone()].iter().any(|b| self.may_rise(b));
         let mut restart: Option<Restart> = None;
         let mut block_start: Option<Restart> = None;
         let mut placed: Option<usize> = None;
+        let tracking = raising || std::mem::take(&mut self.balancing);
         while i < range.end || raising && placed.is_some() {
-            if raising {
-                if let Some(b) = placed.take()
+            if tracking {
+                let pushed = self.pushed.len();
+                if raising
+                    && let Some(b) = placed.take()
                     && let Some(from) = self.raise(b, restart.as_ref())
                 {
-                    self.restore(&from.at, counter);
-                    self.col = from.col.min(self.cols.len() - 1);
-                    (self.col_x, self.col_w) = self.cols[self.col];
-                    (self.carry, self.open_box) = (from.carry.clone(), from.open_box.clone());
-                    self.raise_floats();
-                    i = from.block;
-                    block_start = Some(from.clone());
-                    restart = Some(from);
+                    // Before Word 2013 the columns the anchor leaves are balanced (measured in Word).
+                    let left = self.pushed.get(pushed).map(|p| p.1).filter(|_| self.cols.len() > 1 && legacy(doc) && self.balanced.is_none() && !starts_with_text(&doc.body[b]));
+                    if let Some(page) = left {
+                        self.balance_page(eng, &from, b, page, counter);
+                        self.new_page(eng, false);
+                        i = b;
+                        (block_start, restart) = (None, None);
+                    } else {
+                        self.start_from(&from, counter);
+                        i = from.block;
+                        block_start = Some(from.clone());
+                        restart = Some(from);
+                    }
                 }
                 if i >= range.end {
                     break;
@@ -3262,7 +3282,7 @@ impl<'a> Paginator<'a> {
                 restart.get_or_insert_with(|| here.clone());
                 block_start = Some(here);
                 self.last_float = None;
-                placed = Some(i);
+                placed = raising.then_some(i);
                 let own_text = matches!(&doc.body[i], Block::Para(_)) && TextFrame::of_block(doc, &doc.body[i], self.styles_have_frames).is_none();
                 if !self.at_top && !own_text && self.pushed.contains(&(i, self.out.pages.len())) {
                     self.advance(eng, false);
@@ -3349,6 +3369,30 @@ impl<'a> Paginator<'a> {
                 }
             }
             i += 1;
+        }
+        self.page_start = if block_start.as_ref().is_some_and(|b| b.at.pages != self.out.pages.len()) { block_start } else { restart };
+    }
+
+    /// Goes back to where `from` was placed, with what floats on its page.
+    fn start_from(&mut self, from: &Restart, counter: &mut Counter) {
+        self.restore(&from.at, counter);
+        self.col = from.col.min(self.cols.len() - 1);
+        (self.col_x, self.col_w) = self.cols[self.col];
+        (self.carry, self.open_box) = (from.carry.clone(), from.open_box.clone());
+        self.raise_floats();
+        self.balance = self.balanced.as_ref().filter(|b| b.page == self.out.pages.len()).map(|_| self.bottom);
+    }
+
+    /// Gives the page that starts the height its columns are being tried at.
+    fn begin_balanced(&mut self) {
+        self.balance = None;
+        if let Some(b) = self.balanced.as_ref().filter(|b| b.page == self.out.pages.len()) {
+            self.bottom = self.region_top + b.height + b.notes_h;
+            self.balance = Some(self.bottom);
+            self.overflowed = false;
+            if !b.notes.is_empty() {
+                (self.footnotes, self.footnote_h) = (b.notes.clone(), b.notes_h);
+            }
         }
     }
 
@@ -3571,53 +3615,67 @@ impl<'a> Paginator<'a> {
         self.last_float.get_or_insert(Raised { block: block as usize, page: self.out.pages.len(), at, excl: vec![excl], items: Vec::new(), placed: Vec::new() });
     }
 
-    /// Places a multi-column section that ends at a continuous break with its columns balanced:
-    /// the shortest column height that keeps it on this page.
+    /// Places a multi-column section that ends at a continuous break with the columns of its last
+    /// page balanced (measured in Word).
     fn place_balanced(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
+        let start = Restart { block: range.start, col: self.col, carry: self.carry.clone(), open_box: self.open_box.clone(), at: self.checkpoint(counter) };
         self.balancing = true;
-        self.place_columns(eng, range, counter);
-        self.balancing = false;
-    }
-
-    fn place_columns(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, counter: &mut Counter) {
-        let mut start = self.checkpoint(counter);
         self.place_range(eng, range.clone(), counter);
-        let fits_page = self.out.pages.len() == start.pages;
-        if !fits_page || self.cols.len() < 2 {
+        let page = self.out.pages.len();
+        if self.cols.len() < 2 || self.stopped_early {
             return;
         }
-        let full_bottom = start.bottom;
+        if page == start.at.pages {
+            self.balance_page(eng, &start, range.end, page, counter);
+        } else if let Some(from) = self.page_start.take()
+            && self.sect.v_align().is_none_or(|v| v == "top")
+        {
+            self.balance_page(eng, &from, range.end, page, counter);
+        }
+    }
+
+    /// Places the blocks from `from` to `end`, which end on `page`, again with that page's columns
+    /// balanced: the shortest height that keeps them on it.
+    fn balance_page(&mut self, eng: &mut Engine, from: &Restart, end: usize, page: usize, counter: &mut Counter) {
+        // Goes back, with the floats of the pages and sections before.
+        let restart = |s: &mut Self, counter: &mut Counter| {
+            s.raised.retain(|r| r.0.block < from.block || r.0.page < page);
+            s.pushed.retain(|p| p.0 < from.block || p.0 >= end || p.1 < page);
+            s.start_from(from, counter);
+            if from.at.pages == page {
+                s.begin_balanced();
+            }
+        };
+        if self.out.pages.len() != page {
+            restart(self, counter);
+            self.place_range(eng, from.block..end, counter);
+        }
+        let full_bottom = if from.at.pages == page { from.at.bottom } else { self.bottom };
+        let top = if from.at.pages == page { from.at.region_top } else { self.region_top };
         // In Word 2013+ the notes are balanced separately at the page bottom.
         // The full-height pass established which references fit; the trial
         // heights below constrain only body text, not its shared note area.
-        let mut reserve = 0.0;
-        if self.doc.settings.compat_mode >= 15 && !self.footnotes_beneath_text
+        let apart = self.doc.settings.compat_mode >= 15 && !self.footnotes_beneath_text
             && !self.note_split && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()
-            && !self.footnotes.is_empty() && range.clone().all(|i| matches!(self.doc.body[i], Block::Para(_)))
-        {
-            start.footnotes.clone_from(&self.footnotes);
-            start.footnote_h = self.footnote_h;
-            reserve = self.footnote_h;
-        }
-        let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - start.region_top).max(1.0));
+            && !self.footnotes.is_empty() && (from.block..end).all(|i| matches!(self.doc.body[i], Block::Para(_)));
+        let (notes, notes_h) = if apart { (self.footnotes.clone(), self.footnote_h) } else { (Vec::new(), 0.0) };
+        let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - top).max(1.0));
+        let mut place = |s: &mut Self, height: f32| {
+            s.balanced = Some(Balance { page, height, notes: notes.clone(), notes_h });
+            restart(s, counter);
+            s.place_range(eng, from.block..end, counter);
+            s.out.pages.len() == page && !s.overflowed && !s.runs_over()
+        };
         for _ in 0..10 {
             let mid = (lo + hi) / 2.0;
-            self.restore(&start, counter);
-            self.bottom = start.region_top + mid + reserve;
-            self.balance = Some(self.bottom);
-            self.overflowed = false;
-            self.place_range(eng, range.clone(), counter);
-            let ok = self.out.pages.len() == start.pages && !self.overflowed && !self.runs_over();
-            if ok {
+            if place(self, mid) {
                 hi = mid;
             } else {
                 lo = mid;
             }
         }
-        self.restore(&start, counter);
-        self.bottom = start.region_top + hi + reserve + 0.5;
-        self.balance = Some(self.bottom);
-        self.place_range(eng, range, counter);
+        place(self, hi + 0.5);
+        self.balanced = None;
         self.balance = None;
         self.bottom = full_bottom;
         self.max_y = self.max_y.max(self.y);
@@ -3908,6 +3966,7 @@ impl<'a> Paginator<'a> {
         self.placed_floats.clear();
         self.frames_bottom = 0.0;
         self.raise_floats();
+        self.begin_balanced();
         if let Some(ln) = self.sect.line_numbers
             && (ln.restart == LineNumberRestart::NewPage || self.line_num == 0)
         {
@@ -6599,7 +6658,9 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         max_y: 0.0,
         overflowed: false,
         balance: None,
+        balanced: None,
         balancing: false,
+        page_start: None,
         own_excl: Vec::new(),
         excl: Vec::new(),
         frames_bottom: 0.0,
@@ -6680,6 +6741,11 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.place_endnotes_for(eng, None);
     }
     p.finish(eng)
+}
+
+/// Whether a paragraph has something before its first object.
+fn starts_with_text(block: &Block) -> bool {
+    matches!(block, Block::Para(p) if !p.text.starts_with(OBJ))
 }
 
 /// Horizontal position of a floating table. For `horzAnchor="page"` with `left`/`right`
