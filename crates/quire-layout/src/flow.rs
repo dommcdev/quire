@@ -189,7 +189,7 @@ fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(Pa
             }
             let below = ParaGeom::from_props_settings(&props, &doc.settings);
             let g = &pl.geom;
-            let list = || pl.label.as_ref().is_some_and(|l| props.numbering.flatten().and_then(|n| doc.numbering.num(n.num_id)).map(|n| n.abstract_id) == Some(l.0.list));
+            let list = || pl.label.as_ref().is_some_and(|l| props.numbering.flatten().map(|n| doc.numbering.abstract_of(n.num_id)) == Some(l.0.list));
             let none = g.contextual && below.style == g.style || g.after_auto && list();
             Some((ParaBox::of(&below), if none { 0.0 } else { g.after }))
         }
@@ -231,7 +231,7 @@ fn legacy_wrap_after(doc: &Document, pl: &ParaLayout, next: Option<&Block>, in_c
     if pl.geom.after_auto
         && let Some(label) = &pl.label
         && let Some(Block::Para(np)) = next
-        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().and_then(|nr| doc.numbering.num(nr.num_id)).is_some_and(|n| n.abstract_id == label.0.list)
+        && doc.styles.resolve_para(&np.props, &doc.numbering).numbering.flatten().is_some_and(|nr| doc.numbering.abstract_of(nr.num_id) == label.0.list)
     {
         return 0.0;
     }
@@ -269,8 +269,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     if para.section.is_some() && para.is_empty() {
         return None;
     }
-    let text = counter.next(&doc.numbering, nr)?;
-    let level = doc.numbering.level(nr.num_id, nr.level)?;
+    // A level that isn't defined has an empty number, though with a tab (measured in Word).
+    let undefined = numbering::Level::new(nr.level, numbering::NumFormat::None, "", 0, 0);
+    let text = counter.next(&doc.numbering, nr).unwrap_or_default();
+    let level = doc.numbering.level(nr.num_id, nr.level).unwrap_or(&undefined);
     let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
     let mut chars = (*para.mark).clone();
     chars.link = None;
@@ -331,8 +333,7 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
-    let list = doc.numbering.num(nr.num_id)?.abstract_id;
-    Some(Label { list, text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
+    Some(Label { list: doc.numbering.abstract_of(nr.num_id), text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top

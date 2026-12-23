@@ -255,6 +255,8 @@ impl StyleSheet {
             let nr = nr.flatten()?;
             numbering.level(nr.num_id, nr.level).map(|l| &l.para)
         };
+        // A list taken off (`w:numId` 0) by a style or on the paragraph takes the left and first-line
+        // indents of the styles before it with it (measured in Word); its own indents still apply.
         for (i, s) in chain.iter().enumerate() {
             // A list from a style puts its level's indents over the styles before it; that style
             // and the ones based on it keep their own indents (Word).
@@ -264,6 +266,9 @@ impl StyleSheet {
             {
                 out.merge_from(lp);
             }
+            if s.para.numbering == Some(None) {
+                (out.indent_left, out.indent_first) = (Some(0), Some(0));
+            }
             out.merge_from(&s.para);
             if s.para.outline_level.is_none()
                 && let Some(lvl) = Self::builtin_heading_outline(&s.name, &s.id)
@@ -271,8 +276,6 @@ impl StyleSheet {
                 out.outline_level = Some(lvl);
             }
         }
-        // A list taken off on the paragraph (`w:numId` 0) takes the styles' left and first-line
-        // indents with it (measured in Word); its own indents still apply.
         if direct.numbering == Some(None) {
             out.indent_left = Some(0);
             out.indent_first = Some(0);
