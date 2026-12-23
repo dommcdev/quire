@@ -172,7 +172,7 @@ pub fn generate_fixtures(dir: &Path) {
         for t in ["First paragraph inside joined box.", "Second paragraph sharing the same border box with a between-line."] {
             doc.body.push(para_with(
                 t,
-                ParaProps { borders: Some(borders), shading: Some(Rgb(0xE8F0FE)), space_after: Some(120), ..Default::default() },
+                ParaProps { borders: Some(borders), shading: Some(Some(Rgb(0xE8F0FE))), space_after: Some(120), ..Default::default() },
                 CharProps::default(),
             ));
         }

@@ -1188,7 +1188,7 @@ impl Reader<'_> {
                     p.tabs = Some(tabs.into());
                 }
                 "w:pBdr" => p.borders = Some(self.borders(e)),
-                "w:shd" => p.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                "w:shd" => p.shading = e.attr("w:fill").map(|f| Rgb::from_hex(f).filter(|_| f != "auto")),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:framePr" => {

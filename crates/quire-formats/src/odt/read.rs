@@ -1151,7 +1151,7 @@ pub(super) fn read_para_props(p: &El, o: &mut ParaProps) {
         o.widow_control = Some(w != "0");
     }
     if let Some(bg) = p.attr("fo:background-color").and_then(parse_color) {
-        o.shading = Some(bg);
+        o.shading = Some(Some(bg));
     }
     if p.attr("style:contextual-spacing") == Some("true") || p.attr("fo:contextual-spacing") == Some("true") {
         o.contextual_spacing = Some(true);

@@ -3277,7 +3277,7 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     s.ed.now = s.now;
     s.ed.format_para(move |p| {
         p.borders = borders;
-        p.shading = d.shading;
+        p.shading = d.shading.map(Some);
     });
     s.after_edit(tx);
 }

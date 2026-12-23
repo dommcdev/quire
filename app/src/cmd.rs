@@ -856,7 +856,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 width: first.map_or(8, |b| b.size.max(2)),
                 style: first.map_or(BorderStyle::Single, |b| if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) { b.style } else { BorderStyle::Single }),
                 color: first.and_then(|b| if let Color::Rgb(c) = b.color { Some(c) } else { None }),
-                shading: p.shading,
+                shading: p.shading.flatten(),
                 padding: TextEdit::new(first.map_or("1".to_owned(), |b| b.space.to_string())),
             };
             s.dialog = Some(Dialog::ParaBorders);

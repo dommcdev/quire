@@ -335,7 +335,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         k.push(("w:pBdr", borders_xml("w:pBdr", b, "w:between")));
     }
     if let Some(s) = p.shading {
-        k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.hex())));
+        k.push(("w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", s.map_or("auto".into(), |s| s.hex()))));
     }
     if let Some(tabs) = &p.tabs {
         let mut s = String::from("<w:tabs>");

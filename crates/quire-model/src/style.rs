@@ -307,15 +307,18 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
             // OOXML §17.7.3 toggle-property XOR semantics: a character style toggling on
             // bold/italic/caps/smallCaps/strike when the paragraph style already has it on flips it off
             // (e.g. Emphasis italic inside an italic blockquote becomes upright). The other toggle
-            // properties (strike, outline, shadow, emboss, imprint, vanish) do the same.
+            // properties (strike, outline, shadow, emboss, imprint, vanish) do the same. One turning
+            // it off changes nothing, and with the property on in the document's defaults both are
+            // the other way round (measured in Word).
             let mut char_style = CharProps::default();
             for s in self.chain(cs) {
                 char_style.merge_from(&s.chars);
             }
             macro_rules! xor_toggle {
                 ($f:ident) => {
-                    if char_style.$f == Some(true) && out.$f == Some(true) {
-                        char_style.$f = Some(false);
+                    if let Some(on) = char_style.$f {
+                        let base = self.default_chars.$f.unwrap_or(false);
+                        char_style.$f = Some(on ^ out.$f.unwrap_or(base) ^ base);
                     }
                 };
             }

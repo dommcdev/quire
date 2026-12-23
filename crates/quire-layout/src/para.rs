@@ -100,7 +100,7 @@ impl ParaGeom {
             tabs: p.tabs.clone().unwrap_or_else(|| Arc::from([])),
             default_tab: pt(settings.default_tab),
             borders: p.borders.unwrap_or_default(),
-            shading: p.shading,
+            shading: p.shading.flatten(),
             style: p.style.clone(),
             outline_level: p.outline_level,
             bidi,

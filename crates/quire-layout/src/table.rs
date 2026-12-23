@@ -255,22 +255,43 @@ fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps,
 }
 
 /// The table style's character formatting for a run, less what the paragraph's style and the run's
-/// character style set. With overrideTableStyleFontSizeAndJustification off, Word treats
-/// Normal's 12pt (but not 11pt or 13pt) like its left alignment: the table style wins.
+/// character style set, Normal included. On/off formatting instead flips what the paragraph's style
+/// says where the two differ from the document's defaults. With
+/// overrideTableStyleFontSizeAndJustification off, Normal's 12pt (but not 11pt or 13pt) counts for
+/// nothing: the size is the table style's or else the document's (measured in Word).
 fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<&str>, table: &CharProps, override_table: bool) -> CharProps {
     let mut style = CharProps::default();
-    for id in [para, run_style].into_iter().flatten() {
-        for s in styles.chain(id) {
-            if s.id.eq_ignore_ascii_case("Normal") || s.name.eq_ignore_ascii_case("Normal") {
-                if override_table || s.chars.size != Some(24) {
-                    style.size = s.chars.size;
-                }
-                continue;
-            }
-            style.merge_from(&s.chars);
+    let mut sized = false;
+    for s in para.map(|id| styles.chain(id)).unwrap_or_default() {
+        style.merge_from(&s.chars);
+        if s.chars.size.is_some() {
+            sized = override_table || s.chars.size != Some(24) || !(s.id.eq_ignore_ascii_case("Normal") || s.name.eq_ignore_ascii_case("Normal"));
         }
     }
+    let mut run = CharProps::default();
+    for s in run_style.map(|id| styles.chain(id)).unwrap_or_default() {
+        run.merge_from(&s.chars);
+    }
     let mut out = table.clone();
+    if style.size.is_some() && !sized {
+        style.size = None;
+        out.size = out.size.or(styles.default_chars.size);
+        // (Neither replaces it with 10pt.)
+        if out.size == Some(20) {
+            out.size = Some(24);
+        }
+    }
+    macro_rules! flip {
+        ($($f:ident),*) => {
+            $(if let Some(t) = table.$f {
+                let base = styles.default_chars.$f.unwrap_or(false);
+                let on = style.$f.unwrap_or(base) ^ t ^ base;
+                out.$f = Some(run.$f.map_or(on, |r| r ^ on ^ base));
+            })*
+        };
+    }
+    flip!(bold, italic, strike, dstrike, caps, small_caps, hidden, outline, shadow, emboss, imprint);
+    style.merge_from(&run);
     macro_rules! clear_if_styled {
         ($($f:ident),*) => {
             $(if style.$f.is_some() {
@@ -278,10 +299,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    clear_if_styled!(
-        size, bold, italic, underline, underline_color, strike, dstrike, caps, small_caps, hidden, vert_align, color, highlight, shading,
-        border, spacing, scale, kern, outline, shadow, rtl, position, lang
-    );
+    clear_if_styled!(size, underline, underline_color, vert_align, color, highlight, shading, border, spacing, scale, kern, rtl, position, lang);
     if style.fonts.ascii.is_some() {
         out.fonts.ascii = None;
     }
