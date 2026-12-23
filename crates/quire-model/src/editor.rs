@@ -572,6 +572,14 @@ impl Editor {
         let mut props = self.caret_props();
         self.checkpoint(EditKind::Typing);
         let p = self.replace_point();
+        // Letters set the direction of what's typed, as switching keyboards does in Word.
+        if let Some(rtl) = text.chars().find(|c| c.is_alphabetic()).map(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+            && rtl != props.rtl.unwrap_or(false)
+        {
+            let mut c = (*props).clone();
+            c.rtl = rtl.then_some(true);
+            props = Arc::new(c);
+        }
         if self.suggesting.is_some() {
             let mut c = (*props).clone();
             c.rev = self.insertion_at(&p);

@@ -506,9 +506,24 @@ pub enum Align {
     Justify,
     /// Justified with the extra room spread between all characters, last line too (`distribute`).
     Distribute,
+    /// Justified, with longer strokes between Arabic letters the higher it is.
+    LowKashida,
+    MediumKashida,
+    HighKashida,
 }
 
 impl Align {
+    /// The share of a justified line's width that its words and spaces may take before they're
+    /// stretched to fill it (measured in Word). `None` if it isn't justified.
+    pub fn fill(self) -> Option<f32> {
+        match self {
+            Align::Justify | Align::LowKashida => Some(1.0),
+            Align::MediumKashida => Some(0.9),
+            Align::HighKashida => Some(0.8),
+            _ => None,
+        }
+    }
+
     /// Paragraph alignment counts from the paragraph's start, so in a right-to-left paragraph
     /// `Left` is the right-hand side. Converts to the side on the page, or back.
     pub fn mirrored(self, bidi: bool) -> Align {
@@ -525,6 +540,9 @@ impl Align {
             "right" | "end" => Align::Right,
             "both" | "justify" => Align::Justify,
             "distribute" => Align::Distribute,
+            "lowKashida" => Align::LowKashida,
+            "mediumKashida" => Align::MediumKashida,
+            "highKashida" => Align::HighKashida,
             _ => Align::Left,
         }
     }
@@ -536,6 +554,9 @@ impl Align {
             Align::Right => "right",
             Align::Justify => "both",
             Align::Distribute => "distribute",
+            Align::LowKashida => "lowKashida",
+            Align::MediumKashida => "mediumKashida",
+            Align::HighKashida => "highKashida",
         }
     }
 }

@@ -39,6 +39,9 @@ pub struct ParaGeom {
     /// Word 2013+ (`compatibilityMode >= 15`) compresses inter-word spaces by up to 20% to pull
     /// an overflowing word onto a justified line instead of wrapping early.
     pub compress_justify: bool,
+    /// How much of its width a justified line's text may take before it's stretched
+    /// ([`Align::fill`]).
+    pub fill: f32,
     pub split_pg_break_and_para_mark: bool,
     /// Laid out as before Word 2013.
     pub legacy: bool,
@@ -84,8 +87,10 @@ impl ParaGeom {
         // all (measured in modes 11, 14 and 15).
         let auto_sp = if settings.do_not_use_html_auto_spacing { 0.0 } else { 14.0 };
         let legacy = settings.no_compat_mode || (1..15).contains(&settings.compat_mode);
+        let align = p.align.unwrap_or_default();
         let mut geom = ParaGeom {
-            align: p.align.unwrap_or_default(),
+            align: if align.fill().is_some() { Align::Justify } else { align },
+            fill: align.fill().unwrap_or(1.0),
             left: pt(p.indent_left.unwrap_or(0)),
             right: pt(p.indent_right.unwrap_or(0)),
             first: pt(p.indent_first.unwrap_or(0)),
@@ -107,7 +112,7 @@ impl ParaGeom {
             outline_level: p.outline_level,
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
-            compress_justify: settings.compat_mode == 0 || settings.compat_mode >= 15,
+            compress_justify: align == Align::Justify && (settings.compat_mode == 0 || settings.compat_mode >= 15),
             // (Word 2013+ ignores it: measured in Word.)
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
@@ -201,6 +206,15 @@ pub struct Frag {
     pub x: f32,
     pub w: f32,
     pub style: u16,
+    /// It runs right to left. A fragment has text of one direction.
+    pub rtl: bool,
+}
+
+impl Frag {
+    /// Its text, for renderers to shape.
+    pub fn text<'a>(&self, shaped: &'a Shaped) -> std::borrow::Cow<'a, str> {
+        crate::bidi::drawn(&shaped.text[self.bytes.start as usize..self.bytes.end as usize], self.rtl)
+    }
 }
 
 /// An object placed on a line.
@@ -287,12 +301,13 @@ impl ParaLayout {
         let cl = &self.shaped.clusters;
         for c in l.clusters.clone() {
             let k = &cl[c as usize];
-            if off <= k.start {
+            if off <= k.start && !k.is_rtl() {
                 return self.xs[c as usize];
             }
             if off < k.end {
                 // Inside a ligature: interpolate.
-                let t = (off - k.start) as f32 / (k.end - k.start) as f32;
+                let t = off.saturating_sub(k.start) as f32 / (k.end - k.start) as f32;
+                let t = if k.is_rtl() { 1.0 - t } else { t };
                 return self.xs[c as usize] + self.advs[c as usize] * t;
             }
         }
@@ -303,7 +318,7 @@ impl ParaLayout {
             if matches!(k.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
                 return self.xs[c as usize];
             }
-            x = self.xs[c as usize] + self.advs[c as usize];
+            x = self.xs[c as usize] + if k.is_rtl() { 0.0 } else { self.advs[c as usize] };
         }
         x
     }
@@ -313,9 +328,9 @@ impl ParaLayout {
         let Some(l) = self.lines.get(li) else { return 0 };
         let cl = &self.shaped.clusters;
         let mut last = l.bytes.start as usize;
-        // Tabs run right to left in a right-to-left paragraph: only look at the nearest stretch.
+        // Where text or tabs run right to left, only look at the nearest cluster.
         let dist = |c: u32| (self.xs[c as usize] - x).max(x - self.xs[c as usize] - self.advs[c as usize]).max(0.0);
-        let near = if self.geom.bidi { l.clusters.clone().min_by(|&a, &b| dist(a).total_cmp(&dist(b))) } else { None };
+        let near = if self.geom.bidi || l.clusters.clone().any(|c| cl[c as usize].is_rtl()) { l.clusters.clone().min_by(|&a, &b| dist(a).total_cmp(&dist(b))) } else { None };
         for c in near.map_or(l.clusters.clone(), |c| c..c + 1) {
             let k = &cl[c as usize];
             if matches!(k.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
@@ -323,7 +338,7 @@ impl ParaLayout {
             }
             let x0 = self.xs[c as usize];
             let a = self.advs[c as usize];
-            if x < x0 + a / 2.0 {
+            if (x < x0 + a / 2.0) != k.is_rtl() {
                 return k.start as usize;
             }
             last = k.end as usize;
@@ -600,6 +615,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let has_more_segs = si + 1 < spans.len();
             // The right edge text may reach: past it only via a tab stop beyond the margin.
             let mut eff_right = right_edge;
+            let kept_free = (right_edge - x) * (1.0 - geom.fill);
             while j < n {
                 if forced == Some(j) {
                     seg_end = j;
@@ -727,7 +743,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if forced.is_none() && x + adv + room(j) > eff_right + EPS && !is_floating(&shaped, c) {
+                if forced.is_none() && x + adv + room(j) > eff_right - kept_free + EPS && !is_floating(&shaped, c) {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -945,10 +961,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
         let mut left = if range.is_empty() { first_start_x } else { xs[range.start] };
+        for &(a, b, _, _) in &seg_ranges {
+            crate::bidi::reorder(&shaped, &mut xs, &advs, a..b, width, geom.bidi, |c| c.kind == Kind::Tab || is_ptab(&shaped, c));
+        }
         if geom.bidi {
-            for &(a, b, _, _) in &seg_ranges {
-                mirror_segment(&shaped, &mut xs, &advs, a..b, width);
-            }
             (left, right) = (width - right, width - left);
         }
         // Height.
@@ -1366,31 +1382,6 @@ fn is_rule(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Shape { rule: true, .. })))
 }
 
-/// Mirrors a line segment laid out from a right-to-left paragraph's start edge into physical x:
-/// tabs and trailing spaces run right to left, the text between them keeps its own order.
-fn mirror_segment(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<usize>, width: f32) {
-    let cl = &shaped.clusters;
-    let mut text_end = seg.end;
-    while text_end > seg.start && !matches!(cl[text_end - 1].kind, Kind::Text | Kind::Object(_)) {
-        text_end -= 1;
-    }
-    let mut k = seg.start;
-    while k < seg.end {
-        let from = k;
-        k += 1;
-        let single = |k: usize| k >= text_end || cl[k].kind == Kind::Tab || is_ptab(shaped, &cl[k]);
-        if !single(from) {
-            while k < text_end && !single(k) {
-                k += 1;
-            }
-        }
-        let shift = width - (xs[k - 1] + advs[k - 1]) - xs[from];
-        for x in &mut xs[from..k] {
-            *x += shift;
-        }
-    }
-}
-
 /// Whether `c` is a floating object's anchor.
 pub(crate) fn is_floating(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })))
@@ -1534,7 +1525,13 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 continue;
             }
             match &mut cur {
-                Some(f) if f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
+                // (Spaces ending the line aren't part of what's drawn right to left.)
+                Some(f) if f.rtl && c.is_rtl() && f.style == c.style && f.bytes.end == c.start && k != trim_end && (f.x - xs[k] - advs[k]).abs() <= slack => {
+                    f.bytes.end = c.end;
+                    f.w += f.x - xs[k];
+                    f.x = xs[k];
+                }
+                Some(f) if !f.rtl && !c.is_rtl() && f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
                     f.bytes.end = c.end;
                     f.w = xs[k] + advs[k] - f.x;
                 }
@@ -1546,7 +1543,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                         }
                         frags.push(f);
                     }
-                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style });
+                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl() });
                 }
             }
             if breaks_frag && let Some(f) = cur.take() {

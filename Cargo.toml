@@ -31,6 +31,7 @@ encoding_rs = "0.8"
 smallvec = "1"
 rustc-hash = "2"
 unicode-segmentation = "1"
+unicode-bidi = "0.3"
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }

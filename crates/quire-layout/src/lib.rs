@@ -5,6 +5,7 @@
 
 pub mod fields;
 pub mod fonts;
+mod bidi;
 mod flow;
 mod linked;
 pub mod geom;
@@ -692,11 +693,15 @@ impl DocLayout {
                             && (cx0 - last.1).abs() <= 2.0
                         {
                             last.1 = last.1.max(cx1);
+                        } else if let Some(last) = segs.last_mut()
+                            && (cx1 - last.0).abs() <= 2.0
+                        {
+                            last.0 = last.0.min(cx0);
                         } else {
                             segs.push((cx0, cx1));
                         }
                     }
-                    if segs.len() > 1 {
+                    if segs.len() > 1 || !segs.is_empty() && l.clusters.clone().any(|k| cl[k as usize].is_rtl()) {
                         if e > le && (last_line || l.bytes.end as usize >= para.len())
                             && let Some(last) = segs.last_mut()
                         {

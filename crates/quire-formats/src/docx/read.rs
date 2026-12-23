@@ -23,12 +23,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
     // applies, whose fonts are Aptos Display and Aptos.
+    let settings_xml = r.target_of_type(REL_SETTINGS).and_then(|t| pkg.xml(&t));
     r.theme.major_latin = "Aptos Display".into();
     r.theme.minor_latin = "Aptos".into();
     if let Some(t) = r.target_of_type(REL_THEME)
         && let Some(x) = pkg.xml(&t)
     {
-        r.theme = read_theme(&x);
+        r.theme = read_theme(&x, settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang")).and_then(|l| l.attr("w:bidi")));
         r.fill_styles = x.find("a:fillStyleLst").cloned();
         // Office 2007's line style shades the grey that charts give it (measured in Word).
         if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
@@ -52,9 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
     let mut display_background = false;
-    if let Some(t) = r.target_of_type(REL_SETTINGS)
-        && let Some(x) = pkg.xml(&t)
-    {
+    if let Some(x) = &settings_xml {
         display_background = x.child("w:displayBackgroundShape").is_some_and(|e| e.on());
         if let Some(e) = x.child("w:defaultTabStop") {
             // Word keeps this in 16 bits: 65536 means 0, tabs with no width (measured in Word).
@@ -453,7 +452,31 @@ fn root_start_tag(bytes: &[u8]) -> String {
     }
 }
 
-fn read_theme(x: &El) -> Theme {
+/// The ISO 15924 code of the script a complex-script language is written in, as theme fonts name it.
+fn complex_script_of(lang: &str) -> &'static str {
+    match lang.split('-').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "ar" | "fa" | "ur" | "ps" | "sd" | "ku" | "prs" => "Arab",
+        "he" | "yi" => "Hebr",
+        "th" => "Thai",
+        "hi" | "mr" | "ne" | "sa" | "kok" => "Deva",
+        "bn" | "as" => "Beng",
+        "gu" => "Gujr",
+        "pa" => "Guru",
+        "ta" => "Taml",
+        "te" => "Telu",
+        "kn" => "Knda",
+        "ml" => "Mlym",
+        "or" => "Orya",
+        "km" => "Khmr",
+        "lo" => "Laoo",
+        _ => "",
+    }
+}
+
+/// `cs_lang` is the document's complex-script language (`w:themeFontLang w:bidi`): a theme that
+/// names no font for complex scripts has one for its script, and Times New Roman for an unknown
+/// one (measured in Word).
+fn read_theme(x: &El, cs_lang: Option<&str>) -> Theme {
     let mut t = Theme::default();
     if let Some(fs) = x.find("a:fontScheme") {
         let pick = |name: &str, script: &str| -> Option<Arc<str>> {
@@ -472,12 +495,19 @@ fn read_theme(x: &El) -> Theme {
         if let Some(v) = pick("a:minorFont", "a:ea") {
             t.minor_ea = v;
         }
-        if let Some(v) = pick("a:majorFont", "a:cs") {
-            t.major_cs = v;
-        }
-        if let Some(v) = pick("a:minorFont", "a:cs") {
-            t.minor_cs = v;
-        }
+        let complex = |name: &str, latin: &Arc<str>| -> Arc<str> {
+            if let Some(v) = pick(name, "a:cs").filter(|v| !v.is_empty()) {
+                return v;
+            }
+            if cs_lang == Some("") {
+                return latin.clone();
+            }
+            let script = complex_script_of(cs_lang.unwrap_or(""));
+            let font = fs.child(name).and_then(|f| f.children_named("a:font").find(|f| !script.is_empty() && f.attr("script") == Some(script)));
+            font.and_then(|f| f.attr("typeface")).unwrap_or("Times New Roman").into()
+        };
+        t.major_cs = complex("a:majorFont", &t.major_latin);
+        t.minor_cs = complex("a:minorFont", &t.minor_latin);
     }
     if let Some(cs) = x.find("a:clrScheme") {
         let names = ["a:dk1", "a:lt1", "a:dk2", "a:lt2", "a:accent1", "a:accent2", "a:accent3", "a:accent4", "a:accent5", "a:accent6", "a:hlink", "a:folHlink"];
