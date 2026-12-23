@@ -1482,6 +1482,9 @@ impl Shaper {
                 pad = [pad[0].max(clear - x), pad[1].max(clear - y), pad[2].max(x - w + clear), pad[3].max(y - h + clear)];
             }
         }
+        if d.anchor.is_none() && d.is_vml_shape() && d.rule().is_none() && pad == [0.0; 4] {
+            pad = vml_bounds_room(d);
+        }
         pad
     }
 
@@ -2006,4 +2009,29 @@ fn text_effects(c: &CharProps, size: f32) -> TextEffects {
         fill: c.text_fill,
         soft,
     }
+}
+
+/// Room an in-line VML drawing takes for what stands out of its box, outlines included: whole pixels
+/// of 0.75pt, to the nearest one where there's no outline. A shape by itself takes all of it on its
+/// right and bottom (measured in Word).
+fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let mut room = [0.0f32; 4];
+    for part in &d.parts {
+        let [x, y, pw, ph] = [part.rect[0] * w, part.rect[1] * h, part.rect[2] * w, part.rect[3] * h];
+        let half = part.line.map(|_| part.line_w / 2.0);
+        for p in crate::geom::part_paths(part, pw, ph).iter().flatten().flat_map(|c| &c.points) {
+            let (px, py) = (x + p[0], y + p[1]);
+            for (i, (past, size)) in [(-px, 0.0), (-py, 0.0), (px - w, w), (py - h, h)].into_iter().enumerate() {
+                if past + half.unwrap_or(0.0) > 0.01 {
+                    let to = match half {
+                        Some(half) => ((past + size + half - 0.01) / 0.75).ceil(),
+                        None => ((past + size) / 0.75).round(),
+                    };
+                    room[i] = room[i].max(to * 0.75 - size);
+                }
+            }
+        }
+    }
+    if d.source_xml.contains("<v:group") { room } else { [0.0, 0.0, room[0] + room[2], room[1] + room[3]] }
 }
