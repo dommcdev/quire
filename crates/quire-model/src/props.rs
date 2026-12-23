@@ -680,7 +680,8 @@ pub struct ParaProps {
     /// Tab stops set at this level; `Clear` entries remove inherited ones.
     pub tabs: Option<Arc<[TabStop]>>,
     pub borders: Option<Borders>,
-    pub shading: Option<Rgb>,
+    /// `Some(None)` takes away the shading of the styles below.
+    pub shading: Option<Option<Rgb>>,
     pub outline_level: Option<u8>,
     pub bidi: Option<bool>,
     /// Drop cap (`w:framePr/@w:dropCap`).

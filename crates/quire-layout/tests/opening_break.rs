@@ -13,7 +13,7 @@ fn lay(brk: char, compat_mode: u8, props: ParaProps) -> DocLayout {
     let mut before = Paragraph::new("before", Arc::default());
     before.props.space_after = Some(160);
     let mut p = Paragraph::new(&format!("{brk}after"), Arc::default());
-    p.props = ParaProps { space_before: Some(1200), shading: Some(Rgb(0x00FF00)), ..props };
+    p.props = ParaProps { space_before: Some(1200), shading: Some(Some(Rgb(0x00FF00))), ..props };
     d.body = vec![Block::para(before), Block::para(p)];
     Engine::new().layout(&d)
 }

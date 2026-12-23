@@ -114,7 +114,7 @@ fn para_attrs(p: &ParaProps, extra_break_after: bool) -> String {
     if p.contextual_spacing == Some(true) {
         s.push_str(" style:contextual-spacing=\"true\"");
     }
-    if let Some(c) = p.shading {
+    if let Some(c) = p.shading.flatten() {
         write!(s, " fo:background-color=\"{}\"", color(c)).ok();
     }
     if let Some(b) = &p.borders {

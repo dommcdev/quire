@@ -709,7 +709,7 @@ fn paragraph_borders_pad_and_join() {
                 between: Some(b),
                 ..Default::default()
             });
-            p.props.shading = Some(Rgb(0xE8F0FE));
+            p.props.shading = Some(Some(Rgb(0xE8F0FE)));
         }
     }
     let (ys, items) = tops(&d);

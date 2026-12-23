@@ -427,10 +427,10 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             }
             // Paragraph shading (Shd80 / 10-byte SHDOperand).
             0x442D => {
-                p.props.shading = shade80(u16_at(s.arg, 0));
+                p.props.shading = shade80(u16_at(s.arg, 0)).map(Some);
             }
             0xC64D if s.arg.len() >= 8 => {
-                p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
+                p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8)).map(Some);
             }
             // sprmPChgTabsPapx and sprmPChgTabs: the inherited stops taken away, the latter's with
             // the distance each reaches, then the ones added.
@@ -2276,7 +2276,7 @@ mod tests {
         assert_eq!(top.size, 8);
         assert_eq!(top.style, BorderStyle::Single);
         assert_eq!(top.color, Color::Rgb(Rgb(0xFF0000)));
-        assert_eq!(pap.props.shading, Some(Rgb(0xE8F0FE)));
+        assert_eq!(pap.props.shading, Some(Some(Rgb(0xE8F0FE))));
         assert!(pap.row_props.cant_split);
         assert!(pap.row_props.header);
         assert_eq!(pap.row_props.height, Some((400, HeightRule::Exact)));
