@@ -2834,7 +2834,7 @@ fn patch_settings(x: &str, doc: &Document) -> String {
 /// keep its compatibility mode and default tab so the saved file lays out the same.
 fn default_settings(doc: &Document) -> String {
     let st = &doc.settings;
-    let tab = if st.default_tab > 0 { st.default_tab } else { 720 };
+    let tab = st.default_tab;
     let mode = if st.compat_mode > 0 { st.compat_mode } else { 15 };
     // The compatibility options the model knows, in CT_Compat order.
     let mut compat = String::new();
@@ -3096,7 +3096,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
     // Media.
-    for m in doc.media.iter() {
+    for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
     files.insert(Package::rels_path(&main), rels_xml(&ctx.rels).into_bytes());

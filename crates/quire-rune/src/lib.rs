@@ -273,8 +273,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
         }
         for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
-            let st = &sh.styles[ld.style as usize];
-            frag(&ld.text, st, pp.x + ld.x, baseline, k, out);
+            let mut st = sh.styles[ld.style as usize].clone();
+            let (x, text, extra) = ld.on_page(pp.x);
+            st.letter_spacing += extra / st.scale_x;
+            frag(&text, &st, pp.x + x, baseline, k, out);
         }
         for (x, y, w, h, c, style) in quire_layout::char_border_edges(pl, li) {
             for (x, y, w, h) in quire_layout::dashes(pp.x + x, baseline + y, w, h, style) {

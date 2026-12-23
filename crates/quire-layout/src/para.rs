@@ -54,6 +54,9 @@ pub struct ParaGeom {
     /// Tab stops past the right margin are honoured (`w:tabOverMargin`, or Word before 2013);
     /// otherwise a tab with no stop left on the line wraps to the next line.
     pub tab_over_margin: bool,
+    /// Before Word 2013, a line that gets to one of its paragraph's own stops at the right edge or
+    /// past it runs on from there without wrapping (measured in Word).
+    pub tabs_run_on: bool,
     /// `w:doNotUseHTMLParagraphAutoSpacing`: space after and the next paragraph's space before
     /// add up instead of the larger one winning.
     pub cumulative_spacing: bool,
@@ -78,6 +81,7 @@ impl ParaGeom {
         // Auto spacing is HTML's 14pt; with `doNotUseHTMLParagraphAutoSpacing` it's nothing at
         // all (measured in modes 11, 14 and 15).
         let auto_sp = if settings.do_not_use_html_auto_spacing { 0.0 } else { 14.0 };
+        let legacy = settings.no_compat_mode || (1..15).contains(&settings.compat_mode);
         let mut geom = ParaGeom {
             align: p.align.unwrap_or_default(),
             left: pt(p.indent_left.unwrap_or(0)),
@@ -94,7 +98,7 @@ impl ParaGeom {
             page_break_before: p.page_break_before.unwrap_or(false),
             widow_control: p.widow_control.unwrap_or(true),
             tabs: p.tabs.clone().unwrap_or_else(|| Arc::from([])),
-            default_tab: pt(if settings.default_tab > 0 { settings.default_tab } else { 720 }),
+            default_tab: pt(settings.default_tab),
             borders: p.borders.unwrap_or_default(),
             shading: p.shading,
             style: p.style.clone(),
@@ -110,7 +114,8 @@ impl ParaGeom {
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
             hyph_limit: settings.consecutive_hyphen_limit,
-            tab_over_margin: settings.tab_over_margin || (settings.compat_mode != 0 && settings.compat_mode < 15),
+            tab_over_margin: settings.tab_over_margin || legacy,
+            tabs_run_on: legacy,
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
             char_space: 0.0,
@@ -133,6 +138,8 @@ impl ParaGeom {
 /// A list label to draw at the start of the first line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    /// The list's abstract definition.
+    pub list: i32,
     pub text: Arc<str>,
     pub style: crate::shape::DrawStyle,
     pub width: f32,
@@ -205,6 +212,22 @@ pub struct TabLeaderPlace {
     pub style: u16,
     pub leader: TabLeader,
     pub text: Arc<str>,
+    /// The tab's gap (start, end), and its character's width: a hyphen ending a line has none.
+    gap: Option<([f32; 2], f32)>,
+}
+
+impl TabLeaderPlace {
+    /// Its place in a paragraph at `page_x`, its text, and the letter spacing to add to its style's.
+    /// Leaders keep to a grid from the page's left edge, of their character's width in whole 600ths
+    /// of an inch, so they line up whatever the text before them (measured in Word).
+    pub fn on_page(&self, page_x: f32) -> (f32, String, f32) {
+        let Some(([start, end], adv)) = self.gap else { return (self.x, self.text.to_string(), 0.0) };
+        const DOT: f32 = 0.12;
+        let step = (adv / DOT).round().max(1.0) * DOT;
+        let first = ((page_x + start - EPS) / step).ceil();
+        let count = (((page_x + end + DOT) / step).floor() - first).clamp(0.0, 400.0);
+        (first * step - page_x, self.text.chars().take(1).cycle().take(count as usize).collect(), step - adv)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -485,8 +508,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         Kind::PageBreak => geom.split_pg_break_and_para_mark,
         _ => false,
     });
+    // Floating objects between a page break and the paragraph's end stay on the break's line with the
+    // mark (measured in Word).
+    let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
+    let ends_at_break = !geom.split_pg_break_and_para_mark && floats_from > 0 && cl[floats_from - 1].kind == Kind::PageBreak;
     let lead = cl
         .iter()
+        .take(if ends_at_break { floats_from } else { n })
         .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
         .unwrap_or(if mark_after_break { n } else { 0 });
     let mut first = lead == 0;
@@ -632,6 +660,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             below = cleared.map(|b| b.bottom).fold(0.0, f32::max);
                         }
                         mandatory = c.kind != Kind::LineBreak || !has_more_segs || below > 0.0;
+                        if ends_at_break && seg_end == floats_from {
+                            xs[seg_end..].fill(x);
+                            seg_end = n;
+                            mandatory = true;
+                        }
                         break;
                     }
                     _ if c.kind == Kind::Tab || is_ptab(&shaped, c) => {
@@ -648,22 +681,28 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 (stop, align, leader)
                             }
                             _ => {
-                                let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge);
-                                // A right stop past the right edge ends the text at the edge (Word 2013+;
-                                // `tabOverMargin` lets it run out to the stop).
-                                if align == TabAlign::Right && !geom.tab_over_margin && stop > right_edge {
-                                    (right_edge.max(x), align, leader)
+                                let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge.max(eff_right));
+                                // A right or centred stop past the right edge ends the text at the edge
+                                // (Word 2013+; `tabOverMargin` lets it run out to the stop).
+                                if matches!(align, TabAlign::Right | TabAlign::Center) && !geom.tab_over_margin && stop > right_edge {
+                                    (right_edge.max(x), TabAlign::Right, leader)
                                 } else {
                                     (stop, align, leader)
                                 }
                             }
                         };
-                        let seg = if align == TabAlign::Right { right_tab_segment(&shaped, j + 1, stop - x) } else { segment_width(&shaped, j + 1, align) };
+                        if geom.tabs_run_on && c.kind == Kind::Tab && stop >= right_edge - EPS && geom.tabs.iter().any(|t| units::twips_to_pt(t.pos) == stop) {
+                            eff_right = f32::INFINITY;
+                        } else if geom.tab_over_margin && align != TabAlign::Left && stop > eff_right {
+                            // Text aligned to a stop past the right margin may extend out to it.
+                            eff_right = stop;
+                        }
+                        let seg = if align == TabAlign::Right && eff_right.is_finite() { right_tab_segment(&shaped, j + 1, stop.max(right_edge) - x) } else { segment_width(&shaped, j + 1, align) };
                         let target = match align {
                             TabAlign::Right => stop - seg,
                             // Word shifts a centred segment left to fit the right indent.
                             // If it still wraps, the last word that fits ends at the indent.
-                            TabAlign::Center if c.kind == Kind::Tab && stop <= right_edge && stop + seg / 2.0 > right_edge => {
+                            TabAlign::Center if c.kind == Kind::Tab && eff_right.is_finite() && stop <= right_edge && stop + seg / 2.0 > right_edge => {
                                 right_edge - right_tab_segment(&shaped, j + 1, right_edge - x)
                             }
                             TabAlign::Center => stop - seg / 2.0,
@@ -677,11 +716,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             break;
                         }
                         let adv = (target - x).max(0.0);
-                        // Text aligned to a right/center/decimal stop past the right margin may
-                        // extend out to that stop (`w:tabOverMargin`) instead of wrapping.
-                        if geom.tab_over_margin && align != TabAlign::Left && stop > eff_right {
-                            eff_right = stop;
-                        }
                         xs[j] = x;
                         advs[j] = adv;
                         if leader != TabLeader::None {
@@ -704,7 +738,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if forced.is_none() && x + adv + room(j) > eff_right + EPS {
+                if forced.is_none() && x + adv + room(j) > eff_right + EPS && !is_floating(&shaped, c) {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -953,7 +987,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 Kind::Tab => continue,
                 // Floating (anchored) objects sit outside the line.
-                Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })) => continue,
+                _ if is_floating(&shaped, c) => continue,
                 _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind {
@@ -1053,9 +1087,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
         retried_line = false;
-        last_h = height;
+        // From Word 2013 on the leading below a line may run into an object (measured in Word).
+        last_h = if geom.legacy { height } else { height.min(baseline + desc) };
         let (height, baseline) = (height + gap, baseline + gap);
-        let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
+        let page_break_after = mandatory && (cl[range.end - 1].kind == Kind::PageBreak || ends_at_break && range.end == n);
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;
         let bytes_start = if range.start < n { cl[range.start].start } else { shaped.text.len() as u32 };
         let bytes_end = if range.end > 0 && range.end <= n && range.end > range.start {
@@ -1287,8 +1322,8 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     if let Some(b) = best {
         return b;
     }
-    let d = geom.default_tab.max(1.0);
-    let mut p = ((x + EPS) / d).floor() * d + d;
+    let d = geom.default_tab;
+    let mut p = if d > 0.0 { ((x + EPS) / d).floor() * d + d } else { x };
     // Default stops never land left of the paragraph's indent.
     if p < geom.left {
         p = geom.left;
@@ -1329,13 +1364,18 @@ fn mirror_segment(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<usiz
     }
 }
 
+/// Whether `c` is a floating object's anchor.
+pub(crate) fn is_floating(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
+    matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })))
+}
+
 /// Whether `c` is a positional tab (`w:ptab`).
 fn is_ptab(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::PTab { .. })))
 }
 
-/// Width a right tab aligns to its stop: the text after the tab when it fits the `room` left before
-/// the stop. Otherwise its longest prefix ending at a word break that fits (Word wraps the rest,
+/// Width a right tab aligns to its stop: the text after the tab when it fits the `room` left on the
+/// line. Otherwise its longest prefix ending at a word break that fits (Word wraps the rest,
 /// with the tab filling the room before the prefix); no such prefix: the whole text (measured in
 /// Word).
 fn right_tab_segment(shaped: &Shaped, from: usize, room: f32) -> f32 {
@@ -1412,6 +1452,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 style,
                 leader: TabLeader::Hyphen,
                 text: Arc::from("-"),
+                gap: None,
             });
         }
         let mut cur: Option<Frag> = None;
@@ -1435,36 +1476,22 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && leader != TabLeader::None
             {
                 let st = &shaped.styles[c.style as usize];
-                let (ch, idx, pad_scale) = match leader {
-                    TabLeader::Dot => ('.', 0, 0.35),
-                    TabLeader::Hyphen => ('-', 1, 0.25),
-                    TabLeader::Underscore => ('_', 2, 0.0),
-                    TabLeader::MiddleDot => ('\u{00B7}', 3, 0.35),
+                let (ch, idx) = match leader {
+                    TabLeader::Dot => (".", 0),
+                    TabLeader::Hyphen => ("-", 1),
+                    TabLeader::Underscore => ("_", 2),
+                    TabLeader::MiddleDot => ("\u{00B7}", 3),
                     TabLeader::None => unreachable!(),
                 };
-                let glyph_adv = st.leader_adv[idx].max(1.0);
-                let pad = if pad_scale == 0.0 { 0.0 } else { (glyph_adv * pad_scale).min(1.5) };
-                let tab_x = xs[k];
-                let tab_w = advs[k];
-                let start_x = if leader == TabLeader::Underscore {
-                    tab_x
-                } else {
-                    ((tab_x + pad) / glyph_adv).ceil() * glyph_adv
-                };
-                let end_x = tab_x + tab_w - pad;
-                if end_x >= start_x + glyph_adv * 0.9 {
-                    let count = (((end_x - start_x) / glyph_adv).floor() as usize).min(400);
-                    if count > 0 {
-                        let text: String = std::iter::repeat_n(ch, count).collect();
-                        leaders.push(TabLeaderPlace {
-                            line: li as u32,
-                            x: start_x,
-                            w: count as f32 * glyph_adv,
-                            style: c.style,
-                            leader,
-                            text: Arc::from(text),
-                        });
-                    }
+                let adv = st.leader_adv[idx].max(1.0);
+                let gap = Some(([xs[k], xs[k] + advs[k]], adv));
+                let mut place = TabLeaderPlace { line: li as u32, x: 0.0, w: 0.0, style: c.style, leader, text: ch.into(), gap };
+                let (x, text, extra) = place.on_page(0.0);
+                if !text.is_empty() {
+                    place.x = x;
+                    place.w = text.chars().count() as f32 * (adv + extra);
+                    place.text = text.into();
+                    leaders.push(place);
                 }
             }
             if let Kind::Object(o) = c.kind {

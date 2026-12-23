@@ -90,6 +90,8 @@ pub struct TableCond {
     pub para: ParaProps,
     pub shading: Option<Rgb>,
     pub borders: Borders,
+    /// Where the part's rows put the table (`w:trPr/w:jc`).
+    pub row_align: Option<Align>,
 }
 
 impl Style {
@@ -164,6 +166,7 @@ impl StyleSheet {
             for s in &chain {
                 if let Some(t) = &s.table {
                     p.indent = p.indent.or(t.indent);
+                    p.align = p.align.or(t.align);
                     let (m, d) = (&mut p.cell_margins, &t.cell_margins);
                     m.top = m.top.or(d.top);
                     m.left = m.left.or(d.left);

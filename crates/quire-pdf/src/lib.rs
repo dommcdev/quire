@@ -276,9 +276,10 @@ impl Ctx<'_> {
             let text_end = pl.frags.iter().filter(|f| f.line as usize == li).map(|f| f.x + f.w).fold(f32::MIN, f32::max);
             let (after, before): (Vec<_>, Vec<_>) = pl.leaders.iter().filter(|ld| ld.line as usize == li).partition(|ld| ld.leader == quire_model::TabLeader::Hyphen && &*ld.text == "-" && ld.x >= text_end - 0.01);
             for ld in &before {
-                let st = sh.styles[ld.style as usize].clone();
-                let t = ld.text.to_string();
-                self.text(s, &t, &st, pp.x + ld.x, baseline);
+                let mut st = sh.styles[ld.style as usize].clone();
+                let (x, t, extra) = ld.on_page(pp.x);
+                st.letter_spacing += extra / st.scale_x;
+                self.text(s, &t, &st, pp.x + x, baseline);
             }
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let st = &sh.styles[f.style as usize];

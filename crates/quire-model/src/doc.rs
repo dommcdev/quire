@@ -144,7 +144,29 @@ pub struct ShapePart {
     pub effects: ShapeEffects,
 }
 
+/// Whether something turned by `rot` degrees is nearer to lying on its side than upright: from 45
+/// up to 135 and from 225 up to 315 (measured in Word).
+pub fn on_side(rot: f32) -> bool {
+    (45.0..135.0).contains(&rot.rem_euclid(180.0))
+}
+
+/// `pad` around a `w`×`h` box, which being on its side takes the room of an `h`×`w` one with the
+/// same centre (so some sides can be negative).
+fn room(pad: [f32; 4], on_side: bool, w: f32, h: f32) -> [f32; 4] {
+    let d = if on_side { (h - w) / 2.0 } else { 0.0 };
+    [pad[0] + d, pad[1] - d, pad[2] + d, pad[3] - d]
+}
+
 impl Drawing {
+    /// The room it takes beyond its box, in points: its effects', and that of being on its side.
+    pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
+        room(self.pad, self.on_side(), w, h)
+    }
+
+    pub fn on_side(&self) -> bool {
+        self.parts.first().is_some_and(|p| p.effects.on_side)
+    }
+
     pub fn rule(&self) -> Option<HorizontalRule> {
         self.parts.first().and_then(|p| p.effects.rule)
     }
@@ -186,6 +208,8 @@ pub struct ShapeEffects {
     pub picture: PictureFill,
     /// The shape is a horizontal rule, as wide as its paragraph makes it.
     pub rule: Option<HorizontalRule>,
+    /// The drawing whose first part this is takes the room of its box on its side.
+    pub on_side: bool,
 }
 
 /// A horizontal rule (VML's `o:hr`): a line of its own across the paragraph.
@@ -361,6 +385,8 @@ pub struct ImageAdjust {
     /// right, bottom; `wp:effectExtent`): an in-line one's line makes room for them, and text
     /// keeps clear of them around a floating one.
     pub pad: [f32; 4],
+    /// It takes the room of its box on its side.
+    pub on_side: bool,
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
 }
@@ -411,13 +437,20 @@ impl ImageAdjust {
         }
     }
 
-    /// A short key telling adjustments apart (for caches).
-    /// The picture's own box inside a box `pad` larger.
-    pub fn inset(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
-        let [l, t, r, b] = self.pad;
-        (x + l, y + t, (w - l - r).max(0.1), (h - t - b).max(0.1))
+    /// The room a `w`×`h` picture takes beyond its box, in points: its effects', and that of
+    /// being on its side.
+    pub fn room(&self, w: f32, h: f32) -> [f32; 4] {
+        room(self.pad, self.on_side, w, h)
     }
 
+    /// The picture's own box inside one with its `room` around it.
+    pub fn inset(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        let [l, t, r, b] = self.pad;
+        let (x, y, w, h) = (x + l, y + t, (w - l - r).max(0.1), (h - t - b).max(0.1));
+        if self.on_side { (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w) } else { (x, y, w, h) }
+    }
+
+    /// A short key telling adjustments apart (for caches).
     pub fn key(&self) -> String {
         format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
     }
