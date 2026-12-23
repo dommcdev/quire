@@ -78,7 +78,7 @@ fn para_html(doc: &Document, p: &Paragraph, out: &mut String) {
     match r.align {
         Some(Align::Center) => css.push_str("text-align:center;"),
         Some(Align::Right) => css.push_str("text-align:right;"),
-        Some(Align::Justify | Align::Distribute) => css.push_str("text-align:justify;"),
+        Some(a) if a == Align::Distribute || a.fill().is_some() => css.push_str("text-align:justify;"),
         _ => {}
     }
     if let Some(l) = r.indent_left.filter(|&l| l != 0) {

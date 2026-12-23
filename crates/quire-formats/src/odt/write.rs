@@ -64,7 +64,7 @@ fn para_attrs(p: &ParaProps, extra_break_after: bool) -> String {
             Align::Left => "start",
             Align::Center => "center",
             Align::Right => "end",
-            Align::Justify | Align::Distribute => "justify",
+            Align::Justify | Align::Distribute | Align::LowKashida | Align::MediumKashida | Align::HighKashida => "justify",
         };
         write!(s, " fo:text-align=\"{v}\"").ok();
     }

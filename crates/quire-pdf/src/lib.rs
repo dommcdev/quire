@@ -365,7 +365,7 @@ impl Ctx<'_> {
                 {
                     fill_rect(s, pp.x + x, baseline + y, w, h, c);
                 }
-                let t = sh.text[f.bytes.start as usize..f.bytes.end as usize].to_owned();
+                let t = f.text(sh);
                 self.text(s, &t, st, x, baseline);
                 self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 for m in quire_layout::emphasis_marks(&pl, f) {

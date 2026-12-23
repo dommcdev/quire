@@ -421,6 +421,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                     "qc" => para_st.align = Some(Align::Center),
                     "qr" => para_st.align = Some(Align::Right),
                     "qj" => para_st.align = Some(Align::Justify),
+                    "qk" => {
+                        para_st.align = Some(match param {
+                            Some(20) => Align::HighKashida,
+                            Some(10) => Align::MediumKashida,
+                            _ => Align::LowKashida,
+                        })
+                    }
                     "li" => para_st.indent_left = param,
                     "ri" => para_st.indent_right = param,
                     "fi" => para_st.indent_first = param,
@@ -588,6 +595,9 @@ pub fn write(doc: &Document) -> Vec<u8> {
             Some(Align::Center) => out.push_str("\\qc"),
             Some(Align::Right) => out.push_str("\\qr"),
             Some(Align::Justify) => out.push_str("\\qj"),
+            Some(Align::LowKashida) => out.push_str("\\qk0"),
+            Some(Align::MediumKashida) => out.push_str("\\qk10"),
+            Some(Align::HighKashida) => out.push_str("\\qk20"),
             Some(Align::Distribute) => out.push_str("\\qd"),
             _ => out.push_str("\\ql"),
         }

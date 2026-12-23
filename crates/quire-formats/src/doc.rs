@@ -458,6 +458,9 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     2 => Align::Right,
                     3 => Align::Justify,
                     4 => Align::Distribute,
+                    5 => Align::MediumKashida,
+                    7 => Align::HighKashida,
+                    8 => Align::LowKashida,
                     _ => Align::Left,
                 })
             }

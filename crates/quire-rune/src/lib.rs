@@ -358,7 +358,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
             }
             let (fa, fb) = (f.bytes.start as usize, f.bytes.end as usize);
-            let s = &sh.text[fa..fb];
+            let s = &*f.text(sh);
             let clip = |list: &[(usize, usize)]| -> Vec<(usize, usize)> {
                 list.iter().filter(|&&(a, b)| a < fb && b > fa && marks.typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
             };

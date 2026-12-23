@@ -142,6 +142,16 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
+    /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
+    /// right to left (`w:rtl`).
+    pub level: u8,
+    pub rtl_run: bool,
+}
+
+impl Cluster {
+    pub fn is_rtl(&self) -> bool {
+        self.level % 2 == 1
+    }
 }
 
 /// A glyph's outlines as path data, each point moved to its `place`, with edges longer than `bend`
@@ -545,11 +555,13 @@ impl Shaper {
         }
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
+        let mut rtl_runs = Vec::with_capacity(para.runs.len());
         for (i, run) in para.runs.iter().enumerate() {
             let r = para.run_range(i);
             let para_style = style_at(r.start);
             let (st, _full) = self.draw_style(doc, para_style, &run.props);
             let c = doc.styles.resolve_char(para_style, &run.props);
+            rtl_runs.push((r.clone(), c.rtl == Some(true)));
             let caps = c.caps.unwrap_or(false);
             let small = c.small_caps.unwrap_or(false) && !caps;
             if caps || small {
@@ -939,6 +951,8 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
+                            level: 0,
+                            rtl_run: false,
                         });
                     }
                 }
@@ -1066,6 +1080,7 @@ impl Shaper {
             clusters = out;
         }
         self.space_scripts(&text, &objects, &styles, &mut clusters);
+        crate::bidi::set_levels(&text, &rtl_runs, &objects, &mut clusters);
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
