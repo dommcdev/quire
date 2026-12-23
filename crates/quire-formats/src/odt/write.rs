@@ -305,6 +305,8 @@ struct Ctx<'a> {
     cell_styles: BTreeMap<String, String>,
     other_auto: String,
     pictures: BTreeSet<String>,
+    /// MathML of the equations: "Object 1" and on.
+    formulas: Vec<String>,
     table_n: usize,
     frame_n: usize,
     lists_started: BTreeSet<i32>,
@@ -728,11 +730,16 @@ impl Ctx<'_> {
             }
             Inline::CommentRef(_) => {}
             Inline::Opaque(x) if x.starts_with("<m:") => {
-                // Equations: their text, until ODF math objects are written.
-                let t: String = crate::xml::parse(format!("<x xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">{x}</x>").as_bytes())
-                    .map(|e| e.text())
-                    .unwrap_or_default();
-                out.push_str(&escape(&t));
+                let Ok(e) = crate::xml::parse(format!("<x xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{x}</x>").as_bytes()) else { return };
+                let mut math = String::new();
+                super::mathml::from_omml(&e, &mut math);
+                let display = if x.starts_with("<m:oMathPara") { " display=\"block\"" } else { "" };
+                self.formulas.push(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\"{display}><semantics><mrow>{math}</mrow></semantics></math>"));
+                // (Roughly its size: apps measure the formula themselves.)
+                let w = 7.0 * e.text().chars().count().max(1) as f32;
+                let h = if ["m:f", "m:nary", "m:m", "m:eqArr"].iter().any(|n| e.find(n).is_some()) { 32.0 } else { 16.0 };
+                let n = self.formulas.len();
+                write!(out, "<draw:frame draw:name=\"Formula{n}\" text:anchor-type=\"as-char\" svg:width=\"{w}pt\" svg:height=\"{h}pt\"><draw:object xlink:href=\"./Object {n}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame>").ok();
             }
             Inline::Opaque(x) if x.starts_with("<w:ptab") => out.push_str("<text:tab/>"),
             Inline::Opaque(_) => {}
@@ -1162,6 +1169,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         cell_styles: BTreeMap::new(),
         other_auto: String::new(),
         pictures: BTreeSet::new(),
+        formulas: Vec::new(),
         table_n: 0,
         frame_n: 0,
         lists_started: BTreeSet::new(),
@@ -1262,6 +1270,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let st = &doc.styles;
         let mut dp = st.default_para.clone();
         dp.numbering = None;
+        // (ODF's default is off.)
+        dp.widow_control = dp.widow_control.or(Some(true));
         let mut pa = para_attrs(&dp, false);
         if doc.settings.default_tab > 0 && doc.settings.default_tab != 720 {
             write!(pa, " style:tab-stop-distance=\"{}\"", len(doc.settings.default_tab)).ok();
@@ -1394,6 +1404,9 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         )
         .ok();
     }
+    for n in 1..=ctx.formulas.len() {
+        write!(manifest, "<manifest:file-entry manifest:full-path=\"Object {n}/\" manifest:media-type=\"application/vnd.oasis.opendocument.formula\"/><manifest:file-entry manifest:full-path=\"Object {n}/content.xml\" manifest:media-type=\"text/xml\"/>").ok();
+    }
     manifest.push_str("</manifest:manifest>");
 
     let mut buf = Cursor::new(Vec::new());
@@ -1420,6 +1433,10 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
                     .map_err(err)?;
                 zw.write_all(&m.data)?;
             }
+        }
+        for (n, f) in ctx.formulas.iter().enumerate() {
+            zw.start_file(format!("Object {}/content.xml", n + 1), deflated).map_err(err)?;
+            zw.write_all(f.as_bytes())?;
         }
         zw.start_file("META-INF/manifest.xml", deflated)
             .map_err(err)?;

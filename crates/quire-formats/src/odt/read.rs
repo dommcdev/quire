@@ -252,6 +252,8 @@ impl Reader<'_> {
     }
 
     fn read_named_styles(&mut self, s: &El) {
+        // Without `fo:widows` and `fo:orphans` lines may stand alone (Word goes by ODF's default).
+        Arc::make_mut(&mut self.doc.styles).default_para.widow_control = Some(false);
         for e in s.elements() {
             match e.name.as_str() {
                 "style:style" => {
@@ -269,7 +271,7 @@ impl Reader<'_> {
                         Arc::make_mut(&mut self.doc.settings).default_tab = t;
                     }
                     let sheet = Arc::make_mut(&mut self.doc.styles);
-                    sheet.default_para = st.para;
+                    sheet.default_para = ParaProps { widow_control: st.para.widow_control.or(Some(false)), ..st.para };
                     sheet.default_chars = st.chars;
                 }
                 "text:list-style" => {
@@ -782,16 +784,23 @@ impl Reader<'_> {
                         }
                     }
                     "draw:frame" | "draw:a" => {
-                        if let Some(img) = self.read_frame(c) {
+                        // (A formula comes with a picture of it too.)
+                        // Word sets it as the paragraph is, in the paragraph's text formatting.
+                        let p = paras.last().expect("paragraph");
+                        let jc = match self.doc.styles.resolve_para(&p.props, &self.doc.numbering).align {
+                            Some(Align::Center) => "center",
+                            Some(Align::Right) => "right",
+                            _ => "left",
+                        };
+                        if let Some(omml) = c.find("draw:object").and_then(|obj| self.read_math_object(obj, jc)) {
+                            let p = paras.last_mut().expect("paragraph");
+                            let at = p.len();
+                            let props = p.mark.clone();
+                            p.insert_object(at, Inline::Opaque(omml.into()), &props);
+                        } else if let Some(img) = self.read_frame(c) {
                             let p = paras.last_mut().expect("paragraph");
                             let at = p.len();
                             p.insert_object(at, Inline::Image(img), &Arc::new(base.clone()));
-                        } else if let Some(obj) = c.find("draw:object")
-                            && let Some(omml) = self.read_math_object(obj)
-                        {
-                            let p = paras.last_mut().expect("paragraph");
-                            let at = p.len();
-                            p.insert_object(at, Inline::Opaque(omml.into()), &Arc::new(base.clone()));
                         } else if let Some(tb) = c.find("draw:text-box") {
                             let w_pt = len(c, "svg:width").map_or(216.0, |t| t as f32 / 20.0);
                             let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
@@ -875,19 +884,20 @@ impl Reader<'_> {
         }
     }
 
-    /// Converts an embedded ODF MathML `draw:object` (`./Object N/content.xml`) into OMML `<m:oMath>`.
-    fn read_math_object(&self, obj: &El) -> Option<String> {
+    /// Converts an embedded ODF MathML `draw:object` (`./Object N/content.xml`) into an OMML
+    /// equation, set to `jc` when it has a line to itself.
+    fn read_math_object(&self, obj: &El, jc: &str) -> Option<String> {
         let href = obj.attr("xlink:href")?.trim_start_matches("./").trim_end_matches('/');
         let path = format!("{href}/content.xml");
         let bytes = self.parts.get(&path)?;
         let root = xml::parse(bytes).ok()?;
         let mut inner = String::new();
-        mathml_to_omml(&root, &mut inner);
+        super::mathml::to_omml(&root, &mut inner);
         if inner.is_empty() {
             return None;
         }
         Some(format!(
-            "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">{inner}</m:oMath>"
+            "<m:oMathPara xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathParaPr><m:jc m:val=\"{jc}\"/></m:oMathParaPr><m:oMath>{inner}</m:oMath></m:oMathPara>"
         ))
     }
 
@@ -1161,8 +1171,10 @@ pub(super) fn read_para_props(p: &El, o: &mut ParaProps) {
     if p.attr("fo:keep-together") == Some("always") {
         o.keep_lines = Some(true);
     }
-    if let Some(w) = p.attr("fo:widows") {
-        o.widow_control = Some(w != "0");
+    // Word keeps two lines together when either asks for as many (measured in Word).
+    let together = |k: &str| p.attr(k).and_then(|n| n.trim().parse::<u32>().ok()).map(|n| n >= 2);
+    if let (Some(w), _) | (None, Some(w)) = (together("fo:widows"), together("fo:orphans")) {
+        o.widow_control = Some(w || together("fo:orphans") == Some(true));
     }
     if let Some(bg) = p.attr("fo:background-color").and_then(parse_color) {
         o.shading = Some(Some(bg));
@@ -1290,115 +1302,6 @@ pub(super) fn read_text_props(t: &El, c: &mut CharProps) {
     }
     if let (Some(l), Some(cc)) = (t.attr("fo:language"), t.attr("fo:country")) {
         c.lang = Some(format!("{l}-{cc}").into());
-    }
-}
-
-/// Converts Presentation MathML (used by LibreOffice ODT `Object N/content.xml`) into Office Math
-/// XML (`m:*`) so ODT equations render natively through Quire's OMML math layout engine.
-fn mathml_to_omml(e: &El, out: &mut String) {
-    let esc = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-    };
-    let children: Vec<&El> = e.elements().collect();
-    match e.local() {
-        "math" | "mrow" | "mstyle" | "mpadded" => {
-            for c in children {
-                mathml_to_omml(c, out);
-            }
-        }
-        "semantics" => {
-            if let Some(first) = children.first() {
-                mathml_to_omml(first, out);
-            }
-        }
-        "annotation" | "annotation-xml" => {}
-        "mi" | "mn" | "mo" | "mtext" => {
-            let t = e.text();
-            if !t.is_empty() {
-                let nor = if matches!(e.local(), "mtext" | "mn") || (e.local() == "mi" && t.chars().count() > 1) {
-                    "<m:rPr><m:nor/></m:rPr>"
-                } else {
-                    ""
-                };
-                out.push_str(&format!("<m:r>{nor}<m:t>{}</m:t></m:r>", esc(&t)));
-            }
-        }
-        "mfrac" if children.len() >= 2 => {
-            out.push_str("<m:f><m:num>");
-            mathml_to_omml(children[0], out);
-            out.push_str("</m:num><m:den>");
-            mathml_to_omml(children[1], out);
-            out.push_str("</m:den></m:f>");
-        }
-        "msqrt" => {
-            out.push_str("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>");
-            for c in children {
-                mathml_to_omml(c, out);
-            }
-            out.push_str("</m:e></m:rad>");
-        }
-        "mroot" if children.len() >= 2 => {
-            out.push_str("<m:rad><m:deg>");
-            mathml_to_omml(children[1], out);
-            out.push_str("</m:deg><m:e>");
-            mathml_to_omml(children[0], out);
-            out.push_str("</m:e></m:rad>");
-        }
-        "msup" if children.len() >= 2 => {
-            out.push_str("<m:sSup><m:e>");
-            mathml_to_omml(children[0], out);
-            out.push_str("</m:e><m:sup>");
-            mathml_to_omml(children[1], out);
-            out.push_str("</m:sup></m:sSup>");
-        }
-        "msub" if children.len() >= 2 => {
-            out.push_str("<m:sSub><m:e>");
-            mathml_to_omml(children[0], out);
-            out.push_str("</m:e><m:sub>");
-            mathml_to_omml(children[1], out);
-            out.push_str("</m:sub></m:sSub>");
-        }
-        "msubsup" | "munderover" if children.len() >= 3 => {
-            out.push_str("<m:sSubSup><m:e>");
-            mathml_to_omml(children[0], out);
-            out.push_str("</m:e><m:sub>");
-            mathml_to_omml(children[1], out);
-            out.push_str("</m:sub><m:sup>");
-            mathml_to_omml(children[2], out);
-            out.push_str("</m:sup></m:sSubSup>");
-        }
-        "mfenced" => {
-            let beg = esc(e.attr("open").unwrap_or("("));
-            let end = esc(e.attr("close").unwrap_or(")"));
-            out.push_str(&format!("<m:d><m:dPr><m:begChr m:val=\"{beg}\"/><m:endChr m:val=\"{end}\"/></m:dPr><m:e>"));
-            for c in children {
-                mathml_to_omml(c, out);
-            }
-            out.push_str("</m:e></m:d>");
-        }
-        "mtable" => {
-            out.push_str("<m:m>");
-            for r in children.into_iter().filter(|c| c.local() == "mtr") {
-                out.push_str("<m:mr>");
-                for d in r.elements().filter(|c| c.local() == "mtd") {
-                    out.push_str("<m:e>");
-                    for cc in d.elements() {
-                        mathml_to_omml(cc, out);
-                    }
-                    out.push_str("</m:e>");
-                }
-                out.push_str("</m:mr>");
-            }
-            out.push_str("</m:m>");
-        }
-        _ => {
-            for c in children {
-                mathml_to_omml(c, out);
-            }
-        }
     }
 }
 
