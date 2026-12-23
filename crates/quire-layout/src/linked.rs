@@ -227,6 +227,7 @@ fn keep_above(items: &mut Vec<Item>, y: f32, whole: impl Fn(&crate::ParaPlace) -
         }
         Item::Image { y: top, .. } | Item::Shape { y: top, .. } => *top < y,
         Item::Label { baseline, .. } => *baseline < y,
+        Item::Clip(_) => true,
     });
 }
 
