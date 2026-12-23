@@ -12,6 +12,7 @@ mod pos;
 pub mod props;
 mod revisions;
 pub mod style;
+mod symbol_ink;
 pub mod symbols;
 pub mod units;
 

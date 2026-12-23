@@ -334,7 +334,7 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let room = style.border_room();
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     // The stand-in is where the symbol font has its glyph, and as large.
-    let ink = symbol.filter(|_| picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::bullet_ink(f, raw.chars().next()?));
+    let ink = symbol.filter(|_| picture.is_none() && style.highlight.is_none() && style.underline == Underline::None && !style.strike && text.chars().count() == 1).and_then(|(f, raw)| symbols::symbol_ink(f, raw.chars().next()?));
     let dx = ink.map_or(0.0, |ink| {
         let size = style.size;
         eng.shaper.fit_ink(&text, &mut style, ink.map(|v| v * size))

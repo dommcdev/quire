@@ -96,6 +96,9 @@ pub struct DrawStyle {
     pub letter_spacing: f32,
     /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
     pub scale_x: f32,
+    /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
+    /// of its place.
+    pub fitted: Option<f32>,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// Font effects drawn with the glyphs.
@@ -565,6 +568,7 @@ impl Shaper {
             raise,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: run_width_scale(c.scale) * font_scale,
+            fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             fx: text_effects(&c, size),
             link: c.link.clone(),
@@ -1075,6 +1079,26 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+        }
+        // A symbol font's stand-ins are where it has its glyphs, and as large.
+        let mut fitted: Vec<(u16, &str, u16)> = Vec::new();
+        for c in clusters.iter_mut().filter(|c| c.kind == Kind::Text) {
+            let letter = &text[c.start as usize..c.end as usize];
+            if let Some(f) = fitted.iter().find(|f| (f.0, f.1) == (c.style, letter)) {
+                c.style = f.2;
+                continue;
+            }
+            let st = &styles[c.style as usize];
+            let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
+            let Some(ink) = letter.chars().next().filter(|_| plain).and_then(|ch| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
+            let mut st = st.clone();
+            let (size, scale) = (st.size, st.scale_x);
+            let [l, r, t, b] = ink.map(|v| v * size);
+            st.fitted = Some(self.fit_ink(letter, &mut st, [l * scale, r * scale, t, b]));
+            styles.push(st);
+            let own = styles.len() as u16 - 1;
+            fitted.push((c.style, letter, own));
+            c.style = own;
         }
         if self.vertical {
             for c in &mut clusters {
