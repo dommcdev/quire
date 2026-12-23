@@ -750,6 +750,8 @@ impl Reader<'_> {
                 let para = if name.eq_ignore_ascii_case("Normal Table") { ParaProps::default() } else { st.para.clone() };
                 let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para, ..Default::default() };
                 cell(s.child("w:tcPr"), &mut whole);
+                let row_align = |e: &El| e.child("w:trPr")?.child("w:jc")?.val().map(Align::parse_ooxml);
+                whole.row_align = row_align(s);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {
                     let Some(k) = c.attr("w:type").and_then(CondKind::parse) else { continue };
@@ -761,6 +763,7 @@ impl Reader<'_> {
                         cond.para = self.read_ppr(pp).0;
                     }
                     cell(c.child("w:tcPr"), &mut cond);
+                    cond.row_align = row_align(c);
                     if let Some(tp) = c.child("w:tblPr")
                         && let Some(b) = tp.child("w:tblBorders")
                     {
