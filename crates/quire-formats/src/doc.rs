@@ -1167,9 +1167,14 @@ struct Pictures<'a> {
     seen: RefCell<HashMap<String, Arc<str>>>,
 }
 
+/// `v` of `whole` as a crop, in the steps DOCX has for it: it's the same once saved as one.
+fn crop_share(v: f64, whole: f64) -> f32 {
+    ((v / whole * 100_000.0).round() as f32 / 100_000.0).clamp(-1.0, 0.99)
+}
+
 /// OfficeArt crops are 16.16 fractions.
 fn officeart_crop(v: i32) -> f32 {
-    (v as f32 / 65536.0).clamp(-1.0, 0.99)
+    crop_share(v as f64, 65536.0)
 }
 
 impl Pictures<'_> {
@@ -1210,7 +1215,7 @@ impl Pictures<'_> {
         let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
         let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
         let media = self.add(format!("fc:{fc}"), &blip);
-        let frac = |c: i64, goal: i64| if goal > 0 { (c as f32 / goal as f32).clamp(-1.0, 0.99) } else { 0.0 };
+        let frac = |c: i64, goal: i64| if goal > 0 { crop_share(c as f64, goal as f64) } else { 0.0 };
         let crop = match shapes.first() {
             // The shape's crop is already off the size (measured in Word).
             Some(s) if crop == [0; 4] => s.crop.map(officeart_crop),

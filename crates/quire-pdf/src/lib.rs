@@ -150,12 +150,14 @@ fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern
 /// `crop` to whole pixels of a picture of `size`: what's left of it starts at the nearest one and is
 /// a rounded number of them (measured in Word).
 fn whole_pixels(crop: [f32; 4], size: (u32, u32)) -> [f32; 4] {
+    // (Halves go up whatever the floats make of them.)
+    let whole = |v: f32| (v + 0.51).floor();
     let mut out = crop;
     for (k, n) in [size.0 as f32, size.1 as f32].into_iter().enumerate() {
         let (from, to) = (crop[k], crop[k + 2]);
-        let left = ((1.0 - from - to) * n).round();
+        let left = whole((1.0 - from - to) * n);
         if from >= 0.0 && to >= 0.0 && left >= 1.0 {
-            out[k] = (from * n).round() / n;
+            out[k] = whole(from * n) / n;
             out[k + 2] = 1.0 - out[k] - left / n;
         }
     }
