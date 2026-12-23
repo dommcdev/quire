@@ -424,16 +424,8 @@ fn parse_css_color(v: &str) -> Option<Rgb> {
             return Some(Rgb((parts[0] as u32) << 16 | (parts[1] as u32) << 8 | parts[2] as u32));
         }
     }
-    match v.as_str() {
-        "black" => Some(Rgb(0)),
-        "white" => Some(Rgb(0xffffff)),
-        "red" => Some(Rgb(0xff0000)),
-        "blue" => Some(Rgb(0x0000ff)),
-        "green" => Some(Rgb(0x008000)),
-        "yellow" => Some(Rgb(0xffff00)),
-        "gray" | "grey" => Some(Rgb(0x808080)),
-        _ => None,
-    }
+    // (Either spelling of grey will do here.)
+    Rgb::from_name(&v).or_else(|| Rgb::from_name(&v.replace("grey", "gray"))).or_else(|| Rgb::from_name(&v.replace("gray", "grey")))
 }
 
 fn parse_pt(v: &str) -> Option<f32> {
