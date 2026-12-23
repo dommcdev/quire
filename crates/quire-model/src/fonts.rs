@@ -55,7 +55,7 @@ const STAND_INS: &[(&str, &str)] = &[
 const WORD_FONTS: &[&str] = &[
     "aharoni", "algerian", "angsana new", "angsanaupc", "arial black", "arial rounded mt bold", "avenir next lt pro", "bahnschrift",
     "bahnschrift light", "barlow", "baskerville old face", "batang", "bebas neue", "bembo", "bierstadt", "bookshelf symbol 7", "browallia new",
-    "candara light", "cascadia code", "cascadia mono", "castellar", "cavolini", "century", "comic sans ms", "corbel light", "cordia new", "cordiaupc",
+    "candara light", "cascadia code", "cascadia mono", "castellar", "cavolini", "comic sans ms", "corbel light", "cordia new", "cordiaupc",
     "daunpenh", "david", "dokchampa", "dreaming outloud pro", "dubai", "dubai light", "dubai medium", "eb garamond", "ebrima", "edwardian script itc",
     "euphemia", "fira sans", "franklin gothic book", "franklin gothic demi", "franklin gothic demi cond", "gabriola", "gadugi", "georgia pro",
     "gill sans mt", "gill sans nova", "gisha", "goudy old style", "grandview", "haettenschweiler", "impact", "inconsolata", "ink free",
@@ -155,6 +155,7 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
         "bookman old style",
         &["URW Bookman", "Caladea", "Liberation Serif"],
     ),
+    ("century", &["C059", "Caladea", "Liberation Serif"]),
     (
         "century schoolbook",
         &["C059", "Caladea", "Liberation Serif"],
