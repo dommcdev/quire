@@ -32,6 +32,8 @@ fn below(compat: u8, columns: u16, lines: usize, after: i32) -> (f32, usize) {
 fn text_below_balanced_columns() {
     // (columns, lines, space after), then Word 2010 and Word 2013.
     for (case, old, new) in [
+        // (Fewer lines than columns, whose height is then one line's.)
+        ((2, 1, 20), (32.0, 1), (32.0, 1)),
         ((2, 5, 5), (36.0, 3), (36.0, 3)),
         ((2, 5, 20), (40.0, 3), (44.0, 3)),
         ((2, 5, 50), (55.0, 4), (74.0, 3)),

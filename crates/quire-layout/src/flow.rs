@@ -3607,12 +3607,19 @@ impl<'a> Paginator<'a> {
         }
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - start.region_top).max(1.0));
         // Before Word 2013 the columns are at least as high as if all spacing were spread over them
-        // evenly, and what follows starts there, whatever the last space after (measured in Word).
-        let even = legacy(self.doc).then(|| {
+        // evenly, and what follows starts there, whatever the last space after, unless there are
+        // column breaks (measured in Word).
+        let breaks = |b: &Block| matches!(b, Block::Para(p) if p.text.contains(COLUMN_BREAK));
+        let even = (legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[range.clone()].iter().any(breaks)).then(|| {
             self.fill_column();
-            self.filled.0 / self.cols.len() as f32
+            let lines = |it: &Item| match it {
+                Item::Para(p) if p.path.first().is_some_and(|&b| range.contains(&(b as usize))) && (p.path[0] as usize + 1 < range.end || !p.layout.shaped.text.is_empty()) => p.lines.len(),
+                _ => 0,
+            };
+            let lines: usize = self.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
+            self.filled.0 / lines.clamp(1, self.cols.len()) as f32
         });
-        let even = even.filter(|&h| h < hi);
+        let mut even = even.filter(|&h| h < hi);
         for i in 0..11 {
             let mid = match even {
                 Some(h) if i == 0 => h,
@@ -3631,6 +3638,7 @@ impl<'a> Paginator<'a> {
                 }
             } else {
                 lo = mid;
+                even = None;
             }
         }
         self.restore(&start, counter);
@@ -3642,8 +3650,7 @@ impl<'a> Paginator<'a> {
         self.bottom = full_bottom;
         self.max_y = self.max_y.max(self.y);
         if let Some(h) = even {
-            self.fill_column();
-            self.max_y = start.max_y.max(self.filled.1).max(self.region_top + h);
+            self.max_y = start.max_y.max(self.filled.1).max(self.y).max(self.region_top + h);
             self.pending_after = 0.0;
         }
     }
