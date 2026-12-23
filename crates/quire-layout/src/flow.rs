@@ -130,7 +130,7 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
     (l.page_break_after || l.column_break_after)
         && pl.shaped.clusters[l.clusters.start as usize..l.clusters.end as usize]
             .iter()
-            .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space))
+            .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space) || crate::para::is_floating(&pl.shaped, c))
 }
 
 /// Whether the document lays out as before Word 2013 (compatibility mode under 15, or none).
@@ -655,7 +655,7 @@ pub(crate) fn widest_cell_float(eng: &mut Engine, doc: &Document, p: &Paragraph,
 }
 
 /// Places a paragraph's floating images: items (box-relative) and the areas text wraps around
-/// (page points). `col` is the column's (x, width) and `top` the paragraph's top, on the page.
+/// (page points). Only those anchored at `anchors` in its text. `col` is the column's (x, width) and `top` the paragraph's top, on the page.
 /// `cell` gives the left inset and full width of the enclosing cell. Floats laid out in it
 /// ([`in_cell`]) resolve relative to the cell box `(0..w)`, others relative to the page `fr`.
 #[allow(clippy::too_many_arguments)]
@@ -665,6 +665,7 @@ fn floating_images(
     para: &Paragraph,
     story: Story,
     path: &Path,
+    anchors: std::ops::Range<usize>,
     col: (f32, f32),
     top: f32,
     before_up: f32,
@@ -680,6 +681,9 @@ fn floating_images(
     // Areas from earlier paragraphs' floats (not this paragraph's own).
     let earlier = excl.len();
     for ((off, _), obj) in para.text.match_indices(OBJ).zip(para.objects.iter()) {
+        if !anchors.contains(&off) {
+            continue;
+        }
         let (a, cx, cy) = match obj {
             Inline::Image(img) => match &img.anchor {
                 Some(a) => (a, img.cx, img.cy),
@@ -1834,7 +1838,7 @@ fn layout_unpaged_impl(
                 let top = y;
                 let first_float = box_excl.len();
                 let before_up = if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
-                floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
+                floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
                     // its effects and bottom wrap distance, even for an empty anchor line.
@@ -2175,6 +2179,8 @@ struct Paginator<'a> {
     balancing: bool,
     /// Areas on this page text wraps around.
     excl: Vec<Excl>,
+    /// The lowest bottom of a text frame on this page.
+    frames_bottom: f32,
     /// Placed floating objects on this page, for `allowOverlap="0"` collision avoidance.
     placed_floats: Vec<PlacedFloat>,
     /// Floats the text above their anchor wraps around too, placed before their page's text.
@@ -2218,6 +2224,7 @@ struct Checkpoint {
     bottom: f32,
     counter: Counter,
     excl: Vec<Excl>,
+    frames_bottom: f32,
     placed_floats: Vec<PlacedFloat>,
     line_num: u32,
 }
@@ -2329,6 +2336,7 @@ impl<'a> Paginator<'a> {
             bottom: self.bottom,
             counter: counter.clone(),
             excl: self.excl.clone(),
+            frames_bottom: self.frames_bottom,
             placed_floats: self.placed_floats.clone(),
             line_num: self.line_num,
         }
@@ -2363,6 +2371,7 @@ impl<'a> Paginator<'a> {
         self.max_y = c.max_y;
         self.bottom = c.bottom;
         self.excl = c.excl.clone();
+        self.frames_bottom = c.frames_bottom;
         self.placed_floats = c.placed_floats.clone();
         self.line_num = c.line_num;
         self.set_columns();
@@ -2414,7 +2423,8 @@ impl<'a> Paginator<'a> {
                 block_start = Some(here);
                 self.last_float = None;
                 placed = Some(i);
-                if !self.at_top && self.pushed.contains(&(i, self.out.pages.len())) {
+                let own_text = matches!(&doc.body[i], Block::Para(_)) && TextFrame::of_block(doc, &doc.body[i], self.styles_have_frames).is_none();
+                if !self.at_top && !own_text && self.pushed.contains(&(i, self.out.pages.len())) {
                     self.advance(eng, false);
                 }
             }
@@ -2674,6 +2684,7 @@ impl<'a> Paginator<'a> {
         }
         let raised = self.raised(range.start as u32).map(|f| f.at);
         let (x, y) = raised.unwrap_or_else(|| tf.position(width, h, &fr, (self.col_x, self.col_w), flow_y));
+        self.frames_bottom = self.frames_bottom.max(y + h);
         let (reach_l, reach_r) = frame_reach(&items, width);
         for mut it in items {
             let (mut dx, mut dy) = (x, y);
@@ -2777,26 +2788,30 @@ impl<'a> Paginator<'a> {
         if self.pageless_w.is_some() || self.footnote_h > 0.0 || self.out.pages.is_empty() {
             return;
         }
-        // The text's extent: its last non-empty line (an empty paragraph ending the section and
-        // space after don't count, measured in Word).
+        // The text ends below the last paragraph's space after, empty or not, but for an empty one
+        // that only ends the section. Floating objects count down to their own bottom, wherever they
+        // are and however text wraps around them (measured in Word).
+        let doc = self.doc;
+        let page_no = self.page_no();
         let content_bottom = self
             .out
             .pages
             .last()
-            .map(|p| {
-                p.items
-                    .iter()
-                    .filter_map(|it| match it {
-                        Item::Para(pp) if !pp.layout.shaped.text.is_empty() && pp.lines.end > pp.lines.start => {
-                            let l = &pp.layout.lines[pp.lines.end as usize - 1];
-                            Some(pp.oy + l.top + l.height)
-                        }
-                        _ => None,
-                    })
-                    .fold(f32::MIN, f32::max)
+            .into_iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|it| match it {
+                Item::Para(pp) if pp.story == Story::Body && pp.path.len() == 1 && !pp.lines.is_empty() => {
+                    let mark = pp.layout.shaped.text.is_empty() && matches!(&doc.body[pp.path[0] as usize], Block::Para(p) if p.section.is_some());
+                    let lines = &pp.layout.lines;
+                    let l = &lines[pp.lines.end as usize - 1];
+                    let after = if pp.lines.end as usize == lines.len() { pp.layout.geom.after } else { 0.0 };
+                    (!mark).then_some(pp.oy + l.top + l.height + after)
+                }
+                _ => None,
             })
-            .filter(|&b| b > f32::MIN)
-            .unwrap_or(self.y);
+            .chain(self.out.tables.iter().filter(|t| t.page == page_no).map(|t| t.bottom))
+            .chain(self.placed_floats.iter().map(|f| f.y1))
+            .fold(self.frames_bottom, f32::max);
         let free = self.bottom - content_bottom;
         // The section the page belongs to (a next-page break has already begun the next one).
         let si = self.out.pages.last().map_or(0, |p| p.section) as usize;
@@ -3025,6 +3040,7 @@ impl<'a> Paginator<'a> {
         self.excl.clear();
         self.excl.extend(hf_excl);
         self.placed_floats.clear();
+        self.frames_bottom = 0.0;
         self.raise_floats();
         if let Some(ln) = self.sect.line_numbers
             && (ln.restart == LineNumberRestart::NewPage || self.line_num == 0)
@@ -3040,10 +3056,29 @@ impl<'a> Paginator<'a> {
         p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
-    /// Positions the paragraph's floating images at the current y (into `floats`, recording what
+    /// The areas text `span` tall from the current y down keeps clear of, `down` further down in
+    /// its paragraph.
+    fn bands(&self, span: f32, down: f32) -> Vec<Band> {
+        let (y, cx, cw) = (self.y, self.col_x, self.col_w);
+        self.excl
+            .iter()
+            .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+            .map(|e| Band {
+                top: e.y0 - y + down,
+                bottom: e.wrap_bottom() - y + down,
+                left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
+                right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
+                largest_only: e.side == WrapSide::Largest,
+                poly: e.poly,
+            })
+            .collect()
+    }
+
+    /// Positions the paragraph's floating images anchored before `late` in it at the current y (into
+    /// `floats`, recording what
     /// text wraps around) and lays it out around everything on the page that it overlaps.
     #[allow(clippy::too_many_arguments)]
-    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
+    fn wrap_para(&mut self, eng: &mut Engine, para: &Paragraph, path: &Path, base: &Arc<ParaLayout>, label: Option<Label>, before_up: f32, wrap_after: f32, late: usize, floats: &mut Vec<Item>) -> Arc<ParaLayout> {
         let fr = self.frame();
         if let Some(f) = self.raised(path[0]).cloned() {
             floats.extend_from_slice(&f.items);
@@ -3051,7 +3086,7 @@ impl<'a> Paginator<'a> {
             self.last_float = Some(f);
         } else {
             let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
-            floating_images(eng, self.doc, para, Story::Body, path, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up, &fr, None, floats, &mut self.excl, &mut self.placed_floats);
             if self.excl.len() > marks.0 {
                 self.last_float = Some(Raised {
                     block: path[0] as usize,
@@ -3068,25 +3103,11 @@ impl<'a> Paginator<'a> {
         }
         let mut pl = base.clone();
         for _ in 0..4 {
-            let (y, cx, cw) = (self.y, self.col_x, self.col_w);
-            let span = pl.height + wrap_after + 1.0;
-            let bands: Vec<Band> = self
-                .excl
-                .iter()
-                .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
-                .map(|e| Band {
-                    top: e.y0 - y,
-                    bottom: e.wrap_bottom() - y,
-                    left: if e.full || e.side == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
-                    right: if e.full || e.side == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
-                    largest_only: e.side == WrapSide::Largest,
-                    poly: e.poly,
-                })
-                .collect();
+            let bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
             if bands.is_empty() {
                 return pl;
             }
-            let next = eng.para_layout_bands(self.doc, para, cw, label.clone(), None, &bands, self.grid, wrap_after);
+            let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, wrap_after);
             let grew = next.height > pl.height + 0.5;
             pl = next;
             if !grew {
@@ -3935,30 +3956,100 @@ impl<'a> Paginator<'a> {
         let mut floats_at: Option<(usize, usize, usize, usize)> = None;
         let mut floats: Vec<Item> = Vec::new();
         let mut page_ends = Vec::new();
+        // An object goes on the page of the line it's anchored in, and the text before that page is
+        // as it would be without it (measured in Word). Those anchored from `late` on in the text
+        // wait for a later page or column than the one being filled.
+        let anchors: Vec<usize> = para
+            .text
+            .match_indices(OBJ)
+            .zip(&para.objects)
+            .filter(|(_, o)| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()))
+            .map(|((at, _), _)| at)
+            .collect();
+        let mut late = usize::MAX;
+        // Around the last page's objects the rest of the text has been laid out for this one.
+        let mut rewrapped = false;
+        // Lay this part out again now that `late` is known.
+        let mut retry = false;
+        // Word keeps a paragraph mark on the current page when a page-break paragraph
+        // contains only anchored floating objects. The objects are positioned independently
+        // (often page-relative); advancing for their otherwise-empty anchor paragraph would
+        // create a spurious trailing blank page.
+        let float_anchor_only = path.len() == 1
+            && path[0] as usize + 1 == doc.body.len()
+            && !anchors.is_empty()
+            && para.text.chars().all(|c| c == PAGE_BREAK || c == OBJ || c.is_whitespace());
         loop {
             // The paragraph may have moved on to a wider or narrower column.
             if start == 0 && base.width != self.col_w {
                 base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
                 pl = base.clone();
             }
-            if start == 0 && floats_at.is_none_or(|(pg, col, _, _)| (pg, col) != (self.out.pages.len(), self.col)) {
+            if start == 0 && (retry || floats_at.is_none_or(|(pg, col, _, _)| (pg, col) != (self.out.pages.len(), self.col))) {
                 if let Some((pg, _, mark, pmark)) = floats_at
                     && pg == self.out.pages.len()
                 {
                     self.excl.truncate(mark);
                     self.placed_floats.truncate(pmark);
                 }
+                if floats_at.is_none_or(|(pg, col, ..)| (pg, col) != (self.out.pages.len(), self.col)) {
+                    let pushed = self.pushed.contains(&(path[0] as usize, self.out.pages.len()));
+                    late = anchors.first().copied().filter(|_| pushed && !self.at_top).unwrap_or(usize::MAX);
+                }
                 floats.clear();
                 page_ends.clear();
                 let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
                 let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, late, &mut floats);
+            } else if start > 0 && (retry || floats_at.is_none_or(|(pg, col, ..)| (pg, col) != (self.out.pages.len(), self.col))) {
+                // The rest of a paragraph on a new page or column.
+                let here = (self.out.pages.len(), self.col);
+                match floats_at {
+                    Some((pg, col, mark, pmark)) if (pg, col) == here => {
+                        self.excl.truncate(mark);
+                        self.placed_floats.truncate(pmark);
+                    }
+                    _ => late = usize::MAX,
+                }
+                floats_at = Some((here.0, here.1, self.excl.len(), self.placed_floats.len()));
+                floats.clear();
+                let from = pl.lines[start].bytes.start as usize;
+                if anchors.iter().any(|a| (from..late).contains(a)) {
+                    let fr = self.frame();
+                    floating_images(eng, doc, para, Story::Body, &path, from..late, (self.col_x, self.col_w), self.y, 0.0, &fr, None, &mut floats, &mut self.excl, &mut self.placed_floats);
+                }
+                if !self.excl.is_empty() && page_ends.is_empty() {
+                    let ends: Vec<usize> = pl.lines[..start].iter().map(|l| l.clusters.end as usize).collect();
+                    let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
+                    let mut plain = crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends);
+                    let down = plain.lines[start].top;
+                    for _ in 0..4 {
+                        let mut bands = self.bands(plain.height - down + wrap_after + 1.0, down);
+                        for b in &mut bands {
+                            b.top = b.top.max(down);
+                        }
+                        if bands.is_empty() {
+                            break;
+                        }
+                        let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, wrap_after);
+                        let grew = next.height > plain.height + 0.5;
+                        plain = next;
+                        rewrapped = true;
+                        if !grew {
+                            break;
+                        }
+                    }
+                    if rewrapped {
+                        pl = Arc::new(plain);
+                    }
+                }
             }
+            retry = false;
             let n = pl.lines.len();
             // A paragraph continuing at the top of a new page drops the space its first line kept
             // to clear floats on the previous page.
-            let skip_gap = if start > 0 && start < n && self.at_top { pl.lines[start].gap } else { 0.0 };
+            let skip_gap = if start > 0 && start < n && self.at_top && !rewrapped { pl.lines[start].gap } else { 0.0 };
             // Fit as many lines as the page holds.
             let mut end = start;
             let mut yy = self.y;
@@ -4122,6 +4213,31 @@ impl<'a> Paginator<'a> {
                     end -= 1;
                 }
             }
+            // The line of an object that waits goes with it.
+            if late != usize::MAX
+                && let Some(k) = pl.lines.iter().position(|l| l.bytes.end as usize > late)
+                && k < end
+                && (k > start || !self.at_top)
+            {
+                end = k.max(start);
+            }
+            // One placed here whose line isn't: again without it.
+            if end > start && end < n && !float_anchor_only {
+                let next = pl.lines[end].bytes.start as usize;
+                if let Some(&a) = anchors.iter().find(|&&a| a >= next && a < late) {
+                    if start == 0
+                        && a == anchors[0]
+                        && let Some(f) = self.raised(path[0]).cloned()
+                    {
+                        self.last_float = Some(Raised { page: f.page + 1, ..f });
+                    } else if start == 0 {
+                        self.last_float = None;
+                    }
+                    late = a;
+                    retry = true;
+                    continue;
+                }
+            }
             // Lines widow control moved on take their notes along.
             line_notes.truncate(end - start);
             let notes_h: f32 = line_notes.iter().map(|l| l.1).sum();
@@ -4142,10 +4258,8 @@ impl<'a> Paginator<'a> {
                 for d in decor {
                     self.push(d);
                 }
-                if start == 0 {
-                    for it in std::mem::take(&mut floats) {
-                        self.push(it);
-                    }
+                for it in std::mem::take(&mut floats) {
+                    self.push(it);
                 }
                 self.push(Item::Para(ParaPlace { story: Story::Body, path: path.clone(), layout: pl.clone(), lines: start as u32..end as u32, x: self.col_x, oy }));
                 if let Some(ln) = self.sect.line_numbers
@@ -4207,14 +4321,6 @@ impl<'a> Paginator<'a> {
                 }
                 self.at_top = false;
             }
-            // Word keeps a paragraph mark on the current page when a page-break paragraph
-            // contains only anchored floating objects. The objects are positioned independently
-            // (often page-relative); advancing for their otherwise-empty anchor paragraph would
-            // create a spurious trailing blank page.
-            let float_anchor_only = path.len() == 1
-                && path[0] as usize + 1 == doc.body.len()
-                && para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()))
-                && para.text.chars().all(|c| c == PAGE_BREAK || c == OBJ || c.is_whitespace());
             if end >= n {
                 let n = pl.lines.len();
                 // A page break ending the document's last paragraph starts no page of its own
@@ -4260,6 +4366,7 @@ impl<'a> Paginator<'a> {
                 self.advance(eng, col_break);
             }
             start = end;
+            rewrapped = false;
             if lead > 0 && start == lead {
                 if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
@@ -4840,6 +4947,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         balance: None,
         balancing: false,
         excl: Vec::new(),
+        frames_bottom: 0.0,
         placed_floats: Vec::new(),
         raised: Vec::new(),
         last_float: None,

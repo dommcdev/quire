@@ -478,8 +478,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         Kind::PageBreak => geom.split_pg_break_and_para_mark,
         _ => false,
     });
+    // Floating objects between a page break and the paragraph's end stay on the break's line with the
+    // mark (measured in Word).
+    let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
+    let ends_at_break = !geom.split_pg_break_and_para_mark && floats_from > 0 && cl[floats_from - 1].kind == Kind::PageBreak;
     let lead = cl
         .iter()
+        .take(if ends_at_break { floats_from } else { n })
         .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
         .unwrap_or(if mark_after_break { n } else { 0 });
     let mut first = lead == 0;
@@ -611,6 +616,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         xs[j] = x;
                         advs[j] = 0.0;
                         seg_end = j + 1;
+                        if ends_at_break && seg_end == floats_from {
+                            xs[seg_end..].fill(x);
+                            seg_end = n;
+                        }
                         mandatory = true;
                         break;
                     }
@@ -684,7 +693,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     _ => {}
                 }
                 let adv = advs[j];
-                if forced.is_none() && x + adv + room(j) > eff_right + EPS {
+                if forced.is_none() && x + adv + room(j) > eff_right + EPS && !is_floating(&shaped, c) {
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -933,7 +942,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 Kind::Tab => continue,
                 // Floating (anchored) objects sit outside the line.
-                Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })) => continue,
+                _ if is_floating(&shaped, c) => continue,
                 _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind {
@@ -1036,7 +1045,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // From Word 2013 on the leading below a line may run into an object (measured in Word).
         last_h = if geom.legacy { height } else { height.min(baseline + desc) };
         let (height, baseline) = (height + gap, baseline + gap);
-        let page_break_after = mandatory && cl[range.end - 1].kind == Kind::PageBreak;
+        let page_break_after = mandatory && (cl[range.end - 1].kind == Kind::PageBreak || ends_at_break && range.end == n);
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;
         let bytes_start = if range.start < n { cl[range.start].start } else { shaped.text.len() as u32 };
         let bytes_end = if range.end > 0 && range.end <= n && range.end > range.start {
@@ -1308,6 +1317,11 @@ fn mirror_segment(shaped: &Shaped, xs: &mut [f32], advs: &[f32], seg: Range<usiz
             *x += shift;
         }
     }
+}
+
+/// Whether `c` is a floating object's anchor.
+pub(crate) fn is_floating(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
+    matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })))
 }
 
 /// Whether `c` is a positional tab (`w:ptab`).
