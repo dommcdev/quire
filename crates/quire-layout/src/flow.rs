@@ -235,7 +235,18 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let (ascent, descent) = match symbol.and_then(|(f, _)| symbols::symbol_ascent(f)) {
         _ if text.is_empty() || style.hidden => (0.0, 0.0),
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
-        _ => eng.shaper.label_metrics(&style),
+        _ => {
+            // Its Chinese, Japanese and Korean characters count in their own font (measured in Word).
+            let (mut asc, mut desc) = eng.shaper.label_metrics(&style);
+            if text.chars().any(crate::shape::is_east_asian) {
+                let c = doc.styles.resolve_char(para_style.as_deref(), &chars);
+                if let Some(east) = eng.shaper.east_asian_style(doc, &c, &style) {
+                    let (a, d) = eng.shaper.label_metrics(&east);
+                    (asc, desc) = (asc.max(a), desc.max(d));
+                }
+            }
+            (asc, desc)
+        }
     };
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();

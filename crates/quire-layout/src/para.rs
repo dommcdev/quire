@@ -76,6 +76,11 @@ pub struct ParaGeom {
 }
 
 impl ParaGeom {
+    /// The room between scripts before `c`, when it isn't its line's first.
+    fn script_gap(&self, c: &crate::shape::Cluster) -> f32 {
+        if self.auto_space[c.digit_gap as usize] { c.gap } else { 0.0 }
+    }
+
     pub fn from_props(p: &ParaProps, default_tab: units::Twips) -> ParaGeom {
         Self::from_props_settings(p, &Settings { default_tab, compat_mode: 15, ..Default::default() })
     }
@@ -497,7 +502,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let boxed = shaped.styles.iter().any(|s| s.border.is_some());
     let room = |k: usize| if boxed { shaped.styles[cl[k].style as usize].border_room() } else { 0.0 };
     // The room between scripts before cluster `k`.
-    let script_gap = |k: usize, start: usize| if k > start && geom.auto_space[cl[k].digit_gap as usize] { cl[k].gap } else { 0.0 };
+    let script_gap = |k: usize, start: usize| if k > start { geom.script_gap(&cl[k]) } else { 0.0 };
     let label_joined = label.as_ref().is_some_and(|l| l.style.border.is_some() && cl.get(lead).is_some_and(|c| shaped.styles[c.style as usize].same_box(&l.style)));
     let room_before = |k: usize, start: usize| {
         script_gap(k, start) + if !boxed || label_joined && k == start && k == lead {
@@ -702,13 +707,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             // Text aligned to a stop past the right margin may extend out to it.
                             eff_right = stop;
                         }
-                        let seg = if align == TabAlign::Right && eff_right.is_finite() { right_tab_segment(&shaped, j + 1, stop.max(right_edge) - x) } else { segment_width(&shaped, j + 1, align) };
+                        let seg = if align == TabAlign::Right && eff_right.is_finite() { right_tab_segment(&shaped, &geom, j + 1, stop.max(right_edge) - x) } else { segment_width(&shaped, &geom, j + 1, align) };
                         let target = match align {
                             TabAlign::Right => stop - seg,
                             // Word shifts a centred segment left to fit the right indent.
                             // If it still wraps, the last word that fits ends at the indent.
                             TabAlign::Center if c.kind == Kind::Tab && eff_right.is_finite() && stop <= right_edge && stop + seg / 2.0 > right_edge => {
-                                right_edge - right_tab_segment(&shaped, j + 1, right_edge - x)
+                                right_edge - right_tab_segment(&shaped, &geom, j + 1, right_edge - x)
                             }
                             TabAlign::Center => stop - seg / 2.0,
                             TabAlign::Decimal => stop - seg,
@@ -1400,8 +1405,8 @@ fn is_ptab(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
 /// line. Otherwise its longest prefix ending at a word break that fits (Word wraps the rest,
 /// with the tab filling the room before the prefix); no such prefix: the whole text (measured in
 /// Word).
-fn right_tab_segment(shaped: &Shaped, from: usize, room: f32) -> f32 {
-    let full = segment_width(shaped, from, TabAlign::Right);
+fn right_tab_segment(shaped: &Shaped, geom: &ParaGeom, from: usize, room: f32) -> f32 {
+    let full = segment_width(shaped, geom, from, TabAlign::Right);
     if full <= room {
         return full;
     }
@@ -1422,25 +1427,33 @@ fn right_tab_segment(shaped: &Shaped, from: usize, room: f32) -> f32 {
             best = Some(w - trailing);
         }
         trailing = if c.kind == Kind::Space { trailing + c.adv } else { 0.0 };
-        w += c.adv;
+        w += c.adv + if k > from { geom.script_gap(c) } else { 0.0 };
     }
     best.unwrap_or(full)
 }
 
-/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs).
-fn segment_width(shaped: &Shaped, from: usize, align: TabAlign) -> f32 {
+/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs). At a
+/// decimal tab that's up to a point, or what follows a number: anything but digits and commas after
+/// its first digit, whatever the document's decimal symbol (measured in Word).
+fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign) -> f32 {
     if align == TabAlign::Left {
         return 0.0;
     }
     let mut w = 0.0;
-    for c in &shaped.clusters[from..] {
+    let mut number = false;
+    for (k, c) in shaped.clusters.iter().enumerate().skip(from) {
         match c.kind {
             Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => break,
             _ if is_ptab(shaped, c) => break,
             _ => {}
         }
-        if align == TabAlign::Decimal && shaped.text[c.start as usize..].starts_with(['.', ',']) {
-            break;
+        w += if k > from { geom.script_gap(c) } else { 0.0 };
+        if align == TabAlign::Decimal {
+            let ch = shaped.text[c.start as usize..].chars().next().unwrap_or(' ');
+            if ch == '.' || number && ch != ',' && !ch.is_ascii_digit() {
+                break;
+            }
+            number |= ch.is_ascii_digit();
         }
         w += c.adv;
     }

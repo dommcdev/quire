@@ -29,7 +29,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_THEME)
         && let Some(x) = pkg.xml(&t)
     {
-        r.theme = read_theme(&x, settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang")).and_then(|l| l.attr("w:bidi")));
+        let langs = settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang"));
+        r.theme = read_theme(&x, langs.and_then(|l| l.attr("w:bidi")), langs.and_then(|l| l.attr("w:eastAsia")));
         r.fill_styles = x.find("a:fillStyleLst").cloned();
         // Office 2007's line style shades the grey that charts give it (measured in Word).
         if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
@@ -473,10 +474,25 @@ fn complex_script_of(lang: &str) -> &'static str {
     }
 }
 
+/// The script an East Asian language is written in, as theme fonts name it, and Word's own major
+/// and minor fonts for it.
+fn east_asian_script_of(lang: &str) -> Option<(&'static str, [&'static str; 2])> {
+    let lang = lang.to_ascii_lowercase();
+    let (lang, region) = lang.split_once('-').unwrap_or((&lang, ""));
+    Some(match (lang, region) {
+        ("ja", _) => ("Jpan", ["MS Gothic", "MS Mincho"]),
+        ("ko", _) => ("Hang", ["Dotum", "Batang"]),
+        ("zh", "tw" | "hk" | "mo" | "hant") => ("Hant", ["MingLiU", "PMingLiU"]),
+        ("zh", _) => ("Hans", ["SimHei", "SimSun"]),
+        _ => return None,
+    })
+}
+
 /// `cs_lang` is the document's complex-script language (`w:themeFontLang w:bidi`): a theme that
 /// names no font for complex scripts has one for its script, and Times New Roman for an unknown
-/// one (measured in Word).
-fn read_theme(x: &El, cs_lang: Option<&str>) -> Theme {
+/// one. The East Asian font is the theme's for the script of `ea_lang` (`w:eastAsia`), or else the
+/// one it names for all, or Word's own; in any other language it's MS Mincho (measured in Word).
+fn read_theme(x: &El, cs_lang: Option<&str>, ea_lang: Option<&str>) -> Theme {
     let mut t = Theme::default();
     if let Some(fs) = x.find("a:fontScheme") {
         let pick = |name: &str, script: &str| -> Option<Arc<str>> {
@@ -489,12 +505,14 @@ fn read_theme(x: &El, cs_lang: Option<&str>) -> Theme {
         if let Some(v) = pick("a:minorFont", "a:latin") {
             t.minor_latin = v;
         }
-        if let Some(v) = pick("a:majorFont", "a:ea") {
-            t.major_ea = v;
-        }
-        if let Some(v) = pick("a:minorFont", "a:ea") {
-            t.minor_ea = v;
-        }
+        let east = |name: &str, own: usize| -> Arc<str> {
+            let Some((script, fonts)) = ea_lang.and_then(east_asian_script_of) else { return "MS Mincho".into() };
+            let listed = fs.child(name).and_then(|f| f.children_named("a:font").find(|f| f.attr("script") == Some(script))).and_then(|f| f.attr("typeface"));
+            let listed = listed.filter(|v| !v.is_empty()).map(Into::into);
+            listed.or_else(|| pick(name, "a:ea").filter(|v| !v.is_empty())).unwrap_or_else(|| fonts[own].into())
+        };
+        t.major_ea = east("a:majorFont", 0);
+        t.minor_ea = east("a:minorFont", 1);
         let complex = |name: &str, latin: &Arc<str>| -> Arc<str> {
             if let Some(v) = pick(name, "a:cs").filter(|v| !v.is_empty()) {
                 return v;
