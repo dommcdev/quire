@@ -1348,8 +1348,85 @@ fn missing_picture(eng: &mut Engine, doc: &Document, img: &Image, x: f32, y: f32
     Some(Item::Shape { x, y, w, h, drawing: Arc::new(drawing), text, src: None, front: layer.0, height: layer.1 })
 }
 
+/// A locked canvas: Word draws it at its own size and stretches the picture, bounded by what's
+/// painted, over the drawing's box, with its text, outlines and effects (measured in Word).
+fn canvas_item(eng: &mut Engine, doc: &Document, d: &Drawing, size: [f32; 2], (x, y): (f32, f32), src: Option<Pos>, layer: (bool, u32)) -> Item {
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let mut own = d.clone();
+    (own.cx, own.cy) = (units::pt_to_emu(size[0]), units::pt_to_emu(size[1]));
+    own.parts[0].effects.canvas = None;
+    // (Its text doesn't keep clear of the outlines.)
+    for p in own.parts.iter_mut().filter(|p| p.line.is_some()) {
+        p.insets = p.insets.map(|i| i - p.line_w / 2.0);
+    }
+    // Text too tall for its box sticks out as it's aligned: at both ends when centred.
+    for p in own.parts.iter_mut().filter(|p| p.warp.is_none() && !p.fit_text && p.v_align != VAlign::Top) {
+        p.insets[1] -= 5000.0;
+        p.insets[3] -= if p.v_align == VAlign::Center { 5000.0 } else { 0.0 };
+    }
+    let Item::Shape { drawing, mut text, .. } = drawing_item(eng, doc, &Arc::new(own), 0.0, 0.0, None, layer) else { unreachable!() };
+    let mut own = (*drawing).clone();
+    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    let mut cover = |[l, t, r, u]: [f32; 4], rot: f32, (cx, cy): (f32, f32)| {
+        let (sin, cos) = rot.to_radians().sin_cos();
+        for (px, py) in [(l, t), (r, t), (r, u), (l, u)] {
+            let (dx, dy) = (px - cx, py - cy);
+            let (px, py) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+            b = [b[0].min(px), b[1].min(py), b[2].max(px), b[3].max(py)];
+        }
+    };
+    for p in &own.parts {
+        let [l, t, pw, ph] = [p.rect[0] * size[0], p.rect[1] * size[1], p.rect[2] * size[0], p.rect[3] * size[1]];
+        let edge = if p.line.is_some() { p.line_w / 2.0 } else { 0.0 };
+        let c = (l + pw / 2.0, t + ph / 2.0);
+        cover([l - edge, t - edge, l + pw + edge, t + ph + edge], p.rot, c);
+        if let Some(s) = p.effects.shadow.filter(|_| p.fill.is_some() || p.image.is_some()) {
+            let (sl, st, sw, sh) = s.rect(l, t, pw, ph);
+            cover([sl - edge, st - edge, sl + sw + edge, st + sh + edge], p.rot, c);
+        }
+    }
+    for t in &text {
+        for it in &t.items {
+            let Item::Para(p) = it else { continue };
+            for l in p.layout.lines.iter().filter(|l| l.right > l.left) {
+                // Text is taken to reach half a line further, a quarter at the top.
+                let (top, half) = (p.oy + l.top, l.height / 2.0);
+                let at = |v: f32, c: f32, k: f32| c + (v - c) * k;
+                let ([sx, sy], (cx, cy)) = (t.scale, (t.cx, t.cy));
+                cover([at(p.x + l.left - half, cx, sx), at(top - half / 2.0, cy, sy), at(p.x + l.right + half, cx, sx), at(top + l.height + half, cy, sy)], t.rot, (cx, cy));
+            }
+        }
+    }
+    let (kx, ky) = (w / (b[2] - b[0]).max(0.1), h / (b[3] - b[1]).max(0.1));
+    let k = (kx * ky).sqrt();
+    for p in &mut own.parts {
+        p.rect = [(p.rect[0] * size[0] - b[0]) * kx / w, (p.rect[1] * size[1] - b[1]) * ky / h, p.rect[2] * size[0] * kx / w, p.rect[3] * size[1] * ky / h];
+        p.line_w *= k;
+        if let Some(s) = &mut p.effects.shadow {
+            (s.dx, s.dy, s.blur) = (s.dx * kx, s.dy * ky, s.blur * k);
+        }
+        if let Some((r, _)) = &mut p.effects.glow {
+            *r *= k;
+        }
+    }
+    for t in &mut text {
+        let c = (x + (t.cx - b[0]) * kx, y + (t.cy - b[1]) * ky);
+        t.items = t.items.iter().map(|it| offset(it, c.0 - t.cx, c.1 - t.cy)).collect();
+        (t.cx, t.cy) = c;
+        // (Turned text is stretched along itself.)
+        let across = (t.rot.to_radians().sin().abs() > 0.7) as usize;
+        t.scale = [t.scale[0] * [kx, ky][across], t.scale[1] * [ky, kx][across]];
+        t.bottom = None;
+    }
+    (own.cx, own.cy) = (d.cx, d.cy);
+    Item::Shape { x, y, w, h, drawing: Arc::new(own), text, src, front: layer.0, height: layer.1 }
+}
+
 /// A drawing at `(x, y)` with each part's text laid out inside it.
 pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x: f32, y: f32, src: Option<Pos>, layer: (bool, u32)) -> Item {
+    if let Some(size) = d.parts.first().and_then(|p| p.effects.canvas) {
+        return canvas_item(eng, doc, d, size, (x, y), src, layer);
+    }
     let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;

@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -308,6 +308,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         if !fonts.is_empty() {
             doc.embedded_fonts = Arc::new(fonts);
         }
+    }
+    r.shape_fonts.retain(|f| !doc.listed_fonts.iter().any(|l| l.name.eq_ignore_ascii_case(&f.name)));
+    if !r.shape_fonts.is_empty() {
+        Arc::make_mut(&mut doc.listed_fonts).append(&mut r.shape_fonts);
     }
     doc.title = pkg.xml("docProps/core.xml").and_then(|c| c.child("dc:title").map(|t| t.text())).filter(|t| !t.trim().is_empty()).map(Into::into);
     let mut hf_paths: Vec<Arc<str>> = vec!["".into(); r.hf_parts.len()];
@@ -626,6 +630,8 @@ struct Reader<'a> {
     /// The part whose relationships `rels` are.
     part: String,
     media: Vec<Media>,
+    /// The kinds of the fonts that shapes' DrawingML text names.
+    shape_fonts: Vec<ListedFont>,
     hf: Vec<HeaderFooter>,
     /// Header/footer part path → index into `hf`.
     hf_parts: HashMap<String, u32>,
@@ -2773,6 +2779,7 @@ impl Reader<'_> {
                 rule: None,
                 link,
                 on_side: false,
+                canvas: None,
             };
 
             ShapePart {
@@ -3071,7 +3078,7 @@ impl Reader<'_> {
             };
             // The text, in its own box when the diagram gives it one.
             let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
-            let blocks = self.dml_text(body, ink);
+            let blocks = self.dml_text(body, ink, 0.9);
             let bp = body.child("a:bodyPr");
             let ins = |n: &str, d: f32| bp.and_then(|b| b.int(n)).map_or(d, |v| v as f32 / 12_700.0);
             let insets = [ins("lIns", 7.2), ins("tIns", 3.6), ins("rIns", 7.2), ins("bIns", 3.6)];
@@ -3096,9 +3103,21 @@ impl Reader<'_> {
         out
     }
 
+    /// Notes the kinds of fonts DrawingML text names, which tell their stand-ins.
+    fn list_fonts(&mut self, body: &El) {
+        let mut faces = Vec::new();
+        body.find_all("a:latin", &mut faces);
+        for f in faces {
+            let (Some(name), Some(family @ 0x10..)) = (f.attr("typeface"), f.int("pitchFamily").map(|v| v & 0xF0)) else { continue };
+            if !name.starts_with('+') && !self.shape_fonts.iter().any(|l| l.name.eq_ignore_ascii_case(name)) {
+                self.shape_fonts.push(ListedFont { name: name.into(), roman: family == 0x10, charset: f.int("charset").unwrap_or(0) as u8 });
+            }
+        }
+    }
+
     /// DrawingML text (`a:p` paragraphs of `a:r` runs) as document paragraphs, in `ink` unless
-    /// a run says otherwise.
-    fn dml_text(&self, body: &El, ink: Option<u32>) -> Vec<Block> {
+    /// a run says otherwise, their lines spaced by `line` unless they say.
+    fn dml_text(&self, body: &El, ink: Option<u32>, line: f32) -> Vec<Block> {
         let mut blocks = Vec::new();
         let theme = self.theme.clone();
         let font_of = |v: &str| -> Arc<str> {
@@ -3108,17 +3127,23 @@ impl Reader<'_> {
                 f => f.into(),
             }
         };
+        let list = body.child("a:lstStyle");
         for ap in body.children_named("a:p") {
             let ppr = ap.child("a:pPr");
-            let def = ppr.and_then(|p| p.child("a:defRPr"));
+            let level = ppr.and_then(|p| p.int("lvl")).unwrap_or(0) + 1;
+            let lvl = list.and_then(|l| l.child(&format!("a:lvl{level}pPr")));
+            let defs: Vec<&El> = [ppr, lvl].into_iter().flatten().filter_map(|p| p.child("a:defRPr")).collect();
             let props_of = |r: Option<&El>| -> CharProps {
-                let get = |n: &str| r.and_then(|r| r.attr(n)).or_else(|| def.and_then(|d| d.attr(n)));
-                let color = r.and_then(|r| r.child("a:solidFill")).or_else(|| def.and_then(|d| d.child("a:solidFill"))).and_then(|f| self.dml_color(f, None)).or(ink);
-                let face = r.and_then(|r| r.child("a:latin")).or_else(|| def.and_then(|d| d.child("a:latin"))).and_then(|l| l.attr("typeface")).map(font_of).unwrap_or_else(|| theme.minor_latin.clone());
+                let get = |n: &str| r.into_iter().chain(defs.iter().copied()).find_map(|r| r.attr(n));
+                let child = |n: &str| r.into_iter().chain(defs.iter().copied()).find_map(|r| r.child(n));
+                let color = child("a:solidFill").and_then(|f| self.dml_color(f, None)).or(ink);
+                let face = child("a:latin").and_then(|l| l.attr("typeface")).map(font_of).unwrap_or_else(|| theme.minor_latin.clone());
                 CharProps {
                     size: get("sz").and_then(|v| v.parse::<u32>().ok()).map(|v| (v / 50).clamp(2, 3200) as u16),
                     bold: get("b").map(|v| v == "1"),
                     italic: get("i").map(|v| v == "1"),
+                    caps: get("cap").map(|v| v == "all"),
+                    small_caps: get("cap").map(|v| v == "small"),
                     color: color.map(|c| Color::Rgb(Rgb(c >> 8))),
                     fonts: Fonts::all(&face),
                     ..Default::default()
@@ -3140,7 +3165,7 @@ impl Reader<'_> {
                     _ => {}
                 }
             }
-            p.props.align = match ppr.and_then(|p| p.attr("algn")) {
+            p.props.align = match ppr.and_then(|p| p.attr("algn")).or_else(|| lvl.and_then(|l| l.attr("algn"))) {
                 Some("ctr") => Some(Align::Center),
                 Some("r") => Some(Align::Right),
                 Some("just") => Some(Align::Justify),
@@ -3148,7 +3173,8 @@ impl Reader<'_> {
             };
             p.props.space_before = Some(0);
             p.props.space_after = Some(0);
-            p.props.line = Some(LineSpacing::Multiple(0.9));
+            let own = [ppr, lvl].into_iter().flatten().find_map(|p| p.child("a:lnSpc")?.child("a:spcPct")?.int("val"));
+            p.props.line = Some(LineSpacing::Multiple(own.map_or(line, |v| v as f32 / 100_000.0)));
             p.normalize_runs();
             blocks.push(Block::para(p));
         }
@@ -3863,7 +3889,8 @@ impl Reader<'_> {
                 part.text = blocks;
             } else if let Some(body) = body {
                 let ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None));
-                part.text = self.dml_text(body, ink);
+                self.list_fonts(body);
+                part.text = self.dml_text(body, ink, 1.0);
             }
             if let Some(b) = sp.child("wps:bodyPr").or_else(|| body.and_then(|t| t.child("a:bodyPr"))) {
                 let ins = |n: &str, d: f32| b.int(n).map_or(d, |v| v as f32 / 12_700.0);
@@ -4045,6 +4072,11 @@ impl Reader<'_> {
         let pr = data.child("wps:wsp").and_then(|s| s.child("wps:spPr")).or_else(|| data.child("wpg:wgp").and_then(|g| g.child("wpg:grpSpPr")));
         let rot = pr.and_then(|p| p.child("a:xfrm")).and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
         parts[0].effects.on_side = self.turns && on_side(rot);
+        if let Some(c) = data.child("lc:lockedCanvas") {
+            let own = c.child("a:grpSpPr").and_then(|p| p.child("a:xfrm")).and_then(|x| x.child("a:ext"));
+            let side = |n: &str, box_: i64| units::emu_to_pt(own.and_then(|e| e.int(n)).filter(|v| *v > 0).unwrap_or(box_));
+            parts[0].effects.canvas = Some([side("cx", cx), side("cy", cy)]);
+        }
         // The room for an in-line group with text in it is worked out anew, whatever the file says.
         let text_group = !anchored && data.child("wpg:wgp").is_some() && parts.iter().any(|p| !p.text.is_empty());
         let pad = match container.child("wp:effectExtent") {
