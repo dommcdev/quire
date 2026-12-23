@@ -1469,6 +1469,25 @@ fn scaled_text(blocks: &[Block], k: f32) -> Vec<Block> {
         .collect()
 }
 
+/// Adds the hairlines that make a shaded horizontal rule look sunken (measured in Word).
+fn rule_edges(d: &mut Drawing, rule: HorizontalRule) {
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    if !rule.shaded || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let (tx, ty) = ((0.24 / w).min(1.0), (0.24 / h).min(1.0));
+    let (dark, light) = (0xA0A0_A0FF, 0xE3E3_E3FF);
+    for (rect, fill) in [
+        ([0.0, 0.0, 1.0, ty], dark),
+        ([0.0, 0.0, tx, 1.0], dark),
+        ([1.0 - tx, 0.0, tx, 1.0], light),
+        ([0.0, 1.0 - ty, 1.0, ty], light),
+    ] {
+        let edge = ShapePart { rect, fill: Some(fill), line: None, image: None, text: Vec::new(), effects: ShapeEffects::default(), ..d.parts[0].clone() };
+        d.parts.push(edge);
+    }
+}
+
 /// Inline drawings (and stand-ins for missing pictures) on a placed paragraph's lines `lines`, as page items.
 fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Paragraph, story: Story, path: &Path, x: f32, oy: f32, lines: std::ops::Range<usize>, out: &mut Vec<Item>) {
     if !para.objects.iter().any(|o| matches!(o, Inline::Shape(d) if d.anchor.is_none()) || matches!(o, Inline::Image(i) if i.anchor.is_none() && i.media.is_empty())) {
@@ -1491,6 +1510,26 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
         };
         let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
         let src = Pos { story, path: path.clone(), offset: off as u32 };
+        if let Some(rule) = d.rule() {
+            let g = &pl.geom;
+            let room = eng.column - g.left - g.right;
+            let mut d = Drawing::clone(d);
+            if let Some(share) = rule.share {
+                d.cx = units::pt_to_emu(room * share);
+            }
+            rule_edges(&mut d, rule);
+            // It goes by where its line starts, a first-line indent moving it whole.
+            let y = baseline - units::emu_to_pt(d.cy) - d.pad[3];
+            let first = if o.line as usize == pl.lead { g.first } else { 0.0 };
+            let free = pl.width - g.left - g.right - units::emu_to_pt(d.cx);
+            let dx = g.left + if g.bidi { -first } else { first } + free * match rule.align {
+                Align::Center => 0.5,
+                Align::Right => 1.0,
+                _ => 0.0,
+            };
+            out.push(drawing_item(eng, doc, &Arc::new(d), x + dx, y, Some(src), true));
+            continue;
+        }
         // Inside the room its effects take (`pad`).
         let pad = eng.shaper.drawing_pad(doc, d);
         let (mut dx, mut dy) = (pad[0], -pad[3]);
@@ -1603,6 +1642,12 @@ fn layout_unpaged_impl(
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
     let in_cell = prefix.len() >= 3;
+    // (A list number shows the end of a cell all the same.)
+    let numbered = |b: &Block| matches!(b, Block::Para(p) if doc.styles.resolve_para(&p.props, &doc.numbering).numbering.flatten().is_some());
+    let hide_mark = std::mem::take(&mut eng.hide_mark) && !blocks.last().is_some_and(numbered);
+    if prefix.is_empty() && matches!(story, Story::HeaderFooter(_) | Story::Footnote(_)) {
+        eng.column = width;
+    }
     let mut y = 0.0f32;
     let mut prev = style_before.is_some().then(|| Prev { style: style_before.clone(), ..Default::default() });
     let mut pending_after = 0.0f32;
@@ -1670,11 +1715,12 @@ fn layout_unpaged_impl(
                     continue;
                 }
                 // The empty paragraph a cell has to end with after a nested table takes no room,
-                // whatever its font and spacing (measured in Word).
+                // whatever its font and spacing, nor does any in a cell with `w:hideMark` (measured
+                // in Word).
                 let cell_end = in_cell
                     && i + 1 == blocks.len()
                     && p.text.is_empty()
-                    && i.checked_sub(1).is_some_and(|k| matches!(&blocks[k], Block::Table(t) if t.props.float.is_none()));
+                    && (hide_mark || i.checked_sub(1).is_some_and(|k| matches!(&blocks[k], Block::Table(t) if t.props.float.is_none())));
                 if cell_end {
                     label_for(eng, doc, p, counter);
                 }
@@ -1686,9 +1732,10 @@ fn layout_unpaged_impl(
                 }
                 // The end of a cell always shows, even when its last paragraph's mark is hidden (Word).
                 let mut shown = p.clone();
-                if in_cell && p.mark.hidden == Some(true) && i + 1 == blocks.len() {
+                let hide_end = hide_mark && i + 1 == blocks.len();
+                if in_cell && i + 1 == blocks.len() && (hide_mark || p.mark.hidden == Some(true)) {
                     let q = Arc::make_mut(&mut shown);
-                    Arc::make_mut(&mut q.mark).hidden = None;
+                    Arc::make_mut(&mut q.mark).hidden = hide_mark.then_some(true);
                     q.rev ^= 1 << 62;
                 }
                 let p = &shown;
@@ -1765,7 +1812,9 @@ fn layout_unpaged_impl(
                 // A table or another cell follows: contextual spacing has no gap to share with it.
                 let next = if last { style_after.clone() } else { first_style(doc, next_shown(&blocks[i + 1..]).filter(|b| matches!(b, Block::Table(_)))) };
                 let joined = pl.geom.contextual && next.is_some() && next == pl.geom.style;
-                pending_after = if joined || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
+                // Nothing comes after a line break that ends a cell with `w:hideMark`.
+                let broken = hide_end && p.text.ends_with(LINE_BREAK);
+                pending_after = if joined || broken || framed.is_some() || (pl.geom.after_auto && in_cell && last) { 0.0 } else { pl.geom.after };
                 prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.is_some(), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if matches!(story, Story::HeaderFooter(_)) && !in_cell && t.props.float.is_some() => {
@@ -3496,6 +3545,7 @@ impl<'a> Paginator<'a> {
         }
         let para = drop_cap_para.as_ref().unwrap_or(para);
         let label = label_for(eng, doc, para, counter);
+        eng.column = self.col_w;
         let mut base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
         let mut pl = base.clone();
         let g = pl.geom.clone();
@@ -3910,6 +3960,7 @@ impl<'a> Paginator<'a> {
                     }
                 }
                 let mut inl = Vec::new();
+                eng.column = self.col_w;
                 inline_drawings(eng, doc, &pl, para, Story::Body, &path, self.col_x, oy, start..end, &mut inl);
                 for it in inl {
                     self.push(it);
@@ -4037,6 +4088,7 @@ impl<'a> Paginator<'a> {
         self.prev = None;
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
+        eng.column = self.col_w;
         let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the

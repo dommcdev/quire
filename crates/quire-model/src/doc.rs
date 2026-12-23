@@ -145,6 +145,10 @@ pub struct ShapePart {
 }
 
 impl Drawing {
+    pub fn rule(&self) -> Option<HorizontalRule> {
+        self.parts.first().and_then(|p| p.effects.rule)
+    }
+
     /// Whether it's made of Word 2010's shapes (`wps:wsp`), alone or in a group, not VML, a chart
     /// or a diagram.
     pub fn is_dml_shape(&self) -> bool {
@@ -178,6 +182,18 @@ pub struct ShapeEffects {
     pub auto_fit_height: bool,
     /// How the shape's picture fills it.
     pub picture: PictureFill,
+    /// The shape is a horizontal rule, as wide as its paragraph makes it.
+    pub rule: Option<HorizontalRule>,
+}
+
+/// A horizontal rule (VML's `o:hr`): a line of its own across the paragraph.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HorizontalRule {
+    /// Width as a share of the column inside the paragraph's indents; `None` is the drawing's own.
+    pub share: Option<f32>,
+    pub align: Align,
+    /// Edged to look sunken.
+    pub shaded: bool,
 }
 
 /// How a picture fills a shape: stretched over it, or repeated.

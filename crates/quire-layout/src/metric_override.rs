@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma", "pmingliu"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century schoolbook"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
@@ -42,7 +42,8 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         // Tahoma has no italics: Word slants the upright faces.
         ("tahoma", false, _) => &tahoma::REGULAR,
         ("tahoma", true, _) => &tahoma::BOLD,
-        ("pmingliu", _, _) => return None,
+        // (Stand-ins with their own widths.)
+        ("pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
         (k, b, i) => crate::metric_tables::lookup(k)?.1[b as usize + 2 * i as usize],
     };
     let c = u16::try_from(ch as u32).ok()?;
@@ -57,6 +58,9 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         "tahoma" => tahoma::VERTICAL,
         // PMingLiU/MingLiU share SimSun/MS Mincho's 1.3x CJK line height (measured in Word).
         "pmingliu" => (2067, 595),
+        // (Measured in Word.)
+        "bookman old style" => (1932, 471),
+        "century schoolbook" => (2021, 442),
         k => crate::metric_tables::lookup(k)?.0,
     };
     Some((a as f32 / 2048.0, d as f32 / 2048.0))

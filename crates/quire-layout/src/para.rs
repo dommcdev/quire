@@ -578,6 +578,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     break;
                 }
                 let c = &cl[j];
+                // A horizontal rule has a line to itself; what breaks the line after it is on it too.
+                if j > line_start && (is_rule(&shaped, c) || is_rule(&shaped, &cl[j - 1]) && !matches!(c.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)) {
+                    seg_end = j;
+                    mandatory = true;
+                    break;
+                }
                 x += room_before(j, seg_start);
                 if j > seg_start && c.break_before {
                     if c.hyphen == 0 {
@@ -948,7 +954,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_asc = text_asc.max(c.ascent + box_room);
             text_desc = text_desc.max(c.descent + box_room);
         }
-        if !has_content && !is_last {
+        // The line of a break that ends the paragraph is the break's size: the mark has its own.
+        let has_trailing = mandatory && range.end == n && mark_after_break;
+        if !has_content && (!is_last || has_trailing) {
             text_asc = text_asc.max(ws_asc);
             text_desc = text_desc.max(ws_desc);
         }
@@ -987,7 +995,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             } else if text_nat == 0.0 {
                 text_nat = if blanks_before_obj > 0.0 {
                     blanks_before_obj
-                } else if is_last && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                } else if is_last && !shaped.styles[shaped.mark_style as usize].hidden && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
                     shaped.mark_ascent + shaped.mark_descent
                 } else {
                     line_end
@@ -1006,9 +1014,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             line_height_leading(&geom, asc, desc, text_nat)
         };
-        let has_trailing = mandatory
-            && range.end == n
-            && mark_after_break;
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
         if is_last && !has_trailing && !bands.is_empty() && wrap_after > 0.0 && !retried_line && !hidden_empty {
@@ -1058,7 +1063,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         if i >= n {
             // One more trailing empty line for the paragraph mark.
             if mandatory && i == n && mark_after_break {
-                let (h, b) = empty_line(&shaped, &geom);
+                // (A hidden mark has no line.)
+                let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
                     line_spans(bands, top, h + wrap_after, lo, full_right, 0.0).0
                 } else {
@@ -1270,6 +1276,11 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
         p = p.min(right_edge.max(x));
     }
     (p, TabAlign::Left, TabLeader::None)
+}
+
+/// Whether `c` is a horizontal rule.
+fn is_rule(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
+    matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Shape { rule: true, .. })))
 }
 
 /// Mirrors a line segment laid out from a right-to-left paragraph's start edge into physical x:

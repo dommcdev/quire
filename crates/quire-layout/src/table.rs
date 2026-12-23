@@ -570,6 +570,7 @@ fn layout_table_inner(
                         }
                         None => (0.0, 0.0),
                     };
+                    eng.hide_mark = cell.props.hide_mark;
                     content_h = layout_cell(
                         eng,
                         doc,
@@ -593,14 +594,6 @@ fn layout_table_inner(
                         .iter()
                         .map(|it| table_offset(doc, it, col_x[col] + sep_l + ml.max(edge_s), mt))
                         .collect();
-                    // `w:hideMark` hides only the final cell mark. Earlier empty
-                    // paragraphs still give the row height (measured in Word).
-                    if cell.props.hide_mark && cell.blocks.iter().all(|b| matches!(b, Block::Para(p) if p.text.is_empty())) {
-                        content_h = items.iter().rev().find_map(|it| match it {
-                            Item::Para(p) => Some((p.top() - mt).max(0.0)),
-                            _ => None,
-                        }).unwrap_or(0.0);
-                    }
                     // The merged cell's content constrains the combined height below,
                     // not just the row where the merge starts.
                     if cell.props.v_merge != VMerge::Restart {
@@ -692,7 +685,7 @@ fn layout_table_inner(
                 _ => row_h.max(h + both + bottom_w),
             };
         }
-        rows.push((cells, row_h.max(1.0)));
+        rows.push((cells, row_h.max(0.0)));
         last_bottom_w = bottom_w;
     }
     // Vertically merged cells: make the merged rows tall enough for the first cell's content.

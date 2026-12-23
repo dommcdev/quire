@@ -2656,6 +2656,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 shadow: None,
                 auto_fit_height,
                 picture: picture.unwrap_or_default(),
+                rule: None,
             };
 
             ShapePart {
@@ -2788,6 +2789,27 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             return None;
         }
         let style = parse_css(shape.attr("style"));
+        let on = |k: &str| shape.attr(k).is_some_and(|v| matches!(v, "t" | "true" | "1"));
+        if on("o:hr") && css_get(&style, "position") != Some("absolute") {
+            // A horizontal rule's width is its share of the paragraph's, all of it if not given; its
+            // style's only counts when that's 0. Its height is 50pt if not given, and there's 2.5pt
+            // of room above and below it (measured in Word).
+            let share = shape.attr("o:hrpct").and_then(|v| v.parse::<f32>().ok()).map_or(1.0, |v| (v / 1000.0).min(1.0));
+            let rule = HorizontalRule {
+                share: (share > 0.0).then_some(share),
+                align: match shape.attr("o:hralign") {
+                    Some("center") => Align::Center,
+                    Some("right") => Align::Right,
+                    _ => Align::Left,
+                },
+                shaded: on("o:hrstd") && !on("o:hrnoshade"),
+            };
+            let cx = css_emu(&style, "width").unwrap_or(0).max(0);
+            let cy = css_emu(&style, "height").unwrap_or(50 * 12_700).max(0);
+            let mut part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), false, false);
+            part.effects.rule = Some(rule);
+            return Some(Drawing { cx, cy, anchor: None, parts: vec![part], chart_data: None, pad: [0.0, 2.5, 0.0, 2.5], source_xml: c.to_xml().into() });
+        }
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
             let (x2, y2) = shape.attr("to").and_then(parse_pair_emu)?;
