@@ -204,6 +204,8 @@ pub struct ShapeEffects {
     /// VML WordArt whose text is drawn as outlines with the shape's paint.
     pub text_path: Option<Arc<TextPath>>,
     pub line_dash: LineDash,
+    /// Dashes and gaps of its own (`a:custDash`), in line widths, instead of `line_dash`.
+    pub dashes: Option<Arc<[f32]>>,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
     pub shadow: Option<ShapeShadow>,

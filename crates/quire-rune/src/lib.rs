@@ -595,11 +595,12 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 if c.stroke
                     && let Some(l) = part.line
                 {
-                    if part.effects.line_dash == LineDash::Solid {
-                        sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l));
-                    } else {
-                        for seg in quire_layout::geom::dash_polyline(&c.points, c.closed, part.effects.line_dash, lw) {
-                            sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
+                    match quire_layout::geom::outline_dashes(&c.points, c.closed, &part.effects, lw) {
+                        None => sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l)),
+                        Some(dashes) => {
+                            for seg in dashes {
+                                sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
+                            }
                         }
                     }
                     if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
