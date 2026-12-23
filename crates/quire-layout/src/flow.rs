@@ -2140,6 +2140,8 @@ fn layout_unpaged_impl(
             Block::Table(t) if in_cell && t.props.float.is_some() => {
                 // A floating table in a cell sits against the cell's box (Word maps page and
                 // margin anchors to it) and the cell's text wraps around it.
+                // It starts below the space after the paragraph before it (measured in Word).
+                y += std::mem::take(&mut pending_after);
                 let pt = units::twips_to_pt;
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 let f = tl.float.as_ref().expect("float");

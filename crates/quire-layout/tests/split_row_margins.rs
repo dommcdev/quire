@@ -56,3 +56,29 @@ fn a_least_height_is_between_the_margins() {
     assert_eq!(pages[0].len(), 6);
     assert!((pages[1][2] - (5.0 + 40.0 + 10.0)).abs() < 0.05, "{pages:?}");
 }
+
+/// A floating table in a cell starts below the space after the paragraph before it, as does the
+/// text after it.
+#[test]
+fn a_floating_table_in_a_cell_is_below_the_space_after() {
+    let mut d = Document::default();
+    let line = |text: &str, after: i32| {
+        let mut p = Paragraph::new(text, Arc::default());
+        p.props.line = Some(LineSpacing::Exact(200));
+        p.props.space_after = Some(after);
+        Block::para(p)
+    };
+    let mut float = Table::new(1, 1, 2000, Arc::default());
+    float.props.float = Some(TableFloat { x: 0, y: 0, x_align: None, y_align: None, h_anchor: AnchorRel::Column, v_anchor: AnchorRel::Paragraph, dist: [0; 4] });
+    float.rows[0].cells[0].blocks = vec![line("t", 0)];
+    let mut t = Table::new(1, 1, 6000, Arc::default());
+    t.rows[0].cells[0].blocks = vec![line("p", 200), Block::Table(Arc::new(float)), line("n", 0)];
+    d.body = vec![Block::Table(Arc::new(t)), line("after", 0)];
+    let l = Engine::new().layout(&d);
+    let y = |text: &str| l.pages[0].items.iter().find_map(|i| match i {
+        Item::Para(p) if p.layout.shaped.text.starts_with(text) => Some(p.oy + p.layout.lines[0].top),
+        _ => None,
+    }).unwrap();
+    assert!((y("n") - y("p") - 20.0).abs() < 0.05, "{} {}", y("n"), y("p"));
+    assert!((y("t") - y("p") - 20.0).abs() < 1.0, "{} {}", y("t"), y("p"));
+}
