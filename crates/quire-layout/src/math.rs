@@ -37,11 +37,15 @@ pub struct MathBox {
     pub after: f32,
     /// The italic correction of its last letter: room before what isn't a letter, not yet in `w`.
     corr: f32,
-    /// Whether it begins with a letter, digit or operator of a run, which that room isn't kept
-    /// before (it is before operators in Word, by 0.3 pt at 11 pt).
+    /// Whether it begins with a letter, digit or binary operator, which that room isn't kept
+    /// before (it is before binary operators in Word, by 0.3 pt at 11 pt).
     letter: bool,
     /// The point accents are centred on, where it isn't the middle.
     accent: Option<f32>,
+    /// Whether it's between tall fences, which has it kept apart like a fraction.
+    tall: bool,
+    /// Whether it's a root around a fraction, which is kept apart from what comes after it only.
+    after_root: bool,
 }
 
 impl MathBox {
@@ -49,12 +53,12 @@ impl MathBox {
         self.parts.extend(other.parts.into_iter().map(|(x, y, p)| (x + dx, y + dy, p)));
     }
 
-    /// Appends `b` to the right, on the same baseline.
     /// Counts the room from `y` down as ink, though nothing is drawn there (see [`layout`]).
     fn keep(&mut self, y: f32, h: f32) {
         self.parts.push((0.0, y, Piece::Rule(0.0, h)));
     }
 
+    /// Appends `b` to the right, on the same baseline.
     fn push_right(&mut self, b: MathBox, gap: f32) {
         let x = self.w + gap + if b.letter { 0.0 } else { self.corr };
         if self.parts.is_empty() {
@@ -78,6 +82,21 @@ struct Node {
 }
 
 impl Node {
+    /// Whether it's shown, rather than properties or bookmarks.
+    fn is_content(&self) -> bool {
+        !(self.name.ends_with("Pr") || self.name == "w:bookmarkStart" || self.name == "w:bookmarkEnd")
+    }
+
+    /// A run's text.
+    fn run_text(&self) -> String {
+        self.children.iter().filter(|c| c.name == "m:t").map(|c| c.text.as_str()).collect()
+    }
+
+    /// Whether this run is ordinary text (`m:nor`).
+    fn is_normal(&self) -> bool {
+        self.child("m:rPr").and_then(|p| p.child("m:nor")).is_some()
+    }
+
     fn child(&self, n: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.name == n)
     }
@@ -219,15 +238,100 @@ fn math_alphabet(s: &str, style: &str, script: Option<&str>) -> String {
         .collect()
 }
 
-/// Binary operators take medium space (4/18 em); relations take thick space (5/18 em).
-fn operator_space(c: char) -> Option<f32> {
-    if "=<>≤≥≠→←⇒⇔∈∉≈≡∝∼≅⊂⊃⊆⊇".contains(c) {
-        Some(5.0 / 18.0)
-    } else if "+−-×÷±∓∪∩∧∨·⋅∙".contains(c) {
-        Some(4.0 / 18.0)
-    } else {
-        None
+/// What a symbol or structure is to its neighbours, which gives the space between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Class {
+    /// The end of a row (an equation, an argument).
+    #[default]
+    Edge,
+    Ord,
+    Open,
+    Close,
+    Slash,
+    Punct,
+    Relation,
+    Binary,
+    /// A plus or minus, which is binary or unary.
+    Sign,
+    Unary,
+    /// A fraction, function or sum.
+    Inner,
+    Dots,
+}
+
+fn class(c: char) -> Class {
+    match c {
+        '+' | '-' | '−' | '–' | '—' | '±' | '∓' => Class::Sign,
+        '×' | '÷' | '·' | '⋅' | '∙' | '*' | '∗' | '⋆' | '∘' | '∪' | '∩' | '∧' | '∨' | '∔' | '∖' | '≀' | '⊌'..='⊎' | '⊓' | '⊔' | '⊕'..='⊝' => Class::Binary,
+        '=' | '<' | '>' | '†' | '‡' | '∝' | '∶' | '∷' | '⋮' | '⋰' | '⋱' => Class::Relation,
+        '\u{2190}'..='\u{21FF}' | '\u{27F0}'..='\u{27FF}' | '\u{2900}'..='\u{297F}' | '∈'..='∍' | '∣'..='∦' | '∴' | '∵' | '∻'..='⊋' | '⊏'..='⊒' | '⊢'..='⊩' | '⊲'..='⊵' => Class::Relation,
+        ',' | ';' | ':' | '.' => Class::Punct,
+        '(' | '[' | '{' | '⟨' | '⌈' | '⌊' | '√' => Class::Open,
+        ')' | ']' | '}' | '⟩' | '⌉' | '⌋' => Class::Close,
+        '/' | '\\' => Class::Slash,
+        '…' | '⋯' => Class::Dots,
+        _ => Class::Ord,
     }
+}
+
+/// The space between neighbours, in ems (measured in Word). Signs are resolved.
+fn space(left: Class, right: Class) -> f32 {
+    use Class::*;
+    const THIN: f32 = 1.0 / 6.0;
+    match (left, right) {
+        (Edge, _) | (_, Edge) => 0.0,
+        (Punct, _) | (Dots, Close) => THIN,
+        (Inner | Dots, Punct) => THIN,
+        (Open | Slash, _) | (_, Close | Punct) => 0.0,
+        (Relation | Binary, Relation | Binary) | (Unary, Relation) => 0.0,
+        (Relation, _) | (_, Relation) => 5.0 / 18.0,
+        (Dots, Binary) => THIN,
+        (Binary, _) | (_, Binary) => 4.0 / 18.0,
+        (Inner | Dots, Unary) | (Unary, Unary) => 0.0,
+        (Inner | Dots, _) | (_, Inner | Dots) => THIN,
+        _ => 0.0,
+    }
+}
+
+/// A sign between `prev` and `next` is binary, but unary after an operator, a comma or what opens,
+/// and before a relation, a comma or what closes. Others are what they are.
+fn resolve(prev: Class, c: Class, next: Class) -> Class {
+    use Class::*;
+    match c {
+        Sign if matches!(prev, Edge | Open | Slash | Punct | Relation | Binary) || matches!(next, Relation | Close | Punct) => Unary,
+        Sign => Binary,
+        c => c,
+    }
+}
+
+/// The class of the structure `n`.
+fn structure(n: &Node) -> Class {
+    match n.name.as_str() {
+        "m:f" | "m:func" | "m:nary" | "m:groupChr" => Class::Inner,
+        "m:sSup" | "m:sSub" | "m:sSubSup" => {
+            // (A relation with scripts still is one.)
+            let base = n.child("m:e").map(|e| e.all_text()).unwrap_or_default();
+            let mut chars = base.trim().chars();
+            match (chars.next().map(class), chars.next()) {
+                (Some(Class::Relation), None) => Class::Relation,
+                _ => Class::Ord,
+            }
+        }
+        _ => Class::Ord,
+    }
+}
+
+/// The class of what comes first in `nodes`.
+fn first_class(nodes: &[Node]) -> Class {
+    for n in nodes.iter().filter(|n| n.is_content()) {
+        if n.name != "m:r" {
+            return structure(n);
+        }
+        if let Some(c) = n.run_text().chars().find(|c| !c.is_whitespace()) {
+            return if n.is_normal() { Class::Ord } else { class(c) };
+        }
+    }
+    Class::Edge
 }
 
 pub(crate) struct MathCx<'a> {
@@ -242,6 +346,9 @@ pub(crate) struct MathCx<'a> {
     pub inline: bool,
     /// Radicands and denominators use the lower superscript shift of cramped math style.
     cramped: bool,
+    /// What comes before and after the part of a row being laid out.
+    prev: Class,
+    next: Class,
     /// Whether this is part of a displayed fraction, where another is as compact as in text but its
     /// letters are full size (measured in Word).
     nested: bool,
@@ -372,16 +479,11 @@ impl MathCx<'_> {
     /// A run of math text. Its `w:rPr` sets its size and colour: the size is the run's at the
     /// equation's own level, so a script or fraction part of it scales the same way (Word's
     /// superscript of an 11 pt run is 8 pt).
-    fn run(&mut self, r: &Node, size: f32, first: bool) -> MathBox {
-        let text: String = r.children.iter().filter(|c| c.name == "m:t").map(|c| c.text.as_str()).collect();
-        self.run_segment(r, &text, size, first)
-    }
-
-    fn run_segment(&mut self, r: &Node, text: &str, size: f32, first: bool) -> MathBox {
+    fn run_segment(&mut self, r: &Node, text: &str, size: f32) -> MathBox {
         let level = size / self.base.size;
         let size = run_size(r).map_or(size, |points| points * level);
         let saved_color = r.child("w:rPr").and_then(|p| p.wval("w:color")).and_then(Rgb::from_hex).map(|c| std::mem::replace(&mut self.base.color, c));
-        let out = self.run_text(r, text, size, first, level < 1.0);
+        let out = self.run_text(r, text, size, level < 1.0);
         if let Some(c) = saved_color {
             self.base.color = c;
         }
@@ -389,69 +491,127 @@ impl MathCx<'_> {
     }
 
     /// A run of math text: variables in italic, operators spaced.
-    fn run_text(&mut self, r: &Node, text: &str, size: f32, first: bool, reduced: bool) -> MathBox {
+    fn run_text(&mut self, r: &Node, text: &str, size: f32, reduced: bool) -> MathBox {
         let rpr = r.child("m:rPr");
-        let sty = rpr.and_then(|p| p.val("m:sty")).unwrap_or(if rpr.and_then(|p| p.child("m:nor")).is_some() { "p" } else { "i" });
+        let normal = r.is_normal();
+        let sty = rpr.and_then(|p| p.val("m:sty")).unwrap_or(if normal { "p" } else { "i" });
         let plain = sty == "p" || sty == "b";
         let bold = sty == "b" || sty == "bi";
         let script = rpr.and_then(|p| p.val("m:scr"));
+        if normal {
+            if text.trim().is_empty() {
+                return self.text(text, size, false, bold);
+            }
+            let gap = if reduced { 0.0 } else { space(self.prev, Class::Ord) * size };
+            self.prev = Class::Ord;
+            let mut out = MathBox::default();
+            let b = self.text(text, size, false, bold);
+            out.push_right(b, gap);
+            return out;
+        }
         let mut out = MathBox::default();
         let mut buf = String::new();
         let mut accent = None;
-        let mut flush = |cx: &mut MathCx, buf: &mut String, out: &mut MathBox| {
+        // (The space before what's in the buffer.)
+        let mut lead = 0.0;
+        let mut flush = |cx: &mut MathCx, buf: &mut String, lead: &mut f32, out: &mut MathBox| {
             if !buf.is_empty() {
-                let t = if plain && script != Some("double-struck") { buf.replace('-', "−") } else { math_alphabet(buf, sty, script) };
+                let t = if plain && script != Some("double-struck") { buf.clone() } else { math_alphabet(buf, sty, script) };
                 let b = cx.text(&t, size, false, bold);
                 accent = b.accent;
-                out.push_right(b, 0.0);
+                out.push_right(b, std::mem::take(lead));
                 buf.clear();
             }
         };
-        for (i, c) in text.chars().enumerate() {
-            if let Some(space) = operator_space(c) {
-                flush(self, &mut buf, &mut out);
-                // A sign at the start of an expression is unary: no space around it.
-                let unary = first && i == 0 && matches!(c, '-' | '−' | '+' | '±' | '∓');
-                let space = if reduced { 0.0 } else { space * size };
-                let before = if first && i == 0 { 0.0 } else { space };
-                let mut op = self.text(&if c == '-' { '−' } else { c }.to_string(), size, false, bold);
-                op.letter = true;
-                out.push_right(op, before);
-                if !unary {
-                    out.w += space;
+        // A colon between spaces is a ratio.
+        let text = text.replace(" : ", "∶");
+        let chars: Vec<char> = text.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            let next = chars[i + 1..].iter().find(|c| !c.is_whitespace()).map_or(self.next, |&c| class(c));
+            if c.is_whitespace() {
+                // (A single one after a comma is the comma's own.)
+                let own = self.prev == Class::Punct && i > 0 && class(chars[i - 1]) == Class::Punct && chars.get(i + 1).is_none_or(|c| !c.is_whitespace()) && next != Class::Edge;
+                if !own {
+                    flush(self, &mut buf, &mut lead, &mut out);
+                    let b = self.text(&c.to_string(), size, false, bold);
+                    out.push_right(b, 0.0);
                 }
-            } else {
+                continue;
+            }
+            let digit = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
+            let mut kind = class(c);
+            // A point or comma in a number is part of it.
+            if matches!(c, '.' | ',') && digit(Some(i + 1)) && (digit(i.checked_sub(1)) || c == '.' && self.prev != Class::Ord) {
+                kind = Class::Ord;
+            }
+            let kind = resolve(self.prev, kind, next);
+            let gap = if reduced { 0.0 } else { space(self.prev, kind) * size };
+            let c = match c {
+                '-' | '–' | '—' => '−',
+                '*' => '∗',
+                '\'' => '′',
+                '…' if matches!(self.prev, Class::Binary | Class::Relation) => '⋯',
+                c => c,
+            };
+            self.prev = kind;
+            // Letters, digits and some signs aren't kept apart from the letter before them.
+            let letter = kind == Class::Ord && (c.is_alphanumeric() || "%&#@′\"∂∇∞∅∠°$".contains(c));
+            if letter {
+                if gap > 0.0 {
+                    flush(self, &mut buf, &mut lead, &mut out);
+                    lead = gap;
+                }
                 buf.push(c);
+            } else {
+                flush(self, &mut buf, &mut lead, &mut out);
+                let mut b = self.text(&c.to_string(), size, false, bold);
+                b.letter |= kind == Class::Binary;
+                out.push_right(b, gap);
             }
         }
-        flush(self, &mut buf, &mut out);
+        flush(self, &mut buf, &mut lead, &mut out);
         out.accent = text.chars().nth(1).is_none().then_some(accent).flatten();
         out
+    }
+
+    /// A structure in a row, with the space before it.
+    fn structure(&mut self, n: &Node, size: f32, out: &mut MathBox) {
+        let around = (self.prev, self.next);
+        let b = self.node(n, size);
+        let kind = if b.tall { Class::Inner } else { structure(n) };
+        (self.prev, self.next) = around;
+        let gap = if size < self.base.size { 0.0 } else { space(self.prev, kind) * size };
+        self.prev = if b.after_root { Class::Inner } else { kind };
+        out.push_right(b, gap);
     }
 
     /// Children laid side by side (an `m:e`, `m:num`, `m:oMath`, …).
     fn row(&mut self, n: &Node, size: f32) -> MathBox {
         let mut out = MathBox { asc: size * 0.7, desc: size * 0.2, ..Default::default() };
-        let mut first = true;
-        let mut prev_nary = false;
         let mut accent = None;
-        for c in &n.children {
-            if c.name.ends_with("Pr") || c.name == "m:ctrlPr" || c.name == "w:rPr" || c.name == "w:bookmarkStart" || c.name == "w:bookmarkEnd" {
-                continue;
+        let mut sum = false;
+        let around = (std::mem::take(&mut self.prev), self.next);
+        for (i, c) in n.children.iter().enumerate().filter(|(_, c)| c.is_content()) {
+            let alone = out.parts.is_empty();
+            self.next = first_class(&n.children[i + 1..]);
+            if c.name == "m:r" {
+                let b = self.run_segment(c, &c.run_text(), size);
+                accent = if alone { b.accent } else { None };
+                out.push_right(b, 0.0);
+            } else {
+                let mut b = MathBox::default();
+                self.structure(c, size, &mut b);
+                accent = None;
+                if alone && b.parts.len() == 1 {
+                    accent = b.accent;
+                }
+                out.push_right(b, 0.0);
             }
-            // Word adds a thin space (1/6 em) after an `m:nary` operand before a following run
-            // (unless the next run begins with a spaced binary/relation operator).
-            let starts_with_op = c.name == "m:r"
-                && c.all_text().chars().next().is_some_and(|ch| operator_space(ch).is_some());
-            let gap = if prev_nary && !starts_with_op { size / 6.0 } else { 0.0 };
-            let b = self.node(c, size, first);
-            accent = if first { b.accent } else { None };
-            first = false;
-            prev_nary = c.name == "m:nary" && c.child("m:e").is_some_and(|e| !e.children.is_empty());
-            out.push_right(b, gap);
+            sum = c.name == "m:nary" && c.child("m:e").is_some_and(|e| !e.children.is_empty());
         }
+        (self.prev, self.next) = around;
         out.accent = accent;
-        out.after = if prev_nary { size / 6.0 } else { 0.0 };
+        out.after = if sum { size / 6.0 } else { 0.0 };
         out
     }
 
@@ -486,7 +646,7 @@ impl MathCx<'_> {
             let size = match c.name.as_str() {
                 "m:m" | "m:eqArr" => {
                     // (These have a line's height of their own.)
-                    let own = self.node(c, self.base.size, true);
+                    let own = self.node(c, self.base.size);
                     out = (out.0.max(own.asc), out.1.max(own.desc));
                     continue;
                 }
@@ -502,6 +662,11 @@ impl MathCx<'_> {
         let mut b = n.child(name).map(|c| self.row(c, size)).unwrap_or_default();
         (b.w, b.letter, b.after) = (b.w + b.corr, false, 0.0);
         b
+    }
+
+    /// Like [`Self::sub`], for what something else goes around: the room after it is its own.
+    fn inside(&mut self, n: &Node, name: &str, size: f32) -> MathBox {
+        MathBox { corr: 0.0, ..self.sub(n, name, size) }
     }
 
     fn cramped_sub(&mut self, n: &Node, name: &str, size: f32) -> MathBox {
@@ -641,12 +806,12 @@ impl MathCx<'_> {
         b
     }
 
-    fn node(&mut self, n: &Node, size: f32, first: bool) -> MathBox {
+    fn node(&mut self, n: &Node, size: f32) -> MathBox {
         let axis = size * 0.286;
         // The second script level is about 60% of the full-size equation (80% of the first).
         let script = size * if size < self.base.size { 0.81 } else { 0.73 };
         match n.name.as_str() {
-            "m:r" => self.run(n, size, first),
+            "m:r" => self.run_segment(n, &n.run_text(), size),
             "m:f" => {
                 let kind = n.child("m:fPr").and_then(|p| p.val("m:type")).unwrap_or("bar");
                 let csz = self.ctrl_size(n, "m:fPr", size);
@@ -661,10 +826,13 @@ impl MathCx<'_> {
                 self.nested = nested;
                 let display = display && !nested;
                 if kind == "lin" {
-                    let mut b = num;
+                    let mut b = MathBox { corr: 0.0, ..num };
+                    // (A fraction slash, drawn as the like one of the font in its place.)
                     let slash = self.text("/", csz, false, false);
-                    b.push_right(slash, csz * 0.05);
-                    b.push_right(den, csz * 0.05);
+                    let room = csz * 0.56 - slash.w;
+                    b.push_right(slash, room / 2.0);
+                    b.push_right(den, room / 2.0);
+                    b.corr = 0.0;
                     return b;
                 }
                 if kind == "skw" {
@@ -684,8 +852,7 @@ impl MathCx<'_> {
                 }
                 let bar = csz * 0.065;
                 let gap = csz * if display { 0.127 } else { 0.065 };
-                let pad = csz * 0.1;
-                let w = num.w.max(den.w) + pad * 2.0;
+                let w = num.w.max(den.w);
                 let mut b = MathBox { w, ..Default::default() };
                 let (num_asc, num_desc) = self.ink(&num);
                 let (den_asc, den_desc) = self.ink(&den);
@@ -700,7 +867,7 @@ impl MathCx<'_> {
                 b.add(num, (w - nw) / 2.0, num_y);
                 b.add(den, (w - dw) / 2.0, den_y);
                 if kind != "noBar" {
-                    b.parts.push((pad / 2.0, -f_axis - bar / 2.0, Piece::Rule(w - pad, bar)));
+                    b.parts.push((0.0, -f_axis - bar / 2.0, Piece::Rule(w, bar)));
                 }
                 b
             }
@@ -710,7 +877,9 @@ impl MathCx<'_> {
                 let csz = self.ctrl_size(n, "m:radPr", size);
                 let deg = if hide { MathBox::default() } else { self.sub(n, "m:deg", size * 0.5) };
                 let e = self.cramped_sub(n, "m:e", size);
-                self.radical(e, deg, csz, size < self.base.size)
+                let mut b = self.radical(e, deg, csz, size < self.base.size);
+                b.after_root = n.child("m:e").is_some_and(|e| e.children.iter().any(|c| c.name == "m:f"));
+                b
             }
             "m:nary" => {
                 let pr = n.child("m:naryPr");
@@ -908,7 +1077,8 @@ impl MathCx<'_> {
                 let size = self.ctrl_size(n, "m:dPr", size);
                 let axis = size * 0.286;
                 let need = (ink_asc - axis).max(ink_desc + axis) * 2.0 - size * 0.365;
-                let half = FENCES.iter().map(|h| h * size).find(|&h| h >= need).unwrap_or(need) / 2.0;
+                let step = FENCES.iter().position(|h| h * size >= need).unwrap_or(FENCES.len());
+                let half = FENCES.get(step).map_or(need, |h| h * size) / 2.0;
                 let line_ascent = inner.asc.min(ink_asc + size * INK_TOP);
                 // (Half a fence's line is outside its points.)
                 let rim = (size * 0.055).max(0.6) / 2.0;
@@ -922,8 +1092,9 @@ impl MathCx<'_> {
                     if grow && half > size * 0.55
                         && let Some(d) = stretchy_fence(c, axis + half - rim, half - axis - rim, size)
                     {
-                        let x = b.w;
-                        b.w += d.w;
+                        let w = fence_width(c, step).map_or(d.w, |w| w * size);
+                        let x = b.w + (w - d.w) / 2.0;
+                        b.w += w;
                         b.asc = b.asc.max(d.asc + rim + size * INK_TOP).max(line_ascent);
                         b.desc = b.desc.max(d.desc + rim);
                         b.add(d, x, 0.0);
@@ -937,16 +1108,19 @@ impl MathCx<'_> {
                         _ => 0.0,
                     };
                     let (asc, desc) = (d.asc - dy, d.desc + dy);
-                    let x = b.w;
-                    b.w += d.w;
+                    let w = fence_width(c, if grow { step } else { 0 }).map_or(d.w, |w| w * size);
+                    let x = b.w + (w - d.w) / 2.0;
+                    b.w += w;
                     b.asc = b.asc.max(asc);
                     b.desc = b.desc.max(desc);
                     b.add(d, x, dy);
                 };
                 delim(self, &beg, &mut b);
-                b.push_right(inner, size * 0.03);
-                b.w += size * 0.03;
+                let corr = inner.corr;
+                b.push_right(inner, 0.0);
+                (b.w, b.corr) = (b.w + corr, 0.0);
                 delim(self, &end, &mut b);
+                b.tall = grow && step >= 2;
                 b
             }
             "m:func" => {
@@ -957,7 +1131,7 @@ impl MathCx<'_> {
                     let fb = if f.children.iter().all(|c| c.name == "m:r") { self.text(&name, size, false, false) } else { self.row(f, size) };
                     b.push_right(fb, 0.0);
                 }
-                let e = self.sub(n, "m:e", size);
+                let e = self.inside(n, "m:e", size);
                 b.push_right(e, size * 0.17);
                 b
             }
@@ -968,7 +1142,7 @@ impl MathCx<'_> {
             }
             "m:bar" => {
                 let top = n.child("m:barPr").and_then(|p| p.val("m:pos")).is_some_and(|v| v == "top");
-                let mut b = self.sub(n, "m:e", size);
+                let mut b = self.inside(n, "m:e", size);
                 let (asc, desc) = self.ink(&b);
                 let (gap, lw) = (size * BAR.0, size * BAR.1);
                 if top {
@@ -1007,7 +1181,10 @@ impl MathCx<'_> {
             "m:groupChr" => self.group_chr(n, size, script, axis),
             "m:m" => {
                 let csz = self.ctrl_size(n, "m:mPr", size);
-                let rows: Vec<Vec<MathBox>> = n.children.iter().filter(|c| c.name == "m:mr").map(|r| r.children.iter().filter(|c| c.name == "m:e").map(|e| self.row(e, size)).collect()).collect();
+                let rows: Vec<Vec<MathBox>> = n.children.iter().filter(|c| c.name == "m:mr").map(|r| r.children.iter().filter(|c| c.name == "m:e").map(|e| {
+                    let b = self.row(e, size);
+                    MathBox { w: b.w + b.corr, corr: 0.0, ..b }
+                }).collect()).collect();
                 self.grid(rows, csz, true)
             }
             "m:eqArr" => {
@@ -1028,18 +1205,20 @@ impl MathCx<'_> {
                     self.grid(rows, csz, false)
                 }
             }
-            "m:box" => self.sub(n, "m:e", size),
+            "m:box" => self.inside(n, "m:e", size),
             "m:borderBox" => {
                 let pr = n.child("m:borderBoxPr");
                 let flag = |k: &str| pr.and_then(|p| p.val(k)).is_some_and(|v| v == "1" || v == "on" || v == "true");
-                let e = self.sub(n, "m:e", size);
+                let e = self.inside(n, "m:e", size);
                 let lw = (size * 0.05).max(0.5);
-                let pad = size * 0.1;
+                // (A side without a line has no room for one.)
+                let pad = |hidden: &str| if flag(hidden) { 0.0 } else { size * 0.235 };
+                let (left, right) = (pad("m:hideLeft"), pad("m:hideRight"));
                 let (asc, desc) = self.ink(&e);
                 let (asc, desc) = (asc + size * BAR.0 + lw / 2.0, desc + size * BAR.0 + lw / 2.0);
-                let w = e.w + pad * 2.0;
+                let w = e.w + left + right;
                 let mut b = MathBox { w, asc: e.asc.max(asc), desc: e.desc.max(desc), ..Default::default() };
-                b.add(e, pad, 0.0);
+                b.add(e, left, 0.0);
                 if !flag("m:hideTop") {
                     b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [w, -asc]], lw)));
                 }
@@ -1343,25 +1522,32 @@ impl MathCx<'_> {
     /// Splits an `m:eqArr` row at `&` alignment markers in its runs into alignment columns.
     fn eq_arr_row(&mut self, e: &Node, size: f32) -> Vec<MathBox> {
         let mut cols = vec![MathBox::default()];
-        let mut first = true;
-        for c in &e.children {
+        let around = (std::mem::take(&mut self.prev), self.next);
+        for (k, c) in e.children.iter().enumerate().filter(|(_, c)| c.is_content()) {
+            let after = first_class(&e.children[k + 1..]);
             if c.name == "m:r" {
-                let text = c.all_text();
-                for (i, segment) in text.split('&').enumerate() {
+                let text = c.run_text();
+                let segments: Vec<&str> = text.split('&').collect();
+                for (i, segment) in segments.iter().enumerate() {
                     if i > 0 {
                         cols.push(MathBox::default());
                     }
                     if !segment.is_empty() {
-                        let b = self.run_segment(c, segment, size, first);
+                        self.next = segments[i + 1..].iter().flat_map(|s| s.chars()).find(|c| !c.is_whitespace()).map_or(after, class);
+                        let b = self.run_segment(c, segment, size);
                         cols.last_mut().unwrap().push_right(b, 0.0);
-                        first = false;
                     }
                 }
-            } else if !c.name.ends_with("Pr") {
-                let b = self.node(c, size, first);
+            } else {
+                self.next = after;
+                let mut b = MathBox::default();
+                self.structure(c, size, &mut b);
                 cols.last_mut().unwrap().push_right(b, 0.0);
-                first = false;
             }
+        }
+        (self.prev, self.next) = around;
+        for b in &mut cols {
+            b.w += std::mem::take(&mut b.corr);
         }
         cols
     }
@@ -1507,6 +1693,21 @@ fn stretchy_group_chr(ch: &str, target_w: f32, size: f32, top: bool) -> Option<(
     Some((MathBox { w, asc: 0.0, desc: h, parts, display_align: None, ..Default::default() }, is_arrow))
 }
 
+/// How wide Cambria Math's fence `ch` is in its height `step` of [`FENCES`], in ems (measured in Word).
+fn fence_width(ch: &str, step: usize) -> Option<f32> {
+    let widths = match ch {
+        "(" | ")" => [0.408, 0.444, 0.492, 0.576, 0.612, 0.684, 0.732, 0.756],
+        "[" | "]" => [0.348, 0.36, 0.372, 0.384, 0.396, 0.408, 0.42, 0.348],
+        "{" | "}" => [0.384, 0.384, 0.384, 0.492, 0.396, 0.588, 0.648, 0.684],
+        "|" => [0.312, 0.312, 0.324, 0.324, 0.336, 0.336, 0.348, 0.348],
+        "‖" | "||" => [0.528, 0.528, 0.552, 0.6, 0.576, 0.624, 0.66, 0.66],
+        "⟨" | "⟩" => [0.36, 0.36, 0.36, 0.384, 0.384, 0.42, 0.42, 0.42],
+        "⌊" | "⌋" | "⌈" | "⌉" => [0.348, 0.36, 0.372, 0.384, 0.396, 0.408, 0.42, 0.348],
+        _ => return None,
+    };
+    Some(widths[step.min(7)])
+}
+
 /// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
 fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
     let top = -asc;
@@ -1608,20 +1809,16 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
         base.line_size = size;
     }
     let size = base.size;
-    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false, nested: false };
-    let mut b = cx.node(&root, size, true);
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false };
+    let mut b = cx.node(&root, size);
     if displayed && let Some(extent) = cx.extent(&root, &b) {
         (b.asc, b.desc) = extent;
     }
     b.parts.retain(|(_, _, p)| !matches!(p, Piece::Rule(w, _) if *w == 0.0));
-    // A little room either side of a displayed one, as Word leaves.
-    let pad = if displayed { size * 0.02 } else { 0.0 };
-    b.after = b.corr + (b.after - pad * 2.0).max(0.0);
+    b.after += b.corr;
     if !displayed {
         b.w += b.corr;
     }
-    b.parts.iter_mut().for_each(|p| p.0 += pad);
-    b.w += pad * 2.0;
     if displayed {
         let jc = root.child("m:oMathParaPr").and_then(|p| p.val("m:jc")).unwrap_or("center");
         b.display_align = Some(match jc {
