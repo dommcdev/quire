@@ -20,9 +20,80 @@ pub struct RowOut {
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
     /// How the row's edges change at a page break (tables in the body).
-    pub parted: Option<Box<Parted>>,
+    pub parted: Option<Arc<Parted>>,
     /// Objects of its cells that are placed on the page.
     pub(crate) outside: Vec<Outside>,
+    /// The height a page break can't part, from its top.
+    pub(crate) whole: f32,
+    /// The rows of the tables in its cells.
+    pub(crate) inner: Vec<InnerRow>,
+}
+
+/// A row of a table in a cell, which a page break parts as it does the rows of one in the text
+/// (measured in Word).
+#[derive(Clone)]
+pub(crate) struct InnerRow {
+    /// The cell it's in, and how many tables are between the two.
+    pub cell: u32,
+    pub depth: usize,
+    /// Its place in the outer row.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub whole: f32,
+    pub margins: (f32, f32),
+    pub first: bool,
+    pub parted: Arc<Parted>,
+}
+
+impl InnerRow {
+    /// The rows of table `tl`, placed at `x` and `y`, and those in them.
+    pub fn of(tl: &TableOut, x: f32, mut y: f32) -> Vec<InnerRow> {
+        let w = tl.edges.last().copied().unwrap_or(0.0);
+        let mut out = Vec::new();
+        for (ri, row) in tl.rows.iter().enumerate() {
+            if let Some(parted) = &row.parted {
+                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, parted: parted.clone() });
+                out.extend(row.inner.iter().map(|r| InnerRow { depth: r.depth + 1, x: r.x + x, y: r.y + y, ..r.clone() }));
+            }
+            y += row.height;
+        }
+        out
+    }
+
+    /// Whether a page break at `y` in the outer row is in it, right below it or right above it.
+    pub fn parts_at(&self, y: f32) -> bool {
+        self.y < y - 0.01 && self.y + self.h > y + 0.01
+    }
+
+    pub fn closes_at(&self, y: f32) -> bool {
+        !self.parted.last && (self.y + self.h - y).abs() <= 0.01
+    }
+
+    pub fn opens_at(&self, y: f32) -> bool {
+        !self.first && (self.y - y).abs() <= 0.01
+    }
+
+    /// The room its margin and border take above and below a page break at `y`.
+    pub fn around(&self, y: f32) -> (f32, f32) {
+        let p = &self.parted;
+        if self.parts_at(y) {
+            (self.margins.1 + p.close_w, self.margins.0 + p.open_w)
+        } else if self.closes_at(y) {
+            (p.close_w, 0.0)
+        } else if self.opens_at(y) {
+            (0.0, (p.open_w - p.top_w).max(0.0))
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// Whether a page break at `y` falls between it and the row before, whose border `line` is.
+    pub fn parts_from(&self, y: f32, line: [f32; 3]) -> bool {
+        let [x, at, w] = line;
+        self.opens_at(y) && at >= y - 0.01 && at <= y + self.parted.top_w.max(0.01) && x + w / 2.0 > self.x && x + w / 2.0 < self.x + self.w
+    }
 }
 
 /// A page ends with the table's bottom border below its last row, and the next starts with the
@@ -58,8 +129,9 @@ impl RowOut {
             Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
             it => table_offset(doc, it, 0.0, by),
         };
+        let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new() })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner })
     }
 }
 
@@ -379,7 +451,9 @@ pub(crate) fn layout_table(
     let was_in_cell = std::mem::replace(&mut eng.in_cell, true);
     let was_fixed = std::mem::replace(&mut eng.fixed_columns, t.props.fixed_layout);
     let was_outside = if path.len() > 1 { eng.outside.take() } else { None };
+    let was_inner = std::mem::take(&mut eng.inner);
     let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame, style_before);
+    eng.inner = was_inner;
     if path.len() > 1 {
         eng.outside = was_outside;
     }
@@ -620,6 +694,7 @@ fn layout_table_inner(
             let (ml, mr) = pads[ri][ci];
             let mut items = Vec::new();
             let mut fixed_items = Vec::new();
+            let mut inner = Vec::new();
             let mut content_h = 0.0;
             let mut turned = None;
             let (cond, styled) = &styled[ri][ci];
@@ -677,6 +752,11 @@ fn layout_table_inner(
                         [before, after],
                         (ml, cw - sep_l - sep_r),
                     );
+                    inner = std::mem::take(&mut eng.inner);
+                    for r in &mut inner {
+                        r.cell = ci as u32;
+                        r.x += col_x[col] + sep_l + ml;
+                    }
                     items = items
                         .iter()
                         .map(|it| table_offset(doc, it, col_x[col] + sep_l + ml, mt))
@@ -700,6 +780,7 @@ fn layout_table_inner(
                 span,
                 items,
                 fixed_items,
+                inner,
                 content_h,
                 v_merge: cell.props.v_merge,
                 v_align: cell.props.v_align,
@@ -821,7 +902,8 @@ fn layout_table_inner(
         let mut lines = Vec::new();
         // For a page break above or below the row.
         let (mut open, mut close, mut others) = (Vec::new(), Vec::new(), Vec::new());
-        let paged = story == Story::Body && path.len() == 1 && cell_sp.is_none();
+        let mut inner = Vec::new();
+        let paged = story == Story::Body && cell_sp.is_none();
         for (ci, c) in cells.iter().enumerate() {
             // Height of the merged block this cell starts (for shading and vertical alignment).
             let mut span_h = row_h;
@@ -920,6 +1002,7 @@ fn layout_table_inner(
                     };
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
                     items.extend(c.fixed_items.iter().cloned());
+                    inner.extend(c.inner.iter().map(|r| InnerRow { y: r.y + c.mt + dy, ..r.clone() }));
                 }
                 // Diagonal cell borders (`w:tl2br`, `w:tr2bl`) rendered as vector line shapes.
                 for (diag, down) in [(c.diag_down, true), (c.diag_up, false)] {
@@ -1154,7 +1237,7 @@ fn layout_table_inner(
         }
         let parted = paged.then(|| {
             let widest = |f: &dyn Fn(&CellOut) -> Option<Border>| cells.iter().map(|c| edge_w(f(c))).fold(0.0f32, f32::max);
-            Box::new(Parted {
+            Arc::new(Parted {
                 open,
                 open_w: widest(&|c| c.borders.top.or(borders.top)),
                 close,
@@ -1168,6 +1251,13 @@ fn layout_table_inner(
         items.extend(lines);
         out.push(RowOut {
             margins: row_margins[ri],
+            whole: match t.rows[ri].props.height {
+                _ if t.rows[ri].props.cant_split => row_h,
+                Some((_, HeightRule::Exact)) => row_h,
+                Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1),
+                None => 0.0,
+            },
+            inner,
             height: row_h,
             header: t.rows[ri].props.header,
             kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),
@@ -1203,6 +1293,7 @@ struct CellOut {
     span: usize,
     items: Vec<Item>,
     fixed_items: Vec<Item>,
+    inner: Vec<InnerRow>,
     content_h: f32,
     v_merge: VMerge,
     v_align: VAlign,

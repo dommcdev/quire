@@ -7,7 +7,7 @@ use quire_model::symbols;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaLayout};
-use crate::table::{compound, edge_width};
+use crate::table::{InnerRow, compound, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
@@ -2177,6 +2177,9 @@ fn layout_unpaged_impl(
                 } else {
                     items
                 };
+                if cell.is_some() {
+                    eng.inner.extend(InnerRow::of(&tl, x, y0));
+                }
                 let mut ry = y0;
                 for row in &tl.rows {
                     for it in &row.items {
@@ -2193,6 +2196,9 @@ fn layout_unpaged_impl(
                 y += pending_after;
                 pending_after = 0.0;
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
+                if cell.is_some() {
+                    eng.inner.extend(InnerRow::of(&tl, tl.x, y));
+                }
                 for row in &tl.rows {
                     for it in &row.items {
                         items.push(table_offset(doc, it, tl.x, y));
@@ -2318,16 +2324,56 @@ fn row_blocks(doc: &Document, row: &crate::table::RowOut, cell_depth: usize) -> 
         }
         keep = g.keep_next;
     }
+    // In a table in a cell, a row's borders and margins go with its first and last lines, and its
+    // least height is one part.
+    for r in row.inner.iter().rev() {
+        let (top, bottom) = (r.y, r.y + r.h);
+        let within = |b: &(u32, f32, f32)| b.0 == r.cell && b.1 > top - EPS && b.2 < bottom + EPS;
+        let Some(at) = out.iter().position(within) else { continue };
+        let lowest = out.iter().filter(|b| within(b)).map(|b| b.2).fold(top, f32::max);
+        let mut whole = (r.cell, top, top + r.whole);
+        for b in out.iter_mut().filter(|b| within(b)) {
+            if b.2 > lowest - EPS {
+                b.2 = bottom;
+            }
+        }
+        // What starts in the first part is in it.
+        let mut first = true;
+        out.retain(|b| {
+            let in_it = within(b) && (std::mem::take(&mut first) || b.1 < whole.2 - EPS);
+            if in_it {
+                whole.2 = whole.2.max(b.2);
+            }
+            !in_it
+        });
+        out.insert(at, whole);
+    }
+    // The end of a cell after a table takes no room.
+    if !row.inner.is_empty() {
+        out.retain(|b| b.1 < row.height - row.margins.1 - EPS);
+    }
     out
 }
 
+/// The room the margins and borders of the rows of tables in the cells take above and below a page
+/// break at `y` in the row, those in `depth` tables or more.
+fn inner_around(row: &crate::table::RowOut, y: f32, depth: usize) -> (f32, f32) {
+    let mut sum = (0.0, 0.0);
+    for d in depth..=row.inner.iter().map(|r| r.depth).max().unwrap_or(0) {
+        let widest = row.inner.iter().filter(|r| r.depth == d).map(|r| r.around(y)).fold((0.0f32, 0.0f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+        sum = (sum.0 + widest.0, sum.1 + widest.1);
+    }
+    sum
+}
+
 /// The space needed for the first remaining block in each cell.
-fn table_row_first_lines_height(blocks: &[(u32, f32, f32)], from: f32) -> Option<f32> {
+fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32, f32)], from: f32) -> Option<f32> {
     let mut seen_cell = None;
     let mut height: Option<f32> = None;
     for &(cell, top, bottom) in blocks {
         if seen_cell != Some(cell) && top >= from - EPS {
-            height = Some(height.map_or(bottom - from, |h| h.max(bottom - from)));
+            let need = bottom - from + inner_around(row, bottom, 0).0;
+            height = Some(height.map_or(need, |h| h.max(need)));
             seen_cell = Some(cell);
         }
     }
@@ -2341,7 +2387,7 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
         return row.height;
     }
     // (Below the lines goes the row's bottom margin; its height is for the text between margins.)
-    let mut start = table_row_first_lines_height(&row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1);
+    let mut start = table_row_first_lines_height(row, &row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1);
     let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h) + row.margins.0 + row.margins.1);
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
@@ -4900,28 +4946,58 @@ impl<'a> Paginator<'a> {
                         } else {
                             (self.bottom - self.y).max(24.0)
                         };
-                        let space = (space - lead).max(EPS);
+                        let inner_lead = if cut_y > EPS { inner_around(row, cut_y, 0).1 } else { 0.0 };
+                        let space = (space - lead - inner_lead).max(EPS);
                         let goes_on = remaining_h + closing > space + EPS;
                         let space = if goes_on && space > close_w + margin_b + EPS { space - close_w - margin_b } else { space };
                         let mut slice_h = remaining_h.min(space);
                         // A line never splits across pages (Word), nor lines kept together: what
                         // the cut would cross moves to the next page, unless it starts this one.
-                        let cut = cut_y + slice_h;
-                        if slice_h < remaining_h - EPS
-                            && let Some(top) = blocks.iter().filter(|&&(_, lt, lb)| lt < cut - EPS && lb > cut + EPS).map(|&(_, lt, _)| lt).reduce(f32::min)
-                            && top - cut_y > EPS
-                        {
-                            slice_h = top - cut_y;
+                        let mut inner_tail = 0.0;
+                        if slice_h < remaining_h - EPS {
+                            let up = |cut: f32| blocks.iter().filter(|&&(_, lt, lb)| lt < cut - EPS && lb > cut + EPS).map(|&(_, lt, _)| lt).reduce(f32::min).filter(|top| top - cut_y > EPS);
+                            slice_h = up(cut_y + slice_h).map_or(slice_h, |top| top - cut_y);
+                            // Rows of tables in its cells close above the cut too.
+                            loop {
+                                inner_tail = inner_around(row, cut_y + slice_h, 0).0;
+                                let over = slice_h + inner_tail - space;
+                                if over <= EPS || slice_h - over <= EPS {
+                                    break;
+                                }
+                                slice_h -= over;
+                                slice_h = up(cut_y + slice_h).map_or(slice_h, |top| top - cut_y);
+                            }
                         }
                         let y_lo = cut_y;
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
-                        let tail = if slice_h < remaining_h - EPS { margin_b } else { 0.0 };
+                        let tail = if slice_h < remaining_h - EPS { margin_b + inner_tail } else { 0.0 };
                         // How far what goes on over the part's top and bottom reaches into its margins.
-                        let reach = |y: f32, h: f32| (if y < y_lo - EPS { lead } else { 0.0 }, if y + h > y_hi + EPS { tail } else { 0.0 });
-                        self.y += lead;
+                        let reach = |x: f32, y: f32, h: f32| {
+                            let (goes_up, goes_on) = (y < y_lo - EPS, y + h > y_hi + EPS);
+                            if !goes_up && !goes_on || row.inner.is_empty() {
+                                return (if goes_up { lead } else { 0.0 }, if goes_on { tail } else { 0.0 });
+                            }
+                            let holds = |r: &&InnerRow| x > r.x - 3.0 && x < r.x + r.w + 3.0 && y > r.y - EPS && y + h < r.y + r.h + EPS;
+                            let depth = row.inner.iter().filter(holds).map(|r| r.depth).max();
+                            let part = |all: f32, inner: f32| if depth.is_some() { inner } else { all };
+                            let d = depth.unwrap_or(0);
+                            (if goes_up { part(lead, 0.0) + inner_around(row, y_lo, d).1 } else { 0.0 }, if goes_on { part(tail, inner_around(row, y_hi, d).0) } else { 0.0 })
+                        };
+                        self.y += lead + inner_lead;
+                        let goes_on = slice_h < remaining_h - EPS;
+                        for r in &row.inner {
+                            let (ends, starts) = (r.around(y_hi), r.around(y_lo));
+                            let edge = |s: &mut Self, lines: &[Item], y: f32| lines.iter().for_each(|it| s.push(table_offset(doc, it, s.col_x + tx.get() + r.x, y)));
+                            if goes_on && (r.parts_at(y_hi) || r.closes_at(y_hi)) {
+                                edge(self, &r.parted.close, self.y + slice_h + ends.0 - r.parted.close_w);
+                            }
+                            if cut_y > EPS && (r.parts_at(y_lo) || r.opens_at(y_lo)) {
+                                edge(self, &r.parted.open, self.y - starts.1);
+                            }
+                        }
                         let ends = |y: f32| if y >= row.height - close_w - EPS { more } else { 0.0 };
                         for it in &row.items {
                             match it {
@@ -4951,7 +5027,7 @@ impl<'a> Paginator<'a> {
                                     let ry0 = y.max(y_lo);
                                     let ry1 = (y + h).min(y_hi);
                                     if ry1 > ry0 + EPS {
-                                        let (up, down) = reach(*y, *h);
+                                        let (up, down) = reach(*x, *y, *h);
                                         self.push(Item::Rect { x: self.col_x + tx.get() + x, y: self.y + (ry0 - y_lo) - up, w: *w, h: ry1 - ry0 + up + down + ends(y + h), color: *color });
                                     }
                                 }
@@ -4960,11 +5036,11 @@ impl<'a> Paginator<'a> {
                                         let ly0 = y.max(y_lo);
                                         let ly1 = (y + h).min(y_hi);
                                         if ly1 > ly0 + EPS {
-                                            let (lead, down) = reach(*y, *h);
+                                            let (lead, down) = reach(*x, *y, *h);
                                             let up = lead + if ly0 <= y_lo { opened_h } else { 0.0 };
                                             self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + down + ends(y + h), color: *color, style: *style });
                                         }
-                                    } else if *y >= y_lo - EPS && *y <= y_hi + EPS {
+                                    } else if *y >= y_lo - EPS && *y <= y_hi + EPS && !row.inner.iter().any(|r| goes_on && r.parts_from(y_hi, [*x, *y, *w]) || cut_y > EPS && r.parts_from(y_lo, [*x, *y, *w])) {
                                         self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style });
                                     }
                                 }
@@ -4993,7 +5069,7 @@ impl<'a> Paginator<'a> {
                             let mut next_h = 0.0;
                             if inline_header {
                                 extra = notes_h(self, eng);
-                                next_h = table_row_first_lines_height(&blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead;
+                                next_h = table_row_first_lines_height(row, &blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead + inner_around(row, cut_y, 0).1;
                             }
                             header_omitted = repeat_header(self, ri, next_h, extra);
                             if self.y == seg_top && let Some(p) = &tl.rows[ri].parted {
