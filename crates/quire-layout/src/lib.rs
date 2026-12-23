@@ -148,7 +148,8 @@ pub struct Page {
 }
 
 /// A body table's grid on a page, for resizing columns: page, table path, top and bottom of the
-/// rows on this page, column edges (page x), and points per twip of the model's grid.
+/// rows on this page, column edges (page x, left to right), points per twip of the model's grid,
+/// and whether the columns run from right to left.
 #[derive(Clone, Debug)]
 pub struct TableBox {
     pub page: u32,
@@ -157,6 +158,18 @@ pub struct TableBox {
     pub bottom: f32,
     pub edges: Vec<f32>,
     pub scale: f32,
+    pub rtl: bool,
+}
+
+impl TableBox {
+    /// The columns' widths as laid out (twips), the first column's first.
+    pub fn widths(&self) -> Vec<i32> {
+        let mut w: Vec<i32> = self.edges.windows(2).map(|w| ((w[1] - w[0]) / self.scale.max(1e-6)).round() as i32).collect();
+        if self.rtl {
+            w.reverse();
+        }
+        w
+    }
 }
 
 /// One shape part's text, laid out on the page upright and unscaled: drawn stretched by

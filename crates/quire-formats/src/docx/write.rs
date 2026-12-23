@@ -633,6 +633,9 @@ fn tblpr_xml(t: &TableProps) -> String {
     if let Some(s) = &t.style {
         k.push(("w:tblStyle", format!("<w:tblStyle w:val=\"{}\"/>", escape(s))));
     }
+    if let Some(on) = t.bidi {
+        k.push(("w:bidiVisual", if on { "<w:bidiVisual/>" } else { "<w:bidiVisual w:val=\"0\"/>" }.into()));
+    }
     k.push(("w:tblW", width_xml("w:tblW", t.width)));
     if let Some(a) = t.align {
         let v = match a {

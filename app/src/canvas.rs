@@ -140,7 +140,7 @@ fn page_el(app: &App, i: usize) -> El {
     crate::comments::highlights(app, i, k, &mut kids);
     // Table column edges: a resize cursor, and the guide while dragging.
     for t in app.layout.tables.iter().filter(|t| t.page as usize == i) {
-        for e in t.edges.iter().skip(1) {
+        for (_, e) in movable_edges(t) {
             kids.push(el().absolute(e * k - 3.0, t.top * k).size(6.0, ((t.bottom - t.top) * k).max(1.0)).cursor(Cursor::ResizeColumn));
         }
     }
@@ -868,19 +868,30 @@ fn drag_box(d: &crate::state::ImgDrag, px: f32, py: f32, keep_ratio: bool) -> (f
     (x, y, w, hh)
 }
 
+/// A table's column edges but the one it starts at, with their numbers from the left.
+fn movable_edges(t: &quire_layout::TableBox) -> impl Iterator<Item = (usize, &f32)> {
+    let fixed = if t.rtl { t.edges.len().saturating_sub(1) } else { 0 };
+    t.edges.iter().enumerate().filter(move |(n, _)| *n != fixed)
+}
+
 /// Moves edge `n` of a table's grid to page x `x`: the columns either side of it change.
 fn resize_column(s: &mut App, tb: &quire_layout::TableBox, n: usize, x: f32, tx: &mut Tx) {
     let d_pt = x - tb.edges[n];
     if d_pt.abs() < 0.5 {
         return;
     }
-    let d = (d_pt / tb.scale.max(1e-6)).round() as i32;
+    let mut d = (d_pt / tb.scale.max(1e-6)).round() as i32;
     s.ed.now = s.now;
     s.ed.checkpoint(EditKind::Other);
     let Some(t) = s.ed.doc.table_mut(Story::Body, &tb.path) else { return };
     let ncols = tb.edges.len() - 1;
+    // Count from the first column's side.
+    let n = if tb.rtl { ncols - n } else { n };
+    if tb.rtl {
+        d = -d;
+    }
     // Start from what's drawn where the file's grid is something else.
-    let drawn: Vec<i32> = tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect();
+    let drawn: Vec<i32> = tb.widths();
     if t.grid.len() != ncols || t.grid.iter().zip(&drawn).any(|(g, d)| (g - d).abs() > 5) {
         t.grid = drawn;
     }
@@ -1010,7 +1021,7 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 let (px, py) = (d.x / k, d.y / k);
                 let reach = 4.0 / k;
                 let hit = s.layout.tables.iter().filter(|t| t.page as usize == i && py >= t.top && py <= t.bottom).find_map(|t| {
-                    t.edges.iter().enumerate().skip(1).find(|(_, e)| (px - **e).abs() <= reach).map(|(n, e)| (t.clone(), n, *e))
+                    movable_edges(t).find(|(_, e)| (px - **e).abs() <= reach).map(|(n, e)| (t.clone(), n, *e))
                 });
                 if let Some((tb, n, e)) = hit {
                     s.col_drag = Some((tb, n, e));
@@ -1098,7 +1109,7 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
         Phase::Move => {
             if let Some((tb, n, _)) = s.col_drag.take() {
                 // Between the neighbouring edges, keeping columns at least a quarter inch.
-                let lo = tb.edges[n - 1] + 18.0;
+                let lo = if n > 0 { tb.edges[n - 1] + 18.0 } else { f32::MIN };
                 let hi = tb.edges.get(n + 1).map_or(f32::MAX, |e| e - 18.0);
                 let x = (d.x / s.k()).clamp(lo, hi.max(lo));
                 s.col_drag = Some((tb, n, x));

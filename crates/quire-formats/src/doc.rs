@@ -285,6 +285,10 @@ struct Pap {
     cell_mar: Margins,
     gap_half: Option<i32>,
     tbl_jc: Option<Align>,
+    /// That's from sprmTJc, not sprmTJc90.
+    tbl_jc_logical: bool,
+    /// The columns run from right to left (sprmTFBiDi).
+    tbl_bidi: bool,
     tbl_width: Option<TblWidth>,
     /// A positioned (floating) table: sprmTPc, sprmTDxaAbs/TDyaAbs and distances from text.
     tbl_float: Option<TableFloat>,
@@ -692,7 +696,9 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     }
                 })
             }
+            0x560B | 0x5664 => p.tbl_bidi = u16_at(s.arg, 0) != 0,
             0x5400 | 0x548A => {
+                p.tbl_jc_logical = s.op == 0x548A;
                 p.tbl_jc = Some(match u16_at(s.arg, 0) {
                     1 => Align::Center,
                     2 => Align::Right,
@@ -1804,6 +1810,12 @@ impl Ctx<'_> {
                 left: first.cell_mar.left.or(Some(gap)),
                 right: first.cell_mar.right.or(Some(gap)),
             };
+            // sprmTJc90 says which side of the page, `w:jc` where the columns start.
+            let align = |p: &Pap| match p.tbl_jc {
+                Some(Align::Right) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Left),
+                Some(Align::Left) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Right),
+                jc => jc,
+            };
             let mut t = Table {
                 props: TableProps {
                     borders: Some(first.tbl_borders.unwrap_or_default()),
@@ -1811,7 +1823,8 @@ impl Ctx<'_> {
                     // (A nested table's place its border.)
                     indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { cell_margins.left.unwrap_or(0) }),
                     cell_margins,
-                    align: first.tbl_jc,
+                    align: align(first),
+                    bidi: first.tbl_bidi.then_some(true),
                     width: first.tbl_width.unwrap_or_default(),
                     float: first.tbl_float.clone(),
                     // DOCX keeps tblpPr verbatim in `extra`: write what the sprms said.
@@ -1863,7 +1876,7 @@ impl Ctx<'_> {
                         ..b
                     });
                 }
-                row.props.align = pap.tbl_jc;
+                row.props.align = align(&pap);
                 if let (Some(&a), Some(&b)) = (cb.first(), cb.last()) {
                     row.props.grid_before = col(a) as u16;
                     row.props.grid_after = (grid_x.len().saturating_sub(1)).saturating_sub(col(b)) as u16;

@@ -1936,7 +1936,7 @@ pub fn table_grid(s: &App, story: Story, tpath: &Path) -> Vec<i32> {
     if t.grid.len() == ncols {
         return t.grid.clone();
     }
-    s.layout.tables.iter().find(|tb| &tb.path == tpath).map(|tb| tb.edges.windows(2).map(|w| ((w[1] - w[0]) / tb.scale.max(1e-6)).round() as i32).collect()).unwrap_or_default()
+    s.layout.tables.iter().find(|tb| &tb.path == tpath).map(|tb| tb.widths()).unwrap_or_default()
 }
 
 fn open_table_dialog(s: &mut App, tx: &mut Tx) {

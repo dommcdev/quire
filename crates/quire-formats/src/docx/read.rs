@@ -1518,7 +1518,7 @@ impl Reader<'_> {
 
     fn read_tblpr(&self, e: &El) -> TableProps {
         let mut t = TableProps::default();
-        const KNOWN: &[&str] = &["w:tblStyle", "w:tblW", "w:jc", "w:tblInd", "w:tblBorders", "w:tblCellMar", "w:tblLayout", "w:shd", "w:tblLook"];
+        const KNOWN: &[&str] = &["w:tblStyle", "w:tblW", "w:jc", "w:tblInd", "w:tblBorders", "w:tblCellMar", "w:tblLayout", "w:bidiVisual", "w:shd", "w:tblLook"];
         for c in e.elements() {
             match c.name.as_str() {
                 "w:tblStyle" => t.style = c.val().map(Into::into),
@@ -1531,6 +1531,7 @@ impl Reader<'_> {
                 }
                 "w:tblCellMar" => t.cell_margins = read_margins(c),
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
+                "w:bidiVisual" => t.bidi = Some(c.on()),
                 "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name),
                 "w:tblLook" => t.look = Some(c.to_xml().into()),
                 "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,

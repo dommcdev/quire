@@ -1126,6 +1126,8 @@ pub struct TableProps {
     pub cell_spacing: Option<Twips>,
     pub cell_margins: Margins,
     pub fixed_layout: bool,
+    /// The columns run from right to left (`w:bidiVisual`).
+    pub bidi: Option<bool>,
     /// Kept for round-trip: Word doesn't show it.
     pub shading: Option<Rgb>,
     /// `w:tblLook` flags kept for round-trip and conditional formatting.
