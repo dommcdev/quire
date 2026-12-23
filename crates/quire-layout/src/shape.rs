@@ -709,7 +709,17 @@ impl Shaper {
                 }
             }
         }
-        let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &para.mark);
+        // A right-to-left mark has the complex script font and size too (measured in Word).
+        let mut mark_props = para.mark.clone();
+        let c = doc.styles.resolve_char(style_at(text.len()), &mark_props);
+        if c.rtl == Some(true) {
+            let props = Arc::make_mut(&mut mark_props);
+            props.size = c.cs_size.or(c.size);
+            if let Some(font) = c.fonts.cs {
+                (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
+            }
+        }
+        let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &mark_props);
         let mark_style = intern(mark_st);
         if self.upright && para.text.chars().any(stands_upright) {
             for (r, run) in std::mem::take(&mut segs) {
@@ -935,7 +945,8 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern)), r.clone());
+                b.push(StyleProperty::FontFeatures(word_features(st.kern, false)), r.clone());
+                complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
                     StyleProperty::FontFamily(family_stack(st.family)),
                     r.clone(),
@@ -1251,6 +1262,7 @@ impl Shaper {
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
+        complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         for line in self.layout.lines() {
@@ -1305,6 +1317,7 @@ impl Shaper {
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
+        complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         self.layout
@@ -1778,14 +1791,30 @@ impl Shaper {
 }
 
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
-/// ligatures unless asked (`w14:ligatures`, not modelled), unlike shaping engines' defaults.
-fn word_features(kern: bool) -> parley::FontFeatures<'static> {
-    parley::FontFeatures::Source(if kern { "\"liga\" 0, \"clig\" 0".into() } else { "\"kern\" 0, \"liga\" 0, \"clig\" 0".into() })
+/// ligatures unless asked (`w14:ligatures`, not modelled), but for `complex` scripts, unlike
+/// shaping engines' defaults.
+fn word_features(kern: bool, complex: bool) -> parley::FontFeatures<'static> {
+    parley::FontFeatures::Source(
+        match (kern, complex) {
+            (true, false) => "\"liga\" 0, \"clig\" 0",
+            (false, false) => "\"kern\" 0, \"liga\" 0, \"clig\" 0",
+            (true, true) => "\"liga\" 1",
+            (false, true) => "\"kern\" 0, \"liga\" 1",
+        }
+        .into(),
+    )
+}
+
+/// Arabic isn't written without its ligatures (lam and alef).
+fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    for (at, part) in text[range.clone()].match_indices(is_complex_script) {
+        b.push(StyleProperty::FontFeatures(word_features(st.kern, true)), range.start + at..range.start + at + part.len());
+    }
 }
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
-        (false, kern) => word_features(kern),
+        (false, kern) => word_features(kern, false),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));

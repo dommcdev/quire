@@ -1791,8 +1791,9 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 continue;
             }
             match &mut cur {
-                // (Spaces ending the line aren't part of what's drawn right to left.)
-                Some(f) if f.rtl && c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && k != trim_end && (f.x - xs[k] - advs[k]).abs() <= slack => {
+                // (Spaces ending the line aren't part of what's drawn right to left, nor are stretched
+                // ones, whose room is on their left.)
+                Some(f) if f.rtl && c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && k != trim_end && !(breaks_frag && c.kind == Kind::Space) && (f.x - xs[k] - advs[k]).abs() <= slack => {
                     f.bytes.end = c.end;
                     f.w += f.x - xs[k];
                     f.x = xs[k];
