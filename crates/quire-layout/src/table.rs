@@ -77,7 +77,7 @@ pub(crate) struct TurnedText {
     margins: [f32; 4],
     dir: TextDirection,
     v_align: VAlign,
-    ground: Option<Rgb>,
+    ink: Rgb,
 }
 
 impl TurnedText {
@@ -95,13 +95,13 @@ impl TurnedText {
             _ => (270.0, mb, left),
         };
         let mut text = Vec::new();
-        let ground = std::mem::replace(&mut eng.shaper.ground, self.ground);
+        let ink = std::mem::replace(&mut eng.shaper.ink, self.ink);
         eng.shaper.vertical = true;
         eng.shaper.upright = self.dir == TextDirection::TbRlV;
         let content_h = layout_unpaged(eng, doc, &self.blocks, story, &self.path, (h - mt - mb).max(1.0), &mut self.before.clone(), page_info, None, &mut text);
         eng.shaper.vertical = false;
         eng.shaper.upright = false;
-        eng.shaper.ground = ground;
+        eng.shaper.ink = ink;
         // The far side's margin doesn't count, and before Word 2013 lines that don't fit stick out
         // past both sides of a centered cell, where they're cut off (measured in Word).
         let spare = w - across - content_h;
@@ -858,7 +858,7 @@ fn layout_table_inner(
     let mut row_margins = Vec::new();
     // Each row's exceptions replace the table's borders side by side (measured in Word).
     let tables: Vec<Borders> = t.rows.iter().map(|r| over(r.props.borders, &borders)).collect();
-    let ground = eng.shaper.ground;
+    let ink = eng.shaper.ink;
     for (ri, row) in t.rows.iter().enumerate() {
         let borders = tables[ri];
         let mut cells = Vec::new();
@@ -882,7 +882,7 @@ fn layout_table_inner(
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             let shading = cell.props.shading.or(cond.shading).flatten();
             let shade_pattern = if cell.props.shading.is_some() { cell.props.shade_pattern } else { cond.shade_pattern };
-            eng.shaper.ground = shading.or(ground);
+            eng.shaper.ink = shading.map_or(ink, crate::shape::ink_on);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
                 prefix.push(numbers.map_or(ri as u32, |n| n[ri]));
@@ -990,7 +990,7 @@ fn layout_table_inner(
             });
             col += span;
         }
-        eng.shaper.ground = ground;
+        eng.shaper.ink = ink;
         // Turned text runs along whatever height the row's other cells give it. A row of nothing
         // else is one line high (measured in Word).
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
@@ -1147,7 +1147,7 @@ fn layout_table_inner(
                         margins: [c.mt, c.ml, c.mb, c.mr],
                         dir: c.text_dir,
                         v_align: c.v_align,
-                        ground: c.shading.or(ground),
+                        ink: c.shading.map_or(ink, crate::shape::ink_on),
                     };
                     items.push(text.item(eng, doc, story, page_info, span_h.max(1.0), if k == nrows { last_bottom_w } else { 0.0 }));
                     hold(items.len() - 1..items.len(), Fit::Turned(Box::new(text)));
@@ -1897,7 +1897,17 @@ fn autofit_columns(
                     cw.min = cw.min.max(h + pad);
                     cw.max = cw.max.max(h + pad);
                 }
-                for b in blocks.iter().filter(|_| cell.props.text_dir == TextDirection::Horizontal) {
+                let mut skip = 0;
+                for (bi, b) in blocks.iter().enumerate().filter(|_| cell.props.text_dir == TextDirection::Horizontal) {
+                    if bi < skip {
+                        continue;
+                    }
+                    let run_in = crate::flow::run_in(doc, blocks, bi, true).map(|(p, last)| {
+                        skip = last + 1;
+                        eng.joined = Some((p.rev, blocks[bi..=last].to_vec()));
+                        Block::para(p)
+                    });
+                    let b = run_in.as_ref().unwrap_or(b);
                     match b {
                         Block::Table(nt) => {
                             let (min, max) = nested_width(eng, doc, nt, &counter, page_info, page_w);

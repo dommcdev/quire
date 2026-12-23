@@ -10,6 +10,9 @@ use quire_model::*;
 
 use crate::fonts::{FontSystem, LineMetrics};
 
+/// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
+const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
+
 /// Font effects drawn with the glyphs (Word's text effects).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEffects {
@@ -346,6 +349,8 @@ pub enum ObjBox {
 pub struct Shaped {
     /// Byte offsets of subsequent body paragraphs joined by hidden marks.
     pub(crate) joins: Vec<usize>,
+    /// The line spacing of each paragraph of those, the first one too.
+    pub(crate) join_spacing: Vec<LineSpacing>,
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
     pub clusters: Vec<Cluster>,
@@ -412,9 +417,8 @@ pub struct Shaper {
     pub vertical: bool,
     /// And East Asian letters in it stay upright.
     pub upright: bool,
-    /// The colour of what's behind the text being laid out: the cell, text box or page. Automatic
-    /// text on a dark one is white.
-    pub ground: Option<Rgb>,
+    /// The colour of automatic text, from what's behind it: the cell, text box or page.
+    pub ink: Rgb,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
@@ -445,10 +449,11 @@ fn run_width_scale(scale: Option<u16>) -> f32 {
     }
 }
 
-/// Whether automatic text is white on a colour (Word: on 606060 it's black, on 006000 and C00000
-/// white).
-pub(crate) fn is_dark(c: Rgb) -> bool {
-    0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32 <= 60.0
+/// The colour of automatic text on a colour: white on dark ones (Word: on 606060 it's black, on
+/// 006000 and C00000 white).
+pub(crate) fn ink_on(c: Rgb) -> Rgb {
+    let dark = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32 <= 60.0;
+    if dark { Rgb::WHITE } else { Rgb::BLACK }
 }
 
 impl Shaper {
@@ -459,7 +464,7 @@ impl Shaper {
             no_leading: false,
             vertical: false,
             upright: false,
-            ground: None,
+            ink: Rgb::BLACK,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
             metric_cache: Default::default(),
@@ -508,8 +513,7 @@ impl Shaper {
             Some(Color::Rgb(rgb)) => rgb,
             // On its own shading, else its paragraph's, else what's behind that; highlights don't
             // count (measured in Word).
-            _ if c.shading.or(self.ground).is_some_and(is_dark) => Rgb::WHITE,
-            _ => Rgb::BLACK,
+            _ => c.shading.map_or(self.ink, ink_on),
         };
         let highlight = match c.highlight {
             Some(Highlight::Rgb(h)) => Some(h),
@@ -596,6 +600,7 @@ impl Shaper {
         // Resolve each run (small caps split lowercase into a smaller uppercase style).
         let mut text = para.text.clone();
         let mut joins = Vec::new();
+        let mut join_spacing = Vec::new();
         let mut source_styles = Vec::new();
         let mut offset = 0;
         for block in input.sources {
@@ -604,6 +609,7 @@ impl Shaper {
                 joins.push(offset);
             }
             source_styles.push(doc.styles.para_style_id(&p.props));
+            join_spacing.push(doc.styles.resolve_para(&p.props, &doc.numbering).line.unwrap_or(LineSpacing::Multiple(1.0)));
             offset += p.text.len();
         }
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
@@ -706,7 +712,17 @@ impl Shaper {
                 }
             }
         }
-        let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &para.mark);
+        // A right-to-left mark has the complex script font and size too (measured in Word).
+        let mut mark_props = para.mark.clone();
+        let c = doc.styles.resolve_char(style_at(text.len()), &mark_props);
+        if c.rtl == Some(true) {
+            let props = Arc::make_mut(&mut mark_props);
+            props.size = c.cs_size.or(c.size);
+            if let Some(font) = c.fonts.cs {
+                (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
+            }
+        }
+        let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &mark_props);
         let mark_style = intern(mark_st);
         if self.upright && para.text.chars().any(stands_upright) {
             for (r, run) in std::mem::take(&mut segs) {
@@ -780,10 +796,19 @@ impl Shaper {
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
+                    // Where a paragraph run into another has its own fields numbered.
+                    let (mut rev, mut own) = (para.rev, k);
+                    for p in input.sources.iter().filter_map(Block::as_para) {
+                        rev = p.rev;
+                        if own < p.objects.len() {
+                            break;
+                        }
+                        own -= p.objects.len();
+                    }
                     let mut t = crate::fields::eval_field(
                         f,
-                        para.rev,
-                        k as u16,
+                        rev,
+                        own as u16,
                         input.field_state,
                         input.page_info,
                         false,
@@ -932,7 +957,8 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern)), r.clone());
+                b.push(StyleProperty::FontFeatures(word_features(st.kern, false)), r.clone());
+                complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
                     StyleProperty::FontFamily(family_stack(st.family)),
                     r.clone(),
@@ -1189,6 +1215,7 @@ impl Shaper {
             mark_width,
             upright: self.upright,
             joins,
+            join_spacing,
             text,
             clusters,
             styles,
@@ -1248,6 +1275,7 @@ impl Shaper {
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
+        complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         for line in self.layout.lines() {
@@ -1302,6 +1330,7 @@ impl Shaper {
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
+        complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         self.layout
@@ -1340,7 +1369,14 @@ impl Shaper {
         if curves.is_empty() || curves.iter().any(|c| c.len() < 2) {
             return None;
         }
-        let props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
+        let mut props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
+        // Any font Word doesn't have is Arial here, whatever the font table says of it.
+        if let Some(FontRef::Name(n)) = &props.fonts.ascii
+            && !quire_model::fonts::word_font(n)
+            && (NOT_WORDS.iter().any(|f| n.to_ascii_lowercase().starts_with(f) && !n.eq_ignore_ascii_case("Palatino Linotype")) || !self.fonts.word_has(n) && !self.fonts.is_installed(n))
+        {
+            Arc::make_mut(&mut props).fonts = Fonts::all("Arial");
+        }
         let mut style = self.draw_style(doc, None, &props).0;
         let set_size = std::mem::replace(&mut style.size, EM);
         /// A line's outlines (each glyph's own, with its place and advance), its ink from left to right and top to bottom, and
@@ -1768,14 +1804,30 @@ impl Shaper {
 }
 
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
-/// ligatures unless asked (`w14:ligatures`, not modelled), unlike shaping engines' defaults.
-fn word_features(kern: bool) -> parley::FontFeatures<'static> {
-    parley::FontFeatures::Source(if kern { "\"liga\" 0, \"clig\" 0".into() } else { "\"kern\" 0, \"liga\" 0, \"clig\" 0".into() })
+/// ligatures unless asked (`w14:ligatures`, not modelled), but for `complex` scripts, unlike
+/// shaping engines' defaults.
+fn word_features(kern: bool, complex: bool) -> parley::FontFeatures<'static> {
+    parley::FontFeatures::Source(
+        match (kern, complex) {
+            (true, false) => "\"liga\" 0, \"clig\" 0",
+            (false, false) => "\"kern\" 0, \"liga\" 0, \"clig\" 0",
+            (true, true) => "\"liga\" 1",
+            (false, true) => "\"kern\" 0, \"liga\" 1",
+        }
+        .into(),
+    )
+}
+
+/// Arabic isn't written without its ligatures (lam and alef).
+fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    for (at, part) in text[range.clone()].match_indices(is_complex_script) {
+        b.push(StyleProperty::FontFeatures(word_features(st.kern, true)), range.start + at..range.start + at + part.len());
+    }
 }
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
-        (false, kern) => word_features(kern),
+        (false, kern) => word_features(kern, false),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));

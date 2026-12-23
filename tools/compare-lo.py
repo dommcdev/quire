@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import os
+import signal
 import subprocess
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
@@ -15,23 +17,17 @@ def batch(names):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         docs = [Path(swarm.CORPUS) / n for n in names]
+        p = subprocess.Popen(
+            ["libreoffice", "-env:UserInstallation=" + (out / "profile").as_uri(),
+             "--headless", "--convert-to", "pdf:writer_pdf_Export", "--outdir", tmp, *docs],
+            stdout=subprocess.DEVNULL, start_new_session=True,
+        )
         try:
-            subprocess.run(
-                [
-                    "libreoffice",
-                    "-env:UserInstallation=" + (out / "profile").as_uri(),
-                    "--headless",
-                    "--convert-to",
-                    "pdf:writer_pdf_Export",
-                    "--outdir",
-                    tmp,
-                    *docs,
-                ],
-                stdout=subprocess.DEVNULL,
-                timeout=150,
-            )
+            p.wait(timeout=150)
         except subprocess.TimeoutExpired:
-            pass
+            # `libreoffice` is a launcher: killing only it leaves soffice.bin running.
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
         scores = {}
         for name, doc in zip(names, docs):
             pdf = out / (doc.stem + ".pdf")

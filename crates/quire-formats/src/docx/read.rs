@@ -47,7 +47,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_STYLES)
         && let Some(x) = pkg.xml(&t)
     {
-        doc.styles = Arc::new(r.read_styles(&x));
+        let mut styles = r.read_styles(&x);
+        // Styles kept up to date with those of the template (`w:linkStyles`) that aren't from
+        // another one get those of Word's own.
+        if settings_xml.as_ref().is_some_and(|s| s.child("w:linkStyles").is_some_and(|e| e.on()) && s.child("w:attachedTemplate").is_none()) {
+            styles = word_template_styles(styles, &r.theme);
+        }
+        doc.styles = Arc::new(styles);
     } else {
         doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
     }
@@ -744,6 +750,28 @@ fn word_default_chars(theme: &Theme) -> CharProps {
 /// `w:line="278"`, where 276 and 259 measure 1.15 and 1.08).
 fn word_default_para() -> ParaProps {
     ParaProps { space_after: Some(160), line: Some(LineSpacing::Multiple(278.0 / 240.0)), ..Default::default() }
+}
+
+/// `sheet` updated from Word's own template, which only has the default styles: the rest stay, as
+/// do the document's defaults (measured in Word).
+fn word_template_styles(sheet: StyleSheet, theme: &Theme) -> StyleSheet {
+    let mut styles = sheet.styles.clone();
+    for s in &mut styles {
+        match (s.kind, &*s.name) {
+            (StyleKind::Paragraph, "Normal") => {
+                s.chars = word_default_chars(theme);
+                s.para = ParaProps { space_before: Some(0), align: sheet.default_para.align.map(|_| Align::Left), ..word_default_para() };
+            }
+            (StyleKind::Table, "Normal Table") => {
+                s.chars = CharProps::default();
+                let cell_margins = Margins { left: Some(108), right: Some(108), top: Some(0), bottom: Some(0) };
+                s.table = Some(TableProps { cell_margins, ..Default::default() });
+                s.table_cond.clear();
+            }
+            _ => {}
+        }
+    }
+    StyleSheet::new(sheet.default_chars.clone(), sheet.default_para.clone(), styles)
 }
 
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
@@ -2630,7 +2658,7 @@ impl Reader<'_> {
         };
         let tstyle = vml_css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
+        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Arial".into());
         // Text goes between or along the lines of its type's path. What the type says of its text
         // holds for the shape's too: an arch's is kerned and fills it (measured in Word).
         let own = Self::vml_type(shape).and_then(|id| types.get(id));
@@ -2945,6 +2973,7 @@ impl Reader<'_> {
                 warp_adj: Vec::new(),
                 gradient,
                 gradient_blend: blend.unwrap_or_default(),
+                gradient_path: None,
                 text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 dashes: None,
@@ -2965,6 +2994,7 @@ impl Reader<'_> {
                 upright: Upright::WithInsets,
                 clip: None,
                 text_rect: None,
+                ink: None,
             };
 
             ShapePart {
@@ -3507,9 +3537,8 @@ impl Reader<'_> {
         // drawing an image. Only a top-level picture graphic does.
         let picture = container.find("a:graphicData")?.child("pic:pic")?;
         let blip = picture.child("pic:blipFill")?.child("a:blip")?;
-        let rid = blip.attr("r:embed").or_else(|| blip.attr("r:link"))?;
-        // A picture whose part is missing still takes its room, as in Word (it draws nothing).
-        let media = self.media_for(rid).unwrap_or_else(|| "".into());
+        // A picture whose part is missing, or that names none, still takes its room, as in Word.
+        let media = blip.attr("r:embed").or_else(|| blip.attr("r:link")).and_then(|rid| self.media_for(rid)).unwrap_or_else(|| "".into());
         let alt = container.child("wp:docPr").and_then(|dp| dp.attr("descr").or_else(|| dp.attr("title"))).filter(|s| !s.is_empty()).map(Into::into);
         let anchor = if anchored { self.read_anchor(container) } else { None };
         let crop = picture.find("a:srcRect").map_or([0.0; 4], |r| ["l", "t", "r", "b"].map(|n| (r.int(n).unwrap_or(0) as f32 / 100_000.0).clamp(-1.0, 0.99)));
@@ -3882,16 +3911,28 @@ impl Reader<'_> {
         self.dml_color(r, None)
     }
 
+    /// The width a shape's outline has, drawn or not: its own, else that of the theme's line style.
+    fn dml_line_width(&self, sp_pr: Option<&El>, style: Option<&El>) -> Option<f32> {
+        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
+        sp_pr.and_then(|p| p.child("a:ln")).and_then(width).or_else(|| {
+            let idx = style?.child("a:lnRef")?.int("idx")? as usize;
+            match &self.line_styles {
+                Some(l) => l.children_named("a:ln").take(idx).last().and_then(width),
+                // (Those of a document without a theme.)
+                None => Some([1.0, 1.5, 2.0][idx.checked_sub(1)?.min(2)]),
+            }
+        })
+    }
+
     /// Outline colour and width (points).
     fn dml_line(&self, sp_pr: Option<&El>, style: Option<&El>) -> (Option<u32>, f32) {
         let ln = sp_pr.and_then(|p| p.child("a:ln"));
-        let width = |l: &El| l.int("w").map(|w| w as f32 / 12_700.0);
         // The theme's one-based line style, or its last, gives the width and the shade of the
         // style's colour that the shape doesn't have itself (measured in Word).
         let r = style.and_then(|s| s.child("a:lnRef"));
         let idx = r.and_then(|r| r.int("idx")).unwrap_or(0) as usize;
         let themed = idx.checked_sub(1).and_then(|i| self.line_styles.as_ref()?.children_named("a:ln").take(i + 1).last());
-        let w = ln.and_then(width).or_else(|| themed.and_then(width));
+        let w = self.dml_line_width(sp_pr, style);
         if let Some(l) = ln {
             if l.child("a:noFill").is_some() {
                 return (None, 0.0);
@@ -3923,23 +3964,7 @@ impl Reader<'_> {
             Some((self.fill_styles.as_ref()?.elements().nth(idx)?, self.dml_color(r, None)))
         });
         if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
-            let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
-            let mut stops: Vec<(f32, u32)> = g
-                .find("a:gsLst")
-                .map(|l| {
-                    l.children_named("a:gs")
-                        .filter_map(|gs| {
-                            let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
-                            let col = self.dml_color(gs, placeholder)?;
-                            Some((pos.clamp(0.0, 1.0), col))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if stops.len() >= 2 {
-                eff.gradient = Some(LinearGradient { angle, stops });
-            }
+            (eff.gradient, eff.gradient_path) = dml_gradient(g, &|gs| self.dml_color(gs, placeholder));
         }
         if let Some(ln) = p.child("a:ln") {
             if let Some(d) = ln.child("a:prstDash") {
@@ -4141,6 +4166,14 @@ impl Reader<'_> {
                     part.effects.upright = Upright::InsideInsets;
                 }
             }
+            if sp.child("wps:txbx").is_some() {
+                part.effects.ink = style.and_then(|s| s.child("a:fontRef")).and_then(|f| self.dml_color(f, None)).map(|c| Rgb(c >> 8));
+                // Text keeps clear of an outline that isn't drawn too (measured in Word).
+                if part.line.is_none() {
+                    let width = self.dml_line_width(sp_pr, style).unwrap_or(0.0);
+                    part.insets = part.insets.map(|i| i + width / 2.0);
+                }
+            }
         }
         Some(part)
     }
@@ -4292,6 +4325,13 @@ impl Reader<'_> {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
                         parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, self.chart_line, self.word_2007));
+                        if let Some(sp) = cs.child("c:spPr").filter(|p| p.child("a:pattFill").is_some())
+                            && let Some(tile) = self.dml_image_fill(Some(sp))
+                            && let Some(ground) = parts.first_mut()
+                        {
+                            ground.image = Some(tile);
+                            ground.effects.picture = self.dml_picture(sp.child("a:pattFill").unwrap());
+                        }
                         chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
@@ -4832,6 +4872,28 @@ pub(super) fn vml_fraction(v: &str) -> Option<f32> {
     } else {
         v.parse::<f32>().ok()
     }
+}
+
+/// The colours of an `a:gradFill` along its line, or how it goes outwards (measured in Word, which
+/// draws circles from the middle whatever the file says).
+pub(super) fn dml_gradient(g: &El, color: &dyn Fn(&El) -> Option<u32>) -> (Option<LinearGradient>, Option<GradientPath>) {
+    let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
+    let stop = |gs: &El| Some(((gs.int("pos").unwrap_or(0) as f32 / 100_000.0).clamp(0.0, 1.0), color(gs)?));
+    let mut stops: Vec<(f32, u32)> = g.child("a:gsLst").map(|l| l.children_named("a:gs").filter_map(stop).collect()).unwrap_or_default();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if stops.len() < 2 {
+        return (None, None);
+    }
+    let path = g.child("a:path").map(|p| {
+        let to = |k: &str| p.child("a:fillToRect").and_then(|r| r.int(k)).map_or(0.0, |v| v as f32 / 100_000.0);
+        let at = [(to("l") + 1.0 - to("r")) / 2.0, (to("t") + 1.0 - to("b")) / 2.0];
+        match p.attr("path") {
+            Some("rect") => GradientPath::Box(at),
+            Some("shape") => GradientPath::Shape(at),
+            _ => GradientPath::Circle,
+        }
+    });
+    (Some(LinearGradient { angle, stops }), path)
 }
 
 fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<(LinearGradient, GradientBlend)> {

@@ -202,6 +202,8 @@ impl ShapePart {
 pub struct ShapeEffects {
     pub gradient: Option<LinearGradient>,
     pub gradient_blend: GradientBlend,
+    /// The gradient goes outwards instead of along a line.
+    pub gradient_path: Option<GradientPath>,
     /// The warp's named adjust values.
     pub warp_adj: Vec<(Arc<str>, i64)>,
     /// VML WordArt whose text is drawn as outlines with the shape's paint.
@@ -237,6 +239,8 @@ pub struct ShapeEffects {
     pub clip: Option<[f32; 4]>,
     /// The box of the text in a shape of custom paths, in fractions of the shape.
     pub text_rect: Option<[f32; 4]>,
+    /// The colour of its automatic text (the style's `a:fontRef`).
+    pub ink: Option<Rgb>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).
@@ -322,6 +326,15 @@ pub struct LinearGradient {
     pub angle: f32,
     /// Sorted stops `(position 0.0..=1.0, rgba 0xRRGGBBAA)`.
     pub stops: Vec<(f32, u32)>,
+}
+
+/// How a gradient goes outwards (`a:gradFill/a:path`): from the middle in circles to the corners of
+/// the box, or from a point (in shares of the box) in boxes or in outlines like the shape's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GradientPath {
+    Circle,
+    Box([f32; 2]),
+    Shape([f32; 2]),
 }
 
 /// How a gradient's colours go from one stop to the next (VML's `v:fill/@method`).

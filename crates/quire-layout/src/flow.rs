@@ -279,10 +279,10 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     chars.underline = None;
     // The level's character style does nothing (measured in Word).
     chars.merge_from(&CharProps { style: None, ..level.chars.clone() });
-    let ground = eng.shaper.ground;
-    eng.shaper.ground = props.shading.flatten().or(ground);
+    let ink = eng.shaper.ink;
+    eng.shaper.ink = props.shading.flatten().map_or(ink, crate::shape::ink_on);
     let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
-    eng.shaper.ground = ground;
+    eng.shaper.ink = ink;
     // The paragraph's highlight goes behind its number too, but only the level's own shading does
     // (measured in Word).
     if style.shaded && level.chars.shading.is_none() {
@@ -1791,10 +1791,11 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
     let mut text = Vec::new();
     let mut outlined: Option<Drawing> = None;
     let mut bent = Vec::new();
-    let ground = eng.shaper.ground;
+    let ink = eng.shaper.ink;
     for (i, part) in d.parts.iter().enumerate() {
         // Without a fill of its own, text doesn't look at what's behind the box (measured in Word).
-        eng.shaper.ground = part.fill.filter(|f| f & 0xFF >= 0x80).map(|f| Rgb(f >> 8));
+        let fill = part.fill.filter(|f| f & 0xFF >= 0x80).map(|f| Rgb(f >> 8));
+        eng.shaper.ink = part.effects.ink.or(fill.map(crate::shape::ink_on)).unwrap_or(Rgb::BLACK);
         if let Some(path) = &part.effects.text_path
             && let Some(geom) = eng.shaper.text_path_outlines(doc, part, path, part.rect[2] * w, part.rect[3] * h)
         {
@@ -1972,7 +1973,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         });
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
     }
-    eng.shaper.ground = ground;
+    eng.shaper.ink = ink;
     // Bent text goes right over its shape.
     for (i, parts) in bent.into_iter().rev() {
         outlined.get_or_insert_with(|| (**d).clone()).parts.splice(i + 1..i + 1, parts);
@@ -2065,7 +2066,7 @@ fn inline_drawings(eng: &mut Engine, doc: &Document, pl: &ParaLayout, para: &Par
             _ => continue,
         };
         let off = para.text.match_indices(OBJ).nth(o.index as usize).map_or(0, |(i, _)| i);
-        let src = Pos { story, path: path.clone(), offset: off as u32 };
+        let src = eng.source_pos(para, story, path, off);
         if let Some(rule) = d.rule() {
             let g = &pl.geom;
             let room = eng.column - g.left - g.right;
@@ -2110,6 +2111,12 @@ fn block_at<'b>(blocks: &'b [Block], path: &[u32]) -> Option<&'b Block> {
         (Block::Table(t), [r, c, tail @ ..]) => block_at(&t.rows.get(*r as usize)?.cells.get(*c as usize)?.blocks, tail),
         _ => None,
     }
+}
+
+/// Where a footer is laid out to find its height: from the bottom margin at `bottom`, or before
+/// Word 2013 away from what's placed on the page `h` tall.
+fn footer_probe(doc: &Document, h: f32, bottom: f32) -> f32 {
+    if legacy(doc) { h } else { bottom }
 }
 
 pub(crate) fn layout_unpaged(
@@ -2184,13 +2191,111 @@ pub(crate) fn vanishes(para: &Paragraph) -> bool {
     para.mark.hidden == Some(true) && para.section.is_none() && para.objects.is_empty() && para.runs.iter().all(|r| r.props.hidden == Some(true))
 }
 
+/// The paragraph at `i` with those after it that its hidden mark, and theirs, run into its last
+/// line, and the last one's place. Each run keeps the character formatting of its own paragraph's
+/// style, and each line has the spacing of the one it ends in. Before a table or frame a paragraph with a hidden mark has no space after (measured in Word).
+pub(crate) fn run_in(doc: &Document, blocks: &[Block], i: usize, styles_have_frames: bool) -> Option<(Paragraph, usize)> {
+    let Block::Para(first) = &blocks[i] else { return None };
+    let floats = |p: &Paragraph| p.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()));
+    let hidden = |p: &Paragraph| p.mark.hidden == Some(true) && p.section.is_none() && !floats(p);
+    // A completely hidden paragraph is not a run-in heading.
+    if !hidden(first) || first.runs.iter().all(|r| r.props.hidden == Some(true)) {
+        return None;
+    }
+    let (mut end, mut last) = (i, first);
+    while hidden(last)
+        && let Some(Block::Para(next)) = blocks.get(end + 1)
+        && !floats(next)
+        && TextFrame::of(doc, next, styles_have_frames).is_none()
+    {
+        end += 1;
+        last = next;
+    }
+    let tight = hidden(last)
+        && match blocks.get(end + 1) {
+            Some(Block::Table(t)) => t.props.float.is_none(),
+            Some(Block::Para(p)) => TextFrame::of(doc, p, styles_have_frames).is_some(),
+            None => false,
+        };
+    if end == i && !tight {
+        return None;
+    }
+    let mut joined = Paragraph { props: first.props.clone(), ..Default::default() };
+    for p in blocks[i..=end].iter().filter_map(Block::as_para) {
+        let base = joined.text.len() as u32;
+        joined.text.push_str(&p.text);
+        // Keep even identically formatted runs separate at style boundaries.
+        joined.runs.extend(p.runs.iter().map(|r| Run { end: base + r.end, props: r.props.clone() }));
+        joined.objects.extend(p.objects.iter().cloned());
+        joined.markers.extend(p.markers.iter().map(|m| Marker { at: base + m.at, kind: m.kind.clone() }));
+    }
+    let tail = doc.styles.resolve_para(&last.props, &doc.numbering);
+    joined.props.space_after = Some(if tight { 0 } else { tail.space_after.unwrap_or_default() });
+    joined.props.after_auto = Some(!tight && tail.after_auto.unwrap_or(false));
+    joined.mark = last.mark.clone();
+    joined.section = last.section.clone();
+    Some((joined, end))
+}
+
 /// The first of `blocks` that takes part in the layout.
 fn next_shown(blocks: &[Block]) -> Option<&Block> {
     blocks.iter().enumerate().find(|(i, b)| i + 1 == blocks.len() || !matches!(b, Block::Para(p) if vanishes(p))).map(|(_, b)| b)
 }
 
+/// What's wrapped at a header's or footer's block, and how far down that block was when it was placed.
+struct EarlyFloat {
+    block: usize,
+    top: f32,
+    excl: Vec<Excl>,
+}
+
+/// From Word 2013 on, a header's or footer's text above an object's anchor goes around it too, and
+/// the object stays where it was placed before that moved the text (measured in Word).
 #[allow(clippy::too_many_arguments)]
 fn layout_unpaged_impl(
+    eng: &mut Engine,
+    doc: &Document,
+    blocks: &[Block],
+    story: Story,
+    prefix: &Path,
+    width: f32,
+    counter: &mut Counter,
+    page_info: Option<&crate::fields::PageInfo>,
+    frame: Option<&Frame>,
+    items: &mut Vec<Item>,
+    allow_text_frames: bool,
+    around: [Option<Arc<str>>; 2],
+    mut hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
+    fixed_items: Option<&mut Vec<Item>>,
+    cell: Option<(f32, f32)>,
+) -> f32 {
+    let mut floats = Vec::new();
+    let Some(fr) = frame.filter(|_| prefix.is_empty() && blocks.len() > 1 && matches!(story, Story::HeaderFooter(_)) && !legacy(doc)) else {
+        return layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around, hf_excl, fixed_items, cell, &[], &mut floats);
+    };
+    let (start, first) = (counter.clone(), items.len());
+    let kept = hf_excl.as_deref().map_or((0, 0), |e| (e.0.len(), e.1.len()));
+    let h = layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around.clone(), hf_excl.as_deref_mut(), None, cell, &[], &mut floats);
+    let reached = |e: &Excl, block: usize| {
+        items[first..].iter().any(|it| {
+            matches!(it, Item::Para(p) if p.path.len() == 1 && (p.path[0] as usize) < block)
+                && para_lines(it).is_some_and(|(y, h)| e.y0 < fr.oy + y + h && e.wrap_bottom() > fr.oy + y && e.x1 > fr.ox && e.x0 < fr.ox + width)
+        })
+    };
+    if !floats.iter().any(|f| f.excl.iter().any(|e| reached(e, f.block))) {
+        return h;
+    }
+    *counter = start;
+    items.truncate(first);
+    if let Some(e) = hf_excl.as_deref_mut() {
+        e.0.truncate(kept.0);
+        e.1.truncate(kept.1);
+    }
+    layout_unpaged_pass(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, allow_text_frames, around, hf_excl, fixed_items, cell, &floats, &mut Vec::new())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_unpaged_pass(
     eng: &mut Engine,
     doc: &Document,
     blocks: &[Block],
@@ -2206,6 +2311,8 @@ fn layout_unpaged_impl(
     mut hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
     mut fixed_items: Option<&mut Vec<Item>>,
     cell: Option<(f32, f32)>,
+    early: &[EarlyFloat],
+    floats: &mut Vec<EarlyFloat>,
 ) -> f32 {
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
@@ -2223,7 +2330,8 @@ fn layout_unpaged_impl(
     let mut box_placed: Vec<PlacedFloat> = Vec::new();
     let mut float_bottom = 0.0f32;
     let mut skip_until = 0usize;
-    for (i, b) in blocks.iter().enumerate() {
+    let placed_at = |i: usize, y: f32| early.iter().find(|f| f.block == i).map_or(y, |f| f.top);
+    for (mut i, b) in blocks.iter().enumerate() {
         if i < skip_until {
             continue;
         }
@@ -2308,11 +2416,22 @@ fn layout_unpaged_impl(
                 }
                 // The end of a cell always shows, even when its last paragraph's mark is hidden (Word).
                 let mut shown = p.clone();
+                let run_in = run_in(doc, blocks, i, true);
+                let first = i;
+                if let Some((joined, last)) = run_in {
+                    eng.joined = Some((joined.rev, blocks[i..=last].to_vec()));
+                    shown = Arc::new(joined);
+                    i = last;
+                    skip_until = last + 1;
+                }
                 let hide_end = hide_mark && i + 1 == blocks.len();
                 if in_cell && i + 1 == blocks.len() && (hide_mark || p.mark.hidden == Some(true)) {
                     let q = Arc::make_mut(&mut shown);
                     Arc::make_mut(&mut q.mark).hidden = hide_mark.then_some(true);
                     q.rev ^= 1 << 62;
+                    if let Some(j) = &mut eng.joined {
+                        j.0 = q.rev;
+                    }
                 }
                 let p = &shown;
                 let label = label_for(eng, doc, p, counter);
@@ -2322,7 +2441,7 @@ fn layout_unpaged_impl(
                     fr.grid
                 };
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
-                let gap = if i == 0 {
+                let gap = if first == 0 {
                     // Word drops HTML auto spacing before the first paragraph of a table cell, text
                     // box, header, footer or note.
                     if pl.geom.before_auto { 0.0 } else { gap_before(prev.as_ref(), &pl) }
@@ -2335,9 +2454,9 @@ fn layout_unpaged_impl(
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
-                let before_up = join.above() + if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
+                let before_up = join.above() + if first == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
                 let (earlier, placed) = (box_excl.len(), box_placed.len());
-                floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
+                floating_images(eng, doc, p, story, &path, 0..usize::MAX, (fr.ox, width), fr.oy + placed_at(i, top), before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.extend_from_slice(&box_excl[earlier..]);
                     out.1.extend_from_slice(&box_placed[placed..]);
@@ -2346,6 +2465,9 @@ fn layout_unpaged_impl(
                 // (measured in Word).
                 if legacy(doc) && !in_cell && matches!(story, Story::HeaderFooter(_)) {
                     box_excl.truncate(earlier);
+                }
+                if box_excl.len() > earlier {
+                    floats.push(EarlyFloat { block: i, top, excl: box_excl[earlier..].to_vec() });
                 }
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
@@ -2357,7 +2479,8 @@ fn layout_unpaged_impl(
                 // An empty last paragraph isn't moved below a floating table before it (measured in
                 // Word).
                 let stays = in_cell && i + 1 == blocks.len() && p.text.is_empty() && i > 0 && matches!(&blocks[i - 1], Block::Table(t) if t.props.float.is_some());
-                if !box_excl.is_empty() && !stays {
+                let below = || early.iter().filter(|f| f.block > i).flat_map(|f| &f.excl);
+                if (!box_excl.is_empty() || below().next().is_some()) && !stays {
                     let py = fr.oy + top;
                     let last = i + 1 == blocks.len();
                     let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
@@ -2365,6 +2488,7 @@ fn layout_unpaged_impl(
                         let span = pl.height + wrap_after + 1.0;
                         let mut bands: Vec<Band> = box_excl
                             .iter()
+                            .chain(below())
                             .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                             .map(|e| Band {
                                 top: e.y0 - py,
@@ -2398,6 +2522,7 @@ fn layout_unpaged_impl(
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
+                eng.joined = None;
                 y = bottom + join.bottom_pad;
                 // ...and auto spacing after its last one.
                 let last = i + 1 == blocks.len();
@@ -2427,7 +2552,10 @@ fn layout_unpaged_impl(
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
-                    _ => (fr.oy + y + pending_after, fr.oy + y + pending_after),
+                    _ => {
+                        let y = fr.oy + placed_at(i, y + pending_after);
+                        (y, y)
+                    }
                 };
                 let (y_align, inset) = float_table_y_align(f, fr.even);
                 let y0 = place(v0 + inset, v1 - inset, th, y_align, pt(f.y)).max(0.0);
@@ -2444,6 +2572,7 @@ fn layout_unpaged_impl(
                 // own (measured in Word).
                 if !legacy(doc) {
                     box_excl.push(ex);
+                    floats.push(EarlyFloat { block: i, top: y + pending_after, excl: vec![ex] });
                 }
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.push(ex);
@@ -3181,41 +3310,13 @@ impl<'a> Paginator<'a> {
                     self.push(Item::Para(ParaPlace { story: Story::Body, path, layout: pl, lines, x, oy }));
                 }
                 Block::Para(para) => {
-                    // A hidden paragraph mark joins body text without changing the
-                    // paragraph styles that supply each run's character formatting.
-                    let start = i;
-                    let mut last = para;
-                    while last.mark.hidden == Some(true) && last.section.is_none() && last.objects.is_empty()
-                        // A completely hidden paragraph is not a run-in heading.
-                        && (i != start || para.runs.iter().any(|r| r.props.hidden != Some(true)))
-                        && i + 1 < range.end
-                        && let Block::Para(next) = &doc.body[i + 1]
-                        && next.objects.is_empty()
-                        && TextFrame::of_block(doc, &doc.body[i + 1], self.styles_have_frames).is_none()
-                    {
-                        i += 1;
-                        last = next;
-                    }
-                    if i == start {
-                        self.place_para(eng, para, path, counter, next_shown(&doc.body[i + 1..]));
-                    } else {
-                        let mut joined = Paragraph { props: para.props.clone(), ..Default::default() };
-                        for block in &doc.body[start..=i] {
-                            let Block::Para(p) = block else { unreachable!() };
-                            let base = joined.text.len() as u32;
-                            joined.text.push_str(&p.text);
-                            // Keep even identically formatted runs separate at style boundaries.
-                            joined.runs.extend(p.runs.iter().map(|r| Run { end: base + r.end, props: r.props.clone() }));
-                            joined.markers.extend(p.markers.iter().map(|m| Marker { at: base + m.at, kind: m.kind.clone() }));
-                        }
-                        let tail = doc.styles.resolve_para(&last.props, &doc.numbering);
-                        joined.props.space_after = Some(tail.space_after.unwrap_or_default());
-                        joined.props.after_auto = Some(tail.after_auto.unwrap_or(false));
-                        joined.mark = last.mark.clone();
-                        joined.section = last.section.clone();
-                        eng.joined = Some((joined.rev, start..i + 1));
+                    if let Some((joined, last)) = run_in(doc, &doc.body[..range.end], i, self.styles_have_frames) {
+                        eng.joined = Some((joined.rev, doc.body[i..=last].to_vec()));
+                        i = last;
                         self.place_para(eng, &joined, path, counter, next_shown(&doc.body[i + 1..]));
                         eng.joined = None;
+                    } else {
+                        self.place_para(eng, para, path, counter, next_shown(&doc.body[i + 1..]));
                     }
                     if !self.at_top {
                         self.carry = None;
@@ -3645,7 +3746,7 @@ impl<'a> Paginator<'a> {
         // wrapped objects inside them sit at their anchor, and body text goes around those too,
         // even around ones behind it (measured in Word).
         let mut hf_excl = (Vec::new(), Vec::new());
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body: (pt(mt), h - pt(mb)), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
+        let hf_frame = |oy: f32, body: (f32, f32)| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), body, ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -3666,17 +3767,33 @@ impl<'a> Paginator<'a> {
             if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);
             }
-            // (A footer is measured away from what's placed on the page above it.)
-            let mut fr = hf_frame(if is_footer { h } else { pt(s.header_dist) });
-            if !is_footer {
-                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp, Some(&mut hf_excl))
-            } else {
-                let fh = layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp);
-                fr.oy = h - pt(s.footer_dist) - fh;
+            // What's placed by the margins goes by where the header or footer pushes them. From Word
+            // 2013 on a footer is laid out from the bottom margin, so that what's wrapped there can
+            // push its text on, and again from where that pushes the margin (measured in Word).
+            let mut body = (pt(mt), h - pt(mb));
+            let mut fr = hf_frame(if is_footer { footer_probe(self.doc, h, body.1) } else { pt(s.header_dist) }, body);
+            let mut measure = |eng: &mut Engine, fr: &Frame, excl: Option<&mut _>| {
                 tmp.clear();
-                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp, Some(&mut hf_excl));
-                fh
+                layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(fr), &mut tmp, excl)
+            };
+            let mut height = measure(eng, &fr, None);
+            if !is_footer {
+                if !s.exact_top {
+                    fr.body.0 = fr.body.0.max(fr.oy + height);
+                }
+                measure(eng, &fr, Some(&mut hf_excl));
+                return height;
             }
+            let top = |height: f32| h - pt(s.footer_dist) - height;
+            let pushed = height;
+            if !s.exact_bottom && top(height) < body.1 {
+                body.1 = top(height);
+                fr = hf_frame(footer_probe(self.doc, h, body.1), body);
+                height = measure(eng, &fr, None);
+            }
+            fr.oy = top(height);
+            measure(eng, &fr, Some(&mut hf_excl));
+            pushed
         };
         let hh = hf_h(eng, header, false);
         let fh = hf_h(eng, footer, true);
@@ -4840,6 +4957,8 @@ impl<'a> Paginator<'a> {
         let mut late = usize::MAX;
         // The space before its first line, on the page it starts on.
         let mut wrap_before = bare_up;
+        // That above its first line after the breaks it opens with.
+        let mut lead_up = 0.0;
         // Around the last page's objects the rest of the text has been laid out for this one.
         let mut rewrapped = false;
         // Lay this part out again now that `late` is known.
@@ -4889,7 +5008,7 @@ impl<'a> Paginator<'a> {
                 let from = pl.lines[start].bytes.start as usize;
                 if anchors.iter().any(|a| (from..late).contains(a)) {
                     let fr = self.frame();
-                    floating_images(eng, doc, para, Story::Body, &path, from..late, (self.col_x, self.col_w), self.y, 0.0, &fr, None, &mut floats, &mut self.excl, &mut self.placed_floats);
+                    floating_images(eng, doc, para, Story::Body, &path, from..late, (self.col_x, self.col_w), self.y, if start == lead { lead_up } else { 0.0 }, &fr, None, &mut floats, &mut self.excl, &mut self.placed_floats);
                 }
                 if !self.excl.is_empty() && page_ends.is_empty() {
                     let ends: Vec<usize> = pl.lines[..start].iter().map(|l| l.clusters.end as usize).collect();
@@ -5277,6 +5396,7 @@ impl<'a> Paginator<'a> {
             if lead > 0 && start == lead {
                 if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
+                    lead_up = lead_before;
                 }
                 join = border_join(doc, &pl, None, next, 0.0);
                 self.y += join.top_pad;
@@ -6265,7 +6385,7 @@ impl<'a> Paginator<'a> {
                     self.out.index.entry((pp.story, pp.path.clone())).or_default().push((pi as u32, k as u32, false));
                     for n in 1..=pp.layout.shaped.joins.len() {
                         let mut path = pp.path.clone();
-                        path[0] += n as u32;
+                        *path.last_mut().unwrap() += n as u32;
                         self.out.index.entry((pp.story, path)).or_default().push((pi as u32, k as u32, false));
                     }
                 }
@@ -6340,9 +6460,8 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: page.h, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
-                // The footer's top depends on its height: measure (away from what's placed on the page
-                // above it), then place.
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: footer_probe(doc, page.h, page.body.1), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
+                // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
                 fr.oy = top;
@@ -6352,7 +6471,11 @@ impl<'a> Paginator<'a> {
             }
             for (k, it) in hf_items.iter().enumerate() {
                 if let Item::Para(pp) = it {
-                    self.out.index.entry((pp.story, pp.path.clone())).or_default().push((pi as u32, k as u32, true));
+                    for n in 0..=pp.layout.shaped.joins.len() {
+                        let mut path = pp.path.clone();
+                        *path.last_mut().unwrap() += n as u32;
+                        self.out.index.entry((pp.story, path)).or_default().push((pi as u32, k as u32, true));
+                    }
                 }
             }
             self.out.pages[pi].hf_items = hf_items;
@@ -6420,7 +6543,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         max_pages,
         stopped_early: false,
     };
-    eng.shaper.ground = doc.settings.background.filter(|_| !doc.settings.hide_background);
+    eng.shaper.ink = doc.settings.background.filter(|_| !doc.settings.hide_background).map_or(Rgb::BLACK, crate::shape::ink_on);
     let mut counter = Counter::default();
     let sections = doc.sections();
     for (si, (range, sect)) in sections.iter().enumerate() {
