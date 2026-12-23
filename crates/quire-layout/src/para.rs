@@ -373,12 +373,9 @@ pub struct Band {
     /// When set (`wp:wrapSquare/@wrapText="largest"`), only the widest open side of the line is
     /// used instead of flowing on both sides.
     pub largest_only: bool,
-    /// Part of a wrap polygon (tight/through): text skips gaps narrower than `MIN_WRAP` there.
+    /// Part of a wrap polygon (tight/through).
     pub poly: bool,
 }
-
-/// The narrowest gap beside a wrap polygon that text takes.
-const MIN_WRAP: f32 = 54.0;
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
 /// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
@@ -387,7 +384,7 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
     let mut gap = 0.0f32;
     // At least 18pt, even for an empty line (measured in Word).
     let min_w = need.max(18.0).min(hi - lo);
-    for _ in 0..16 {
+    for _ in 0..1000 {
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| {
             let hits_line = if b.poly {
@@ -418,7 +415,6 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
                 .filter(|(a, c)| c > a)
                 .collect();
         }
-        let min_w = if over.iter().any(|b| b.poly) { min_w.max(MIN_WRAP.min(hi - lo)) } else { min_w };
         segs.retain(|&(a, c)| c - a >= min_w);
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
@@ -428,16 +424,36 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
             }
             return (gap, segs);
         }
-        // Too narrow: drop below the object that ends first.
+        // Too narrow: drop below the object that ends first, but past a polygon line by line
+        // (measured in Word).
         let next = over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min);
-        gap = (next - top).max(gap + 1.0);
+        gap = if over.iter().any(|b| b.poly) { gap + h.max(1.0) } else { (next - top).max(gap + 1.0) };
     }
     (gap, vec![(lo, hi)])
 }
 
-/// [`line_spans`] of a line that also goes below `below`.
-fn spans_below(bands: &[Band], top: f32, below: f32, h: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+/// The heights a line keeps clear of objects with: `line` of square ones, and `text`, from `above`
+/// down from its top, of wrap polygons.
+#[derive(Clone, Copy, PartialEq)]
+struct Clear {
+    line: f32,
+    above: f32,
+    text: f32,
+}
+
+/// [`line_spans`] of a line that also goes below `below`. That tries a line's centre against wrap
+/// polygons; Word goes by all of its text (measured), so they're moved and grown for that here.
+fn spans_below(bands: &[Band], top: f32, below: f32, clear: Clear, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
     let skip = (below - top).max(0.0);
+    let h = clear.line;
+    let grown: Vec<Band>;
+    let bands = if bands.iter().any(|b| b.poly) {
+        let by = h * 0.5 - clear.above;
+        grown = bands.iter().map(|b| if b.poly { Band { top: b.top + by - clear.text + EPS, bottom: b.bottom + by - EPS, ..*b } } else { *b }).collect();
+        &grown
+    } else {
+        bands
+    };
     let (gap, spans) = line_spans(bands, top + skip, h, lo, hi, need);
     (gap + skip, spans)
 }
@@ -527,7 +543,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut i = 0usize;
     let mut first = lead == 0;
     let mut top = 0.0f32;
-    let mut last_h = shaped.mark_ascent + shaped.mark_descent;
+    let mark_h = shaped.mark_ascent + shaped.mark_descent;
+    // What the line before kept clear with, a first guess for the next.
+    let mut clear = Clear { line: mark_h, above: 0.0, text: mark_h };
     // Width of the hyphen drawn when breaking before cluster `k`.
     let hyph_w = |k: usize| shaped.styles[cl[k.saturating_sub(1)].style as usize].leader_adv[1];
     // Successive lines ended by an automatic hyphen (`w:consecutiveHyphenLimit`).
@@ -567,14 +585,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else if bands.is_empty() {
             (0.0, vec![(lo, full_right)])
         } else {
-            spans_below(bands, top, below, last_h, lo, full_right, need)
+            spans_below(bands, top, below, clear, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
         // measured from the object's edge, even where it would clear the object (measured in Word).
         let edge = if first && geom.legacy && geom.first < 0.0 && spans[0].1 >= full_right - EPS {
             let line = top + gap;
-            let beside = bands.iter().filter(|b| b.top < line + last_h - EPS && b.bottom > line + EPS);
+            let beside = bands.iter().filter(|b| b.top < line + clear.line - EPS && b.bottom > line + EPS);
             beside.map(|b| b.right).fold(0.0, f32::max)
         } else {
             0.0
@@ -663,7 +681,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         // objects beside this one (measured in Word).
                         if c.kind == Kind::LineBreak && !bands.is_empty() {
                             let line = top + gap;
-                            let beside = bands.iter().filter(|b| b.top < line + last_h - EPS && b.bottom > line + EPS);
+                            let beside = bands.iter().filter(|b| b.top < line + clear.line - EPS && b.bottom > line + EPS);
                             let [left, right] = shaped.styles[c.style as usize].clear.unwrap_or_default();
                             let (left, right) = if geom.bidi { (right, left) } else { (left, right) };
                             let cleared = beside.filter(|b| if b.right <= span_l + EPS { left } else { right && b.left >= right_edge - EPS });
@@ -1106,10 +1124,18 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             (asc, desc) = (asc + room[0], desc + room[1]);
             marked_line_height(&geom, asc, desc, room[0] + room[1], (height, baseline))
         };
+        // From Word 2013 on the leading below a line may run into an object. Before, only a line's
+        // text keeps clear of wrap polygons (measured in Word).
+        let exact = matches!(geom.line, LineSpacing::Exact(_));
+        let line = if geom.legacy || exact { height } else { height.min(baseline + desc) };
+        let used = std::mem::replace(&mut clear, if geom.legacy && !exact { Clear { line, above: baseline - asc, text: asc + desc } } else { Clear { line, above: 0.0, text: line } });
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
-        if is_last && !has_trailing && !bands.is_empty() && wrap_after > 0.0 && !retried_line && !hidden_empty {
-            let (gap2, spans2) = spans_below(bands, top, above, height + wrap_after, lo, full_right, need);
+        let after = if is_last && !has_trailing { wrap_after } else { 0.0 };
+        let full = Clear { line: height + after, text: clear.text + after, ..clear };
+        let full = if after > 0.0 { full } else { clear };
+        if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
+            let (gap2, spans2) = spans_below(bands, top, above, full, lo, full_right, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
                 i = saved_i;
                 tab_leaders.truncate(saved_leaders);
@@ -1124,8 +1150,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
         retried_line = false;
-        // From Word 2013 on the leading below a line may run into an object (measured in Word).
-        last_h = if geom.legacy { height } else { height.min(baseline + desc) };
         let (height, baseline) = (height + gap, baseline + gap);
         let page_break_after = mandatory && (cl[range.end - 1].kind == Kind::PageBreak || ends_at_break && range.end == n);
         let column_break_after = mandatory && cl[range.end - 1].kind == Kind::ColumnBreak;
@@ -1159,7 +1183,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 // (A hidden mark has no line.)
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
-                    spans_below(bands, top, below, h + wrap_after, lo, full_right, 0.0).0
+                    let h = h + wrap_after;
+                    spans_below(bands, top, below, Clear { line: h, above: 0.0, text: h }, lo, full_right, 0.0).0
                 } else {
                     (below - top).max(0.0)
                 };

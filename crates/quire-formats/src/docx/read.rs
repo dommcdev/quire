@@ -2408,8 +2408,8 @@ impl Reader<'_> {
                 dist: [
                     len("mso-wrap-distance-top").unwrap_or(0),
                     len("mso-wrap-distance-bottom").unwrap_or(0),
-                    len("mso-wrap-distance-left").unwrap_or(0),
-                    len("mso-wrap-distance-right").unwrap_or(0),
+                    len("mso-wrap-distance-left").unwrap_or(114_300),
+                    len("mso-wrap-distance-right").unwrap_or(114_300),
                 ],
                 wrap_polygon,
                 allow_overlap: !shape.attr("o:allowoverlap").is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false")),
