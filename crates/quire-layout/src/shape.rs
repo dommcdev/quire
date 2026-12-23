@@ -853,6 +853,8 @@ impl Shaper {
                         }
                     }
                     Some(ObjBox::Text { w, .. }) => c.adv = *w,
+                    // (An equation with a line to itself is all that sizes it, measured in Word.)
+                    Some(ObjBox::Math { w, asc, desc, display: Some(_), .. }) => (c.adv, c.ascent, c.descent) = (*w, *asc, *desc),
                     Some(ObjBox::Math { w, asc, desc, .. }) => {
                         c.adv = *w;
                         c.ascent = c.ascent.max(*asc);

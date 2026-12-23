@@ -226,6 +226,12 @@ pub(crate) struct MathCx<'a> {
     cramped: bool,
 }
 
+/// A line of Cambria Math above and below its baseline, in ems, whatever stands in for it.
+const LINE: (f32, f32) = (0.95, 0.222);
+
+/// The room above the ink of an equation's parts (measured in Word).
+const INK_TOP: f32 = 0.15;
+
 impl MathCx<'_> {
     fn text_ink(&mut self, text: &str, style: &DrawStyle) -> Option<BoundingBox> {
         let mut bounds: Option<BoundingBox> = None;
@@ -265,7 +271,15 @@ impl MathCx<'_> {
         for (_, y, piece) in &b.parts {
             match piece {
                 Piece::Text(text, style) => {
-                    if let Some(ink) = self.text_ink(text, style) {
+                    // A letter or digit is as tall as Word's, whatever font stands in for it.
+                    let mut chars = text.chars();
+                    if let (Some(c), None) = (chars.next(), chars.next())
+                        && c.is_alphanumeric()
+                        && let Some((above, below)) = crate::math_metrics::ink(c)
+                    {
+                        asc = asc.max(above * style.size - y);
+                        desc = desc.max(y + below * style.size);
+                    } else if let Some(ink) = self.text_ink(text, style) {
                         asc = asc.max(ink.y_max - y);
                         desc = desc.max(y - ink.y_min);
                     }
@@ -305,7 +319,8 @@ impl MathCx<'_> {
 
     fn text(&mut self, s: &str, size: f32, italic: bool, bold: bool) -> MathBox {
         let st = self.style(size, italic, bold);
-        let mut b = MathBox { asc: st.css_ascent, desc: st.css_descent, ..Default::default() };
+        let (asc, desc) = if self.inline { (st.css_ascent, st.css_descent) } else { (size * LINE.0, size * LINE.1) };
+        let mut b = MathBox { asc, desc, ..Default::default() };
         // Each glyph sits at Word's advance for it (Cambria Math's, not the stand-in's), so an
         // equation keeps Word's widths and spacing.
         let mut buf = [0u8; 4];
@@ -399,6 +414,49 @@ impl MathCx<'_> {
         out
     }
 
+    /// The height above and below the baseline equation `n`, laid out as `b`, takes on its line:
+    /// that of its text and otherwise of its ink, with room above but none below, and at least a
+    /// line of the paragraph's size (measured in Word). `None` with parts that keep room without ink.
+    fn extent(&mut self, n: &Node, b: &MathBox) -> Option<(f32, f32)> {
+        fn blank(n: &Node) -> bool {
+            let slot = matches!(n.name.as_str(), "m:e" | "m:sub" | "m:sup" | "m:num" | "m:den" | "m:lim" | "m:fName");
+            n.name == "m:phant" || slot && n.all_text().trim().is_empty() || n.children.iter().any(blank)
+        }
+        fn parts<'n>(n: &'n Node, out: &mut Vec<&'n Node>) {
+            for c in &n.children {
+                if matches!(c.name.as_str(), "m:oMath" | "m:oMathPara") {
+                    parts(c, out);
+                } else if c.name.starts_with("m:") && !c.name.ends_with("Pr") {
+                    out.push(c);
+                }
+            }
+        }
+        let mut items = Vec::new();
+        parts(n, &mut items);
+        if items.is_empty() || blank(n) {
+            return None;
+        }
+        let (asc, desc) = self.ink(b);
+        // (A script on top takes less.)
+        let script = |c: &&Node| matches!(c.name.as_str(), "m:sSup" | "m:sSubSup" | "m:sPre" | "m:limUpp");
+        let top = if items.iter().any(script) { 0.125 } else { INK_TOP };
+        let mut out = (asc + self.para_size * top, desc);
+        for c in items {
+            let size = match c.name.as_str() {
+                "m:m" | "m:eqArr" => {
+                    // (These have a line's height of their own.)
+                    let own = self.node(c, self.base.size, true);
+                    out = (out.0.max(own.asc), out.1.max(own.desc));
+                    continue;
+                }
+                "m:r" => run_size(c).unwrap_or(self.base.size),
+                _ => self.para_size,
+            };
+            out = (out.0.max(size * LINE.0), out.1.max(size * LINE.1));
+        }
+        Some(out)
+    }
+
     fn sub(&mut self, n: &Node, name: &str, size: f32) -> MathBox {
         n.child(name).map(|c| self.row(c, size)).unwrap_or_default()
     }
@@ -441,7 +499,7 @@ impl MathCx<'_> {
         let mut up = csz * if self.cramped { 0.30 } else { 0.366 };
         let mut down = csz * 0.204;
         if n.child("m:e").is_some_and(|e| {
-            e.children.iter().any(|c| matches!(c.name.as_str(), "m:f" | "m:rad" | "m:m" | "m:eqArr"))
+            e.children.iter().any(|c| matches!(c.name.as_str(), "m:f" | "m:rad" | "m:m" | "m:eqArr") || run_size(c).is_some_and(|s| s * size > csz * self.base.size + 0.01))
         }) {
             let (asc, desc) = self.ink(&base);
             up = up.max(asc - csz * 0.225);
@@ -450,7 +508,7 @@ impl MathCx<'_> {
         up = up.max(sup_desc + csz * 0.117);
         down = down.max(sub_asc - csz * 0.371);
         if !sup.parts.is_empty() && !sub.parts.is_empty() {
-            let shortfall = csz * 0.146 - (up + down - sup_desc - sub_asc);
+            let shortfall = csz * 0.114 - (up + down - sup_desc - sub_asc);
             if shortfall > 0.0 {
                 let raise = (csz * 0.374 + sup_desc - up).clamp(0.0, shortfall);
                 up += raise;
@@ -1047,35 +1105,9 @@ impl MathCx<'_> {
         b
     }
 
-    /// Word's 11 pt matrix has 12.84 pt baseline spacing including the 0.03 em gap.
-    /// Row heights follow cell ink (with the construct's structural size as minimum) so larger
-    /// runs inside a default-sized `m:m`/`m:eqArr` do not expand rows by CSS font leading.
-    fn row_heights(&mut self, rows: &[Vec<MathBox>], size: f32) -> Vec<(f32, f32)> {
-        rows.iter().map(|row| {
-            let mut asc = size * 0.7;
-            let mut desc = size * 0.2;
-            for c in row {
-                let (ia, id) = self.ink(c);
-                asc = asc.max(ia + size * 0.12);
-                desc = desc.max(id + size * 0.05);
-            }
-            let extra = (1.137 * size - asc - desc).max(0.0) / 2.0;
-            (asc + extra, desc + extra)
-        }).collect()
-    }
-
-    /// Rows of cells (matrices, equation arrays), centred on the math axis.
-    fn grid(&mut self, rows: Vec<Vec<MathBox>>, size: f32, centre_cells: bool) -> MathBox {
-        let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
-        let mut col_w = vec![0.0f32; ncols];
-        for r in &rows {
-            for (i, c) in r.iter().enumerate() {
-                col_w[i] = col_w[i].max(c.w);
-            }
-        }
-        // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
-        // columns, whose cells are as wide as Cambria Math's glyphs).
-        let col_gap = size * if centre_cells { 1.05 } else { 1.15 };
+    /// The baselines of rows of cells, from the first's, and the room above the first and below the
+    /// last.
+    fn row_bases(&mut self, rows: &[Vec<MathBox>], size: f32) -> (Vec<f32>, f32, f32) {
         let inks: Vec<(f32, f32)> = rows
             .iter()
             .map(|row| {
@@ -1090,26 +1122,45 @@ impl MathCx<'_> {
             })
             .collect();
         // Consecutive baselines sit at least 1.167 em apart (12.84 pt at 11 pt, 14.00 pt at 12 pt,
-        // 16.34 pt at 14 pt, 23.34 pt at 20 pt, measured in Word) and clear adjacent rows' ink.
+        // 16.34 pt at 14 pt, 23.34 pt at 20 pt, measured in Word) and clear adjacent rows' ink by
+        // 0.33 em.
         let mut bases = Vec::with_capacity(rows.len());
         let mut cur = 0.0f32;
         for i in 0..rows.len() {
             if i > 0 {
-                cur += (size * 1.167).max(inks[i - 1].1 + inks[i].0 + size * 0.15);
+                cur += (size * 1.167).max(inks[i - 1].1 + inks[i].0 + size * 0.33);
             }
             bases.push(cur);
         }
-        let first_top = (size * 0.77).max(inks.first().map_or(0.0, |i| i.0) + size * 0.17);
-        let last_bot = (size * 0.25).max(inks.last().map_or(0.0, |i| i.1) + size * 0.05);
+        let first_top = inks.first().map_or(0.0, |i| i.0) + size * INK_TOP;
+        let last_bot = inks.last().map_or(0.0, |i| i.1);
+        (bases, first_top, last_bot)
+    }
+
+    /// Rows of cells (matrices, equation arrays), centred on the math axis.
+    fn grid(&mut self, rows: Vec<Vec<MathBox>>, size: f32, centre_cells: bool) -> MathBox {
+        let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        let mut col_w = vec![0.0f32; ncols];
+        for r in &rows {
+            for (i, c) in r.iter().enumerate() {
+                col_w[i] = col_w[i].max(c.w);
+            }
+        }
+        // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
+        // columns, whose cells are as wide as Cambria Math's glyphs).
+        let col_gap = size * if centre_cells { 1.05 } else { 1.15 };
+        let (bases, mut first_top, mut last_bot) = self.row_bases(&rows, size);
         let span = bases.last().copied().unwrap_or(0.0);
-        // Center the baseline span on the math axis (at 0.25 em above the baseline).
-        let y0 = -span / 2.0;
+        let y0 = centred(first_top, span, last_bot, size);
         let w = col_w.iter().sum::<f32>() + col_gap * ncols.saturating_sub(1) as f32;
         let mut b = MathBox { w, asc: -y0 + first_top, desc: y0 + span + last_bot, ..Default::default() };
         if rows.len() == 1 {
-            // Single-row matrix/eqArr sits on the paragraph baseline without vertical shift.
-            b.asc = first_top.max(rows[0].iter().map(|c| c.asc).fold(0.0, f32::max));
-            b.desc = last_bot.max(rows[0].iter().map(|c| c.desc).fold(0.0, f32::max));
+            // Single-row matrix/eqArr sits on the paragraph baseline without vertical shift, in the
+            // middle of the line it's at least as tall as (measured in Word).
+            let extra = (size * (LINE.0 + LINE.1) - first_top - last_bot).max(0.0) / 2.0;
+            first_top += extra;
+            last_bot += extra;
+            (b.asc, b.desc) = (first_top, last_bot);
             let mut x = 0.0;
             for (i, c) in rows.into_iter().next().unwrap().into_iter().enumerate() {
                 let dx = if centre_cells { (col_w[i] - c.w) / 2.0 } else { 0.0 };
@@ -1164,26 +1215,29 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
-        let row_gap = size * 0.08;
-        let heights = self.row_heights(&rows, size);
-        let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>() + row_gap * rows.len().saturating_sub(1) as f32;
-        // Word centres an aligned system 0.12 em above the matrix's axis (measured in Word, fixture 11).
-        let axis = size * 0.37;
-        let mut y = -axis - total / 2.0;
+        let (bases, first_top, last_bot) = self.row_bases(&rows, size);
+        let span = bases.last().copied().unwrap_or(0.0);
+        let y0 = centred(first_top, span, last_bot, size);
         let w = col_w.iter().sum::<f32>();
-        let mut b = MathBox { w, asc: axis + total / 2.0, desc: total / 2.0 - axis, ..Default::default() };
-        for (r, (asc, desc)) in rows.into_iter().zip(heights) {
-            let base = y + asc;
+        let mut b = MathBox { w, asc: first_top - y0, desc: y0 + span + last_bot, ..Default::default() };
+        for (r, base) in rows.into_iter().zip(bases) {
+            let base = y0 + base;
             let mut x = 0.0;
             for (i, c) in r.into_iter().enumerate() {
                 let dx = if i % 2 == 0 { col_w[i] - c.w } else { 0.0 };
                 b.add(c, x + dx, base);
                 x += col_w[i];
             }
-            y += asc + desc + row_gap;
         }
         b
     }
+}
+
+/// The first baseline of rows whose ink is centred on the math axis (measured in Word): `top` and
+/// `bottom` are the room above the first row and below the last (see [`MathCx::row_bases`]).
+fn centred(top: f32, span: f32, bottom: f32, size: f32) -> f32 {
+    let ink = top - size * INK_TOP;
+    ink - (ink + span + bottom) / 2.0 - size * 0.286
 }
 
 /// Appends points along a quadratic Bezier curve (skipping `t = 0` when continuing a path).
@@ -1396,6 +1450,9 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
     let size = base.size;
     let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false };
     let mut b = cx.node(&root, size, true);
+    if displayed && let Some(extent) = cx.extent(&root, &b) {
+        (b.asc, b.desc) = extent;
+    }
     // A little room either side, as Word leaves.
     let pad = size * 0.05;
     b.parts.iter_mut().for_each(|p| p.0 += pad);
