@@ -1829,8 +1829,9 @@ fn layout_unpaged_impl(
                 };
                 let mut pl = eng.para_layout_grid(doc, p, width, label.clone(), page_info, &[], grid);
                 let gap = if i == 0 {
-                    // Word drops HTML auto spacing before a table cell's (or box's) first paragraph.
-                    if pl.geom.before_auto && in_cell { 0.0 } else { gap_before(prev.as_ref(), &pl) }
+                    // Word drops HTML auto spacing before the first paragraph of a table cell, text
+                    // box, header, footer or note.
+                    if pl.geom.before_auto { 0.0 } else { gap_before(prev.as_ref(), &pl) }
                 } else {
                     gap_before(prev.as_ref(), &pl)
                 };
@@ -3266,7 +3267,7 @@ impl<'a> Paginator<'a> {
             None if pl.geom.before_auto => 0.0,
             None => pl.geom.before,
         };
-        let shift = gap - pl.geom.before;
+        let shift = gap - if pl.geom.before_auto { 0.0 } else { pl.geom.before };
         if shift != 0.0 {
             items = items.iter().map(|it| offset(it, 0.0, shift)).collect();
         }
@@ -3712,7 +3713,7 @@ impl<'a> Paginator<'a> {
         let h = layout_unpaged(eng, self.doc, blocks, Story::Body, &Path::new(), width, &mut Counter::default(), None, None, &mut tmp);
         let before = if drop_before {
             match tmp.first() {
-                Some(Item::Para(pp)) => pp.layout.geom.before,
+                Some(Item::Para(pp)) if !pp.layout.geom.before_auto => pp.layout.geom.before,
                 _ => 0.0,
             }
         } else {
