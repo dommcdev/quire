@@ -1902,9 +1902,9 @@ fn layout_unpaged_impl(
             Block::Table(t) if matches!(story, Story::HeaderFooter(_)) && !in_cell && t.props.float.is_some() => {
                 // A floating table in a header or footer sits at its anchor without inflating the
                 // header/footer flow height, and wraps both header/footer and body text around it.
-                let f = t.props.float.as_ref().expect("float");
                 let pt = units::twips_to_pt;
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
+                let f = tl.float.as_ref().expect("float");
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
                 let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: f32| match al {
@@ -1939,9 +1939,9 @@ fn layout_unpaged_impl(
             Block::Table(t) if in_cell && t.props.float.is_some() => {
                 // A floating table in a cell sits against the cell's box (Word maps page and
                 // margin anchors to it) and the cell's text wraps around it.
-                let f = t.props.float.as_ref().expect("float");
                 let pt = units::twips_to_pt;
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
+                let f = tl.float.as_ref().expect("float");
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
                 let x = match f.x_align.map(|al| al.on_page(fr.even)) {
@@ -4428,7 +4428,7 @@ impl<'a> Paginator<'a> {
         // text (Word), so it takes the flow's path.
         let page_h = self.bottom - self.top;
         let tall_row = tl.rows.iter().any(|r| r.height > page_h - EPS);
-        if let Some(f) = &t.props.float
+        if let Some(f) = &tl.float
             && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
             self.place_floating_table(eng, &tl, f, path, grid_scale);

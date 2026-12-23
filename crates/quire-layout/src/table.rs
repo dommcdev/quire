@@ -19,6 +19,8 @@ pub struct RowOut {
 pub struct TableOut {
     /// Offset of the table's left edge from the column.
     pub x: f32,
+    /// Where a floating table goes, its alignment included.
+    pub float: Option<TableFloat>,
     /// Adjustment to the anchor position for a floating table.
     pub float_shift: f32,
     /// Grid column edges from the table's left edge (points), and the scale from the model's
@@ -359,13 +361,25 @@ fn layout_table_inner(
     // This wider measure also supplies the base for percentage table widths.
     let grid_avail = if legacy { avail + margins.1 + margins.3 } else { avail };
     // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
-    // over the table's.
+    // over the table's. The table style's count under both, its rows' first (measured in Word).
     // A table without its own `w:tblInd` takes its table style's (defaulting to 0 when a table
     // style applies; without a table style or explicit `w:tblInd`, legacy Word does not outdent).
     // From Word 2013 on the left border is centred half its width inside the indent, and the cell
     // text starts at least that far past the border's centre (measured in Word).
     let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0));
-    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align);
+    let style_align = || {
+        let of = |kind| conds.iter().rev().filter(|c| c.kind == Some(kind)).find_map(|c| c.row_align);
+        let first = if look.first_row { of(CondKind::FirstRow) } else { None };
+        first.or_else(|| of(CondKind::WholeTable)).or(style.as_ref().and_then(|s| s.align))
+    };
+    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align).or_else(style_align);
+    // Aligned to the center or right, a floating table is so against its anchor, whatever its own
+    // position there (measured in Word).
+    let float = t.props.float.clone().map(|f| match align {
+        Some(Align::Center) => TableFloat { x_align: Some(PosAlign::Center), ..f },
+        Some(Align::Right) => TableFloat { x_align: Some(PosAlign::End), ..f },
+        _ => f,
+    });
     let cell_sp = t
         .props
         .cell_spacing
@@ -484,7 +498,7 @@ fn layout_table_inner(
     // Before Word 2013 floating tables (and floating tables nested inside a cell in any mode)
     // align the outer cells' text edges to the anchor. The indent moves only the left edge,
     // hence half its effect at center.
-    let float_shift = if (legacy || nested) && let Some(f) = &t.props.float {
+    let float_shift = if (legacy || nested) && let Some(f) = &float {
         let left = pt(indent.unwrap_or(0) as i16 as i32) - first_ml;
         match f.x_align {
             Some(PosAlign::Center) => (left + last_mr) / 2.0,
@@ -1022,7 +1036,7 @@ fn layout_table_inner(
             items,
         });
     }
-    TableOut { x, float_shift, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
+    TableOut { x, float, float_shift, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split
