@@ -46,6 +46,8 @@ pub struct ParaGeom {
     pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
     pub suppress_line_numbers: bool,
+    /// Room between East Asian letters and Western ones, digits.
+    pub auto_space: [bool; 2],
     /// `w:hyphenationZone` in points: automatic hyphenation only when wrapping the whole word
     /// would leave a wider gap.
     pub hyph_zone: f32,
@@ -111,6 +113,7 @@ impl ParaGeom {
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab,
             ul_trail_space: settings.ul_trail_space,
+            auto_space: [p.auto_space_de, p.auto_space_dn].map(|s| s != Some(false)),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
             hyph_zone: pt(settings.hyphenation_zone.unwrap_or(360)),
             hyph_limit: settings.consecutive_hyphen_limit,
@@ -456,8 +459,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     // line (which starts at `start`): adjacent text with the same border shares a box.
     let boxed = shaped.styles.iter().any(|s| s.border.is_some());
     let room = |k: usize| if boxed { shaped.styles[cl[k].style as usize].border_room() } else { 0.0 };
+    // The room between scripts before cluster `k`.
+    let script_gap = |k: usize, start: usize| if k > start && geom.auto_space[cl[k].digit_gap as usize] { cl[k].gap } else { 0.0 };
     let room_before = |k: usize, start: usize| {
-        if !boxed {
+        script_gap(k, start) + if !boxed {
             0.0
         } else if k == start {
             room(k)
@@ -896,10 +901,16 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
-                if spaces > 0 {
-                    let per = free / spaces as f32;
+                // The room between scripts stretches as spaces do (measured in Word).
+                let gap = |k: usize| free > 0.0 && k < content_end && script_gap(k, after_tab) > 0.0;
+                let gaps = (after_tab..content_end).filter(|&k| gap(k)).count();
+                if spaces + gaps > 0 {
+                    let per = free / (spaces + gaps) as f32;
                     let mut add = 0.0;
                     for k in after_tab..s_end {
+                        if gap(k) {
+                            add += per;
+                        }
                         xs[k] += add;
                         if cl[k].kind == Kind::Space && k < content_end {
                             let new_adv = (advs[k] + per).max(0.0);
@@ -954,7 +965,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
         for k in range.clone() {
             let c = &cl[k];
-            if boxed && (k == range.start || room_before(k, range.start) > 0.0) {
+            if boxed && (k == range.start || room_before(k, range.start) > script_gap(k, range.start)) {
                 box_room = if c.kind == Kind::Space { 0.0 } else { room(k) };
             }
             if shaped.styles[c.style as usize].hidden {
@@ -1526,7 +1537,11 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     f.w = xs[k] + advs[k] - f.x;
                 }
                 _ => {
-                    if let Some(f) = cur.take() {
+                    if let Some(mut f) = cur.take() {
+                        // The room between scripts is part of the text before it.
+                        if c.gap > 0.0 && f.style == c.style && f.bytes.end == c.start && xs[k] > f.x {
+                            f.w = xs[k] - f.x;
+                        }
                         frags.push(f);
                     }
                     cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style });

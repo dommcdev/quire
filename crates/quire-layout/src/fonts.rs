@@ -61,6 +61,8 @@ pub struct LineMetrics {
     pub fixed_pitch: bool,
     /// Ascent without the external leading (what a list label adds to its line).
     pub bare_ascent: f32,
+    /// The average width of its characters (`OS/2.xAvgCharWidth`).
+    pub avg_width: f32,
 }
 
 impl LineMetrics {
@@ -75,6 +77,7 @@ impl LineMetrics {
         strike_thickness: 0.05,
         fixed_pitch: false,
         bare_ascent: 0.905,
+        avg_width: 0.44,
     };
 }
 
@@ -334,5 +337,6 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         strike_thickness: strike_thick / upem,
         fixed_pitch,
         bare_ascent: base_asc / upem,
+        avg_width: os2.as_ref().map_or(0.44, |o| o.x_avg_char_width() as f32 / upem),
     })
 }

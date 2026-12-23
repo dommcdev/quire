@@ -736,6 +736,9 @@ pub struct ParaProps {
     pub suppress_auto_hyphens: Option<bool>,
     /// Snap lines to the section's document grid (`w:snapToGrid`, default on).
     pub snap_to_grid: Option<bool>,
+    /// Room between East Asian letters and Western ones, digits (`w:autoSpaceDE`, `w:autoSpaceDN`).
+    pub auto_space_de: Option<bool>,
+    pub auto_space_dn: Option<bool>,
     /// `Some(None)` explicitly removes an inherited list (`w:numId w:val="0"`).
     pub numbering: Option<Option<NumRef>>,
     /// Tab stops set at this level; `Clear` entries remove inherited ones.
@@ -777,6 +780,8 @@ impl ParaProps {
             suppress_line_numbers,
             suppress_auto_hyphens,
             snap_to_grid,
+            auto_space_de,
+            auto_space_dn,
             numbering,
             borders,
             shading,

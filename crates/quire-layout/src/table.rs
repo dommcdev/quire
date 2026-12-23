@@ -256,7 +256,7 @@ fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps,
     }
     clear_if_styled!(
         align, indent_left, indent_right, indent_first, space_before, space_after, before_auto, after_auto, line, contextual_spacing,
-        keep_next, keep_lines, page_break_before, widow_control, suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, tabs,
+        keep_next, keep_lines, page_break_before, widow_control, suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, auto_space_de, auto_space_dn, tabs,
         borders, shading, outline_level, bidi, drop_cap
     );
     out
@@ -1593,8 +1593,9 @@ fn autofit_columns(
                                         word_at = rest;
                                         word_w = 0.0;
                                     }
-                                    line_w += cl.adv;
-                                    word_w += cl.adv;
+                                    let gap = if line_w > 0.0 { cl.gap } else { 0.0 };
+                                    line_w += cl.adv + gap;
+                                    word_w += cl.adv + if word_w > 0.0 { gap } else { 0.0 };
                                 }
                             }
                         }
