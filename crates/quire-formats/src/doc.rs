@@ -1247,7 +1247,7 @@ impl Pictures<'_> {
                 }
                 _ => shape.adjust,
             } },
-            anchor: Some(Self::anchor(&spa, shape)),
+            anchor: (!shape.inline).then(|| Self::anchor(&spa, shape)),
             source_xml: None,
         })
     }
@@ -1783,7 +1783,9 @@ impl Ctx<'_> {
             {xml}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing>", spa.spid
         );
         let mut d = Drawing { cx, cy, anchor: None, parts, chart_data: None, pad: [0.0; 4], source_xml: source_xml.into() };
-        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
+        if !shape.inline {
+            crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
+        }
         Some(d)
     }
 
@@ -1861,13 +1863,15 @@ impl Ctx<'_> {
             return Some(d);
         }
         let anchor = Pictures::anchor(&spa, shape);
-        if anchor.wrap != Wrap::None {
+        if anchor.wrap != Wrap::None || shape.inline {
             d.pad = crate::docx::outline_pad(&d.parts[0]);
             let [l, t, r, b] = d.pad.map(units::pt_to_emu);
             x = x.replacen("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>", &format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>"), 1);
         }
         d.source_xml = x.into();
-        crate::docx::anchor_drawing(&mut d, anchor, spa.spid);
+        if !shape.inline {
+            crate::docx::anchor_drawing(&mut d, anchor, spa.spid);
+        }
         Some(d)
     }
 
