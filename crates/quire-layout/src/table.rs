@@ -12,8 +12,51 @@ use crate::{Engine, Item};
 pub struct RowOut {
     pub height: f32,
     pub header: bool,
+    /// It stays with the next row: its first cell's first paragraph is kept with the next, even
+    /// one hidden by a vertical merge (measured in Word).
+    pub kept: bool,
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
+    /// How the row's edges change at a page break (tables in the body).
+    pub parted: Option<Box<Parted>>,
+}
+
+/// A page ends with the table's bottom border below its last row, and the next starts with the
+/// table's top border over the first, whatever is between those rows elsewhere (measured in Word).
+pub struct Parted {
+    /// The border closing the page, from the row's bottom, and its width.
+    pub close: Vec<Item>,
+    pub close_w: f32,
+    /// The border opening a page, from the row's top, and its width.
+    pub open: Vec<Item>,
+    pub open_w: f32,
+    /// The width of the row's own top border.
+    top_w: f32,
+    /// Where the border lines start in the row's items, and the lines besides its top ones.
+    lines_at: usize,
+    others: Vec<Item>,
+    last: bool,
+}
+
+impl RowOut {
+    /// Room to keep below the row, for the border closing the page if the table goes on.
+    pub fn closing(&self) -> f32 {
+        self.parted.as_ref().filter(|p| !p.last).map_or(0.0, |p| p.close_w)
+    }
+
+    /// The row as it opens a page.
+    pub fn opening(&self, doc: &Document) -> Option<RowOut> {
+        let p = self.parted.as_ref()?;
+        let by = p.open_w - p.top_w;
+        // What reaches the row's top still does.
+        let moved = |it: &Item| match it {
+            Item::Rect { x, y, w, h, color } if *y < 0.01 => Item::Rect { x: *x, y: *y, w: *w, h: h + by, color: *color },
+            Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
+            it => table_offset(doc, it, 0.0, by),
+        };
+        let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, items, parted: None })
+    }
 }
 
 pub struct TableOut {
@@ -724,6 +767,9 @@ fn layout_table_inner(
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let mut items = Vec::new();
         let mut lines = Vec::new();
+        // For a page break above or below the row.
+        let (mut open, mut close, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        let paged = story == Story::Body && path.len() == 1 && cell_sp.is_none();
         for (ci, c) in cells.iter().enumerate() {
             // Height of the merged block this cell starts (for shading and vertical alignment).
             let mut span_h = row_h;
@@ -960,7 +1006,12 @@ fn layout_table_inner(
             // (measured in Word).
             let bottom_y = if ri + 1 == nrows { row_h - bottom.map_or(0.0, edge_width) } else { row_h };
             edges.extend([(bottom, true, bottom_y, x0, x1), (left, false, x0, 0.0, 0.0), (right, false, x1, 0.0, 0.0)]);
-            for (edge, horizontal, pos, from, to) in edges {
+            let own_tops = edges.len() - 3;
+            if paged {
+                edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
+                edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
+            }
+            for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let width = edge_width(b);
                 let start = if horizontal { pos } else { pos - width / 2.0 };
@@ -969,14 +1020,24 @@ fn layout_table_inner(
                     None => (vec![(start, width)], width / 2.0, b.style),
                 };
                 for (at, thickness) in strokes {
-                    lines.push(Item::Line {
+                    let line = Item::Line {
                         x: if horizontal { from - over } else { at },
                         y: if horizontal { at } else { 0.0 },
                         w: if horizontal { to - from + 2.0 * over } else { thickness },
                         h: if horizontal { thickness } else { row_h },
                         color: rgb(b.color),
                         style,
-                    });
+                    };
+                    match k.checked_sub(own_tops) {
+                        Some(3) => open.push(line),
+                        Some(4) => close.push(line),
+                        _ => {
+                            if paged && k >= own_tops {
+                                others.push(line.clone());
+                            }
+                            lines.push(line);
+                        }
+                    }
                 }
             }
         }
@@ -1015,11 +1076,26 @@ fn layout_table_inner(
             push_outer(borders.left, false, ox0, 0.0, row_h, true);
             push_outer(borders.right, false, col_x[ncols] - or_w / 2.0, 0.0, row_h, false);
         }
+        let parted = paged.then(|| {
+            let widest = |f: &dyn Fn(&CellOut) -> Option<Border>| cells.iter().map(|c| edge_w(f(c))).fold(0.0f32, f32::max);
+            Box::new(Parted {
+                open,
+                open_w: widest(&|c| c.borders.top.or(borders.top)),
+                close,
+                close_w: widest(&|c| c.borders.bottom.or(borders.bottom)),
+                top_w: tops[ri].iter().map(|(_, b)| edge_w(*b)).fold(0.0, f32::max),
+                lines_at: items.len(),
+                others,
+                last: ri + 1 == nrows,
+            })
+        });
         items.extend(lines);
         out.push(RowOut {
             height: row_h,
             header: t.rows[ri].props.header,
+            kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),
             items,
+            parted,
         });
     }
     TableOut { x, float_shift, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
