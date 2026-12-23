@@ -89,7 +89,7 @@ pub struct DrawStyle {
     pub shade_pattern: Option<ShadePattern>,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
-    /// Size before super/subscript reduction, used for line metrics.
+    /// Size before super/subscript and small capital reduction, used for line metrics.
     pub line_size: f32,
     /// The explicit `w:position` part of `shift`.
     pub raise: f32,
@@ -627,13 +627,15 @@ impl Shaper {
                 uppercase_in_place(&mut text, r.clone());
             }
             if small {
+                // Small letters, and spaces, are set at four fifths of the size in whole half
+                // points (measured in Word).
                 let mut small_st = st.clone();
-                small_st.size *= 0.8;
+                small_st.size = (small_st.size * 1.6).round() / 2.0;
                 let (big, little) = (intern(st.clone()), intern(small_st.clone()));
                 let mut seg_start = r.start;
                 let mut cur_lower: Option<bool> = None;
                 for (ci, ch) in para.text[r.clone()].char_indices() {
-                    let lower = ch.is_lowercase();
+                    let lower = ch.is_lowercase() || ch == ' ';
                     if cur_lower.is_some_and(|l| l != lower) {
                         let s = if cur_lower == Some(true) { little } else { big };
                         let size = if cur_lower == Some(true) {
@@ -1023,7 +1025,6 @@ impl Shaper {
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
                         }
-                        let script = st.shift != st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -1040,18 +1041,10 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // Word measures script text, footnote marks too, at full size.
-                            // Only w:position shifts its line box, both edges of it.
-                            ascent: if script || (self.wp_line_height && st.line_size != st.size) {
-                                self.line_ascent(&metrics, st.line_size) + st.raise
-                            } else {
-                                self.line_ascent(&metrics, size) + st.raise
-                            },
-                            descent: if script {
-                                metrics.descent * st.line_size - st.raise
-                            } else {
-                                metrics.descent * size - st.raise
-                            },
+                            // Word measures script text, footnote marks and small capitals too, at
+                            // full size. Only w:position shifts its line box, both edges of it.
+                            ascent: self.line_ascent(&metrics, st.line_size) + st.raise,
+                            descent: metrics.descent * st.line_size - st.raise,
                             // Room after it, until its neighbours are known.
                             gap: match script_of(ch) {
                                 Script::EastAsian => 0.25 * size * st.scale_x + st.letter_spacing / 4.0,
