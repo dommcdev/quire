@@ -873,6 +873,19 @@ fn drawn_room(eng: &mut Engine, doc: &Document, d: &Drawing, w: f32, h: f32) -> 
     Some(room)
 }
 
+/// Whether `blocks` have a table cell keep to its top whatever its alignment: before Word 2013 under
+/// `w:doNotVertAlignCellWithSp`, those with a floating object placed in the cell or an in-line shape
+/// among them, not in a table of theirs (measured in Word).
+pub(crate) fn keeps_cell_top(doc: &Document, blocks: &[Block]) -> bool {
+    let set = &doc.settings;
+    set.dont_align_cell_with_float && (set.no_compat_mode || set.compat_mode < 15)
+        && blocks.iter().filter_map(Block::as_para).flat_map(|p| &p.objects).any(|o| match o {
+            Inline::Image(i) => i.anchor.as_ref().is_some_and(|a| in_cell(doc, a)),
+            Inline::Shape(d) => d.anchor.as_ref().is_none_or(|a| in_cell(doc, a)),
+            _ => false,
+        })
+}
+
 /// The widest of a paragraph's floats that text wraps around and that stay in its table cell,
 /// effects included: an autofit column is at least that wide, wherever they're placed in it
 /// (measured in Word).

@@ -802,7 +802,7 @@ fn layout_table_inner(
                 inner,
                 content_h,
                 v_merge: cell.props.v_merge,
-                v_align: cell.props.v_align,
+                v_align: if crate::flow::keeps_cell_top(doc, &cell.blocks) { VAlign::Top } else { cell.props.v_align },
                 text_dir: cell.props.text_dir,
                 turned,
                 shading,

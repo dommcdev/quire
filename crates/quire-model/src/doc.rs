@@ -1914,6 +1914,8 @@ pub struct Settings {
     pub do_not_expand_shift_return: bool,
     /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: use 5pt (100 twips) instead of 14pt for auto paragraph spacing.
     pub do_not_use_html_auto_spacing: bool,
+    /// `w:compat/w:doNotVertAlignCellWithSp`: a table cell with a floating object keeps to its top.
+    pub dont_align_cell_with_float: bool,
     /// `w:compat/w:splitPgBreakAndParaMark`: split explicit page break from trailing paragraph mark.
     pub split_pg_break_and_para_mark: bool,
     /// A DOCX without `w:compatibilityMode`: Word places its tables by their text as before Word

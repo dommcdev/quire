@@ -2902,6 +2902,7 @@ fn default_settings(doc: &Document) -> String {
         (st.do_not_use_html_auto_spacing, "doNotUseHTMLParagraphAutoSpacing"),
         (st.dont_break_wrapped_tables, "doNotBreakWrappedTables"),
         (st.split_pg_break_and_para_mark, "splitPgBreakAndParaMark"),
+        (st.dont_align_cell_with_float, "doNotVertAlignCellWithSp"),
     ] {
         if on {
             write!(compat, "<w:{name}/>").ok();

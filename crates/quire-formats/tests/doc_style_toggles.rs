@@ -85,3 +85,10 @@ fn older_files_split_the_mark_from_a_page_break() {
     let split = |dop| document(0, &[], dop).settings.split_pg_break_and_para_mark;
     assert_eq!([594, 616, 674].map(split), [true, true, false]);
 }
+
+/// Nor for cells with floating objects, which keep to their top.
+#[test]
+fn older_files_dont_align_cells_with_floating_objects() {
+    let keeps = |dop| document(0, &[], dop).settings.dont_align_cell_with_float;
+    assert_eq!([594, 616, 674].map(keeps), [true, true, false]);
+}
