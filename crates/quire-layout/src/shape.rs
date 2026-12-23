@@ -10,6 +10,9 @@ use quire_model::*;
 
 use crate::fonts::{FontSystem, LineMetrics};
 
+/// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
+const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
+
 /// Font effects drawn with the glyphs (Word's text effects).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEffects {
@@ -1340,7 +1343,14 @@ impl Shaper {
         if curves.is_empty() || curves.iter().any(|c| c.len() < 2) {
             return None;
         }
-        let props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
+        let mut props = part.text.iter().find_map(|b| b.as_para()).map(|p| p.runs.first().map_or_else(|| p.mark.clone(), |r| r.props.clone()))?;
+        // Any font Word doesn't have is Arial here, whatever the font table says of it.
+        if let Some(FontRef::Name(n)) = &props.fonts.ascii
+            && !quire_model::fonts::word_font(n)
+            && (NOT_WORDS.iter().any(|f| n.to_ascii_lowercase().starts_with(f) && !n.eq_ignore_ascii_case("Palatino Linotype")) || !self.fonts.word_has(n) && !self.fonts.is_installed(n))
+        {
+            Arc::make_mut(&mut props).fonts = Fonts::all("Arial");
+        }
         let mut style = self.draw_style(doc, None, &props).0;
         let set_size = std::mem::replace(&mut style.size, EM);
         /// A line's outlines (each glyph's own, with its place and advance), its ink from left to right and top to bottom, and

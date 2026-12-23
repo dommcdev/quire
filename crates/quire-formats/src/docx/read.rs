@@ -2658,7 +2658,7 @@ impl Reader<'_> {
         };
         let tstyle = vml_css(tp.attr("style"));
         let tget = |k: &str| tstyle.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Calibri".into());
+        let font = tget("font-family").map(|f| f.replace("&quot;", "").trim_matches(['"', '\'', ' ']).to_owned()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Arial".into());
         // Text goes between or along the lines of its type's path. What the type says of its text
         // holds for the shape's too: an arch's is kerned and fills it (measured in Word).
         let own = Self::vml_type(shape).and_then(|id| types.get(id));
