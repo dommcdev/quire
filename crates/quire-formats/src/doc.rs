@@ -60,7 +60,9 @@ fn sprms(g: &[u8]) -> Vec<Sprm<'_>> {
                 } else if op == 0xC615 {
                     let n = u8_at(g, i) as usize;
                     i += 1;
-                    if n == 255 { 0 } else { n }
+                    // Too long for the byte: its lists give its length.
+                    let del = 1 + 4 * u8_at(g, i) as usize;
+                    if n == 255 { del + 1 + 3 * u8_at(g, i + del) as usize } else { n }
                 } else {
                     let n = u8_at(g, i) as usize;
                     i += 1;
@@ -429,6 +431,43 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             }
             0xC64D if s.arg.len() >= 8 => {
                 p.props.shading = shade(colorref_rgb(u32_at(s.arg, 0), 0), colorref_rgb(u32_at(s.arg, 4), 0xFFFFFF), u16_at(s.arg, 8));
+            }
+            // sprmPChgTabsPapx and sprmPChgTabs: the inherited stops taken away, the latter's with
+            // the distance each reaches, then the ones added.
+            0xC60D | 0xC615 => {
+                let mut tabs = p.props.tabs.take().map_or_else(Vec::new, |t| t.to_vec());
+                let mut set = |t: TabStop| {
+                    tabs.retain(|o| o.pos != t.pos);
+                    tabs.push(t);
+                };
+                let del = b as usize;
+                for i in 0..del {
+                    set(TabStop { pos: i16_at(s.arg, 1 + 2 * i) as i32, align: TabAlign::Clear, leader: TabLeader::None });
+                }
+                let at = 1 + del * if s.op == 0xC615 { 4 } else { 2 };
+                let add = u8_at(s.arg, at) as usize;
+                for i in 0..add {
+                    let Some(&tbd) = s.arg.get(at + 1 + 2 * add + i) else { break };
+                    set(TabStop {
+                        pos: i16_at(s.arg, at + 1 + 2 * i) as i32,
+                        align: match tbd & 7 {
+                            1 => TabAlign::Center,
+                            2 => TabAlign::Right,
+                            3 => TabAlign::Decimal,
+                            4 => TabAlign::Bar,
+                            _ => TabAlign::Left,
+                        },
+                        leader: match (tbd >> 3) & 7 {
+                            1 => TabLeader::Dot,
+                            2 => TabLeader::Hyphen,
+                            3 | 4 => TabLeader::Underscore,
+                            5 => TabLeader::MiddleDot,
+                            _ => TabLeader::None,
+                        },
+                    });
+                }
+                tabs.sort_by_key(|t| t.pos);
+                p.props.tabs = Some(tabs.into());
             }
             0x260A => p.ilvl = b.min(8),
             0x460B => p.ilfo = u16_at(s.arg, 0),
