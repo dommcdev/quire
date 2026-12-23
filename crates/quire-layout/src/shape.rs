@@ -1720,12 +1720,12 @@ impl Shaper {
         self.layout.break_all_lines(None);
         let mut out = (st.size * 0.9, st.size * 0.22);
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
-            let size = run.font_size();
+            let size = st.line_size;
             let font = run.font().clone();
             let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
             out = (
-                self.line_ascent(&m, size) + st.shift.max(0.0),
-                m.descent * size - st.shift.min(0.0),
+                (self.line_ascent(&m, size) + st.raise).max(0.0),
+                (m.descent * size - st.raise).max(0.0),
             );
         }
         if self.vertical {
