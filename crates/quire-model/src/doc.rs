@@ -1110,6 +1110,7 @@ pub struct CellProps {
     pub diag_up: Option<Border>,
     /// `Some(None)` takes away the table style's.
     pub shading: Option<Option<Rgb>>,
+    pub shade_pattern: Option<ShadePattern>,
     pub v_align: VAlign,
     pub text_dir: TextDirection,
     pub margins: Margins,

@@ -32,6 +32,7 @@ pub struct ParaGeom {
     pub default_tab: f32,
     pub borders: Borders,
     pub shading: Option<Rgb>,
+    pub shade_pattern: Option<ShadePattern>,
     pub style: Option<Arc<str>>,
     pub outline_level: Option<u8>,
     pub bidi: bool,
@@ -113,6 +114,7 @@ impl ParaGeom {
             default_tab: pt(settings.default_tab),
             borders: p.borders.unwrap_or_default(),
             shading: p.shading.flatten(),
+            shade_pattern: p.shade_pattern,
             style: p.style.clone(),
             outline_level: p.outline_level,
             bidi,
@@ -611,7 +613,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // Placed segments on this line: (cluster_start, cluster_end, start_x, right_edge).
         let mut seg_ranges: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(spans.len());
 
-        for (si, &(span_l, right_edge)) in spans.iter().enumerate() {
+        for (si, &(span_l, mut right_edge)) in spans.iter().enumerate() {
             let mut x = if si == 0 {
                 // Lines pushed right by an object start at its edge (plus a positive first-line indent).
                 let mut sx = if edge > 0.0 { edge + indent } else if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
@@ -715,9 +717,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             }
                             _ => {
                                 let (stop, align, leader) = next_tab(&geom, x, (first && si == 0 && label.is_none() && geom.first < 0.0).then_some(geom.left), right_edge.max(eff_right));
-                                // A right or centred stop past the right edge ends the text at the edge
+                                // A stop at or past the right indent, but not past the margin, has the line
+                                // reach the margin (Word 2013+).
+                                if !geom.tab_over_margin && !geom.tabs_run_on && width > right_edge + EPS && stop >= right_edge - EPS && stop <= width + EPS && right_edge >= full_right - EPS && geom.tabs.iter().any(|t| units::twips_to_pt(t.pos) == stop) {
+                                    right_edge = width;
+                                    eff_right = width;
+                                }
+                                // A right, centred or decimal stop past the right edge ends the text at the edge
                                 // (Word 2013+; `tabOverMargin` lets it run out to the stop).
-                                if matches!(align, TabAlign::Right | TabAlign::Center) && !geom.tab_over_margin && stop > right_edge {
+                                if matches!(align, TabAlign::Right | TabAlign::Center | TabAlign::Decimal) && !geom.tab_over_margin && stop > right_edge + EPS {
                                     (right_edge.max(x), TabAlign::Right, leader)
                                 } else {
                                     (stop, align, leader)
@@ -739,6 +747,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 right_edge - right_tab_segment(&shaped, &geom, j + 1, right_edge - x)
                             }
                             TabAlign::Center => stop - seg / 2.0,
+                            // What's after a decimal stop, too.
+                            TabAlign::Decimal if c.kind == Kind::Tab && eff_right.is_finite() && stop <= right_edge + EPS && stop - seg + segment_width(&shaped, &geom, j + 1, TabAlign::Right) > right_edge => {
+                                right_edge - right_tab_segment(&shaped, &geom, j + 1, right_edge - x)
+                            }
                             TabAlign::Decimal => stop - seg,
                             _ => stop,
                         };
@@ -913,7 +925,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             if hyph && idx + 1 == seg_ranges.len() {
                 seg_right += hyph_w(range.end);
             }
-            let free = s_right_edge - seg_right;
+            // (A line that runs on past the edge has no room to share out.)
+            let free = if s_right_edge.is_finite() { s_right_edge - seg_right } else { 0.0 };
             // A displayed equation has its line's alignment.
             let align = match cl[s_start..s_end].first().map(|c| &c.kind) {
                 Some(Kind::Object(k)) => match &shaped.objects[*k as usize] {

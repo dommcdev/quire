@@ -213,7 +213,7 @@ fn keep_above(items: &mut Vec<Item>, y: f32, whole: impl Fn(&crate::ParaPlace) -
             }
             !p.lines.is_empty()
         }
-        Item::Rect { y: top, h, .. } | Item::Line { y: top, h, .. } => {
+        Item::Rect { y: top, h, .. } | Item::Pattern { y: top, h, .. } | Item::Line { y: top, h, .. } => {
             let stays = *top < y + 0.05;
             *h = h.min((y - *top).max(1.0));
             stays
