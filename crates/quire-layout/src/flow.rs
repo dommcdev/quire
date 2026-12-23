@@ -2484,13 +2484,13 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     row.height.min(start.max(specified))
 }
 
-/// Which header/footer a page shows.
+/// Which header/footer a page shows: none on a first or even one that lacks its own (Word).
 fn pick(refs: &HfRefs, first_of_section: bool, title_page: bool, even: bool, even_odd: bool) -> Option<u32> {
     if first_of_section && title_page {
         return refs.first;
     }
     if even && even_odd {
-        return refs.even.or(refs.default);
+        return refs.even;
     }
     refs.default
 }

@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
-    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), default_graphic: None, lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false };
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), default_graphic: None, lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false, in_body: false, breaks: Vec::new() };
     r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
     r.doc.numbering = Arc::new(Numbering::default());
     if let Some(st) = &styles {
@@ -53,21 +53,6 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         r.read_masters(ms);
     }
-    // Page setup and headers/footers from the "Standard" master (or the first).
-    let master = r.masters.get("Standard").or_else(|| r.masters.values().next()).cloned();
-    if let Some((layout, header, footer)) = master {
-        let mut sect = r.page_layouts.get(&layout).cloned().unwrap_or_default();
-        let hfs = Arc::make_mut(&mut r.doc.header_footers);
-        if let Some(h) = header {
-            hfs.push(HeaderFooter { kind: HfKind::Header, blocks: h });
-            sect.headers.default = Some((hfs.len() - 1) as u32);
-        }
-        if let Some(f) = footer {
-            hfs.push(HeaderFooter { kind: HfKind::Footer, blocks: f });
-            sect.footers.default = Some((hfs.len() - 1) as u32);
-        }
-        r.doc.final_section = Arc::new(sect);
-    }
     let text = content.child("office:body").and_then(|b| b.child("office:text")).ok_or_else(|| Error::Format("no office:text".into()))?;
     // Tracked changes: insertions are bracketed in the text, deletions' text kept here.
     if let Some(tc) = text.child("text:tracked-changes") {
@@ -86,11 +71,12 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         }
     }
     let mut blocks = Vec::new();
+    r.in_body = true;
     r.read_blocks(text, &mut blocks, None);
     if blocks.is_empty() {
         blocks.push(Block::para(Paragraph::default()));
     }
-    r.doc.body = blocks;
+    r.doc.body = r.into_sections(blocks);
     if let Some(meta) = parts.get("meta.xml").and_then(|b| xml::parse(b).ok()) {
         r.doc.title = meta.find("dc:title").map(|t| t.text()).filter(|t| !t.trim().is_empty()).map(Into::into);
     }
@@ -111,8 +97,9 @@ struct OdfStyle {
     next: Option<String>,
     para: ParaProps,
     chars: CharProps,
-    /// A page break before (`fo:break-before="page"`) or a master page change.
+    /// The master page it starts, and the number of its first page.
     master_page: Option<String>,
+    page_number: Option<Option<u32>>,
     list_style: Option<String>,
     table: TableProps,
     cell: CellProps,
@@ -132,8 +119,7 @@ struct Reader<'a> {
     /// List style name → numId.
     list_ids: HashMap<String, i32>,
     page_layouts: HashMap<String, Section>,
-    /// Master page name → (page layout, header blocks, footer blocks).
-    masters: HashMap<String, (String, Option<Vec<Block>>, Option<Vec<Block>>)>,
+    masters: HashMap<String, Master>,
     note_id: u32,
     comment_id: u32,
     /// Tracked changes by id: the suggestion, and the paragraph texts a deletion took out.
@@ -142,6 +128,20 @@ struct Reader<'a> {
     insert_rev: Option<Arc<Revision>>,
     /// Reading a `text:list-header` (an unnumbered list item).
     in_list_header: bool,
+    /// Reading the document's own text, not a table's, a note's or a frame's.
+    in_body: bool,
+    /// Where master pages start: the block, the master and its first page's number.
+    breaks: Vec<(usize, String, Option<u32>)>,
+}
+
+/// A master page: its page layout, the master that follows its first page, and its headers and
+/// footers.
+#[derive(Clone, Default)]
+struct Master {
+    layout: String,
+    next: Option<String>,
+    header: HfRefs,
+    footer: HfRefs,
 }
 
 fn len(e: &El, a: &str) -> Option<i32> {
@@ -190,6 +190,7 @@ impl Reader<'_> {
         o.graphic = s.child("style:graphic-properties").cloned();
         if let Some(p) = s.child("style:paragraph-properties") {
             read_para_props(p, &mut o.para);
+            o.page_number = p.attr("style:page-number").map(|n| n.parse().ok());
             if p.attr("fo:break-before") == Some("page") {
                 o.para.page_break_before = Some(true);
             }
@@ -479,21 +480,74 @@ impl Reader<'_> {
     fn read_masters(&mut self, ms: &El) {
         for m in ms.children_named("style:master-page") {
             let Some(name) = m.attr("style:name") else { continue };
-            let layout = m.attr("style:page-layout-name").unwrap_or("").to_owned();
-            let mut blocks_of = |e: Option<&El>| {
-                e.filter(|h| h.attr("style:display") != Some("false")).map(|h| {
+            let mut read = |kind: HfKind, tag: &str| {
+                m.child(tag).filter(|h| h.attr("style:display") != Some("false")).map(|h| {
                     let mut b = Vec::new();
-                    self.read_blocks(h, &mut b, None);
+                    self.read_inner(h, &mut b);
                     if b.is_empty() {
                         b.push(Block::para(Paragraph::default()));
                     }
-                    b
+                    let hfs = Arc::make_mut(&mut self.doc.header_footers);
+                    hfs.push(HeaderFooter { kind, blocks: b });
+                    (hfs.len() - 1) as u32
                 })
             };
-            let header = blocks_of(m.child("style:header"));
-            let footer = blocks_of(m.child("style:footer"));
-            self.masters.insert(name.to_owned(), (layout, header, footer));
+            let mut refs = |kind: HfKind, tag: &str| HfRefs {
+                default: read(kind, tag),
+                first: read(kind, &format!("{tag}-first")),
+                even: read(kind, &format!("{tag}-left")),
+            };
+            let (header, footer) = (refs(HfKind::Header, "style:header"), refs(HfKind::Footer, "style:footer"));
+            let layout = m.attr("style:page-layout-name").unwrap_or("").to_owned();
+            let next = m.attr("style:next-style-name").filter(|n| *n != name).map(str::to_owned);
+            self.masters.insert(name.to_owned(), Master { layout, next, header, footer });
         }
+    }
+
+    /// The section master page `name` makes. A master with another next is that one's first page,
+    /// on its own page layout throughout; what follows is blank if that has a next too (measured in
+    /// Word).
+    fn master_section(&self, name: &str, page_num_start: Option<u32>) -> Section {
+        let Some(m) = self.masters.get(name) else { return Section::default() };
+        let mut s = self.page_layouts.get(&m.layout).cloned().unwrap_or_default();
+        (s.headers, s.footers) = (m.header, m.footer);
+        if let Some(next) = m.next.as_ref().and_then(|n| self.masters.get(n)) {
+            let (header, footer) = if next.next.is_none() { (next.header, next.footer) } else { Default::default() };
+            s.headers = HfRefs { first: m.header.default, ..header };
+            s.footers = HfRefs { first: m.footer.default, ..footer };
+            s.title_page = true;
+        }
+        s.title_page |= s.headers.first.is_some() || s.footers.first.is_some();
+        s.page_num_start = page_num_start;
+        s
+    }
+
+    /// Splits the text into sections where master pages start; it opens on "Standard" (measured in
+    /// Word).
+    fn into_sections(&mut self, blocks: Vec<Block>) -> Vec<Block> {
+        let mut breaks = std::mem::take(&mut self.breaks).into_iter().peekable();
+        let mut sect = match breaks.next_if(|b| b.0 == 0) {
+            Some((_, name, number)) => self.master_section(&name, number),
+            None => self.master_section("Standard", None),
+        };
+        let mut out = Vec::with_capacity(blocks.len());
+        for (i, b) in blocks.into_iter().enumerate() {
+            if let Some((_, name, number)) = breaks.next_if(|b| b.0 == i) {
+                if !matches!(out.last(), Some(Block::Para(_))) {
+                    out.push(Block::para(Paragraph::default()));
+                }
+                let next = self.master_section(&name, number);
+                if let Some(Block::Para(p)) = out.last_mut() {
+                    Arc::make_mut(p).section = Some(Arc::new(std::mem::replace(&mut sect, next)));
+                }
+            }
+            out.push(b);
+        }
+        if self.masters.values().any(|m| m.header.even.is_some() || m.footer.even.is_some()) {
+            Arc::make_mut(&mut self.doc.settings).even_and_odd_headers = true;
+        }
+        self.doc.final_section = Arc::new(sect);
+        out
     }
 
     // ---- content ------------------------------------------------------------------------------
@@ -509,9 +563,6 @@ impl Reader<'_> {
                 && let Some(num) = self.list_num(l)
             {
                 p.numbering = Some(Some(NumRef { num_id: num, level: 0 }));
-            }
-            if a.master_page.is_some() && !self.doc.body.is_empty() {
-                p.page_break_before = Some(true);
             }
             return (p, a.chars);
         }
@@ -531,10 +582,37 @@ impl Reader<'_> {
         CharProps { style: Some(from_odf_style_id(name).into()), ..Default::default() }
     }
 
+    /// The master page a paragraph of style `name` starts, and the number of its first page. Word
+    /// only goes by automatic styles, though those get both from their parents too.
+    fn starts_master(&self, name: Option<&str>) -> Option<(String, Option<u32>)> {
+        let a = self.auto.get(name?)?;
+        let mut parent = a.parent.as_ref().and_then(|p| self.named.get(p));
+        let (mut master, mut number) = (a.master_page.as_ref(), a.page_number);
+        for _ in 0..20 {
+            let Some(p) = parent else { break };
+            master = master.or(p.master_page.as_ref());
+            number = number.or(p.page_number);
+            parent = p.parent.as_ref().and_then(|p| self.named.get(p));
+        }
+        Some((master.filter(|m| self.masters.contains_key(*m))?.clone(), number.flatten()))
+    }
+
+    /// Reads the blocks of a table cell, a note, a frame, a header or a footer.
+    fn read_inner(&mut self, parent: &El, out: &mut Vec<Block>) {
+        let outer = std::mem::replace(&mut self.in_body, false);
+        self.read_blocks(parent, out, None);
+        self.in_body = outer;
+    }
+
     fn read_blocks(&mut self, parent: &El, out: &mut Vec<Block>, list: Option<(i32, u8)>) {
         for e in parent.elements() {
             match e.name.as_str() {
                 "text:p" | "text:h" => {
+                    if self.in_body
+                        && let Some((master, number)) = self.starts_master(e.attr("text:style-name"))
+                    {
+                        self.breaks.push((out.len(), master, number));
+                    }
                     for p in self.read_para(e, list) {
                         out.push(Block::para(p));
                     }
@@ -746,7 +824,7 @@ impl Reader<'_> {
                         };
                         let mut blocks = Vec::new();
                         if let Some(body) = c.child("text:note-body") {
-                            self.read_blocks(body, &mut blocks, None);
+                            self.read_inner(body, &mut blocks);
                         }
                         let endnote = c.attr("text:note-class") == Some("endnote");
                         let mut cp = base.clone();
@@ -774,7 +852,7 @@ impl Reader<'_> {
                         let author = c.child("dc:creator").map(|a| a.text()).unwrap_or_default();
                         let date = c.child("dc:date").map(|a| a.text());
                         let mut blocks = Vec::new();
-                        self.read_blocks(c, &mut blocks, None);
+                        self.read_inner(c, &mut blocks);
                         let initials: String = author.split_whitespace().filter_map(|w| w.chars().next()).collect();
                         Arc::make_mut(&mut self.doc.comments).push(Comment { id, author: author.into(), initials: initials.into(), date: date.map(Into::into), blocks, done: false, parent: None, para_id: None, durable_id: None, date_utc: None });
                         let p = paras.last_mut().expect("paragraph");
@@ -805,7 +883,7 @@ impl Reader<'_> {
                             let w_pt = len(c, "svg:width").map_or(216.0, |t| t as f32 / 20.0);
                             let h_pt = len(c, "svg:height").map_or(72.0, |t| t as f32 / 20.0);
                             let mut box_blocks = Vec::new();
-                            self.read_blocks(tb, &mut box_blocks, None);
+                            self.read_inner(tb, &mut box_blocks);
                             let mut dr = crate::docx::rich_text_box(&self.doc, box_blocks, w_pt, h_pt);
                             dr.anchor = self.frame_anchor(c);
                             // The frame's own outline and fill.
@@ -866,7 +944,7 @@ impl Reader<'_> {
                         let fill = gp.as_ref().and_then(|g| g.attr("draw:fill-color")).and_then(parse_color).or(Some(Rgb(0xD3E3FD)));
                         let stroke = gp.as_ref().and_then(|g| g.attr("svg:stroke-color")).and_then(parse_color).or(Some(Rgb(0x5F6368)));
                         let mut box_blocks = Vec::new();
-                        self.read_blocks(c, &mut box_blocks, None);
+                        self.read_inner(c, &mut box_blocks);
                         let label: Vec<String> = box_blocks.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
                         let mut dr = crate::docx::preset_shape(prst, &label.join("\n"), w_pt, h_pt, fill, stroke, 1.0);
                         dr.anchor = self.frame_anchor(c);
@@ -1092,7 +1170,7 @@ impl Reader<'_> {
                         }
                     }
                     let mut blocks = Vec::new();
-                    self.read_blocks(c, &mut blocks, None);
+                    self.read_inner(c, &mut blocks);
                     if !matches!(blocks.last(), Some(Block::Para(_))) {
                         blocks.push(Block::para(Paragraph::default()));
                     }

@@ -299,7 +299,7 @@ fn text_attrs(c: &CharProps, theme: &Theme, fonts: &mut BTreeSet<String>) -> Str
 struct Ctx<'a> {
     doc: &'a Document,
     fonts: BTreeSet<String>,
-    /// (parent, attrs) → name
+    /// (parent, attrs) → name; the master page it starts follows the parent on a second line.
     para_styles: BTreeMap<(String, String), String>,
     text_styles: BTreeMap<String, String>,
     cell_styles: BTreeMap<String, String>,
@@ -311,6 +311,8 @@ struct Ctx<'a> {
     frame_n: usize,
     lists_started: BTreeSet<i32>,
     section_n: usize,
+    /// The master page the next paragraph starts, and the number of its first page.
+    starts: Option<(String, Option<u32>)>,
     /// `text:changed-region`s for suggested insertions and deletions, and how many.
     tracked: String,
     change_n: usize,
@@ -440,7 +442,7 @@ impl Ctx<'_> {
     }
 
     fn para_style(&mut self, p: &Paragraph) -> String {
-        let parent = p
+        let mut parent = p
             .props
             .style
             .as_deref()
@@ -466,12 +468,13 @@ impl Ctx<'_> {
         } else {
             String::new()
         };
-        let attrs = format!(
-            "{}|{}|{}",
-            para_attrs(&direct, break_after),
-            tab_stops(&direct),
-            mark
-        );
+        let mut pa = para_attrs(&direct, break_after);
+        let starts = self.starts.take();
+        if let Some((master, number)) = &starts {
+            write!(parent, "\n{master}").ok();
+            write!(pa, " style:page-number=\"{}\"", number.map_or("auto".to_owned(), |n| n.to_string())).ok();
+        }
+        let attrs = format!("{pa}|{}|{mark}", tab_stops(&direct));
         if attrs == "||" {
             return parent;
         }
@@ -1160,6 +1163,73 @@ fn list_style(num_id: i32, numbering: &Numbering, theme: &Theme, fonts: &mut BTr
     out
 }
 
+/// The page layout `pm{n}` of `sect`, with room for a header and a footer if it has them.
+fn page_layout(sect: &Section, n: usize, [has_h, has_f]: [bool; 2], columns: bool) -> String {
+    // Page layout: ODF margins run to the header; Word's to the body.
+    let top = if has_h {
+        sect.header_dist
+    } else {
+        sect.margin_top
+    };
+    let bottom = if has_f {
+        sect.footer_dist
+    } else {
+        sect.margin_bottom
+    };
+    let mut pb_attrs = String::new();
+    if let Some(pb) = &sect.page_borders {
+        for (name, b) in [
+            ("top", &pb.borders.top),
+            ("bottom", &pb.borders.bottom),
+            ("left", &pb.borders.left),
+            ("right", &pb.borders.right),
+        ] {
+            if let Some(v) = border(b) {
+                write!(pb_attrs, " fo:border-{name}=\"{v}\"").ok();
+            }
+        }
+    }
+    let mut layout = format!(
+        "<style:page-layout style:name=\"pm{n}\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\"{pb_attrs}>",
+        len(sect.page_w),
+        len(sect.page_h),
+        if sect.landscape { "landscape" } else { "portrait" },
+        len(top),
+        len(bottom),
+        len(sect.margin_left + sect.gutter),
+        len(sect.margin_right)
+    );
+    if columns && sect.columns > 1 {
+        let sep = if sect.column_sep {
+            "<style:column-sep style:width=\"0.01in\" style:color=\"#000000\"/>"
+        } else {
+            ""
+        };
+        let mut widths = String::new();
+        for (_, w) in sect.column_boxes().iter().filter(|_| !sect.column_widths.is_empty()) {
+            write!(widths, "<style:column style:rel-width=\"{w}*\"/>").ok();
+        }
+        write!(
+            layout,
+            "<style:columns fo:column-count=\"{}\" fo:column-gap=\"{}\">{sep}{widths}</style:columns>",
+            sect.columns,
+            len(sect.column_space)
+        )
+        .ok();
+    }
+    layout.push_str("</style:page-layout-properties>");
+    if has_h {
+        let h = (sect.margin_top - sect.header_dist).max(1);
+        write!(layout, "<style:header-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-bottom=\"0in\" style:dynamic-spacing=\"true\"/></style:header-style>", len(h)).ok();
+    }
+    if has_f {
+        let h = (sect.margin_bottom - sect.footer_dist).max(1);
+        write!(layout, "<style:footer-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-top=\"0in\" style:dynamic-spacing=\"true\"/></style:footer-style>", len(h)).ok();
+    }
+    layout.push_str("</style:page-layout>");
+    layout
+}
+
 pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let mut ctx = Ctx {
         doc,
@@ -1174,15 +1244,61 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         frame_n: 0,
         lists_started: BTreeSet::new(),
         section_n: 0,
+        starts: None,
         tracked: String::new(),
         change_n: 0,
         pending_insert_end: None,
     };
     let mut body = String::with_capacity(64 * 1024);
-    // Multi-column sections become text:sections with columns.
-    for (range, sect) in doc.sections() {
-        let blocks = &doc.body[range];
-        if sect.columns > 1 {
+    let mut masters = String::new();
+    let mut layouts = String::new();
+    // Each section that starts a page has a master page; the continuous ones after it stay on that,
+    // the multi-column ones among them as text:sections with columns.
+    let sections = doc.sections();
+    let continues = |s: &Section| matches!(s.start, SectionStart::Continuous | SectionStart::NextColumn);
+    // Missing headers and footers are the section's before.
+    let (mut headers, mut footers) = (HfRefs::default(), HfRefs::default());
+    let mut on_pages = 0;
+    for (i, (range, sect)) in sections.iter().enumerate() {
+        let blocks = &doc.body[range.clone()];
+        let inherit = |cur: &mut HfRefs, new: &HfRefs| {
+            *cur = HfRefs { default: new.default.or(cur.default), first: new.first.or(cur.first), even: new.even.or(cur.even) };
+        };
+        inherit(&mut headers, &sect.headers);
+        inherit(&mut footers, &sect.footers);
+        // (Word has only paragraphs start one.)
+        let starts = i == 0 || !continues(sect) && matches!(blocks.first(), Some(Block::Para(_)));
+        let alone = starts && sections.get(i + 1).is_none_or(|(_, s)| !continues(s));
+        if starts {
+            on_pages += 1;
+            let name = if on_pages == 1 { "Standard".to_owned() } else { format!("Section{on_pages}") };
+            if on_pages > 1 || sect.page_num_start.is_some() {
+                ctx.starts = Some((name.clone(), sect.page_num_start));
+            }
+            write!(masters, "<style:master-page style:name=\"{name}\" style:page-layout-name=\"pm{on_pages}\">").ok();
+            let mut has = [false; 2];
+            for (k, (tag, refs)) in [("header", &headers), ("footer", &footers)].into_iter().enumerate() {
+                let kinds = [("", refs.default, true), ("-first", refs.first, sect.title_page), ("-left", refs.even, doc.settings.even_and_odd_headers)];
+                for (kind, idx, on) in kinds {
+                    let hf = idx.filter(|_| on).and_then(|n| doc.header_footers.get(n as usize));
+                    if hf.is_none() && on && has[k] {
+                        // Blank there.
+                        write!(masters, "<style:{tag}{kind}><text:p/></style:{tag}{kind}>").ok();
+                    }
+                    if let Some(hf) = hf {
+                        let starts = ctx.starts.take();
+                        write!(masters, "<style:{tag}{kind}>").ok();
+                        ctx.write_blocks(&hf.blocks, &mut masters, false);
+                        write!(masters, "</style:{tag}{kind}>").ok();
+                        ctx.starts = starts;
+                        has[k] = true;
+                    }
+                }
+            }
+            masters.push_str("</style:master-page>");
+            layouts.push_str(&page_layout(sect, on_pages, has, alone));
+        }
+        if sect.columns > 1 && !alone {
             ctx.section_n += 1;
             let n = ctx.section_n;
             let mut cols = format!(
@@ -1205,24 +1321,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         } else {
             ctx.write_blocks(blocks, &mut body, false);
         }
-    }
-    // Headers and footers of the final section.
-    let sect = &doc.final_section;
-    let mut header = String::new();
-    let mut footer = String::new();
-    if let Some(hf) = sect
-        .headers
-        .default
-        .and_then(|i| doc.header_footers.get(i as usize))
-    {
-        ctx.write_blocks(&hf.blocks.clone(), &mut header, false);
-    }
-    if let Some(hf) = sect
-        .footers
-        .default
-        .and_then(|i| doc.header_footers.get(i as usize))
-    {
-        ctx.write_blocks(&hf.blocks.clone(), &mut footer, false);
+        ctx.starts = None;
     }
     // Header/footer automatic styles must live in styles.xml; ours share names with content's,
     // so write the same automatic styles into both files.
@@ -1234,7 +1333,9 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             parts.next().unwrap_or(""),
             parts.next().unwrap_or(""),
         );
-        write!(auto, "<style:style style:name=\"{name}\" style:family=\"paragraph\" style:parent-style-name=\"{}\">", escape(parent)).ok();
+        let (parent, master) = parent.split_once('\n').unwrap_or((parent, ""));
+        let master = if master.is_empty() { String::new() } else { format!(" style:master-page-name=\"{master}\"") };
+        write!(auto, "<style:style style:name=\"{name}\" style:family=\"paragraph\" style:parent-style-name=\"{}\"{master}>", escape(parent)).ok();
         if !pa.is_empty() || !tabs.is_empty() {
             write!(
                 auto,
@@ -1310,78 +1411,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     font_decls.push_str("</office:font-face-decls>");
 
-    // Page layout: ODF margins run to the header; Word's to the body.
-    let has_h = !header.is_empty();
-    let has_f = !footer.is_empty();
-    let top = if has_h {
-        sect.header_dist
-    } else {
-        sect.margin_top
-    };
-    let bottom = if has_f {
-        sect.footer_dist
-    } else {
-        sect.margin_bottom
-    };
-    let mut pb_attrs = String::new();
-    if let Some(pb) = &sect.page_borders {
-        for (name, b) in [
-            ("top", &pb.borders.top),
-            ("bottom", &pb.borders.bottom),
-            ("left", &pb.borders.left),
-            ("right", &pb.borders.right),
-        ] {
-            if let Some(v) = border(b) {
-                write!(pb_attrs, " fo:border-{name}=\"{v}\"").ok();
-            }
-        }
-    }
-    let mut layout = format!(
-        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\"{pb_attrs}>",
-        len(sect.page_w),
-        len(sect.page_h),
-        if sect.landscape { "landscape" } else { "portrait" },
-        len(top),
-        len(bottom),
-        len(sect.margin_left + sect.gutter),
-        len(sect.margin_right)
-    );
-    if sect.columns > 1 {
-        let sep = if sect.column_sep {
-            "<style:column-sep style:width=\"0.01in\" style:color=\"#000000\"/>"
-        } else {
-            ""
-        };
-        write!(
-            layout,
-            "<style:columns fo:column-count=\"{}\" fo:column-gap=\"{}\">{sep}</style:columns>",
-            sect.columns,
-            len(sect.column_space)
-        )
-        .ok();
-    }
-    layout.push_str("</style:page-layout-properties>");
-    if has_h {
-        let h = (sect.margin_top - sect.header_dist - 144).max(144);
-        write!(layout, "<style:header-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-bottom=\"0.1in\" style:dynamic-spacing=\"true\"/></style:header-style>", len(h)).ok();
-    }
-    if has_f {
-        let h = (sect.margin_bottom - sect.footer_dist - 144).max(144);
-        write!(layout, "<style:footer-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-top=\"0.1in\" style:dynamic-spacing=\"true\"/></style:footer-style>", len(h)).ok();
-    }
-    layout.push_str("</style:page-layout>");
-    let mut master =
-        String::from("<style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\">");
-    if has_h {
-        write!(master, "<style:header>{header}</style:header>").ok();
-    }
-    if has_f {
-        write!(master, "<style:footer>{footer}</style:footer>").ok();
-    }
-    master.push_str("</style:master-page>");
-
     let styles_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-styles{NS}>{font_decls}<office:styles>{styles_body}</office:styles><office:automatic-styles>{layout}{auto}</office:automatic-styles><office:master-styles>{master}</office:master-styles></office:document-styles>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-styles{NS}>{font_decls}<office:styles>{styles_body}</office:styles><office:automatic-styles>{layouts}{auto}</office:automatic-styles><office:master-styles>{masters}</office:master-styles></office:document-styles>"
     );
     let tracked = if ctx.tracked.is_empty() { String::new() } else { format!("<text:tracked-changes text:track-changes=\"false\">{}</text:tracked-changes>", ctx.tracked) };
     let content_xml = format!(
