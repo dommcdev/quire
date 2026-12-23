@@ -923,6 +923,64 @@ fn style_id(def: &StyleDef) -> String {
     }
 }
 
+/// A list level (`LVL`), and its length.
+fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (Level, usize) {
+    let start = i32_at(lvl, 0).max(0) as u32;
+    let nfc = u8_at(lvl, 4);
+    let jc = u8_at(lvl, 5) & 3;
+    let follow = u8_at(lvl, 15);
+    let cb_chpx = u8_at(lvl, 24) as usize;
+    let cb_papx = u8_at(lvl, 25) as usize;
+    let papx = lvl.get(28..28 + cb_papx).unwrap_or(&[]);
+    let chpx = lvl.get(28 + cb_papx..28 + cb_papx + cb_chpx).unwrap_or(&[]);
+    let xo = 28 + cb_papx + cb_chpx;
+    let cch = u16_at(lvl, xo) as usize;
+    let raw: Vec<u16> = (0..cch).map(|k| u16_at(lvl, xo + 2 + k * 2)).collect();
+    let format = msonfc(nfc);
+    let mut text = String::new();
+    for &u in &raw {
+        if u < 9 {
+            text.push_str(&format!("%{}", u + 1));
+        } else {
+            text.push(char::from_u32(u as u32).unwrap_or('•'));
+        }
+    }
+    let mut lvl_chars = CharProps::default();
+    apply_chp(&mut lvl_chars, chpx, fonts);
+    let font = match &lvl_chars.fonts.ascii {
+        Some(FontRef::Name(n)) => Some(n.clone()),
+        _ => None,
+    };
+    if format == NumFormat::Bullet {
+        text = quire_model::symbols::bullet_text(font.as_deref(), &text);
+    }
+    let mut lv = Level::new(ilvl, format.clone(), &text, 0, 0);
+    lv.para = ParaProps::default();
+    lv.start = start;
+    // `fLegal` in the byte that starts with the 2-bit alignment.
+    lv.is_legal = u8_at(lvl, 5) & 4 != 0;
+    lv.align = match jc {
+        1 => Align::Center,
+        2 => Align::Right,
+        _ => Align::Left,
+    };
+    lv.suffix = match follow {
+        1 => Suffix::Space,
+        2 => Suffix::Nothing,
+        _ => Suffix::Tab,
+    };
+    let mut pap = Pap::default();
+    apply_pap(&mut pap, papx, settings);
+    lv.para = pap.props;
+    lv.chars = lvl_chars;
+    if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
+        lv.chars.fonts = Fonts::all("Arial");
+        let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
+        lv.symbol = font.filter(|f| quire_model::symbols::is_symbol_font(f)).map(|f| (f.into(), raw.into()));
+    }
+    (lv, xo + 2 + cch * 2)
+}
+
 /// Lists: (abstract definitions by lsid, ilfo → lsid).
 fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32, fonts: &[String], settings: &Settings) -> Numbering {
     let mut num = Numbering::default();
@@ -944,61 +1002,8 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
         let nlvl = if simple[i] { 1 } else { 9 };
         let mut levels = Vec::new();
         for ilvl in 0..nlvl {
-            let lvl = b.get(o..).unwrap_or(&[]);
-            let start = i32_at(lvl, 0).max(0) as u32;
-            let nfc = u8_at(lvl, 4);
-            let jc = u8_at(lvl, 5) & 3;
-            let follow = u8_at(lvl, 15);
-            let cb_chpx = u8_at(lvl, 24) as usize;
-            let cb_papx = u8_at(lvl, 25) as usize;
-            let papx = lvl.get(28..28 + cb_papx).unwrap_or(&[]);
-            let chpx = lvl.get(28 + cb_papx..28 + cb_papx + cb_chpx).unwrap_or(&[]);
-            let xo = 28 + cb_papx + cb_chpx;
-            let cch = u16_at(lvl, xo) as usize;
-            let raw: Vec<u16> = (0..cch).map(|k| u16_at(lvl, xo + 2 + k * 2)).collect();
-            o += xo + 2 + cch * 2;
-            let format = msonfc(nfc);
-            let mut text = String::new();
-            for &u in &raw {
-                if u < 9 {
-                    text.push_str(&format!("%{}", u + 1));
-                } else {
-                    text.push(char::from_u32(u as u32).unwrap_or('•'));
-                }
-            }
-            let mut lvl_chars = CharProps::default();
-            apply_chp(&mut lvl_chars, chpx, fonts);
-            let font = match &lvl_chars.fonts.ascii {
-                Some(FontRef::Name(n)) => Some(n.clone()),
-                _ => None,
-            };
-            if format == NumFormat::Bullet {
-                text = quire_model::symbols::bullet_text(font.as_deref(), &text);
-            }
-            let mut lv = Level::new(ilvl as u8, format.clone(), &text, 0, 0);
-            lv.para = ParaProps::default();
-            lv.start = start;
-            // `fLegal` in the byte that starts with the 2-bit alignment.
-            lv.is_legal = u8_at(lvl, 5) & 4 != 0;
-            lv.align = match jc {
-                1 => Align::Center,
-                2 => Align::Right,
-                _ => Align::Left,
-            };
-            lv.suffix = match follow {
-                1 => Suffix::Space,
-                2 => Suffix::Nothing,
-                _ => Suffix::Tab,
-            };
-            let mut pap = Pap::default();
-            apply_pap(&mut pap, papx, settings);
-            lv.para = pap.props;
-            lv.chars = lvl_chars;
-            if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
-                lv.chars.fonts = Fonts::all("Arial");
-                let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
-                lv.symbol = font.filter(|f| quire_model::symbols::is_symbol_font(f)).map(|f| (f.into(), raw.into()));
-            }
+            let (lv, len) = read_level(b.get(o..).unwrap_or(&[]), ilvl as u8, fonts, settings);
+            o += len;
             levels.push(lv);
         }
         num.abstracts.push(AbstractNum { id: i as i32, levels, multi_level_type: None, style_link: None, num_style_link: None, source_xml: None });
@@ -1006,10 +1011,28 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
     }
     let lf = table.get(fc_lfo as usize..(fc_lfo + lcb_lfo) as usize).unwrap_or(&[]);
     let n = i32_at(lf, 0).max(0) as usize;
+    // Each list's changed levels (`LFOData`) follow all the lists.
+    let mut o = 4 + n * 16;
     for k in 0..n {
         let lsid = i32_at(lf, 4 + k * 16);
+        let mut overrides = Vec::new();
+        o += 4;
+        for _ in 0..u8_at(lf, 4 + k * 16 + 12).min(9) {
+            if o + 8 > lf.len() {
+                break;
+            }
+            let (start, flags) = (i32_at(lf, o).max(0) as u32, u8_at(lf, o + 4));
+            let ilvl = (flags & 15).min(8);
+            o += 8;
+            let level = (flags & 0x20 != 0).then(|| {
+                let (lv, len) = read_level(lf.get(o..).unwrap_or(&[]), ilvl, fonts, settings);
+                o += len;
+                lv
+            });
+            overrides.push(LevelOverride { ilvl, start: (flags & 0x10 != 0 && level.is_none()).then_some(start), level });
+        }
         if let Some(ai) = lsids.iter().position(|&l| l == lsid) {
-            num.nums.push(Num { id: k as i32 + 1, abstract_id: ai as i32, overrides: Vec::new() });
+            num.nums.push(Num { id: k as i32 + 1, abstract_id: ai as i32, overrides });
         }
     }
     num
