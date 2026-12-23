@@ -2973,6 +2973,7 @@ impl Reader<'_> {
                 warp_adj: Vec::new(),
                 gradient,
                 gradient_blend: blend.unwrap_or_default(),
+                gradient_path: None,
                 text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 dashes: None,
@@ -3951,23 +3952,7 @@ impl Reader<'_> {
             Some((self.fill_styles.as_ref()?.elements().nth(idx)?, self.dml_color(r, None)))
         });
         if let Some((g, placeholder)) = fill.filter(|(e, _)| e.local() == "gradFill") {
-            let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
-            let mut stops: Vec<(f32, u32)> = g
-                .find("a:gsLst")
-                .map(|l| {
-                    l.children_named("a:gs")
-                        .filter_map(|gs| {
-                            let pos = gs.int("pos").unwrap_or(0) as f32 / 100_000.0;
-                            let col = self.dml_color(gs, placeholder)?;
-                            Some((pos.clamp(0.0, 1.0), col))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if stops.len() >= 2 {
-                eff.gradient = Some(LinearGradient { angle, stops });
-            }
+            (eff.gradient, eff.gradient_path) = dml_gradient(g, &|gs| self.dml_color(gs, placeholder));
         }
         if let Some(ln) = p.child("a:ln") {
             if let Some(d) = ln.child("a:prstDash") {
@@ -4320,6 +4305,13 @@ impl Reader<'_> {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
                         parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, self.chart_line, self.word_2007));
+                        if let Some(sp) = cs.child("c:spPr").filter(|p| p.child("a:pattFill").is_some())
+                            && let Some(tile) = self.dml_image_fill(Some(sp))
+                            && let Some(ground) = parts.first_mut()
+                        {
+                            ground.image = Some(tile);
+                            ground.effects.picture = self.dml_picture(sp.child("a:pattFill").unwrap());
+                        }
                         chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
@@ -4860,6 +4852,28 @@ pub(super) fn vml_fraction(v: &str) -> Option<f32> {
     } else {
         v.parse::<f32>().ok()
     }
+}
+
+/// The colours of an `a:gradFill` along its line, or how it goes outwards (measured in Word, which
+/// draws circles from the middle whatever the file says).
+pub(super) fn dml_gradient(g: &El, color: &dyn Fn(&El) -> Option<u32>) -> (Option<LinearGradient>, Option<GradientPath>) {
+    let angle = g.child("a:lin").and_then(|l| l.int("ang")).map_or(90.0, |v| v as f32 / 60_000.0);
+    let stop = |gs: &El| Some(((gs.int("pos").unwrap_or(0) as f32 / 100_000.0).clamp(0.0, 1.0), color(gs)?));
+    let mut stops: Vec<(f32, u32)> = g.child("a:gsLst").map(|l| l.children_named("a:gs").filter_map(stop).collect()).unwrap_or_default();
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if stops.len() < 2 {
+        return (None, None);
+    }
+    let path = g.child("a:path").map(|p| {
+        let to = |k: &str| p.child("a:fillToRect").and_then(|r| r.int(k)).map_or(0.0, |v| v as f32 / 100_000.0);
+        let at = [(to("l") + 1.0 - to("r")) / 2.0, (to("t") + 1.0 - to("b")) / 2.0];
+        match p.attr("path") {
+            Some("rect") => GradientPath::Box(at),
+            Some("shape") => GradientPath::Shape(at),
+            _ => GradientPath::Circle,
+        }
+    });
+    (Some(LinearGradient { angle, stops }), path)
 }
 
 fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<(LinearGradient, GradientBlend)> {

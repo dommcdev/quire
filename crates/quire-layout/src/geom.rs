@@ -725,12 +725,14 @@ pub fn gradient_strips(
         return vec![(pts.to_vec(), sample_gradient(grad, 0.5))];
     }
     let n = steps.clamp(4, 48);
+    let solid = grad.stops.iter().all(|s| s.1 & 0xFF == 0xFF);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let t0 = i as f32 / n as f32;
         let t1 = (i + 1) as f32 / n as f32;
         let d0 = lo + span * t0 - 0.15;
-        let d1 = lo + span * t1 + 0.15;
+        // (What the next covers can go well under it, so nothing shows through between them.)
+        let d1 = lo + span * t1 + if solid { 1.0 } else { 0.15 };
         let mut strip = clip_half_plane(pts, ux, uy, d0);
         if strip.len() < 3 {
             continue;
@@ -743,12 +745,61 @@ pub fn gradient_strips(
     out
 }
 
+/// The bands of a gradient that goes outwards in a part's `w`×`h` box: rings, each filled even-odd.
+fn outward_bands(part: &ShapePart, filled: &[&Contour], path: GradientPath, grad: &LinearGradient, w: f32, h: f32) -> Vec<(Vec<Vec<[f32; 2]>>, u32)> {
+    const BANDS: usize = 64;
+    let (sin, cos) = part.rot.to_radians().sin_cos();
+    // A point of the unturned box, turned with the part.
+    let turned = |[x, y]: [f32; 2]| {
+        let (x, y) = (x - w / 2.0, y - h / 2.0);
+        let (x, y) = (if part.flip_h { -x } else { x }, if part.flip_v { -y } else { y });
+        [w / 2.0 + x * cos - y * sin, h / 2.0 + x * sin + y * cos]
+    };
+    // What's inside a share of the way out.
+    let inside = |t: f32| -> Vec<Vec<[f32; 2]>> {
+        let around: Vec<[f32; 2]> = match path {
+            GradientPath::Circle => (0..72).map(|i| (i as f32 * 5.0).to_radians().sin_cos()).map(|(s, c)| [w / 2.0 + c * t * w.hypot(h) / 2.0, h / 2.0 + s * t * w.hypot(h) / 2.0]).collect(),
+            GradientPath::Box([fx, fy]) => [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|[x, y]| [fx * w + (x - fx * w) * t, fy * h + (y - fy * h) * t]).into(),
+            GradientPath::Shape([fx, fy]) => {
+                let [cx, cy] = turned([fx * w, fy * h]);
+                return filled.iter().map(|c| c.points.iter().map(|[x, y]| [cx + (x - cx) * t, cy + (y - cy) * t]).collect()).collect();
+            }
+        };
+        let around: Vec<[f32; 2]> = around.into_iter().map(turned).collect();
+        let area: f32 = (0..around.len()).map(|i| (around[i], around[(i + 1) % around.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+        let cut = |c: &&Contour| {
+            (0..around.len()).fold(c.points.clone(), |pts, i| {
+                let (a, b) = (around[i], around[(i + 1) % around.len()]);
+                let (nx, ny) = ((a[1] - b[1]) * area.signum(), (b[0] - a[0]) * area.signum());
+                clip_half_plane(&pts, nx, ny, a[0] * nx + a[1] * ny)
+            })
+        };
+        filled.iter().map(cut).filter(|c| c.len() >= 3).collect()
+    };
+    // (Each goes a little under the next one in, or all the way if that covers it.)
+    let solid = grad.stops.iter().all(|s| s.1 & 0xFF == 0xFF);
+    let under = 0.3 / w.min(h).max(1.0);
+    (0..BANDS)
+        .rev()
+        .map(|i| {
+            let mut ring = if i == BANDS - 1 { filled.iter().map(|c| c.points.clone()).collect() } else { inside((i + 1) as f32 / BANDS as f32) };
+            if i > 0 && !solid {
+                ring.extend(inside((i as f32 / BANDS as f32 - under).max(0.001)));
+            }
+            (ring, sample_gradient(grad, (i as f32 + 0.5) / BANDS as f32))
+        })
+        .collect()
+}
+
 /// The bands of a gradient fill of one path, each of its outlines cut to the band and filled
 /// together (even-odd) in the band's colour. The gradient runs across the part's `w`×`h` box if
 /// it's WordArt, else across the path.
 pub fn compound_strips(part: &ShapePart, contours: &[Contour], grad: &LinearGradient, w: f32, h: f32) -> Vec<(Vec<Vec<[f32; 2]>>, u32)> {
-    let (uy, ux) = grad.angle.to_radians().sin_cos();
     let filled: Vec<&Contour> = contours.iter().filter(|c| c.fill && c.points.len() >= 3).collect();
+    if let Some(path) = part.effects.gradient_path {
+        return outward_bands(part, &filled, path, grad, w, h);
+    }
+    let (uy, ux) = grad.angle.to_radians().sin_cos();
     let along = |p: &[f32; 2]| p[0] * ux + p[1] * uy;
     let ends = |c: &[&Contour]| c.iter().flat_map(|c| &c.points).map(along).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
     let (from, to) = ends(&filled);

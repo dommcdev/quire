@@ -912,7 +912,7 @@ impl Ctx<'_> {
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
                     draw_compound(s, [px, py], &mut contours.iter().map(|c| &c.points[..]), f);
-                } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some()) {
+                } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
                     for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
                         draw_compound(s, [px, py], &mut cut.iter().map(|c| &c[..]), col);
                     }

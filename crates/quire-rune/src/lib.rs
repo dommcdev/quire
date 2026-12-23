@@ -610,7 +610,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         for mut contours in paths {
             if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
                 sh = sh.fill_path_with(&compound(contours.iter().map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(f));
-            } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some()) {
+            } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some() || part.effects.gradient_path.is_some()) {
                 for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw * k, ph * k) {
                     sh = sh.fill_path_with(&compound(cut.iter().map(|c| &c[..])), rune::FillRule::EvenOdd, rgba(col));
                 }
