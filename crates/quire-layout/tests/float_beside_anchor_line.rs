@@ -36,7 +36,12 @@ fn place(d: &Document) -> (f32, f32) {
 
 #[test]
 fn aligned_to_the_top_of_the_anchor_line() {
-    let at = |rel_y, align_y, y| place(&doc(Anchor { wrap: Wrap::None, rel_y, align_y, y, ..Default::default() }, ["One\nTwo", " tail\nThree"])).0;
+    let in_mode = |mode, rel_y, align_y, y| {
+        let mut d = doc(Anchor { wrap: Wrap::None, rel_y, align_y, y, ..Default::default() }, ["One\nTwo", " tail\nThree"]);
+        Arc::make_mut(&mut d.settings).compat_mode = mode;
+        place(&d).0
+    };
+    let at = |rel_y, align_y, y| in_mode(14, rel_y, align_y, y);
     for (got, word) in [
         (at(AnchorRel::Line, None, 0), 168.6),
         (at(AnchorRel::Line, None, 127_000), 178.6),
@@ -46,6 +51,10 @@ fn aligned_to_the_top_of_the_anchor_line() {
         // A paragraph has nothing to align to but its top.
         (at(AnchorRel::Paragraph, Some(PosAlign::Center), 0), 154.8),
         (at(AnchorRel::Paragraph, Some(PosAlign::End), 0), 154.8),
+        // From Word 2013 on it's aligned within the 13.8pt line instead.
+        (in_mode(15, AnchorRel::Line, Some(PosAlign::Start), 0), 168.6),
+        (in_mode(15, AnchorRel::Line, Some(PosAlign::Center), 0), 155.5),
+        (in_mode(15, AnchorRel::Line, Some(PosAlign::End), 0), 142.4),
     ] {
         assert!((got - word).abs() < 0.1, "{got} vs {word}");
     }

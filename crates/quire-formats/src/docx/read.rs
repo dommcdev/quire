@@ -3032,8 +3032,20 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 });
                 (rel, off, align)
             };
-            let (rel_x, x, align_x) = pos("wp:positionH");
-            let (rel_y, y, align_y) = pos("wp:positionV");
+            let (mut rel_x, mut x, align_x) = pos("wp:positionH");
+            let (mut rel_y, mut y, align_y) = pos("wp:positionV");
+            // `simplePos="1"`: `wp:simplePos` gives the place on the page, in EMUs or with a unit
+            // ("10cm"), instead of the offsets; an alignment still wins (measured in Word).
+            let simple = container.child("wp:simplePos").filter(|_| container.attr("simplePos").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
+            if let Some(p) = simple {
+                let at = |n: &str| p.int(n).or_else(|| Some(crate::xml::measure_twips(p.attr(n)?)? as i64 * 635)).unwrap_or(0);
+                if align_x.is_none() {
+                    (rel_x, x) = (AnchorRel::Page, at("x"));
+                }
+                if align_y.is_none() {
+                    (rel_y, y) = (AnchorRel::Page, at("y"));
+                }
+            }
             let (wrap, wrap_side, wrap_polygon) = if container.child("wp:wrapNone").is_some() {
                 (Wrap::None, WrapSide::BothSides, None)
             } else if container.child("wp:wrapTopAndBottom").is_some() {
@@ -3070,7 +3082,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             };
             let dist = ["distT", "distB", "distL", "distR"].map(|n| container.int(n).unwrap_or(0));
             let allow_overlap = !container.attr("allowOverlap").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
-            let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+            // (A simple position counts from the page even in a table, before Word 2013.)
+            let layout_in_cell = !container.attr("layoutInCell").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+                && (simple.is_none() || align_x.is_some() || align_y.is_some());
             let rel = |name: &str, pct: &str| {
                 let e = container.child(name)?;
                 let v: u32 = e.child(pct)?.text().trim().parse().ok().filter(|&v| v > 0)?;
