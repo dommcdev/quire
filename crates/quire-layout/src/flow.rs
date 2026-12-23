@@ -1201,32 +1201,47 @@ fn floating_images(
                 y = within(y, top + pad[1], bottom - h - pad[3]);
             }
         }
-        // Word `wp:anchor/@allowOverlap="0"`: a colliding float moves right beside the earlier one
-        // when it still fits in its column, else down below it.
-        if !a.allow_overlap || placed.iter().any(|pf| !pf.allow_overlap) {
-            for _ in 0..16 {
-                let mut pushed = false;
-                for pf in placed.iter() {
-                    if a.allow_overlap && pf.allow_overlap {
-                        continue;
-                    }
-                    let hx = x < pf.x1 - 0.5 && x + w > pf.x0 + 0.5;
-                    let vy = y < pf.y1 - 0.5 && y + h > pf.y0 + 0.5;
-                    if hx && vy {
-                        if pf.x1 + w <= rx1 + 0.5 {
-                            x = pf.x1;
-                        } else {
-                            y = pf.y1 + 0.5;
-                        }
-                        pushed = true;
-                    }
-                }
-                if !pushed {
+        // An object that may not overlap (`allowOverlap="0"`), or one meeting it, moves beside the
+        // earlier one or below it. Text wraps around both or neither (measured in Word).
+        let wrapped = a.wrap != Wrap::None;
+        let by_para = a.rel_y == AnchorRel::Paragraph && in_cell_box.is_none();
+        for _ in 0..16 {
+            let (x0, y0, w, h) = (x - pad[0], y - pad[1], w + pad[0] + pad[2], h + pad[1] + pad[3]);
+            let hit = placed.iter().find(|pf| {
+                !(a.allow_overlap && pf.allow_overlap) && pf.wrapped == wrapped && x0 < pf.x1 - 0.5 && x0 + w > pf.x0 + 0.5 && y0 < pf.y1 - 0.5 && y0 + h > pf.y0 + 0.5
+            });
+            let Some(pf) = hit else { break };
+            let beside = |edge: f32| pf.x1 + w <= edge + 0.5;
+            let edge = if in_cell_box.is_some() {
+                rx1
+            } else if !legacy {
+                fr.w + pad[2]
+            } else if by_para {
+                col.0 + col.1
+            } else {
+                fr.w
+            };
+            let (x1, y1) = if beside(edge) {
+                (pf.x1, y0)
+            } else if in_cell_box.is_some() {
+                (x0, pf.y1)
+            } else if !legacy {
+                if pf.x0 >= w {
+                    (pf.x0 - w, y0)
+                } else if by_para && pf.y1 + h > fr.body.1 {
                     break;
+                } else {
+                    (x0, pf.y1)
                 }
-            }
+            } else {
+                // Its own height further down it would still meet the other and leave the text area.
+                let down = y0 + h;
+                let past = by_para && ((down < pf.y1 && down + h > fr.body.1) || pf.y1 + h > fr.h);
+                if past && beside(fr.w) { (pf.x1, down.min(fr.h - h)) } else { (x0, pf.y1) }
+            };
+            (x, y) = (x1 + pad[0], y1 + pad[1]);
         }
-        placed.push(PlacedFloat { x0: x, y0: y, x1: x + w, y1: y + h, allow_overlap: a.allow_overlap, wrapped: a.wrap != Wrap::None });
+        placed.push(PlacedFloat { x0: x - pad[0], y0: y - pad[1], x1: x + w + pad[2], y1: y + h + pad[3], allow_overlap: a.allow_overlap, wrapped });
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
