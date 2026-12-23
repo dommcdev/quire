@@ -1855,7 +1855,10 @@ fn layout_unpaged_impl(
                         float_bottom = float_bottom.max(e.y1 - fr.oy);
                     }
                 }
-                if !box_excl.is_empty() {
+                // An empty last paragraph isn't moved below a floating table before it (measured in
+                // Word).
+                let stays = in_cell && i + 1 == blocks.len() && p.text.is_empty() && i > 0 && matches!(&blocks[i - 1], Block::Table(t) if t.props.float.is_some());
+                if !box_excl.is_empty() && !stays {
                     let py = fr.oy + top;
                     let last = i + 1 == blocks.len();
                     let wrap_after = legacy_wrap_after(doc, &pl, next_shown(&blocks[i + 1..]), in_cell && last, style_after.as_ref());
@@ -1956,7 +1959,8 @@ fn layout_unpaged_impl(
                     Some(PosAlign::Start) => 0.0,
                     Some(PosAlign::Center) => (width - tw) / 2.0,
                     Some(_) => width - tw,
-                    None => pt(f.x),
+                    // (Not left of the cell's text: measured in Word.)
+                    None => pt(f.x).max(0.0),
                 } + tl.float_shift;
                 let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
