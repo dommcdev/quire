@@ -1950,7 +1950,7 @@ pub fn preset_shape(
 pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &[(String, Vec<f64>)]) -> String {
     let mut sers_xml = String::new();
     for (si, (name, vals)) in series.iter().enumerate() {
-        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache>", escape(name)).ok();
+        write!(sers_xml, "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx>{}<c:cat><c:strRef><c:strCache>", escape(name), if kind == "line" { "<c:marker/>" } else { "" }).ok();
         for (i, c) in categories.iter().enumerate() {
             write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", escape(c)).ok();
         }
@@ -1958,7 +1958,9 @@ pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &
         for (i, v) in vals.iter().enumerate() {
             write!(sers_xml, "<c:pt idx=\"{i}\"><c:v>{v}</c:v></c:pt>").ok();
         }
-        sers_xml.push_str("</c:numCache></c:numRef></c:val></c:ser>");
+        sers_xml.push_str("</c:numCache></c:numRef></c:val>");
+        // (Left out, Word smooths a line.)
+        sers_xml.push_str(if kind == "line" { "<c:smooth val=\"0\"/></c:ser>" } else { "</c:ser>" });
     }
     let plot_xml = match kind {
         "bar" => format!("<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>{sers_xml}</c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx>"),
