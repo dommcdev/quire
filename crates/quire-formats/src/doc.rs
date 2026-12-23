@@ -265,6 +265,11 @@ struct Pap {
     istd: u16,
     in_table: bool,
     ttp: bool,
+    /// How many tables deep the paragraph is (sprmPItap), and whether it ends a cell or a row of
+    /// a nested table (sprmPFInnerTableCell, sprmPFInnerTtp).
+    depth: usize,
+    inner_cell: bool,
+    inner_ttp: bool,
     /// Cell boundaries (twips) from sprmTDefTable.
     cells: Vec<i16>,
     /// Cell background colours (sprmTDefTableShd*).
@@ -283,6 +288,14 @@ struct Pap {
     tbl_width: Option<TblWidth>,
     /// A positioned (floating) table: sprmTPc, sprmTDxaAbs/TDyaAbs and distances from text.
     tbl_float: Option<TableFloat>,
+}
+
+/// A table being read: its finished rows, and the finished cells and the open cell of the next.
+#[derive(Default)]
+struct OpenTable {
+    rows: Vec<(Vec<Cell>, Pap)>,
+    row: Vec<Cell>,
+    cell: Vec<Block>,
 }
 
 /// One cell of a table row definition.
@@ -473,7 +486,12 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x460B => p.ilfo = u16_at(s.arg, 0),
             0x2416 => p.in_table = b != 0,
             0x2417 => p.ttp = b != 0,
-            0x6649 => p.in_table = u32_at(s.arg, 0) > 0,
+            0x6649 => {
+                p.depth = (u32_at(s.arg, 0) as usize).min(64);
+                p.in_table = p.depth > 0;
+            }
+            0x244B => p.inner_cell = b != 0,
+            0x244C => p.inner_ttp = b != 0,
             // sprmTFCantSplit90 (Word 97) and sprmTFCantSplit (Word 2000 on).
             0x3403 | 0x3466 => p.row_props.cant_split = b != 0,
             0x3404 => p.row_props.header = b != 0,
@@ -645,7 +663,10 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     if p.shd.len() <= i {
                         p.shd.resize(i + 1, None);
                     }
-                    p.shd[i] = c;
+                    // (ShdNil: the table style's, which sprmTDefTableShd has.)
+                    if u16_at(e, 8) != 0xFFFF {
+                        p.shd[i] = c;
+                    }
                 }
             }
             // Shd80 per cell: palette indexes.
@@ -1597,9 +1618,8 @@ impl Ctx<'_> {
     fn blocks(&self, a: usize, b: usize, section_ends: &[(usize, Section)]) -> Vec<Block> {
         let mut out = Vec::new();
         let mut start = a;
-        let mut cell: Vec<Block> = Vec::new();
-        let mut row: Vec<Cell> = Vec::new();
-        let mut rows: Vec<(Vec<Cell>, Pap)> = Vec::new();
+        // The tables the text is in, outermost first.
+        let mut open: Vec<OpenTable> = Vec::new();
         let flush_table = |rows: &mut Vec<(Vec<Cell>, Pap)>, out: &mut Vec<Block>| {
             if rows.is_empty() {
                 return;
@@ -1622,7 +1642,8 @@ impl Ctx<'_> {
                 props: TableProps {
                     borders: Some(first.tbl_borders.unwrap_or_default()),
                     // Mode 11 (pre-2013) indents place the first cell's text, not its border.
-                    indent: first.cells.first().map(|&x| x as i32 + cell_margins.left.unwrap_or(0)),
+                    // (A nested table's place its border.)
+                    indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { cell_margins.left.unwrap_or(0) }),
                     cell_margins,
                     align: first.tbl_jc,
                     width: first.tbl_width.unwrap_or_default(),
@@ -1703,6 +1724,18 @@ impl Ctx<'_> {
             }
             out.push(Block::Table(Arc::new(t)));
         };
+        let close_to = |depth: usize, open: &mut Vec<OpenTable>, out: &mut Vec<Block>| {
+            while open.len() > depth {
+                let Some(mut t) = open.pop() else { break };
+                if !t.cell.is_empty() {
+                    t.row.push(Cell { props: CellProps { grid_span: 1, ..Default::default() }, blocks: t.cell });
+                }
+                if !t.row.is_empty() {
+                    t.rows.push((t.row, Pap::default()));
+                }
+                flush_table(&mut t.rows, open.last_mut().map_or(&mut *out, |o| &mut o.cell));
+            }
+        };
         for cp in a..b {
             let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
             let section_end = section_ends.iter().find(|(end, _)| *end == cp + 1);
@@ -1711,21 +1744,22 @@ impl Ctx<'_> {
             }
             let pap = self.pap_at(fc);
             if pap.in_table {
-                if ch == 0x07 && pap.ttp {
-                    rows.push((std::mem::take(&mut row), pap));
+                let depth = pap.depth.max(1);
+                close_to(depth, &mut open, &mut out);
+                open.resize_with(depth, OpenTable::default);
+                let (cell_end, row_end) = if depth > 1 { (pap.inner_cell, pap.inner_ttp) } else { (ch == 0x07, ch == 0x07 && pap.ttp) };
+                let t = &mut open[depth - 1];
+                if row_end {
+                    t.rows.push((std::mem::take(&mut t.row), pap));
                     start = cp + 1;
                     continue;
                 }
-                let para = self.para(start, cp, &pap);
-                cell.push(Block::para(para));
-                if ch == 0x07 {
-                    row.push(Cell { props: CellProps { grid_span: 1, ..Default::default() }, blocks: std::mem::take(&mut cell) });
+                t.cell.push(Block::para(self.para(start, cp, &pap)));
+                if cell_end {
+                    t.row.push(Cell { props: CellProps { grid_span: 1, ..Default::default() }, blocks: std::mem::take(&mut t.cell) });
                 }
             } else {
-                if !row.is_empty() {
-                    rows.push((std::mem::take(&mut row), Pap::default()));
-                }
-                flush_table(&mut rows, &mut out);
+                close_to(0, &mut open, &mut out);
                 let mut para = self.para(start, cp, &pap);
                 if let Some((_, s)) = section_end {
                     para.section = Some(Arc::new(s.clone()));
@@ -1734,10 +1768,7 @@ impl Ctx<'_> {
             }
             start = cp + 1;
         }
-        if !row.is_empty() {
-            rows.push((row, Pap::default()));
-        }
-        flush_table(&mut rows, &mut out);
+        close_to(0, &mut open, &mut out);
         out
     }
 }
