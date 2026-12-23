@@ -1883,6 +1883,18 @@ pub(crate) fn layout_cell(
     layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, around, None, Some(fixed_items), Some(cell))
 }
 
+/// Where the lines of a placed paragraph start, and their height.
+fn para_lines(it: &Item) -> Option<(f32, f32)> {
+    let Item::Para(pp) = it else { return None };
+    let lines = &pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize];
+    Some((pp.line_top(pp.lines.start as usize), lines.iter().map(|l| l.height).sum()))
+}
+
+/// Where each of a note's items gives way to the next, the note being `h` high.
+fn item_ends(items: &[Item], h: f32) -> Vec<f32> {
+    items.iter().skip(1).map(|it| para_lines(it).map_or(f32::MIN, |(top, _)| top)).chain([h]).collect()
+}
+
 /// Whether `para` is hidden down to its mark: Word lays out what's around it as if it weren't there
 /// (measured in Word).
 fn vanishes(para: &Paragraph) -> bool {
@@ -3285,6 +3297,14 @@ impl<'a> Paginator<'a> {
         {
             self.line_num = ln.start.max(1);
         }
+        // A note with more left than a page holds fills the page.
+        if self.footnote_h > self.bottom - self.top + EPS {
+            let left = self.footnote_h;
+            self.finish_footnotes(eng);
+            if self.footnote_h < left {
+                self.new_page(eng, explicit);
+            }
+        }
     }
 
     /// The current page's frame.
@@ -3476,6 +3496,12 @@ impl<'a> Paginator<'a> {
         (h, head.min(h))
     }
 
+    /// Lays out a footnote's text, which snaps to the section's line grid (measured in Word).
+    fn lay_note(&self, eng: &mut Engine, note: &Note, width: f32, items: &mut Vec<Item>) -> f32 {
+        let frame = Frame { grid: self.grid, ..Frame::of_box(width) };
+        layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(note.id), &Path::new(), width, &mut Counter::default(), None, Some(&frame), items)
+    }
+
     /// A footnote laid out below note `prev`, or first below the separator: its height and items.
     /// Notes share the space between them as paragraphs do, but the first note's space before
     /// adds to the separator's space after, and auto spacing is none there (measured in Word).
@@ -3483,7 +3509,7 @@ impl<'a> Paginator<'a> {
         let mut lay = |id: u32| {
             let mut items = Vec::new();
             let note = self.doc.footnotes.iter().find(|n| n.id == id)?;
-            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), width, &mut Counter::default(), None, None, &mut items);
+            let h = self.lay_note(eng, note, width, &mut items);
             Some((h, items))
         };
         let Some((h, mut items)) = lay(id) else { return (0.0, Vec::new()) };
@@ -3583,7 +3609,7 @@ impl<'a> Paginator<'a> {
         for &id in &self.footnotes {
             let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
             let mut items = Vec::new();
-            let h = layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), width, &mut Counter::default(), None, None, &mut items);
+            let h = self.lay_note(eng, note, width, &mut items);
             total += h;
             tallest = tallest.max(h);
             notes.push((h, items));
@@ -3636,6 +3662,63 @@ impl<'a> Paginator<'a> {
         true
     }
 
+    /// Puts what fits of a note's item at `y` on the page, a paragraph line by line, and the rest in
+    /// `rest` for the next one. `space` is what's between it and the next.
+    fn split_note_item(&mut self, it: Item, space: f32, x: f32, y: &mut f32, rest: &mut Vec<(Item, f32)>) {
+        match &it {
+            Item::Para(pp) => {
+                let mut s_line = pp.lines.start as usize;
+                let e_all = pp.lines.end as usize;
+                if rest.is_empty() && s_line < e_all {
+                    let mut take_end = s_line;
+                    let mut dy = 0.0f32;
+                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom + EPS {
+                        dy += pp.layout.lines[take_end].height;
+                        take_end += 1;
+                    }
+                    // Widow control: no single first or last line of the note paragraph alone.
+                    if pp.layout.geom.widow_control && take_end < e_all {
+                        if e_all - take_end == 1 && take_end > s_line {
+                            take_end -= 1;
+                        }
+                        if take_end - s_line == 1 && s_line == 0 {
+                            take_end = s_line;
+                        }
+                        dy = pp.layout.lines[s_line..take_end].iter().map(|l| l.height).sum();
+                    }
+                    if take_end > s_line {
+                        let mut piece = pp.clone();
+                        let top0 = piece.layout.lines[s_line].top;
+                        piece.lines = s_line as u32..take_end as u32;
+                        piece.x += x;
+                        piece.oy = *y - top0;
+                        self.push(Item::Para(piece));
+                        *y += dy;
+                        s_line = take_end;
+                        if s_line == e_all {
+                            *y += space;
+                        }
+                    }
+                }
+                if s_line < e_all {
+                    let mut rem = pp.clone();
+                    let top0 = rem.layout.lines[s_line].top;
+                    let rem_h: f32 = rem.layout.lines[s_line..e_all].iter().map(|l| l.height).sum();
+                    rem.lines = s_line as u32..e_all as u32;
+                    rem.oy = -top0;
+                    rest.push((Item::Para(rem), rem_h + space));
+                }
+            }
+            other => {
+                if rest.is_empty() && *y + 12.0 <= self.bottom + EPS {
+                    self.push(offset(other, x, *y));
+                } else {
+                    rest.push((other.clone(), 12.0));
+                }
+            }
+        }
+    }
+
     /// Draws this page's footnotes above the bottom margin (or immediately below the body text
     /// when `w:footnotePr/w:pos="beneathText"`), carrying any multi-page overflow onto the next
     /// page beneath a full-width continuation separator.
@@ -3666,12 +3749,13 @@ impl<'a> Paginator<'a> {
         let base = if self.footnotes_beneath_text {
             self.max_y.max(self.y + if !self.at_top { self.pending_after } else { 0.0 })
         } else {
-            let max_fn_h = ((self.bottom - self.top) * 0.65).max(72.0);
-            // A note running over to the next page fills the page from just below the text.
-            let avail_h = if self.note_split { self.footnote_h.max(self.bottom - self.max_y.max(self.y)) } else { self.footnote_h.min(max_fn_h) };
+            // A note running over to the next page fills the page from just below the text and the
+            // space after it (measured in Word).
+            let avail_h = if self.note_split { self.bottom - self.max_y.max(self.y + self.pending_after) } else { self.footnote_h };
             // The notes end flush with the bottom margin below their separator (measured in Word).
             (self.bottom - avail_h).max(self.top)
         };
+        let from = self.out.pages.last().map_or(0, |p| p.items.len());
         for it in &sep {
             self.push(offset(it, x, base));
         }
@@ -3679,11 +3763,12 @@ impl<'a> Paginator<'a> {
         let limit_y = self.bottom;
         let mut next_overflow: Vec<(Item, f32)> = Vec::new();
         for (it, ih) in cont {
-            if y + ih <= limit_y + EPS || y <= self.top + 18.0 {
+            if next_overflow.is_empty() && y + ih <= limit_y + EPS {
                 self.push(offset(&it, x, y));
                 y += ih;
             } else {
-                next_overflow.push((it, ih));
+                let space = para_lines(&it).map_or(0.0, |(_, h)| ih - h);
+                self.split_note_item(it, space, x, &mut y, &mut next_overflow);
             }
         }
         for (k, &id) in ids.iter().enumerate() {
@@ -3695,70 +3780,27 @@ impl<'a> Paginator<'a> {
                 y += h;
             } else {
                 // Split footnote by paragraph/line across pages.
-                for it in tmp {
-                    match &it {
-                        Item::Para(pp) => {
-                            let n = pp.lines.len();
-                            let mut s_line = pp.lines.start as usize;
-                            let e_all = pp.lines.end as usize;
-                            if next_overflow.is_empty() && s_line < e_all {
-                                let mut take_end = s_line;
-                                let mut dy = 0.0f32;
-                                while take_end < e_all && y + dy + pp.layout.lines[take_end].height <= limit_y + EPS {
-                                    dy += pp.layout.lines[take_end].height;
-                                    take_end += 1;
-                                }
-                                // Widow control: no single first or last line of the note paragraph alone.
-                                if pp.layout.geom.widow_control && take_end < e_all {
-                                    if e_all - take_end == 1 && take_end > s_line {
-                                        take_end -= 1;
-                                    }
-                                    if take_end - s_line == 1 && s_line == 0 {
-                                        take_end = s_line;
-                                    }
-                                    dy = pp.layout.lines[s_line..take_end].iter().map(|l| l.height).sum();
-                                }
-                                if take_end > s_line {
-                                    let mut piece = pp.clone();
-                                    let top0 = piece.layout.lines[s_line].top;
-                                    piece.lines = s_line as u32..take_end as u32;
-                                    piece.x += x;
-                                    piece.oy = y - top0;
-                                    self.push(Item::Para(piece));
-                                    y += dy;
-                                    s_line = take_end;
-                                }
-                            }
-                            if s_line < e_all {
-                                let mut rem = pp.clone();
-                                let top0 = rem.layout.lines[s_line].top;
-                                let rem_h: f32 = rem.layout.lines[s_line..e_all].iter().map(|l| l.height).sum();
-                                rem.lines = s_line as u32..e_all as u32;
-                                rem.oy = -top0;
-                                next_overflow.push((Item::Para(rem), rem_h));
-                            }
-                            let _ = n;
-                        }
-                        other => {
-                            if next_overflow.is_empty() && y + 12.0 <= limit_y + EPS {
-                                self.push(offset(other, x, y));
-                            } else {
-                                next_overflow.push((other.clone(), 12.0));
-                            }
-                        }
-                    }
+                let ends = item_ends(&tmp, h);
+                for (it, end) in tmp.into_iter().zip(ends) {
+                    let space = para_lines(&it).map_or(0.0, |(top, h)| (end - top - h).max(0.0));
+                    self.split_note_item(it, space, x, &mut y, &mut next_overflow);
                 }
+            }
+        }
+        // What's on this page of a note that runs over ends flush with the bottom margin too.
+        if !next_overflow.is_empty() && !self.footnotes_beneath_text && y < limit_y {
+            for it in &mut self.out.pages.last_mut().unwrap().items[from..] {
+                *it = offset(it, 0.0, limit_y - y);
             }
         }
         for id in defer {
             let Some(note) = self.doc.footnotes.iter().find(|n| n.id == id) else { continue };
             let mut tmp = Vec::new();
-            layout_unpaged(eng, self.doc, &note.blocks, Story::Footnote(id), &Path::new(), fn_w, &mut Counter::default(), None, None, &mut tmp);
-            for it in tmp {
-                let h = match &it {
-                    Item::Para(pp) => pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize].iter().map(|l| l.height).sum(),
-                    _ => 12.0,
-                };
+            let h = self.lay_note(eng, note, fn_w, &mut tmp);
+            let ends = item_ends(&tmp, h);
+            for (it, end) in tmp.into_iter().zip(ends) {
+                let space = para_lines(&it).map_or(0.0, |(top, h)| (end - top - h).max(0.0));
+                let h = para_lines(&it).map_or(12.0, |(_, h)| h + space);
                 let it = match it {
                     Item::Para(mut pp) => {
                         pp.oy = -pp.layout.lines[pp.lines.start as usize].top;
@@ -4328,6 +4370,11 @@ impl<'a> Paginator<'a> {
                         break;
                     } else if extra + h <= room {
                         extra += h;
+                    } else if doc.settings.compat_mode >= 15 && k + 1 < ids.len() && !(end == start && self.at_top) {
+                        // From Word 2013 on only the last note of a line runs over, unless the line
+                        // starts the page (measured in Word).
+                        extra = f32::INFINITY;
+                        break;
                     } else if extra + head <= room {
                         extra += head;
                         split = true;
@@ -4352,13 +4399,18 @@ impl<'a> Paginator<'a> {
                 // (A break opening a paragraph with more to come doesn't count its space before; a
                 // paragraph that is only a break does.)
                 let line_top = if end == 0 && n > 1 { yy - before } else { yy };
+                // From Word 2013 on a paragraph's last line has to fit above notes with its spacing and
+                // the space after it (measured in Word).
+                let above_notes = doc.settings.compat_mode >= 15 && end + 1 == n && self.footnote_h + notes_h + extra > 0.0;
+                let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
                 let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS;
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first
                     // line on an empty page (which must be placed to make progress).
                     let clears_table = pl.lines[end].gap > lift && self.out.tables.last().is_some_and(|t| t.page == self.page_no());
-                    if end != start || !self.at_top || clears_table {
+                    // So can what's left of a note.
+                    if end != start || !self.at_top || clears_table || !self.footnote_cont.is_empty() {
                         break;
                     }
                 }
