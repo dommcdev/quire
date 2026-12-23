@@ -918,6 +918,7 @@ impl Reader<'_> {
                 let cell = |tc: Option<&El>, cond: &mut TableCond| {
                     if let Some(tc) = tc {
                         cond.shading = tc.child("w:shd").and_then(|s| self.cell_shading(s));
+                        cond.shade_pattern = tc.child("w:shd").and_then(|s| shade_pattern(&self.themed(s)));
                         if let Some(b) = tc.child("w:tcBorders") {
                             cond.borders = self.borders(b);
                         }
@@ -1220,7 +1221,8 @@ impl Reader<'_> {
                 "w:color" => c.color = self.color(e, "w:val"),
                 "w:highlight" => c.highlight = e.val().map(Highlight::from_name),
                 "w:shd" => {
-                    c.shading = shading(&self.themed(e));
+                    let shd = self.themed(e);
+                    (c.shading, c.shade_pattern) = (shading(&shd), shade_pattern(&shd));
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
@@ -1489,7 +1491,7 @@ impl Reader<'_> {
                     p.tabs = Some(tabs.into());
                 }
                 "w:pBdr" => p.borders = Some(self.borders(e)),
-                "w:shd" => p.shading = self.cell_shading(e),
+                "w:shd" => (p.shading, p.shade_pattern) = (self.cell_shading(e), shade_pattern(&self.themed(e))),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:framePr" => {
@@ -1877,7 +1879,7 @@ impl Reader<'_> {
                                 cp.diag_down = c.child("w:tl2br").and_then(|b| self.border(b));
                                 cp.diag_up = c.child("w:tr2bl").and_then(|b| self.border(b));
                             }
-                            "w:shd" => cp.shading = self.cell_shading(c),
+                            "w:shd" => (cp.shading, cp.shade_pattern) = (self.cell_shading(c), shade_pattern(&self.themed(c))),
                             "w:vAlign" => {
                                 cp.v_align = match c.val() {
                                     Some("center") => VAlign::Center,
@@ -5118,6 +5120,27 @@ pub(super) fn shading(shd: &El) -> Option<Rgb> {
         return None;
     }
     Some(crate::halftone(fore.unwrap_or(Rgb(0)), back.unwrap_or(Rgb(0xFFFFFF)), share))
+}
+
+/// The stripes of a `w:shd`, as Word prints them; the shares of `w:color` print as one colour.
+fn shade_pattern(shd: &El) -> Option<ShadePattern> {
+    let dots = match shd.val()? {
+        "horzStripe" => 0xFFFF_FFFF_0000_0000,
+        "vertStripe" => 0xF0F0_F0F0_F0F0_F0F0,
+        "reverseDiagStripe" => 0xF078_3C1E_0F87_C3E1,
+        "diagStripe" => 0x0F1E_3C78_F0E1_C387,
+        "horzCross" => 0xF0F0_F0F0_0F0F_0F0F,
+        "diagCross" => 0xFF7E_3C7E_FFE7_C3E7,
+        "thinHorzStripe" => 0xFFFF_0000_0000_0000,
+        "thinVertStripe" => 0xC0C0_C0C0_C0C0_C0C0,
+        "thinReverseDiagStripe" => 0xC060_3018_0C06_0381,
+        "thinDiagStripe" => 0x0306_0C18_3060_C081,
+        "thinHorzCross" => 0xFFFF_C0C0_C0C0_C0C0,
+        "thinDiagCross" => 0xD870_70D8_8D07_078D,
+        _ => return None,
+    };
+    let color = |k: &str| shd.attr(k).filter(|c| *c != "auto").and_then(hex_or_name);
+    Some(ShadePattern { dots, fore: color("w:color").unwrap_or(Rgb::BLACK), back: color("w:fill").unwrap_or(Rgb::WHITE), mean: shading(shd)? })
 }
 
 /// The point of a box an `algn` names, as shares of its width and height.

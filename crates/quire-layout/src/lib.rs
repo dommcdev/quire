@@ -81,6 +81,8 @@ pub enum Item {
     Para(ParaPlace),
     /// A filled rectangle (shading, highlight backgrounds, table cell fills).
     Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb },
+    /// A rectangle filled with a pattern (striped shading).
+    Pattern { x: f32, y: f32, w: f32, h: f32, pattern: ShadePattern },
     /// A border segment.
     Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
     /// A floating image positioned on the page, in front of the text or not, at its height among
@@ -90,6 +92,25 @@ pub enum Item {
     Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool, height: u32 },
     /// Standalone margin text (e.g. line numbers), positioned by left edge and baseline.
     Label { x: f32, baseline: f32, text: Arc<str>, style: DrawStyle },
+}
+
+impl Item {
+    /// Shading of a box.
+    pub(crate) fn shading(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>) -> Item {
+        match ShadePattern::over(pattern, Some(color)) {
+            Some(pattern) => Item::Pattern { x, y, w, h, pattern },
+            None => Item::Rect { x, y, w, h, color },
+        }
+    }
+
+    /// The same shading of another box.
+    pub(crate) fn reshaped(&self, x: f32, y: f32, w: f32, h: f32) -> Item {
+        match self {
+            Item::Rect { color, .. } => Item::Rect { x, y, w, h, color: *color },
+            Item::Pattern { pattern, .. } => Item::Pattern { x, y, w, h, pattern: *pattern },
+            it => it.clone(),
+        }
+    }
 }
 
 /// Puts the floating objects among `items` in the order of their heights, each in the place of
