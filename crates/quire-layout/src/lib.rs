@@ -721,6 +721,9 @@ pub struct Engine {
     pub(crate) in_cell: bool,
     /// The innermost table around what is being laid out has fixed column widths.
     pub(crate) fixed_columns: bool,
+    /// Collects the objects in the row being laid out that are placed on the page, not in their
+    /// cell, for a table that has text around it.
+    pub(crate) outside: Option<Vec<flow::Outside>>,
     /// The cell about to be laid out leaves out its last paragraph's mark (`w:hideMark`).
     pub(crate) hide_mark: bool,
     /// Width of the page's column around what is being laid out, whatever cell or box it's in.
@@ -750,6 +753,7 @@ impl Engine {
             last_shaped: 0,
             in_cell: false,
             fixed_columns: false,
+            outside: None,
             hide_mark: false,
             column: 0.0,
         }

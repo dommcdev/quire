@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use quire_model::*;
 
-use crate::flow::{Frame, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
+use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
 use crate::para::{Label, ParaGeom, after_label};
 use crate::{Engine, Item};
 
@@ -19,6 +19,8 @@ pub struct RowOut {
     pub items: Vec<Item>,
     /// How the row's edges change at a page break (tables in the body).
     pub parted: Option<Box<Parted>>,
+    /// Objects of its cells that are placed on the page.
+    pub(crate) outside: Vec<Outside>,
 }
 
 /// A page ends with the table's bottom border below its last row, and the next starts with the
@@ -55,7 +57,7 @@ impl RowOut {
             it => table_offset(doc, it, 0.0, by),
         };
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, items, parted: None })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, items, parted: None, outside: Vec::new() })
     }
 }
 
@@ -71,6 +73,12 @@ pub struct TableOut {
     pub edges: Vec<f32>,
     pub scale: f32,
     pub rows: Vec<RowOut>,
+    pub align: Option<Align>,
+    /// How far its outer borders stand out at the left and right.
+    pub around: [f32; 2],
+    /// How far the table may stand out of the room for it at either side: before Word 2013 it's
+    /// the cells' text that has to fit (measured in Word).
+    pub over: [f32; 2],
 }
 
 fn rgb(c: Color) -> Rgb {
@@ -368,7 +376,11 @@ pub(crate) fn layout_table(
 ) -> TableOut {
     let was_in_cell = std::mem::replace(&mut eng.in_cell, true);
     let was_fixed = std::mem::replace(&mut eng.fixed_columns, t.props.fixed_layout);
+    let was_outside = if path.len() > 1 { eng.outside.take() } else { None };
     let out = layout_table_inner(eng, doc, t, story, path, avail, counter, page_info, page_frame, style_before);
+    if path.len() > 1 {
+        eng.outside = was_outside;
+    }
     eng.in_cell = was_in_cell;
     eng.fixed_columns = was_fixed;
     out
@@ -590,16 +602,18 @@ fn layout_table_inner(
     let mut last_bottom_w = 0.0;
     let mut rows: Vec<(Vec<CellOut>, f32)> = Vec::with_capacity(t.rows.len());
     let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
+    let mut outside: Vec<Vec<Outside>> = Vec::with_capacity(t.rows.len());
     for (ri, row) in t.rows.iter().enumerate() {
         let mut cells = Vec::new();
         let mut col = row.props.grid_before as usize;
         let mut row_h: f32 = 0.0;
         let mark = row_mark_style(doc);
+        // The largest top and bottom margins in the row are all its cells' (measured in Word).
+        let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, pt)).reduce(f32::max).unwrap_or(table);
+        let (mt, mb) = (widest(|m| m.top, margins.0), widest(|m| m.bottom, margins.2));
         for (ci, cell) in row.cells.iter().enumerate() {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             let cw = col_x[(col + span).min(ncols)] - col_x[col.min(ncols)];
-            let cm = cell.props.margins;
-            let (mt, mb) = (cm.top.map_or(margins.0, pt), cm.bottom.map_or(margins.2, pt));
             let (ml, mr) = pads[ri][ci];
             let mut items = Vec::new();
             let mut fixed_items = Vec::new();
@@ -748,17 +762,17 @@ fn layout_table_inner(
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
             // The height is for the text: an at-least row adds its cells' top and bottom margins
-            // and its borders; an exact one its top margin and the table's bottom border (measured
+            // and its borders; an exact one its bottom margin and the table's bottom border (measured
             // in Word).
             // (An exact row's top border is inside its height; the table's bottom border adds
             // below the last.)
-            let top = cells.iter().map(|c| c.mt - top_w).fold(0.0, f32::max);
             let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
             row_h = match rule {
-                HeightRule::Exact => h + top + bottom_w,
+                HeightRule::Exact => h + mb + bottom_w,
                 _ => row_h.max(h + both + bottom_w),
             };
         }
+        outside.push(eng.outside.as_mut().map(std::mem::take).unwrap_or_default());
         rows.push((cells, row_h.max(0.0)));
         last_bottom_w = bottom_w;
     }
@@ -1152,9 +1166,12 @@ fn layout_table_inner(
             kept: matches!(t.rows[ri].cells.first().and_then(|c| c.blocks.first()), Some(Block::Para(p)) if doc.styles.resolve_para(&p.props, &doc.numbering).keep_next == Some(true)),
             items,
             parted,
+            outside: std::mem::take(&mut outside[ri]),
         });
     }
-    TableOut { x, float, float_shift, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
+    let around = if cell_sp.is_some() { [0.0; 2] } else { [bwidth(first_left) / 2.0, bwidth(last_right) / 2.0] };
+    let over = if legacy { [first_ml, last_mr] } else { [0.0; 2] };
+    TableOut { x, float, float_shift, align, around, over, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split

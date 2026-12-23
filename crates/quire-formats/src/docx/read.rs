@@ -2874,8 +2874,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
             let (x2, y2) = shape.attr("to").and_then(parse_pair_emu)?;
-            let w = (x2 - x1).abs().max(12_700);
-            let h = (y2 - y1).abs().max(12_700);
+            let w = (x2 - x1).abs();
+            let h = (y2 - y1).abs();
             (w, h, x1.min(x2), y1.min(y2), x2 < x1, y2 < y1)
         } else {
             let cx = css_emu(&style, "width")?;
