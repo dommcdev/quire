@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook"].into_iter().chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat"].into_iter().chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
