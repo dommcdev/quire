@@ -9,9 +9,27 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook"].into_iter().chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
+
+/// The line heights (ascent and descent, in 2048ths) of East Asian fonts of which only that is
+/// known (measured in Word). Those it doesn't have take the ascent of its stand-in.
+const EAST_ASIAN: &[(&str, (u16, u16))] = &[
+    ("simhei", (2067, 595)),
+    ("kaiti", (2067, 595)),
+    ("batang", (2067, 595)),
+    ("dotum", (2067, 595)),
+    ("dfkai-sb", (2067, 595)),
+    ("yu mincho", (2418, 1006)),
+    ("yu gothic light", (2412, 1014)),
+    ("dengxian", (1974, 803)),
+    ("dengxian light", (2572, 90)),
+    ("fangsong", (2572, 90)),
+    ("gulim", (2638, 24)),
+    ("gungsuh", (2638, 24)),
+    ("meiryo", (2626, 1368)),
+];
 
 /// The English name of a font documents may name in Chinese, Japanese or Korean.
 pub(crate) fn english_name(name: &str) -> &str {
@@ -24,6 +42,19 @@ pub(crate) fn english_name(name: &str) -> &str {
         "ＭＳ ゴシック" | "ＭＳ Ｐゴシック" | "MS PGothic" => "MS Gothic",
         "ＭＳ 明朝" | "ＭＳ Ｐ明朝" | "MS PMincho" => "MS Mincho",
         "游ゴシック" => "Yu Gothic",
+        "游ゴシック Light" => "Yu Gothic Light",
+        "游明朝" => "Yu Mincho",
+        "メイリオ" => "Meiryo",
+        "等线" => "DengXian",
+        "等线 Light" => "DengXian Light",
+        "黑体" => "SimHei",
+        "楷体" => "KaiTi",
+        "仿宋" => "FangSong",
+        "標楷體" => "DFKai-SB",
+        "바탕" => "Batang",
+        "돋움" => "Dotum",
+        "굴림" => "Gulim",
+        "궁서" => "Gungsuh",
         _ => name,
     }
 }
@@ -60,12 +91,15 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         "cambria" => cambria::VERTICAL,
         "consolas" => consolas::VERTICAL,
         "tahoma" => tahoma::VERTICAL,
-        // PMingLiU/MingLiU share SimSun/MS Mincho's 1.3x CJK line height (measured in Word).
-        "pmingliu" => (2067, 595),
+        // As high as SimSun's and MS Mincho's lines, with less of it above (measured in Word).
+        "pmingliu" => (1948, 714),
         // (Measured in Word.)
         "bookman old style" => (1932, 471),
         "century" | "century schoolbook" => (2021, 442),
-        k => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.0,
+        k => match EAST_ASIAN.iter().find(|f| f.0 == k) {
+            Some(f) => f.1,
+            None => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.0,
+        },
     };
     Some((a as f32 / 2048.0, d as f32 / 2048.0))
 }

@@ -606,21 +606,7 @@ impl Shaper {
                     self.draw_style(doc, para_style, &cp).0
                 });
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
-                let ea = match c.fonts.east_asia.as_ref() {
-                    Some(FontRef::Name(n)) => Some(n.to_string()),
-                    Some(FontRef::Theme(t)) => Some(doc.theme.font(*t).to_string()),
-                    None => None,
-                };
-                let ea_st = ea.filter(|n| !n.is_empty() && para.text[r.clone()].chars().any(is_east_asian)).map(|n| {
-                    let name = crate::metric_override::english_name(&n).to_owned();
-                    let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
-                    DrawStyle {
-                        family,
-                        metrics: crate::metric_override::key_for(&name, family),
-                        scale_x: run_width_scale(c.scale) * font_scale,
-                        ..st.clone()
-                    }
-                });
+                let ea_st = para.text[r.clone()].chars().any(is_east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
@@ -1523,6 +1509,26 @@ impl Shaper {
         } else {
             m.ascent * size
         }
+    }
+
+    /// The style of the Chinese, Japanese and Korean text of a run in `st` with the resolved
+    /// properties `c`, if it has a font for it.
+    pub(crate) fn east_asian_style(&mut self, doc: &Document, c: &CharProps, st: &DrawStyle) -> Option<DrawStyle> {
+        let name = match c.fonts.east_asia.as_ref()? {
+            FontRef::Name(n) => n.to_string(),
+            FontRef::Theme(t) => doc.theme.font(*t).to_string(),
+        };
+        if name.is_empty() {
+            return None;
+        }
+        let name = crate::metric_override::english_name(&name).to_owned();
+        let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
+        Some(DrawStyle {
+            family,
+            metrics: crate::metric_override::key_for(&name, family),
+            scale_x: run_width_scale(c.scale) * font_scale,
+            ..st.clone()
+        })
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
