@@ -246,6 +246,14 @@ const ADVANCES: &[(u32, u16)] = &[
 
 /// Cambria Math's advance of `c` (em), if the font has a glyph for it.
 pub(crate) fn advance(c: char) -> Option<f32> {
+    // (Measured in Word: the table has none of these.)
+    match c {
+        '±' | '÷' | '¬' => return Some(0.747),
+        '×' => return Some(0.717),
+        '·' => return Some(0.284),
+        '°' => return Some(0.38),
+        _ => {}
+    }
     let c = c as u32;
     ADVANCES.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| ADVANCES[i].1 as f32 / 2048.0)
 }
