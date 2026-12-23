@@ -323,6 +323,9 @@ pub struct CharProps {
     pub link: Option<Arc<str>>,
     /// Link in a TOC field result. Word retains its Hyperlink style but does not apply it.
     pub toc_link: bool,
+    /// Line breaks in the run go below floating objects beside them on their left, right (`w:br
+    /// w:clear`).
+    pub clear: Option<[bool; 2]>,
     pub lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
@@ -403,6 +406,7 @@ impl CharProps {
             rtl,
             position,
             link,
+            clear,
             lang,
             rev,
             format_change,
@@ -425,6 +429,7 @@ impl CharProps {
         CharProps {
             link: None,
             toc_link: false,
+            clear: None,
             style,
             ..self.clone()
         }

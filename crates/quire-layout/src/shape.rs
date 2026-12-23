@@ -85,6 +85,8 @@ pub struct DrawStyle {
     /// Font effects drawn with the glyphs.
     pub fx: TextEffects,
     pub link: Option<Arc<str>>,
+    /// Its line breaks clear floating objects on their left, right (`w:clear`).
+    pub clear: Option<[bool; 2]>,
     pub hidden: bool,
     /// Ascent/descent (points) Rune lays this font out with, for placing its text box.
     pub css_ascent: f32,
@@ -414,6 +416,7 @@ impl Shaper {
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             fx: text_effects(&c, size),
             link: c.link.clone(),
+            clear: c.clear,
             hidden: c.hidden.unwrap_or(false),
             css_ascent: size * 0.9,
             css_descent: size * 0.22,

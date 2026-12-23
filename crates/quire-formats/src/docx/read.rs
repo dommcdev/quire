@@ -1363,6 +1363,7 @@ impl Reader<'_> {
                 _ => {}
             }
         }
+        t.no_overlap = e.child("w:tblOverlap").is_some_and(|o| o.attr("w:val") == Some("never"));
         // tblpPr stays in extra too, so it's written back as it was.
         t.extra = e.extra_children(KNOWN);
         t
@@ -1939,6 +1940,17 @@ impl Reader<'_> {
                         Some("column") => COLUMN_BREAK,
                         _ => LINE_BREAK,
                     };
+                    let clear = match c.attr("w:clear") {
+                        Some("all") => Some([true, true]),
+                        Some("left") => Some([true, false]),
+                        Some("right") => Some([false, true]),
+                        _ => None,
+                    };
+                    if clear.is_some() && ch == LINE_BREAK && !collect && !nested_collect {
+                        let at = p.len();
+                        p.insert_str(at, "\n", &Arc::new(CharProps { clear, ..(*props).clone() }));
+                        continue;
+                    }
                     push_text(p, &ch.to_string(), fields);
                 }
                 "w:cr" => push_text(p, "\n", fields),
