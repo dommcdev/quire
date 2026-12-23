@@ -675,6 +675,13 @@ impl Shaper {
                 let size = if rtl { st.size } else { size };
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
                 let ea_st = para.text[r.clone()].chars().any(is_east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
+                let ea_st = if doc.settings.balance_double_byte && st.letter_spacing != 0.0 {
+                    let mut east = ea_st.unwrap_or_else(|| st.clone());
+                    east.letter_spacing *= 2.0;
+                    Some(east)
+                } else {
+                    ea_st
+                };
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
@@ -926,6 +933,8 @@ impl Shaper {
                     }
                 }
                 Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
+                // Outside a note, its own number is 1 (measured in Word).
+                Inline::Opaque(xml) if xml.starts_with("<w:footnoteRef") || xml.starts_with("<w:endnoteRef") => ObjBox::Text { text: "1".into(), style: style_at, w: 0.0 },
                 // The line above notes is a 2in wide character (measured in Word).
                 Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },
                 _ => ObjBox::Empty,

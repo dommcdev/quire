@@ -110,6 +110,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.dont_align_cell_with_float |= c.child("w:doNotVertAlignCellWithSp").is_some_and(|e| e.on());
             settings.no_indent_number_tab |= c.child("w:doNotUseIndentAsNumberingTabStop").is_some_and(|e| e.on());
             settings.dont_break_wrapped_tables |= c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
+            settings.balance_double_byte |= c.child("w:balanceSingleByteDoubleByteWidth").is_some_and(|e| e.on());
             settings.ul_trail_space |= c.child("w:ulTrailSpace").is_some_and(|e| e.on());
             settings.suppress_sp_bf_after_pg_brk |= c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
@@ -930,6 +931,12 @@ impl Reader<'_> {
             st.q_format = s.child("w:qFormat").is_some_and(|e| e.on());
             if let Some(p) = s.child("w:pPr") {
                 st.para = self.read_ppr(p).0;
+                // A style's indent in characters alone is also as many twips, for what's based on it
+                // and turns the characters off (measured in Word).
+                let own = &mut st.para;
+                own.indent_left = own.indent_left.or(own.indent_left_chars);
+                own.indent_right = own.indent_right.or(own.indent_right_chars);
+                own.indent_first = own.indent_first.or(own.indent_first_chars);
                 if let Some(level) = p.child("w:numPr").and_then(|n| n.child("w:ilvl")).and_then(|l| l.int("w:val")) {
                     levels.insert(st.id.clone(), level.clamp(0, 8) as u8);
                 }
@@ -1463,6 +1470,9 @@ impl Reader<'_> {
                     } else if let Some(f) = e.int("w:firstLine") {
                         p.indent_first = Some(f as i32);
                     }
+                    p.indent_left_chars = g("w:leftChars", "w:startChars");
+                    p.indent_right_chars = g("w:rightChars", "w:endChars");
+                    p.indent_first_chars = e.int("w:hangingChars").map(|h| -h as i32).or_else(|| e.int("w:firstLineChars").map(|f| f as i32));
                 }
                 "w:spacing" => {
                     p.space_before = e.int("w:before").map(|v| v as i32);
@@ -1588,7 +1598,7 @@ impl Reader<'_> {
         }
         const KNOWN: &[&str] = &["w:pgSz", "w:pgMar", "w:type", "w:headerReference", "w:footerReference", "w:titlePg", "w:bidi", "w:rtlGutter", "w:pgNumType", "w:cols", "w:pgBorders", "w:lnNumType", "w:footnotePr", "w:endnotePr"];
         s.extra = e.extra_children(KNOWN);
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_none()) {
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").is_none_or(|n| n <= 0)) {
             s.extra = Some(format!("{}{}", s.extra.as_deref().unwrap_or(""), ln.to_xml()).into());
         }
         s
@@ -2314,7 +2324,20 @@ impl Reader<'_> {
                     let id = custom_ref.take().unwrap_or_default();
                     self.custom_marks.push((id, run_text(c).into()));
                 }
-                "w:t" | "w:delText" => push_text(p, &run_text(c), fields),
+                "w:t" | "w:delText" => {
+                    let mut text = run_text(c);
+                    // Glyphs of a symbol font given by their private codes, as `w:sym` gives them.
+                    if text.contains(|c| ('\u{F020}'..='\u{F0FF}').contains(&c))
+                        && let Some(font) = [&props.fonts.h_ansi, &props.fonts.ascii].into_iter().flatten().find_map(|f| match f {
+                            FontRef::Name(n) if quire_model::symbols::is_symbol_font(n) => Some(n),
+                            _ => None,
+                        })
+                    {
+                        let glyph = |c| Some(c).filter(|c| *c >= '\u{F020}').and_then(|c| quire_model::symbols::symbol_to_unicode(font, c)).unwrap_or(c);
+                        text = text.chars().map(glyph).collect();
+                    }
+                    push_text(p, &text, fields)
+                }
                 "w:tab" => push_text(p, "\t", fields),
                 "w:ruby" => {
                     let ruby = self.read_ruby(c);
@@ -2480,17 +2503,14 @@ impl Reader<'_> {
                     let at = p.len();
                     p.insert_object(at, Inline::CommentRef(c.int("w:id").unwrap_or(0) as u32), &props);
                 }
-                "w:footnoteRef" => {
-                    if let Some(id) = self.in_note {
-                        let at = p.len();
-                        p.insert_object(at, Inline::FootnoteRef(id), &props);
-                    }
-                }
-                "w:endnoteRef" => {
-                    if let Some(id) = self.in_note {
-                        let at = p.len();
-                        p.insert_object(at, Inline::EndnoteRef(id), &props);
-                    }
+                "w:footnoteRef" | "w:endnoteRef" => {
+                    let mark = match self.in_note {
+                        Some(id) if c.local() == "footnoteRef" => Inline::FootnoteRef(id),
+                        Some(id) => Inline::EndnoteRef(id),
+                        None => Inline::Opaque(c.to_xml().into()),
+                    };
+                    let at = p.len();
+                    p.insert_object(at, mark, &props);
                 }
                 _ => {}
             }
@@ -3638,8 +3658,8 @@ impl Reader<'_> {
                 s.page_borders = Some(PageBorders { borders, offset_from, first_page_only, not_first_page });
             }
         }
-        // Without w:countBy, Word numbers no lines (it keeps the other settings for later).
-        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.attr("w:countBy").is_some()) {
+        // Without w:countBy, or by 0, Word numbers no lines (it keeps the other settings for later).
+        if let Some(ln) = e.child("w:lnNumType").filter(|ln| ln.int("w:countBy").is_some_and(|n| n > 0)) {
             let count_by = ln.int("w:countBy").unwrap_or(1).clamp(1, 100) as u16;
             let start = ln.int("w:start").map_or(1, |v| (v.max(0) + 1) as u32);
             let distance = ln.int("w:distance").map(|v| v.max(0) as i32);
@@ -3675,6 +3695,7 @@ impl Reader<'_> {
                 Some("upperRoman") => NumberFormatKind::UpperRoman,
                 Some("lowerLetter") => NumberFormatKind::LowerLetter,
                 Some("upperLetter") => NumberFormatKind::UpperLetter,
+                Some("none") => NumberFormatKind::None,
                 _ => NumberFormatKind::Decimal,
             };
         }
@@ -4037,10 +4058,14 @@ impl Reader<'_> {
         }
         if let Some(cg) = p.child("a:custGeom") {
             let mut paths = Vec::new();
+            let guides = Guides::of(p, cg);
             for path in cg.find("a:pathLst").map(|l| l.children_named("a:path").collect::<Vec<_>>()).unwrap_or_default() {
-                let (w, h) = (path.int("w").unwrap_or(0) as f32, path.int("h").unwrap_or(0) as f32);
+                // (Without a size of its own, a path is in the shape's.)
+                let side = |k: &str, own: f64| path.int(k).filter(|v| *v > 0).map_or(own as f32, |v| v as f32);
+                let (w, h) = (side("w", guides.size[0]), side("h", guides.size[1]));
                 let mut d = String::new();
-                let pt = |e: &El| -> Option<(f32, f32)> { Some((e.int("x")? as f32, e.int("y")? as f32)) };
+                let at = |e: &El, k: &str| guides.value(e.attr(k)?).map(|v| v as f32);
+                let pt = |e: &El| -> Option<(f32, f32)> { Some((at(e, "x")?, at(e, "y")?)) };
                 let mut cur = (0.0f32, 0.0f32);
                 for c in path.elements() {
                     let pts: Vec<(f32, f32)> = c.children_named("a:pt").filter_map(pt).collect();
@@ -4067,9 +4092,9 @@ impl Reader<'_> {
                         }
                         "arcTo" => {
                             // wR, hR, stAng, swAng (60000ths of a degree) from the current point.
-                            let (wr, hr) = (c.int("wR").unwrap_or(0) as f32, c.int("hR").unwrap_or(0) as f32);
-                            let st = c.int("stAng").unwrap_or(0) as f32 / 60_000.0;
-                            let sw = c.int("swAng").unwrap_or(0) as f32 / 60_000.0;
+                            let (wr, hr) = (at(c, "wR").unwrap_or(0.0), at(c, "hR").unwrap_or(0.0));
+                            let st = at(c, "stAng").unwrap_or(0.0) / 60_000.0;
+                            let sw = at(c, "swAng").unwrap_or(0.0) / 60_000.0;
                             let (a0, a1) = (st.to_radians(), (st + sw).to_radians());
                             let (cx, cy) = (cur.0 - wr * a0.cos(), cur.1 - hr * a0.sin());
                             // Flattened into line segments.
@@ -4154,7 +4179,7 @@ impl Reader<'_> {
                     part.effects.warp_adj = adjust_values(warp);
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
-                part.effects.text_rect = sp_pr.and_then(|p| p.child("a:custGeom")).and_then(custom_text_rect);
+                part.effects.text_rect = sp_pr.and_then(|p| custom_text_rect(p, p.child("a:custGeom")?));
                 part.text_rot = match b.attr("vert") {
                     Some("vert" | "eaVert" | "mongolianVert") => 90.0,
                     Some("vert270") => 270.0,
@@ -5304,34 +5329,88 @@ fn hex_or_name(v: &str) -> Option<Rgb> {
     Rgb::from_hex(v).or_else(|| Rgb::from_name(v))
 }
 
-/// A preset's named adjust values (`a:avLst`).
-/// The text box of a custom geometry, in fractions of the shape, when it's given by shares of the
-/// shape's size (`*/ w 1 2`).
-fn custom_text_rect(geom: &El) -> Option<[f32; 4]> {
-    let rect = geom.child("a:rect")?;
-    let share = |(i, side): (usize, &str)| -> Option<f32> {
-        let name = rect.attr(side)?;
-        match name {
-            "l" | "t" | "0" => return Some(0.0),
-            "r" | "b" => return Some(1.0),
-            _ => {}
+/// The named values of a custom geometry (`a:avLst`, `a:gdLst`) in a shape of a size.
+struct Guides<'a> {
+    size: [f64; 2],
+    named: HashMap<&'a str, f64>,
+}
+
+impl<'a> Guides<'a> {
+    fn of(sp_pr: &El, geom: &'a El) -> Self {
+        let ext = sp_pr.child("a:xfrm").and_then(|x| x.child("a:ext"));
+        let mut guides = Guides { size: ["cx", "cy"].map(|k| ext.and_then(|e| e.int(k)).unwrap_or(0) as f64), named: HashMap::new() };
+        for gd in ["a:avLst", "a:gdLst"].into_iter().filter_map(|l| geom.child(l)).flat_map(|l| l.children_named("a:gd")) {
+            if let Some((name, v)) = gd.attr("name").zip(gd.attr("fmla").and_then(|f| guides.formula(f))) {
+                guides.named.insert(name, v);
+            }
         }
-        let guide = geom.child("a:gdLst")?.children_named("a:gd").find(|g| g.attr("name") == Some(name))?;
-        let f: Vec<&str> = guide.attr("fmla")?.split_whitespace().collect();
-        let (a, b) = match f[..] {
-            ["*/", x, n, d] if x == ["w", "h"][i % 2] => (n, d),
-            ["*/", n, x, d] if x == ["w", "h"][i % 2] => (n, d),
+        guides
+    }
+
+    /// A number, one of the names given, or one of those every shape has.
+    fn value(&self, name: &str) -> Option<f64> {
+        if let Some(v) = name.parse().ok().or_else(|| self.named.get(name).copied()) {
+            return Some(v);
+        }
+        let [w, h] = self.size;
+        let part = |prefix: &str, of: f64| name.strip_prefix(prefix)?.parse::<f64>().ok().filter(|d| *d > 0.0).map(|d| of / d);
+        Some(match name {
+            "l" | "t" => 0.0,
+            "r" | "w" => w,
+            "b" | "h" => h,
+            "hc" => w / 2.0,
+            "vc" => h / 2.0,
+            "ss" => w.min(h),
+            "ls" => w.max(h),
+            "3cd4" => 16_200_000.0,
+            "3cd8" => 8_100_000.0,
+            "5cd8" => 13_500_000.0,
+            "7cd8" => 18_900_000.0,
+            _ => return part("wd", w).or_else(|| part("hd", h)).or_else(|| part("ssd", w.min(h))).or_else(|| part("cd", 21_600_000.0)),
+        })
+    }
+
+    fn formula(&self, f: &str) -> Option<f64> {
+        let mut words = f.split_whitespace();
+        let op = words.next()?;
+        let v: Vec<f64> = words.map(|w| self.value(w)).collect::<Option<_>>()?;
+        let turn = |a: f64| (a / 60_000.0).to_radians();
+        let angle = |r: f64| r.to_degrees() * 60_000.0;
+        Some(match (op, &v[..]) {
+            ("val", [x]) => *x,
+            ("*/", [x, y, z]) => if *z == 0.0 { 0.0 } else { x * y / z },
+            ("+-", [x, y, z]) => x + y - z,
+            ("+/", [x, y, z]) => if *z == 0.0 { 0.0 } else { (x + y) / z },
+            ("?:", [x, y, z]) => if *x > 0.0 { *y } else { *z },
+            ("abs", [x]) => x.abs(),
+            ("max", [x, y]) => x.max(*y),
+            ("min", [x, y]) => x.min(*y),
+            ("pin", [x, y, z]) => y.min(*z).max(*x),
+            ("sqrt", [x]) => x.max(0.0).sqrt(),
+            ("mod", [x, y, z]) => (x * x + y * y + z * z).sqrt(),
+            ("sin", [x, y]) => x * turn(*y).sin(),
+            ("cos", [x, y]) => x * turn(*y).cos(),
+            ("tan", [x, y]) => x * turn(*y).tan(),
+            ("at2", [x, y]) => angle(y.atan2(*x)),
+            ("cat2", [x, y, z]) => x * z.atan2(*y).cos(),
+            ("sat2", [x, y, z]) => x * z.atan2(*y).sin(),
             _ => return None,
-        };
-        Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok().filter(|b| *b != 0.0)?)
-    };
+        })
+    }
+}
+
+/// The text box of a custom geometry, in fractions of the shape.
+fn custom_text_rect(sp_pr: &El, geom: &El) -> Option<[f32; 4]> {
+    let rect = geom.child("a:rect")?;
+    let guides = Guides::of(sp_pr, geom);
     let mut r = [0.0; 4];
     for (i, side) in ["l", "t", "r", "b"].into_iter().enumerate() {
-        r[i] = share((i, side))?;
+        r[i] = (guides.value(rect.attr(side)?)? / Some(guides.size[i % 2]).filter(|s| *s > 0.0)?) as f32;
     }
     (r[2] > r[0] && r[3] > r[1] && r != [0.0, 0.0, 1.0, 1.0]).then_some(r)
 }
 
+/// A preset's named adjust values (`a:avLst`).
 fn adjust_values(preset: &El) -> Vec<(Arc<str>, i64)> {
     let value = |gd: &El| {
         let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;

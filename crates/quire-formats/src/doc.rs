@@ -303,6 +303,8 @@ struct Pap {
     /// Default cell padding (sprmTCellPaddingDefault) and half the gap between cells.
     cell_mar: Margins,
     gap_half: Option<i32>,
+    /// Room around the cells (sprmTCellSpacingDefault).
+    cell_spacing: Option<i32>,
     tbl_jc: Option<Align>,
     /// That's from sprmTJc, not sprmTJc90.
     tbl_jc_logical: bool,
@@ -333,6 +335,7 @@ struct Tc {
     h_merged: bool,
     margins: Margins,
     text_dir: TextDirection,
+    hide_mark: bool,
 }
 
 /// A TextFlow (grpfTFtbrl 1, grpfTFbtlr 3; the `v` forms rotate only East Asian text, so their
@@ -493,6 +496,10 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x840F | 0x845E => p.props.indent_left = Some(w),
             0x840E | 0x845D => p.props.indent_right = Some(w),
             0x8411 | 0x8460 => p.props.indent_first = Some(w),
+            // sprmPDxcRight, sprmPDxcLeft, sprmPDxcLeft1: in hundredths of a character.
+            0x4455 => p.props.indent_right_chars = Some(w),
+            0x4456 => p.props.indent_left_chars = Some(w),
+            0x4457 => p.props.indent_first_chars = Some(w),
             0xA413 => p.props.space_before = Some(u16_at(s.arg, 0) as i32),
             0xA414 => p.props.space_after = Some(u16_at(s.arg, 0) as i32),
             0x6412 => {
@@ -638,6 +645,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                             },
                             margins: Margins::default(),
                             text_dir: text_flow(grf >> 2),
+                            hide_mark: false,
                         }
                     })
                     .collect();
@@ -666,6 +674,17 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                 for (tc, cv) in p.tcs.iter_mut().zip(s.arg.chunks_exact(4)) {
                     if let Some(b) = tc.borders[s.op as usize - 0xD61A].as_mut().filter(|_| cv != [0xFF; 4]) {
                         b.color = decode_colorref(cv).map_or(Color::Auto, Color::Rgb);
+                    }
+                }
+            }
+            // sprmTCellBrcType: the types of each cell's top, left, bottom and right borders, where
+            // the TC80s only have a stand-in.
+            0xD662 => {
+                for (tc, types) in p.tcs.iter_mut().zip(s.arg.chunks_exact(4)) {
+                    for (b, &ty) in tc.borders.iter_mut().zip(types) {
+                        if let Some(b) = b.as_mut().filter(|b| b.style != BorderStyle::None && !matches!(ty, 0 | 0xFF)) {
+                            b.style = decode_brc_type(ty);
+                        }
                     }
                 }
             }
@@ -705,6 +724,13 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     0x941E => f.dist[1] = w,
                     0x9411 => f.dist[2] = w,
                     _ => f.dist[3] = w,
+                }
+            }
+            0xD633 if s.arg.len() >= 6 && s.arg[3] == 3 => p.cell_spacing = Some(u16_at(s.arg, 4) as i32).filter(|&w| w > 0),
+            // sprmTCellFHideMark: cells itcFirst..itcLim.
+            0xD642 if s.arg.len() >= 3 => {
+                for tc in p.tcs.iter_mut().take(s.arg[1] as usize).skip(s.arg[0] as usize) {
+                    tc.hide_mark = s.arg[2] != 0;
                 }
             }
             0xD634 => apply_cssa(s.arg, |_, f| f(&mut p.cell_mar)),
@@ -1167,9 +1193,14 @@ struct Pictures<'a> {
     seen: RefCell<HashMap<String, Arc<str>>>,
 }
 
+/// `v` of `whole` as a crop, in the steps DOCX has for it: it's the same once saved as one.
+fn crop_share(v: f64, whole: f64) -> f32 {
+    ((v / whole * 100_000.0).round() as f32 / 100_000.0).clamp(-1.0, 0.99)
+}
+
 /// OfficeArt crops are 16.16 fractions.
 fn officeart_crop(v: i32) -> f32 {
-    (v as f32 / 65536.0).clamp(-1.0, 0.99)
+    crop_share(v as f64, 65536.0)
 }
 
 impl Pictures<'_> {
@@ -1210,7 +1241,7 @@ impl Pictures<'_> {
         let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
         let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
         let media = self.add(format!("fc:{fc}"), &blip);
-        let frac = |c: i64, goal: i64| if goal > 0 { (c as f32 / goal as f32).clamp(-1.0, 0.99) } else { 0.0 };
+        let frac = |c: i64, goal: i64| if goal > 0 { crop_share(c as f64, goal as f64) } else { 0.0 };
         let crop = match shapes.first() {
             // The shape's crop is already off the size (measured in Word).
             Some(s) if crop == [0; 4] => s.crop.map(officeart_crop),
@@ -1973,7 +2004,13 @@ impl Ctx<'_> {
             let color = rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000);
             ShapeShadow { outline: shape.line_w >= 19_050, ..ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), color) }
         });
-        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, head_size: shape.head_size, tail_size: shape.tail_size, upright: Upright::WithInsets, ..Default::default() };
+        // A callout's line comes from its far end here, but from the box in DrawingML.
+        let mut ends = [(shape.head_end, shape.head_size), (shape.tail_end, shape.tail_size)];
+        if matches!(shape.kind, 41..=52) {
+            ends.reverse();
+        }
+        let [(head_end, head_size), (tail_end, tail_size)] = ends;
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end, tail_end, head_size, tail_size, upright: Upright::WithInsets, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
         let (v_align, anchor) = match shape.text_anchor {
             1 | 4 => (VAlign::Center, "ctr"),
@@ -2077,44 +2114,46 @@ impl Ctx<'_> {
                 Some(Align::Left) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Right),
                 jc => jc,
             };
+            // DOCX keeps these verbatim in `extra`: write what the sprms said.
+            let float_xml = first.tbl_float.as_ref().map(|f| {
+                let anchor = |r: AnchorRel| match r {
+                    AnchorRel::Page => "page",
+                    AnchorRel::Margin => "margin",
+                    _ => "text",
+                };
+                let spec = |a: Option<PosAlign>, x: &str, v: i32, start: &str, end: &str| match a {
+                    Some(PosAlign::Start) => format!(" w:{x}Spec=\"{start}\""),
+                    Some(PosAlign::Center) => format!(" w:{x}Spec=\"center\""),
+                    Some(PosAlign::End) => format!(" w:{x}Spec=\"{end}\""),
+                    Some(PosAlign::Inside) => format!(" w:{x}Spec=\"inside\""),
+                    Some(PosAlign::Outside) => format!(" w:{x}Spec=\"outside\""),
+                    None => format!(" w:{x}=\"{v}\""),
+                };
+                format!(
+                    "<w:tblpPr w:leftFromText=\"{}\" w:rightFromText=\"{}\" w:topFromText=\"{}\" w:bottomFromText=\"{}\" w:vertAnchor=\"{}\" w:horzAnchor=\"{}\"{}{}/>",
+                    f.dist[0],
+                    f.dist[1],
+                    f.dist[2],
+                    f.dist[3],
+                    anchor(f.v_anchor),
+                    anchor(f.h_anchor),
+                    spec(f.x_align, "tblpX", f.x, "left", "right"),
+                    spec(f.y_align, "tblpY", f.y, "top", "bottom"),
+                )
+            });
+            let spacing_xml = first.cell_spacing.map(|w| format!("<w:tblCellSpacing w:w=\"{w}\" w:type=\"dxa\"/>"));
             let mut t = Table {
                 props: TableProps {
                     borders: Some(first.tbl_borders.unwrap_or_default()),
                     // (A nested table's place its border.)
-                    indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { text_in }),
+                    indent: first.cells.first().map(|&x| x as i32 + if first.depth > 1 { 0 } else { text_in + 2 * first.cell_spacing.unwrap_or(0) }),
                     cell_margins,
                     align: align(first),
                     bidi: first.tbl_bidi.then_some(true),
                     width: first.tbl_width.unwrap_or_default(),
                     float: first.tbl_float.clone(),
-                    // DOCX keeps tblpPr verbatim in `extra`: write what the sprms said.
-                    extra: first.tbl_float.as_ref().map(|f| {
-                        let anchor = |r: AnchorRel| match r {
-                            AnchorRel::Page => "page",
-                            AnchorRel::Margin => "margin",
-                            _ => "text",
-                        };
-                        let spec = |a: Option<PosAlign>, x: &str, v: i32, start: &str, end: &str| match a {
-                            Some(PosAlign::Start) => format!(" w:{x}Spec=\"{start}\""),
-                            Some(PosAlign::Center) => format!(" w:{x}Spec=\"center\""),
-                            Some(PosAlign::End) => format!(" w:{x}Spec=\"{end}\""),
-                            Some(PosAlign::Inside) => format!(" w:{x}Spec=\"inside\""),
-                            Some(PosAlign::Outside) => format!(" w:{x}Spec=\"outside\""),
-                            None => format!(" w:{x}=\"{v}\""),
-                        };
-                        format!(
-                            "<w:tblpPr w:leftFromText=\"{}\" w:rightFromText=\"{}\" w:topFromText=\"{}\" w:bottomFromText=\"{}\" w:vertAnchor=\"{}\" w:horzAnchor=\"{}\"{}{}/>",
-                            f.dist[0],
-                            f.dist[1],
-                            f.dist[2],
-                            f.dist[3],
-                            anchor(f.v_anchor),
-                            anchor(f.h_anchor),
-                            spec(f.x_align, "tblpX", f.x, "left", "right"),
-                            spec(f.y_align, "tblpY", f.y, "top", "bottom"),
-                        )
-                        .into()
-                    }),
+                    cell_spacing: first.cell_spacing,
+                    extra: Some(float_xml.into_iter().chain(spacing_xml).collect::<String>()).filter(|x| !x.is_empty()).map(Into::into),
                     ..Default::default()
                 },
                 grid: grid_x.windows(2).map(|w| w[1] - w[0]).collect(),
@@ -2159,6 +2198,10 @@ impl Ctx<'_> {
                     c.props.v_align = tc.v_align;
                     c.props.margins = resolve_cell_margins(&pap, &tc.margins);
                     c.props.text_dir = tc.text_dir;
+                    if tc.hide_mark {
+                        c.props.hide_mark = true;
+                        c.props.extra = Some("<w:hideMark/>".into());
+                    }
                     let [top, left, bottom, right] = tc.borders;
                     c.props.borders = Borders { top, left, bottom, right, between: None, ..Default::default() };
                     row.cells.push(c);
@@ -2421,6 +2464,8 @@ fn read_dop(dop: &[u8]) -> Settings {
     let copts60 = u16_at(dop, 8);
     st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
     st.suppress_top_spacing = copts60 & 1 << 7 != 0;
+    // fDntBlnSbDbWid.
+    st.balance_double_byte = copts60 & 1 << 15 == 0;
     // iJustification in DOPTYPOGRAPHY.
     st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.

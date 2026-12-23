@@ -1079,9 +1079,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 },
                 _ => geom.align,
             };
+            // (Content wider than its line starts at the line's edge: measured in Word.)
             let shift = match align {
-                Align::Center => free / 2.0,
-                Align::Right => free,
+                Align::Center => free.max(0.0) / 2.0,
+                Align::Right => free.max(0.0),
                 _ => 0.0,
             };
             let seg_is_last = is_last && Some(idx) == last_nonempty;

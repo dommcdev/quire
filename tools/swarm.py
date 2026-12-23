@@ -276,6 +276,14 @@ def build(wt):
     return wt + "/target/fast/quire-cli"
 
 
+def trim(wt, limit=25):
+    """Deletes a worktree's test builds once they pass `limit` GB: cargo never removes outdated ones."""
+    d = wt + "/target/debug"
+    kb = run("du", "-sk", d).stdout.split()
+    if kb and int(kb[0]) > limit * 2**20:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def to_pdf(cli, doc, out):
     try:
         r = subprocess.run([cli, "pdf", doc, out, "--accept"], capture_output=True, timeout=60)
@@ -754,6 +762,7 @@ def cmd_task(a):
             r = max(free, key=lambda r: value(r, sc) * (0.5 if re.split(r"[:, ]", r["code"])[0] in hot else 1))
             r.update(owner=a.agent, state="open", start=time.time())
             run("git", "checkout", "-q", "-B", a.agent, BRANCH)
+            trim(root())
     print(f"RULE {r['id']}  (your worktree is at the latest {BRANCH})\n\nWord:  {r['rule']}\nQuire: {r['quire']}\nCode:  {r['code']}\nNote:  {r.get('note', '-')}\n\nDocuments:")
     for n in sorted(set(r["docs"]), key=lambda n: -sc[n][0]):
         print(f"  {sc[n][0]:6.2f}%  {n}")
@@ -884,6 +893,7 @@ def cmd_submit(a):
     with queue(conflicts):
         rec.update(t=time.time(), wait=round(time.time() - t0, 1))
         git = lambda *x: run("git", *x, cwd=GATE_WT)
+        trim(GATE_WT)
         git("merge", "--abort")
         git("checkout", "-q", "-f", "--detach", BRANCH)
         git("clean", "-fdq", "-e", "target")
