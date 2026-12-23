@@ -975,7 +975,9 @@ impl Reader<'_> {
                 let mut whole = TableCond { kind: Some(CondKind::WholeTable), chars: st.chars.clone(), para, ..Default::default() };
                 cell(s.child("w:tcPr"), &mut whole);
                 let row_align = |e: &El| e.child("w:trPr")?.child("w:jc")?.val().map(Align::parse_ooxml);
+                let header = |e: &El| Some(e.child("w:trPr")?.child("w:tblHeader")?.on());
                 whole.row_align = row_align(s);
+                whole.header = header(s);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {
                     // (Word ignores a part for the whole table; the style's own formatting is that.)
@@ -989,6 +991,7 @@ impl Reader<'_> {
                     }
                     cell(c.child("w:tcPr"), &mut cond);
                     cond.row_align = row_align(c);
+                    cond.header = header(c);
                     st.table_cond.push(cond);
                 }
             }
@@ -1916,7 +1919,9 @@ impl Reader<'_> {
                         _ => {}
                     }
                 }
-                rp.extra = trpr.extra_children(&["w:trHeight", "w:tblHeader", "w:cantSplit", "w:ins", "w:del"]);
+                // (`w:tblHeader` that's off stays there: it wins over the table style's.)
+                let known = ["w:trHeight", "w:cantSplit", "w:ins", "w:del", "w:tblHeader"];
+                rp.extra = trpr.extra_children(&known[..if rp.header { 5 } else { 4 }]);
             }
             let mut cells = Vec::new();
             let mut tc_els = Vec::new();

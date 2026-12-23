@@ -455,6 +455,22 @@ fn with_style_cells(t: &Table, conds: &[TableCond], styled: &[Vec<(TableCond, Op
     Some(t)
 }
 
+/// `t` with the rows its style repeats on every page, if there are any: the first one by the part for
+/// that, else all by the style itself, unless a row says otherwise (measured in Word).
+fn with_style_headers(t: &Table, conds: &[TableCond], look: &Look) -> Option<Table> {
+    let of = |kind| conds.iter().rev().filter(|c| c.kind == Some(kind)).find_map(|c| c.header);
+    let whole = of(CondKind::WholeTable);
+    let first = if look.first_row { of(CondKind::FirstRow).or(whole) } else { whole };
+    if first != Some(true) && whole != Some(true) {
+        return None;
+    }
+    let mut t = t.clone();
+    for (i, row) in t.rows.iter_mut().enumerate() {
+        row.props.header |= row_tag(row, "w:tblHeader").is_none() && if i == 0 { first } else { whole } == Some(true);
+    }
+    Some(t)
+}
+
 /// The table style's paragraph formatting for a paragraph, less what the paragraph's style chain
 /// sets: the table style sits above the document defaults and below the paragraph's style (ECMA-376
 /// §17.7.2; measured in Word). Numbering and the style id stay with the paragraph.
@@ -648,6 +664,8 @@ fn layout_table_inner(
     let has_tbl_style = tbl_style_id.and_then(|id| doc.styles.get(id)).is_some();
     let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
+    let repeated = with_style_headers(t, &conds, &look);
+    let t = repeated.as_ref().unwrap_or(t);
     // Table-level borders override the style's side by side.
     let borders = {
         let st = style.as_ref().and_then(|s| s.borders).unwrap_or_default();

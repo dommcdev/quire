@@ -6453,6 +6453,7 @@ impl<'a> Paginator<'a> {
                 section_pages: sect_counts.get(&page_sect).copied().unwrap_or(1),
                 page_idx: pi,
             };
+            eng.printed = Some((number.clone(), total.clone(), crate::fields::PageInfo { page: "", num_pages: "", ..pinfo }));
             let sect = sections.get(page_sect as usize).map(|s| s.1.clone()).unwrap_or_else(|| doc.final_section.clone());
             let pt = units::twips_to_pt;
             let x = page.margin_left;
@@ -6507,6 +6508,7 @@ impl<'a> Paginator<'a> {
                 }
             }
             self.out.pages[pi].hf_items = hf_items;
+            eng.printed = None;
         }
         self.out.complete = !self.stopped_early;
         self.out
