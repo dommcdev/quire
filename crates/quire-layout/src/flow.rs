@@ -2299,7 +2299,8 @@ fn layout_unpaged_impl(
                     gap_before(prev.as_ref(), &pl)
                 };
                 y += gap;
-                let join = border_join(doc, &pl, prev.as_ref().and_then(|p| p.boxed.as_ref()), next_shown(&blocks[i + 1..]), gap - gap_with(prev.as_ref(), &pl, 0.0));
+                let wrap_before = gap - gap_with(prev.as_ref(), &pl, 0.0);
+                let join = border_join(doc, &pl, prev.as_ref().and_then(|p| p.boxed.as_ref()), next_shown(&blocks[i + 1..]), wrap_before);
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
@@ -2333,7 +2334,7 @@ fn layout_unpaged_impl(
                         let span = pl.height + wrap_after + 1.0;
                         let mut bands: Vec<Band> = box_excl
                             .iter()
-                            .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
+                            .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                             .map(|e| Band {
                                 top: e.y0 - py,
                                 bottom: e.wrap_bottom() - py,
@@ -2347,7 +2348,7 @@ fn layout_unpaged_impl(
                             break;
                         }
                         join.clear(&mut bands, &pl);
-                        let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, wrap_after);
+                        let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, [wrap_before, wrap_after]);
                         let grew = next_pl.height > pl.height + 0.5;
                         pl = next_pl;
                         if !grew {
@@ -3718,13 +3719,13 @@ impl<'a> Paginator<'a> {
         p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
-    /// The areas text `span` tall from the current y down keeps clear of, `down` further down in
-    /// its paragraph.
-    fn bands(&self, span: f32, down: f32) -> Vec<Band> {
+    /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
+    /// further down in its paragraph.
+    fn bands(&self, up: f32, span: f32, down: f32) -> Vec<Band> {
         let (y, cx, cw) = (self.y, self.col_x, self.col_w);
         self.excl
             .iter()
-            .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+            .filter(|e| e.wrap_bottom() > y - up && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
             .map(|e| Band {
                 top: e.y0 - y + down,
                 bottom: e.wrap_bottom() - y + down,
@@ -3765,12 +3766,12 @@ impl<'a> Paginator<'a> {
         }
         let mut pl = base.clone();
         for _ in 0..64 {
-            let mut bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
+            let mut bands = self.bands(before_up, pl.height + wrap_after + 1.0, 0.0);
             if bands.is_empty() {
                 return pl;
             }
             join.clear(&mut bands, &pl);
-            let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, wrap_after);
+            let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]);
             let grew = next.height > pl.height + 0.5;
             pl = next;
             if !grew {
@@ -4731,6 +4732,8 @@ impl<'a> Paginator<'a> {
             .map(|((at, _), _)| at)
             .collect();
         let mut late = usize::MAX;
+        // The space before its first line, on the page it starts on.
+        let mut wrap_before = bare_up;
         // Around the last page's objects the rest of the text has been laid out for this one.
         let mut rewrapped = false;
         // Lay this part out again now that `late` is known.
@@ -4762,10 +4765,9 @@ impl<'a> Paginator<'a> {
                 }
                 floats.clear();
                 page_ends.clear();
-                let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
                 let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, late, &join, &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), wrap_before, wrap_after, late, &join, &mut floats);
             } else if start > 0 && (retry || floats_at.is_none_or(|(pg, col, ..)| (pg, col) != (self.out.pages.len(), self.col))) {
                 // The rest of a paragraph on a new page or column.
                 let here = (self.out.pages.len(), self.col);
@@ -4790,14 +4792,14 @@ impl<'a> Paginator<'a> {
                     let bare = plain.clone();
                     let down = plain.lines[start].top;
                     for _ in 0..64 {
-                        let mut bands = self.bands(plain.height - down + wrap_after + 1.0, down);
+                        let mut bands = self.bands(0.0, plain.height - down + wrap_after + 1.0, down);
                         for b in &mut bands {
                             b.top = b.top.max(down);
                         }
                         if bands.is_empty() {
                             break;
                         }
-                        let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, wrap_after);
+                        let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, [0.0, wrap_after]);
                         let grew = next.height > plain.height + 0.5;
                         plain = next;
                         rewrapped = true;
@@ -5160,6 +5162,7 @@ impl<'a> Paginator<'a> {
                 if end == 0 {
                     // Moving on whole, it leaves no space behind.
                     self.y = above_gap;
+                    wrap_before = 0.0;
                 }
                 self.advance(eng, col_break);
             }

@@ -467,21 +467,21 @@ fn spans_below(bands: &[Band], top: f32, below: f32, clear: Clear, lo: f32, hi: 
 
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
 pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
-    break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], 0.0)
+    break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], [0.0; 2])
 }
 
 /// Keeps the line ends (cluster indices) in `line_ends` and breaks the rest of the paragraph at
 /// `width`: a paragraph going on into a column of another width.
 pub(crate) fn break_lines_from(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, line_ends: &[usize]) -> ParaLayout {
-    break_lines_wrapped(shaped, geom, width, label, &[], &[], line_ends, 0.0)
+    break_lines_wrapped(shaped, geom, width, label, &[], &[], line_ends, [0.0; 2])
 }
 
 pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize]) -> ParaLayout {
-    break_lines_wrapped(shaped, geom, width, label, bands, page_ends, &[], 0.0)
+    break_lines_wrapped(shaped, geom, width, label, bands, page_ends, &[], [0.0; 2])
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], wrap_after: f32) -> ParaLayout {
+pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], [wrap_before, wrap_after]: [f32; 2]) -> ParaLayout {
     // A right-to-left paragraph is laid out from its start edge, then each line is mirrored.
     let mirrored: Vec<Band>;
     let bands = if geom.bidi {
@@ -559,8 +559,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut retry_spans: Option<(f32, Vec<(f32, f32)>)> = None;
     let mut retried_line = false;
     // The bottom of the objects a break cleared, which the next line goes below.
-    let mut below = 0.0f32;
+    let mut below = -wrap_before;
+    // The first line keeps its space before clear of objects too, so moved below one it has that
+    // space again there (measured in Word). Before Word 2013 it may run past wrap polygons.
+    let clear_first = |c: Clear| match geom.legacy {
+        true => Clear { line: c.line + wrap_before, above: c.above + wrap_before, ..c },
+        false => Clear { line: c.line + wrap_before, text: c.text + wrap_before, ..c },
+    };
     loop {
+        let up = if lines.is_empty() { wrap_before } else { 0.0 };
         let saved_i = i;
         let above = below;
         let saved_leaders = tab_leaders.len();
@@ -586,7 +593,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else if bands.is_empty() {
             (0.0, vec![(lo, full_right)])
         } else {
-            spans_below(bands, top, below, clear, lo, full_right, need)
+            spans_below(bands, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
@@ -1149,7 +1156,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let full = Clear { line: height + after, text: clear.text + after, ..clear };
         let full = if after > 0.0 { full } else { clear };
         if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
-            let (gap2, spans2) = spans_below(bands, top, above, full, lo, full_right, need);
+            let (gap2, spans2) = spans_below(bands, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo, full_right, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
                 // Undo justification and tab widths even when only the line height changed.
                 // Recompute just this line instead of copying the remaining paragraph on every line.
