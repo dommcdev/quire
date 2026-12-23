@@ -245,6 +245,8 @@ pub struct Shape {
     /// 1 page, 2 paragraph, 3 line).
     pub posh: Option<u32>,
     pub posrelh: Option<u32>,
+    /// It stands in the line of text, whatever place its anchor gives it (`fPseudoInline`).
+    pub inline: bool,
     pub posv: Option<u32>,
     pub posrelv: Option<u32>,
     /// A horizontal rule, if it's one.
@@ -553,6 +555,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                             s.layout_in_cell = Some(v & 0x8000 != 0);
                                         }
                                     }
+                                    0x053F if v & 0x0001_0000 != 0 => s.inline = v & 1 != 0,
                                     0x0393 => rule.share = v,
                                     0x0394 => rule.align = v,
                                     0x0395 => rule.height = v,
