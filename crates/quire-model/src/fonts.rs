@@ -74,6 +74,27 @@ const WORD_FONTS: &[&str] = &[
     "univers condensed", "verdana pro", "vrinda", "work sans", "yu gothic light", "yu gothic medium", "yu gothic ui",
 ];
 
+/// Fonts Word only downloads, when text in a document is in them (lowercase, sorted; measured in Word).
+#[rustfmt::skip]
+const DOWNLOADED: &[&str] = &[
+    "aharoni", "algerian", "angsana new", "angsanaupc", "aptos display", "aptos mono", "aptos narrow", "aptos serif", "arial rounded mt bold",
+    "avenir next lt pro", "barlow", "baskerville old face", "batang", "bebas neue", "bembo", "bierstadt", "browallia new", "castellar", "cavolini",
+    "century schoolbook", "cordia new", "cordiaupc", "daunpenh", "david", "dokchampa", "dreaming outloud pro", "eb garamond", "edwardian script itc",
+    "euphemia", "fira sans", "franklin gothic book", "franklin gothic demi", "franklin gothic demi cond", "georgia pro", "gill sans mt",
+    "gill sans nova", "gisha", "goudy old style", "grandview", "haettenschweiler", "inconsolata", "iskoola pota", "karla", "kartika", "khmer ui",
+    "latha", "lato", "lucida bright", "lucida fax", "lucida sans", "lucida sans typewriter", "mangal", "merriweather", "miriam", "montserrat",
+    "montserrat light", "moolboran", "neue haas grotesk text pro", "news gothic mt", "noto sans", "noto serif", "nunito", "nyala", "ocrb",
+    "open sans", "open sans light", "open sans semibold", "oswald", "papyrus", "perpetua", "playfair display", "poppins", "pt sans", "pt serif",
+    "raavi", "raleway", "roboto", "roboto mono", "rockwell", "rockwell nova", "seaford", "segoe pro", "segoe ui variable", "selawik", "shruti",
+    "simplified arabic", "skeena", "source code pro", "source sans pro", "source sans pro light", "source sans pro semibold", "source serif pro",
+    "tenorite", "traditional arabic", "tunga", "tw cen mt", "ubuntu", "univers", "univers condensed", "verdana pro", "vrinda", "work sans",
+];
+
+/// Whether Word downloads `name` when text in a document is in it, and otherwise doesn't have it.
+pub fn downloaded(name: &str) -> bool {
+    DOWNLOADED.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
+}
+
 /// Whether Word has `name`, so sets text in it.
 pub fn word_font(name: &str) -> bool {
     WORD_FONTS.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
