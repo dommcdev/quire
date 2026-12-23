@@ -2958,6 +2958,7 @@ impl Reader<'_> {
                 canvas: None,
                 lines_rightwards: false,
                 upright: Upright::WithInsets,
+                clip: None,
             };
 
             ShapePart {

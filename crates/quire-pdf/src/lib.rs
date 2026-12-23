@@ -838,6 +838,10 @@ impl Ctx<'_> {
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
             let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
+            let clip = part.effects.clip.and_then(|[cx, cy, cw, ch]| Rect::from_xywh(x + cx * w, y + cy * h, cw * w, ch * h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
+            if let Some(c) = &clip {
+                s.push_clip_path(c, &FillRule::NonZero);
+            }
             draw_shadow(s, part, px, py, pw, ph);
             if let Some(m) = &part.image {
                 self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
@@ -875,6 +879,9 @@ impl Ctx<'_> {
                         }
                     }
                 }
+            }
+            if clip.is_some() {
+                s.pop();
             }
         }
         for t in text {

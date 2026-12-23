@@ -231,6 +231,8 @@ pub struct ShapeEffects {
     /// The lines of its turned text stack rightwards (`mongolianVert`).
     pub lines_rightwards: bool,
     pub upright: Upright,
+    /// The part is only seen in this box, in fractions of the drawing's (bars of a chart in its plot).
+    pub clip: Option<[f32; 4]>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).
