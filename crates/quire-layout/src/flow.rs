@@ -7,6 +7,7 @@ use quire_model::symbols;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaLayout};
+use crate::table::{compound, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
@@ -65,6 +66,8 @@ pub(crate) struct BorderJoin {
     top_line: f32,
     bottom_pad: f32,
     gap_above: f32,
+    /// The paragraph shares its box with the one before: `top` is the line between them.
+    joined: bool,
     /// Room a shadowed box takes above its top line and below its bottom line.
     shadow: [f32; 2],
 }
@@ -85,23 +88,23 @@ fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, ga
     let joined_next = next == Some(own);
     let top = if joined_prev { visible(own.between) } else { visible(own.top) };
     let bottom = if joined_next { None } else { visible(own.bottom) };
-    let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + b.width_pt());
+    let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + edge_width(b));
     // A between line keeps its padding both above and below it (measured in Word).
     let top_pad = match (joined_prev, top) {
-        (true, Some(b)) => b.width_pt() + 2.0 * b.space as f32,
+        (true, Some(b)) => edge_width(b) + 2.0 * b.space as f32,
         _ => pad(top),
     };
     // A shadow adds its width below the box and, though it draws nothing there, above it (measured
     // in Word).
-    let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, |b| b.width_pt());
+    let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, edge_width);
     let shadow = [if joined_prev { 0.0 } else { shade(top) }, shade(bottom)];
-    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above: if joined_prev { gap } else { 0.0 }, shadow }
+    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above: if joined_prev { gap } else { 0.0 }, joined: joined_prev, shadow }
 }
 
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
 /// line casting it, right of the box from its top line down and below it from its left line on.
 fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out: &mut Vec<Item>) {
-    let width = |b: Option<Border>| b.map_or(0.0, |b| b.width_pt());
+    let width = |b: Option<Border>| b.map_or(0.0, edge_width);
     let (rw, bw) = (width(r), width(b));
     let mut push = |x: f32, y: f32, w: f32, h: f32| out.push(Item::Line { x, y, w, h, color: Rgb::BLACK, style: BorderStyle::Single });
     if r.is_some() {
@@ -230,7 +233,7 @@ const SIDE_ROOM: f32 = 1.5;
 /// right). In a text frame a side with no border has no room to spare.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
     let side = |b: Option<Border>| match visible(b) {
-        Some(b) => SIDE_ROOM + b.space as f32 + b.width_pt(),
+        Some(b) => SIDE_ROOM + b.space as f32 + edge_width(b),
         None if framed => 0.0,
         None => SIDE_ROOM,
     };
@@ -269,30 +272,117 @@ fn para_decor(pl: &ParaLayout, x: f32, top: f32, bottom: f32, first: bool, last:
     // Top, between and bottom lines run across the side borders to their outer edges.
     let (reach_l, reach_r) = side_reach(b, framed);
     let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
+    let (top_line, bottom_line) = (join.top.filter(|_| first), join.bottom.filter(|_| last));
+    let between = top_line.filter(|_| join.joined);
+    // The line between two paragraphs of a box, from its top to its bottom.
+    let mid = between.map(|t| (top - join.top_line, top - join.top_line + edge_width(t)));
     if let Some(c) = g.shading {
-        let (lx, rx) = (hx + l.map_or(0.0, |l| l.width_pt()), hx + hw - r.map_or(0.0, |r| r.width_pt()));
-        out.push(Item::Rect { x: lx, y: y0, w: rx - lx, h: y1 - y0, color: c });
+        // (Not behind the lines.)
+        let (lx, rx) = (hx + l.map_or(0.0, edge_width), hx + hw - r.map_or(0.0, edge_width));
+        let mut rect = |from: f32, to: f32| {
+            if to > from {
+                out.push(Item::Rect { x: lx, y: from, w: rx - lx, h: to - from, color: c });
+            }
+        };
+        let to = y1 - bottom_line.map_or(0.0, edge_width);
+        match mid {
+            Some((m0, m1)) => {
+                rect(y0, m0);
+                rect(m1, to);
+            }
+            None => rect(y0 + top_line.map_or(0.0, edge_width), to),
+        }
     }
-    let color = |c: Color| match c {
-        Color::Rgb(r) => r,
-        Color::Auto => Rgb::BLACK,
-    };
+    let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line];
     if b.shadow {
-        box_shadow([hx, y0, hx + hw, y1], [l, join.top.filter(|_| first && join.shadow[0] > 0.0), r, join.bottom.filter(|_| last)], out);
+        box_shadow([hx, y0, hx + hw, y1], [l, sides[1].filter(|_| join.shadow[0] > 0.0), r, bottom_line], out);
     }
-    if first && let Some(t) = join.top {
-        out.push(Item::Line { x: hx, y: top - join.top_line, w: hw, h: t.width_pt(), color: color(t.color), style: t.style });
+    box_lines([hx, y0, hx + hw, y1], sides, between.map(|t| (top - join.top_line, t)), out);
+}
+
+/// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
+/// bottom), and one across it with its top at `between`. Lines of two strokes make a box inside
+/// another; top and bottom lines go over the corners, where dotted and dashed ones are solid, and a
+/// line across stays inside the sides (measured in Word).
+fn box_lines([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], between: Option<(f32, Border)>, out: &mut Vec<Item>) {
+    let parts = |b: Border| compound(b).unwrap_or([b.width_pt(), 0.0, 0.0]);
+    // From a side's outer edge: where the inner box starts, or the side ends.
+    let inner = |b: Option<Border>, near: bool| {
+        b.map_or(0.0, |b| match compound(b) {
+            Some([a, gap, _]) if near => a + gap,
+            Some([_, gap, z]) => gap + z,
+            None => b.width_pt(),
+        })
+    };
+    let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
+    let (ix0, ix1) = (x0 + inner(l, true), x1 - inner(r, false));
+    let (iy0, iy1) = (y0 + inner(t, true), y1 - inner(b, false));
+    let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, corners: (f32, f32)| {
+        let color = match b.color {
+            Color::Rgb(c) => c,
+            Color::Auto => Rgb::BLACK,
+        };
+        let mut line = |from: f32, to: f32, style: BorderStyle| {
+            if to > from {
+                let (x, y, w, h) = if horizontal { (from, at, to - from, thick) } else { (at, from, thick, to - from) };
+                out.push(Item::Line { x, y, w, h, color, style });
+            }
+        };
+        if matches!(b.style, BorderStyle::Dotted | BorderStyle::Dashed) {
+            line(from, from + corners.0, BorderStyle::Single);
+            line(from + corners.0, to - corners.1, b.style);
+            line(to - corners.1, to, BorderStyle::Single);
+        } else {
+            line(from, to, if compound(b).is_some() { BorderStyle::Single } else { b.style });
+        }
+    };
+    let corners = (l.map_or(0.0, edge_width), r.map_or(0.0, edge_width));
+    for (side, x, near) in [(l, x0, true), (r, x1, false)] {
+        let Some(e) = side else { continue };
+        let [a, gap, z] = parts(e);
+        let x = if near { x } else { x - a - gap - z };
+        let (o, i) = ((y0 + outer(t, true), y1 - outer(b, false)), (iy0, iy1));
+        if z > 0.0 {
+            let ((ox, ow), (ix, iw)) = if near { ((x, a), (x + a + gap, z)) } else { ((x + a + gap, z), (x, a)) };
+            push(false, ox, o.0, o.1, ow, e, (0.0, 0.0));
+            // The inner box stops at a line of two strokes across.
+            match between.filter(|(_, m)| compound(*m).is_some()) {
+                Some((my, m)) => {
+                    let [ma, mgap, _] = parts(m);
+                    push(false, ix, i.0, my + ma, iw, e, (0.0, 0.0));
+                    push(false, ix, my + ma + mgap, i.1, iw, e, (0.0, 0.0));
+                }
+                None => push(false, ix, i.0, i.1, iw, e, (0.0, 0.0)),
+            }
+        } else if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed)
+            && let Some((my, m)) = between
+        {
+            push(false, x, i.0.min(my), my, a, e, (0.0, 0.0));
+            push(false, x, my, i.1, a, e, (edge_width(m), 0.0));
+        } else {
+            // (A solid one goes on under single lines at its ends.)
+            let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
+            push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, (0.0, 0.0));
+        }
     }
-    if last && let Some(t) = join.bottom {
-        out.push(Item::Line { x: hx, y: bottom + t.space as f32, w: hw, h: t.width_pt(), color: color(t.color), style: t.style });
+    for (side, y, near) in [(t, y0, true), (b, y1, false)] {
+        let Some(e) = side else { continue };
+        let [a, gap, z] = parts(e);
+        let y = if near { y } else { y - a - gap - z };
+        let (first, second) = if near { ((x0, x1), (ix0, ix1)) } else { ((ix0, ix1), (x0, x1)) };
+        if z == 0.0 {
+            push(true, y, x0, x1, a, e, corners);
+        } else {
+            push(true, y, first.0, first.1, a, e, corners);
+            push(true, y + a + gap, second.0, second.1, z, e, corners);
+        }
     }
-    if let Some(t) = l {
-        let tw = t.width_pt();
-        out.push(Item::Line { x: hx, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
-    }
-    if let Some(t) = r {
-        let tw = t.width_pt();
-        out.push(Item::Line { x: hx + hw - tw, y: y0, w: tw, h: y1 - y0, color: color(t.color), style: t.style });
+    if let Some((y, m)) = between {
+        let [a, gap, z] = parts(m);
+        push(true, y, ix0, ix1, a, m, (0.0, 0.0));
+        if z > 0.0 {
+            push(true, y + a + gap, ix0, ix1, z, m, (0.0, 0.0));
+        }
     }
 }
 
@@ -3041,42 +3131,23 @@ impl<'a> Paginator<'a> {
         {
             let b = pb.borders;
             let vis = |x: Option<Border>| x.filter(|b| b.style != BorderStyle::None && b.size > 0);
-            let col = |c: Color| match c {
-                Color::Rgb(r) => r,
-                Color::Auto => Rgb::BLACK,
-            };
             let (l, r, t, bt) = (vis(b.left), vis(b.right), vis(b.top), vis(b.bottom));
             // Measured from the page, a shadowed box moves in by the shadow on every side.
-            let from_page = |e: Option<Border>| e.map_or(24.0, |e| e.space as f32 + if b.shadow { e.width_pt() } else { 0.0 });
+            let from_page = |e: Option<Border>| e.map_or(24.0, |e| e.space as f32 + if b.shadow { edge_width(e) } else { 0.0 });
             let (x0, x1, y0, y1) = match pb.offset_from {
                 PageBorderOffset::Page => (from_page(l), w - from_page(r), from_page(t), h - from_page(bt)),
                 // The spacing lies between the text area and the line, so the line is outside it.
                 PageBorderOffset::Text => (
-                    (page.margin_left - l.map_or(0.0, |e| e.space as f32 + e.width_pt())).max(0.0),
-                    (w - page.margin_right + r.map_or(0.0, |e| e.space as f32 + e.width_pt())).min(w),
-                    (page.margin_top - t.map_or(0.0, |e| e.space as f32 + e.width_pt())).max(0.0),
-                    (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32 + e.width_pt())).min(h),
+                    (page.margin_left - l.map_or(0.0, |e| e.space as f32 + edge_width(e))).max(0.0),
+                    (w - page.margin_right + r.map_or(0.0, |e| e.space as f32 + edge_width(e))).min(w),
+                    (page.margin_top - t.map_or(0.0, |e| e.space as f32 + edge_width(e))).max(0.0),
+                    (h - page.margin_bottom + bt.map_or(0.0, |e| e.space as f32 + edge_width(e))).min(h),
                 ),
             };
             if b.shadow {
                 box_shadow([x0, y0, x1, y1], [l, t, r, bt], &mut page.items);
             }
-            if let Some(e) = t {
-                let tw = e.width_pt();
-                page.items.push(Item::Line { x: x0, y: y0, w: (x1 - x0).max(0.0), h: tw, color: col(e.color), style: e.style });
-            }
-            if let Some(e) = bt {
-                let tw = e.width_pt();
-                page.items.push(Item::Line { x: x0, y: (y1 - tw).max(0.0), w: (x1 - x0).max(0.0), h: tw, color: col(e.color), style: e.style });
-            }
-            if let Some(e) = l {
-                let tw = e.width_pt();
-                page.items.push(Item::Line { x: x0, y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
-            }
-            if let Some(e) = r {
-                let tw = e.width_pt();
-                page.items.push(Item::Line { x: (x1 - tw).max(0.0), y: y0, w: tw, h: (y1 - y0).max(0.0), color: col(e.color), style: e.style });
-            }
+            box_lines([x0, y0, x1.max(x0), y1.max(y0)], [l, t, r, bt], None, &mut page.items);
         }
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.

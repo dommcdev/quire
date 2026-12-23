@@ -1044,6 +1044,8 @@ fn layout_table_inner(
                 edges.push((c.borders.top.or(borders.top), true, 0.0, x0, x1));
                 edges.push((c.borders.bottom.or(borders.bottom), true, 0.0, x0, x1));
             }
+            // Dotted and dashed lines are solid where they cross (measured in Word).
+            let row_top = edges[..own_tops].iter().filter_map(|e| e.0).map(edge_width).fold(0.0, f32::max);
             for (k, (edge, horizontal, pos, from, to)) in edges.into_iter().enumerate() {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let width = edge_width(b);
@@ -1052,12 +1054,23 @@ fn layout_table_inner(
                     Some([first, gap, second]) => (vec![(start, first), (start + first + gap, second)], 0.0, BorderStyle::Single),
                     None => (vec![(start, width)], width / 2.0, b.style),
                 };
-                for (at, thickness) in strokes {
+                let (from, to) = if horizontal { (from - over, to + over) } else { (0.0, row_h) };
+                let runs = match style {
+                    BorderStyle::Dotted | BorderStyle::Dashed if horizontal => {
+                        vec![(from, from + width, BorderStyle::Single), (from + width, to - width, style), (to - width, to, BorderStyle::Single)]
+                    }
+                    BorderStyle::Dotted | BorderStyle::Dashed => vec![(from, from + row_top, BorderStyle::Single), (from + row_top, to, style)],
+                    _ => vec![(from, to, style)],
+                };
+                for ((at, thickness), (from, to, style)) in strokes.into_iter().flat_map(|s| runs.iter().map(move |r| (s, *r))) {
+                    if to <= from {
+                        continue;
+                    }
                     let line = Item::Line {
-                        x: if horizontal { from - over } else { at },
-                        y: if horizontal { at } else { 0.0 },
-                        w: if horizontal { to - from + 2.0 * over } else { thickness },
-                        h: if horizontal { thickness } else { row_h },
+                        x: if horizontal { from } else { at },
+                        y: if horizontal { at } else { from },
+                        w: if horizontal { to - from } else { thickness },
+                        h: if horizontal { thickness } else { to - from },
                         color: rgb(b.color),
                         style,
                     };
