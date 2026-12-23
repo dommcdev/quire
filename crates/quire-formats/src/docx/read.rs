@@ -1928,7 +1928,20 @@ impl Reader<'_> {
                 "w:permStart" | "w:permEnd" => {
                     p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(e.to_xml().into()) });
                 }
-                "w:dir" | "w:bdo" => self.read_inline(e, p, fields, link, _base),
+                "w:dir" | "w:bdo" => {
+                    // Word keeps them as the characters they stand for, and reads those alike.
+                    let marks = match (e.name.as_str(), e.attr("w:val")) {
+                        _ if fields.depth > 0 => ["", ""],
+                        ("w:dir", Some("rtl")) => ["\u{202B}", "\u{202C}"],
+                        ("w:dir", _) => ["\u{202A}", "\u{202C}"],
+                        (_, Some("rtl")) => ["\u{202E}", "\u{202C}"],
+                        _ => ["\u{202D}", "\u{202C}"],
+                    };
+                    let props = Arc::new(CharProps { rev: self.cur_rev.clone(), ..Default::default() });
+                    p.insert_str(p.len(), marks[0], &props);
+                    self.read_inline(e, p, fields, link, _base);
+                    p.insert_str(p.len(), marks[1], &props);
+                }
                 "w:smartTag" | "w:customXml" => {
                     let can_wrap = link.is_none() && self.cur_rev.is_none() && fields.depth == 0;
                     if can_wrap && let Some((open, close)) = wrap_xml_tags(e) {
