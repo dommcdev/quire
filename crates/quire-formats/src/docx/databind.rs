@@ -12,43 +12,42 @@ const CORE_STORE: &str = "{6C3C8BC8-F283-45AE-878A-BAB7291924A1}";
 const APP_STORE: &str = "{6668398D-A668-4E3E-A5EB-62B293D839F1}";
 
 /// The content Word shows for a bound block-level control (`content` is its `w:sdtContent`), in
-/// place of the stored content: one paragraph holding the bound value. `None` keeps the stored
-/// content (including content that isn't paragraphs).
+/// place of the stored content: a paragraph holding the bound value, or its placeholder's
+/// paragraphs. `None` keeps the stored content (including content that isn't paragraphs).
 pub(super) fn bound_content(pkg: &Package, sdt: &El, content: &El) -> Option<El> {
     content.child("w:p")?;
-    let p = bound_paragraph(pkg, sdt, content)?;
     Some(El {
         name: content.name.clone(),
         attrs: content.attrs.clone(),
-        children: vec![Node::El(p)],
+        children: bound_paragraphs(pkg, sdt, content)?,
     })
 }
 
-/// The content Word shows for a bound inline control (`content` is its `w:sdtContent`): the bound
-/// value as one run. `None` keeps the stored content.
+/// The content Word shows for a bound inline control (`content` is its `w:sdtContent`): the runs
+/// of the bound value or placeholder. `None` keeps the stored content.
 pub(super) fn bound_inline(pkg: &Package, sdt: &El, content: &El) -> Option<El> {
-    let (value, rpr) = bound_value(pkg, sdt, content)?;
-    let mut out = El {
+    let mut paras = shown(pkg, sdt, content)?;
+    Some(El {
         name: content.name.clone(),
         attrs: content.attrs.clone(),
-        children: Vec::new(),
-    };
-    if !value.is_empty() {
-        out.children.push(Node::El(bound_run(rpr.as_ref(), &value)));
-    }
-    Some(out)
+        // A placeholder of several paragraphs doesn't fit in a line: Word shows nothing.
+        children: if paras.len() == 1 {
+            std::mem::take(&mut paras[0].children)
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 /// The cell a bound cell-level control (`sdt`, whose content holds the cell `tc`) shows: its
-/// properties with the bound value as its one paragraph. `None` keeps the stored cell.
+/// properties with the bound value or placeholder. `None` keeps the stored cell.
 pub(super) fn bound_cell(pkg: &Package, sdt: &El, tc: &El) -> Option<El> {
     tc.child("w:p")?;
-    let p = bound_paragraph(pkg, sdt, tc)?;
     let mut children = Vec::new();
     if let Some(tcpr) = tc.child("w:tcPr") {
         children.push(Node::El(tcpr.clone()));
     }
-    children.push(Node::El(p));
+    children.extend(bound_paragraphs(pkg, sdt, tc)?);
     Some(El {
         name: tc.name.clone(),
         attrs: tc.attrs.clone(),
@@ -56,27 +55,37 @@ pub(super) fn bound_cell(pkg: &Package, sdt: &El, tc: &El) -> Option<El> {
     })
 }
 
-/// The paragraph showing a bound control's value, in the first stored paragraph's properties.
-fn bound_paragraph(pkg: &Package, sdt: &El, content: &El) -> Option<El> {
-    let (value, rpr) = bound_value(pkg, sdt, content)?;
-    let mut p = El::new("w:p");
-    if let Some(stored) = content.child("w:p") {
+/// The paragraphs a bound control shows. The last keeps the stored paragraph's properties, as the
+/// placeholder is inserted before that paragraph's mark. (Stored content that is itself a
+/// placeholder of several paragraphs, as Quire saves it, ends with that paragraph.)
+fn bound_paragraphs(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<Node>> {
+    let mut paras = shown(pkg, sdt, content)?;
+    let mut stored = content.children_named("w:p");
+    let stored = if paras.len() > 1 {
+        stored.last()
+    } else {
+        stored.next()
+    };
+    if let (Some(p), Some(stored)) = (paras.last_mut(), stored) {
         p.attrs = stored.attrs.clone();
+        p.children.retain(|n| !is_ppr(n));
         if let Some(ppr) = stored.child("w:pPr") {
-            p.children.push(Node::El(ppr.clone()));
+            p.children.insert(0, Node::El(ppr.clone()));
         }
     }
-    if !value.is_empty() {
-        p.children.push(Node::El(bound_run(rpr.as_ref(), &value)));
-    }
-    Some(p)
+    Some(paras.into_iter().map(Node::El).collect())
 }
 
-/// The value a bound control shows and the run formatting it's shown in, or `None` if the control
-/// keeps its stored content (unbound, a picture or checkbox, a binding this module can't evaluate,
-/// a missing data store, or an empty value under a placeholder). The formatting is the control's
-/// `w:sdtPr/w:rPr` overlaid by the stored content's first run; the placeholder style goes.
-fn bound_value(pkg: &Package, sdt: &El, content: &El) -> Option<(String, Option<El>)> {
+fn is_ppr(n: &Node) -> bool {
+    matches!(n, Node::El(e) if e.name == "w:pPr")
+}
+
+/// What a bound control shows, as paragraphs: its value, or if that's empty its placeholder
+/// (`w:placeholder`), or five spaces if it has none. `None` keeps the stored content (unbound, a
+/// picture or checkbox, a binding this module can't evaluate, a missing data store or node, or a
+/// stored placeholder). The value's formatting is the control's `w:sdtPr/w:rPr` overlaid by the
+/// stored content's first run; the placeholder style goes.
+fn shown(pkg: &Package, sdt: &El, content: &El) -> Option<Vec<El>> {
     let pr = sdt.child("w:sdtPr")?;
     if pr.child("w:picture").is_some() || pr.child("w14:checkbox").is_some() {
         return None;
@@ -85,13 +94,22 @@ fn bound_value(pkg: &Package, sdt: &El, content: &El) -> Option<(String, Option<
         Selected::Unsupported => return None,
         // A date control with no data store shows nothing, not its stored date.
         Selected::NoStore if pr.child("w:date").is_some() => String::new(),
-        Selected::NoStore => return None,
+        Selected::NoStore | Selected::NoNode => return None,
         Selected::Value(v) => v,
     };
-    if value.is_empty() && pr.child("w:showingPlcHdr").is_some() {
-        return None;
+    let mut rpr = pr
+        .child("w:rPr")
+        .cloned()
+        .unwrap_or_else(|| El::new("w:rPr"));
+    if value.is_empty() {
+        if pr.child("w:showingPlcHdr").is_some() && content.find("w:r").is_some() {
+            return None;
+        }
+        return Some(
+            placeholder(pkg, pr).unwrap_or_else(|| vec![paragraph(bound_run(&rpr, "     "))]),
+        );
     }
-    if let Some(date) = pr.child("w:date").filter(|_| !value.is_empty()) {
+    if let Some(date) = pr.child("w:date") {
         let pic = date
             .child("w:dateFormat")
             .and_then(|f| f.val())
@@ -115,16 +133,10 @@ fn bound_value(pkg: &Package, sdt: &El, content: &El) -> Option<(String, Option<
         .child("w:text")
         .and_then(|t| t.attr("w:multiLine"))
         .is_some_and(|v| matches!(v, "1" | "true" | "on"));
-    let value = if multi_line {
-        value
-    } else {
-        value.replace(['\r', '\n'], "")
-    };
+    if !multi_line {
+        value = value.replace(['\r', '\n'], "");
+    }
 
-    let mut rpr = pr
-        .child("w:rPr")
-        .cloned()
-        .unwrap_or_else(|| El::new("w:rPr"));
     if let Some(stored) = content.find("w:r").and_then(|r| r.child("w:rPr")) {
         for c in stored.elements() {
             rpr.children
@@ -135,14 +147,51 @@ fn bound_value(pkg: &Package, sdt: &El, content: &El) -> Option<(String, Option<
     rpr.children.retain(
         |n| !matches!(n, Node::El(e) if e.name == "w:rStyle" && e.val() == Some("PlaceholderText")),
     );
-    Some((value, (!rpr.children.is_empty()).then_some(rpr)))
+    Some(vec![paragraph(bound_run(&rpr, &value))])
+}
+
+/// The paragraphs (properties and runs) of the glossary entry a control's `w:placeholder` names.
+fn placeholder(pkg: &Package, pr: &El) -> Option<Vec<El>> {
+    let name = pr.child("w:placeholder")?.child("w:docPart")?.val()?;
+    let main = pkg.main_document()?;
+    let rel = pkg
+        .rels_of(&main)
+        .into_iter()
+        .find(|r| r.ty.ends_with("/glossaryDocument"))?;
+    let glossary = pkg.xml(&pkg.resolve(&main, &rel.target))?;
+    let entry = glossary.child("w:docParts")?.elements().find(|e| {
+        e.child("w:docPartPr")
+            .and_then(|p| p.child("w:name"))
+            .and_then(|n| n.val())
+            == Some(name)
+    })?;
+    let mut paras: Vec<El> = entry
+        .child("w:docPartBody")?
+        .children_named("w:p")
+        .cloned()
+        .collect();
+    for p in &mut paras {
+        p.children
+            .retain(|n| is_ppr(n) || matches!(n, Node::El(e) if e.name == "w:r"));
+    }
+    // One paragraph gives only its runs.
+    if let [p] = &mut paras[..] {
+        p.children.retain(|n| !is_ppr(n));
+    }
+    (!paras.is_empty()).then_some(paras)
+}
+
+fn paragraph(run: El) -> El {
+    let mut p = El::new("w:p");
+    p.children.push(Node::El(run));
+    p
 }
 
 /// A run showing `text`; line breaks in the value become `w:br`.
-fn bound_run(rpr: Option<&El>, text: &str) -> El {
+fn bound_run(rpr: &El, text: &str) -> El {
     let mut r = El::new("w:r");
-    if let Some(rp) = rpr {
-        r.children.push(Node::El(rp.clone()));
+    if !rpr.children.is_empty() {
+        r.children.push(Node::El(rpr.clone()));
     }
     for (i, line) in text
         .split('\n')
@@ -166,7 +215,9 @@ enum Selected {
     Unsupported,
     /// The data store it names isn't in the package.
     NoStore,
-    /// The first selected node's text: empty when the store has no such node.
+    /// A `customXml` data store has no such node.
+    NoNode,
+    /// The first selected node's text: empty for a document property that isn't set.
     Value(String),
 }
 
@@ -174,18 +225,22 @@ fn bound_text(pkg: &Package, binding: &El) -> Selected {
     let Some(steps) = binding.attr("w:xpath").and_then(parse_xpath) else {
         return Selected::Unsupported;
     };
-    match binding.attr("w:storeItemID").map(str::to_ascii_uppercase) {
-        Some(store) => match store_root(pkg, &store) {
-            Some(root) => Selected::Value(select(&root, &steps).unwrap_or_default()),
-            None => Selected::NoStore,
-        },
+    let Some(store) = binding
+        .attr("w:storeItemID")
+        .map(str::to_ascii_uppercase)
+    else {
         // Without a store Word takes the first data store that selects a node.
-        None => Selected::Value(
-            customxml_items(pkg)
-                .iter()
-                .find_map(|path| select(&pkg.xml(path)?, &steps))
-                .unwrap_or_default(),
-        ),
+        return customxml_items(pkg)
+            .iter()
+            .find_map(|path| select(&pkg.xml(path)?, &steps))
+            .map_or(Selected::NoNode, Selected::Value);
+    };
+    let value = store_root(pkg, &store).map(|root| select(&root, &steps));
+    match value {
+        Some(Some(v)) => Selected::Value(v),
+        _ if store == CORE_STORE || store == APP_STORE => Selected::Value(String::new()),
+        Some(None) => Selected::NoNode,
+        None => Selected::NoStore,
     }
 }
 

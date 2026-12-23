@@ -108,6 +108,11 @@ impl FieldState {
                 match b {
                     Block::Para(p) => {
                         for o in &p.objects {
+                            if let Inline::Shape(d) = o {
+                                for part in &d.parts {
+                                    scan_blocks(&part.text, active, has_styleref, has_pageref, need_bookmarks, need_seq, need_props, need_counts);
+                                }
+                            }
                             if let Inline::Field(f) = o {
                                 *active = true;
                                 let cmd = field_cmd(&f.instr);
