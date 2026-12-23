@@ -47,7 +47,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_STYLES)
         && let Some(x) = pkg.xml(&t)
     {
-        doc.styles = Arc::new(r.read_styles(&x));
+        let mut styles = r.read_styles(&x);
+        // Styles kept up to date with those of the template (`w:linkStyles`) that aren't from
+        // another one get those of Word's own.
+        if settings_xml.as_ref().is_some_and(|s| s.child("w:linkStyles").is_some_and(|e| e.on()) && s.child("w:attachedTemplate").is_none()) {
+            styles = word_template_styles(styles, &r.theme);
+        }
+        doc.styles = Arc::new(styles);
     } else {
         doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
     }
@@ -744,6 +750,28 @@ fn word_default_chars(theme: &Theme) -> CharProps {
 /// `w:line="278"`, where 276 and 259 measure 1.15 and 1.08).
 fn word_default_para() -> ParaProps {
     ParaProps { space_after: Some(160), line: Some(LineSpacing::Multiple(278.0 / 240.0)), ..Default::default() }
+}
+
+/// `sheet` updated from Word's own template, which only has the default styles: the rest stay, as
+/// do the document's defaults (measured in Word).
+fn word_template_styles(sheet: StyleSheet, theme: &Theme) -> StyleSheet {
+    let mut styles = sheet.styles.clone();
+    for s in &mut styles {
+        match (s.kind, &*s.name) {
+            (StyleKind::Paragraph, "Normal") => {
+                s.chars = word_default_chars(theme);
+                s.para = ParaProps { space_before: Some(0), align: sheet.default_para.align.map(|_| Align::Left), ..word_default_para() };
+            }
+            (StyleKind::Table, "Normal Table") => {
+                s.chars = CharProps::default();
+                let cell_margins = Margins { left: Some(108), right: Some(108), top: Some(0), bottom: Some(0) };
+                s.table = Some(TableProps { cell_margins, ..Default::default() });
+                s.table_cond.clear();
+            }
+            _ => {}
+        }
+    }
+    StyleSheet::new(sheet.default_chars.clone(), sheet.default_para.clone(), styles)
 }
 
 /// Builds the opening and closing XML strings for a preserved structural/inline wrapper element
