@@ -919,12 +919,12 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
     let alt = img.alt.as_deref().map(escape).unwrap_or_default();
     let graphic = format!(
         concat!(
-            "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>{wrap}<wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>",
+            "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>{room}{wrap}<wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/>",
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\">{effects}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
-            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>",
+            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{outline}</pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
         cx = img.cx,
@@ -933,6 +933,19 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         alt = alt,
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
+        room = match img.adjust.outline {
+            Some(_) => {
+                let [l, t, r, b] = img.adjust.pad.map(units::pt_to_emu);
+                format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>")
+            }
+            None => String::new(),
+        },
+        outline = img.adjust.outline.map_or(String::new(), |o| {
+            let dash = if o.dash == LineDash::Solid { String::new() } else { format!("<a:prstDash val=\"{}\"/>", o.dash.name()) };
+            let (rgb, alpha) = (o.color >> 8, (o.color & 255) * 100_000 / 255);
+            let alpha = if alpha < 100_000 { format!("<a:alpha val=\"{alpha}\"/>") } else { String::new() };
+            format!("<a:ln w=\"{}\"><a:solidFill><a:srgbClr val=\"{rgb:06X}\">{alpha}</a:srgbClr></a:solidFill>{dash}</a:ln>", units::pt_to_emu(o.width))
+        }),
         effects = blip_effects(&img.adjust).iter().map(|e| e.to_xml()).collect::<String>(),
         wrap = match img.anchor.as_ref() {
             None => String::new(),

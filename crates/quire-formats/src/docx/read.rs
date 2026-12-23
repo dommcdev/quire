@@ -3383,6 +3383,9 @@ impl Reader<'_> {
             }
             adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = self.dml_outer_shadow(Some(sp_pr));
+            if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
+                adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
+            }
         }
         if let Some(e) = container.child("wp:effectExtent") {
             adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));

@@ -477,6 +477,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                         0xF00A => {
                             s.spid = u32_at(c.body, 0);
                             s.kind = c.inst;
+                            // Picture frames have no line unless they say so.
+                            lined = s.kind != 75;
                             let flags = u32_at(c.body, 4);
                             s.flip_h = flags & 0x40 != 0;
                             s.flip_v = flags & 0x80 != 0;

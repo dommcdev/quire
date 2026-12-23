@@ -583,6 +583,24 @@ impl Ctx<'_> {
         if turned {
             s.pop();
         }
+        if let Some((o, lines, closed)) = quire_layout::geom::picture_outline(adjust, x, y, w, h) {
+            let paint = rgb::Color::new((o.color >> 24) as u8, (o.color >> 16) as u8, (o.color >> 8) as u8).into();
+            let opacity = NormalizedF32::new((o.color & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE);
+            s.set_fill(None);
+            s.set_stroke(Some(Stroke { paint, opacity, width: o.width.max(0.25), line_join: krilla::paint::LineJoin::Round, ..Default::default() }));
+            for line in lines {
+                let mut pb = PathBuilder::new();
+                pb.move_to(line[0][0], line[0][1]);
+                line[1..].iter().for_each(|p| pb.line_to(p[0], p[1]));
+                if closed {
+                    pb.close();
+                }
+                if let Some(path) = pb.finish() {
+                    s.draw_path(&path);
+                }
+            }
+            s.set_stroke(None);
+        }
     }
 
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
