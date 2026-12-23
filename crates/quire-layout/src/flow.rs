@@ -424,6 +424,30 @@ fn para_decor(pl: &ParaLayout, lines: std::ops::Range<usize>, x: f32, top: f32, 
     }
 }
 
+/// The `decor` of a paragraph at `top` in text turned to run upwards: each line's shading starts
+/// where its text does (measured in Word).
+fn shade_from_text(pl: &ParaLayout, top: f32, decor: Vec<Item>) -> Vec<Item> {
+    let g = &pl.geom;
+    let left = g.left + if g.bidi { 0.0 } else { g.first.min(0.0) };
+    let mut out = Vec::new();
+    for it in decor {
+        let (Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. }) = it else {
+            out.push(it);
+            continue;
+        };
+        let mut from = y;
+        for (k, l) in pl.lines.iter().enumerate() {
+            let to = pl.lines.get(k + 1).map_or(y + h, |next| (top + next.top).min(y + h));
+            let start = (l.left - left).clamp(0.0, w);
+            if to > from {
+                out.push(it.reshaped(x + start, from, w - start, to - from));
+                from = to;
+            }
+        }
+    }
+    out
+}
+
 /// [`para_decor`] for lines from `top` to `bottom` between the objects at `beside`, being the
 /// paragraph's `first` or `last`.
 #[allow(clippy::too_many_arguments)]
@@ -784,6 +808,46 @@ impl TextFrame {
     #[allow(clippy::too_many_arguments)]
     fn layout(&self, eng: &mut Engine, doc: &Document, blocks: &[Block], story: Story, col_w: f32, counter: &mut Counter, page_info: Option<&crate::fields::PageInfo>, frame: Option<&Frame>, items: &mut Vec<Item>) -> (f32, f32) {
         let mut width = if self.w > 0.0 { self.w } else { col_w };
+        // Vertical text in a frame with a height is laid out like a vertical text box: its lines run
+        // down the frame's height and stack across its width. Unless the height is exact, it's at
+        // least what the text would take level in the width (measured in Word).
+        if self.turn != 0.0 && self.h > 0.0 {
+            let mut h = self.h;
+            if self.h_rule != HeightRule::Exact {
+                let before = std::mem::replace(&mut eng.shaper.vertical, true);
+                h = h.max(layout_unpaged(eng, doc, blocks, story, &Path::new(), width, &mut counter.clone(), page_info, None, &mut Vec::new()));
+                eng.shaper.vertical = before;
+            }
+            let d = Drawing {
+                cx: units::pt_to_emu(width),
+                cy: units::pt_to_emu(h),
+                anchor: None,
+                parts: vec![ShapePart {
+                    rect: [0.0, 0.0, 1.0, 1.0],
+                    rot: 0.0,
+                    flip_h: false,
+                    flip_v: false,
+                    geom: Geom::Preset("rect".into(), Vec::new()),
+                    fill: None,
+                    line: None,
+                    line_w: 0.0,
+                    image: None,
+                    text: blocks.to_vec(),
+                    insets: [0.0; 4],
+                    v_align: VAlign::Top,
+                    fit_text: false,
+                    no_wrap: false,
+                    text_rot: self.turn,
+                    warp: None,
+                    effects: ShapeEffects::default(),
+                }],
+                chart_data: None,
+                pad: [0.0; 4],
+                source_xml: "".into(),
+            };
+            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, (false, 0)));
+            return (width, h);
+        }
         let least = if self.h_rule == HeightRule::Auto { 0.0 } else { self.h };
         let base = Frame { text_frame: Some(least), ..frame.copied().unwrap_or(Frame::of_box(width)) };
         let mut probe = counter.clone();
@@ -1963,7 +2027,12 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         };
         let before = (eng.shaper.vertical, eng.shaper.upright);
         (eng.shaper.vertical, eng.shaper.upright) = (turned, turned && part.effects.east_upright);
-        let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, None, &mut tmp);
+        // The last paragraph's borders and shading reach the far side (measured in Word).
+        let filled = Frame { text_frame: Some(avail), ..Frame::of_box(lw) };
+        let filled = Some(&filled).filter(|_| turned && part.v_align == VAlign::Top);
+        eng.shade_from_text = turned && (part.text_rot - 270.0).abs() < 0.5;
+        let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, filled, &mut tmp);
+        eng.shade_from_text = false;
         (eng.shaper.vertical, eng.shaper.upright) = before;
         let more = share.as_ref().is_some_and(|s| s.more);
         let th = more.then(|| crate::linked::cut(doc, blocks, &mut tmp, avail)).flatten().map_or(th, |c| c.y);
@@ -2549,6 +2618,9 @@ fn layout_unpaged_pass(
                     bottom = (bottom + pl.geom.after).max(least - join.bottom_pad);
                 }
                 para_decor(&pl, 0..pl.lines.len(), 0.0, top, bottom, true, true, fr.text_frame.is_some() && !in_cell, &join, &mut decor);
+                if eng.shade_from_text {
+                    decor = shade_from_text(&pl, top, decor);
+                }
                 items.extend(decor);
                 inline_drawings(eng, doc, &pl, p, story, &path, 0.0, top, 0..pl.lines.len(), items);
                 items.push(Item::Para(ParaPlace { story, path, layout: pl.clone(), lines: 0..n, x: 0.0, oy: top }));
@@ -3488,41 +3560,7 @@ impl<'a> Paginator<'a> {
     fn place_frame(&mut self, eng: &mut Engine, range: std::ops::Range<usize>, tf: &TextFrame, counter: &mut Counter) {
         let doc = self.doc;
         let fr = self.frame();
-        let width = if tf.w > 0.0 { tf.w } else { self.col_w };
         let mut items = Vec::new();
-        // Vertical text in an exact-height frame is laid out like a vertical text box: its lines
-        // run down the frame's height and stack across its width.
-        if tf.turn != 0.0 && tf.h > 0.0 && tf.h_rule == HeightRule::Exact {
-            let d = Drawing {
-                cx: units::pt_to_emu(width),
-                cy: units::pt_to_emu(tf.h),
-                anchor: None,
-                parts: vec![ShapePart {
-                    rect: [0.0, 0.0, 1.0, 1.0],
-                    rot: 0.0,
-                    flip_h: false,
-                    flip_v: false,
-                    geom: Geom::Preset("rect".into(), Vec::new()),
-                    fill: None,
-                    line: None,
-                    line_w: 0.0,
-                    image: None,
-                    text: doc.body[range.clone()].to_vec(),
-                    insets: [0.0; 4],
-                    v_align: VAlign::Top,
-                    fit_text: false,
-                    no_wrap: false,
-                    text_rot: tf.turn,
-                    warp: None,
-                    effects: ShapeEffects::default(),
-                }],
-                chart_data: None,
-                pad: [0.0; 4],
-                source_xml: "".into(),
-            };
-            items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, (false, 0)));
-            return self.place_frame_items(eng, fr, tf, width, tf.h, items, range);
-        }
         let (width, h) = tf.layout(eng, doc, &doc.body[range.clone()], Story::Body, self.col_w, counter, None, None, &mut items);
         // Before Word 2013 an in-line shape in a frame is drawn too high: by where the frame's text
         // would be in the page's, and by where its paragraph is in the frame (measured in Word).

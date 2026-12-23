@@ -877,6 +877,8 @@ pub struct Engine {
     pub last_shaped: usize,
     /// Laying out a table: Word ignores page and column breaks inside cells.
     pub(crate) in_cell: bool,
+    /// Laying out text turned to run upwards, whose lines' shading starts at their text.
+    pub(crate) shade_from_text: bool,
     /// The innermost table around what is being laid out has fixed column widths.
     pub(crate) fixed_columns: bool,
     /// Collects the objects in the row being laid out that are placed on the page, not in their
@@ -916,6 +918,7 @@ impl Engine {
             generation: 0,
             last_shaped: 0,
             in_cell: false,
+            shade_from_text: false,
             fixed_columns: false,
             outside: None,
             inner: Vec::new(),
