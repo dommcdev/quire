@@ -207,6 +207,13 @@ fn only_break(pl: &ParaLayout, i: usize) -> bool {
             .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space) || crate::para::is_floating(&pl.shaped, c))
 }
 
+/// Whether section `next` goes on the page `sect` ends on. One with pages of another size doesn't
+/// (measured in Word).
+fn runs_on(sect: &Section, next: &Section) -> bool {
+    let size = |s: &Section| (s.page_w, s.page_h, s.landscape);
+    next.start == SectionStart::Continuous && size(sect) == size(next)
+}
+
 /// Whether the document lays out as before Word 2013 (compatibility mode under 15, or none).
 fn legacy(doc: &Document) -> bool {
     doc.settings.no_compat_mode || (1..15).contains(&doc.settings.compat_mode)
@@ -4043,7 +4050,13 @@ impl<'a> Paginator<'a> {
     }
 
     fn begin_section(&mut self, eng: &mut Engine, i: u32, sect: &Arc<Section>) {
-        let continuous = (sect.start == SectionStart::Continuous || self.pageless_w.is_some()) && !self.out.pages.is_empty();
+        // A page break right before the end of the section and the break of the next, which starts the
+        // page then even when continuous: it has its header (measured in Word).
+        let fresh = self.at_top
+            && self.after_pg_brk
+            && self.out.pages.len() > 1
+            && self.out.pages.last().is_some_and(|p| p.items.iter().all(|it| matches!(it, Item::Para(pp) if pp.layout.shaped.text.is_empty())));
+        let continuous = (runs_on(&self.sect, sect) && !fresh || self.pageless_w.is_some()) && !self.out.pages.is_empty();
         // A next-column break between sections of the same column count moves to the next column;
         // after the last one (or when the count changes, which Word breaks to a new page) it starts
         // a new page.
@@ -4061,13 +4074,8 @@ impl<'a> Paginator<'a> {
             // that means a page of just notes with the old margins and headers (Word).
             self.finish_footnotes(eng);
             self.drain_footnotes(eng);
-        } else if self.at_top
-            && self.after_pg_brk
-            && self.out.pages.len() > 1
-            && self.out.pages.last().is_some_and(|p| p.items.iter().all(|it| matches!(it, Item::Para(pp) if pp.layout.shaped.text.is_empty())))
-        {
-            // A page break ending the section's last paragraph and the next-page section break
-            // both just start the next page: they don't stack into a blank page.
+        } else if fresh {
+            // They don't stack into a blank page.
             carried = self.out.pages.pop().map(|p| p.items).unwrap_or_default();
             self.next_number -= 1;
         }
@@ -4132,7 +4140,10 @@ impl<'a> Paginator<'a> {
         // to keep the restarted number on its side, even for an implicit nextPage.
         let facing = self.doc.settings.mirror_margins || self.doc.settings.even_and_odd_headers;
         let pad = !self.out.pages.is_empty() && (facing || sect.page_num_start.is_none()) && continued % 2 != self.next_number % 2;
+        // The space after the section's end still takes from the next one's before.
+        let carry = self.carry.take().filter(|_| fresh);
         self.start_page(eng, true, pad.then_some(continued));
+        self.carry = self.carry.take().or(carry);
         for mut it in carried {
             if let Item::Para(pp) = &mut it {
                 pp.oy = self.y;
@@ -5444,7 +5455,10 @@ impl<'a> Paginator<'a> {
                 // A page break ending the document's last paragraph starts no page of its own
                 // (measured in Word, modes 14 and 15 and none).
                 let last_block = path.len() == 1 && path[0] as usize + 1 == doc.body.len();
-                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block && !float_anchor_only {
+                // Before Word 2013 nor does one right before the end of a section that the next goes on
+                // the page of.
+                let runs_on = para.section.is_some() && self.next_continuous && legacy(doc) && !g.split_pg_break_and_para_mark;
+                if pl.lines[n - 1].page_break_after && self.pageless_w.is_none() && !last_block && !runs_on && !float_anchor_only {
                     self.new_page(eng, true);
                     self.after_pg_brk = true;
                     // A page break (`w:br`) drops the next paragraph's space before, as a page the
@@ -5452,8 +5466,7 @@ impl<'a> Paginator<'a> {
                     self.explicit_top = false;
                     self.open_box = Some((ParaBox::of(&g), g.after));
                     // (That of a section's last paragraph still takes from the next one's space before.)
-                    let ends_section = para.section.is_some() && !self.next_continuous;
-                    self.prev = ends_section.then(|| Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
+                    self.prev = para.section.is_some().then(|| Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                     return;
                 }
                 if pl.lines[n - 1].column_break_after && self.pageless_w.is_none() {
@@ -6667,7 +6680,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         p.begin_section(eng, si as u32, sect);
         eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
         eng.shaper.upright = eng.shaper.vertical && !direction(&["btLr"]);
-        let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
+        let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| runs_on(sect, n));
         p.next_continuous = next_continuous;
         // Endnotes gathered at the end of the document follow the last section the way a
         // continuous break does: Word balances its columns above them.
