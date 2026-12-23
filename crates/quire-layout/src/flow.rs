@@ -432,6 +432,17 @@ pub(crate) struct Excl {
     poly: bool,
 }
 
+/// A floating object anchored in a table cell but placed on the page (`layoutInCell="0"` before
+/// Word 2013).
+pub(crate) struct Outside {
+    items: Vec<Item>,
+    excl: Vec<Excl>,
+    /// Its place counts from the top of its row, whichever paragraph it's in (measured in Word),
+    /// or else from the page's.
+    by_row: bool,
+    behind: bool,
+}
+
 impl Excl {
     /// Lines starting above this keep clear. A line whose top is right at the object's bottom still
     /// goes beside it, one a twip lower doesn't (measured in Word).
@@ -945,7 +956,9 @@ fn floating_images(
             }
         }
         let in_cell_box = cell.filter(|_| in_cell(doc, a)).map(|_| col.1);
-        let para_top = top - before_up;
+        let outside = cell.is_some() && in_cell_box.is_none() && eng.outside.is_some();
+        let marks = (out.len(), excl.len(), placed.len());
+        let (top, para_top) = if outside { (0.0, 0.0) } else { (top, top - before_up) };
         let (rx0, mut rx1) = if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
             // horizontal references to the enclosing table cell box. The areas outside the
@@ -1118,6 +1131,15 @@ fn floating_images(
             } else {
                 excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
+        }
+        if outside && let Some(list) = &mut eng.outside {
+            placed.truncate(marks.2);
+            list.push(Outside {
+                items: out.drain(marks.0..).map(|it| offset(&it, fr.ox, fr.oy)).collect(),
+                excl: excl.drain(marks.1..).collect(),
+                by_row: !matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin),
+                behind: a.behind,
+            });
         }
     }
 }
@@ -2337,6 +2359,8 @@ struct Paginator<'a> {
     /// Placed floating objects on this page, for `allowOverlap="0"` collision avoidance.
     placed_floats: Vec<PlacedFloat>,
     /// The page's floating tables, and what floats in its header and footer.
+    /// Areas of the table row being placed that it doesn't keep clear of itself.
+    own_excl: Vec<Excl>,
     placed_others: Vec<PlacedFloat>,
     /// Floats the text above their anchor wraps around too, placed before their page's text.
     raised: Vec<(Raised, Restart)>,
@@ -4575,7 +4599,10 @@ impl<'a> Paginator<'a> {
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
         eng.column = self.col_w;
-        let tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
+        eng.outside = (t.props.float.is_none() && legacy(doc)).then(Vec::new);
+        let mut tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
+        eng.outside = None;
+        let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the
         // text (Word), so it takes the flow's path.
@@ -4587,21 +4614,25 @@ impl<'a> Paginator<'a> {
             self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale);
             return;
         }
-        // An inline table directly following a text-anchored floating table
-        // clears its occupied band, including bottomFromText.
-        if t.props.float.is_none()
-            && path.len() == 1 && path[0] > 0
-            && let Block::Table(prev) = &doc.body[path[0] as usize - 1]
-            && prev.props.float.as_ref().is_some_and(|f| f.v_anchor == AnchorRel::Paragraph)
-            && let Some(e) = self.excl.last()
-        {
-            let left = self.col_x + tl.x;
-            let right = left + tl.edges.last().copied().unwrap_or(0.0);
-            let first_h = tl.rows.first().map_or(0.0, |row| row.height);
-            if left < e.x1 && right > e.x0 && self.y < e.y1 && self.y + first_h > e.y0 {
-                self.y = e.y1;
-                self.at_top = false;
+        // Where the table is now: beside a wrapped object, it's moved to its right.
+        let tx = std::cell::Cell::new(tl.x);
+        // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
+        // leave it no room, and the ones after it stay under it; from then on, the table does as a
+        // whole (measured in Word).
+        let row_by_row = legacy(doc);
+        let clear = |s: &mut Self, ri: usize| {
+            let rows = if row_by_row { &tl.rows[ri..=ri] } else { &tl.rows[ri..] };
+            let rest = rows.iter().map(|r| r.height).sum::<f32>().min(s.bottom - s.y);
+            if let Some((x, y)) = s.beside(&tl, tx.get(), s.y, rest) {
+                tx.set(x);
+                if y > s.y {
+                    s.y = y;
+                    s.at_top = false;
+                }
             }
+        };
+        if t.props.float.is_none() && !tl.rows.is_empty() && !row_by_row {
+            clear(self, 0);
         }
         let mut header_count = tl.rows.iter().take_while(|r| r.header).count();
         let inline_header = t.props.float.is_none() && header_count > 0 && self.pageless_w.is_none();
@@ -4630,7 +4661,7 @@ impl<'a> Paginator<'a> {
         // A table going on to another page closes with its bottom border and opens with its top one.
         let edge = |s: &mut Self, lines: &[Item]| {
             for it in lines {
-                s.push(table_offset(doc, it, s.col_x + tl.x, s.y));
+                s.push(table_offset(doc, it, s.col_x + tx.get(), s.y));
             }
         };
         let repeat_header = |s: &mut Self, ri: usize, min_body_h: f32, notes_h: f32| {
@@ -4644,7 +4675,7 @@ impl<'a> Paginator<'a> {
             }
             for r in &tl.rows[..header_count] {
                 for it in &r.items {
-                    s.push(table_offset(doc, it, s.col_x + tl.x, s.y));
+                    s.push(table_offset(doc, it, s.col_x + tx.get(), s.y));
                 }
                 s.y += r.height;
             }
@@ -4652,11 +4683,26 @@ impl<'a> Paginator<'a> {
         };
         let mut header_omitted = false;
         let mut seg_top = self.y;
-        let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tl.x + e).collect::<Vec<f32>>();
+        let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tx.get() + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
             let props = &t.rows[ri].props;
-            let opened;
+            let mut over = self.place_outside(&tl, &mut outside, ri);
+            let (opened, aside);
             let mut row = row;
+            if row_by_row && t.props.float.is_none() {
+                let was = (self.col_x + tx.get(), self.y);
+                clear(self, ri);
+                // Rows that part are closed and opened as at a page break (measured in Word).
+                if ri > 0 && was != (self.col_x + tx.get(), self.y) && self.y > seg_top {
+                    if let Some(p) = &tl.rows[ri - 1].parted {
+                        p.close.iter().for_each(|it| self.push(table_offset(doc, it, was.0, was.1)));
+                    }
+                    if let Some(r) = row.opening(doc) {
+                        aside = r;
+                        row = &aside;
+                    }
+                }
+            }
             let (closing, close_w) = (row.closing(), row.parted.as_ref().map_or(0.0, |p| p.close_w));
             // The row's notes go on the page with it.
             let ids = self.row_footnotes(&row.items);
@@ -4702,6 +4748,11 @@ impl<'a> Paginator<'a> {
                         edge(self, &p.close);
                     }
                     self.advance(eng, false);
+                    tx.set(tl.x);
+                    over.append(&mut self.place_outside(&tl, &mut outside, ri));
+                    if t.props.float.is_none() {
+                        clear(self, ri);
+                    }
                     seg_top = self.y;
                     extra = notes_h(self, eng);
                     header_omitted = repeat_header(self, ri, min_h, extra);
@@ -4760,7 +4811,7 @@ impl<'a> Paginator<'a> {
                                     if let Some(sl) = s_l {
                                         let mut piece = pp.clone();
                                         piece.lines = sl as u32..e_l as u32;
-                                        piece.x += self.col_x + tl.x;
+                                        piece.x += self.col_x + tx.get();
                                         piece.oy += self.y - y_lo;
                                         self.push(Item::Para(piece));
                                     }
@@ -4769,7 +4820,7 @@ impl<'a> Paginator<'a> {
                                     let ry0 = y.max(y_lo);
                                     let ry1 = (y + h).min(y_hi);
                                     if ry1 > ry0 + EPS {
-                                        self.push(Item::Rect { x: self.col_x + tl.x + x, y: self.y + (ry0 - y_lo), w: *w, h: ry1 - ry0 + ends(y + h), color: *color });
+                                        self.push(Item::Rect { x: self.col_x + tx.get() + x, y: self.y + (ry0 - y_lo), w: *w, h: ry1 - ry0 + ends(y + h), color: *color });
                                     }
                                 }
                                 Item::Line { x, y, w, h, color, style } => {
@@ -4778,15 +4829,15 @@ impl<'a> Paginator<'a> {
                                         let ly1 = (y + h).min(y_hi);
                                         if ly1 > ly0 + EPS {
                                             let up = if ly0 <= y_lo { opened_h } else { 0.0 };
-                                            self.push(Item::Line { x: self.col_x + tl.x + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + ends(y + h), color: *color, style: *style });
+                                            self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (ly0 - y_lo) - up, w: *w, h: ly1 - ly0 + up + ends(y + h), color: *color, style: *style });
                                         }
                                     } else if *y >= y_lo - EPS && *y <= y_hi + EPS {
-                                        self.push(Item::Line { x: self.col_x + tl.x + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style });
+                                        self.push(Item::Line { x: self.col_x + tx.get() + x, y: self.y + (y - y_lo) + ends(*y), w: *w, h: *h, color: *color, style: *style });
                                     }
                                 }
                                 other => {
                                     if cut_y < EPS {
-                                        self.push(table_offset(doc, other, self.col_x + tl.x, self.y));
+                                        self.push(table_offset(doc, other, self.col_x + tx.get(), self.y));
                                     }
                                 }
                             }
@@ -4818,15 +4869,18 @@ impl<'a> Paginator<'a> {
                             }
                         }
                     }
+                    over.into_iter().for_each(|it| self.push(it));
                     self.footnote_h += extra;
                     self.footnotes.extend(ids);
                     continue;
                 }
             }
             for it in &row.items {
-                let it = table_offset(doc, it, self.col_x + tl.x, self.y);
+                let it = table_offset(doc, it, self.col_x + tx.get(), self.y);
                 self.push(it);
             }
+            over.into_iter().for_each(|it| self.push(it));
+            self.excl.append(&mut self.own_excl);
             self.y += row.height;
             self.at_top = false;
             self.footnote_h += extra;
@@ -4840,6 +4894,84 @@ impl<'a> Paginator<'a> {
         if header_omitted {
             self.y = self.y.max(self.bottom - self.footnote_h);
         }
+    }
+
+    /// Places the objects on the page that are anchored in row `ri`, and those of the rows after it
+    /// that reach up to it. Returns what goes over the row's text.
+    fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize) -> Vec<Item> {
+        let mut over = Vec::new();
+        if outside[ri..].iter().all(|o| o.is_empty()) {
+            return over;
+        }
+        let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
+        for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
+            // They go to the next page with their row.
+            if top + tl.rows[k].height > self.bottom + EPS && !(k == ri && self.at_top) {
+                break;
+            }
+            let by = |o: &Outside| if o.by_row { top } else { 0.0 };
+            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
+                let dy = by(&o);
+                let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
+                if o.behind {
+                    moved.for_each(|it| self.push(it));
+                } else {
+                    over.extend(moved);
+                }
+                for e in o.excl {
+                    // A row that touches a square one goes beside or below it too, but none makes
+                    // room for tight or through objects of its own (measured in Word).
+                    let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
+                    if e.poly && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
+                }
+            }
+            top += tl.rows[k].height;
+        }
+        over
+    }
+
+    /// Where an inline table's rows, `h` high in all, go instead of `x` (from the column) and `y`
+    /// when wrapped objects are in their way: in the first gap beside those with room for the
+    /// table, aligned in it, or else below them (measured in Word).
+    fn beside(&self, tl: &crate::table::TableOut, x: f32, y: f32, h: f32) -> Option<(f32, f32)> {
+        let width = tl.edges.last().copied().unwrap_or(0.0);
+        let (col0, col1) = (self.col_x, self.col_x + self.col_w);
+        let mut at = (x, y);
+        loop {
+            let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
+            let mut near: Vec<&Excl> = self.excl.iter().filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 > at.1 + EPS).collect();
+            // (A centered one always is in the middle of its gap.)
+            let moves = tl.align == Some(Align::Center) && !near.is_empty();
+            if !moves && !near.iter().any(|e| e.full || e.x0 < right - 0.1 && e.x1 > left + 0.1) {
+                break;
+            }
+            near.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+            let mut from = col0;
+            let mut gaps = Vec::new();
+            for e in &near {
+                gaps.push((from, if e.full { from } else { e.x0 }));
+                from = from.max(if e.full { col1 } else { e.x1 });
+            }
+            gaps.push((from, col1));
+            let indent = if matches!(tl.align, Some(Align::Center | Align::Right)) { 0.0 } else { (tl.x - tl.around[0]).max(0.0) };
+            let need = indent + width + tl.around[0] + tl.around[1] - tl.over[0].max(tl.over[1]);
+            let fits = gaps.into_iter().find(|(a, b)| b - a > 0.0 && need <= b - a + 0.1);
+            at = match fits {
+                Some((a, b)) => {
+                    let place = match tl.align {
+                        Some(Align::Center) => a + (b - a - width) / 2.0,
+                        Some(Align::Right) => b - width + tl.over[1] - tl.around[1],
+                        _ => a + tl.x,
+                    };
+                    (place - col0, at.1)
+                }
+                None => (tl.x, near.iter().map(|e| e.y1).fold(f32::MAX, f32::min)),
+            };
+            if fits.is_some() {
+                break;
+            }
+        }
+        (at != (x, y)).then_some(at)
     }
 
     /// The room rows of the body's table `at` need from row `from` on: a row whose first paragraph
@@ -5015,7 +5147,7 @@ impl<'a> Paginator<'a> {
                 }
                 y += row.height;
             }
-            self.wrap_around(block, (x, y0), Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+            self.wrap_around(block, (x, y0), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
             self.placed_others.push(PlacedFloat { x0: x, y0, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
             let pg = self.page_no();
             self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
@@ -5038,7 +5170,7 @@ impl<'a> Paginator<'a> {
                 placed_any && y + row.height + row.closing() > self.bottom + EPS
             };
             if split_here {
-                self.wrap_around(block, (x, seg_top), Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+                self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
@@ -5083,7 +5215,7 @@ impl<'a> Paginator<'a> {
             y += row.height;
             placed_any = true;
         }
-        self.wrap_around(block, (x, seg_top), Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+        self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
         self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
@@ -5244,6 +5376,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         overflowed: false,
         balance: None,
         balancing: false,
+        own_excl: Vec::new(),
         excl: Vec::new(),
         frames_bottom: 0.0,
         placed_floats: Vec::new(),
