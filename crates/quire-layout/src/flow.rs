@@ -2623,6 +2623,15 @@ fn lines_fitting(pp: &ParaPlace, from: usize, room: f32) -> usize {
     n
 }
 
+/// Whether a floating table's `row`, taller than a page's `page_h`, goes on on the next page: not
+/// one of exact height or whose text fits a page, nor, before Word 2013, one that can't split
+/// (measured in Word).
+fn tall_row_splits(doc: &Document, row: &crate::table::RowOut, props: &RowProps, page_h: f32, cell_depth: usize) -> bool {
+    !matches!(props.height, Some((_, HeightRule::Exact)))
+        && !(legacy(doc) && props.cant_split)
+        && row_blocks(doc, row, cell_depth).iter().any(|b| b.2 > page_h - EPS)
+}
+
 /// The parts of a row's text that a page break can't part, as (cell, top, bottom) in the row: its
 /// lines, a cell's last with the space after it, a paragraph kept with the next one's start, and
 /// from Word 2013 on, what widow control and `w:keepLines` keep together (measured in Word). Row
@@ -5244,19 +5253,58 @@ impl<'a> Paginator<'a> {
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
         // A floating table with a row taller than the page splits across pages like one in the
-        // text (Word), so it takes the flow's path.
+        // text (Word), so it takes the flow's path, from its own place.
         let page_h = self.bottom - self.top;
-        let tall_row = tl.rows.iter().any(|r| r.height > page_h - EPS);
+        let tall_row = tl.rows.iter().zip(&t.rows).any(|(r, row)| r.height > page_h - EPS && tall_row_splits(doc, r, &row.props, page_h, path.len() + 1));
         if let Some(f) = &tl.float
             && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
             self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale, outside);
             return;
         }
+        let floats = tl.float.clone();
+        let width = tl.edges.last().copied().unwrap_or(0.0);
+        let own_x = |s: &Self| match (&floats, s.out.pages.last()) {
+            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, p.margin_left, p.margin_right, s.col_x, s.col_w) - s.col_x,
+            _ => tl.x,
+        };
+        // The text after a floating table goes on where this is: at the top of its last page.
+        let after = std::cell::Cell::new((self.y, self.at_top));
+        let full_bottom = std::cell::Cell::new(None);
+        if let Some(f) = &floats {
+            let blocks: Vec<_> = tl.rows.iter().map(|r| row_blocks(doc, r, path.len() + 1)).collect();
+            let mut at = self.tall_float_y(f, &tl, &blocks);
+            if let Some(raised) = self.raised(path[0]) {
+                at = Some((raised.at.1, at.map_or(self.bottom, |a| a.1)));
+            } else if at.is_none() && !self.at_top {
+                self.advance(eng, false);
+                after.set((self.y, self.at_top));
+                at = self.tall_float_y(f, &tl, &blocks);
+            }
+            if let Some((y, bottom)) = at {
+                full_bottom.set(Some(self.bottom));
+                (self.y, self.bottom) = (y, bottom);
+            }
+        }
+        // Text wraps around the part of a floating table from `top` to here.
+        let wrap = |s: &mut Self, top: f32| {
+            let Some(f) = &floats else { return };
+            let (x, y, d) = (s.col_x + own_x(s), s.y, f.dist.map(units::twips_to_pt));
+            s.wrap_around(path[0], (x, top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+            s.placed_others.push(PlacedFloat { x0: x, y0: top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
+        };
+        let go_on = |s: &mut Self, eng: &mut Engine, top: f32| {
+            wrap(s, top);
+            if let Some(b) = full_bottom.take() {
+                s.bottom = b;
+            }
+            s.advance(eng, false);
+            after.set((s.y, s.at_top));
+        };
         // Avoid scanning the remaining rows for objects on every row of an ordinary table.
         outside.truncate(outside.iter().rposition(|o| !o.is_empty()).map_or(0, |i| i + 1));
         // Where the table is now: beside a wrapped object, it's moved to its right.
-        let tx = std::cell::Cell::new(tl.x);
+        let tx = std::cell::Cell::new(own_x(self));
         // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
         // leave it no room, and the ones after it stay under it; from then on, the table does as a
         // whole (measured in Word).
@@ -5376,7 +5424,7 @@ impl<'a> Paginator<'a> {
                     if inline_header {
                         min_h < row.height - EPS && min_h <= avail - s.footnote_h - extra + EPS
                     } else {
-                        !props.cant_split
+                        (!props.cant_split || floats.is_some())
                             && (row.height > s.bottom - s.top - EPS || (min_part < row.height - EPS && min_part <= avail - s.footnote_h - extra + EPS && !s.at_top))
                             && row.items.iter().any(|it| matches!(it, Item::Para(_)))
                     }
@@ -5393,8 +5441,8 @@ impl<'a> Paginator<'a> {
                     }
                     self.fit_held(eng, &mut held, ri, self.y, below);
                     let fills = self.held_items(&held);
-                    self.advance(eng, false);
-                    tx.set(tl.x);
+                    go_on(self, eng, seg_top);
+                    tx.set(own_x(self));
                     over.append(&mut self.place_outside(&tl, &mut outside, ri));
                     if t.props.float.is_none() {
                         clear(self, ri);
@@ -5554,7 +5602,8 @@ impl<'a> Paginator<'a> {
                             let e = edges(self);
                             let pg = self.page_no();
                             self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
-                            self.advance(eng, false);
+                            go_on(self, eng, seg_top);
+                            tx.set(if floats.is_some() { own_x(self) } else { tx.get() });
                             seg_top = self.y;
                             let mut next_h = 0.0;
                             if inline_header {
@@ -5592,12 +5641,66 @@ impl<'a> Paginator<'a> {
         }
         let e = edges(self);
         let pg = self.page_no();
-        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
+        self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
         // Word can place more rows on a headerless continuation, but content following
         // the table starts in the next column/page if the final continuation omitted its header.
         if header_omitted {
             self.y = self.y.max(self.bottom - self.footnote_h);
         }
+        if floats.is_some() {
+            wrap(self, seg_top);
+            (self.y, self.at_top) = after.get();
+            if let Some(b) = full_bottom.take() {
+                self.bottom = b;
+            }
+        }
+    }
+
+    /// Where on this page a floating table with a row taller than the page starts, and the bottom
+    /// of its part there; `None` sends it to the next page (measured in Word).
+    fn tall_float_y(&self, f: &TableFloat, tl: &crate::table::TableOut, blocks: &[Vec<(u32, f32, f32)>]) -> Option<(f32, f32)> {
+        let pt = units::twips_to_pt;
+        let page = self.out.pages.last()?;
+        let by_text = f.v_anchor == AnchorRel::Paragraph;
+        // Its first part is as high as if it started here in the text.
+        let part = |from: f32| {
+            let mut room = self.bottom - from;
+            let mut part = 0.0;
+            for (row, blocks) in tl.rows.iter().zip(blocks) {
+                if row.height + row.closing() <= room + EPS {
+                    part += row.height;
+                    room -= row.height;
+                    continue;
+                }
+                let more = row.margins.1 + row.parted.as_ref().map_or(0.0, |p| p.close_w);
+                let cut = room - more;
+                let cut = blocks.iter().filter(|b| b.1 < cut - EPS && b.2 > cut + EPS).map(|b| b.1).fold(cut, f32::min);
+                if blocks.iter().any(|b| b.2 <= cut + EPS) {
+                    part += cut + more;
+                }
+                break;
+            }
+            part
+        };
+        if by_text {
+            let y = (self.y + pt(f.y)).max(0.0);
+            return (self.at_top || y >= self.y - EPS && part(y) > 0.0).then_some((y, self.bottom));
+        }
+        let h = part(self.y);
+        let (v0, v1) = if f.v_anchor == AnchorRel::Page { (0.0, page.h) } else { (page.margin_top, page.h - page.margin_bottom) };
+        let (align, inset) = float_table_y_align(f, self.frame().even);
+        let y = match align {
+            Some(PosAlign::Start) => v0 + inset,
+            Some(PosAlign::Center) => (v0 + v1 - h) / 2.0,
+            Some(_) => v1 - inset - h,
+            None => v0 + pt(f.y),
+        };
+        let y = y.min(page.h - h).max(0.0);
+        // Before Word 2013 the text before it goes around it, and it may reach below the margin.
+        if legacy(self.doc) {
+            return (self.at_top || h > 0.0).then_some((y, y + self.bottom - self.y));
+        }
+        (self.at_top || h > 0.0 && y >= self.y - EPS).then_some((y, self.bottom))
     }
 
     /// Notes what of row `ri`, whose items go on the page from here on, goes by the height of its
