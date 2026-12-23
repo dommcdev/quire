@@ -361,6 +361,8 @@ pub struct Shaper {
     /// WordPerfect line heights (`suppressTopSpacingWP` before Word 2013): a single line is the
     /// font size plus 2pt, or just the size for fixed-pitch fonts, over the font's own descent.
     pub wp_line_height: bool,
+    /// Lines leave out their fonts' external leading (`w:noLeading`).
+    pub no_leading: bool,
     /// Shaping text of a turned table cell, whose lines are a little taller (`VERTICAL_LEADING`).
     pub vertical: bool,
     lcx: LayoutContext<u16>,
@@ -385,16 +387,6 @@ struct ResolvedRun {
 /// per em (measured in Word: 1/32 em in all, whatever the font and size).
 pub(crate) const VERTICAL_LEADING: f32 = 1.0 / 64.0;
 
-/// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
-/// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
-fn wp_ascent(wp: bool, m: &LineMetrics, size: f32) -> f32 {
-    if wp {
-        size + if m.fixed_pitch { 0.0 } else { 2.0 } - m.descent * size
-    } else {
-        m.ascent * size
-    }
-}
-
 fn run_width_scale(scale: Option<u16>) -> f32 {
     // Word honors 1% through 600% and uses normal width outside that range.
     match scale {
@@ -408,6 +400,7 @@ impl Shaper {
         Shaper {
             fonts: FontSystem::new(),
             wp_line_height: false,
+            no_leading: false,
             vertical: false,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
@@ -923,9 +916,9 @@ impl Shaper {
                             // Word measures script text at full size. Only w:position
                             // shifts its line box. Keep footnote markers separate.
                             ascent: if script || (self.wp_line_height && st.line_size != st.size) {
-                                wp_ascent(self.wp_line_height, &metrics, st.line_size) + st.raise
+                                self.line_ascent(&metrics, st.line_size) + st.raise
                             } else {
-                                wp_ascent(self.wp_line_height, &metrics, size) + st.raise + marker_shift.max(0.0)
+                                self.line_ascent(&metrics, size) + st.raise + marker_shift.max(0.0)
                             },
                             descent: if script {
                                 metrics.descent * st.line_size - st.raise
@@ -1500,6 +1493,18 @@ impl Shaper {
         Some([b.x_min, -b.y_max, b.x_max, -b.y_min])
     }
 
+    /// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
+    /// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
+    fn line_ascent(&self, m: &LineMetrics, size: f32) -> f32 {
+        if self.wp_line_height {
+            size + if m.fixed_pitch { 0.0 } else { 2.0 } - m.descent * size
+        } else if self.no_leading {
+            m.bare_ascent * size
+        } else {
+            m.ascent * size
+        }
+    }
+
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
     /// font's ascent with its external leading and never its descent (measured).
     pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
@@ -1521,7 +1526,7 @@ impl Shaper {
             let font = run.font().clone();
             let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
             out = (
-                wp_ascent(self.wp_line_height, &m, size) + st.shift.max(0.0),
+                self.line_ascent(&m, size) + st.shift.max(0.0),
                 m.descent * size - st.shift.min(0.0),
             );
         }

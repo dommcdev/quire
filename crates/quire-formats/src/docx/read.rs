@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -90,6 +90,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         for c in x.children_named("w:compat") {
             settings.suppress_top_spacing |= c.child("w:suppressTopSpacing").is_some_and(|e| e.on());
             settings.suppress_top_spacing_wp |= c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
+            settings.no_leading |= c.child("w:noLeading").is_some_and(|e| e.on());
             settings.do_not_expand_shift_return |= c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
             settings.do_not_use_html_auto_spacing |= c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
             settings.split_pg_break_and_para_mark |= c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
@@ -122,6 +123,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
+    r.keep_space = root_start_tag(raw_doc).contains(r#"xml:space="preserve""#);
     let mut blocks = Vec::new();
     let mut fields = FieldState { body: true, ..Default::default() };
     let mut final_sect: Option<Section> = None;
@@ -612,6 +614,8 @@ fn is_split_ref(m: &Marker) -> bool {
 }
 
 struct Reader<'a> {
+    /// The document's root element has `xml:space="preserve"`, which holds for all its text.
+    keep_space: bool,
     pkg: &'a Package,
     rels: Vec<Rel>,
     /// The part whose relationships `rels` are.
@@ -829,8 +833,13 @@ impl Reader<'_> {
                     levels.insert(st.id.clone(), level.clamp(0, 8) as u8);
                 }
             }
-            if let Some(rp) = s.child("w:rPr") {
-                st.chars = self.read_rpr(rp);
+            // Run properties inside the paragraph's count as the style's own, the later of the two
+            // winning (measured in Word).
+            for e in s.elements() {
+                let rp = if e.name == "w:pPr" { e.child("w:rPr") } else { Some(e).filter(|e| e.name == "w:rPr") };
+                if let Some(rp) = rp {
+                    st.chars.merge_from(&self.read_rpr(rp));
+                }
             }
             if let Some(tp) = s.child("w:tblPr") {
                 st.table = Some(self.read_tblpr(tp));
@@ -2048,9 +2057,9 @@ impl Reader<'_> {
                 // A custom mark written as text (the symbol form is read above).
                 "w:t" if custom_ref.is_some() => {
                     let id = custom_ref.take().unwrap_or_default();
-                    self.custom_marks.push((id, c.text().into()));
+                    self.custom_marks.push((id, run_text(c, self.keep_space).into()));
                 }
-                "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
+                "w:t" | "w:delText" => push_text(p, &run_text(c, self.keep_space), fields),
                 "w:tab" => push_text(p, "\t", fields),
                 "w:ruby" => {
                     let ruby = self.read_ruby(c);
@@ -4821,6 +4830,16 @@ fn vml_insets(inset: &str) -> [f32; 4] {
         }
     }
     out
+}
+
+/// The text of a `w:t`: without `xml:space="preserve"` on it or the document (`keep`), white space at its ends goes and tabs in
+/// it are spaces (measured in Word).
+fn run_text(t: &El, keep: bool) -> String {
+    let text = t.text().replace(['\r', '\n'], " ");
+    if keep || t.attr("xml:space") == Some("preserve") {
+        return text;
+    }
+    text.trim_matches([' ', '\t']).replace('\t', " ")
 }
 
 /// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in

@@ -249,6 +249,69 @@ impl Ctx<'_> {
         }
     }
 
+    fn underline(&self, s: &mut Surface, st: &DrawStyle, spans: &[(f32, f32)], x: f32, baseline: f32) {
+        let thick = st.underline_thickness.max(0.5);
+        if st.underline != Underline::None {
+            let y = baseline - st.shift - st.underline_pos;
+            let ucol = st.underline_color.unwrap_or(st.color);
+            for (ux, uw) in spans.iter().copied() {
+                let ux = x + ux;
+                match st.underline {
+                    Underline::None => {}
+                    Underline::Single | Underline::Words => {
+                        fill_rect(s, ux, y, uw, thick, ucol);
+                    }
+                    Underline::Double => {
+                        let t = (thick * 0.85).max(0.45);
+                        fill_rect(s, ux, y, uw, t, ucol);
+                        fill_rect(s, ux, y + t * 2.1, uw, t, ucol);
+                    }
+                    Underline::Thick => {
+                        fill_rect(s, ux, y, uw, thick * 1.9, ucol);
+                    }
+                    Underline::Dotted => {
+                        for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dotted) {
+                            fill_rect(s, dx, dy, dw, dh, ucol);
+                        }
+                    }
+                    Underline::Dashed => {
+                        for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dashed) {
+                            fill_rect(s, dx, dy, dw, dh, ucol);
+                        }
+                    }
+                    Underline::Wave => {
+                        let pts = quire_layout::wave_points(ux, y + thick * 0.5, uw, (thick * 1.1).max(0.85), (thick * 2.2).max(1.8));
+                        let mut pb = PathBuilder::new();
+                        for (i, p) in pts.iter().enumerate() {
+                            if i == 0 {
+                                pb.move_to(p[0], p[1]);
+                            } else {
+                                pb.line_to(p[0], p[1]);
+                            }
+                        }
+                        if let Some(path) = pb.finish() {
+                            s.set_fill(None);
+                            s.set_stroke(Some(Stroke { paint: color(ucol).into(), width: (thick * 0.85).max(0.45), ..Default::default() }));
+                            s.draw_path(&path);
+                            s.set_stroke(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn strike(&self, s: &mut Surface, st: &DrawStyle, x: f32, w: f32, baseline: f32) {
+        let thick = st.underline_thickness.max(0.5);
+        if st.strike || st.dstrike {
+            let sy = baseline - st.shift - st.size * 0.28;
+            fill_rect(s, x, sy, w, thick, st.color);
+            if st.dstrike {
+                fill_rect(s, x, sy - thick * 2.0, w, thick, st.color);
+            }
+        }
+    }
+
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
         let pl = pp.layout.clone();
         let sh = &pl.shaped;
@@ -259,7 +322,16 @@ impl Ctx<'_> {
             if li == pl.lead
                 && let Some((label, lx)) = &pl.label
             {
+                if let Some(c) = label.style.highlight
+                    && let Some((x, y, w, h)) = quire_layout::label_box(&pl)
+                {
+                    fill_rect(s, pp.x + x, baseline + y, w, h, c);
+                }
                 self.text(s, &label.text, &label.style, pp.x + lx, baseline);
+                self.underline(s, &label.style, &[(*lx, label.width)], pp.x, baseline);
+                if let Some((x, w)) = quire_layout::label_strike(&pl) {
+                    self.strike(s, &label.style, pp.x + x, w, baseline);
+                }
                 // An inkless space after the label keeps it a word of its own in the text layer
                 // ("1. Text", not "1.Text"), as in Word's PDFs.
                 if label.suffix != quire_model::numbering::Suffix::Nothing && !label.text.ends_with(char::is_whitespace) {
@@ -294,55 +366,7 @@ impl Ctx<'_> {
                 }
                 let t = sh.text[f.bytes.start as usize..f.bytes.end as usize].to_owned();
                 self.text(s, &t, st, x, baseline);
-                let thick = st.underline_thickness.max(0.5);
-                if st.underline != Underline::None {
-                    let y = baseline - st.shift - st.underline_pos;
-                    let ucol = st.underline_color.unwrap_or(st.color);
-                    for (ux, uw) in quire_layout::underline_spans(&pl, f, st.underline) {
-                        let ux = pp.x + ux;
-                        match st.underline {
-                            Underline::None => {}
-                            Underline::Single | Underline::Words => {
-                                fill_rect(s, ux, y, uw, thick, ucol);
-                            }
-                            Underline::Double => {
-                                let t = (thick * 0.85).max(0.45);
-                                fill_rect(s, ux, y, uw, t, ucol);
-                                fill_rect(s, ux, y + t * 2.1, uw, t, ucol);
-                            }
-                            Underline::Thick => {
-                                fill_rect(s, ux, y, uw, thick * 1.9, ucol);
-                            }
-                            Underline::Dotted => {
-                                for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dotted) {
-                                    fill_rect(s, dx, dy, dw, dh, ucol);
-                                }
-                            }
-                            Underline::Dashed => {
-                                for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, quire_model::BorderStyle::Dashed) {
-                                    fill_rect(s, dx, dy, dw, dh, ucol);
-                                }
-                            }
-                            Underline::Wave => {
-                                let pts = quire_layout::wave_points(ux, y + thick * 0.5, uw, (thick * 1.1).max(0.85), (thick * 2.2).max(1.8));
-                                let mut pb = PathBuilder::new();
-                                for (i, p) in pts.iter().enumerate() {
-                                    if i == 0 {
-                                        pb.move_to(p[0], p[1]);
-                                    } else {
-                                        pb.line_to(p[0], p[1]);
-                                    }
-                                }
-                                if let Some(path) = pb.finish() {
-                                    s.set_fill(None);
-                                    s.set_stroke(Some(Stroke { paint: color(ucol).into(), width: (thick * 0.85).max(0.45), ..Default::default() }));
-                                    s.draw_path(&path);
-                                    s.set_stroke(None);
-                                }
-                            }
-                        }
-                    }
-                }
+                self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 for m in quire_layout::emphasis_marks(&pl, f) {
                     let mut pb = PathBuilder::new();
                     for (i, p) in m.points.iter().enumerate() {
@@ -365,13 +389,7 @@ impl Ctx<'_> {
                     s.draw_path(&path);
                     s.set_stroke(None);
                 }
-                if st.strike || st.dstrike {
-                    let sy = baseline - st.shift - st.size * 0.28;
-                    fill_rect(s, x, sy, f.w, thick, st.color);
-                    if st.dstrike {
-                        fill_rect(s, x, sy - thick * 2.0, f.w, thick, st.color);
-                    }
-                }
+                self.strike(s, st, x, f.w, baseline);
             }
             for ld in &after {
                 let st = sh.styles[ld.style as usize].clone();

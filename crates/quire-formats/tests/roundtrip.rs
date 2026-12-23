@@ -2553,9 +2553,9 @@ fn inline_row_cell_sdt_customxml_smarttag_perm_and_modern_comments_roundtrip() {
       <w:p>
         <w:permStart w:id="1" w:edGrp="everyone"/>
         <w:sdt><w:sdtPr><w:tag w:val="InlineTag"/></w:sdtPr><w:sdtContent><w:r><w:t>Inline SDT</w:t></w:r></w:sdtContent></w:sdt>
-        <w:smartTag w:uri="urn:smart" w:element="date"><w:r><w:t> 2026-12-14</w:t></w:r></w:smartTag>
+        <w:smartTag w:uri="urn:smart" w:element="date"><w:r><w:t xml:space="preserve"> 2026-12-14</w:t></w:r></w:smartTag>
         <w:permEnd w:id="1"/>
-        <w:commentRangeStart w:id="0"/><w:r><w:t> Note</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+        <w:commentRangeStart w:id="0"/><w:r><w:t xml:space="preserve"> Note</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
       </w:p>
     </w:customXml>
     <w:tbl>
@@ -3686,7 +3686,7 @@ fn macrobutton_field_is_kept_as_a_field() {
 #[test]
 fn unclosed_field_shows_its_instruction_as_text() {
     let bytes = docx_with_body(
-        r#"<w:p><w:r><w:t>Form: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Hi</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Form: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Hi</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>"#,
     );
     let doc = quire_formats::open(&bytes, "unclosed.docx").unwrap();
     assert_eq!(texts(&doc), ["Form:  FORMTEXT Hi", "Next"]);

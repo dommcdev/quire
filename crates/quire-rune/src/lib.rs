@@ -256,6 +256,60 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32, c: Color, k: f32) -> El {
     el().absolute(x * k, y * k).size((w * k).max(0.5), (h * k).max(0.5)).fill(c)
 }
 
+fn underline(st: &DrawStyle, spans: &[(f32, f32)], x: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
+    let thick = st.underline_thickness.max(0.6);
+    if st.underline != Underline::None {
+        let y = baseline - st.shift - st.underline_pos;
+        let ucol = rgb(st.underline_color.unwrap_or(st.color));
+        for (ux, uw) in spans.iter().copied() {
+            let ux = x + ux;
+            match st.underline {
+                Underline::None => {}
+                Underline::Single | Underline::Words => {
+                    out.push(rect(ux, y, uw, thick, ucol, k));
+                }
+                Underline::Double => {
+                    let t = (thick * 0.85).max(0.5);
+                    out.push(rect(ux, y, uw, t, ucol, k));
+                    out.push(rect(ux, y + t * 2.1, uw, t, ucol, k));
+                }
+                Underline::Thick => {
+                    out.push(rect(ux, y, uw, thick * 1.9, ucol, k));
+                }
+                Underline::Dotted => {
+                    for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dotted) {
+                        out.push(rect(dx, dy, dw, dh, ucol, k));
+                    }
+                }
+                Underline::Dashed => {
+                    for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dashed) {
+                        out.push(rect(dx, dy, dw, dh, ucol, k));
+                    }
+                }
+                Underline::Wave => {
+                    let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, uw, (thick * 1.1).max(0.9), (thick * 2.2).max(1.8))
+                        .into_iter()
+                        .map(|p| [p[0] * k, p[1] * k])
+                        .collect();
+                    let sh = rune::Shape::new().stroke_with(pts, false, (thick * 0.85 * k).max(0.75), rune::LineCap::Round, ucol);
+                    out.push(el().absolute(ux * k, (y + thick * 0.5) * k).size(1.0, 1.0).shape(sh).inert());
+                }
+            }
+        }
+    }
+}
+
+fn strike(st: &DrawStyle, x: f32, w: f32, baseline: f32, k: f32, out: &mut Vec<El>) {
+    let thick = st.underline_thickness.max(0.6);
+    if st.strike || st.dstrike {
+        let y = baseline - st.shift - st.size * 0.28;
+        out.push(rect(x, y, w, thick, rgb(st.color), k));
+        if st.dstrike {
+            out.push(rect(x, y - thick * 2.0, w, thick, rgb(st.color), k));
+        }
+    }
+}
+
 /// Draws a placed paragraph's lines: highlights, text, decorations, list label and objects.
 fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images: &mut Vec<El>) {
     let pl = &pp.layout;
@@ -270,7 +324,16 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
         if li == pl.lead
             && let Some((label, lx)) = &pl.label
         {
+            if let Some(c) = label.style.highlight
+                && let Some((x, y, w, h)) = quire_layout::label_box(pl)
+            {
+                out.push(rect(pp.x + x, baseline + y, w, h, fill_rgb(c), k));
+            }
             frag(&label.text, &label.style, pp.x + lx, baseline, k, out);
+            underline(&label.style, &[(*lx, label.width)], pp.x, baseline, k, out);
+            if let Some((x, w)) = quire_layout::label_strike(pl) {
+                strike(&label.style, pp.x + x, w, baseline, k, out);
+            }
         }
         for ld in pl.leaders.iter().filter(|ld| ld.line as usize == li) {
             let mut st = sh.styles[ld.style as usize].clone();
@@ -300,46 +363,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 list.iter().filter(|&&(a, b)| a < fb && b > fa && marks.typing_at.is_none_or(|c| c < a || c > b)).map(|&(a, b)| (a.max(fa) - fa, b.min(fb) - fa)).collect()
             };
             frag_marked(s, st, x, f.w, baseline, k, &clip(&marks.misspelled), &clip(&marks.grammar), out);
-            let thick = st.underline_thickness.max(0.6);
-            if st.underline != Underline::None {
-                let y = baseline - st.shift - st.underline_pos;
-                let ucol = rgb(st.underline_color.unwrap_or(st.color));
-                for (ux, uw) in quire_layout::underline_spans(pl, f, st.underline) {
-                    let ux = pp.x + ux;
-                    match st.underline {
-                        Underline::None => {}
-                        Underline::Single | Underline::Words => {
-                            out.push(rect(ux, y, uw, thick, ucol, k));
-                        }
-                        Underline::Double => {
-                            let t = (thick * 0.85).max(0.5);
-                            out.push(rect(ux, y, uw, t, ucol, k));
-                            out.push(rect(ux, y + t * 2.1, uw, t, ucol, k));
-                        }
-                        Underline::Thick => {
-                            out.push(rect(ux, y, uw, thick * 1.9, ucol, k));
-                        }
-                        Underline::Dotted => {
-                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dotted) {
-                                out.push(rect(dx, dy, dw, dh, ucol, k));
-                            }
-                        }
-                        Underline::Dashed => {
-                            for (dx, dy, dw, dh) in quire_layout::dashes(ux, y, uw, thick, BorderStyle::Dashed) {
-                                out.push(rect(dx, dy, dw, dh, ucol, k));
-                            }
-                        }
-                        Underline::Wave => {
-                            let pts: Vec<[f32; 2]> = quire_layout::wave_points(0.0, 0.0, uw, (thick * 1.1).max(0.9), (thick * 2.2).max(1.8))
-                                .into_iter()
-                                .map(|p| [p[0] * k, p[1] * k])
-                                .collect();
-                            let sh = rune::Shape::new().stroke_with(pts, false, (thick * 0.85 * k).max(0.75), rune::LineCap::Round, ucol);
-                            out.push(el().absolute(ux * k, (y + thick * 0.5) * k).size(1.0, 1.0).shape(sh).inert());
-                        }
-                    }
-                }
-            }
+            underline(st, &quire_layout::underline_spans(pl, f, st.underline), pp.x, baseline, k, out);
             for m in quire_layout::emphasis_marks(pl, f) {
                 let pts: Vec<[f32; 2]> = m.points.iter().map(|p| [p[0] * k, p[1] * k]).collect();
                 let col = rgb(st.color);
@@ -349,13 +373,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                 };
                 out.push(el().absolute(pp.x * k, baseline * k).size(1.0, 1.0).shape(sh).inert());
             }
-            if st.strike || st.dstrike {
-                let y = baseline - st.shift - st.size * 0.28;
-                out.push(rect(x, y, f.w, thick, rgb(st.color), k));
-                if st.dstrike {
-                    out.push(rect(x, y - thick * 2.0, f.w, thick, rgb(st.color), k));
-                }
-            }
+            strike(st, x, f.w, baseline, k, out);
         }
         for o in pl.objs.iter().filter(|o| o.line as usize == li) {
             match sh.objects.get(o.index as usize) {
