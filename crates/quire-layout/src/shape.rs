@@ -575,14 +575,18 @@ impl Shaper {
                 .map_or(mark_style, |(_, rr)| rr.style);
             objects.push(match obj {
                 // An in-line picture's line makes room for its effects too (`pad`).
-                Inline::Image(img) => ObjBox::Image {
-                    w: units::emu_to_pt(img.cx) + img.adjust.pad[0] + img.adjust.pad[2],
-                    h: units::emu_to_pt(img.cy) + img.adjust.pad[1] + img.adjust.pad[3],
-                    media: img.media.clone(),
-                    crop: img.crop,
-                    adjust: img.adjust,
-                    floating: img.anchor.is_some(),
-                },
+                Inline::Image(img) => {
+                    let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+                    let pad = img.adjust.room(w, h);
+                    ObjBox::Image {
+                        w: w + pad[0] + pad[2],
+                        h: h + pad[1] + pad[3],
+                        media: img.media.clone(),
+                        crop: img.crop,
+                        adjust: img.adjust,
+                        floating: img.anchor.is_some(),
+                    }
+                }
                 Inline::Shape(d) => {
                     let pad = self.drawing_pad(doc, d);
                     let rule = d.rule().is_some();
@@ -1196,7 +1200,7 @@ impl Shaper {
     /// Room an in-line drawing takes beyond its box (left, top, right, bottom): that of its
     /// effects, and of letters standing out of an arch, a point clear of them (Word).
     pub(crate) fn drawing_pad(&mut self, doc: &Document, d: &Drawing) -> [f32; 4] {
-        let mut pad = d.pad;
+        let mut pad = d.room(units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
         if d.anchor.is_none()
             && let [part] = &d.parts[..]
             && part.is_vml_arch()

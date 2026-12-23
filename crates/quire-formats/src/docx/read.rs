@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
@@ -112,6 +112,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         }
     }
     r.legacy = settings.no_compat_mode || settings.compat_mode < 15;
+    r.turns = !settings.no_compat_mode && settings.compat_mode >= 14;
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
@@ -545,6 +546,9 @@ struct Reader<'a> {
     next_wrap_id: u32,
     /// The document lays out as before Word 2013.
     legacy: bool,
+    /// Turned drawings nearer to lying on their side take the room they do then: from Word 2010 on
+    /// (measured in Word).
+    turns: bool,
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
@@ -2520,16 +2524,6 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
         let vml_orient = |rot: f32, fh: bool, fv: bool| -> (f32, bool, bool) {
             (if fh ^ fv { -rot } else { rot }, fh, fv)
         };
-        let compose_orient = |(r1, h1, v1): (f32, bool, bool), (r2, h2, v2): (f32, bool, bool)| -> (f32, bool, bool) {
-            let rot = if h1 ^ v1 { r1 - r2 } else { r1 + r2 };
-            (rot, h1 ^ h2, v1 ^ v2)
-        };
-        let apply_orient = |(rot, fh, fv): (f32, bool, bool), dx: f32, dy: f32| -> (f32, f32) {
-            let x = if fh { -dx } else { dx };
-            let y = if fv { -dy } else { dy };
-            let (s, c) = rot.to_radians().sin_cos();
-            (x * c - y * s, x * s + y * c)
-        };
 
         // Helper closure building one ShapePart from a VML leaf element (`v:rect`, `v:oval`, etc.).
         let build_part = |this: &mut Self, el: &El, rect: [f32; 4], (box_w, box_h): (f32, f32), line_flip_h: bool, line_flip_v: bool| -> ShapePart {
@@ -2657,6 +2651,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 auto_fit_height,
                 picture: picture.unwrap_or_default(),
                 rule: None,
+                on_side: false,
             };
 
             ShapePart {
@@ -2778,7 +2773,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 return None;
             }
             let anchor = parse_vml_anchor(grp, &style, 0, 0);
-            return Some(Drawing { cx, cy, anchor, parts, chart_data: None, pad: [0.0; 4], source_xml: c.to_xml().into() });
+            let pad = vml_turned(&mut parts[0], root_orient.0, cx, cy, anchor.is_none());
+            return Some(Drawing { cx, cy, anchor, parts, chart_data: None, pad, source_xml: c.to_xml().into() });
         }
 
         // 2. Standalone VML shape (`v:rect`, `v:roundrect`, `v:oval`, `v:line`, `v:shape`).
@@ -2825,8 +2821,12 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             (cx, cy, 0, 0, false, false)
         };
         let anchor = parse_vml_anchor(shape, &style, extra_x, extra_y);
-        let part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
-        let pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part) } else { [0.0; 4] };
+        let mut part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
+        let mut pad = if anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None) { outline_pad(&part) } else { [0.0; 4] };
+        let rot = part.rot;
+        for (p, t) in pad.iter_mut().zip(vml_turned(&mut part, rot, cx, cy, anchor.is_none())) {
+            *p += t;
+        }
         Some(Drawing { cx, cy, anchor, parts: vec![part], chart_data: None, pad, source_xml: c.to_xml().into() })
     }
 
@@ -3158,6 +3158,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
                 adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
             }
+            adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = self.dml_outer_shadow(Some(sp_pr));
         }
         if let Some(e) = container.child("wp:effectExtent") {
@@ -3846,6 +3847,18 @@ impl Reader<'_> {
                 out.push(p);
             }
         }
+        // The group is mirrored and then turned as one, about its centre.
+        let on = |a: &str| xf.and_then(|x| x.attr(a)).is_some_and(|v| matches!(v, "1" | "true"));
+        let orient = (xf.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0, on("flipH"), on("flipV"));
+        if orient != (0.0, false, false) {
+            for p in &mut out[start..] {
+                let at = |axis: usize| (p.rect[axis] + (p.rect[axis + 2] - outer[axis + 2]) / 2.0 - outer[axis]) * [emu.0, emu.1][axis];
+                let (dx, dy) = apply_orient(orient, at(0), at(1));
+                p.rect[0] = outer[0] + (outer[2] - p.rect[2]) / 2.0 + dx / emu.0.max(1.0);
+                p.rect[1] = outer[1] + (outer[3] - p.rect[3]) / 2.0 + dy / emu.1.max(1.0);
+                (p.rot, p.flip_h, p.flip_v) = compose_orient(orient, (p.rot, p.flip_h, p.flip_v));
+            }
+        }
         if auto_origin {
             for axis in 0..2 {
                 let min = out[start..].iter().map(|p| p.rect[axis]).fold(f32::INFINITY, f32::min);
@@ -3899,6 +3912,9 @@ impl Reader<'_> {
             return None;
         }
         let anchor = if anchored { self.read_anchor(container) } else { None };
+        let pr = data.child("wps:wsp").and_then(|s| s.child("wps:spPr")).or_else(|| data.child("wpg:wgp").and_then(|g| g.child("wpg:grpSpPr")));
+        let rot = pr.and_then(|p| p.child("a:xfrm")).and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0;
+        parts[0].effects.on_side = self.turns && on_side(rot);
         // The room for an in-line group with text in it is worked out anew, whatever the file says.
         let text_group = !anchored && data.child("wpg:wgp").is_some() && parts.iter().any(|p| !p.text.is_empty());
         let pad = match container.child("wp:effectExtent") {
@@ -3913,6 +3929,39 @@ impl Reader<'_> {
 fn drawing_hidden(d: &El) -> bool {
     let props = d.child("wp:anchor").or_else(|| d.child("wp:inline")).and_then(|e| e.child("wp:docPr"));
     matches!(props.and_then(|p| p.attr("hidden")), Some("1" | "true" | "on"))
+}
+
+/// The orientation (turn in degrees, then flips, applied first) of something in `o2` inside something
+/// in `o1`.
+fn compose_orient((r1, h1, v1): (f32, bool, bool), (r2, h2, v2): (f32, bool, bool)) -> (f32, bool, bool) {
+    (if h1 ^ v1 { r1 - r2 } else { r1 + r2 }, h1 ^ h2, v1 ^ v2)
+}
+
+fn apply_orient((rot, fh, fv): (f32, bool, bool), dx: f32, dy: f32) -> (f32, f32) {
+    let x = if fh { -dx } else { dx };
+    let y = if fv { -dy } else { dy };
+    let (s, c) = rot.to_radians().sin_cos();
+    (x * c - y * s, x * s + y * c)
+}
+
+/// Marks a turned VML drawing, by its first part, as on its side, and gives the room its corners
+/// take beyond that box: whole pixels of 0.75pt, in line all on its right and bottom, with the
+/// corners at its left and top standing out (measured in Word).
+fn vml_turned(part: &mut ShapePart, rot: f32, cx: units::Emu, cy: units::Emu, inline: bool) -> [f32; 4] {
+    if rot.rem_euclid(180.0).min(180.0 - rot.rem_euclid(180.0)) < 0.01 {
+        return [0.0; 4];
+    }
+    part.effects.on_side = on_side(rot);
+    let (w, h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
+    let (sin, cos) = rot.to_radians().sin_cos();
+    let spare = |size: f32, turned: f32, upright: f32| {
+        let (lo, hi) = ((size - turned) / 1.5, (size + turned) / 1.5);
+        (((hi - 0.01).ceil() - (lo + 0.01).floor()) * 0.75 - upright).max(0.0)
+    };
+    let (sw, sh) = if part.effects.on_side { (h, w) } else { (w, h) };
+    let x = spare(w, (w * cos).abs() + (h * sin).abs(), sw);
+    let y = spare(h, (w * sin).abs() + (h * cos).abs(), sh);
+    if inline { [0.0, 0.0, x, y] } else { [x / 2.0, y / 2.0, x / 2.0, y / 2.0] }
 }
 
 /// The room Word gives a legacy floating shape's outline: the half of it outside the box, in whole
