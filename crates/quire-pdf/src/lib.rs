@@ -15,7 +15,7 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use quire_layout::math::Piece;
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
-use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, TextGradient, Underline};
+use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
 struct Ctx<'a> {
     doc: &'a Doc,
@@ -104,6 +104,36 @@ fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
         s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
         s.draw_path(&p);
     }
+}
+
+/// A box behind text, with the pattern of its shading.
+fn shade_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb, pattern: Option<ShadePattern>) {
+    match ShadePattern::over(pattern, Some(c)) {
+        Some(p) => fill_pattern(s, x, y, w, h, p),
+        None => fill_rect(s, x, y, w, h, c),
+    }
+}
+
+fn fill_pattern(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, p: ShadePattern) {
+    let mut pb = PathBuilder::new();
+    Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).into_iter().for_each(|r| pb.push_rect(r));
+    let (Some(path), Some(size)) = (pb.finish(), Size::from_wh(ShadePattern::SIZE, ShadePattern::SIZE)) else { return };
+    let dots = (0..64).rev().flat_map(|i| {
+        let [_, r, g, b] = if p.dots >> i & 1 == 1 { p.fore } else { p.back }.0.to_be_bytes();
+        [r, g, b, 255]
+    });
+    let mut builder = s.stream_builder();
+    let mut one = builder.surface();
+    // Upright in the file as Word's are: viewers round them alike.
+    let flip = |by| Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, by);
+    one.push_transform(&flip(ShadePattern::SIZE));
+    one.draw_image(Image::from_rgba8(dots.collect(), 8, 8), size);
+    one.pop();
+    one.finish();
+    let pattern = krilla::paint::Pattern { stream: builder.finish(), transform: flip(0.0), width: ShadePattern::SIZE, height: ShadePattern::SIZE };
+    s.set_fill(Some(Fill { paint: pattern.into(), ..Default::default() }));
+    s.set_stroke(None);
+    s.draw_path(&path);
 }
 
 fn fill_rect_rgba(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
@@ -433,7 +463,7 @@ impl Ctx<'_> {
                 if let Some(c) = label.style.highlight
                     && let Some((x, y, w, h)) = quire_layout::label_box(&pl)
                 {
-                    fill_rect(s, pp.x + x, baseline + y, w, h, c);
+                    shade_rect(s, pp.x + x, baseline + y, w, h, c, label.style.shade_pattern);
                 }
                 if let Some((media, h)) = &label.picture {
                     self.draw_image(s, media, pp.x + lx, baseline - h, label.width, *h, [0.0; 4], &Default::default());
@@ -473,7 +503,7 @@ impl Ctx<'_> {
                 if let Some(c) = st.highlight
                     && let Some((x, y, w, h)) = quire_layout::highlight_box(&pl, f)
                 {
-                    fill_rect(s, pp.x + x, baseline + y, w, h, c);
+                    shade_rect(s, pp.x + x, baseline + y, w, h, c, st.shade_pattern);
                 }
                 let t = f.text(sh);
                 let across = quire_layout::gradient_box(&pl, f).map(|[l, t, r, b]| [pp.x + l, baseline + t, pp.x + r, baseline + b]);
@@ -732,6 +762,7 @@ impl Ctx<'_> {
         for it in items {
             match it {
                 Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
+                Item::Pattern { x, y, w, h, pattern } => fill_pattern(s, *x, *y, *w, *h, *pattern),
                 Item::Line { x, y, w, h, color, style } => {
                     for (x, y, w, h) in quire_layout::dashes(*x, *y, *w, *h, *style) {
                         fill_rect(s, x, y, w, h, *color);

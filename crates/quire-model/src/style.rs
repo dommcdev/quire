@@ -90,6 +90,7 @@ pub struct TableCond {
     pub para: ParaProps,
     /// `Some(None)` takes away the shading of the parts below.
     pub shading: Option<Option<Rgb>>,
+    pub shade_pattern: Option<ShadePattern>,
     pub borders: Borders,
     /// Where the part's rows put the table (`w:trPr/w:jc`).
     pub row_align: Option<Align>,
