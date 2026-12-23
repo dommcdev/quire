@@ -1645,6 +1645,17 @@ impl Shaper {
         Some([b.x_min, -b.y_max, b.x_max, -b.y_min])
     }
 
+    /// Stretches `st` and moves it for `letter`'s ink to fill `ink` (left, right, top and bottom
+    /// above the baseline), and returns how far right that has it start.
+    pub(crate) fn fit_ink(&mut self, letter: &str, st: &mut DrawStyle, ink: [f32; 4]) -> f32 {
+        let Some(own) = self.ink_box(letter, st).filter(|b| b[2] > b[0] && b[3] > b[1]) else { return 0.0 };
+        let (across, down) = ((ink[1] - ink[0]) / (own[2] - own[0]), (ink[2] - ink[3]) / (own[3] - own[1]));
+        st.size *= down;
+        st.scale_x = across / down;
+        st.shift += ink[3] + own[3] * down;
+        ink[0] - own[0] * across
+    }
+
     /// A font's line ascent at `size`: Word's, or under WordPerfect line heights whatever makes the
     /// line the size plus 2pt (fixed-pitch: the size) over the font's descent.
     fn line_ascent(&self, m: &LineMetrics, size: f32) -> f32 {

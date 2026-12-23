@@ -383,7 +383,7 @@ const WINGDINGS: &[(u8, char)] = &[
     (0xDD, '⮉'),
     (0xDE, '⮋'),
     (0xDF, '⇦'),
-    (0xE0, '⇨'),
+    (0xE0, '→'),
     (0xE1, '⇧'),
     (0xE2, '⇩'),
     (0xE3, '🡬'),
@@ -946,6 +946,33 @@ pub fn symbol_text_width(font: &str, text: &str) -> Option<f32> {
             _ => None,
         })
         .try_fold(0.0, |acc, v| Some(acc + v? as f32 / 1000.0))
+}
+
+/// Where the ink of the glyphs most bullets are goes in symbol font `font`: its left and right, and
+/// its top and bottom above the baseline, in em (measured in Word).
+pub fn bullet_ink(font: &str, c: char) -> Option<[f32; 4]> {
+    let code = c as u32 & 0xFF;
+    Some(if font.eq_ignore_ascii_case("Symbol") {
+        match code {
+            0x2D => [0.02, 0.53, 0.28, 0.235],
+            0xA8 => [0.15, 0.605, 0.56, -0.01],
+            0xB7 => [0.0525, 0.407, 0.46, 0.103],
+            _ => return None,
+        }
+    } else if font.eq_ignore_ascii_case("Wingdings") {
+        match code {
+            0x6C | 0x6E => [0.085, 0.665, 0.65, 0.07],
+            0x71 | 0xA8 => [0.085, 0.81, 0.725, 0.0],
+            0x76 => [0.085, 0.805, 0.725, 0.0],
+            0xA7 => [0.085, 0.375, 0.505, 0.215],
+            0xD8 => [0.09, 0.71, 0.72, 0.005],
+            0xE0 => [0.085, 0.895, 0.725, 0.0],
+            0xFC => [0.075, 0.75, 0.765, 0.125],
+            _ => return None,
+        }
+    } else {
+        return None;
+    })
 }
 
 /// The Unicode character a symbol font draws for `c`, if `font` is one we know and `c` one of
