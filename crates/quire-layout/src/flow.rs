@@ -4375,7 +4375,7 @@ impl<'a> Paginator<'a> {
         }
         // A wrapping shape placed down from its paragraph that would run past the bottom margin
         // takes the paragraph on to the next page with it (Word).
-        if !self.at_top && self.pageless_w.is_none() {
+        if !self.at_top && self.pageless_w.is_none() && !legacy(doc) {
             let (top, room) = (self.y, self.bottom - self.top);
             let runs_over = para.objects.iter().any(|o| {
                 // (Pictures stay with the page; Word moves them up instead.)
@@ -4973,15 +4973,11 @@ impl<'a> Paginator<'a> {
                 pl = Arc::new(crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends));
                 continue;
             }
-            // Lines wrapped around the last page's floats go on unwrapped where a line of the
-            // plain layout starts at the same place (after a break, say).
+            // What's left of a paragraph wrapped around the last page's floats is broken again without
+            // them, from where it stopped (measured in Word).
             if page_ends.is_empty() && !Arc::ptr_eq(&pl, &base) && end > 0 && end < pl.lines.len() {
-                let at = pl.lines[end].bytes.start;
-                let fresh = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
-                if let Some(k) = fresh.lines.iter().position(|l| l.bytes.start == at).filter(|&k| k > 0) {
-                    pl = fresh;
-                    start = k;
-                }
+                let ends: Vec<usize> = pl.lines[..end].iter().map(|l| l.clusters.end as usize).collect();
+                pl = Arc::new(crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends));
             }
         }
         self.y += join.bottom_pad;
