@@ -39,6 +39,11 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "0d44733ce9b0e345f991afca745373a445ff5479" }
 
+# Each of the 300 or so test files is a program of its own: 117 MB with debug info, 21 MB without.
+# Panics still say where they happened. For a debugger: `--config profile.dev.debug=true`.
+[profile.dev]
+debug = false
+
 [profile.dev.package."*"]
 opt-level = 2
 

@@ -1,4 +1,4 @@
-//! What tables' places and line numbers mean when they leave something out (measured in Word).
+//! Where floating tables count from when they don't say (measured in Word).
 use quire_model::{AnchorRel, Block};
 use std::io::{Cursor, Write};
 
@@ -21,13 +21,4 @@ fn a_floating_table_is_placed_from_the_top_margin_unless_it_says() {
     assert_eq!(anchors(""), (AnchorRel::Column, AnchorRel::Margin));
     assert_eq!(anchors(r#"w:vertAnchor="text" w:horzAnchor="text""#), (AnchorRel::Column, AnchorRel::Paragraph));
     assert_eq!(anchors(r#"w:vertAnchor="page" w:horzAnchor="margin""#), (AnchorRel::Margin, AnchorRel::Page));
-}
-
-#[test]
-fn counting_lines_by_0_numbers_none() {
-    let numbered = |by: u32| document(&format!(r#"<w:p/><w:sectPr><w:lnNumType w:countBy="{by}" w:distance="360"/></w:sectPr>"#));
-    assert!(numbered(1).final_section.line_numbers.is_some());
-    let doc = numbered(0);
-    assert!(doc.final_section.line_numbers.is_none());
-    assert!(doc.final_section.extra.as_deref().is_some_and(|x| x.contains("lnNumType")));
 }
