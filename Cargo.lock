@@ -5313,7 +5313,6 @@ dependencies = [
  "rustc-hash 2.1.4",
  "skrifa 0.44.0",
  "smallvec",
- "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",
 ]

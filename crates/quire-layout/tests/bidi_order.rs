@@ -46,6 +46,9 @@ fn stretches_go_in_their_own_direction() {
         // The percent sign isn't part of the number.
         assert_eq!(order(bidi, &[("12.5% abc", true)]), "abc %12.5");
     }
+    assert_eq!(order(true, &[("אבג 12 (abc) 3/4", true)]), "(abc) 3/4 12 CBA");
+    assert_eq!(order(true, &[("(אבג) [abc]", true)]), "]abc[ )CBA(");
+    assert_eq!(order(true, &[("(אבג) [abc]", false)]), "(CBA) [abc]");
     let three = [("אבג ", true), ("abc", false), (" def.", true)];
     assert_eq!(order(true, &three), ".def abc CBA");
     assert_eq!(order(false, &three), "CBAabc.def");
