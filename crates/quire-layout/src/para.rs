@@ -94,7 +94,7 @@ impl ParaGeom {
             page_break_before: p.page_break_before.unwrap_or(false),
             widow_control: p.widow_control.unwrap_or(true),
             tabs: p.tabs.clone().unwrap_or_else(|| Arc::from([])),
-            default_tab: pt(if settings.default_tab > 0 { settings.default_tab } else { 720 }),
+            default_tab: pt(settings.default_tab),
             borders: p.borders.unwrap_or_default(),
             shading: p.shading,
             style: p.style.clone(),
@@ -1270,8 +1270,8 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     if let Some(b) = best {
         return b;
     }
-    let d = geom.default_tab.max(1.0);
-    let mut p = ((x + EPS) / d).floor() * d + d;
+    let d = geom.default_tab;
+    let mut p = if d > 0.0 { ((x + EPS) / d).floor() * d + d } else { x };
     // Default stops never land left of the paragraph's indent.
     if p < geom.left {
         p = geom.left;
