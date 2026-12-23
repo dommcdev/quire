@@ -110,9 +110,9 @@ fn rich_text(e: &El) -> String {
     ts.iter().map(|t| t.text()).collect()
 }
 
-/// Whether a title or legend takes no room, as it does unless it says otherwise.
-fn overlays(title: &El) -> bool {
-    val(title, "c:overlay").is_none_or(|v| v != "0")
+/// Whether a title or legend takes no room; `auto` if it doesn't say.
+fn overlays(title: &El, auto: bool) -> bool {
+    val(title, "c:overlay").map_or(auto, |v| v != "0")
 }
 
 /// The size of a title that doesn't have one.
@@ -290,6 +290,19 @@ fn wrapped(s: &str, size: f32, room: f32) -> Vec<f32> {
     lines
 }
 
+/// `s` cut to `room` with dots after it: between words, or in a word that's too long itself.
+fn cut(s: &str, size: f32, room: f32) -> String {
+    if text_w(s, size) <= room {
+        return s.into();
+    }
+    let ends = |word: bool| s.char_indices().map(|(i, _)| i).filter(move |i| !word || s[*i..].starts_with(' '));
+    let fits = |i: &usize| text_w(&s[..*i], size) <= room;
+    let end = ends(true).filter(fits).last().filter(|i| *i > 0).or_else(|| ends(false).filter(fits).last());
+    format!("{}{DOTS}", &s[..end.unwrap_or(0)])
+}
+
+const DOTS: &str = "...";
+
 /// An axis' title.
 struct AxisTitle {
     text: String,
@@ -309,7 +322,7 @@ struct AxisTitle {
 
 impl AxisTitle {
     /// The title of an axis up a chart's side or along its bottom, in a chart of `w` by `h`.
-    fn of(ax: Option<&El>, side: bool, [w, h]: [f32; 2], color: ColorFn, auto_ink: u32) -> Option<AxisTitle> {
+    fn of(ax: Option<&El>, side: bool, [w, h]: [f32; 2], color: ColorFn, (auto_ink, auto_overlay): (u32, bool)) -> Option<AxisTitle> {
         let t = ax?.child("c:title")?;
         let props = t.child("c:tx").or(t.child("c:txPr"));
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| "Axis Title".into());
@@ -325,7 +338,7 @@ impl AxisTitle {
             (false, false) => h * 0.2,
         } - 6.0;
         let lines = wrapped(&text, size, room);
-        let overlay = overlays(t);
+        let overlay = overlays(t, auto_overlay);
         Some(AxisTitle {
             size,
             color: ink.unwrap_or(auto_ink),
@@ -1026,11 +1039,12 @@ pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<C
 
 /// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
 pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
-    themed_chart_parts(cs, w, h, color, accents, None)
+    themed_chart_parts(cs, w, h, color, accents, None, false)
 }
 
-/// As `chart_parts`, with the theme's thinnest line for what has no line of its own.
-pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6], theme_line: Option<(u32, f32)>) -> Vec<ShapePart> {
+/// As `chart_parts`, with the theme's thinnest line for what has no line of its own. In a file of
+/// Word 2007 (`old`), titles and legends take room unless they say otherwise.
+pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6], theme_line: Option<(u32, f32)>, old: bool) -> Vec<ShapePart> {
     if cs.name == "cx:chartSpace" || cs.child("cx:chart").is_some() {
         return chartex_parts(cs, w, h, color, accents);
     }
@@ -1223,6 +1237,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
 
     // Title.
     let mut top = MARGIN;
+    // What the title and a legend above or below leave of the height, also if they're over the plot.
+    let mut room_h = h;
+    let mut title_h = 0.0;
     // Text takes the chart's size if it has none of its own.
     let (base_size, base_color, ..) = text_style(cs.child("c:txPr"), color, 10.0);
     let ink = base_color.unwrap_or(ink);
@@ -1239,8 +1256,11 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
         // Only an unformatted default title is bold; one with text properties follows them.
         let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
         cv.styled_text(&text, [x, y, tw, th], size, c.unwrap_or(ink), (bold, italic), align);
-        if manual(Some(t)).is_none() && !overlays(t) {
-            top += th + 9.0;
+        if manual(Some(t)).is_none() {
+            title_h = th + 8.13;
+            if !overlays(t, !old) {
+                top += th + 9.0;
+            }
         }
     }
 
@@ -1299,7 +1319,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             (None, "l") => (10.7, middle, longest),
             _ => (w - 10.0 - longest, middle, longest),
         };
-        let overlay_legend = legend.is_some_and(overlays);
+        let overlay_legend = legend.is_some_and(|l| overlays(l, !old));
         if vertical {
             let mut y = ly;
             for ((name, c, key), row) in entries.iter().zip(&rows) {
@@ -1345,9 +1365,12 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 }
             }
         }
+        let across = line_h(lsize) + 11.85;
+        if matches!(pos.as_str(), "b" | "t") {
+            room_h -= across;
+        }
         if !overlay_legend {
             let side_w = longest + if key_w == 21.3 { 14.65 } else { 12.25 + 0.276 * lsize };
-            let across = line_h(lsize) + 11.85;
             match pos.as_str() {
                 "b" => plot_box[3] -= across,
                 "t" => {
@@ -1366,7 +1389,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             }
         }
     }
-    let room_h = plot_box[3] + 2.0 * MARGIN;
+    room_h -= title_h;
     if let Some(m) = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0) {
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
@@ -1614,9 +1637,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             let auto_plot = manual(Some(plot)).is_none();
             // The axes up the side and along the bottom, and their titles.
             let [side_ax, foot_ax] = if horizontal { [cat_ax, val_ax] } else { [val_ax, if kind == Kind::Scatter { x_ax } else { cat_ax }] };
-            let side_title = AxisTitle::of(side_ax, true, [w, h], color, ink);
-            let foot_title = AxisTitle::of(foot_ax, false, [w, h], color, ink);
-            let side_title2 = AxisTitle::of(val_ax2.filter(|_| has_secondary), true, [w, h], color, ink);
+            let side_title = AxisTitle::of(side_ax, true, [w, h], color, (ink, !old));
+            let foot_title = AxisTitle::of(foot_ax, false, [w, h], color, (ink, !old));
+            let side_title2 = AxisTitle::of(val_ax2.filter(|_| has_secondary), true, [w, h], color, (ink, !old));
             // The room labels and a title take beyond the plot, `labels` with the gap before them.
             let beyond = |title: &Option<AxisTitle>, side: bool, labels: Option<f32>| {
                 let title = title.as_ref().filter(|t| !t.overlay).map(|t| t.extent()[!side as usize]);
@@ -1633,8 +1656,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             let deep = group.name.contains("3D");
             let head = if deep { 0.0 } else { 0.05 };
             let room_h = room_h - foot_title.as_ref().filter(|t| !t.overlay).map_or(0.0, |t| t.extent()[1] + 6.0);
+            let gone = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
             // (The depth of a 3-D chart takes room too.)
-            let fit_v = if deep { interval_fit(room_h, line_h(asize) * 1.18, 4.3) } else { interval_fit(room_h, line_h(asize), 2.0) };
+            let fit_v = if gone(val_ax) { 10 } else if deep { interval_fit(room_h, line_h(asize) * 1.18, 4.3) } else { interval_fit(room_h, line_h(asize), 2.0) };
             let fit_h = |lo: f64, hi: f64, ax: Option<&El>, code: Option<&str>| {
                 let fit = |each: f32| interval_fit(w, each, 0.0);
                 let (min, max, step) = axis_scale(lo, hi, ax, fit(asize * 4.0), head);
@@ -1691,9 +1715,8 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     fmt_num_fmt(v, step, num_fmt.as_deref())
                 }
             };
-            let deleted = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
             let label_pos = |a: Option<&El>| a.and_then(|a| val(a, "c:tickLblPos")).unwrap_or_else(|| "nextTo".into());
-            let labelled = |a: Option<&El>| !deleted(a) && label_pos(a) != "none";
+            let labelled = |a: Option<&El>| !gone(a) && label_pos(a) != "none";
             let (show_vals, show_cats) = (labelled(val_ax), labelled(if kind == Kind::Scatter { x_ax } else { cat_ax }));
             let show_vals2 = has_secondary && labelled(val_ax2);
             let tick_lbl_skip = cat_ax
@@ -1750,6 +1773,13 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 && auto_plot
                 && max_cat_word_w > est_slot * tick_lbl_skip as f32;
             let s45 = std::f32::consts::FRAC_1_SQRT_2;
+            // Names that don't fit are slanted, or stand upright if even those would touch and none
+            // is too long for that.
+            let upright = est_slot * (tick_lbl_skip as f32) < line_h(csize) / s45 && max_cat_w <= h * 0.5 - 23.0;
+            // Slanted ones are cut where they'd reach half way up the chart; the dots don't count.
+            let cats: Vec<String> = if auto_rot && !upright { cats.iter().map(|c| cut(c, csize, (h * 0.5 - 23.0) / s45)).collect() } else { cats };
+            let max_cat_w = if auto_rot && !upright { cats.iter().step_by(tick_lbl_skip).map(|c| text_w(c.trim_end_matches(DOTS), csize)).fold(0.0f32, f32::max) } else { max_cat_w };
+            let turned_h = if upright { max_cat_w + csize * 0.64 } else { max_cat_w * s45 + csize * 1.5 };
             // The groups of categories with several levels, and how many lines each level takes.
             let cat_levels: Vec<(Vec<(usize, String)>, usize)> = cat_groups(group)
                 .into_iter()
@@ -1786,15 +1816,13 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             } else if multi_level && !horizontal && show_cats {
                 beyond(&foot_title, false, Some(all_levels - 1.5))
             } else if auto_rot {
-                beyond(&foot_title, false, Some(max_cat_w * s45 + csize * 1.02 + REACH))
+                beyond(&foot_title, false, Some(turned_h))
             } else {
                 beyond(&foot_title, false, foot_labels.then_some(foot_size * 0.64 + cat_lines as f32 * line_h(foot_size)))
             };
             // The first slanted name ends at its slot's middle.
-            let rot_left_overhang = if auto_rot {
-                let name = cats.first().map_or(0.0, |c| text_w(c, csize)) * s45 + csize * 0.5 - MARGIN;
-                let slots = 2.0 * ncat as f32;
-                ((name - pw / slots) / (1.0 - 1.0 / slots)).max(0.0)
+            let rot_left_overhang = if auto_rot && !upright {
+                (cats.first().map_or(0.0, |c| text_w(c.trim_end_matches(DOTS), csize)) * s45 - (pw + 12.0) / (2 * ncat) as f32).max(0.0)
             } else {
                 0.0
             };
@@ -1843,7 +1871,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     t.draw(&mut cv, [px + pw + past(if show_vals2 { label_w2 + gap } else { 0.0 }) + t.extent()[0] / 2.0, mid[1]]);
                 }
                 if let Some(t) = &foot_title {
-                    let labels = if auto_rot { max_cat_w * s45 + csize * 1.02 + REACH } else if foot_labels && multi_level && !horizontal { all_levels - 1.5 } else if foot_labels { foot_size * 0.64 + cat_lines as f32 * line_h(foot_size) - if horizontal { 0.0 } else { crossing * ph } } else { 0.0 };
+                    let labels = if auto_rot { turned_h } else if foot_labels && multi_level && !horizontal { all_levels - 1.5 } else if foot_labels { foot_size * 0.64 + cat_lines as f32 * line_h(foot_size) - if horizontal { 0.0 } else { crossing * ph } } else { 0.0 };
                     t.draw(&mut cv, [mid[0], py + ph + past(labels) + t.extent()[1] / 2.0]);
                 }
             }
@@ -1898,7 +1926,7 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             }
             // Category axis.
             let zero = vpos(0.0f64.clamp(vmin, vmax));
-            let axis_line = |a: Option<&El>, auto| if deleted(a) { None } else { line_of(a, color, auto) };
+            let axis_line = |a: Option<&El>, auto| if gone(a) { None } else { line_of(a, color, auto) };
             let cat_line = axis_line(if kind == Kind::Scatter { x_ax } else { cat_ax }, theme_line.or(Some((AXIS, 0.75))));
             let val_line = axis_line(val_ax, theme_line);
             // An axis with its tick marks, `at` along it, `out` being the way out of the plot.
@@ -1907,7 +1935,12 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 let (from, to) = if upright { (py, py + ph) } else { (px, px + pw) };
                 line([from, at], [to, at]);
                 for (tag, len, marks) in [("c:minorTickMark", size * 0.235, minors), ("c:majorTickMark", size * 0.318, majors)] {
-                    let auto = if theme_line.is_some() { "cross" } else { "none" };
+                    let auto = match tag {
+                        _ if theme_line.is_none() => "none",
+                        _ if !old => "cross",
+                        "c:majorTickMark" => "out",
+                        _ => "none",
+                    };
                     let (inside, outside) = match ax.and_then(|a| val(a, tag)).as_deref().unwrap_or(auto) {
                         "out" => (0.0, len),
                         "in" => (len, 0.0),
@@ -1946,14 +1979,22 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                         let y = py + slot * at(i);
                         let x = if at_zero { zero } else { px };
                         cv.text(&name, x - name_w - csize * 0.925 - 1.0, y + slot / 2.0 - csize * 0.81, name_w + 1.0, csize * 1.5, csize, c_ink, false, Align::Right);
+                    } else if auto_rot && upright {
+                        let (lw, lh) = (text_w(&name, csize) + 2.0, line_h(csize));
+                        cv.text(&name, cat_x(i) - lw / 2.0, py + ph + cat_gap + (lw - 2.0 - lh) / 2.0, lw, lh, csize, c_ink, false, Align::Center);
+                        if let Some(p) = cv.parts.last_mut() {
+                            p.rot = 270.0;
+                            p.no_wrap = true;
+                        }
                     } else if auto_rot {
                         let lw = text_w(&name, csize) + 2.0;
+                        let dots = lw - 2.0 - text_w(name.trim_end_matches(DOTS), csize);
                         let lh = csize * 1.3;
                         let tx = cat_x(i);
-                        let ty = py + ph + 4.0;
+                        let ty = py + ph + csize * 1.07;
                         let s45 = std::f32::consts::FRAC_1_SQRT_2;
-                        let cx_b = tx - (lw * 0.5) * s45;
-                        let cy_b = ty + (lw * 0.5) * s45;
+                        let cx_b = tx - (lw * 0.5 - dots) * s45;
+                        let cy_b = ty + (lw * 0.5 - dots) * s45;
                         let before = cv.parts.len();
                         cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, csize, c_ink, false, Align::Right);
                         if let Some(p) = cv.parts.get_mut(before) {

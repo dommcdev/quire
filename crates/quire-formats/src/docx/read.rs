@@ -17,8 +17,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: (0x000000FF, 0.5), cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: (0x000000FF, 0.5), word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
+    r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
     // applies, whose fonts are Aptos Display and Aptos.
@@ -543,6 +544,8 @@ struct Reader<'a> {
     fill_styles: Option<El>,
     /// The line of a chart's parts that have none of their own.
     chart_line: (u32, f32),
+    /// Written by Word 2007, whose charts leave out other defaults.
+    word_2007: bool,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -3894,7 +3897,7 @@ impl Reader<'_> {
                         units::emu_to_pt(ey as i64),
                         &color,
                         accents,
-                        Some(self.chart_line),
+                        Some(self.chart_line), self.word_2007,
                     )
                     .into_iter()
                     .map(|mut part| {
@@ -3975,7 +3978,7 @@ impl Reader<'_> {
                     if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
-                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, Some(self.chart_line)));
+                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, Some(self.chart_line), self.word_2007));
                         chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
