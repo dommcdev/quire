@@ -300,13 +300,18 @@ fn outline_of(points: &[[f32; 2]]) -> String {
     d
 }
 
+/// How high a 3-D chart with rows of bars is, against one with a single row (measured in Word).
+fn flatness(rows: usize, ncat: usize) -> f32 {
+    ((ncat + rows) / 2).max(1) as f32 / ncat as f32
+}
+
 /// How a 3-D chart with axes at right angles (`c:rAngAx`) leans back: things behind are moved by the
 /// sines of its turns times their depth (measured in Word, like all below).
 struct Tilt {
     sin: [f32; 2],
-    /// The depth, in slots of a category, and the height for a width, against a flat plot's.
+    /// The depth, in slots of a category, and how many rows of bars there are, if they're in rows.
     depth: f32,
-    low: f32,
+    rows: usize,
     /// How high the front is against its width, if the file says.
     high: Option<f32>,
 }
@@ -314,22 +319,23 @@ struct Tilt {
 impl Tilt {
     fn of(chart: &El, group: &El, bars: bool, nser: usize, stacked: bool, rows: bool, old: bool) -> Option<Tilt> {
         let view = chart.child("c:view3D").filter(|_| bars && group.name.contains("3D"))?;
-        val(view, "c:rAngAx").filter(|v| v != "0")?;
+        if eyed(view) {
+            return None;
+        }
         let num = |e: &El, k: &str, none: f32| val(e, k).and_then(|v| v.trim_end_matches('%').parse::<f32>().ok()).unwrap_or(none);
         let share = num(view, "c:depthPercent", 100.0) / 100.0;
         // A bar is as deep as it's wide, with a gap around it; a row of them as a category.
         let depth = if rows { nser as f32 } else { (1.0 + num(group, "c:gapDepth", 150.0) / 100.0) / (if stacked { 1.0 } else { nser as f32 } + num(group, "c:gapWidth", 150.0) / 100.0) };
         let turns = [num(view, "c:rotY", if old { 20.0 } else { 0.0 }), num(view, "c:rotX", if old { 15.0 } else { 0.0 })];
-        Some(Tilt { sin: turns.map(|t| t.to_radians().sin()), depth: depth * share, low: if rows { nser.max(2) as f32 } else { 0.0 }, high: val(view, "c:hPercent").and_then(|v| v.trim_end_matches('%').parse::<f32>().ok()).map(|v| v / 100.0) })
+        Some(Tilt { sin: turns.map(|t| t.to_radians().sin()), depth: depth * share, rows: if rows { nser } else { 0 }, high: val(view, "c:hPercent").and_then(|v| v.trim_end_matches('%').parse::<f32>().ok()).map(|v| v / 100.0) })
     }
 
     /// Where the front goes in the place of a flat plot, `along` which `ncat` categories go, and how
     /// far right and up of it the back is. Both together fit in the place, in its proportions.
     fn fit(&self, [x, y, w, h]: [f32; 4], along: f32, ncat: usize, horizontal: bool) -> ([f32; 4], [f32; 2]) {
         let slots = ncat as f32;
-        // Rows of bars are flatter, unless there are as many as categories.
-        let low = if self.low > 0.0 && slots > self.low { if slots > self.low * 2.0 { 0.6 } else { 0.675 } } else { 1.0 };
-        let low = self.high.map_or(low, |v| v * w / h);
+        // Rows of bars are flatter, or higher if there are more of them than categories.
+        let low = self.high.map_or(1.0, |v| v * w / h) * if self.rows > 0 { flatness(self.rows, ncat) } else { 1.0 };
         let along = if horizontal { along * low } else { along };
         let deep = along / slots * self.depth;
         let by = [deep * self.sin[0], deep * self.sin[1]];
@@ -339,6 +345,130 @@ impl Tilt {
         let top = y + (h - fh - by[1].abs()) / 2.0 + by[1].max(0.0) + 0.3;
         ([left, top, fw, fh], by)
     }
+}
+
+/// Whether a 3-D chart is seen by an eye, instead of with its axes at right angles, as it is if it
+/// doesn't say (measured in Word).
+fn eyed(view: &El) -> bool {
+    val(view, "c:rAngAx").is_some_and(|v| v == "0" || v == "false")
+}
+
+/// An eye looking at a box of columns, whose places are given from 0 to 1 to the right, up and back
+/// (all measured in Word).
+struct Eye {
+    /// The sines and cosines of its turns to the side and forwards.
+    turns: [(f32, f32); 2],
+    size: [f32; 3],
+    /// How far away the eye is, the middle it looks at, and how far the box is from there.
+    far: f32,
+    middle: [f32; 2],
+    by: [f32; 2],
+}
+
+impl Eye {
+    /// A box of `size` in the `room` of a chart `h` high.
+    fn of(view: &El, size: [f32; 3], [x, y, w, h]: [f32; 4], chart_h: f32) -> Eye {
+        let num = |k: &str, none: f32| val(view, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(none);
+        let wide = (num("c:perspective", 30.0).clamp(1.0, 240.0) / 4.0).to_radians().tan();
+        let turns = [num("c:rotY", 0.0), num("c:rotX", 0.0)].map(|t| t.to_radians().sin_cos());
+        let mut eye = Eye { turns, size, far: (chart_h - 21.4).max(10.0) / 2.0 / wide, middle: [x + w / 2.0, y + h / 2.0], by: [0.0; 2] };
+        let corners: Vec<[f32; 3]> = (0..8).map(|i| eye.turned([0, 1, 2].map(|a| (i >> a & 1) as f32))).collect();
+        // How far off the box has to be, `scale` times as big, for its picture to be in the middle of
+        // the room, and how long that is; nothing if it's behind the eye.
+        let far = eye.far;
+        let seen = |axis: usize, scale: f32| {
+            let near = |c: &[f32; 3]| far / (far + scale * c[2]);
+            if corners.iter().any(|c| far + scale * c[2] < far * 0.02) {
+                return None;
+            }
+            let ends = |by: f32| corners.iter().map(|c| (scale * c[axis] + by) * near(c)).fold((f32::MAX, f32::MIN), |e, v| (e.0.min(v), e.1.max(v)));
+            let (mut low, mut high) = (-20.0 * far, 20.0 * far);
+            for _ in 0..40 {
+                let by = (low + high) / 2.0;
+                let (a, b) = ends(by);
+                if a + b > 0.0 { high = by } else { low = by }
+            }
+            let (a, b) = ends(low);
+            Some((b - a, low))
+        };
+        // Both ways have their own size and place, and the smaller size counts.
+        let fits = [(0, w), (1, h)].map(|(axis, room)| {
+            let (mut low, mut high) = (0.5, 20.0 * room.max(1.0));
+            for _ in 0..40 {
+                let scale = (low + high) / 2.0;
+                if seen(axis, scale).is_some_and(|s| s.0 < room) { low = scale } else { high = scale }
+            }
+            (low, seen(axis, low).map_or(0.0, |s| s.1 / low))
+        });
+        let scale = fits[0].0.min(fits[1].0);
+        eye.size = size.map(|s| s * scale);
+        eye.by = fits.map(|f| f.1 * scale);
+        eye
+    }
+
+    /// A place in the box from its middle, to the right, down and away from the eye.
+    fn turned(&self, at: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = [0, 1, 2].map(|a| (at[a] - 0.5) * self.size[a]);
+        let [(sy, cy), (sx, cx)] = self.turns;
+        let (x, z) = (x * cy + z * sy, z * cy - x * sy);
+        [x, -(y * cx + z * sx), z * cx - y * sx]
+    }
+
+    /// Where a place in the box is on the chart.
+    fn at(&self, at: [f32; 3]) -> [f32; 2] {
+        let [x, y, z] = self.turned(at);
+        let near = self.far / (self.far + z).max(self.far * 0.02);
+        [self.middle[0] + (x + self.by[0]) * near, self.middle[1] + (y + self.by[1]) * near]
+    }
+
+    /// Where the eye itself is, in the box's places.
+    fn itself(&self) -> [f32; 3] {
+        let [x, y, z] = [-self.by[0], self.by[1], -self.far];
+        let [(sy, cy), (sx, cx)] = self.turns;
+        let (y, z) = (y * cx - z * sx, z * cx + y * sx);
+        let at = [x * cy - z * sy, y, z * cy + x * sy];
+        [0, 1, 2].map(|a| at[a] / self.size[a] + 0.5)
+    }
+
+    /// Where the value axis is, `y` up it: at the outer edge of a wall, where the first category is.
+    fn values(&self, y: f32) -> [f32; 2] {
+        let back = self.walls()[1];
+        self.at([0.0, y, if self.turns[0].0 < 0.0 { back } else { 1.0 - back }])
+    }
+
+    /// Whether the categories' axis, along the front, is so steep that their names go beside it, and
+    /// if that's on the left.
+    fn beside(&self) -> (bool, bool) {
+        let [a, b] = [0.0, 1.0].map(|x| self.at([x, 0.0, 1.0 - self.walls()[1]]));
+        ((b[1] - a[1]).abs() > (b[0] - a[0]).abs(), a[0] + b[0] < 2.0 * self.at([0.5; 3])[0])
+    }
+
+    /// Which end of the box the walls are at: the one on the side and the one at the back.
+    fn walls(&self) -> [f32; 2] {
+        [if self.turns[0].0 < 0.0 { 1.0 } else { 0.0 }, if self.turns[0].1 < 0.0 { 0.0 } else { 1.0 }]
+    }
+}
+
+/// The outline around `points`.
+fn around(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    points.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let half = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+        let mut on: Vec<[f32; 2]> = Vec::new();
+        for p in points {
+            while let [.., a, b] = on[..] {
+                if (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0.0 {
+                    break;
+                }
+                on.pop();
+            }
+            on.push(p);
+        }
+        on.pop();
+        on
+    };
+    let mut on = half(&mut points.iter().copied());
+    on.extend(half(&mut points.iter().rev().copied()));
+    on
 }
 
 /// A bar of a 3-D chart: where its front would be in the plot's, and which row it's in.
@@ -352,7 +482,85 @@ struct Solid<'a> {
     outline: Option<Outline>,
 }
 
+/// The light on something round.
+fn round(c: u32, angle: f32) -> LinearGradient {
+    LinearGradient { angle, stops: ROUND.iter().enumerate().map(|(i, l)| (i as f32 / (ROUND.len() - 1) as f32, lit(c, *l))).collect() }
+}
+
 impl Canvas {
+    /// Draws a face of a 3-D bar.
+    fn face(&mut self, s: &Solid, on: &[[f32; 2]], light: f32, color: ColorFn) {
+        self.path(outline_of(on), s.fill.map(|c| lit(c, light)), s.outline.map(|o| o.0), s.outline.map_or(0.0, |o| o.1));
+        if let Some(g) = s.gradient {
+            let fx = self.last();
+            (fx.gradient, fx.gradient_path) = super::read::dml_gradient(g, &|e| color(e).map(|c| lit(c, light)));
+        }
+    }
+
+    /// Draws 3-D columns seen by an eye, whose fronts are in a flat `plot`.
+    fn seen(&mut self, mut solids: Vec<Solid>, eye: &Eye, [px, py, pw, ph]: [f32; 4], planes: usize, gap: f32, shape: &str, color: ColorFn) {
+        let ends = |s: &Solid| {
+            let ([x, y, w, h], row) = (s.at, 1.0 / planes as f32);
+            let z = (s.plane as f32 + gap / 2.0 / (1.0 + gap)) * row;
+            [[(x - px) / pw, 1.0 - (y + h - py) / ph, z], [(x + w - px) / pw, 1.0 - (y - py) / ph, z + row / (1.0 + gap)]]
+        };
+        // From the furthest row to the nearest, and in it from the furthest column.
+        let itself = eye.itself();
+        let key = |s: &Solid| {
+            let [a, b] = ends(s);
+            [2, 0, 1].map(|i| -((a[i] + b[i]) / 2.0 - itself[i]).abs())
+        };
+        solids.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal));
+        for s in &solids {
+            let [a, b] = ends(s);
+            let mid = [(a[0] + b[0]) / 2.0, 0.0, (a[2] + b[2]) / 2.0];
+            let up = 1.0 - (s.tip - py) / ph;
+            let foot = a[1] + b[1] - up;
+            let ring = |y: f32| -> Vec<[f32; 2]> {
+                let point = |i: i32| {
+                    let (sin, cos) = (i as f32 * 7.5).to_radians().sin_cos();
+                    eye.at([mid[0] + (b[0] - a[0]) / 2.0 * cos, y, mid[2] + (b[2] - a[2]) / 2.0 * sin])
+                };
+                (0..48).map(point).collect()
+            };
+            match shape {
+                "cylinder" | "cone" | "coneToMax" => {
+                    let end = if shape == "cylinder" { ring(up) } else { vec![eye.at([mid[0], up, mid[2]])] };
+                    self.face(s, &around([ring(foot), end].concat()), 1.0, color);
+                    self.last().gradient = s.fill.map(|c| round(c, 0.0));
+                    if itself[1] > b[1] && (shape == "cylinder" || foot > up) {
+                        self.face(s, &ring(b[1]), 0.76, color);
+                    } else if itself[1] < a[1] && (shape == "cylinder" || foot < up) {
+                        self.face(s, &ring(a[1]), 0.39, color);
+                    }
+                }
+                _ => {
+                    let pointed = shape.starts_with("pyramid");
+                    let faces = [(0, 0.64), (1, 0.76), (2, 1.0)].into_iter().flat_map(|(axis, light)| [(axis, a, light), (axis, b, light)]);
+                    for (i, (axis, end, light)) in faces.enumerate() {
+                        let high = i % 2 == 1;
+                        if pointed && axis == 1 && (end[1] - foot).abs() > 1e-4 {
+                            continue;
+                        }
+                        let (j, k) = ((axis + 1) % 3, (axis + 2) % 3);
+                        let on = [[a[j], a[k]], [b[j], a[k]], [b[j], b[k]], [a[j], b[k]]].map(|[u, v]| {
+                            let mut p = end;
+                            (p[j], p[k]) = (u, v);
+                            if pointed && axis != 1 && (p[1] - up).abs() < 1e-4 {
+                                (p[0], p[2]) = (mid[0], mid[2]);
+                            }
+                            eye.at(p)
+                        });
+                        let turn: f32 = (0..4).map(|i| (on[i], on[(i + 1) % 4])).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum();
+                        if (turn > 0.0) == high && turn.abs() > 1e-3 {
+                            self.face(s, &on, if axis == 1 && !high { 0.39 } else { light }, color);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Draws 3-D bars, `planes` rows of them going back `by`; a row is as deep as a bar and `gap` bars.
     fn solids(&mut self, mut solids: Vec<Solid>, by: [f32; 2], planes: usize, gap: f32, shape: &str, horizontal: bool, color: ColorFn) {
         let row = by.map(|b| b / planes as f32);
@@ -369,14 +577,7 @@ impl Canvas {
             let [dx, dy] = [row[0] * away, -row[1] * away];
             let [x, y, w, h] = [s.at[0] + dx, s.at[1] + dy, s.at[2], s.at[3]];
             let (r, b) = (x + w, y + h);
-            let line = s.outline.map_or((None, 0.0), |o| (Some(o.0), o.1));
-            let mut face = |on: &[[f32; 2]], light: f32| {
-                self.path(outline_of(on), s.fill.map(|c| lit(c, light)), line.0, line.1);
-                if let Some(g) = s.gradient {
-                    let fx = self.last();
-                    (fx.gradient, fx.gradient_path) = super::read::dml_gradient(g, &|e| color(e).map(|c| lit(c, light)));
-                }
-            };
+            let mut face = |on: &[[f32; 2]], light: f32| self.face(&s, on, light, color);
             let tip = if horizontal { s.tip + dx } else { s.tip + dy };
             let low = if horizontal { x + w + x - tip } else { y + h + y - tip };
             let right = deep[0] > 0.0;
@@ -402,11 +603,8 @@ impl Canvas {
                     let side: Vec<[f32; 2]> = ring(start, first, first + 24).into_iter().chain(ring(end, first, first + 24).into_iter().rev()).collect();
                     face(&side, 1.0);
                     face(&ring(end, 0, 47), if horizontal { 0.64 } else { 0.76 });
-                    if let Some(c) = s.fill {
-                        let stops = ROUND.iter().enumerate().map(|(i, l)| (i as f32 / (ROUND.len() - 1) as f32, lit(c, *l))).collect();
-                        let n = self.parts.len();
-                        self.parts[n - 2].effects.gradient = Some(LinearGradient { angle: if horizontal { 90.0 } else { 0.0 }, stops });
-                    }
+                    let n = self.parts.len();
+                    self.parts[n - 2].effects.gradient = s.fill.map(|c| round(c, if horizontal { 90.0 } else { 0.0 }));
                 }
                 "cone" | "coneToMax" => {
                     let mut side = ring(low, first, first + 24);
@@ -508,6 +706,8 @@ const ROUND: [f32; 16] = [0.48, 0.71, 0.815, 0.89, 0.947, 0.995, 1.026, 1.053, 1
 const MARGIN: f32 = 11.0;
 /// How far labels may go into that margin, and a title's box from what's next to it.
 const REACH: f32 = 4.5;
+/// How far a box seen by an eye keeps from the edges of a flat plot, of the chart's width and height.
+const EYED: [f32; 2] = [0.0133, 0.012];
 
 /// Widths of Calibri's characters from space to tilde, in thousandths of the font size.
 #[rustfmt::skip]
@@ -1985,6 +2185,19 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             let gone = |a: Option<&El>| a.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
             // (The depth of a 3-D chart takes room too.)
             let tilt = Tilt::of(chart, group, matches!(kind, Kind::Col | Kind::Bar), series.len(), stacked, grouping == "standard", old);
+            // An eye sees a box as deep as it has rows, for a width of all categories, or as a column
+            // with the gap around it. One of rows is flatter if there are more categories than rows.
+            let view = chart.child("c:view3D").filter(|v| kind == Kind::Col && deep && eyed(v));
+            let rows = grouping == "standard" && (tilt.is_some() || view.is_some());
+            let seen = view.map(|view| {
+                let num = |e: &El, k: &str, none: f32| val(e, k).and_then(|v| v.trim_end_matches('%').parse::<f32>().ok()).unwrap_or(none);
+                let (slots, nser) = (ncat as f32, series.len());
+                let row = if rows { nser as f32 } else { (1.0 + num(group, "c:gapDepth", 150.0) / 100.0) / (if stacked { 1.0 } else { nser as f32 } + num(group, "c:gapWidth", 150.0) / 100.0) };
+                let low = if rows { flatness(nser, ncat) } else { 1.0 };
+                let high = val(view, "c:hPercent").and_then(|v| v.trim_end_matches('%').parse::<f32>().ok());
+                let depth = row / slots * num(view, "c:depthPercent", 100.0) / 100.0;
+                move |room: [f32; 4]| Eye::of(view, [1.0, low * high.map_or(room[3] / room[2], |v| v / 100.0), depth], room, h)
+            });
             // (Of a chart that leans back, only the front counts.)
             let front = tilt.as_ref().filter(|_| !horizontal).map(|t| t.fit([0.0, 0.0, pw - asize * 1.9, room_h - 36.0], pw - asize * 1.9, ncat, false).0[3]);
             let fit_v = if gone(val_ax) { 10 } else if let Some(front) = front { interval_fit(front + 22.0, line_h(asize) * 1.11, 0.0) } else if deep { interval_fit(room_h, line_h(asize) * 1.18, 4.3) } else { interval_fit(room_h, line_h(asize), 2.0) };
@@ -2161,6 +2374,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             // Categories are named at zero, wherever that is, unless they're put at the low end.
             let at_zero = !multi_level && label_pos(cat_ax) == "nextTo" && cat_ax.is_none_or(|a| val(a, "c:crosses").is_none_or(|c| c == "autoZero")) && log_base.is_none() && kind != Kind::Scatter && dtable.is_none();
             let crossing = if at_zero { ((0.0f64.clamp(vmin, vmax) - vmin) / (vmax - vmin)) as f32 } else { 0.0 };
+            let all = [px, py, pw, ph];
             let (px, py, pw, ph) = if !auto_plot {
                 (px, py, pw, ph)
             } else if horizontal {
@@ -2187,7 +2401,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let tall = (ph - up - title).min((ph - up - cat_h) / (1.0 - crossing).max(1e-3)).max(10.0);
                 // The depth of 3-D columns, about 0.7 of their width, lowers the plot and moves it
                 // from its labels.
-                let (dx, dy) = if deep && kind == Kind::Col && tilt.is_none() {
+                let (dx, dy) = if deep && kind == Kind::Col && tilt.is_none() && seen.is_none() {
                     let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
                     (6.0, est_slot / (if stacked { 1.0 } else { series.len() as f32 } + gap) * 0.7)
                 } else {
@@ -2196,6 +2410,24 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 (px + left + dx, py + up + dy, (pw - left - right - dx).max(10.0), (tall - dy).max(10.0))
             };
             let tilt = tilt.map(|t| t.fit([px, py, pw, ph], if horizontal { ph } else { pw }, ncat, horizontal));
+            let eye = seen.map(|eye| {
+                if !auto_plot {
+                    return eye([px, py, pw, ph]);
+                }
+                // The labels take their room on the side they're on, but values on the right don't.
+                let first = eye(all);
+                let middle = first.at([0.5; 3])[0];
+                let (values_left, (beside, names_left)) = (first.values(0.5)[0] < middle, first.beside());
+                let [across, down] = [w * EYED[0], h * EYED[1]];
+                let title = beyond(&side_title, true, None);
+                let values = if show_vals && values_left { label_w + gap - REACH + 1.0 } else { 0.0 };
+                let names = if show_cats && beside { max_cat_w + csize * 0.925 - REACH + 1.0 } else { 0.0 };
+                let room = |left: bool| (if left { values } else { 0.0f32 }).max(if names_left == left { names } else { 0.0 });
+                let (l, r) = (room(true) + title + across, room(false) + across);
+                let foot = if beside || crossing * ph > 2.0 * cat_h { beyond(&foot_title, false, None) } else { cat_h } + down;
+                let [x, y, w, h] = all;
+                eye([x + l, y + down, (w - l - r).max(10.0), (h - down - foot).max(10.0)])
+            });
             let ((px, py, pw, ph), tilt) = match tilt {
                 Some(([x, y, w, h], by)) => ((x, y, w, h), Some(by)),
                 None => ((px, py, pw, ph), None),
@@ -2222,7 +2454,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     t.draw(&mut cv, [mid[0], py + ph + past(labels) + t.extent()[1] / 2.0]);
                 }
             }
-            if plot_fill.is_some() {
+            if plot_fill.is_some() && eye.is_none() {
                 cv.styled_rect(px, py, pw, ph, plot_fill, None);
             }
             let vpos2 = |v: f64| -> f32 { py + ph - ((v - vmin2) / (vmax2 - vmin2)) as f32 * ph };
@@ -2256,14 +2488,108 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let auto = theme_line.or(Some((GRID, 0.75)));
                 for (name, on, auto) in [("c:backWall", [[l, t], [r, t], [r, b], [l, b]].map(far), None), ("c:sideWall", behind(side), None), ("c:floor", behind(floor), auto)] {
                     let wall = chart.child(name);
-                    let (fill, line) = (sp_pr_style(wall.and_then(|w| w.child("c:spPr")), color).0, line_of(wall, color, auto));
+                    // (They're lit like the sides and tops of bars.)
+                    let light = match name { "c:sideWall" => 0.64, "c:floor" => 0.76, _ => 1.0 };
+                    let fill = sp_pr_style(wall.and_then(|w| w.child("c:spPr")), color).0.map(|c| lit(c, light));
+                    let line = line_of(wall, color, auto);
                     if fill.is_some() || line.is_some() {
                         cv.path(outline_of(&on), fill, line.map(|l| l.0), line.map_or(0.0, |l| l.1));
                     }
                 }
             }
+            let axis_line = |a: Option<&El>, auto| if gone(a) { None } else { line_of(a, color, auto) };
+            let cat_line = axis_line(if kind == Kind::Scatter { x_ax } else { cat_ax }, theme_line.or(Some((AXIS, 0.75))));
+            let val_line = axis_line(val_ax, theme_line);
+            if let Some(eye) = &eye {
+                let [side, back] = eye.walls();
+                let floor = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+                let auto = theme_line.or(Some((GRID, 0.75)));
+                for (name, on, auto) in [
+                    ("c:backWall", [[0.0, 0.0, back], [1.0, 0.0, back], [1.0, 1.0, back], [0.0, 1.0, back]], None),
+                    ("c:sideWall", [[side, 0.0, 0.0], [side, 0.0, 1.0], [side, 1.0, 1.0], [side, 1.0, 0.0]], None),
+                    ("c:floor", floor, auto),
+                ] {
+                    let wall = chart.child(name);
+                    // (They're lit like the sides and tops of bars.)
+                    let light = match name { "c:sideWall" => 0.64, "c:floor" => 0.76, _ => 1.0 };
+                    let fill = sp_pr_style(wall.and_then(|w| w.child("c:spPr")), color).0.map(|c| lit(c, light));
+                    let line = line_of(wall, color, auto);
+                    if (fill.is_some() || line.is_some()) && (name != "c:floor" || eye.turns[1].0 >= 0.0) {
+                        cv.path(outline_of(&on.map(|p| eye.at(p))), fill, line.map(|l| l.0), line.map_or(0.0, |l| l.1));
+                    }
+                }
+                // The gridlines go around both walls. The values are at the outer edge of one, where the
+                // first category is, and on that side of the box.
+                let up = |v: f64| (py + ph - vpos(v)) / ph;
+                let edge = |y: f32| eye.values(y);
+                let out = if edge(0.5)[0] < eye.at([0.5; 3])[0] { -1.0 } else { 1.0 };
+                for &v in &ticks {
+                    let y = up(v);
+                    if let Some((c, lw)) = grid {
+                        let [a, b, d] = [[side, y, 1.0 - back], [side, y, back], [1.0 - side, y, back]].map(|p| eye.at(p));
+                        cv.path(format!("M{} {} L{} {} L{} {}", a[0], a[1], b[0], b[1], d[0], d[1]), None, Some(c), lw);
+                    }
+                    if show_vals {
+                        let [x, y] = edge(y);
+                        let (x, align) = if out < 0.0 { (x - gap - label_w - 1.0, Align::Right) } else { (x + gap, Align::Left) };
+                        cv.text(&fmt_val(v), x, y - 0.7 - asize * 0.81, label_w + 1.0, asize * 1.5, asize, a_ink, false, align);
+                    }
+                }
+                let mut axis = |ax: Option<&El>, (c, lw): (u32, f32), size: f32, on: &dyn Fn(f32) -> [f32; 2], out: [f32; 2], majors: &[f32], minors: &[f32]| {
+                    let (a, b) = (on(0.0), on(1.0));
+                    cv.line(a[0], a[1], b[0], b[1], c, lw);
+                    for (tag, len, marks) in [("c:minorTickMark", size * 0.235, minors), ("c:majorTickMark", size * 0.318, majors)] {
+                        let auto = match tag {
+                            _ if theme_line.is_none() => "none",
+                            _ if !old => "cross",
+                            "c:majorTickMark" => "out",
+                            _ => "none",
+                        };
+                        let (inside, outside) = match ax.and_then(|a| val(a, tag)).as_deref().unwrap_or(auto) {
+                            "out" => (0.0, len),
+                            "in" => (len, 0.0),
+                            "cross" => (len, len),
+                            _ => continue,
+                        };
+                        for [x, y] in marks.iter().map(|m| on(*m)) {
+                            cv.line(x - inside * out[0], y - inside * out[1], x + outside * out[0], y + outside * out[1], c, lw);
+                        }
+                    }
+                };
+                if let Some(l) = val_line {
+                    let majors: Vec<f32> = ticks.iter().map(|v| up(*v)).collect();
+                    let minors: Vec<f32> = if log_base.is_some() { Vec::new() } else { majors.windows(2).flat_map(|m| (1..5).map(|i| m[0] + (m[1] - m[0]) * i as f32 / 5.0)).collect() };
+                    axis(val_ax, l, asize, &edge, [out, 0.0], &majors, &minors);
+                }
+                // The categories are along the front, below it, or beside it where it's steep.
+                let foot = |x: f32| eye.at([x, if at_zero { up(0.0f64.clamp(vmin, vmax)) } else { 0.0 }, 1.0 - back]);
+                let (a, b) = (foot(0.0), foot(1.0));
+                let slope = (b[1] - a[1]).abs() / (b[0] - a[0]).abs().max(1e-3);
+                let (beside, left) = eye.beside();
+                let out = if left { -1.0 } else { 1.0 };
+                let slots = ncat as f32;
+                if let Some(l) = cat_line {
+                    let marks: Vec<f32> = (0..=ncat).map(|i| i as f32 / slots).collect();
+                    let halves: Vec<f32> = (0..ncat).map(|i| (i as f32 + 0.5) / slots).collect();
+                    axis(cat_ax, l, csize, &foot, if beside { [out, 0.0] } else { [0.0, 1.0] }, &marks, &halves);
+                }
+                if show_cats && dtable.is_none() && eye.turns[1].0 >= 0.0 {
+                    for i in (0..ncat).step_by(tick_lbl_skip) {
+                        let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+                        let [x, y] = foot((if flip { ncat - 1 - i } else { i } as f32 + 0.5) / slots);
+                        let (wide, tall) = (text_w(&name, csize), line_h(csize));
+                        if beside {
+                            let (x, align) = if out < 0.0 { (x - csize * 0.925 - wide - 1.0, Align::Right) } else { (x + csize * 0.925, Align::Left) };
+                            cv.text(&name, x, y - csize * 0.81, wide + 1.0, tall, csize, c_ink, false, align);
+                        } else {
+                            cv.text(&name, x - wide / 2.0 - 1.0, y - 0.7 + cat_gap + slope * wide / 2.0, wide + 2.0, tall, csize, c_ink, false, Align::Center);
+                        }
+                    }
+                }
+            }
+            let flat = eye.is_none();
             // Gridlines and value labels.
-            for &v in &ticks {
+            for &v in ticks.iter().filter(|_| flat) {
                 let p = vpos(v);
                 let label = fmt_val(v);
                 if horizontal {
@@ -2291,14 +2617,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 }
             }
             // Plot area border (drawn over gridlines and under the category axis and series, as in Word).
-            if plot_line.is_some() {
+            if plot_line.is_some() && flat {
                 cv.styled_rect(px, py, pw, ph, None, plot_line);
             }
             // Category axis.
             let zero = vpos(0.0f64.clamp(vmin, vmax));
-            let axis_line = |a: Option<&El>, auto| if gone(a) { None } else { line_of(a, color, auto) };
-            let cat_line = axis_line(if kind == Kind::Scatter { x_ax } else { cat_ax }, theme_line.or(Some((AXIS, 0.75))));
-            let val_line = axis_line(val_ax, theme_line);
+            let (cat_line, val_line) = (cat_line.filter(|_| flat), val_line.filter(|_| flat));
             // An axis with its tick marks, `at` along it, `out` being the way out of the plot.
             let mut draw_axis = |ax: Option<&El>, (c, lw): (u32, f32), size: f32, upright: bool, at: f32, out: f32, majors: &[f32], minors: &[f32]| {
                 let [sx, sy] = if upright { side } else { [0.0; 2] };
@@ -2344,7 +2668,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             // The slot index along the category axis for category `i`.
             let at = |i: usize| if flip { (ncat - 1 - i) as f32 } else { i as f32 };
             let cat_x = |i: usize| if on_ticks { px + pw * at(i) / (ncat - 1).max(1) as f32 } else { px + slot * (at(i) + 0.5) };
-            if kind != Kind::Scatter && show_cats && dtable.is_none() {
+            if kind != Kind::Scatter && show_cats && dtable.is_none() && flat {
                 for i in (0..ncat).step_by(tick_lbl_skip) {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                     if horizontal {
@@ -2381,7 +2705,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 }
             }
             // Categories' groups, each level in a box of its own beyond the names.
-            if show_cats && !cat_levels.is_empty() {
+            if show_cats && !cat_levels.is_empty() && flat {
                 let mut from = level_box(None);
                                 for (li, (level, lines)) in cat_levels.iter().enumerate() {
                     let to = from + level_box(Some(*lines));
@@ -2420,7 +2744,6 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     // the gap between clusters is `gap` of a bar.
                     let gap = val(group, "c:gapWidth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
                     let overlap = val(group, "c:overlap").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(-100.0, 100.0) / 100.0;
-                    let rows = tilt.is_some() && grouping == "standard";
                     let nser = if stacked || rows { 1 } else { series.len().max(1) };
                     let units = nser as f32 - (nser as f32 - 1.0) * overlap;
                     let bw = slot / (units + gap);
@@ -2452,7 +2775,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                 fill = fill.map(|_| 0xFFFFFFFF);
                                 outline = outline.or(Some((0x000000FF, lw, LineDash::Solid)));
                             }
-                            if tilt.is_some() {
+                            if tilt.is_some() || eye.is_some() {
                                 let at = if horizontal { [p0.min(p1), py + off, (p1 - p0).abs(), bw] } else { [px + off, p0.min(p1), bw, (p1 - p0).abs()] };
                                 let sp = s.sp.filter(|_| fill.is_some() && !s.points.iter().any(|p| p.0 == i));
                                 solids.push(Solid { at, plane: if rows { si } else { 0 }, tip: p1, fill, gradient: sp.and_then(|p| p.child("a:gradFill")), outline });
@@ -2461,7 +2784,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                             } else {
                                 cv.outlined_rect(px + off, p0.min(p1), bw, (p1 - p0).abs(), fill, outline);
                             }
-                            if tilt.is_none() {
+                            if tilt.is_none() && eye.is_none() {
                                 cv.last().clip = outline.map(|_| plot_clip);
                                 if fill == s.color && !s.hollow {
                                     cv.gradient(s.sp, color);
@@ -2493,17 +2816,29 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                 if horizontal {
                                     cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
                                 } else {
-                                    cv.text(&t, px + off - dsize, p0.min(p1) - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                                    let (x, y) = match &eye {
+                                        Some(eye) => {
+                                            let z = if rows { (si as f32 + 0.5) / series.len() as f32 } else { 0.5 };
+                                            let [x, y] = eye.at([(off + bw / 2.0) / pw, (py + ph - p0.min(p1)) / ph, z]);
+                                            (x - bw / 2.0, y)
+                                        }
+                                        None => (px + off, p0.min(p1)),
+                                    };
+                                    cv.text(&t, x - dsize, y - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
                                 }
                             }
                         }
                     }
-                    if let Some(by) = tilt {
+                    if tilt.is_some() || eye.is_some() {
                         // Their labels and the line they stand on go over them.
                         let labels = cv.parts.split_off(before);
                         let gap = val(group, "c:gapDepth").and_then(|v| v.parse::<f32>().ok()).unwrap_or(150.0) / 100.0;
                         let shape = val(group, "c:shape").filter(|s| !stacked || s == "cylinder").unwrap_or_default();
-                        cv.solids(solids, by, if rows { series.len() } else { 1 }, gap, &shape, horizontal, color);
+                        let planes = if rows { series.len() } else { 1 };
+                        match &eye {
+                            Some(eye) => cv.seen(solids, eye, [px, py, pw, ph], planes, gap, &shape, color),
+                            None => cv.solids(solids, [back, up], planes, gap, &shape, horizontal, color),
+                        }
                         if let Some((c, lw)) = cat_line.filter(|_| crossing > 0.0 && !horizontal) {
                             cv.line(px, zero, px + pw, zero, c, lw);
                         }
