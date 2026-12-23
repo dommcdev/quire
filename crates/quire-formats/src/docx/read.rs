@@ -3485,6 +3485,7 @@ impl Reader<'_> {
                 adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
                 adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
             }
+            adjust.shape = PictureShape::new(Self::dml_geom(Some(sp_pr)));
             adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
             if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
