@@ -131,7 +131,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
-            if let Some(c) = bg.attr("w:color").and_then(Rgb::from_hex) {
+            if let Some(c) = bg.attr("w:color").and_then(hex_or_name) {
                 settings.background = Some(c);
                 settings.hide_background = !display_background;
                 if let Some(vml) = bg.child("v:background") {
@@ -514,7 +514,7 @@ fn read_theme(x: &El, cs_lang: Option<&str>) -> Theme {
         for (i, n) in names.iter().enumerate() {
             if let Some(c) = cs.child(n) {
                 let v = c.child("a:srgbClr").and_then(|e| e.attr("val")).or_else(|| c.child("a:sysClr").and_then(|e| e.attr("lastClr")));
-                if let Some(rgb) = v.and_then(Rgb::from_hex) {
+                if let Some(rgb) = v.and_then(hex_or_name) {
                     t.colors[i] = rgb;
                 }
             }
@@ -1033,7 +1033,7 @@ impl Reader<'_> {
     fn color(&self, e: &El) -> Option<Color> {
         match e.val() {
             Some("auto") => return Some(Color::Auto),
-            Some(v) if Rgb::from_hex(v).is_some() => return Rgb::from_hex(v).map(Color::Rgb),
+            Some(v) if hex_or_name(v).is_some() => return hex_or_name(v).map(Color::Rgb),
             _ => {}
         }
         let tc = e.attr("w:themeColor")?;
@@ -1076,7 +1076,7 @@ impl Reader<'_> {
                     c.underline = Some(e.val().map_or(Underline::Single, Underline::parse));
                     c.underline_color = match e.attr("w:color") {
                         Some("auto") => Some(Color::Auto),
-                        Some(v) => Rgb::from_hex(v).map(Color::Rgb),
+                        Some(v) => hex_or_name(v).map(Color::Rgb),
                         None => e.attr("w:themeColor").and_then(|tc| self.theme.color(tc)).map(Color::Rgb),
                     };
                 }
@@ -1121,7 +1121,7 @@ impl Reader<'_> {
                 "w:color" => c.color = self.color(e),
                 "w:highlight" => c.highlight = e.val().map(Highlight::from_name),
                 "w:shd" => {
-                    c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex);
+                    c.shading = e.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name);
                 }
                 "w:bdr" => {
                     c.border = self.border(e);
@@ -1355,7 +1355,7 @@ impl Reader<'_> {
                     p.tabs = Some(tabs.into());
                 }
                 "w:pBdr" => p.borders = Some(self.borders(e)),
-                "w:shd" => p.shading = e.attr("w:fill").map(|f| Rgb::from_hex(f).filter(|_| f != "auto")),
+                "w:shd" => p.shading = e.attr("w:fill").map(|f| hex_or_name(f)),
                 "w:outlineLvl" => p.outline_level = e.int("w:val").filter(|v| (0..9).contains(v)).map(|v| v as u8),
                 "w:bidi" => p.bidi = Some(e.on()),
                 "w:framePr" => {
@@ -1497,7 +1497,7 @@ impl Reader<'_> {
                 }
                 "w:tblCellMar" => t.cell_margins = read_margins(c),
                 "w:tblLayout" => t.fixed_layout = c.attr("w:type") == Some("fixed"),
-                "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex),
+                "w:shd" => t.shading = c.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name),
                 "w:tblLook" => t.look = Some(c.to_xml().into()),
                 "w:tblStyleRowBandSize" => t.row_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
                 "w:tblStyleColBandSize" => t.col_band_size = c.int("w:val").unwrap_or(1).clamp(1, 64) as u8,
@@ -4949,7 +4949,7 @@ fn run_text(t: &El, keep: bool) -> String {
 /// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
-    (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
+    (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(hex_or_name))
 }
 
 /// The point of a box an `algn` names, as shares of its width and height.
@@ -4974,6 +4974,11 @@ fn w14_pt(e: &El, key: &str) -> f32 {
 
 fn with_alpha(c: Rgb, alpha: f32) -> u32 {
     (c.0 << 8) | (alpha * 255.0).round() as u32
+}
+
+/// A colour of WordprocessingML's: `RRGGBB`, or a name.
+fn hex_or_name(v: &str) -> Option<Rgb> {
+    Rgb::from_hex(v).or_else(|| Rgb::from_name(v))
 }
 
 /// A preset's named adjust values (`a:avLst`).
