@@ -702,7 +702,8 @@ fn layout_table_inner(
         rows.push((cells, row_h.max(0.0)));
         last_bottom_w = bottom_w;
     }
-    // Vertically merged cells: make the merged rows tall enough for the first cell's content.
+    // Vertically merged cells: make the merged rows tall enough for the first cell's content. The
+    // last one takes what's missing, unless its height is exact (measured in Word).
     for ri in 0..rows.len() {
         for ci in 0..rows[ri].0.len() {
             if rows[ri].0[ci].v_merge != VMerge::Restart || rows[ri].0[ci].turned.is_some() {
@@ -721,7 +722,7 @@ fn layout_table_inner(
             let c = &rows[ri].0[ci];
             let need = c.content_h + c.mt + c.mb;
             let have: f32 = rows[ri..=last].iter().map(|r| r.1).sum();
-            if need > have {
+            if need > have && !matches!(t.rows[last].props.height, Some((_, HeightRule::Exact))) {
                 rows[last].1 += need - have;
             }
         }

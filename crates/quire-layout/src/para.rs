@@ -536,8 +536,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else {
             // The line's first word (and a first line's label) must fit the span it takes.
             let mut need = if first { label.as_ref().map_or(0.0, |l| l.width) } else { 0.0 };
-            let mut k = i;
-            while k < n && !(k > i && cl[k].break_before) && !matches!(cl[k].kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+            let mut k = i + cl[i..].iter().take_while(|c| is_floating(&shaped, c)).count();
+            let word = k;
+            while k < n && !(k > word && cl[k].break_before) && !matches!(cl[k].kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
                 need += advs[k];
                 k += 1;
             }
@@ -796,11 +797,17 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 last_break = Some(p);
                             }
                         }
+                        // Anchors take no line of their own: what's too wide stays after them.
+                        let empty = |to: usize| cl[seg_start..to].iter().all(|c| is_floating(&shaped, c));
                         seg_end = match last_break {
-                            Some(b) if b > seg_start => b,
+                            Some(b) if !empty(b) => b,
                             // If a whole word didn't fit and another segment follows (or we already
                             // placed text earlier on this line), defer the word instead of splitting it.
                             _ if has_more_segs || seg_start > line_start => seg_start,
+                            _ if j > seg_start && empty(j) => {
+                                xs[j] = x;
+                                j + 1
+                            }
                             _ => j,
                         };
                         break;
