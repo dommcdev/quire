@@ -49,7 +49,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     if let Some(t) = r.target_of_type(REL_NUMBERING)
         && let Some(x) = pkg.xml(&t)
     {
-        doc.numbering = Arc::new(r.read_numbering(&x));
+        doc.numbering = Arc::new(r.with_part(&t, |r| r.read_numbering(&x)));
     }
     let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
@@ -954,14 +954,36 @@ impl Reader<'_> {
         sheet
     }
 
-    fn read_numbering(&self, x: &El) -> Numbering {
+    /// The picture of a `w:numPicBullet`: its shape's size counts against its own, and the result
+    /// against the text's (measured in Word).
+    fn read_picture_bullet(&mut self, e: &El) -> Option<PictureBullet> {
+        let id = e.int("w:numPicBulletId")? as i32;
+        let shape = e.find("v:shape").or_else(|| e.find("v:rect"))?;
+        let rid = shape.find("v:imagedata").and_then(|d| d.attr("r:id"));
+        let Some((rid, media)) = rid.and_then(|r| Some((r, self.media_for(r)?))) else {
+            return Some(PictureBullet { id, media: None, scale: [1.0; 2] });
+        };
+        let style = shape.attr("style").unwrap_or("");
+        let len = |k: &str| style.split(';').filter_map(|kv| kv.split_once(':')).find(|(n, _)| n.trim().eq_ignore_ascii_case(k)).and_then(|(_, v)| units::parse_length_twips(v.trim())).map(units::twips_to_pt).filter(|&v| v > 0.0);
+        let own = self.picture_size(rid).filter(|s| s.0 > 0.0 && s.1 > 0.0);
+        let (w, h) = (len("width").or(own.map(|s| s.0))?, len("height").or(own.map(|s| s.1))?);
+        let tall = own.map_or(1.0, |s| h / s.1);
+        Some(PictureBullet { id, media: Some(media), scale: [tall * w / h, tall] })
+    }
+
+    fn read_numbering(&mut self, x: &El) -> Numbering {
+        let bullets: Vec<PictureBullet> = x.children_named("w:numPicBullet").filter_map(|e| self.read_picture_bullet(e)).collect();
+        let bullet = |l: &El| {
+            let id = l.child("w:lvlPicBulletId")?.int("w:val")? as i32;
+            bullets.iter().find(|b| b.id == id).cloned()
+        };
         let mut n = Numbering::default();
         let mut extra = String::new();
         for e in x.elements() {
             match e.name.as_str() {
                 "w:abstractNum" => {
                     let id = e.int("w:abstractNumId").unwrap_or(0) as i32;
-                    let levels = e.children_named("w:lvl").map(|l| self.read_level(l)).collect();
+                    let levels = e.children_named("w:lvl").map(|l| Level { picture: bullet(l), ..self.read_level(l) }).collect();
                     n.abstracts.push(AbstractNum {
                         id,
                         levels,
@@ -979,7 +1001,7 @@ impl Reader<'_> {
                         .map(|o| {
                             let start = o.child("w:startOverride").and_then(|s| s.int("w:val")).map(|v| v as u32);
                             let level = o.child("w:lvl").map(|l| {
-                                let mut level = self.read_level(l);
+                                let mut level = Level { picture: bullet(l), ..self.read_level(l) };
                                 // (A level without a start of its own takes the override's.)
                                 if let Some(s) = start.filter(|_| l.child("w:start").is_none()) {
                                     level.start = s;

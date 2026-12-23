@@ -1646,7 +1646,8 @@ fn level_xml(l: &Level) -> String {
         Some((font, raw)) => (raw.clone(), CharProps { fonts: Fonts::all(font), ..l.chars.clone() }),
         None => (l.text.clone(), l.chars.clone()),
     };
-    write!(out, "<w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"{}\"/>", escape(&text), l.align.as_ooxml().replace("both", "left")).ok();
+    let picture = l.picture.as_ref().map_or(String::new(), |p| format!("<w:lvlPicBulletId w:val=\"{}\"/>", p.id));
+    write!(out, "<w:lvlText w:val=\"{}\"/>{picture}<w:lvlJc w:val=\"{}\"/>", escape(&text), l.align.as_ooxml().replace("both", "left")).ok();
     let mut dummy = Ctx { doc: &Document::default(), rels: Vec::new(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
     out.push_str(&ppr_xml(&mut dummy, &l.para, None, None));
     out.push_str(&rpr_xml(&chars));

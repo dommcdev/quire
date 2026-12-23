@@ -248,11 +248,17 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
             (asc, desc)
         }
     };
+    let bullet = level.picture.as_ref().filter(|_| !style.hidden).map(|p| (p, p.scale.map(|s| s * numbering::PictureBullet::base(style.size))));
+    let (text, width, ascent, descent) = match bullet {
+        Some((_, [w, h])) => (String::new(), w, h, 0.0),
+        None => (text, width, ascent, descent),
+    };
+    let picture = bullet.and_then(|(p, [_, h])| Some((p.media.clone()?, h)));
     let bounds = eng.shaper.mark_metrics(&style);
     let room = style.border_room();
     let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     let list = doc.numbering.num(nr.num_id)?.abstract_id;
-    Some(Label { list, text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
+    Some(Label { list, text: text.into(), picture, style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
