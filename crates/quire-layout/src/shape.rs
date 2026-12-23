@@ -89,13 +89,16 @@ pub struct DrawStyle {
     pub shade_pattern: Option<ShadePattern>,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
-    /// Size before super/subscript reduction, used for line metrics.
+    /// Size before super/subscript and small capital reduction, used for line metrics.
     pub line_size: f32,
     /// The explicit `w:position` part of `shift`.
     pub raise: f32,
     pub letter_spacing: f32,
     /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
     pub scale_x: f32,
+    /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
+    /// of its place.
+    pub fitted: Option<f32>,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// Font effects drawn with the glyphs.
@@ -565,6 +568,7 @@ impl Shaper {
             raise,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: run_width_scale(c.scale) * font_scale,
+            fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             fx: text_effects(&c, size),
             link: c.link.clone(),
@@ -627,13 +631,15 @@ impl Shaper {
                 uppercase_in_place(&mut text, r.clone());
             }
             if small {
+                // Small letters, and spaces, are set at four fifths of the size in whole half
+                // points (measured in Word).
                 let mut small_st = st.clone();
-                small_st.size *= 0.8;
+                small_st.size = (small_st.size * 1.6).round() / 2.0;
                 let (big, little) = (intern(st.clone()), intern(small_st.clone()));
                 let mut seg_start = r.start;
                 let mut cur_lower: Option<bool> = None;
                 for (ci, ch) in para.text[r.clone()].char_indices() {
-                    let lower = ch.is_lowercase();
+                    let lower = ch.is_lowercase() || ch == ' ';
                     if cur_lower.is_some_and(|l| l != lower) {
                         let s = if cur_lower == Some(true) { little } else { big };
                         let size = if cur_lower == Some(true) {
@@ -1038,7 +1044,6 @@ impl Shaper {
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
                         }
-                        let script = st.shift != st.raise;
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
@@ -1055,18 +1060,10 @@ impl Shaper {
                             kind,
                             break_before: false,
                             hyphen: 0,
-                            // Word measures script text, footnote marks too, at full size.
-                            // Only w:position shifts its line box, both edges of it.
-                            ascent: if script || (self.wp_line_height && st.line_size != st.size) {
-                                self.line_ascent(&metrics, st.line_size) + st.raise
-                            } else {
-                                self.line_ascent(&metrics, size) + st.raise
-                            },
-                            descent: if script {
-                                metrics.descent * st.line_size - st.raise
-                            } else {
-                                metrics.descent * size - st.raise
-                            },
+                            // Word measures script text, footnote marks and small capitals too, at
+                            // full size. Only w:position shifts its line box, both edges of it.
+                            ascent: self.line_ascent(&metrics, st.line_size) + st.raise,
+                            descent: metrics.descent * st.line_size - st.raise,
                             // Room after it, until its neighbours are known.
                             gap: match script_of(ch) {
                                 Script::EastAsian => 0.25 * size * st.scale_x + st.letter_spacing / 4.0,
@@ -1082,6 +1079,26 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+        }
+        // A symbol font's stand-ins are where it has its glyphs, and as large.
+        let mut fitted: Vec<(u16, &str, u16)> = Vec::new();
+        for c in clusters.iter_mut().filter(|c| c.kind == Kind::Text) {
+            let letter = &text[c.start as usize..c.end as usize];
+            if let Some(f) = fitted.iter().find(|f| (f.0, f.1) == (c.style, letter)) {
+                c.style = f.2;
+                continue;
+            }
+            let st = &styles[c.style as usize];
+            let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
+            let Some(ink) = letter.chars().next().filter(|_| plain).and_then(|ch| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
+            let mut st = st.clone();
+            let (size, scale) = (st.size, st.scale_x);
+            let [l, r, t, b] = ink.map(|v| v * size);
+            st.fitted = Some(self.fit_ink(letter, &mut st, [l * scale, r * scale, t, b]));
+            styles.push(st);
+            let own = styles.len() as u16 - 1;
+            fitted.push((c.style, letter, own));
+            c.style = own;
         }
         if self.vertical {
             for c in &mut clusters {
@@ -1727,12 +1744,12 @@ impl Shaper {
         self.layout.break_all_lines(None);
         let mut out = (st.size * 0.9, st.size * 0.22);
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
-            let size = run.font_size();
+            let size = st.line_size;
             let font = run.font().clone();
             let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
             out = (
-                self.line_ascent(&m, size) + st.shift.max(0.0),
-                m.descent * size - st.shift.min(0.0),
+                (self.line_ascent(&m, size) + st.raise).max(0.0),
+                (m.descent * size - st.raise).max(0.0),
             );
         }
         if self.vertical {
