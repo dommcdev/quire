@@ -275,7 +275,7 @@ impl MathCx<'_> {
                     let mut chars = text.chars();
                     if let (Some(c), None) = (chars.next(), chars.next())
                         && c.is_alphanumeric()
-                        && let Some((above, below)) = crate::math_metrics::ink(c)
+                        && let Some((above, below)) = crate::math_heights::ink(c)
                     {
                         asc = asc.max(above * style.size - y);
                         desc = desc.max(y + below * style.size);

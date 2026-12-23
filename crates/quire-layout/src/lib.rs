@@ -10,6 +10,7 @@ pub mod geom;
 pub mod halo;
 pub mod math;
 mod metric_override;
+mod math_heights;
 mod math_metrics;
 mod metric_tables;
 pub mod para;
