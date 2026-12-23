@@ -755,7 +755,7 @@ impl Ctx<'_> {
             }
         }
         for t in text {
-            let clip = t.clip.and_then(|[x, y, w, h]| Rect::from_xywh(x, y, w, h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
+            let clip = t.window([*x, *y, *w, *h]).and_then(|[x, y, w, h]| Rect::from_xywh(x, y, w, h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {
                 s.push_clip_path(c, &FillRule::NonZero);
             }

@@ -52,7 +52,7 @@ fn lines(boxes: &[Box]) -> Vec<(Vec<(i32, String)>, bool)> {
     shapes
         .map(|(top, text)| {
             let items = text.iter().flat_map(|t| &t.items);
-            (items.filter_map(|i| if let Item::Para(p) = i { Some(line(top, p)) } else { None }).flatten().collect(), text.iter().any(|t| t.clip.is_some()))
+            (items.filter_map(|i| if let Item::Para(p) = i { Some(line(top, p)) } else { None }).flatten().collect(), text.iter().any(|t| t.bottom.is_some()))
         })
         .collect()
 }

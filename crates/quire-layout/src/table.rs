@@ -864,7 +864,7 @@ fn layout_table_inner(
                         w: cw,
                         h: ch,
                         drawing,
-                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: Some([x0, 0.0, cw, ch]) }],
+                        text: vec![crate::ShapeText { items: rotated, cx, cy, rot, scale: [1.0, 1.0], clip: true, bottom: None }],
                         src: None,
                         front: false,
                     });
