@@ -300,6 +300,19 @@ impl Ctx<'_> {
     }
 }
 
+/// The frame a drop cap is written as.
+pub(super) fn drop_cap_frame(dc: DropCap) -> String {
+    let kind = match dc.kind {
+        DropCapKind::Drop => "drop",
+        DropCapKind::Margin => "margin",
+    };
+    format!(
+        "<w:framePr w:dropCap=\"{kind}\" w:lines=\"{}\" w:hSpace=\"{}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
+        dc.lines.clamp(2, 10),
+        dc.h_space.unwrap_or(120)
+    )
+}
+
 fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<&Section>) -> String {
     let mut k: Vec<(&'static str, String)> = Vec::new();
     if let Some(s) = &p.style {
@@ -309,18 +322,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     onoff("w:keepLines", p.keep_lines, &mut k);
     onoff("w:pageBreakBefore", p.page_break_before, &mut k);
     if let Some(dc) = p.drop_cap {
-        let kind = match dc.kind {
-            DropCapKind::Drop => "drop",
-            DropCapKind::Margin => "margin",
-        };
-        k.push((
-            "w:framePr",
-            format!(
-                "<w:framePr w:dropCap=\"{kind}\" w:lines=\"{}\" w:hSpace=\"{}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
-                dc.lines.clamp(2, 10),
-                dc.h_space.unwrap_or(120)
-            ),
-        ));
+        k.push(("w:framePr", drop_cap_frame(dc)));
     }
     onoff("w:widowControl", p.widow_control, &mut k);
     onoff("w:suppressLineNumbers", p.suppress_line_numbers, &mut k);

@@ -66,7 +66,10 @@ fn frames_default_to_the_column_and_margin_and_in_line() {
         (r#"w:w="2000" w:xAlign="center" w:x="0""#, (72.0, 95.8)),
         (r#"w:xAlign="center""#, (290.7, 95.8)),
     ] {
-        near(at(&doc(vec![para("Frame", Some(a))]), 1), word, a);
+        let mut d = doc(vec![para("Frame", Some(a))]);
+        // (From Word 2013 on only a text anchor is in line: see drop_cap_frames.rs.)
+        Arc::make_mut(&mut d.settings).compat_mode = 14;
+        near(at(&d, 1), word, a);
     }
 }
 

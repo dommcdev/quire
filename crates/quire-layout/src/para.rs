@@ -522,6 +522,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             line_spans(bands, top, last_h, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
+        // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
+        // measured from the object's edge, even where it would clear the object (measured in Word).
+        let edge = if first && geom.legacy && geom.first < 0.0 && spans[0].1 >= full_right - EPS {
+            let line = top + gap;
+            let beside = bands.iter().filter(|b| b.top < line + last_h - EPS && b.bottom > line + EPS);
+            beside.map(|b| b.right).fold(0.0, f32::max)
+        } else {
+            0.0
+        };
         let line_start = i;
         let forced = line_ends.get(lines.len()).copied();
         let mut mandatory = false;
@@ -534,7 +543,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         for (si, &(span_l, right_edge)) in spans.iter().enumerate() {
             let mut x = if si == 0 {
                 // Lines pushed right by an object start at its edge (plus a positive first-line indent).
-                let mut sx = if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
+                let mut sx = if edge > 0.0 { edge + indent } else if span_l <= lo + EPS { indent } else { indent.max(span_l + if first { geom.first.max(0.0) } else { 0.0 }) };
                 if first && let Some(lb) = &label {
                     // The label sits at the first-line position; text follows its suffix.
                     let lx = match lb.align {
@@ -543,7 +552,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         _ => sx,
                     };
                     label_place = Some((lb.clone(), lx));
-                    sx = after_label(&geom, lb, lx, right_edge);
+                    sx = edge + after_label(&geom, lb, lx - edge, right_edge - edge);
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
                 }
