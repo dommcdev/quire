@@ -23,6 +23,7 @@ mod presets;
 mod ruby;
 pub mod shape;
 mod table;
+mod windows_tables;
 
 use std::ops::Range;
 use std::sync::Arc;
