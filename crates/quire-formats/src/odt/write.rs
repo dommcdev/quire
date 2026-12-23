@@ -364,6 +364,10 @@ impl Ctx<'_> {
                 (Some(PosAlign::Center), false) => "middle",
                 (Some(PosAlign::End), true) => "right",
                 (Some(PosAlign::End), false) => "bottom",
+                (Some(PosAlign::Inside), true) => "inside",
+                (Some(PosAlign::Outside), true) => "outside",
+                (Some(PosAlign::Inside), false) => "top",
+                (Some(PosAlign::Outside), false) => "bottom",
             };
             let (wrap, through) = match a.wrap {
                 Wrap::Square | Wrap::Tight | Wrap::Through => (

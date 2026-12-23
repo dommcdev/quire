@@ -525,13 +525,16 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     0x940E => match w {
                         -4 => f.x_align = Some(PosAlign::Center),
                         -8 => f.x_align = Some(PosAlign::End),
-                        -12 | -16 => f.x_align = Some(PosAlign::Start),
+                        -12 => f.x_align = Some(PosAlign::Inside),
+                        -16 => f.x_align = Some(PosAlign::Outside),
                         _ => f.x = w,
                     },
                     0x940F => match w {
                         -4 => f.y_align = Some(PosAlign::Start),
                         -8 => f.y_align = Some(PosAlign::Center),
                         -12 => f.y_align = Some(PosAlign::End),
+                        -16 => f.y_align = Some(PosAlign::Inside),
+                        -20 => f.y_align = Some(PosAlign::Outside),
                         _ => f.y = w,
                     },
                     0x9410 => f.dist[0] = w,
@@ -1044,9 +1047,11 @@ impl Pictures<'_> {
             }
         }
         let align = |v: u32| match v {
-            1 | 4 => Some(PosAlign::Start),
+            1 => Some(PosAlign::Start),
             2 => Some(PosAlign::Center),
-            3 | 5 => Some(PosAlign::End),
+            3 => Some(PosAlign::End),
+            4 => Some(PosAlign::Inside),
+            5 => Some(PosAlign::Outside),
             _ => None,
         };
         // (Aligned to a character or line, it stays where the FSPA has it.)
@@ -1593,6 +1598,8 @@ impl Ctx<'_> {
                             Some(PosAlign::Start) => format!(" w:{x}Spec=\"{start}\""),
                             Some(PosAlign::Center) => format!(" w:{x}Spec=\"center\""),
                             Some(PosAlign::End) => format!(" w:{x}Spec=\"{end}\""),
+                            Some(PosAlign::Inside) => format!(" w:{x}Spec=\"inside\""),
+                            Some(PosAlign::Outside) => format!(" w:{x}Spec=\"outside\""),
                             None => format!(" w:{x}=\"{v}\""),
                         };
                         format!(

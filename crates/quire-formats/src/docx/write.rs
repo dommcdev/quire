@@ -942,6 +942,8 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
     let rel = |r: AnchorRel, horiz: bool| match r {
         AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
         AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
+        AnchorRel::InsideMargin => "insideMargin",
+        AnchorRel::OutsideMargin => "outsideMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
@@ -952,6 +954,8 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         let inner = match al {
             Some(PosAlign::Start) => format!("<wp:align>{}</wp:align>", if horiz { "left" } else { "top" }),
             Some(PosAlign::Center) => "<wp:align>center</wp:align>".to_owned(),
+            Some(PosAlign::Inside) => "<wp:align>inside</wp:align>".to_owned(),
+            Some(PosAlign::Outside) => "<wp:align>outside</wp:align>".to_owned(),
             Some(PosAlign::End) => format!("<wp:align>{}</wp:align>", if horiz { "right" } else { "bottom" }),
             None => format!("<wp:posOffset>{off}</wp:posOffset>"),
         };
@@ -1032,7 +1036,9 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
         Some("page") => AnchorRel::Page,
         Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
         Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
-        Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+        Some("insideMargin") => AnchorRel::InsideMargin,
+        Some("outsideMargin") => AnchorRel::OutsideMargin,
+        Some("margin") => AnchorRel::Margin,
         Some("paragraph") => AnchorRel::Paragraph,
         Some("line") => AnchorRel::Line,
         _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
@@ -1047,6 +1053,8 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                     let v = match rel {
                         AnchorRel::StartMargin => if horiz { "leftMargin" } else { "topMargin" },
                         AnchorRel::EndMargin => if horiz { "rightMargin" } else { "bottomMargin" },
+                        AnchorRel::InsideMargin => "insideMargin",
+                        AnchorRel::OutsideMargin => "outsideMargin",
                         AnchorRel::Page => "page",
                         AnchorRel::Margin => "margin",
                         AnchorRel::Column => if horiz { "column" } else { "paragraph" },
@@ -1061,15 +1069,12 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
                 let (name, text) = match al {
                     Some(PosAlign::Start) => ("wp:align", if horiz { "left" } else { "top" }.to_owned()),
                     Some(PosAlign::Center) => ("wp:align", "center".to_owned()),
+                    Some(PosAlign::Inside) => ("wp:align", "inside".to_owned()),
+                    Some(PosAlign::Outside) => ("wp:align", "outside".to_owned()),
                     Some(PosAlign::End) => ("wp:align", if horiz { "right" } else { "bottom" }.to_owned()),
                     None => ("wp:posOffset", off.to_string()),
                 };
-                // Keep an equivalent align word (inside/outside) as it was.
-                let same_align = name == "wp:align" && c.child("wp:align").is_some_and(|x| {
-                    let t = x.text();
-                    let t = t.trim();
-                    matches!((al, t), (Some(PosAlign::Start), "left" | "top" | "inside") | (Some(PosAlign::Center), "center") | (Some(PosAlign::End), "right" | "bottom" | "outside"))
-                });
+                let same_align = name == "wp:align" && c.child("wp:align").is_some_and(|x| x.text().trim() == text);
                 if !same_align {
                     let mut x = El::new(name);
                     x.children.push(xml::Node::Text(text));
@@ -2384,6 +2389,8 @@ fn patch_drawing_tree(el: &mut El, d: &Drawing, old_ext: &mut Option<(i64, i64)>
                     match al {
                         PosAlign::Start => "left",
                         PosAlign::Center => "center",
+                        PosAlign::Inside => "inside",
+                        PosAlign::Outside => "outside",
                         PosAlign::End => "right",
                     }
                     .into(),
@@ -2402,6 +2409,8 @@ fn patch_drawing_tree(el: &mut El, d: &Drawing, old_ext: &mut Option<(i64, i64)>
                     match al {
                         PosAlign::Start => "top",
                         PosAlign::Center => "center",
+                        PosAlign::Inside => "inside",
+                        PosAlign::Outside => "outside",
                         PosAlign::End => "bottom",
                     }
                     .into(),
@@ -2480,6 +2489,8 @@ fn rel_from_h(r: AnchorRel) -> &'static str {
     match r {
         AnchorRel::StartMargin => "leftMargin",
         AnchorRel::EndMargin => "rightMargin",
+        AnchorRel::InsideMargin => "insideMargin",
+        AnchorRel::OutsideMargin => "outsideMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
         AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => "column",
@@ -2490,6 +2501,8 @@ fn rel_from_v(r: AnchorRel) -> &'static str {
     match r {
         AnchorRel::StartMargin => "topMargin",
         AnchorRel::EndMargin => "bottomMargin",
+        AnchorRel::InsideMargin => "insideMargin",
+        AnchorRel::OutsideMargin => "outsideMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin | AnchorRel::Column => "margin",
         AnchorRel::Paragraph => "paragraph",

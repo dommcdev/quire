@@ -1320,7 +1320,9 @@ impl Reader<'_> {
                     let spec = |n: &str| {
                         c.attr(n).map(|v| match v {
                             "center" => PosAlign::Center,
-                            "right" | "bottom" | "outside" => PosAlign::End,
+                            "right" | "bottom" => PosAlign::End,
+                            "inside" => PosAlign::Inside,
+                            "outside" => PosAlign::Outside,
                             _ => PosAlign::Start,
                         })
                     };
@@ -2120,6 +2122,8 @@ impl Reader<'_> {
             let rel = |k: &str, para: AnchorRel| match get(k) {
                 Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
                 Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
+                Some("inner-margin-area") => AnchorRel::InsideMargin,
+                Some("outer-margin-area") => AnchorRel::OutsideMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("text") => para,
@@ -2304,11 +2308,15 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             Some("center") => Some(PosAlign::Center),
             Some("left" | "top") => Some(PosAlign::Start),
             Some("right" | "bottom") => Some(PosAlign::End),
+            Some("inside") => Some(PosAlign::Inside),
+            Some("outside") => Some(PosAlign::Outside),
             _ => None,
         };
         let rel = |k: &str, para: AnchorRel| match get(k) {
             Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
             Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
+            Some("inner-margin-area") => AnchorRel::InsideMargin,
+            Some("outer-margin-area") => AnchorRel::OutsideMargin,
             Some("page") => AnchorRel::Page,
             Some("margin") => AnchorRel::Margin,
             _ => para,
@@ -2388,6 +2396,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let rel = |k: &str, wk: &str, fallback: AnchorRel| match css_get(style, k).or_else(|| wrap_el.and_then(|w| w.attr(wk))) {
                 Some("left-margin-area" | "top-margin-area") => AnchorRel::StartMargin,
                 Some("right-margin-area" | "bottom-margin-area") => AnchorRel::EndMargin,
+                Some("inner-margin-area") => AnchorRel::InsideMargin,
+                Some("outer-margin-area") => AnchorRel::OutsideMargin,
                 Some("page") => AnchorRel::Page,
                 Some("margin") => AnchorRel::Margin,
                 Some("column") => AnchorRel::Column,
@@ -2399,6 +2409,8 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 Some("center") => Some(PosAlign::Center),
                 Some("left" | "top") => Some(PosAlign::Start),
                 Some("right" | "bottom") => Some(PosAlign::End),
+                Some("inside") => Some(PosAlign::Inside),
+                Some("outside") => Some(PosAlign::Outside),
                 _ => None,
             };
             let wrap = match wrap_el.and_then(|w| w.attr("type")) {
@@ -3044,7 +3056,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                     Some("page") => AnchorRel::Page,
                     Some("leftMargin" | "topMargin") => AnchorRel::StartMargin,
                     Some("rightMargin" | "bottomMargin") => AnchorRel::EndMargin,
-                    Some("margin" | "insideMargin" | "outsideMargin") => AnchorRel::Margin,
+                    Some("insideMargin") => AnchorRel::InsideMargin,
+                    Some("outsideMargin") => AnchorRel::OutsideMargin,
+                    Some("margin") => AnchorRel::Margin,
                     Some("paragraph") => AnchorRel::Paragraph,
                     Some("line") => AnchorRel::Line,
                     _ => AnchorRel::Column,
@@ -3052,7 +3066,9 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 let off = p.child("wp:posOffset").and_then(|o| o.text().trim().parse().ok()).unwrap_or(0);
                 let align = p.child("wp:align").map(|a| match a.text().trim() {
                     "center" => PosAlign::Center,
-                    "right" | "bottom" | "outside" => PosAlign::End,
+                    "right" | "bottom" => PosAlign::End,
+                            "inside" => PosAlign::Inside,
+                            "outside" => PosAlign::Outside,
                     _ => PosAlign::Start,
                 });
                 (rel, off, align)

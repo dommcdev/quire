@@ -313,7 +313,12 @@ pub(crate) struct Frame {
     /// The box is a text frame at least this high: its last paragraph's borders and shading reach
     /// its bottom, past the space after (measured in Word).
     pub text_frame: Option<f32>,
+    /// The box is on an even-numbered page (what `inside` and `outside` depend on).
+    pub even: bool,
 }
+
+/// How far inside and outside alignment stay from the page's top and bottom (measured in Word).
+const INSIDE_PAGE: f32 = 18.0;
 
 impl Frame {
     /// A frame that is just the box itself.
@@ -510,12 +515,23 @@ impl TextFrame {
             "page" => (0.0, fr.w),
             _ => (col.0, col.0 + col.1),
         };
-        let x = match self.x_align.as_str() {
+        // Inside and outside are a side of the page that depends on its number.
+        let side = |align: &str, start: &'static str, end: &'static str| match align {
+            "inside" if fr.even => end,
+            "outside" if !fr.even => end,
+            _ => start,
+        };
+        let x_align = match self.x_align.as_str() {
+            a @ ("inside" | "outside") => side(a, "left", "right"),
+            a => a,
+        };
+        let x = match x_align {
             "center" => lo + (hi - lo - w) / 2.0,
-            "right" | "outside" => hi - w,
-            // Without an offset from the page a frame stands in the margin beside the text (measured
-            // in Word).
-            _ if self.h_anchor == "page" && self.x == 0.0 && self.x_align.is_empty() => (fr.ml - w - self.h_space).max(0.0),
+            // On either side of the page, or without an offset from it, a frame stands in the margin
+            // beside the text if there's room (measured in Word).
+            "right" if self.h_anchor == "page" => (fr.w - fr.mr + self.h_space).min(hi - w),
+            "right" => hi - w,
+            _ if self.h_anchor == "page" && self.x == 0.0 => (fr.ml - w - self.h_space).max(0.0),
             _ => lo + self.x,
         };
         let (lo, hi) = match self.v_anchor.as_str() {
@@ -523,6 +539,7 @@ impl TextFrame {
             "page" => (0.0, fr.h),
             _ => (flow_y, flow_y),
         };
+        let inset = if self.v_anchor == "page" { INSIDE_PAGE } else { 0.0 };
         let y = match self.y_align.as_str() {
             _ if self.y != 0.0 => lo + self.y,
             // With a text anchor Word treats the legacy alignment codes as signed twip offsets from
@@ -532,8 +549,9 @@ impl TextFrame {
                 flow_y - code.map_or(0.0, |c| 0.2 * (c + 1) as f32)
             }
             "center" => lo + (hi - lo - h) / 2.0,
-            "bottom" | "outside" => hi - h,
-            "top" | "inside" => lo,
+            a @ ("inside" | "outside") => if side(a, "top", "bottom") == "top" { lo + inset } else { hi - inset - h },
+            "bottom" => hi - h,
+            "top" => lo,
             _ if self.in_line() => flow_y,
             _ => lo,
         };
@@ -637,6 +655,14 @@ fn floating_images(
                 None => continue,
             },
             _ => continue,
+        };
+        let page_inset = if a.rel_y == AnchorRel::Page && matches!(a.align_y, Some(PosAlign::Inside | PosAlign::Outside)) { INSIDE_PAGE } else { 0.0 };
+        let a = &Anchor {
+            rel_x: a.rel_x.on_page(fr.even),
+            rel_y: a.rel_y.on_page(fr.even),
+            align_x: a.align_x.map(|al| al.on_page(fr.even)),
+            align_y: a.align_y.map(|al| al.on_page(fr.even)),
+            ..a.clone()
         };
         let (mut w, mut h) = (units::emu_to_pt(cx), units::emu_to_pt(cy));
         let mut fitted: Option<Arc<Drawing>> = None;
@@ -797,7 +823,7 @@ fn floating_images(
                 AnchorRel::Margin => (fr.ml, fr.w - fr.mr),
                 AnchorRel::StartMargin => (0.0, fr.ml),
                 AnchorRel::EndMargin => (fr.w - fr.mr, fr.w),
-                AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => (col.0, col.0 + col.1),
+                _ => (col.0, col.0 + col.1),
             }
         };
         let (ry0, ry1) = if a.rel_y == AnchorRel::Line {
@@ -817,7 +843,7 @@ fn floating_images(
             (origin, origin)
         } else {
             match a.rel_y {
-                AnchorRel::Page => (0.0, fr.h),
+                AnchorRel::Page => (page_inset, fr.h - page_inset),
                 AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
                 AnchorRel::StartMargin => (0.0, fr.mt),
                 AnchorRel::EndMargin => (fr.h - fr.mb, fr.h),
@@ -849,7 +875,7 @@ fn floating_images(
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: i64| match al {
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
-            Some(PosAlign::End) => hi - size,
+            Some(_) => hi - size,
             None => lo + units::emu_to_pt(off),
         };
         // Word has no alignment to a paragraph, nor to anything in a cell: the object, in a cell
@@ -1828,16 +1854,17 @@ fn layout_unpaged_impl(
                 let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: f32| match al {
                     Some(PosAlign::Start) => lo,
                     Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
-                    Some(PosAlign::End) => hi - size,
+                    Some(_) => hi - size,
                     None => lo + off,
                 };
-                let x = float_table_x(f, tw, tl.float_shift, fr.w, fr.ml, fr.mr, fr.ox, width);
+                let x = float_table_x(f, fr.even, tw, tl.float_shift, fr.w, fr.ml, fr.mr, fr.ox, width);
                 let (v0, v1) = match f.v_anchor {
                     AnchorRel::Page => (0.0, fr.h),
                     AnchorRel::Margin => (fr.mt, fr.h - fr.mb),
                     _ => (fr.oy + y + pending_after, fr.oy + y + pending_after),
                 };
-                let y0 = place(v0, v1, th, f.y_align, pt(f.y)).max(0.0);
+                let (y_align, inset) = float_table_y_align(f, fr.even);
+                let y0 = place(v0 + inset, v1 - inset, th, y_align, pt(f.y)).max(0.0);
                 let mut ry = y0 - fr.oy;
                 for row in &tl.rows {
                     for it in &row.items {
@@ -1861,10 +1888,10 @@ fn layout_unpaged_impl(
                 let tl = crate::table::layout_table(eng, doc, t, story, &path, width, counter, page_info, frame, if i > 0 { last_style(doc, blocks.get(i - 1)) } else { style_before.clone() });
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
-                let x = match f.x_align {
+                let x = match f.x_align.map(|al| al.on_page(fr.even)) {
                     Some(PosAlign::Start) => 0.0,
                     Some(PosAlign::Center) => (width - tw) / 2.0,
-                    Some(PosAlign::End) => width - tw,
+                    Some(_) => width - tw,
                     None => pt(f.x),
                 } + tl.float_shift;
                 let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
@@ -2704,7 +2731,7 @@ impl<'a> Paginator<'a> {
         // Headers and footers push the body in when they outgrow the margins; floating tables
         // inside them sit at their anchor and wrap body text around their exclusion rectangle.
         let mut hf_excl = Vec::new();
-        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None };
+        let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
@@ -2830,7 +2857,7 @@ impl<'a> Paginator<'a> {
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
         let grid = crate::DocGrid { line: 0.0, char_space: self.grid.char_space, char_pitch: 0.0 };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)) }).unwrap_or_default()
+        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
     /// Positions the paragraph's floating images at the current y (into `floats`, recording what
@@ -4345,7 +4372,7 @@ impl<'a> Paginator<'a> {
         let place = |lo: f32, hi: f32, size: f32, al: Option<PosAlign>, off: f32| match al {
             Some(PosAlign::Start) => lo,
             Some(PosAlign::Center) => lo + (hi - lo - size) / 2.0,
-            Some(PosAlign::End) => hi - size,
+            Some(_) => hi - size,
             None => lo + off,
         };
         let compute_y0 = |s: &Self, mt: f32, mb: f32, ph: f32| -> (f32, usize) {
@@ -4354,7 +4381,8 @@ impl<'a> Paginator<'a> {
                 AnchorRel::Margin => (mt, ph - mb),
                 _ => (s.y, s.y),
             };
-            let mut y0 = place(v0, v1, height, f.y_align, pt(f.y)).max(0.0);
+            let (y_align, inset) = float_table_y_align(f, s.frame().even);
+            let mut y0 = place(v0 + inset, v1 - inset, height, y_align, pt(f.y)).max(0.0);
             // First-page chunk: all rows when unbroken, or the prefix of rows (at least one)
             // fitting in the remaining body height `bottom - y` (or `bottom - y0` for text-anchored
             // tables). Word clamps `y0` up so this chunk doesn't run past the page's bottom edge
@@ -4392,7 +4420,7 @@ impl<'a> Paginator<'a> {
             (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
             (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
         }
-        let x = float_table_x(f, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
+        let x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         let d = f.dist.map(pt);
         // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
         // rows together even when they extend into the bottom margin, splitting remaining rows onto
@@ -4538,7 +4566,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None };
+                let fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: pt(sect.header_dist), grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
                 layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 hf_items.extend(tmp.iter().map(|it| offset(it, x, pt(sect.header_dist))));
             }
@@ -4547,7 +4575,7 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None, column: None };
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
                 // The footer's top depends on its height: measure, then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
@@ -4686,21 +4714,22 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
 /// alignment, Word places narrow tables in the corresponding page margin beside the text area
 /// (`ml - leftFromText - w` or `pw - mr + rightFromText`), falling back to the page edge when
 /// the table doesn't fit in the margin (measured in Word).
-fn float_table_x(f: &TableFloat, tw: f32, float_shift: f32, pw: f32, ml: f32, mr: f32, col_x: f32, col_w: f32) -> f32 {
+fn float_table_x(f: &TableFloat, even: bool, tw: f32, float_shift: f32, pw: f32, ml: f32, mr: f32, col_x: f32, col_w: f32) -> f32 {
     let pt = units::twips_to_pt;
     let (h0, h1) = match f.h_anchor {
         AnchorRel::Page => (0.0, pw),
         AnchorRel::Margin => (ml, pw - mr),
         _ => (col_x, col_x + col_w),
     };
-    let base = match f.x_align {
+    let x_align = f.x_align.map(|al| al.on_page(even));
+    let base = match x_align {
         Some(PosAlign::Start) => h0,
         Some(PosAlign::Center) => h0 + (h1 - h0 - tw) / 2.0,
-        Some(PosAlign::End) => h1 - tw,
+        Some(_) => h1 - tw,
         None => h0 + pt(f.x),
     } + float_shift;
     if f.h_anchor == AnchorRel::Page {
-        match f.x_align {
+        match x_align {
             Some(PosAlign::Start) => (ml - pt(f.dist[0]) - tw).max(base),
             Some(PosAlign::End) => (pw - mr + pt(f.dist[1])).min(base),
             _ => base,
@@ -4708,4 +4737,11 @@ fn float_table_x(f: &TableFloat, tw: f32, float_shift: f32, pw: f32, ml: f32, mr
     } else {
         base
     }
+}
+
+/// A floating table's vertical alignment on an even- or odd-numbered page, and how far it stays from
+/// the edges it's aligned to.
+fn float_table_y_align(f: &TableFloat, even: bool) -> (Option<PosAlign>, f32) {
+    let sided = matches!(f.y_align, Some(PosAlign::Inside | PosAlign::Outside));
+    (f.y_align.map(|al| al.on_page(even)), if sided && f.v_anchor == AnchorRel::Page { INSIDE_PAGE } else { 0.0 })
 }

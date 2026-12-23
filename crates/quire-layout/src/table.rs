@@ -488,7 +488,7 @@ fn layout_table_inner(
         let left = pt(indent.unwrap_or(0) as i16 as i32) - first_ml;
         match f.x_align {
             Some(PosAlign::Center) => (left + last_mr) / 2.0,
-            Some(PosAlign::End) => last_mr,
+            Some(PosAlign::End | PosAlign::Outside) => last_mr,
             _ => left,
         }
     } else {
