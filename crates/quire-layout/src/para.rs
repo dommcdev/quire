@@ -923,6 +923,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             } else if align == Align::Justify && !seg_is_last && (!broken || shift_return_justify) && free.abs() > EPS {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
+                // Those a line or the text after a tab starts with do neither (measured in Word).
+                let after_tab = after_tab + cl[after_tab..content_end].iter().take_while(|c| c.kind == Kind::Space).count();
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
                 // The room between scripts stretches as spaces do (measured in Word).
                 let gap = |k: usize| free > 0.0 && k < content_end && script_gap(k, after_tab) > 0.0;

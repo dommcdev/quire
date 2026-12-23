@@ -1171,10 +1171,7 @@ fn blip_matches(blip: &El, a: &ImageAdjust) -> bool {
     let pct = |e: &El, n: &str| e.int(n).unwrap_or(0) as f32 / 100_000.0;
     let near = |x: f32, y: f32| (x - y).abs() < 1e-3;
     let t = blip.child("a:alphaModFix").map_or(0.0, |m| 1.0 - m.int("amt").unwrap_or(100_000) as f32 / 100_000.0);
-    let (mut b, mut c) = blip.child("a:lum").map_or((0.0, 0.0), |l| (pct(l, "bright"), pct(l, "contrast")));
-    if let Some(bc) = blip.find("a14:brightnessContrast") {
-        (b, c) = (pct(bc, "bright"), pct(bc, "contrast"));
-    }
+    let (b, c) = blip.child("a:lum").map_or((0.0, 0.0), |l| (pct(l, "bright"), pct(l, "contrast")));
     let duo = blip.child("a:duotone");
     let duo_ok = match (duo, a.duotone) {
         (None, None) => true,
