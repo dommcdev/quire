@@ -164,6 +164,7 @@ impl FontSystem {
         let lower = name.trim().to_ascii_lowercase();
         SUBSTITUTES.iter().any(|(n, _)| *n == lower)
             || crate::metric_tables::KEYS.contains(&lower.as_str())
+            || crate::windows_tables::KEYS.contains(&lower.as_str())
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
