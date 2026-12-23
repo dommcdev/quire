@@ -943,7 +943,7 @@ impl Engine {
         bands: &[para::Band],
         grid: DocGrid,
     ) -> Arc<ParaLayout> {
-        self.para_layout_bands(doc, para, width, label, page_info, bands, grid, 0.0)
+        self.para_layout_bands(doc, para, width, label, page_info, bands, grid, [0.0; 2])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -956,7 +956,7 @@ impl Engine {
         page_info: Option<&fields::PageInfo>,
         bands: &[para::Band],
         grid: DocGrid,
-        wrap_after: f32,
+        wrap_room: [f32; 2],
     ) -> Arc<ParaLayout> {
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
@@ -1025,7 +1025,7 @@ impl Engine {
             for b in bands {
                 ([b.top, b.bottom, b.left, b.right].map(f32::to_bits), b.largest_only, b.poly).hash(&mut h);
             }
-            wrap_after.to_bits().hash(&mut h);
+            wrap_room.map(f32::to_bits).hash(&mut h);
             h.finish() | 1
         };
         let bkey = BreakKey {
@@ -1046,7 +1046,7 @@ impl Engine {
         }
         geom.char_space = grid.char_space;
         geom.char_grid = grid.char_pitch;
-        let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], wrap_after));
+        let l = Arc::new(para::break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], wrap_room));
         self.broken.insert(bkey, (l.clone(), generation));
         l
     }
