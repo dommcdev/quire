@@ -12,6 +12,100 @@ pub const BUNDLED: &[&[u8]] = &[
     include_bytes!("../../../assets/fonts/Caladea-BoldItalic.ttf"),
 ];
 
+/// The fonts Word sets text in when it lacks the document's, by how the document's name begins
+/// (measured in Word); the first that fits.
+const STAND_INS: &[(&str, &str)] = &[
+    ("helv", "Arial"),
+    ("arial narrow", "Arial Narrow"),
+    ("arial", "Arial"),
+    ("geneva", "Arial"),
+    ("albany", "Arial"),
+    ("liberation sans", "Arial"),
+    ("times", "Times New Roman"),
+    ("tms rmn", "Times New Roman"),
+    ("cg times", "Times New Roman"),
+    ("new york", "Times New Roman"),
+    ("thorndale", "Times New Roman"),
+    ("liberation serif", "Times New Roman"),
+    ("courier", "Courier New"),
+    ("american typewriter", "Courier New"),
+    ("futura", "Century Gothic"),
+    ("palatino", "Palatino Linotype"),
+    ("adobe caslon pro", "Palatino Linotype"),
+    ("adobe garamond pro", "Garamond"),
+    ("baskerville", "Baskerville Old Face"),
+    ("eurostile", "Agency FB"),
+    ("cg omega", "Candara"),
+    ("dejavu sans", "Verdana"),
+    ("skia", "Verdana"),
+    ("lucida grande", "Segoe UI"),
+    ("lucida console", "Consolas"),
+    ("myriad pro", "Segoe UI"),
+    ("segoe condensed", "Tahoma"),
+    ("segoe", "Segoe UI"),
+    ("droid sans", "Segoe UI"),
+    ("proxima nova", "Tahoma"),
+    ("avenir book", "Tw Cen MT"),
+    ("ms sans serif", "Microsoft Sans Serif"),
+];
+
+/// Fonts Word has, with Windows or downloaded when a document names them, besides the ones in
+/// [`SUBSTITUTES`] (lowercase, sorted).
+#[rustfmt::skip]
+const WORD_FONTS: &[&str] = &[
+    "aharoni", "algerian", "angsana new", "angsanaupc", "arial black", "arial rounded mt bold", "avenir next lt pro", "bahnschrift",
+    "bahnschrift light", "barlow", "baskerville old face", "batang", "bebas neue", "bembo", "bierstadt", "bookshelf symbol 7", "browallia new",
+    "candara light", "cascadia code", "cascadia mono", "castellar", "cavolini", "century", "comic sans ms", "corbel light", "cordia new", "cordiaupc",
+    "daunpenh", "david", "dokchampa", "dreaming outloud pro", "dubai", "dubai light", "dubai medium", "eb garamond", "ebrima", "edwardian script itc",
+    "euphemia", "fira sans", "franklin gothic book", "franklin gothic demi", "franklin gothic demi cond", "gabriola", "gadugi", "georgia pro",
+    "gill sans mt", "gill sans nova", "gisha", "goudy old style", "grandview", "haettenschweiler", "impact", "inconsolata", "ink free",
+    "iskoola pota", "javanese text", "karla", "kartika", "khmer ui", "latha", "leelawadee", "leelawadee ui", "leelawadee ui semilight",
+    "lucida bright", "lucida fax", "lucida sans", "lucida sans typewriter", "malgun gothic semilight", "mangal", "marlett", "merriweather",
+    "microsoft himalaya", "microsoft jhenghei light", "microsoft jhenghei ui", "microsoft new tai lue", "microsoft phagspa", "microsoft sans serif",
+    "microsoft tai le", "microsoft uighur", "microsoft yahei light", "microsoft yahei ui", "microsoft yi baiti", "mingliu-extb", "mingliu_hkscs-extb",
+    "miriam", "mongolian baiti", "montserrat", "montserrat light", "moolboran", "ms pgothic", "ms reference sans serif", "ms reference specialty",
+    "ms ui gothic", "mt extra", "mv boli", "myanmar text", "neue haas grotesk text pro", "news gothic mt", "nirmala text", "nirmala ui",
+    "nirmala ui semilight", "noto sans", "noto serif", "nsimsun", "nunito", "nyala", "ocrb", "open sans light", "open sans semibold", "oswald",
+    "papyrus", "perpetua", "playfair display", "pmingliu-extb", "poppins", "pt sans", "pt serif", "raavi", "raleway", "roboto mono", "rockwell",
+    "rockwell nova", "seaford", "segoe fluent icons", "segoe mdl2 assets", "segoe print", "segoe pro", "segoe script", "segoe ui black",
+    "segoe ui emoji", "segoe ui historic", "segoe ui light", "segoe ui semibold", "segoe ui semilight", "segoe ui symbol", "segoe ui variable",
+    "selawik", "shruti", "simplified arabic", "simsun-extb", "sitka text", "skeena", "source code pro", "source sans pro", "source sans pro light",
+    "source sans pro semibold", "source serif pro", "sylfaen", "tenorite", "traditional arabic", "tunga", "tw cen mt", "ubuntu", "univers",
+    "univers condensed", "verdana pro", "vrinda", "work sans", "yu gothic light", "yu gothic medium", "yu gothic ui",
+];
+
+/// Whether Word has `name`, so sets text in it.
+pub fn word_font(name: &str) -> bool {
+    WORD_FONTS.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
+}
+
+/// The font Word sets text in when it doesn't have `name` (measured in Word): by the character set
+/// the font table lists it with, by how the name begins, or by the listed family. Fonts that
+/// aren't listed count as roman ones.
+pub fn stand_in(name: &str, listed: Option<&crate::ListedFont>) -> &'static str {
+    let roman = listed.is_none_or(|f| f.roman);
+    let pick = |serif, sans| if roman { serif } else { sans };
+    let charset = listed.map_or(0, |f| f.charset);
+    match charset {
+        0x80 => return "Yu Gothic",
+        0x81 => return pick("Batang", "Malgun Gothic"),
+        0x86 => return pick("SimSun", "Microsoft YaHei"),
+        0x88 => return pick("PMingLiU", "Microsoft JhengHei"),
+        _ => {}
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some((_, s)) = STAND_INS.iter().find(|(n, _)| lower.starts_with(n)) {
+        return s;
+    }
+    match charset {
+        0xA3 => "Arial",
+        0xB1 => pick("Times New Roman", "Arial"),
+        0xB2 => pick("Calibri", "Arial"),
+        0xDE => pick("Angsana New", "Browallia New"),
+        _ => pick("Cambria", "Calibri"),
+    }
+}
+
 /// Metric-compatible (or closest) substitutes for common document fonts, tried in order.
 pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("calibri", &["Carlito"]),

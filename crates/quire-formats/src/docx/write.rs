@@ -873,7 +873,16 @@ fn write_text_run(rpr: &str, text: &str, clear: Option<[bool; 2]>, out: &mut Str
             buf.clear();
         }
     };
+    let symbols = ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3"].into_iter().find(|f| rpr.contains(&format!("w:ascii=\"{f}\"")));
     for ch in text.chars() {
+        if !ch.is_ascii()
+            && let Some(font) = symbols
+            && let Some(code) = quire_model::symbols::unicode_to_symbol(font, ch)
+        {
+            flush(&mut buf, out);
+            write!(out, "<w:sym w:font=\"{font}\" w:char=\"{:04X}\"/>", code as u32).ok();
+            continue;
+        }
         let el = match ch {
             '\t' => Some("<w:tab/>"),
             LINE_BREAK => Some(match clear {
@@ -2998,11 +3007,16 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     content_overrides.insert(format!("/{styles_path}"), CT_STYLES.into());
     // Imported documents can carry font substitutions without an original DOCX font table.
     // Preserve existing font tables verbatim, including embedded font relationships.
-    if !doc.font_alts.is_empty() && !ctx.rels.iter().any(|r| r.ty == REL_FONT_TABLE) {
+    if !(doc.font_alts.is_empty() && doc.listed_fonts.is_empty()) && !ctx.rels.iter().any(|r| r.ty == REL_FONT_TABLE) {
         let path = format!("{word_dir}/fontTable.xml");
         let mut xml = format!("<w:fonts xmlns:w=\"{W_NS}\">");
-        for (name, alt) in doc.font_alts.iter() {
-            write!(xml, "<w:font w:name=\"{}\"><w:altName w:val=\"{}\"/></w:font>", escape(name), escape(alt)).ok();
+        let alt = |name: &str| doc.font_alts.iter().find(|(n, _)| **n == *name).map(|(_, a)| format!("<w:altName w:val=\"{}\"/>", escape(a))).unwrap_or_default();
+        for f in doc.listed_fonts.iter() {
+            let family = if f.roman { "roman" } else { "swiss" };
+            write!(xml, "<w:font w:name=\"{}\">{}<w:charset w:val=\"{:02X}\"/><w:family w:val=\"{family}\"/></w:font>", escape(&f.name), alt(&f.name), f.charset).ok();
+        }
+        for (name, _) in doc.font_alts.iter().filter(|(n, _)| !doc.listed_fonts.iter().any(|f| f.name == *n)) {
+            write!(xml, "<w:font w:name=\"{}\">{}</w:font>", escape(name), alt(name)).ok();
         }
         xml.push_str("</w:fonts>");
         files.insert(path.clone(), xml.into_bytes());

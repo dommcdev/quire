@@ -297,6 +297,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         if !alts.is_empty() {
             doc.font_alts = Arc::new(alts);
         }
+        let listed = |f: &El| {
+            let charset = f.child("w:charset").and_then(|c| c.val()).and_then(|v| u8::from_str_radix(v, 16).ok()).unwrap_or(0);
+            Some(ListedFont { name: f.attr("w:name")?.into(), roman: f.child("w:family").and_then(|x| x.val()) == Some("roman"), charset })
+        };
+        doc.listed_fonts = Arc::new(ft.children_named("w:font").filter_map(listed).collect());
         let fonts = read_embedded_fonts(&pkg, &ft_path, &ft);
         if !fonts.is_empty() {
             doc.embedded_fonts = Arc::new(fonts);
@@ -2091,7 +2096,14 @@ impl Reader<'_> {
                         c.attr("w:font").and_then(|f| quire_model::symbols::symbol_to_unicode(f, raw)).unwrap_or(raw)
                     });
                     if let Some(ch) = ch {
-                        push_text(p, &ch.to_string(), fields);
+                        match c.attr("w:font") {
+                            // In its own font, whose widths and height it keeps.
+                            Some(font) if !collect && !nested_collect => {
+                                let at = p.len();
+                                p.insert_str(at, &ch.to_string(), &Arc::new(CharProps { fonts: Fonts::all(font), ..(*props).clone() }));
+                            }
+                            _ => push_text(p, &ch.to_string(), fields),
+                        }
                     }
                 }
                 "w:drawing" => {

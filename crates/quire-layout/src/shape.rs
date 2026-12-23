@@ -429,6 +429,9 @@ impl Shaper {
         // one Word has (Word).
         let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
             Some((_, alt)) if !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) => {
+                quire_model::fonts::stand_in(&name, doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name))).to_string()
+            }
             _ => name,
         };
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
