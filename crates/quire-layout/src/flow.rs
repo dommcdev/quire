@@ -2142,7 +2142,11 @@ fn layout_unpaged_impl(
                 }
                 let d = f.dist.map(pt);
                 let ex = Excl { x0: x - d[0], x1: x + tw + d[1], y0: y0 - d[2], y1: y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false };
-                box_excl.push(ex);
+                // Before Word 2013 only the page's text goes around it, not the header's or footer's
+                // own (measured in Word).
+                if !legacy(doc) {
+                    box_excl.push(ex);
+                }
                 if let Some(out) = hf_excl.as_deref_mut() {
                     out.0.push(ex);
                     out.1.push(PlacedFloat { x0: x, y0, x1: x + tw, y1: y0 + th, allow_overlap: true, wrapped: true });
@@ -3317,7 +3321,8 @@ impl<'a> Paginator<'a> {
             if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);
             }
-            let mut fr = hf_frame(if is_footer { 0.0 } else { pt(s.header_dist) });
+            // (A footer is measured away from what's placed on the page above it.)
+            let mut fr = hf_frame(if is_footer { h } else { pt(s.header_dist) });
             if !is_footer {
                 layout_unpaged_excl(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), Some(&fr), &mut tmp, Some(&mut hf_excl))
             } else {
@@ -5667,8 +5672,9 @@ impl<'a> Paginator<'a> {
             {
                 let mut tmp = Vec::new();
                 let page = &self.out.pages[pi];
-                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: 0.0, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
-                // The footer's top depends on its height: measure, then place.
+                let mut fr = Frame { w: page.w, h: page.h, ml: page.margin_left, mr: page.margin_right, mt: page.margin_top, mb: page.margin_bottom, body: page.body, ox: x, oy: page.h, grid: crate::DocGrid::default(), text_frame: None, column: None, even: page.number % 2 == 0 };
+                // The footer's top depends on its height: measure (away from what's placed on the page
+                // above it), then place.
                 let h = layout_unpaged(eng, doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), w, &mut Counter::default(), Some(&pinfo), Some(&fr), &mut tmp);
                 let top = self.out.pages[pi].h - pt(sect.footer_dist) - h;
                 fr.oy = top;
