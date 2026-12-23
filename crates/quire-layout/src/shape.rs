@@ -1725,6 +1725,12 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
             opps.push(j);
         }
     }
+    // Nor does it break in or after a run of spaces with a no-break one in it (measured in Word).
+    let blank = |c: &char| matches!(c, '\u{A0}' | '\u{3000}' | '\u{2000}'..='\u{200A}' | ' ');
+    opps.retain(|&i| {
+        let before = text[..i].chars().rev().take_while(blank).any(|c| c == '\u{A0}');
+        !before && !(text[..i].ends_with([' ', '-']) && text[i..].chars().take_while(blank).any(|c| c == '\u{A0}'))
+    });
     // A tab goes with the text after it: a line breaks before it, not after (measured in Word;
     // a tab that itself runs past the margin still breaks after it, in `break_lines`).
     opps.retain(|&i| !text[..i].ends_with('\t'));
