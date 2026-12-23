@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -32,6 +32,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let langs = settings_xml.as_ref().and_then(|s| s.child("w:themeFontLang"));
         r.theme = read_theme(&x, langs.and_then(|l| l.attr("w:bidi")), langs.and_then(|l| l.attr("w:eastAsia")));
         r.fill_styles = x.find("a:fillStyleLst").cloned();
+        r.effect_styles = x.find("a:effectStyleLst").cloned();
         // Office 2007's line style shades the grey that charts give it (measured in Word).
         if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
             let color = if l.find("a:shade").is_some() { 0x868686FF } else { 0x000000FF };
@@ -685,6 +686,8 @@ struct Reader<'a> {
     hf_parts: HashMap<String, u32>,
     theme: Theme,
     fill_styles: Option<El>,
+    /// The theme's effect styles (`a:effectStyleLst`).
+    effect_styles: Option<El>,
     /// The line of a chart's parts that have none of their own, by the theme.
     chart_line: Option<(u32, f32)>,
     /// Written by Word 2007, whose charts leave out other defaults.
@@ -3421,7 +3424,7 @@ impl Reader<'_> {
                 adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
             }
             adjust.on_side = self.turns && on_side(adjust.rot);
-            adjust.shadow = self.dml_outer_shadow(Some(sp_pr));
+            adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
             if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
                 adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
             }
@@ -3854,16 +3857,24 @@ impl Reader<'_> {
             eff.head_end = arrow("a:headEnd");
             eff.tail_end = arrow("a:tailEnd");
         }
-        eff.shadow = self.dml_outer_shadow(Some(p));
-        eff.glow = p.child("a:effectLst").and_then(|e| e.child("a:glow")).and_then(|g| {
-            Some((g.int("rad").unwrap_or(0) as f32 / 12_700.0, self.dml_color(g, None)?))
-        });
+        // Effects of its own, even none, replace those of the theme's one-based style; numbers past
+        // the last one mean that (measured in Word).
+        let themed = || {
+            let r = style?.child("a:effectRef")?;
+            let idx = usize::try_from(r.int("idx")?).ok()?.checked_sub(1)?;
+            let styles: Vec<&El> = self.effect_styles.as_ref()?.children_named("a:effectStyle").collect();
+            Some((styles.get(idx).or(styles.last())?.child("a:effectLst")?, Some(self.dml_color(r, None).unwrap_or(0x0000_00FF))))
+        };
+        if let Some((list, placeholder)) = p.child("a:effectLst").map(|l| (l, None)).or_else(themed) {
+            eff.shadow = self.dml_outer_shadow(list, placeholder);
+            eff.glow = list.child("a:glow").and_then(|g| Some((g.int("rad").unwrap_or(0) as f32 / 12_700.0, self.dml_color(g, placeholder)?)));
+        }
         eff
     }
 
-    /// DrawingML outer drop shadow (`a:effectLst/a:outerShdw`).
-    fn dml_outer_shadow(&self, sp_pr: Option<&El>) -> Option<ShapeShadow> {
-        let sh = sp_pr?.child("a:effectLst")?.child("a:outerShdw")?;
+    /// The outer drop shadow (`a:outerShdw`) of an `a:effectLst`.
+    fn dml_outer_shadow(&self, effects: &El, placeholder: Option<u32>) -> Option<ShapeShadow> {
+        let sh = effects.child("a:outerShdw")?;
         let dist = sh.int("dist").unwrap_or(0) as f32 / 12_700.0;
         let dir = (sh.int("dir").unwrap_or(0) as f32 / 60_000.0).to_radians();
         let [sx, sy] = ["sx", "sy"].map(|k| sh.int(k).unwrap_or(100_000) as f32 / 100_000.0);
@@ -3871,7 +3882,7 @@ impl Reader<'_> {
         let turns = !matches!(sh.attr("rotWithShape"), Some("0" | "false"));
         let (ax, ay) = rect_align(sh.attr("algn"));
         let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
-        let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
+        let col = self.dml_color(sh, placeholder).unwrap_or(0x0000_0055);
         Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, recede: [0.0; 2], turns, outline: true })
     }
 
