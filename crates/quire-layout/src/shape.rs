@@ -1043,7 +1043,7 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
-        mark_breaks(&para.text, &mut clusters);
+        mark_breaks(&para.text, &mut clusters, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -1820,8 +1820,9 @@ fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
     s.replace_range(range, &out);
 }
 
-/// Line-break opportunities (UAX #14) at cluster starts.
-fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
+/// Line-break opportunities (UAX #14) at cluster starts. Objects that are `nothing` in the line
+/// don't come between letters.
+fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> bool) {
     if clusters.is_empty() {
         return;
     }
@@ -1869,11 +1870,14 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster]) {
             opps.push(i);
         }
     }
-    // Images may break on either side.
-    for (i, ch) in text.char_indices() {
-        if ch == OBJ {
+    // Images may break on either side, but the anchor of a floating one doesn't break a word
+    // (measured in Word).
+    for (n, (i, _)) in text.char_indices().filter(|c| c.1 == OBJ).enumerate() {
+        let after = i + OBJ.len_utf8();
+        if !nothing(n) {
+            opps.extend([i, after]);
+        } else if text[..i].ends_with(cjk) || text[after..].starts_with(cjk) {
             opps.push(i);
-            opps.push(i + ch.len_utf8());
         }
     }
     opps.sort_unstable();

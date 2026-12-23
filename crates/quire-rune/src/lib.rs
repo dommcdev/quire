@@ -382,13 +382,8 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                     let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
-                    if let Some(sh) = adjust.shadow {
-                        let (sx, sy, sw, sh_h) = sh.rect(ix, iy, iw, ih);
-                        if sw > 0.1 && sh_h > 0.1 && (sh.color & 0xFF) > 0 {
-                            images.push(rect(sx, sy, sw, sh_h, rgba(sh.color), k).inert());
-                        }
-                    }
-                    images.push(cropped_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
+                    picture_shadow_els(adjust, ix, iy, iw, ih, k, images);
+                    images.push(turned_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
                     images.extend(picture_outline_el(adjust, ix, iy, iw, ih, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
@@ -454,22 +449,9 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                 }
             }
             Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
-                if let Some(sh) = adjust.shadow {
-                    let (sx, sy, sw, sh_h) = sh.rect(*x, *y, *w, *h);
-                    if sw > 0.1 && sh_h > 0.1 && (sh.color & 0xFF) > 0 {
-                        let s_el = rect(sx, sy, sw, sh_h, rgba(sh.color), k).inert();
-                        if *f { front.push(s_el) } else { images.push(s_el) }
-                    }
-                }
-                let mut e = cropped_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k);
-                // Turned and mirrored about its centre: a box centred there turns it.
-                if adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v {
-                    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-                    let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
-                    e = el().absolute(0.0, 0.0).size(2.0 * cx * k, 2.0 * cy * k).rotate(adjust.rot.to_radians()).scale_xy(sx, sy).children(vec![e]).inert();
-                }
+                picture_shadow_els(adjust, *x, *y, *w, *h, k, if *f { &mut front } else { &mut images });
                 let target = if *f { &mut front } else { &mut images };
-                target.push(e);
+                target.push(turned_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k));
                 target.extend(picture_outline_el(adjust, *x, *y, *w, *h, k));
             }
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
@@ -545,6 +527,32 @@ fn compound<'a>(outlines: impl Iterator<Item = &'a [[f32; 2]]>) -> rune::Path {
     path
 }
 
+/// The shadow and glow behind a part whose box is `(px, py, pw, ph)`.
+#[allow(clippy::too_many_arguments)]
+fn shadow_els(part: &ShapePart, px: f32, py: f32, pw: f32, ph: f32, k: f32, out: &mut Vec<El>) {
+    let lw = (part.line_w * k).max(0.75);
+    // Drop shadow behind the shape.
+    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
+        let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
+        let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
+        let mut cast = rune::Shape::new();
+        for path in quire_layout::halo::shadow_paths(part, &shadow, pw * k, ph * k, k) {
+            let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
+            for c in &path {
+                if c.stroke && part.line.is_some() && (shadow.outline || !fill(c)) {
+                    cast = cast.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(color | 0xFF));
+                }
+            }
+            cast = cast.fill_path_with(&compound(path.iter().filter(|c| fill(c)).map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(color | 0xFF));
+        }
+        // The fill's and the outline's are one: they don't darken each other.
+        out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(cast).opacity((color & 0xFF) as f32 / 255.0).inert());
+    }
+    for halo in &quire_layout::halo::halos(part, pw, ph) {
+        out.extend(halo_el(halo, px, py, k));
+    }
+}
+
 /// A drawing's parts: filled and stroked outlines, and pictures.
 #[allow(clippy::too_many_arguments)]
 fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
@@ -554,27 +562,7 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
         let mut sh = rune::Shape::new();
         let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
         let lw = (part.line_w * k).max(0.75);
-        // Drop shadow behind the shape.
-        if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
-            let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
-            let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
-            let mut cast = rune::Shape::new();
-            for path in quire_layout::halo::shadow_paths(part, &shadow, pw * k, ph * k, k) {
-                let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
-                for c in &path {
-                    if c.stroke && part.line.is_some() && (shadow.outline || !fill(c)) {
-                        cast = cast.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(color | 0xFF));
-                    }
-                }
-                cast = cast.fill_path_with(&compound(path.iter().filter(|c| fill(c)).map(|c| &c.points[..])), rune::FillRule::EvenOdd, rgba(color | 0xFF));
-            }
-            // The fill's and the outline's are one: they don't darken each other.
-            out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(cast).opacity((color & 0xFF) as f32 / 255.0).inert());
-        }
-        let halos = quire_layout::halo::halos(part, pw, ph);
-        for halo in &halos {
-            out.extend(halo_el(halo, px, py, k));
-        }
+        shadow_els(part, px, py, pw, ph, k, out);
         if let Some(media) = &part.image {
             out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
@@ -635,7 +623,17 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         }
         _ => {
             let [l, t, r, b] = fill.inset;
-            cropped_image_el(host, media, fw * l, fh * t, fw * (1.0 - l - r), fh * (1.0 - t - b), fill.crop, &ImageAdjust::default(), k)
+            // Cut to the shape: what of the picture is in the shape's own box is its crop.
+            if let Some(shape) = PictureShape::new(part.geom.clone()).filter(|_| !fill.upright)
+                && (fill.crop == [0.0; 4] || fill.inset.iter().all(|v| *v <= 0.0))
+            {
+                let (px, py, pw, ph) = Image::uncropped(fill.crop, l, t, (1.0 - l - r).max(0.01), (1.0 - t - b).max(0.01));
+                let crop = [-px / pw, -py / ph, (px + pw - 1.0) / pw, (py + ph - 1.0) / ph];
+                let adjust = ImageAdjust { shape: Some(shape), ..Default::default() };
+                cropped_image_el(host, media, 0.0, 0.0, fw, fh, crop, &adjust, k)
+            } else {
+                cropped_image_el(host, media, fw * l, fh * t, fw * (1.0 - l - r), fh * (1.0 - t - b), fill.crop, &ImageAdjust::default(), k)
+            }
         }
     };
     el().absolute((x + fx) * k, (y + fy) * k)
@@ -646,13 +644,26 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         .rotate(rot.to_radians())
 }
 
+/// The shadow of a picture in `(x, y, w, h)`.
+fn picture_shadow_els(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
+    if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
+        shadow_els(&part, x, y, w, h, k, out);
+    } else if let Some(sh) = adjust.shadow {
+        let (sx, sy, sw, sh_h) = sh.rect(x, y, w, h);
+        if sw > 0.1 && sh_h > 0.1 && (sh.color & 0xFF) > 0 {
+            out.push(rect(sx, sy, sw, sh_h, rgba(sh.color), k).inert());
+        }
+    }
+}
+
 /// The line around a picture in `(x, y, w, h)`.
 fn picture_outline_el(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32) -> Option<El> {
     let (o, lines, closed) = quire_layout::geom::picture_outline(adjust, x, y, w, h)?;
     let mut sh = rune::Shape::new();
     for line in lines {
         let pts = line.iter().map(|p| [(p[0] - x) * k, (p[1] - y) * k]).collect::<Vec<_>>();
-        sh = sh.stroke_with(pts, closed, (o.width * k).max(0.5), rune::LineCap::Butt, rgba(o.color));
+        let style = rune::StrokeStyle::new().with_cap(rune::LineCap::Butt).with_join(rune::LineJoin::Round);
+        sh = sh.stroke_styled(pts, closed, (o.width * k).max(0.5), style, rgba(o.color));
     }
     Some(el().absolute(x * k, y * k).size(w * k, h * k).shape(sh).inert())
 }
@@ -678,6 +689,9 @@ pub fn image_el(host: &dyn Host, media: &Arc<str>, adjust: Option<&ImageAdjust>,
 /// and see-through as `adjust` says.
 #[allow(clippy::too_many_arguments)]
 pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    // One in a shape has its pixels cut to it, by its box's proportions.
+    let cut = adjust.shape.is_some().then(|| ImageAdjust { cut: Some(((w / h.max(0.01) * 100.0).round() / 100.0, crop)), ..*adjust });
+    let adjust = cut.as_ref().unwrap_or(adjust);
     let e = if crop.iter().all(|c| c.abs() <= 1e-4) {
         image_el(host, media, Some(adjust), x, y, w, h, k)
     } else {
@@ -685,6 +699,19 @@ pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f3
         el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(host, media, Some(adjust), fx - x, fy - y, fw, fh, k))
     };
     if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+}
+
+/// A picture as [`cropped_image_el`], turned and mirrored about its centre.
+#[allow(clippy::too_many_arguments)]
+fn turned_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    let e = cropped_image_el(host, media, x, y, w, h, crop, adjust, k);
+    if adjust.rot.abs() <= 1e-3 && !adjust.flip_h && !adjust.flip_v {
+        return e;
+    }
+    // A box centred there turns it.
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
+    el().absolute(0.0, 0.0).size(2.0 * cx * k, 2.0 * cy * k).rotate(adjust.rot.to_radians()).scale_xy(sx, sy).children(vec![e]).inert()
 }
 
 /// A page's content at scale `k` (points to pixels): page colour, headers and footers, body.

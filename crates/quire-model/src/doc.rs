@@ -465,6 +465,13 @@ pub enum Geom {
     Paths(Vec<(f32, f32, Arc<str>, bool, bool)>),
 }
 
+impl Geom {
+    /// Whether it's just its box.
+    pub fn is_box(&self) -> bool {
+        matches!(self, Geom::Preset(name, _) if &**name == "rect")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub media: Arc<str>,
@@ -509,6 +516,40 @@ pub struct ImageAdjust {
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
     pub outline: Option<PictureOutline>,
+    /// The shape the picture is cut to, where it isn't its box.
+    pub shape: Option<PictureShape>,
+    /// Where the pixels themselves are cut to `shape`: how many times as wide as high the box is,
+    /// and the picture's crop.
+    pub cut: Option<(f32, [f32; 4])>,
+}
+
+/// The shape a picture is cut to. Alike ones are one, kept for good, so that it's as light as the
+/// rest of a picture's settings; documents have a few at most.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureShape(&'static Geom);
+
+impl PictureShape {
+    /// `None` for a plain box.
+    pub fn new(geom: Geom) -> Option<PictureShape> {
+        static KEPT: std::sync::Mutex<Vec<&'static Geom>> = std::sync::Mutex::new(Vec::new());
+        if geom.is_box() {
+            return None;
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        let same = kept.iter().copied().find(|g| **g == geom);
+        Some(PictureShape(same.unwrap_or_else(|| {
+            let geom = Box::leak(Box::new(geom));
+            kept.push(geom);
+            geom
+        })))
+    }
+}
+
+impl std::ops::Deref for PictureShape {
+    type Target = Geom;
+    fn deref(&self) -> &Geom {
+        self.0
+    }
 }
 
 /// A line around a picture (`pic:spPr/a:ln`), just outside it (measured in Word).
@@ -527,9 +568,9 @@ impl ImageAdjust {
         self.transparency.abs() < 1e-4 && !self.recolors()
     }
 
-    /// Whether it changes the colours (anything but transparency).
+    /// Whether it changes the pixels (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.cut.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -582,7 +623,8 @@ impl ImageAdjust {
 
     /// A short key telling adjustments apart (for caches).
     pub fn key(&self) -> String {
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
+        let cut = self.cut.map(|c| (c, &self.shape));
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
     }
 }
 
@@ -764,6 +806,7 @@ pub enum AnchorRel {
     /// `EndMargin` on odd pages and `StartMargin` on even ones.
     OutsideMargin,
     Column,
+    /// Across the page, the character the anchor is at.
     Paragraph,
     /// The top of the line the anchor is in.
     Line,

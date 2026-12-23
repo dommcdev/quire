@@ -936,7 +936,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\">{effects}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
-            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{outline}</pic:spPr>",
+            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{shape}{outline}</pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
         cx = img.cx,
@@ -945,6 +945,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         alt = alt,
         rid = rid,
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
+        shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g)),
         room = match img.adjust.outline {
             Some(_) => {
                 let [l, t, r, b] = img.adjust.pad.map(units::pt_to_emu);
@@ -1087,7 +1088,7 @@ fn patch_anchor(e: &mut El, a: &Anchor) {
         Some("insideMargin") => AnchorRel::InsideMargin,
         Some("outsideMargin") => AnchorRel::OutsideMargin,
         Some("margin") => AnchorRel::Margin,
-        Some("paragraph") => AnchorRel::Paragraph,
+        Some("paragraph" | "character") => AnchorRel::Paragraph,
         Some("line") => AnchorRel::Line,
         _ => if horiz { AnchorRel::Column } else { AnchorRel::Paragraph },
     };
@@ -2553,7 +2554,8 @@ fn rel_from_h(r: AnchorRel) -> &'static str {
         AnchorRel::OutsideMargin => "outsideMargin",
         AnchorRel::Page => "page",
         AnchorRel::Margin => "margin",
-        AnchorRel::Column | AnchorRel::Paragraph | AnchorRel::Line => "column",
+        AnchorRel::Column => "column",
+        AnchorRel::Paragraph | AnchorRel::Line => "character",
     }
 }
 

@@ -551,6 +551,10 @@ pub(crate) struct Outside {
     /// Its place counts from the top of its row, whichever paragraph it's in (measured in Word),
     /// or else from the page's.
     by_row: bool,
+    /// Its place counts from the left of the text column.
+    by_column: bool,
+    /// How far up and down it and its effects reach, if that has to stay on the page.
+    stays: Option<[f32; 2]>,
     behind: bool,
 }
 
@@ -1164,7 +1168,24 @@ fn floating_images(
         let outside = cell.is_some() && in_cell_box.is_none() && eng.outside.is_some();
         let marks = (out.len(), excl.len(), placed.len());
         let (top, para_top) = if outside { (0.0, 0.0) } else { (top, top - before_up) };
-        let (rx0, mut rx1) = if let Some(cw) = in_cell_box {
+        let (rx0, mut rx1) = if a.rel_x == AnchorRel::Paragraph {
+            // The left of the character before the anchor on its line, or for VML of the one after
+            // it (measured in Word).
+            let floats = |i: usize| para.object_index(i).and_then(|k| para.objects.get(k)).is_some_and(|o| match o {
+                Inline::Image(o) => o.anchor.is_some(),
+                Inline::Shape(o) => o.anchor.is_some(),
+                _ => false,
+            });
+            let vml = matches!(obj, Inline::Shape(d) if d.is_vml());
+            let before = para.text[..off].char_indices().rev().map(|(i, _)| i).find(|&i| !floats(i)).filter(|_| !vml);
+            let pl = eng.para_layout(doc, para, col.1, None, None);
+            let x = if in_cell_box.is_some() { fr.ox } else { col.0 } + {
+                let line = pl.line_of(off);
+                let start = pl.lines.get(line).map_or(0, |l| l.bytes.start as usize);
+                pl.caret_x(line, before.unwrap_or(if vml { off } else { 0 }).max(start))
+            };
+            (x, x)
+        } else if let Some(cw) = in_cell_box {
             // Per [MS-OI29500], `layoutInCell="1"` constrains Page/Margin/Column/Paragraph
             // horizontal references to the enclosing table cell box. The areas outside the
             // margins have no width there: they are its edges (measured in Word).
@@ -1211,7 +1232,7 @@ fn floating_images(
         // Before Word 2013 an offset from the column counts from where the anchor paragraph's
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
         let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
-        let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) {
+        let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
             let mut left = rx0;
             loop {
                 let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
@@ -1304,12 +1325,13 @@ fn floating_images(
             // page; from Word 2013 on, only offset from a body paragraph or line, and then in the
             // text area, unless taller than it (measured in Word).
             let within = |v: f32, lo: f32, hi: f32| if hi >= lo { v.clamp(lo, hi) } else { v };
-            if legacy && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+            if legacy && a.align_x.is_none() && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) {
                 x = x.min(fr.w - w - pad[2]).max(pad[0]);
             }
             let (top, bottom) = if legacy { (0.0, fr.h) } else { fr.body };
             let offset = a.align_y.is_none() && (a.rel_y == AnchorRel::Paragraph || (!legacy && a.rel_y == AnchorRel::Line));
-            if offset && (legacy || matches!(story, Story::Body)) {
+            // (Those placed with their row are kept on it once that's known.)
+            if offset && !outside && (legacy || matches!(story, Story::Body)) {
                 y = within(y, top + pad[1], bottom - h - pad[3]);
             }
         }
@@ -1395,6 +1417,8 @@ fn floating_images(
                 items: out.drain(marks.0..).map(|it| offset(&it, fr.ox, fr.oy)).collect(),
                 excl: excl.drain(marks.1..).collect(),
                 by_row: !matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin),
+                by_column: a.rel_x == AnchorRel::Column,
+                stays: (a.wrap != Wrap::None && a.align_y.is_none() && a.rel_y == AnchorRel::Paragraph).then_some([y - pad[1], y + h + pad[3]]),
                 behind: a.behind,
             });
         }
@@ -2366,15 +2390,16 @@ fn layout_unpaged_impl(
 }
 
 /// Whether an object anchored in a table cell is placed against that cell. From Word 2013 on it
-/// always is: `layoutInCell="0"` only counts in older documents (measured in Word).
+/// always is: `layoutInCell="0"` only counts in older documents, and not for one placed by its
+/// character or line (measured in Word).
 fn in_cell(doc: &Document, a: &Anchor) -> bool {
-    a.layout_in_cell || (doc.settings.compat_mode >= 15 && !doc.settings.no_compat_mode)
+    a.layout_in_cell || a.rel_x == AnchorRel::Paragraph || a.rel_y == AnchorRel::Line || (doc.settings.compat_mode >= 15 && !doc.settings.no_compat_mode)
 }
 
 // Before Word 2013 an object outside cell layout uses the page column
 // even when anchored in the second or a subsequent cell.
 fn legacy_column_anchor(doc: &Document, a: &Anchor) -> bool {
-    !a.layout_in_cell && matches!(a.rel_x, AnchorRel::Column | AnchorRel::Paragraph) && legacy(doc)
+    !in_cell(doc, a) && a.rel_x == AnchorRel::Column
 }
 
 /// Cell content moves with the row, except on axes already resolved against
@@ -5061,7 +5086,7 @@ impl<'a> Paginator<'a> {
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
         eng.column = self.col_w;
-        eng.outside = (t.props.float.is_none() && legacy(doc)).then(Vec::new);
+        eng.outside = legacy(doc).then(Vec::new);
         let mut tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         eng.outside = None;
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
@@ -5073,7 +5098,7 @@ impl<'a> Paginator<'a> {
         if let Some(f) = &tl.float
             && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
-            self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale);
+            self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale, outside);
             return;
         }
         // Where the table is now: beside a wrapped object, it's moved to its right.
@@ -5408,12 +5433,16 @@ impl<'a> Paginator<'a> {
             return over;
         }
         let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
+        let page_h = self.out.pages.last().map_or(f32::MAX, |p| p.h);
         for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
             // They go to the next page with their row.
             if top + tl.rows[k].height > self.bottom + EPS && !(k == ri && self.at_top) {
                 break;
             }
-            let by = |o: &Outside| if o.by_row { top } else { 0.0 };
+            let by = |o: &Outside| match o.stays {
+                Some([y0, y1]) => top.min(page_h - y1).max(-y0),
+                None => if o.by_row { top } else { 0.0 },
+            };
             for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
                 let dy = by(&o);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
@@ -5538,7 +5567,7 @@ impl<'a> Paginator<'a> {
     /// the text after it wraps around it. Respects `w:dontBreakWrappedTables`: when false (modern
     /// Word default), multi-row floating tables overflowing the page split across pages; when true,
     /// the whole table moves to the next page instead of splitting.
-    fn place_floating_table(&mut self, eng: &mut Engine, tl: &crate::table::TableOut, f: &TableFloat, no_overlap: bool, path: Path, grid_scale: f32) {
+    fn place_floating_table(&mut self, eng: &mut Engine, tl: &crate::table::TableOut, f: &TableFloat, no_overlap: bool, path: Path, grid_scale: f32, outside: Vec<Vec<Outside>>) {
         let pt = units::twips_to_pt;
         let width = tl.edges.last().copied().unwrap_or(0.0);
         let height: f32 = tl.rows.iter().map(|r| r.height).sum();
@@ -5635,6 +5664,21 @@ impl<'a> Paginator<'a> {
         if let Some(raised) = self.raised(block) {
             y0 = raised.at.1;
         }
+        // Before Word 2013 objects placed outside its cells go as far from the page's top as it is
+        // from its anchor's, whichever row they're in, and from its left (measured in Word).
+        let place_outside = |s: &mut Self, objects: &[Outside], top: f32, over: &mut Vec<Item>| {
+            for o in objects {
+                let (dx, dy) = (if o.by_column { x - tl.float_shift - s.col_x } else { 0.0 }, if o.by_row { (top - s.y).max(0.0) } else { 0.0 });
+                let moved = o.items.iter().map(|it| offset(it, dx, dy));
+                if o.behind {
+                    moved.for_each(|it| s.push(it));
+                } else {
+                    over.extend(moved);
+                }
+                s.excl.extend(o.excl.iter().map(|e| Excl { x0: e.x0 + dx, x1: e.x1 + dx, y0: e.y0 + dy, y1: e.y1 + dy, ..*e }));
+            }
+        };
+        let mut over = Vec::new();
         // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
         // rows together even when they extend into the bottom margin, splitting remaining rows onto
         // the next page; text-anchored tables and Word 2013+ split at `self.bottom`.
@@ -5649,13 +5693,15 @@ impl<'a> Paginator<'a> {
             };
         if !can_split {
             let mut y = y0;
-            for row in &tl.rows {
+            for (row, objects) in tl.rows.iter().zip(&outside) {
+                place_outside(self, objects, y0, &mut over);
                 for it in &row.items {
                     let it = table_offset(self.doc, it, x, y);
                     self.push(it);
                 }
                 y += row.height;
             }
+            over.into_iter().for_each(|it| self.push(it));
             self.wrap_around(block, (x, y0), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
             self.placed_others.push(PlacedFloat { x0: x, y0, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
             let pg = self.page_no();
@@ -5679,6 +5725,7 @@ impl<'a> Paginator<'a> {
                 placed_any && y + row.height + row.closing() > self.bottom + EPS
             };
             if split_here {
+                std::mem::take(&mut over).into_iter().for_each(|it| self.push(it));
                 self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
@@ -5718,12 +5765,14 @@ impl<'a> Paginator<'a> {
                     row = &opened;
                 }
             }
+            place_outside(self, &outside[ri], seg_top, &mut over);
             for it in &row.items {
                 self.push(table_offset(self.doc, it, x, y));
             }
             y += row.height;
             placed_any = true;
         }
+        over.into_iter().for_each(|it| self.push(it));
         self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
         self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         let pg = self.page_no();
