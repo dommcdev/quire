@@ -138,6 +138,10 @@ pub struct Cluster {
     /// Word-compatible ascent/descent in points (shift applied).
     pub ascent: f32,
     pub descent: f32,
+    /// The room before it when it follows a cluster of another script on its line, and whether
+    /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
+    pub gap: f32,
+    pub digit_gap: bool,
 }
 
 /// A glyph's outlines as path data, each point moved to its `place`, with edges longer than `bend`
@@ -924,6 +928,13 @@ impl Shaper {
                             } else {
                                 metrics.descent * size - st.raise - marker_shift.min(0.0)
                             },
+                            // Room after it, until its neighbours are known.
+                            gap: match script_of(ch) {
+                                Script::EastAsian => 0.25 * size * st.scale_x + st.letter_spacing / 4.0,
+                                Script::Letter | Script::Digit => (metrics.avg_width / 2.0 * size + st.letter_spacing / 4.0) * st.scale_x,
+                                Script::Other => 0.0,
+                            },
+                            digit_gap: false,
                         });
                     }
                 }
@@ -1050,6 +1061,7 @@ impl Shaper {
             }
             clusters = out;
         }
+        self.space_scripts(&text, &objects, &styles, &mut clusters);
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
@@ -1074,6 +1086,41 @@ impl Shaper {
             mark_ascent,
             mark_descent,
             mark_style,
+        }
+    }
+
+    /// Turns each cluster's room after it into the room before the next one where East Asian
+    /// letters meet Western ones or digits: half the average width of the first one's font, a
+    /// quarter of an em for East Asian ones, and a quarter of its letter spacing (measured in Word).
+    fn space_scripts(&mut self, text: &str, objects: &[ObjBox], styles: &[DrawStyle], clusters: &mut [Cluster]) {
+        let mut before = (Script::Other, 0.0);
+        let any = text.chars().any(|c| script_of(c) == Script::EastAsian);
+        for c in clusters {
+            let after = std::mem::take(&mut c.gap);
+            if !any || styles[c.style as usize].hidden || c.adv == 0.0 {
+                continue;
+            }
+            let (first, last, room) = match c.kind {
+                Kind::Text => {
+                    let mut chars = text[c.start as usize..c.end as usize].chars();
+                    let first = chars.next().map_or(Script::Other, script_of);
+                    (first, first, after)
+                }
+                Kind::Object(k) => match objects.get(k as usize) {
+                    Some(ObjBox::Text { text, style, .. }) => {
+                        let of = |ch: Option<char>| ch.map_or(Script::Other, script_of);
+                        (of(text.chars().next()), of(text.chars().next_back()), 0.25 * styles[*style as usize].size)
+                    }
+                    _ => (Script::Other, Script::Other, 0.0),
+                },
+                _ => (Script::Other, Script::Other, 0.0),
+            };
+            let meet = |a: Script, b: Script| a == Script::EastAsian && matches!(b, Script::Letter | Script::Digit);
+            if meet(before.0, first) || meet(first, before.0) {
+                c.gap = f32::max(before.1, 0.0);
+                c.digit_gap = before.0 == Script::Digit || first == Script::Digit;
+            }
+            before = (last, room);
         }
     }
 
@@ -1891,6 +1938,26 @@ fn family_stack(primary: &'static str) -> FontFamily<'static> {
     v.push(FontFamilyName::named(primary));
     v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
     FontFamily::List(std::borrow::Cow::Owned(v))
+}
+
+/// What `w:autoSpaceDE` and `w:autoSpaceDN` take a character for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Script {
+    EastAsian,
+    Letter,
+    Digit,
+    Other,
+}
+
+/// Punctuation, symbols and full-width forms are none of them (measured in Word).
+fn script_of(ch: char) -> Script {
+    match ch {
+        '0'..='9' => Script::Digit,
+        '\u{1100}'..='\u{11FF}' | '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{3105}'..='\u{312F}' | '\u{3131}'..='\u{318E}' | '\u{3300}'..='\u{33FF}'
+        | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FF66}'..='\u{FF6F}' | '\u{FF71}'..='\u{FF9D}' => Script::EastAsian,
+        '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
+        _ => Script::Other,
+    }
 }
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and

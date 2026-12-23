@@ -371,6 +371,8 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
     onoff("w:suppressAutoHyphens", p.suppress_auto_hyphens, &mut k);
     onoff("w:bidi", p.bidi, &mut k);
     onoff("w:snapToGrid", p.snap_to_grid, &mut k);
+    onoff("w:autoSpaceDE", p.auto_space_de, &mut k);
+    onoff("w:autoSpaceDN", p.auto_space_dn, &mut k);
     if p.space_before.is_some() || p.space_after.is_some() || p.line.is_some() || p.before_auto.is_some() || p.after_auto.is_some() {
         let mut s = String::from("<w:spacing");
         if let Some(b) = p.space_before {

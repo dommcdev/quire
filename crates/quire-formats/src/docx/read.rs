@@ -1236,7 +1236,7 @@ impl Reader<'_> {
         let mut sect = None;
         const KNOWN: &[&str] = &[
             "w:pStyle", "w:jc", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
-            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
+            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
         ];
         for e in ppr.elements() {
             match e.name.as_str() {
@@ -1282,6 +1282,8 @@ impl Reader<'_> {
                 "w:suppressLineNumbers" => p.suppress_line_numbers = Some(e.on()),
                 "w:suppressAutoHyphens" => p.suppress_auto_hyphens = Some(e.on()),
                 "w:snapToGrid" => p.snap_to_grid = Some(e.on()),
+                "w:autoSpaceDE" => p.auto_space_de = Some(e.on()),
+                "w:autoSpaceDN" => p.auto_space_dn = Some(e.on()),
                 "w:numPr" => {
                     let id = e.child("w:numId").and_then(|n| n.int("w:val"));
                     let lvl = e.child("w:ilvl").and_then(|n| n.int("w:val")).unwrap_or(0);

@@ -73,6 +73,13 @@ pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>
     if let Some((a, d)) = vertical(key) {
         (m.ascent, m.descent, m.bare_ascent) = (a, d, a);
     }
+    // (Measured in Word.)
+    m.avg_width = match key {
+        Some("cambria") => 0.624,
+        Some("tahoma") => 0.44,
+        Some("segoe ui") => 0.54,
+        _ => m.avg_width,
+    };
     m
 }
 
