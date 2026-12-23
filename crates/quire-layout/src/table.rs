@@ -224,7 +224,7 @@ impl RowOut {
         let by = p.open_w - p.top_w;
         // What reaches the row's top still does.
         let moved = |it: &Item| match it {
-            Item::Rect { x, y, w, h, color } if *y < 0.01 => Item::Rect { x: *x, y: *y, w: *w, h: h + by, color: *color },
+            Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if *y < 0.01 => it.reshaped(*x, *y, *w, h + by),
             Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
             it => table_offset(doc, it, 0.0, by),
         };
@@ -359,7 +359,7 @@ fn cell_cond(conds: &[TableCond], look: &Look, bands: [usize; 2], row: (usize, u
             out.chars.merge_from(&c.chars);
             out.para.merge_from(&c.para);
             if c.shading.is_some() {
-                out.shading = c.shading;
+                (out.shading, out.shade_pattern) = (c.shading, c.shade_pattern);
             }
             // A part's own borders go around it, its inside ones between its cells.
             let (b, dst) = (&c.borders, &mut out.borders);
@@ -446,7 +446,7 @@ fn chars_under_style(styles: &StyleSheet, para: Option<&str>, run_style: Option<
             })*
         };
     }
-    clear_if_styled!(size, underline, underline_color, vert_align, color, highlight, shading, border, spacing, scale, kern, rtl, position, lang);
+    clear_if_styled!(size, underline, underline_color, vert_align, color, highlight, shading, shade_pattern, border, spacing, scale, kern, rtl, position, lang);
     if style.fonts.ascii.is_some() {
         out.fonts.ascii = None;
     }
@@ -815,6 +815,7 @@ fn layout_table_inner(
             let (cond, styled) = &styled[ri][ci];
             let blocks = styled.as_deref().unwrap_or(&cell.blocks);
             let shading = cell.props.shading.or(cond.shading).flatten();
+            let shade_pattern = if cell.props.shading.is_some() { cell.props.shade_pattern } else { cond.shade_pattern };
             eng.shaper.ground = shading.or(ground);
             if cell.props.v_merge != VMerge::Continue {
                 let mut prefix = path.clone();
@@ -903,6 +904,7 @@ fn layout_table_inner(
                 text_dir: cell.props.text_dir,
                 turned,
                 shading,
+                shade_pattern,
                 borders: Borders {
                     top: cell.props.borders.top.or(cond.borders.top),
                     left: cell.props.borders.left.or(cond.borders.left),
@@ -1061,7 +1063,7 @@ fn layout_table_inner(
                     } else {
                         (x0, 0.0, x1 - x0, span_h)
                     };
-                    items.push(Item::Rect { x: sx, y: sy, w: sw, h: sh, color: s });
+                    items.push(Item::shading(sx, sy, sw, sh, s, c.shade_pattern));
                     hold(items.len() - 1..items.len(), Fit::Fill);
                 }
                 if let Some((before, own, _)) = &c.turned {
@@ -1414,6 +1416,7 @@ struct CellOut {
     /// before it, its blocks where the table style changes them, and its tallest line.
     turned: Option<(Counter, Option<Vec<Block>>, f32)>,
     shading: Option<Rgb>,
+    shade_pattern: Option<ShadePattern>,
     borders: Borders,
     diag_down: Option<Border>,
     diag_up: Option<Border>,

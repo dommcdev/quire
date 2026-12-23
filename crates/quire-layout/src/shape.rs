@@ -83,6 +83,7 @@ pub struct DrawStyle {
     pub highlight: Option<Rgb>,
     /// `highlight` is the run's shading.
     pub shaded: bool,
+    pub shade_pattern: Option<ShadePattern>,
     /// Baseline shift in points, positive raises.
     pub shift: f32,
     /// Size before super/subscript reduction, used for line metrics.
@@ -540,6 +541,7 @@ impl Shaper {
             dstrike: c.dstrike.unwrap_or(false),
             highlight,
             shaded: !matches!(c.highlight, Some(Highlight::Rgb(_))) && c.shading.is_some(),
+            shade_pattern: c.shade_pattern,
             shift,
             line_size: full,
             raise,

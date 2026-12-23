@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quire_model::symbols;
 use quire_model::*;
 
-use crate::para::{Band, Label, ParaLayout};
+use crate::para::{Band, Label, ParaGeom, ParaLayout};
 use crate::table::{Fit, InnerRow, RowOut, compound, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
@@ -18,7 +18,7 @@ pub(crate) struct Prev {
     style: Option<Arc<str>>,
     contextual: bool,
     after: f32,
-    borders: Borders,
+    boxed: Option<ParaBox>,
     /// The list definition it's an item of, and whether its space after is HTML auto spacing.
     list: Option<i32>,
     after_auto: bool,
@@ -29,6 +29,33 @@ impl Prev {
     /// paragraph before in the document, and row marks have the default style (measured in Word).
     fn row_mark(doc: &Document) -> Prev {
         Prev { style: row_mark_style(doc), ..Default::default() }
+    }
+}
+
+/// The box of a paragraph's borders and shading. Paragraphs in a row with the same borders, or shaded
+/// ones without any, share one if its sides are the same (measured in Word).
+#[derive(Clone)]
+struct ParaBox {
+    borders: Borders,
+    /// Its sides' indents.
+    sides: [f32; 2],
+    shaded: bool,
+}
+
+impl ParaBox {
+    fn of(g: &ParaGeom) -> ParaBox {
+        // (A hanging first line is inside it.)
+        let hang = g.first.min(0.0);
+        let sides = if g.bidi { [g.left, g.right + hang] } else { [g.left + hang, g.right] };
+        ParaBox { borders: g.borders, sides, shaded: g.shading.is_some() }
+    }
+
+    fn goes_on(&self, o: &ParaBox) -> bool {
+        let same = match (has_borders(&self.borders), has_borders(&o.borders)) {
+            (false, false) => self.shaded && o.shaded,
+            _ => self.borders == o.borders,
+        };
+        same && self.sides.iter().zip(o.sides).all(|(a, b)| (a - b).abs() < EPS)
     }
 }
 
@@ -65,7 +92,10 @@ pub(crate) struct BorderJoin {
     /// From the top of the text up to the top of the top (or between) line.
     top_line: f32,
     bottom_pad: f32,
+    /// What it has of the space between it and the paragraph before in its box, and the one after:
+    /// their space after is the upper one's and any more the lower one's (measured in Word).
     gap_above: f32,
+    gap_below: f32,
     /// The paragraph shares its box with the one before: `top` is the line between them.
     joined: bool,
     /// Room a shadowed box takes above its top line and below its bottom line.
@@ -95,12 +125,22 @@ fn has_borders(b: &Borders) -> bool {
     [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| visible(x).is_some())
 }
 
-fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, gap: f32) -> BorderJoin {
-    if !has_borders(own) {
+/// `gap` is what's left of the space above when the paragraph before has had its space after.
+fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Option<&Block>, gap: f32) -> BorderJoin {
+    if !boxed(&pl.geom) {
         return BorderJoin::default();
     }
-    let joined_prev = prev == Some(own);
-    let joined_next = next == Some(own);
+    let this = ParaBox::of(&pl.geom);
+    let own = &this.borders;
+    let joined_prev = prev.is_some_and(|p| p.goes_on(&this));
+    let after = next_box(doc, pl, next).filter(|(b, _)| this.goes_on(b)).map(|(_, after)| after);
+    let joined_next = after.is_some();
+    let gap_above = if joined_prev { gap.max(0.0) } else { 0.0 };
+    // (With the room above a line between them.)
+    let gap_below = after.map_or(0.0, |a| a + visible(own.between).map_or(0.0, |b| b.space as f32));
+    if !has_borders(own) {
+        return BorderJoin { gap_above, gap_below, ..Default::default() };
+    }
     let top = if joined_prev { visible(own.between) } else { visible(own.top) };
     let bottom = if joined_next { None } else { visible(own.bottom) };
     let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + edge_width(b));
@@ -113,7 +153,7 @@ fn border_join(own: &Borders, prev: Option<&Borders>, next: Option<&Borders>, ga
     // in Word).
     let shade = |b: Option<Border>| b.filter(|_| own.shadow).map_or(0.0, edge_width);
     let shadow = [if joined_prev { 0.0 } else { shade(top) }, shade(bottom)];
-    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above: if joined_prev { gap } else { 0.0 }, joined: joined_prev, shadow }
+    BorderJoin { top, bottom, top_pad: top_pad + shadow[0], top_line: pad(top), bottom_pad: pad(bottom) + shadow[1], gap_above, gap_below, joined: joined_prev, shadow }
 }
 
 /// The shadow of a box with outer edges `[x0, y0, x1, y1]` and these sides: black, as wide as the
@@ -133,10 +173,26 @@ fn box_shadow([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], out
 }
 
 /// The borders a following block's paragraph resolves to, if it's a paragraph.
-fn next_borders(doc: &Document, next: Option<&Block>) -> Option<Borders> {
+fn boxed(g: &ParaGeom) -> bool {
+    g.shading.is_some() || has_borders(&g.borders)
+}
+
+/// The box of the paragraph after `pl`, and what of `pl`'s space after is between them.
+fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(ParaBox, f32)> {
     match next {
         // A paragraph opening with a break has a bare line there, outside its borders.
-        Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => Some(doc.styles.resolve_para(&np.props, &doc.numbering).borders.unwrap_or_default()),
+        Some(Block::Para(np)) if !np.text.starts_with([PAGE_BREAK, COLUMN_BREAK]) => {
+            let props = doc.styles.resolve_para(&np.props, &doc.numbering);
+            // Nor does it go on to one that starts a page.
+            if props.page_break_before == Some(true) {
+                return None;
+            }
+            let below = ParaGeom::from_props_settings(&props, &doc.settings);
+            let g = &pl.geom;
+            let list = || pl.label.as_ref().is_some_and(|l| props.numbering.flatten().and_then(|n| doc.numbering.num(n.num_id)).map(|n| n.abstract_id) == Some(l.0.list));
+            let none = g.contextual && below.style == g.style || g.after_auto && list();
+            Some((ParaBox::of(&below), if none { 0.0 } else { g.after }))
+        }
         _ => None,
     }
 }
@@ -374,37 +430,36 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
     let w = (if beside.1.is_finite() { beside.1 } else { right } - left).max(0.0);
     let (left, b) = (x + left, &b);
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
-    let y1 = if last { bottom + join.bottom_pad - join.shadow[1] } else { bottom };
+    let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
     let (l, r) = (visible(b.left), visible(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
     let (reach_l, reach_r) = side_reach(b, framed);
     let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
     let (top_line, bottom_line) = (join.top.filter(|_| first), join.bottom.filter(|_| last));
     let between = top_line.filter(|_| join.joined);
-    // The line between two paragraphs of a box, from its top to its bottom.
-    let mid = between.map(|t| (top - join.top_line, top - join.top_line + edge_width(t)));
+    // The line between two paragraphs of a box, and what's below it.
+    let line_y = y0 + join.top_pad - join.top_line;
+    let mid = between.map(|t| line_y + edge_width(t));
     if let Some(c) = g.shading {
         // (Not behind the lines.)
         let (lx, rx) = (hx + l.map_or(0.0, edge_width), hx + hw - r.map_or(0.0, edge_width));
         let mut rect = |from: f32, to: f32| {
             if to > from {
-                out.push(Item::Rect { x: lx, y: from, w: rx - lx, h: to - from, color: c });
+                out.push(Item::shading(lx, from, rx - lx, to - from, c, g.shade_pattern));
             }
         };
         let to = y1 - bottom_line.map_or(0.0, edge_width);
-        match mid {
-            Some((m0, m1)) => {
-                rect(y0, m0);
-                rect(m1, to);
-            }
-            None => rect(y0 + top_line.map_or(0.0, edge_width), to),
-        }
+        let from = mid.unwrap_or(y0 + top_line.map_or(0.0, edge_width));
+        // (The room above a line between it and the next one apart.)
+        let room = if last && join.gap_below > 0.0 { visible(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
+        rect(from, to - room);
+        rect(to - room, to);
     }
     let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line];
     if b.shadow {
         box_shadow([hx, y0, hx + hw, y1], [l, sides[1].filter(|_| join.shadow[0] > 0.0), r, bottom_line], out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, between.map(|t| (top - join.top_line, t)), out);
+    box_lines([hx, y0, hx + hw, y1], sides, between.map(|t| (line_y, t)), out);
 }
 
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
@@ -713,7 +768,7 @@ impl TextFrame {
         // longer fills the column (measured in Word).
         if self.w <= 0.0 {
             if blocks.iter().any(|b| matches!(b, Block::Table(_))) {
-                let right = |it: &Item| if let Item::Line { x, w, .. } | Item::Rect { x, w, .. } = it { Some(x + w) } else { None };
+                let right = |it: &Item| if let Item::Line { x, w, .. } | Item::Rect { x, w, .. } | Item::Pattern { x, w, .. } = it { Some(x + w) } else { None };
                 width = items.iter().filter_map(right).reduce(f32::max).unwrap_or(width);
             } else if let [Block::Para(_)] = blocks
                 && let Some(pl) = items.iter().find_map(|it| if let Item::Para(pp) = it { Some(pp.layout.clone()) } else { None })
@@ -844,7 +899,7 @@ struct Restart {
     block: usize,
     col: usize,
     carry: Option<Prev>,
-    open_box: Option<(Borders, f32)>,
+    open_box: Option<(ParaBox, f32)>,
     at: Checkpoint,
 }
 
@@ -2237,7 +2292,7 @@ fn layout_unpaged_impl(
                     gap_before(prev.as_ref(), &pl)
                 };
                 y += gap;
-                let join = border_join(&pl.geom.borders, prev.as_ref().map(|p| &p.borders), next_borders(doc, next_shown(&blocks[i + 1..])).as_ref(), gap);
+                let join = border_join(doc, &pl, prev.as_ref().and_then(|p| p.boxed.as_ref()), next_shown(&blocks[i + 1..]), gap - gap_with(prev.as_ref(), &pl, 0.0));
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
@@ -2313,7 +2368,7 @@ fn layout_unpaged_impl(
                 // Nothing comes after a line break that ends a cell with `w:hideMark`.
                 let broken = hide_end && p.text.ends_with(LINE_BREAK);
                 pending_after = if joined || broken || framed.is_some() || (pl.geom.after_auto && in_cell && last && pl.label.is_none()) { 0.0 } else { pl.geom.after };
-                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, borders: pl.geom.borders, list: pl.label.as_ref().map(|l| l.0.list), after_auto: pl.geom.after_auto });
+                prev = Some(Prev { style: pl.geom.style.clone(), contextual: pl.geom.contextual, after: pl.geom.after, boxed: Some(ParaBox::of(&pl.geom)), list: pl.label.as_ref().map(|l| l.0.list), after_auto: pl.geom.after_auto });
             }
             Block::Table(t) if matches!(story, Story::HeaderFooter(_)) && !in_cell && t.props.float.is_some() => {
                 // A floating table in a header or footer sits at its anchor without inflating the
@@ -2489,7 +2544,7 @@ pub(crate) fn stacked_upwards(items: &[Item], total: f32) -> Vec<Item> {
                 }));
                 continue;
             }
-            Item::Rect { y, h, .. } | Item::Line { y, h, .. } | Item::Image { y, h, .. } | Item::Shape { y, h, .. } => (*y, *h),
+            Item::Rect { y, h, .. } | Item::Pattern { y, h, .. } | Item::Line { y, h, .. } | Item::Image { y, h, .. } | Item::Shape { y, h, .. } => (*y, *h),
             Item::Label { baseline, .. } => (*baseline, 0.0),
             Item::Clip(area) => area.map_or((0.0, 0.0), |[_, y, _, h]| (y, h)),
         };
@@ -2501,7 +2556,7 @@ pub(crate) fn stacked_upwards(items: &[Item], total: f32) -> Vec<Item> {
 pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
     match it {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
-        Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
+        Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } => it.reshaped(x + dx, y + dy, *w, *h),
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
         Item::Image { x, y, w, h, media, crop, adjust, src, front, height } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: *adjust, src: src.clone(), front: *front, height: *height },
         Item::Shape { x, y, w, h, drawing, text, src, front, height } => Item::Shape {
@@ -2708,7 +2763,7 @@ struct Paginator<'a> {
     long_chain: bool,
     /// The borders and space after of the paragraph whose page break started this page: a paragraph
     /// with the same borders goes on with its box.
-    open_box: Option<(Borders, f32)>,
+    open_box: Option<(ParaBox, f32)>,
     prev: Option<Prev>,
     pending_after: f32,
     footnote_h: f32,
@@ -2839,6 +2894,8 @@ impl<'a> Paginator<'a> {
     fn advance(&mut self, eng: &mut Engine, explicit: bool) {
         self.max_y = self.max_y.max(self.y + self.pending_after);
         self.overflowed |= self.runs_over();
+        // The box of a paragraph's borders and shading goes on on the next page (measured in Word).
+        self.open_box = self.prev.as_ref().filter(|_| !explicit).and_then(|p| Some((p.boxed.clone()?, p.after)));
         if self.col + 1 < self.cols.len() {
             self.col += 1;
             self.col_x = self.cols[self.col].0;
@@ -3045,18 +3102,17 @@ impl<'a> Paginator<'a> {
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
-                    if self.at_top {
-                        let after = self.carry.as_ref().filter(|_| !self.next_continuous).map_or(0.0, |c| c.after).max(g.after);
-                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: None, after_auto: false });
+                    if self.at_top && self.next_continuous {
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
                     } else if self.next_continuous {
                         // The next section starts below the space after what's here; the mark's own
                         // only takes from the next paragraph's space before (measured in Word).
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, borders: g.borders, list: None, after_auto: false });
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
                     } else {
-                        // Its space after only consolidates with the next paragraph's space before.
-                        let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, borders: g.borders, list: None, after_auto: false });
-                        self.pending_after = self.pending_after.max(g.after);
+                        // Its space after only consolidates with the next paragraph's space before, which
+                        // that of the text before doesn't (measured in Word).
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                        self.pending_after = g.after;
                     }
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
@@ -3865,7 +3921,7 @@ impl<'a> Paginator<'a> {
         let gap = match above {
             Some(p) => {
                 let g = &p.geom;
-                let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: p.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto };
+                let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: p.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto };
                 gap_before(Some(&prev), &pl) - g.after
             }
             None if pl.geom.before_auto => 0.0,
@@ -4610,9 +4666,13 @@ impl<'a> Paginator<'a> {
         // (The box takes in the space before the page break dropped, running up into the margin.)
         let (above, join_gap) = match &open_box {
             Some((b, after)) if self.prev.is_none() => (Some(b), before.max(g.before - after)),
-            _ => (self.prev.as_ref().map(|p| &p.borders), before),
+            _ => (self.prev.as_ref().and_then(|p| p.boxed.as_ref()), before - gap_with(self.prev.as_ref(), &pl, 0.0)),
         };
-        let mut join = if lead == 0 && has_borders(&g.borders) { border_join(&g.borders, above, next_borders(doc, next).as_ref(), join_gap) } else { BorderJoin::default() };
+        let mut join = if lead == 0 { border_join(doc, &pl, above, next, join_gap) } else { BorderJoin::default() };
+        if join.joined && self.prev.is_none() {
+            // A line between paragraphs has no room above it there.
+            join.top_pad = join.top_line;
+        }
         if !bare {
             self.y += join.top_pad;
         }
@@ -4959,16 +5019,14 @@ impl<'a> Paginator<'a> {
             if end > start {
                 let oy = self.y - pl.lines[start].top - skip_gap;
                 let bottom_y = oy + pl.lines[end - 1].top + pl.lines[end - 1].height;
-                // A box that goes on past the page break ending the paragraph takes in its space after.
-                let decor_y = if end == n && pl.lines[n - 1].page_break_after && has_borders(&g.borders) && next_borders(doc, next) == Some(g.borders) { bottom_y + g.after } else { bottom_y };
                 let mut decor = Vec::new();
                 if start < lead || (start == 0 && bare) {
                     if let Some(color) = g.shading {
                         let left = g.left + g.first.min(0.0);
-                        decor.push(Item::Rect { x: self.col_x + left - SIDE_ROOM, y: self.y - bare_up, w: (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, h: decor_y - self.y, color });
+                        decor.push(Item::shading(self.col_x + left - SIDE_ROOM, self.y - bare_up, (pl.width - left - g.right).max(0.0) + 2.0 * SIDE_ROOM, bottom_y - self.y, color, g.shade_pattern));
                     }
                 } else {
-                    para_decor(&pl, start..end, self.col_x, self.y, decor_y, start == lead, end == n, false, &join, &mut decor);
+                    para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, &join, &mut decor);
                 }
                 for d in decor {
                     self.push(d);
@@ -5050,8 +5108,10 @@ impl<'a> Paginator<'a> {
                     // A page break (`w:br`) drops the next paragraph's space before, as a page the
                     // text flowed onto does (measured in Word, modes 14 and 15).
                     self.explicit_top = false;
-                    self.open_box = Some((g.borders, g.after));
-                    self.prev = None;
+                    self.open_box = Some((ParaBox::of(&g), g.after));
+                    // (That of a section's last paragraph still takes from the next one's space before.)
+                    let ends_section = para.section.is_some() && !self.next_continuous;
+                    self.prev = ends_section.then(|| Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                     return;
                 }
                 if pl.lines[n - 1].column_break_after && self.pageless_w.is_none() {
@@ -5089,10 +5149,8 @@ impl<'a> Paginator<'a> {
                 if (legacy(doc) || self.region_top > self.top + EPS) && !(page_break && doc.settings.suppress_sp_bf_after_pg_brk) {
                     self.y += lead_before;
                 }
-                if has_borders(&g.borders) {
-                    join = border_join(&g.borders, None, next_borders(doc, next).as_ref(), 0.0);
-                    self.y += join.top_pad;
-                }
+                join = border_join(doc, &pl, None, next, 0.0);
+                self.y += join.top_pad;
             }
             // The rest of the paragraph is broken again in a wider or narrower column (Word).
             if end > 0 && end < pl.lines.len() && pl.width != self.col_w {
@@ -5108,7 +5166,7 @@ impl<'a> Paginator<'a> {
             }
         }
         self.y += join.bottom_pad;
-        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, borders: g.borders, list: pl.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto });
+        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: pl.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto });
         self.pending_after = g.after;
     }
 
@@ -5406,12 +5464,12 @@ impl<'a> Paginator<'a> {
                                         self.push(Item::Para(piece));
                                     }
                                 }
-                                Item::Rect { x, y, w, h, color } => {
+                                Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } => {
                                     let ry0 = y.max(y_lo);
                                     let ry1 = (y + h).min(y_hi);
                                     if ry1 > ry0 + EPS {
                                         let (up, down) = reach(*x, *y, *h);
-                                        self.push(Item::Rect { x: self.col_x + tx.get() + x, y: self.y + (ry0 - y_lo) - up, w: *w, h: ry1 - ry0 + up + down + ends(y + h), color: *color });
+                                        self.push(it.reshaped(self.col_x + tx.get() + x, self.y + (ry0 - y_lo) - up, *w, ry1 - ry0 + up + down + ends(y + h)));
                                     }
                                 }
                                 Item::Line { x, y, w, h, color, style } => {
@@ -5525,7 +5583,7 @@ impl<'a> Paginator<'a> {
                     } - dy;
                     on_page.iter_mut().for_each(|it| *it = offset(it, 0.0, by));
                 }
-                Fit::Fill => on_page.iter_mut().for_each(|it| if let Item::Rect { h, .. } = it { *h = height }),
+                Fit::Fill => on_page.iter_mut().for_each(|it| if let Item::Rect { h, .. } | Item::Pattern { h, .. } = it { *h = height }),
             }
         }
         held.retain(|h| matches!(h.fit, Fit::Fill));
@@ -5535,8 +5593,8 @@ impl<'a> Paginator<'a> {
     fn go_on_held(&mut self, held: &mut [OnPage], from: &[Item], y: f32) {
         for (h, it) in held.iter_mut().zip(from) {
             let at = self.page().items.len();
-            if let Item::Rect { x, w, color, .. } = *it {
-                self.push(Item::Rect { x, y, w, h: 0.0, color });
+            if let Item::Rect { x, w, .. } | Item::Pattern { x, w, .. } = *it {
+                self.push(it.reshaped(x, y, w, 0.0));
                 *h = OnPage { items: at..at + 1, y, goes_on: true, ..h.clone() };
             }
         }
@@ -5551,7 +5609,7 @@ impl<'a> Paginator<'a> {
     /// Lets go of what ends with row `ri`: shading from the page before now has its height.
     fn let_go(&mut self, held: &mut Vec<OnPage>, ri: usize, bottom: f32) {
         for o in held.iter().filter(|o| o.end == ri + 1 && o.goes_on) {
-            if let Item::Rect { h, .. } = &mut self.page().items[o.items.start] {
+            if let Item::Rect { h, .. } | Item::Pattern { h, .. } = &mut self.page().items[o.items.start] {
                 *h = bottom - o.y;
             }
         }

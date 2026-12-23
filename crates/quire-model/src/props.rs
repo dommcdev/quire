@@ -9,6 +9,27 @@ use crate::units::{HalfPt, Twips};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u32);
 
+/// A striped `w:shd` as Word prints it: tiles of 8 by 8 dots, [`ShadePattern::SIZE`] points wide,
+/// from the page's corner. It goes with a shading of its `mean` colour, for all that show no
+/// pattern, and means nothing beside any other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShadePattern {
+    /// The tile's rows from the top, each from the left at its highest bit; set where `fore` is.
+    pub dots: u64,
+    pub fore: Rgb,
+    pub back: Rgb,
+    pub mean: Rgb,
+}
+
+impl ShadePattern {
+    pub const SIZE: f32 = 0.96;
+
+    /// The pattern, if the shading is still its own.
+    pub fn over(pattern: Option<ShadePattern>, shading: Option<Rgb>) -> Option<ShadePattern> {
+        pattern.filter(|p| Some(p.mean) == shading)
+    }
+}
+
 /// The colour names Word knows (measured): CSS's, but `lightgrey` is the only one spelt so, and `lightgray` isn't one.
 static COLOR_NAMES: [(&str, u32); 140] = [
     ("aliceblue", 0xF0F8FF), ("antiquewhite", 0xFAEBD7), ("aqua", 0x00FFFF), ("aquamarine", 0x7FFFD4), ("azure", 0xF0FFFF),
@@ -458,6 +479,7 @@ pub struct CharProps {
     pub highlight: Option<Highlight>,
     /// Run shading fill (`w:shd/@fill`), drawn like a highlight.
     pub shading: Option<Rgb>,
+    pub shade_pattern: Option<ShadePattern>,
     /// Character border (`w:bdr`): a box around the run's text.
     pub border: Option<Border>,
     /// The character border casts a shadow (`w:bdr/@w:shadow`).
@@ -562,6 +584,7 @@ impl CharProps {
             border,
             border_shadow,
             shading,
+            shade_pattern,
             spacing,
             scale,
             kern,
@@ -879,6 +902,7 @@ pub struct ParaProps {
     pub borders: Option<Borders>,
     /// `Some(None)` takes away the shading of the styles below.
     pub shading: Option<Option<Rgb>>,
+    pub shade_pattern: Option<ShadePattern>,
     pub outline_level: Option<u8>,
     pub bidi: Option<bool>,
     /// Drop cap (`w:framePr/@w:dropCap`).
@@ -918,6 +942,7 @@ impl ParaProps {
             numbering,
             borders,
             shading,
+            shade_pattern,
             outline_level,
             bidi,
             drop_cap,

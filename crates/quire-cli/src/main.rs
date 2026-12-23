@@ -85,7 +85,7 @@ fn dump(path: &str) {
                 }
                 Item::Image { x, y, w, h, .. } => println!("  image {x:.1},{y:.1} {w:.1}x{h:.1}"),
                 Item::Shape { x, y, w, h, .. } => println!("  shape {x:.1},{y:.1} {w:.1}x{h:.1}"),
-                Item::Rect { .. } | Item::Line { .. } | Item::Label { .. } | Item::Clip(_) => {}
+                Item::Rect { .. } | Item::Pattern { .. } | Item::Line { .. } | Item::Label { .. } | Item::Clip(_) => {}
             }
         }
         for t in l.tables.iter().filter(|t| t.page as usize == pi) {
