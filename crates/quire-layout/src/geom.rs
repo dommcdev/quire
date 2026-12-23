@@ -628,6 +628,19 @@ pub fn sample_gradient(grad: &LinearGradient, t: f32) -> u32 {
     grad.stops.last().unwrap().1
 }
 
+/// A part's gradient with stops wherever its colours turn, for painting in straight steps.
+pub fn painted_gradient(part: &ShapePart) -> Option<LinearGradient> {
+    let (g, blend) = (part.effects.gradient.as_ref()?, part.effects.gradient_blend);
+    if blend == Default::default() {
+        return Some(g.clone());
+    }
+    let between = |w: &[(f32, u32)]| {
+        let ((a, from), (b, to)) = (w[0], w[1]);
+        (0..=16).map(move |i| i as f32 / 16.0).map(move |t| (a + (b - a) * t, blend.mix(from, to, t)))
+    };
+    Some(LinearGradient { angle: g.angle, stops: g.stops.windows(2).flat_map(between).collect() })
+}
+
 /// Clips polygon `poly` to half-plane `x*nx + y*ny >= d` (Sutherland-Hodgman).
 fn clip_half_plane(poly: &[[f32; 2]], nx: f32, ny: f32, d: f32) -> Vec<[f32; 2]> {
     if poly.len() < 3 {

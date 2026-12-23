@@ -2,7 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use quire_model::ShapePart;
+use quire_model::{ShapePart, ShapeShadow};
 use rustc_hash::FxHasher;
 
 use crate::geom::{self, Contour};
@@ -36,6 +36,30 @@ pub fn shadow_color(color: u32, paint: Option<u32>) -> u32 {
     (color & !0xFF) | ((color & 0xFF) * paint.map_or(0xFF, |p| p & 0xFF) + 127) / 0xFF
 }
 
+/// The outlines of a part of `w` by `h` where its shadow falls, `scale` to the point. One that
+/// turns with the shape goes by the shape's own box, another by the box around the turned shape
+/// (measured in Word).
+pub fn shadow_paths(part: &ShapePart, s: &ShapeShadow, w: f32, h: f32, scale: f32) -> Vec<Vec<geom::Contour>> {
+    let mut paths = geom::part_paths(part, w, h);
+    let s = ShapeShadow { dx: s.dx * scale, dy: s.dy * scale, ..*s };
+    let (sin, cos) = part.rot.to_radians().sin_cos();
+    let (fx, fy) = (if part.flip_h { -1.0 } else { 1.0 }, if part.flip_v { -1.0 } else { 1.0 });
+    let (bw, bh) = ((w * cos).abs() + (h * sin).abs(), (w * sin).abs() + (h * cos).abs());
+    for p in paths.iter_mut().flatten().flat_map(|c| &mut c.points) {
+        let (x, y) = (p[0] - w / 2.0, p[1] - h / 2.0);
+        *p = if s.turns {
+            let (x, y) = ((x * cos + y * sin) * fx, (y * cos - x * sin) * fy);
+            let [x, y] = s.transform_point(x + w / 2.0, y + h / 2.0, w, h);
+            let (x, y) = ((x - w / 2.0) * fx, (y - h / 2.0) * fy);
+            [w / 2.0 + x * cos - y * sin, h / 2.0 + x * sin + y * cos]
+        } else {
+            let [x, y] = s.transform_point(x + bw / 2.0, y + bh / 2.0, bw, bh);
+            [x + (w - bw) / 2.0, y + (h - bh) / 2.0]
+        };
+    }
+    paths
+}
+
 /// The soft copies behind a part of `w` by `h` points, the furthest back first.
 pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
     let fill = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
@@ -48,10 +72,7 @@ pub fn halos(part: &ShapePart, w: f32, h: f32) -> Vec<Halo> {
     let paths = geom::part_paths(part, w, h);
     let mut out = Vec::new();
     if let Some(s) = shadow {
-        let mut paths = geom::part_paths(part, w, h);
-        for p in paths.iter_mut().flatten().flat_map(|c| &mut c.points) {
-            *p = s.transform_point(p[0], p[1], w, h);
-        }
+        let paths = shadow_paths(part, &s, w, h, 1.0);
         // Word's blur spreads by a third of `blurRad` around the outline.
         out.push(Halo { paths, fill, line_w, grow: 0.0, sigma: s.blur / 3.0, color: shadow_color(s.color, if fill { part.fill } else { part.line }) });
     }

@@ -2093,7 +2093,7 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
         let dist = (s.dx.hypot(s.dy) * 12_700.0).round() as i64;
         let dir = (s.dy.atan2(s.dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() as i64;
         let blur = (s.blur * 12_700.0).round() as i64;
-        effects += &format!("<a:outerShdw blurRad=\"{blur}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" rotWithShape=\"0\">{}</a:outerShdw>", color(s.color));
+        effects += &format!("<a:outerShdw blurRad=\"{blur}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" rotWithShape=\"{}\">{}</a:outerShdw>", s.turns as u8, color(s.color));
     }
     if !effects.is_empty() {
         effects = format!("<a:effectLst>{effects}</a:effectLst>");
