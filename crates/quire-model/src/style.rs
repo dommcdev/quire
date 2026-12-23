@@ -174,6 +174,7 @@ impl StyleSheet {
                     m.bottom = m.bottom.or(d.bottom);
                     m.right = m.right.or(d.right);
                     p.cell_spacing = p.cell_spacing.or(t.cell_spacing);
+                    p.bidi = p.bidi.or(t.bidi);
                 }
             }
         }

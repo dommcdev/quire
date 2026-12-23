@@ -5123,7 +5123,7 @@ impl<'a> Paginator<'a> {
                 if !split && !self.at_top {
                     let e = edges(self);
                     let pg = self.page_no();
-                    self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+                    self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
                     if ri > 0 && let Some(p) = &tl.rows[ri - 1].parted {
                         edge(self, &p.close);
                     }
@@ -5275,7 +5275,7 @@ impl<'a> Paginator<'a> {
                             }
                             let e = edges(self);
                             let pg = self.page_no();
-                            self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+                            self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
                             self.advance(eng, false);
                             seg_top = self.y;
                             let mut next_h = 0.0;
@@ -5310,7 +5310,7 @@ impl<'a> Paginator<'a> {
         }
         let e = edges(self);
         let pg = self.page_no();
-        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale });
+        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: self.y, edges: e, scale: grid_scale, rtl: tl.rtl });
         // Word can place more rows on a headerless continuation, but content following
         // the table starts in the next column/page if the final continuation omitted its header.
         if header_omitted {
@@ -5577,7 +5577,7 @@ impl<'a> Paginator<'a> {
             self.wrap_around(block, (x, y0), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
             self.placed_others.push(PlacedFloat { x0: x, y0, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
             let pg = self.page_no();
-            self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
+            self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
             return;
         }
         // Split a tall floating table across pages row-by-row (repeating header rows).
@@ -5600,7 +5600,7 @@ impl<'a> Paginator<'a> {
                 self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
                 self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
-                self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
+                self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
                 if let Some(p) = &tl.rows[ri - 1].parted {
                     for it in &p.close {
                         self.push(table_offset(self.doc, it, x, y));
@@ -5645,7 +5645,7 @@ impl<'a> Paginator<'a> {
         self.wrap_around(block, (x, seg_top), Excl { x0: x - tl.around[0] - d[0], x1: x + width + tl.around[1] + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
         self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         let pg = self.page_no();
-        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
+        self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale, rtl: tl.rtl });
     }
 
     /// Lays out headers and footers on every page with real page numbers.
