@@ -97,6 +97,8 @@ pub struct TableCond {
     pub borders: Borders,
     /// Where the part's rows put the table (`w:trPr/w:jc`).
     pub row_align: Option<Align>,
+    /// Whether the part's rows are repeated on every page (`w:trPr/w:tblHeader`).
+    pub header: Option<bool>,
 }
 
 impl Style {
@@ -168,6 +170,8 @@ impl StyleSheet {
         // cells 0.075" on the left and right with tblInd=0, which a Table Grid that only sets
         // borders keeps).
         if let Some(p) = props.as_mut() {
+            // Borders come all together from the nearest style that has any (measured in Word).
+            p.borders = chain.iter().filter_map(|s| s.table.as_ref()?.borders).find(|b| !b.is_empty());
             for s in &chain {
                 if let Some(t) = &s.table {
                     p.indent = p.indent.or(t.indent);
