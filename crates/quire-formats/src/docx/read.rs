@@ -120,6 +120,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut fields = FieldState::default();
     let mut final_sect: Option<Section> = None;
     let mut background_rid = None;
+    let mut background_gradient = None;
     let saw_body = crate::xml::stream_document_body(
         raw_doc,
         |bg| {
@@ -132,6 +133,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
                         && fill.attr("type") == Some("frame")
                     {
                         background_rid = fill.attr("r:id").map(str::to_owned);
+                    }
+                    if display_background {
+                        background_gradient = super::background::gradient_tile(vml, c.0);
                     }
                 }
             }
@@ -157,6 +161,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         // Word prints VML frame backgrounds at 600 pixels/inch, regardless of embedded DPI.
         settings.background_tile = Some((name, w as f32 * 0.12, h as f32 * 0.12));
+    }
+    if let Some((png, w, h)) = background_gradient {
+        let name: Arc<str> = super::background::TILE.into();
+        r.media.push(Media { name: name.clone(), mime: "image/png".into(), data: png.into() });
+        settings.background_tile = Some((name, w, h));
     }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {
@@ -4278,7 +4287,7 @@ fn vml_path(el: &El, st: Option<&El>) -> Option<Geom> {
     (!paths.is_empty()).then_some(Geom::Paths(paths))
 }
 
-fn vml_fraction(v: &str) -> Option<f32> {
+pub(super) fn vml_fraction(v: &str) -> Option<f32> {
     let v = v.trim();
     if let Some(n) = v.strip_suffix('f') {
         n.parse::<f32>().ok().map(|n| n / 65536.0)
@@ -4318,7 +4327,7 @@ fn vml_gradient(f: &El, start: u32, aspect: f32) -> Option<LinearGradient> {
     Some(LinearGradient { angle, stops })
 }
 
-fn vml_color(v: &str) -> Option<u32> {
+pub(super) fn vml_color(v: &str) -> Option<u32> {
     let v = v.split_whitespace().next()?.to_ascii_lowercase();
     if let Some(h) = v.strip_prefix('#') {
         return match h.len() {

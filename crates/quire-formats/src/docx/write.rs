@@ -3091,7 +3091,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
     // Media.
-    for m in doc.media.iter() {
+    for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
     files.insert(Package::rels_path(&main), rels_xml(&ctx.rels).into_bytes());
