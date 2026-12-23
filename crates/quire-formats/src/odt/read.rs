@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let content = parts.get("content.xml").ok_or_else(|| Error::Format("no content.xml".into()))?;
     let content = xml::parse(content).map_err(|e| Error::Format(e.0))?;
     let styles = parts.get("styles.xml").and_then(|b| xml::parse(b).ok());
-    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), default_graphic: None, lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false, in_body: false, breaks: Vec::new() };
+    let mut r = Reader { parts: &parts, auto: HashMap::new(), named: HashMap::new(), default_graphic: None, lists: HashMap::new(), doc: Document::default(), list_ids: HashMap::new(), page_layouts: HashMap::new(), masters: HashMap::new(), note_id: 0, comment_id: 0, regions: HashMap::new(), insert_rev: None, in_list_header: false, in_body: false, break_after: false, breaks: Vec::new() };
     r.doc.styles = Arc::new(StyleSheet::new(CharProps::default(), ParaProps::default(), Vec::new()));
     r.doc.numbering = Arc::new(Numbering::default());
     if let Some(st) = &styles {
@@ -100,6 +100,7 @@ struct OdfStyle {
     /// The master page it starts, and the number of its first page.
     master_page: Option<String>,
     page_number: Option<Option<u32>>,
+    break_after: Option<String>,
     list_style: Option<String>,
     table: TableProps,
     cell: CellProps,
@@ -130,6 +131,8 @@ struct Reader<'a> {
     in_list_header: bool,
     /// Reading the document's own text, not a table's, a note's or a frame's.
     in_body: bool,
+    /// The last paragraph read ends its page.
+    break_after: bool,
     /// Where master pages start: the block, the master and its first page's number.
     breaks: Vec<(usize, String, Option<u32>)>,
 }
@@ -191,6 +194,7 @@ impl Reader<'_> {
         if let Some(p) = s.child("style:paragraph-properties") {
             read_para_props(p, &mut o.para);
             o.page_number = p.attr("style:page-number").map(|n| n.parse().ok());
+            o.break_after = p.attr("fo:break-after").map(str::to_owned);
             if p.attr("fo:break-before") == Some("page") {
                 o.para.page_break_before = Some(true);
             }
@@ -597,6 +601,19 @@ impl Reader<'_> {
         Some((master.filter(|m| self.masters.contains_key(*m))?.clone(), number.flatten()))
     }
 
+    /// Starts `next` on a new page if the paragraph before it ends its page.
+    fn end_page(&mut self, next: Option<&mut Block>) {
+        let Some(mut next) = next.filter(|_| std::mem::take(&mut self.break_after)) else { return };
+        while let Block::Table(t) = next {
+            let cell = Arc::make_mut(t).rows.first_mut().and_then(|r| r.cells.first_mut());
+            let Some(b) = cell.and_then(|c| c.blocks.first_mut()) else { return };
+            next = b;
+        }
+        if let Block::Para(p) = next {
+            Arc::make_mut(p).props.page_break_before = Some(true);
+        }
+    }
+
     /// Reads the blocks of a table cell, a note, a frame, a header or a footer.
     fn read_inner(&mut self, parent: &El, out: &mut Vec<Block>) {
         let outer = std::mem::replace(&mut self.in_body, false);
@@ -608,13 +625,21 @@ impl Reader<'_> {
         for e in parent.elements() {
             match e.name.as_str() {
                 "text:p" | "text:h" => {
-                    if self.in_body
-                        && let Some((master, number)) = self.starts_master(e.attr("text:style-name"))
-                    {
-                        self.breaks.push((out.len(), master, number));
+                    let master = self.starts_master(e.attr("text:style-name")).filter(|_| self.in_body);
+                    let (first, starts) = (out.len(), master.is_some());
+                    if let Some((master, number)) = master {
+                        self.breaks.push((first, master, number));
+                        self.break_after = false;
                     }
                     for p in self.read_para(e, list) {
                         out.push(Block::para(p));
+                    }
+                    if self.in_body {
+                        self.end_page(out.get_mut(first));
+                        // Starting a master page, even an "auto" break after it is one (measured in
+                        // Word). Like the master, the break only comes from an automatic style.
+                        let own = e.attr("text:style-name").and_then(|n| self.auto.get(n)).and_then(|a| a.break_after.as_deref());
+                        self.break_after = own.is_some_and(|b| starts || b == "page");
                     }
                 }
                 "text:list" => {
@@ -647,6 +672,9 @@ impl Reader<'_> {
                 "table:table" => {
                     if let Some(t) = self.read_table(e) {
                         out.push(Block::Table(Arc::new(t)));
+                        if self.in_body {
+                            self.end_page(out.last_mut());
+                        }
                     }
                 }
                 "text:section" | "text:index-body" | "text:table-of-content" | "text:alphabetical-index" | "text:illustration-index" | "text:bibliography" => {
