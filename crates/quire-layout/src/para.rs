@@ -124,7 +124,7 @@ impl ParaGeom {
             // (Word 2013+ ignores it: measured in Word.)
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
-            no_indent_number_tab: settings.no_indent_number_tab && settings.compat_mode < 15,
+            no_indent_number_tab: settings.no_indent_number_tab && (settings.no_compat_mode || settings.compat_mode < 15),
             ul_trail_space: settings.ul_trail_space,
             auto_space: [p.auto_space_de, p.auto_space_dn].map(|s| s != Some(false)),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
