@@ -178,6 +178,8 @@ pub struct Label {
     pub room: f32,
     /// From the start of that room to the paragraph's text, past the tab or space between them.
     pub span: f32,
+    /// How far right of its place its text is drawn.
+    pub dx: f32,
 }
 
 #[derive(Clone, Debug)]
