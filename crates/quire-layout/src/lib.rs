@@ -322,6 +322,46 @@ pub fn underline_spans(pl: &ParaLayout, f: &Frag, style: Underline) -> Vec<(f32,
     out
 }
 
+/// A mark over or under a letter, around the middle of the letter's baseline: a closed outline,
+/// filled, or stroked at a width.
+pub struct EmphasisMark {
+    pub points: Vec<[f32; 2]>,
+    pub stroke: Option<f32>,
+}
+
+/// The emphasis marks of a fragment's letters (spaces have none), from the paragraph's left edge
+/// and the line's baseline. Their places and sizes are those of the characters Word draws.
+pub fn emphasis_marks(pl: &ParaLayout, f: &Frag) -> Vec<EmphasisMark> {
+    /// The ideographic comma, in ems from the middle of the letter.
+    const COMMA: [[f32; 2]; 15] = [[-0.077, 1.140], [-0.056, 1.140], [-0.004, 1.123], [0.058, 1.082], [0.110, 1.032], [0.142, 0.987], [0.145, 0.954], [0.131, 0.923], [0.107, 0.913], [0.083, 0.923], [0.069, 0.943], [0.048, 0.987], [0.013, 1.042], [-0.029, 1.089], [-0.073, 1.130]];
+    let st = &pl.shaped.styles[f.style as usize];
+    // Height over the baseline, radius and stroke of round marks, in ems.
+    let (y, r, stroke) = match st.emphasis {
+        quire_model::Emphasis::None => return Vec::new(),
+        quire_model::Emphasis::Dot => (1.072, 0.057, None),
+        quire_model::Emphasis::Circle if st.high_circles => (1.067, 0.076, Some(0.043)),
+        quire_model::Emphasis::Circle => (0.944, 0.078, Some(0.03)),
+        quire_model::Emphasis::UnderDot => (-0.31, 0.065, None),
+        quire_model::Emphasis::Comma => (0.0, 0.0, None),
+    };
+    let shape: Vec<[f32; 2]> = if st.emphasis == quire_model::Emphasis::Comma {
+        COMMA.into()
+    } else {
+        (0..24).map(|i| (i as f32 * std::f32::consts::TAU / 24.0).sin_cos()).map(|(sin, cos)| [r * cos, y + r * sin]).collect()
+    };
+    let Some(line) = pl.lines.get(f.line as usize) else { return Vec::new() };
+    let letters = line.clusters.clone().map(|k| k as usize).filter(|&k| {
+        let c = &pl.shaped.clusters[k];
+        c.kind == Kind::Text && c.start >= f.bytes.start && c.end <= f.bytes.end && c.adv > 0.0
+    });
+    letters
+        .map(|k| {
+            let x = pl.xs[k] + pl.advs[k] / 2.0;
+            EmphasisMark { points: shape.iter().map(|p| [x + p[0] * st.size * st.scale_x, -st.shift - p[1] * st.size]).collect(), stroke: stroke.map(|w| w * st.size) }
+        })
+        .collect()
+}
+
 /// Points of a wavy underline along `[x, x + w]` centred vertically on `y`.
 pub fn wave_points(x: f32, y: f32, w: f32, amp: f32, half_period: f32) -> Vec<[f32; 2]> {
     let step = half_period.max(1.2);

@@ -913,7 +913,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -956,6 +956,7 @@ impl Reader<'_> {
                 "w:outline" => c.outline = Some(e.on()),
                 "w:shadow" => c.shadow = Some(e.on()),
                 "w:emboss" => c.emboss = Some(e.on()),
+                "w:em" => c.emphasis = e.val().map(Emphasis::from_ooxml),
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
