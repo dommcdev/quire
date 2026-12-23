@@ -795,7 +795,7 @@ struct ShapeKey {
     styles: u64,
     vertical: bool,
     upright: bool,
-    dark: bool,
+    ink: Rgb,
     in_cell: bool,
     page_info: u64,
     note_labels: u64,
@@ -988,7 +988,7 @@ impl Engine {
             styles: doc.styles_rev,
             vertical: self.shaper.vertical,
             upright: self.shaper.upright,
-            dark: self.shaper.ground.is_some_and(shape::is_dark),
+            ink: self.shaper.ink,
             in_cell: self.in_cell,
             page_info: page_hash,
             note_labels: if has_notes { self.note_labels_hash } else { 0 },
@@ -1003,8 +1003,8 @@ impl Engine {
             None => {
                 self.last_shaped += 1;
                 let para_style = doc.styles.para_style_id(&para.props).map(str::to_owned);
-                let ground = self.shaper.ground;
-                self.shaper.ground = doc.styles.resolve_para(&para.props, &doc.numbering).shading.flatten().or(ground);
+                let ink = self.shaper.ink;
+                self.shaper.ink = doc.styles.resolve_para(&para.props, &doc.numbering).shading.flatten().map_or(ink, shape::ink_on);
                 let mut s = self.shaper.shape(&shape::ShapeInput {
                     sources: self.joined.as_ref().filter(|(rev, _)| *rev == para.rev)
                         .map_or(&[], |(_, blocks)| blocks),
@@ -1016,7 +1016,7 @@ impl Engine {
                     fn_labels: &self.fn_labels,
                     en_labels: &self.en_labels,
                 });
-                self.shaper.ground = ground;
+                self.shaper.ink = ink;
                 if self.in_cell {
                     for c in &mut s.clusters {
                         if matches!(c.kind, shape::Kind::PageBreak | shape::Kind::ColumnBreak) {

@@ -417,9 +417,8 @@ pub struct Shaper {
     pub vertical: bool,
     /// And East Asian letters in it stay upright.
     pub upright: bool,
-    /// The colour of what's behind the text being laid out: the cell, text box or page. Automatic
-    /// text on a dark one is white.
-    pub ground: Option<Rgb>,
+    /// The colour of automatic text, from what's behind it: the cell, text box or page.
+    pub ink: Rgb,
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
@@ -450,10 +449,11 @@ fn run_width_scale(scale: Option<u16>) -> f32 {
     }
 }
 
-/// Whether automatic text is white on a colour (Word: on 606060 it's black, on 006000 and C00000
-/// white).
-pub(crate) fn is_dark(c: Rgb) -> bool {
-    0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32 <= 60.0
+/// The colour of automatic text on a colour: white on dark ones (Word: on 606060 it's black, on
+/// 006000 and C00000 white).
+pub(crate) fn ink_on(c: Rgb) -> Rgb {
+    let dark = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32 <= 60.0;
+    if dark { Rgb::WHITE } else { Rgb::BLACK }
 }
 
 impl Shaper {
@@ -464,7 +464,7 @@ impl Shaper {
             no_leading: false,
             vertical: false,
             upright: false,
-            ground: None,
+            ink: Rgb::BLACK,
             lcx: LayoutContext::new(),
             layout: Layout::new(),
             metric_cache: Default::default(),
@@ -513,8 +513,7 @@ impl Shaper {
             Some(Color::Rgb(rgb)) => rgb,
             // On its own shading, else its paragraph's, else what's behind that; highlights don't
             // count (measured in Word).
-            _ if c.shading.or(self.ground).is_some_and(is_dark) => Rgb::WHITE,
-            _ => Rgb::BLACK,
+            _ => c.shading.map_or(self.ink, ink_on),
         };
         let highlight = match c.highlight {
             Some(Highlight::Rgb(h)) => Some(h),
