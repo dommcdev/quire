@@ -568,8 +568,9 @@ pub fn picture_frame(part: &ShapePart, w: f32, h: f32) -> ([f32; 4], (f32, bool,
     ([(w - bw) / 2.0, (h - bh) / 2.0, bw, bh], (0.0, false, false))
 }
 
-pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
-    let mut paths: Vec<Vec<Contour>> = match &part.geom {
+/// The outlines of the unturned `geom` of `w` by `h`, by source path.
+fn geom_paths(geom: &Geom, w: f32, h: f32) -> Vec<Vec<Contour>> {
+    match geom {
         Geom::Preset(name, adj) => eval_preset(name, adj, w, h)
             .into_iter()
             .map(|c| vec![c])
@@ -593,7 +594,11 @@ pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
                     .collect()
             })
             .collect(),
-    };
+    }
+}
+
+pub fn part_paths(part: &ShapePart, w: f32, h: f32) -> Vec<Vec<Contour>> {
+    let mut paths = geom_paths(&part.geom, w, h);
     let (cx, cy) = (w / 2.0, h / 2.0);
     let (sin, cos) = part.rot.to_radians().sin_cos();
     for c in paths.iter_mut().flatten() {
@@ -881,10 +886,146 @@ pub fn picture_outline(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32) -> 
         let (dx, dy) = (p[0] - cx, p[1] - cy);
         [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
     };
+    // (A shape is mirrored with its picture.)
+    let place = |p: [f32; 2]| [x + if adjust.flip_h { w - p[0] } else { p[0] }, y + if adjust.flip_v { h - p[1] } else { p[1] }];
+    if let Some(shape) = &adjust.shape {
+        let around = grown(shape_contours(shape, w, h), out);
+        let line = |c: &Contour| dash_polyline(&c.points.iter().map(|p| turn(place(*p))).collect::<Vec<_>>(), c.closed, o.dash, o.width);
+        let closed = o.dash == LineDash::Solid && around.iter().all(|c| c.closed);
+        return Some((o, around.iter().filter(|c| c.stroke && c.points.len() > 1).flat_map(line).collect(), closed));
+    }
     let (l, t, r, b) = (x - out, y - out, x + w + out, y + h + out);
     let around = [[l, b], [r, b], [r, t], [l, t]].map(turn);
     let lines = dash_polyline(&around, true, o.dash, o.width);
     Some((o, lines, o.dash == LineDash::Solid))
+}
+
+/// The outlines of the unturned shape `geom` of `w` by `h`.
+fn shape_contours(geom: &Geom, w: f32, h: f32) -> Vec<Contour> {
+    geom_paths(geom, w, h).into_iter().flatten().collect()
+}
+
+/// `contours` moved `by` away from what they fill, their corners kept sharp; those of a shape with
+/// lines inside it stay (measured in Word).
+fn grown(mut contours: Vec<Contour>, by: f32) -> Vec<Contour> {
+    if contours.iter().any(|c| !c.closed || !c.fill) {
+        return contours;
+    }
+    let area = |c: &Contour| (0..c.points.len()).map(|i| {
+        let ([ax, ay], [bx, by]) = (c.points[i], c.points[(i + 1) % c.points.len()]);
+        ax * by - bx * ay
+    }).sum::<f32>();
+    // Holes go around the other way, so they shrink.
+    let widest = contours.iter().map(area).max_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
+    let by = by.copysign(widest);
+    for c in &mut contours {
+        c.points.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3);
+        if c.points.len() > 1 && (c.points[0][0] - c.points[c.points.len() - 1][0]).hypot(c.points[0][1] - c.points[c.points.len() - 1][1]) < 1e-3 {
+            c.points.pop();
+        }
+        let n = c.points.len();
+        let normal = |i: usize| {
+            let ([ax, ay], [bx, by]) = (c.points[i % n], c.points[(i + 1) % n]);
+            let len = (bx - ax).hypot(by - ay).max(1e-6);
+            [(by - ay) / len, (ax - bx) / len]
+        };
+        let moved = (0..n).map(|i| {
+            let ([ax, ay], [bx, bby], p) = (normal(i + n - 1), normal(i), c.points[i]);
+            let k = by / (1.0 + ax * bx + ay * bby).max(0.02);
+            [p[0] + (ax + bx) * k, p[1] + (ay + bby) * k]
+        }).collect();
+        c.points = moved;
+    }
+    contours
+}
+
+/// The outlines a picture in `(x, y, w, h)` is cut to, before it's turned and mirrored.
+pub fn picture_clip(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+    let contours = shape_contours(adjust.shape.as_ref()?, w, h);
+    Some(contours.into_iter().filter(|c| c.fill && c.points.len() > 2).map(|c| c.points.iter().map(|p| [x + p[0], y + p[1]]).collect()).collect())
+}
+
+/// The shadow of a picture of `w` by `h` that's cut to a shape: what a part casts that is the
+/// picture with its line, and is as see-through.
+pub fn picture_shadow(adjust: &ImageAdjust, w: f32, h: f32) -> Option<ShapePart> {
+    let (shape, shadow) = (adjust.shape.as_ref()?, adjust.shadow?);
+    let contours = grown(shape_contours(shape, w, h), adjust.outline.map_or(0.0, |o| o.width));
+    let mut d = String::new();
+    for c in contours.iter().filter(|c| c.fill && c.points.len() > 2) {
+        for (i, p) in c.points.iter().enumerate() {
+            d += &format!("{}{} {} ", if i == 0 { 'M' } else { 'L' }, p[0], p[1]);
+        }
+        d.push_str("Z ");
+    }
+    let alpha = (shadow.color & 0xFF) as f32 * (1.0 - adjust.transparency.clamp(0.0, 1.0));
+    let shadow = ShapeShadow { color: (shadow.color & !0xFF) | alpha.round() as u32, ..shadow };
+    Some(ShapePart {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        rot: adjust.rot,
+        flip_h: adjust.flip_h,
+        flip_v: adjust.flip_v,
+        geom: Geom::Paths(vec![(w, h, d.into(), true, false)]),
+        fill: Some(0xFF),
+        line: None,
+        line_w: 0.0,
+        image: None,
+        text: Vec::new(),
+        insets: [0.0; 4],
+        v_align: VAlign::Top,
+        fit_text: false,
+        no_wrap: false,
+        text_rot: 0.0,
+        warp: None,
+        effects: ShapeEffects { shadow: Some(shadow), ..Default::default() },
+    })
+}
+
+/// Cuts the `w` by `h` RGBA pixels of a picture to its shape, enlarging a small one for a smooth edge.
+pub fn cut_picture(adjust: &ImageAdjust, w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let (Some((ratio, crop)), true) = (adjust.cut, w > 0 && h > 0) else { return (w, h, px) };
+    let n = (800 / w.max(h)).clamp(1, 64);
+    let (cols, rows) = (w * n, h * n);
+    // The shape in the pixels of the whole picture.
+    let (bw, bh) = (ratio * 100.0, 100.0);
+    let (fx, fy, fw, fh) = Image::uncropped(crop, 0.0, 0.0, bw, bh);
+    let (kx, ky) = (cols as f32 / fw, rows as f32 / fh);
+    let clip = picture_clip(adjust, -fx, -fy, bw, bh).unwrap_or_default();
+    const SUB: usize = 4;
+    let mut out = Vec::with_capacity((cols * rows * 4) as usize);
+    let mut cover = vec![0.0f32; cols as usize];
+    let mut hits: Vec<(f32, i32)> = Vec::new();
+    for row in 0..rows as usize {
+        cover.fill(0.0);
+        for s in 0..SUB {
+            let y = (row as f32 + (s as f32 + 0.5) / SUB as f32) / ky;
+            hits.clear();
+            for c in &clip {
+                for (i, &[ax, ay]) in c.iter().enumerate() {
+                    let [bx, by] = c[(i + 1) % c.len()];
+                    if (ay > y) != (by > y) {
+                        hits.push(((ax + (y - ay) / (by - ay) * (bx - ax)) * kx, if by > ay { 1 } else { -1 }));
+                    }
+                }
+            }
+            hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut wound = 0;
+            for pair in hits.windows(2) {
+                wound += pair[0].1;
+                let (x0, x1) = (pair[0].0.max(0.0), pair[1].0.min(cols as f32));
+                if wound != 0 && x1 > x0 {
+                    for (x, v) in cover.iter_mut().enumerate().take(x1.ceil() as usize).skip(x0 as usize) {
+                        *v += (x1.min(x as f32 + 1.0) - x0.max(x as f32)).clamp(0.0, 1.0) / SUB as f32;
+                    }
+                }
+            }
+        }
+        for (x, v) in cover.iter().enumerate() {
+            let at = ((row as u32 / n * w + x as u32 / n) * 4) as usize;
+            out.extend_from_slice(&px[at..at + 3]);
+            out.push((px[at + 3] as f32 * v.min(1.0)).round() as u8);
+        }
+    }
+    (cols, rows, out)
 }
 
 /// Cuts a polyline into the dashes of `pattern`: dashes and gaps in turn, in units of `w`.

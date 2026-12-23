@@ -3175,7 +3175,7 @@ fn adjust_image(s: &mut App, tx: &mut Tx, f: impl Fn(&mut ImageAdjust)) {
 /// Format > Image > Image options: recolouring, transparency, brightness and contrast, applied
 /// to the selected picture as they're picked.
 fn image_options(s: &App) -> El {
-    let a = s.ed.selected_image().map(|(_, im)| im.adjust).unwrap_or_default();
+    let a = s.ed.selected_image().map(|(_, im)| im.adjust.clone()).unwrap_or_default();
     let label = |t: &str| text(t.to_owned()).font(theme::UI).color(theme::text()).w(110.0);
     let pick = |name: &str, on: bool, f: Box<dyn Fn(&mut ImageAdjust)>| {
         row()

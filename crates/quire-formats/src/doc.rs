@@ -1216,18 +1216,27 @@ impl Pictures<'_> {
             alt: None,
             // OfficeArt crops are 16.16 fractions.
             crop: shape.crop.map(|v| (v as f32 / 65536.0).clamp(-1.0, 0.99)),
-            adjust: match shape.line {
+            adjust: ImageAdjust { shape: Self::cut(&spa, shape), ..match shape.line {
                 // It stands on the picture's edges and takes room there (measured in Word).
                 Some(c) if shape.kind == 75 => {
                     let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
                     let width = shape.line_w as f32 / 12700.0;
-                    ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust }
+                    ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust.clone() }
                 }
-                _ => shape.adjust,
-            },
+                _ => shape.adjust.clone(),
+            } },
             anchor: Some(Self::anchor(&spa, shape)),
             source_xml: None,
         })
+    }
+
+    /// The shape a floating picture is cut to: that of the shape it is (measured in Word).
+    fn cut(spa: &Fspa, shape: &officeart::Shape) -> Option<Arc<Geom>> {
+        if matches!(shape.kind, 75 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()) {
+            return None;
+        }
+        let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
+        Some(officeart::geom(shape, w, h)).filter(|g| !g.is_box()).map(Into::into)
     }
 
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.

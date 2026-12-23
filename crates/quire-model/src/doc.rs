@@ -450,6 +450,13 @@ pub enum Geom {
     Paths(Vec<(f32, f32, Arc<str>, bool, bool)>),
 }
 
+impl Geom {
+    /// Whether it's just its box.
+    pub fn is_box(&self) -> bool {
+        matches!(self, Geom::Preset(name, _) if &**name == "rect")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub media: Arc<str>,
@@ -471,7 +478,7 @@ pub struct Image {
 /// A picture's colour adjustments, as DrawingML's blip effects carry them: transparency (0 =
 /// opaque), brightness and contrast (-1–1, 0 = as is), greyscale, and a two-colour recolouring
 /// (dark to light).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageAdjust {
     pub transparency: f32,
     pub bright: f32,
@@ -494,6 +501,11 @@ pub struct ImageAdjust {
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
     pub outline: Option<PictureOutline>,
+    /// The shape the picture is cut to, where it isn't its box.
+    pub shape: Option<Arc<Geom>>,
+    /// Where the pixels themselves are cut to `shape`: how many times as wide as high the box is,
+    /// and the picture's crop.
+    pub cut: Option<(f32, [f32; 4])>,
 }
 
 /// A line around a picture (`pic:spPr/a:ln`), just outside it (measured in Word).
@@ -512,9 +524,9 @@ impl ImageAdjust {
         self.transparency.abs() < 1e-4 && !self.recolors()
     }
 
-    /// Whether it changes the colours (anything but transparency).
+    /// Whether it changes the pixels (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.cut.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -567,7 +579,8 @@ impl ImageAdjust {
 
     /// A short key telling adjustments apart (for caches).
     pub fn key(&self) -> String {
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
+        let cut = self.cut.map(|c| (c, &self.shape));
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
     }
 }
 

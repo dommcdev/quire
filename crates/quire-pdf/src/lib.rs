@@ -510,7 +510,7 @@ impl Ctx<'_> {
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
-                        let (media, adjust) = (media.clone(), *adjust);
+                        let (media, adjust) = (media.clone(), adjust.clone());
                         let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                     }
@@ -664,13 +664,27 @@ impl Ctx<'_> {
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
     #[allow(clippy::too_many_arguments)]
     fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust) {
-        if let Some(sh) = adjust.shadow {
+        if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
+            draw_shadow(s, &part, x, y, w, h);
+        } else if let Some(sh) = adjust.shadow {
             self.draw_image_shadow(s, media, x, y, w, h, crop, adjust, sh);
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let (fx, fy, fw, fh) = quire_model::Image::uncropped(crop, x, y, w, h);
         let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(fw.max(0.1), fh.max(0.1))) else { return };
-        let clip = cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+        let clip = match quire_layout::geom::picture_clip(adjust, x, y, w, h) {
+            Some(outlines) => {
+                let mut pb = PathBuilder::new();
+                for c in outlines {
+                    pb.move_to(c[0][0], c[0][1]);
+                    c[1..].iter().for_each(|p| pb.line_to(p[0], p[1]));
+                    pb.close();
+                }
+                // (A shape that's only a line shows none of its picture.)
+                pb.finish().or_else(|| Rect::from_xywh(x, y, 1e-3, 1e-3).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() }))
+            }
+            None => cropped.then(|| Rect::from_xywh(x, y, w.max(0.1), h.max(0.1)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten(),
+        };
         // Turned and mirrored about the picture's centre.
         let turned = adjust.rot.abs() > 1e-3 || adjust.flip_h || adjust.flip_v;
         if turned {
@@ -822,90 +836,19 @@ impl Ctx<'_> {
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
-            let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
-                (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
-            };
-            let draw_poly = |s: &mut Surface, pts: &[[f32; 2]], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, f32)>| {
-                if pts.len() < 2 {
-                    return;
-                }
-                let mut pb = PathBuilder::new();
-                for (i, p) in pts.iter().enumerate() {
-                    if i == 0 {
-                        pb.move_to(px + p[0], py + p[1]);
-                    } else {
-                        pb.line_to(px + p[0], py + p[1]);
-                    }
-                }
-                if closed {
-                    pb.close();
-                }
-                let Some(path) = pb.finish() else { return };
-                let fill = fill_col.map(|f| {
-                    let (paint, opacity) = paint(f);
-                    Fill { paint, opacity, ..Default::default() }
-                });
-                let stroke = stroke_col.map(|(l, lw)| {
-                    let (paint, opacity) = paint(l);
-                    Stroke { paint, opacity, width: lw.max(0.25), ..Default::default() }
-                });
-                if fill.is_none() && stroke.is_none() {
-                    return;
-                }
-                s.set_fill(fill);
-                s.set_stroke(stroke);
-                s.draw_path(&path);
-                s.set_stroke(None);
-            };
-            // Outlines filled together, with holes where they overlap.
-            let draw_compound = |s: &mut Surface, outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32| {
-                let mut pb = PathBuilder::new();
-                for c in outlines.filter(|c| c.len() >= 3) {
-                    pb.move_to(px + c[0][0], py + c[0][1]);
-                    for p in &c[1..] {
-                        pb.line_to(px + p[0], py + p[1]);
-                    }
-                    pb.close();
-                }
-                if let Some(path) = pb.finish() {
-                    let (paint, opacity) = paint(color);
-                    s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
-                    s.set_stroke(None);
-                    s.draw_path(&path);
-                }
-            };
             let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
-            if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
-                let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
-                let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
-                // The fill's and the outline's are one: they don't darken each other.
-                s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
-                for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
-                    let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
-                    if path.len() > 1 {
-                        draw_compound(s, &mut path.iter().filter(|c| fill(c)).map(|c| &c.points[..]), color | 0xFF);
-                    }
-                    for c in &path {
-                        let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
-                        draw_poly(s, &c.points, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
-                    }
-                }
-                s.pop();
-            }
-            for halo in quire_layout::halo::halos(part, pw, ph) {
-                draw_halo(s, &halo, px, py);
-            }
+            draw_shadow(s, part, px, py, pw, ph);
             if let Some(m) = &part.image {
                 self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
             }
             let gradient = quire_layout::geom::painted_gradient(part);
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
-                    draw_compound(s, &mut contours.iter().map(|c| &c.points[..]), f);
+                    draw_compound(s, [px, py], &mut contours.iter().map(|c| &c.points[..]), f);
                 } else if let Some(grad) = gradient.as_ref().filter(|_| contours.len() > 1 || part.effects.text_path.is_some()) {
                     for (cut, col) in quire_layout::geom::compound_strips(part, &contours, grad, pw, ph) {
-                        draw_compound(s, &mut cut.iter().map(|c| &c[..]), col);
+                        draw_compound(s, [px, py], &mut cut.iter().map(|c| &c[..]), col);
                     }
                     contours.iter_mut().for_each(|c| c.fill = false);
                 }
@@ -913,22 +856,22 @@ impl Ctx<'_> {
                     if c.fill && c.points.len() >= 3 {
                         if let Some(grad) = &gradient {
                             for (strip, col) in quire_layout::geom::gradient_strips(&c.points, grad, 24) {
-                                draw_poly(s, &strip, true, Some(c.fill_mod.apply(col)), None);
+                                draw_poly(s, [px, py], &strip, true, Some(c.fill_mod.apply(col)), None);
                             }
                         } else if let Some(f) = part.fill {
-                            draw_poly(s, &c.points, true, Some(c.fill_mod.apply(f)), None);
+                            draw_poly(s, [px, py], &c.points, true, Some(c.fill_mod.apply(f)), None);
                         }
                     }
                     if c.stroke
                         && let Some(l) = part.line
                     {
                         match quire_layout::geom::outline_dashes(&c.points, c.closed, &part.effects, lw) {
-                            None => draw_poly(s, &c.points, c.closed, None, Some((l, lw))),
-                            Some(dashes) => dashes.iter().for_each(|seg| draw_poly(s, seg, false, None, Some((l, lw)))),
+                            None => draw_poly(s, [px, py], &c.points, c.closed, None, Some((l, lw))),
+                            Some(dashes) => dashes.iter().for_each(|seg| draw_poly(s, [px, py], seg, false, None, Some((l, lw)))),
                         }
                         if !c.closed && (part.effects.head_end != quire_model::ArrowEnd::None || part.effects.tail_end != quire_model::ArrowEnd::None) {
                             for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                                draw_poly(s, &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
+                                draw_poly(s, [px, py], &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
                             }
                         }
                     }
@@ -997,6 +940,88 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         p.finish();
     }
     pdf.finish().map_err(|e| format!("PDF: {e:?}"))
+}
+
+/// A colour (`0xRRGGBBAA`) as paint and opacity.
+fn paint(c: u32) -> (krilla::paint::Paint, NormalizedF32) {
+    (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
+}
+
+/// Lines from `[px, py]`, filled and stroked.
+fn draw_poly(s: &mut Surface, [px, py]: [f32; 2], pts: &[[f32; 2]], closed: bool, fill_col: Option<u32>, stroke_col: Option<(u32, f32)>) {
+    if pts.len() < 2 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    for (i, p) in pts.iter().enumerate() {
+        if i == 0 {
+            pb.move_to(px + p[0], py + p[1]);
+        } else {
+            pb.line_to(px + p[0], py + p[1]);
+        }
+    }
+    if closed {
+        pb.close();
+    }
+    let Some(path) = pb.finish() else { return };
+    let fill = fill_col.map(|f| {
+        let (paint, opacity) = paint(f);
+        Fill { paint, opacity, ..Default::default() }
+    });
+    let stroke = stroke_col.map(|(l, lw)| {
+        let (paint, opacity) = paint(l);
+        Stroke { paint, opacity, width: lw.max(0.25), ..Default::default() }
+    });
+    if fill.is_none() && stroke.is_none() {
+        return;
+    }
+    s.set_fill(fill);
+    s.set_stroke(stroke);
+    s.draw_path(&path);
+    s.set_stroke(None);
+}
+
+/// Outlines filled together, with holes where they overlap.
+fn draw_compound(s: &mut Surface, [px, py]: [f32; 2], outlines: &mut dyn Iterator<Item = &[[f32; 2]]>, color: u32) {
+    let mut pb = PathBuilder::new();
+    for c in outlines.filter(|c| c.len() >= 3) {
+        pb.move_to(px + c[0][0], py + c[0][1]);
+        for p in &c[1..] {
+            pb.line_to(px + p[0], py + p[1]);
+        }
+        pb.close();
+    }
+    if let Some(path) = pb.finish() {
+        let (paint, opacity) = paint(color);
+        s.set_fill(Some(Fill { paint, opacity, rule: FillRule::EvenOdd }));
+        s.set_stroke(None);
+        s.draw_path(&path);
+    }
+}
+
+/// The shadow and glow behind a part whose box is `(px, py, pw, ph)`.
+fn draw_shadow(s: &mut Surface, part: &quire_model::ShapePart, px: f32, py: f32, pw: f32, ph: f32) {
+    let lw = part.line_w.max(0.25);
+    if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
+        let filled = part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some();
+        let color = quire_layout::halo::shadow_color(shadow.color, if filled { part.fill } else { part.line });
+        // The fill's and the outline's are one: they don't darken each other.
+        s.push_opacity(NormalizedF32::new((color & 0xFF) as f32 / 255.0).unwrap_or(NormalizedF32::ONE));
+        for path in quire_layout::halo::shadow_paths(part, &shadow, pw, ph, 1.0) {
+            let fill = |c: &quire_layout::geom::Contour| c.fill && c.closed && filled;
+            if path.len() > 1 {
+                draw_compound(s, [px, py], &mut path.iter().filter(|c| fill(c)).map(|c| &c.points[..]), color | 0xFF);
+            }
+            for c in &path {
+                let stroke = c.stroke && part.line.is_some() && (shadow.outline || !fill(c));
+                draw_poly(s, [px, py], &c.points, c.closed, (path.len() == 1 && fill(c)).then_some(color | 0xFF), stroke.then_some((color | 0xFF, lw)));
+            }
+        }
+        s.pop();
+    }
+    for halo in quire_layout::halo::halos(part, pw, ph) {
+        draw_halo(s, &halo, px, py);
+    }
 }
 
 /// Draws a soft copy of what's at `(x, y)`.
