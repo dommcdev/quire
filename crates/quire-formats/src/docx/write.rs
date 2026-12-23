@@ -2921,6 +2921,7 @@ fn default_settings(doc: &Document) -> String {
     for (on, name) in [
         (st.use_single_border_for_contiguous_cells, "useSingleBorderforContiguousCells"),
         (st.no_leading, "noLeading"),
+        (st.balance_double_byte, "balanceSingleByteDoubleByteWidth"),
         (st.ul_trail_space, "ulTrailSpace"),
         (st.do_not_expand_shift_return, "doNotExpandShiftReturn"),
         (st.suppress_top_spacing, "suppressTopSpacing"),

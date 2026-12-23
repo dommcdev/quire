@@ -815,8 +815,9 @@ pub(crate) fn para_props(doc: &Document, para: &Paragraph, char_space: f32) -> P
     if props.has_char_indents() {
         let first = para.runs.first().map_or(&para.mark, |r| &r.props);
         let own = doc.styles.resolve_char(doc.styles.para_style_id(&para.props), first);
-        // Scaled text and letter spacing count too (measured in Word).
-        let wide = |c: &CharProps| c.size.unwrap_or(20) as f32 * 10.0 * c.scale.unwrap_or(100) as f32 / 100.0 + c.spacing.unwrap_or(0) as f32 + char_space * 20.0;
+        // Scaled text and letter spacing count too, as for a full-width letter (measured in Word).
+        let times = if doc.settings.balance_double_byte { 2.0 } else { 1.0 };
+        let wide = |c: &CharProps| c.size.unwrap_or(20) as f32 * 10.0 * c.scale.unwrap_or(100) as f32 / 100.0 + c.spacing.unwrap_or(0) as f32 * times + char_space * 20.0;
         props.resolve_char_indents(wide(&normal_chars(doc)), wide(&own));
     }
     props

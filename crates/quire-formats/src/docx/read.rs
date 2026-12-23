@@ -110,6 +110,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.dont_align_cell_with_float |= c.child("w:doNotVertAlignCellWithSp").is_some_and(|e| e.on());
             settings.no_indent_number_tab |= c.child("w:doNotUseIndentAsNumberingTabStop").is_some_and(|e| e.on());
             settings.dont_break_wrapped_tables |= c.child("w:doNotBreakWrappedTables").is_some_and(|e| e.on());
+            settings.balance_double_byte |= c.child("w:balanceSingleByteDoubleByteWidth").is_some_and(|e| e.on());
             settings.ul_trail_space |= c.child("w:ulTrailSpace").is_some_and(|e| e.on());
             settings.suppress_sp_bf_after_pg_brk |= c.child("w:suppressSpBfAfterPgBrk").is_some_and(|e| e.on());
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());

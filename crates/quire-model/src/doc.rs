@@ -1965,6 +1965,9 @@ pub struct Settings {
     pub no_indent_number_tab: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.
     pub dont_break_wrapped_tables: bool,
+    /// `w:compat/w:balanceSingleByteDoubleByteWidth`: letter spacing counts twice for full-width
+    /// letters, as for two of half the width (measured in Word).
+    pub balance_double_byte: bool,
     /// `w:compat/w:ulTrailSpace`: underline trailing spaces at the end of a line (default false in modern Word).
     pub ul_trail_space: bool,
     /// `w:compat/w:suppressSpBfAfterPgBrk`: drop `space_before` on the first paragraph after an explicit page break.
