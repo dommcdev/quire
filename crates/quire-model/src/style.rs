@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
+use crate::doc::{Margins, NO_BANDS, VAlign};
 use crate::numbering::Numbering;
 use crate::props::*;
 
@@ -91,6 +92,8 @@ pub struct TableCond {
     /// `Some(None)` takes away the shading of the parts below.
     pub shading: Option<Option<Rgb>>,
     pub shade_pattern: Option<ShadePattern>,
+    pub v_align: Option<VAlign>,
+    pub margins: Margins,
     pub borders: Borders,
     /// Where the part's rows put the table (`w:trPr/w:jc`).
     pub row_align: Option<Align>,
@@ -176,6 +179,9 @@ impl StyleSheet {
                     m.right = m.right.or(d.right);
                     p.cell_spacing = p.cell_spacing.or(t.cell_spacing);
                     p.bidi = p.bidi.or(t.bidi);
+                    for (own, base) in [(&mut p.row_band_size, t.row_band_size), (&mut p.col_band_size, t.col_band_size)] {
+                        *own = if matches!(*own, 0 | NO_BANDS) && base > 0 { base } else { *own };
+                    }
                 }
             }
         }

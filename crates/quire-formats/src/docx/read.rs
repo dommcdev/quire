@@ -910,7 +910,11 @@ impl Reader<'_> {
                 }
             }
             if let Some(tp) = s.child("w:tblPr") {
-                st.table = Some(self.read_tblpr(tp));
+                let mut t = self.read_tblpr(tp);
+                for size in [&mut t.row_band_size, &mut t.col_band_size] {
+                    *size = if *size == 0 { NO_BANDS } else { *size };
+                }
+                st.table = Some(t);
             }
             if kind == StyleKind::Table {
                 // The style's own run/paragraph/cell formatting is the whole table's; then the
@@ -919,6 +923,8 @@ impl Reader<'_> {
                     if let Some(tc) = tc {
                         cond.shading = tc.child("w:shd").and_then(|s| self.cell_shading(s));
                         cond.shade_pattern = tc.child("w:shd").and_then(|s| shade_pattern(&self.themed(s)));
+                        cond.v_align = tc.child("w:vAlign").map(read_v_align);
+                        cond.margins = tc.child("w:tcMar").map(read_margins).unwrap_or_default();
                         if let Some(b) = tc.child("w:tcBorders") {
                             cond.borders = self.borders(b);
                         }
@@ -1885,11 +1891,8 @@ impl Reader<'_> {
                             }
                             "w:shd" => (cp.shading, cp.shade_pattern) = (self.cell_shading(c), shade_pattern(&self.themed(c))),
                             "w:vAlign" => {
-                                cp.v_align = match c.val() {
-                                    Some("center") => VAlign::Center,
-                                    Some("bottom") => VAlign::Bottom,
-                                    _ => VAlign::Top,
-                                }
+                                cp.v_align = read_v_align(c);
+                                cp.own_top = cp.v_align == VAlign::Top;
                             }
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
@@ -3669,6 +3672,14 @@ fn read_width(e: &El) -> TblWidth {
         w = w.max(0);
     }
     TblWidth { w, kind }
+}
+
+fn read_v_align(e: &El) -> VAlign {
+    match e.val() {
+        Some("center") => VAlign::Center,
+        Some("bottom") => VAlign::Bottom,
+        _ => VAlign::Top,
+    }
 }
 
 fn read_margins(e: &El) -> Margins {
