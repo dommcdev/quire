@@ -2650,6 +2650,7 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
                 tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
+                glow: None,
                 shadow: None,
                 auto_fit_height,
                 picture: picture.unwrap_or_default(),
@@ -3569,6 +3570,9 @@ impl Reader<'_> {
             eff.tail_end = arrow("a:tailEnd");
         }
         eff.shadow = self.dml_outer_shadow(Some(p));
+        eff.glow = p.child("a:effectLst").and_then(|e| e.child("a:glow")).and_then(|g| {
+            Some((g.int("rad").unwrap_or(0) as f32 / 12_700.0, self.dml_color(g, None)?))
+        });
         eff
     }
 

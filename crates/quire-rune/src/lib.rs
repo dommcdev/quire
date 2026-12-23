@@ -3,6 +3,8 @@
 //!
 //! Callers supply a [`Host`]: decoded pictures and, for the editor, extras such as spelling marks.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -465,20 +467,33 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
     }
 }
 
+/// A soft copy's mask, white, and where it goes; kept while pages are drawn again and again.
+fn halo_mask(halo: &quire_layout::halo::Halo) -> Option<(Pixels, [f32; 4])> {
+    thread_local!(static MASKS: RefCell<HashMap<u64, Option<(Pixels, [f32; 4])>>> = RefCell::default());
+    MASKS.with_borrow_mut(|masks| {
+        if masks.len() > 64 {
+            masks.clear();
+        }
+        let made = || {
+            let m = halo.mask()?;
+            let rgba = m.alpha.iter().flat_map(|&a| [255, 255, 255, a]).collect();
+            Some((Pixels::from_rgba(m.cols as u32, m.rows as u32, rgba), m.rect))
+        };
+        masks.entry(halo.key()).or_insert_with(made).clone()
+    })
+}
+
 /// A drawing's parts: filled and stroked outlines, and pictures.
 #[allow(clippy::too_many_arguments)]
 fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
     for part in &d.parts {
         let [rx, ry, rw, rh] = part.rect;
         let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
-        if let Some(media) = &part.image {
-            out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
-        }
         let mut sh = rune::Shape::new();
         let paths = quire_layout::geom::part_paths(part, pw * k, ph * k);
         let lw = (part.line_w * k).max(0.75);
         // Drop shadow behind the shape.
-        if let Some(shadow) = part.effects.shadow {
+        if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
             let (sdx, sdy) = (shadow.dx * k, shadow.dy * k);
             let (ox, oy) = (shadow.ax * pw * k, shadow.ay * ph * k);
             for c in paths.iter().flatten() {
@@ -487,12 +502,24 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                     .iter()
                     .map(|p| [ox + (p[0] - ox) * shadow.sx + sdx, oy + (p[1] - oy) * shadow.sy + sdy])
                     .collect();
-                if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
-                    sh = sh.fill(shifted, rgba(shadow.color));
+                if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some()) {
+                    sh = sh.fill(shifted, rgba(quire_layout::halo::shadow_color(shadow.color, part.fill)));
                 } else if c.stroke && part.line.is_some() {
-                    sh = sh.stroke_with(shifted, c.closed, lw, rune::LineCap::Butt, rgba(shadow.color));
+                    sh = sh.stroke_with(shifted, c.closed, lw, rune::LineCap::Butt, rgba(quire_layout::halo::shadow_color(shadow.color, part.line)));
                 }
             }
+        }
+        let halos = quire_layout::halo::halos(part, pw, ph);
+        if (!halos.is_empty() || part.image.is_some()) && part.effects.shadow.is_some_and(|s| s.blur <= 0.0) {
+            // The sharp shadow goes behind the glow and the picture.
+            out.push(el().absolute(px * k, py * k).size(pw * k, ph * k).shape(std::mem::take(&mut sh)).inert());
+        }
+        for halo in &halos {
+            let Some((mask, [mx, my, mw, mh])) = halo_mask(halo) else { continue };
+            out.push(el().absolute((px + mx) * k, (py + my) * k).size(mw * k, mh * k).pixels(&mask).pixels_tint(rgba(halo.color)).inert());
+        }
+        if let Some(media) = &part.image {
+            out.push(picture_fill_el(host, media, part, px, py, pw.max(0.1), ph.max(0.1), k));
         }
         for mut contours in paths {
             if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {

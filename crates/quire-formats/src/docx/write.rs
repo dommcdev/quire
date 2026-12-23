@@ -2076,11 +2076,16 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
         }
         None => "<a:ln><a:noFill/></a:ln>".to_owned(),
     };
-    let effects = p.effects.shadow.map_or(String::new(), |s| {
+    let mut effects = p.effects.glow.map_or(String::new(), |(r, c)| format!("<a:glow rad=\"{}\">{}</a:glow>", (r * 12_700.0).round() as i64, color(c)));
+    if let Some(s) = p.effects.shadow {
         let dist = (s.dx.hypot(s.dy) * 12_700.0).round() as i64;
         let dir = (s.dy.atan2(s.dx).to_degrees().rem_euclid(360.0) * 60_000.0).round() as i64;
-        format!("<a:effectLst><a:outerShdw dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" rotWithShape=\"0\">{}</a:outerShdw></a:effectLst>", color(s.color))
-    });
+        let blur = (s.blur * 12_700.0).round() as i64;
+        effects += &format!("<a:outerShdw blurRad=\"{blur}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" rotWithShape=\"0\">{}</a:outerShdw>", color(s.color));
+    }
+    if !effects.is_empty() {
+        effects = format!("<a:effectLst>{effects}</a:effectLst>");
+    }
     format!(
         "<a:xfrm{xfrm}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{}{}{ln}{effects}",
         geom_xml(&p.geom),

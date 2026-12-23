@@ -363,7 +363,8 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| {
             let hits_line = if b.poly {
-                b.top < t + h * 0.5 && b.bottom > t + h * 0.5
+                // (Bands of a polygon meet: one has the line's centre even where they do.)
+                b.top <= t + h * 0.5 && b.bottom > t + h * 0.5
             } else {
                 b.top < t + h - EPS && b.bottom > t + EPS
             };
