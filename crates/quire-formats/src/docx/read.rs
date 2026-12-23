@@ -810,10 +810,17 @@ impl Reader<'_> {
                     let abstract_id = e.child("w:abstractNumId").and_then(|a| a.int("w:val")).unwrap_or(0) as i32;
                     let overrides = e
                         .children_named("w:lvlOverride")
-                        .map(|o| LevelOverride {
-                            ilvl: o.int("w:ilvl").unwrap_or(0) as u8,
-                            start: o.child("w:startOverride").and_then(|s| s.int("w:val")).map(|v| v as u32),
-                            level: o.child("w:lvl").map(|l| self.read_level(l)),
+                        .map(|o| {
+                            let start = o.child("w:startOverride").and_then(|s| s.int("w:val")).map(|v| v as u32);
+                            let level = o.child("w:lvl").map(|l| {
+                                let mut level = self.read_level(l);
+                                // (A level without a start of its own takes the override's.)
+                                if let Some(s) = start.filter(|_| l.child("w:start").is_none()) {
+                                    level.start = s;
+                                }
+                                level
+                            });
+                            LevelOverride { ilvl: o.int("w:ilvl").unwrap_or(0) as u8, start, level }
                         })
                         .collect();
                     n.nums.push(Num { id, abstract_id, overrides });
