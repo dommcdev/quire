@@ -928,6 +928,9 @@ pub struct TableProps {
     pub col_band_size: u8,
     /// Floating placement (`w:tblpPr`; kept verbatim in `extra` for saving).
     pub float: Option<TableFloat>,
+    /// A floating table that keeps clear of other floating objects (`w:tblOverlap w:val="never"`;
+    /// kept verbatim in `extra`).
+    pub no_overlap: bool,
     /// Preserved block-level `<w:sdt>` content-control boundaries around this table.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,

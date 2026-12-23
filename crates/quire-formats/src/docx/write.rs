@@ -850,7 +850,7 @@ thread_local! {
     static IN_DEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn write_text_run(rpr: &str, text: &str, out: &mut String) {
+fn write_text_run(rpr: &str, text: &str, clear: Option<[bool; 2]>, out: &mut String) {
     if text.is_empty() {
         return;
     }
@@ -873,7 +873,12 @@ fn write_text_run(rpr: &str, text: &str, out: &mut String) {
     for ch in text.chars() {
         let el = match ch {
             '\t' => Some("<w:tab/>"),
-            LINE_BREAK => Some("<w:br/>"),
+            LINE_BREAK => Some(match clear {
+                Some([true, true]) => "<w:br w:type=\"textWrapping\" w:clear=\"all\"/>",
+                Some([true, false]) => "<w:br w:type=\"textWrapping\" w:clear=\"left\"/>",
+                Some([false, true]) => "<w:br w:type=\"textWrapping\" w:clear=\"right\"/>",
+                _ => "<w:br/>",
+            }),
             PAGE_BREAK => Some("<w:br w:type=\"page\"/>"),
             COLUMN_BREAK => Some("<w:br w:type=\"column\"/>"),
             '\u{2011}' => Some("<w:noBreakHyphen/>"),
@@ -1432,7 +1437,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
             if ch != OBJ {
                 continue;
             }
-            write_text_run(&rpr, &seg[last..i], out);
+            write_text_run(&rpr, &seg[last..i], props.clear, out);
             last = i + ch.len_utf8();
             let Some(obj) = p.objects.get(obj_index) else { continue };
             obj_index += 1;
@@ -1459,7 +1464,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     };
                     write!(out, "<w:r>{rpr}<w:instrText xml:space=\"preserve\"> {} </w:instrText></w:r>", escape(&f.instr)).ok();
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
-                    write_text_run(&rpr, &f.result, out);
+                    write_text_run(&rpr, &f.result, None, out);
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
                 }
                 Inline::FootnoteRef(id) => {
@@ -1509,7 +1514,7 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 }
             }
         }
-        write_text_run(&rpr, &seg[last..], out);
+        write_text_run(&rpr, &seg[last..], props.clear, out);
     }
     close_rev(&mut open_rev, out);
     close_link(&mut open_link, out);

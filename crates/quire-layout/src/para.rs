@@ -407,6 +407,13 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
     (gap, vec![(lo, hi)])
 }
 
+/// [`line_spans`] of a line that also goes below `below`.
+fn spans_below(bands: &[Band], top: f32, below: f32, h: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+    let skip = (below - top).max(0.0);
+    let (gap, spans) = line_spans(bands, top + skip, h, lo, hi, need);
+    (gap + skip, spans)
+}
+
 /// Breaks `shaped` into lines `width` points wide, wrapping around `bands`.
 pub fn break_lines(shaped: Arc<Shaped>, geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band]) -> ParaLayout {
     break_lines_wrapped(shaped, geom, width, label, bands, &[], &[], 0.0)
@@ -491,8 +498,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut consec_hyph = 0u16;
     let mut retry_spans: Option<(f32, Vec<(f32, f32)>)> = None;
     let mut retried_line = false;
+    // The bottom of the objects a break cleared, which the next line goes below.
+    let mut below = 0.0f32;
     loop {
         let saved_i = i;
+        let above = below;
         let saved_leaders = tab_leaders.len();
         let saved_label = label_place.clone();
         let saved_consec = consec_hyph;
@@ -520,7 +530,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else if bands.is_empty() {
             (0.0, vec![(lo, full_right)])
         } else {
-            line_spans(bands, top, last_h, lo, full_right, need)
+            spans_below(bands, top, below, last_h, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
@@ -611,7 +621,17 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         xs[j] = x;
                         advs[j] = 0.0;
                         seg_end = j + 1;
-                        mandatory = true;
+                        // A line break goes on in the line's next gap, unless it has to clear the
+                        // objects beside this one (measured in Word).
+                        if c.kind == Kind::LineBreak && !bands.is_empty() {
+                            let line = top + gap;
+                            let beside = bands.iter().filter(|b| b.top < line + last_h - EPS && b.bottom > line + EPS);
+                            let [left, right] = shaped.styles[c.style as usize].clear.unwrap_or_default();
+                            let (left, right) = if geom.bidi { (right, left) } else { (left, right) };
+                            let cleared = beside.filter(|b| if b.right <= span_l + EPS { left } else { right && b.left >= right_edge - EPS });
+                            below = cleared.map(|b| b.bottom).fold(0.0, f32::max);
+                        }
+                        mandatory = c.kind != Kind::LineBreak || !has_more_segs || below > 0.0;
                         break;
                     }
                     _ if c.kind == Kind::Tab || is_ptab(&shaped, c) => {
@@ -835,10 +855,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 _ => 0.0,
             };
             let seg_is_last = is_last && Some(idx) == last_nonempty;
-            let shift_return_justify = mandatory
-                && geom.expand_shift_return
+            let broken = mandatory || s_end > s_start && cl[s_end - 1].kind == Kind::LineBreak;
+            let shift_return_justify = geom.expand_shift_return
                 && range.end > range.start
-                && cl[range.end - 1].kind == Kind::LineBreak;
+                && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
             if align == Align::Distribute && free > EPS && content_end > s_start + 1 {
                 // Distributed: the room goes between every two characters after the last tab,
                 // on every line (Word).
@@ -855,7 +875,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 }
-            } else if align == Align::Justify && !seg_is_last && (!mandatory || shift_return_justify) && free.abs() > EPS {
+            } else if align == Align::Justify && !seg_is_last && (!broken || shift_return_justify) && free.abs() > EPS {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
@@ -1018,7 +1038,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
         if is_last && !has_trailing && !bands.is_empty() && wrap_after > 0.0 && !retried_line && !hidden_empty {
-            let (gap2, spans2) = line_spans(bands, top, height + wrap_after, lo, full_right, need);
+            let (gap2, spans2) = spans_below(bands, top, above, height + wrap_after, lo, full_right, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
                 i = saved_i;
                 tab_leaders.truncate(saved_leaders);
@@ -1067,9 +1087,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 // (A hidden mark has no line.)
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
-                    line_spans(bands, top, h + wrap_after, lo, full_right, 0.0).0
+                    spans_below(bands, top, below, h + wrap_after, lo, full_right, 0.0).0
                 } else {
-                    0.0
+                    (below - top).max(0.0)
                 };
                 let x = if geom.bidi { width - geom.left } else { geom.left };
                 lines.push(LineBox {

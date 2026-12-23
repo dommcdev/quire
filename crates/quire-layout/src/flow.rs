@@ -568,6 +568,8 @@ pub(crate) struct PlacedFloat {
     x1: f32,
     y1: f32,
     allow_overlap: bool,
+    /// Text goes around it, or keeps above and below.
+    wrapped: bool,
 }
 
 /// How wide a text box whose lines don't wrap is with text up to `room` points wide.
@@ -940,7 +942,7 @@ fn floating_images(
                 }
             }
         }
-        placed.push(PlacedFloat { x0: x, y0: y, x1: x + w, y1: y + h, allow_overlap: a.allow_overlap });
+        placed.push(PlacedFloat { x0: x, y0: y, x1: x + w, y1: y + h, allow_overlap: a.allow_overlap, wrapped: a.wrap != Wrap::None });
         let src = Pos { story, path: path.clone(), offset: off as u32 };
         let front = a.wrap == Wrap::None && !a.behind;
         match obj {
@@ -1621,7 +1623,7 @@ fn layout_unpaged_excl(
     page_info: Option<&crate::fields::PageInfo>,
     frame: Option<&Frame>,
     items: &mut Vec<Item>,
-    hf_excl: Option<&mut Vec<Excl>>,
+    hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
 ) -> f32 {
     layout_unpaged_impl(eng, doc, blocks, story, prefix, width, counter, page_info, frame, items, true, [None, None], hf_excl, None, None)
 }
@@ -1673,7 +1675,7 @@ fn layout_unpaged_impl(
     items: &mut Vec<Item>,
     allow_text_frames: bool,
     [style_before, style_after]: [Option<Arc<str>>; 2],
-    mut hf_excl: Option<&mut Vec<Excl>>,
+    mut hf_excl: Option<&mut (Vec<Excl>, Vec<PlacedFloat>)>,
     mut fixed_items: Option<&mut Vec<Item>>,
     cell: Option<(f32, f32)>,
 ) -> f32 {
@@ -1796,7 +1798,12 @@ fn layout_unpaged_impl(
                 let top = y;
                 let first_float = box_excl.len();
                 let before_up = if i == 0 { gap } else { (gap - prev.as_ref().map_or(0.0, |p| p.after)).max(0.0) };
+                let (earlier, placed) = (box_excl.len(), box_placed.len());
                 floating_images(eng, doc, p, story, &path, (fr.ox, width), fr.oy + top, before_up, fr, cell.or(in_cell.then_some((0.0, width))), items, &mut box_excl, &mut box_placed);
+                if let Some(out) = hf_excl.as_deref_mut() {
+                    out.0.extend_from_slice(&box_excl[earlier..]);
+                    out.1.extend_from_slice(&box_placed[placed..]);
+                }
                 if in_cell {
                     // Word grows the cell to the bottom of a wrapped drawing, including
                     // its effects and bottom wrap distance, even for an empty anchor line.
@@ -1888,7 +1895,8 @@ fn layout_unpaged_impl(
                 let ex = Excl { x0: x - d[0], x1: x + tw + d[1], y0: y0 - d[2], y1: y0 + th + d[3], full: false, side: WrapSide::BothSides, poly: false };
                 box_excl.push(ex);
                 if let Some(out) = hf_excl.as_deref_mut() {
-                    out.push(ex);
+                    out.0.push(ex);
+                    out.1.push(PlacedFloat { x0: x, y0, x1: x + tw, y1: y0 + th, allow_overlap: true, wrapped: true });
                 }
                 prev = None;
             }
@@ -2137,6 +2145,8 @@ struct Paginator<'a> {
     excl: Vec<Excl>,
     /// Placed floating objects on this page, for `allowOverlap="0"` collision avoidance.
     placed_floats: Vec<PlacedFloat>,
+    /// The page's floating tables, and what floats in its header and footer.
+    placed_others: Vec<PlacedFloat>,
     /// Next line number to assign when `sect.line_numbers` is active.
     line_num: u32,
     /// When set, lay out onto a single continuous page of this width (pt) without page breaks.
@@ -2171,6 +2181,8 @@ struct Checkpoint {
     counter: Counter,
     excl: Vec<Excl>,
     placed_floats: Vec<PlacedFloat>,
+    /// The page's floating tables, and what floats in its header and footer.
+    placed_others: Vec<PlacedFloat>,
     line_num: u32,
 }
 
@@ -2282,6 +2294,7 @@ impl<'a> Paginator<'a> {
             counter: counter.clone(),
             excl: self.excl.clone(),
             placed_floats: self.placed_floats.clone(),
+            placed_others: self.placed_others.clone(),
             line_num: self.line_num,
         }
     }
@@ -2316,6 +2329,7 @@ impl<'a> Paginator<'a> {
         self.bottom = c.bottom;
         self.excl = c.excl.clone();
         self.placed_floats = c.placed_floats.clone();
+        self.placed_others = c.placed_others.clone();
         self.line_num = c.line_num;
         self.set_columns();
         *counter = c.counter.clone();
@@ -2740,17 +2754,25 @@ impl<'a> Paginator<'a> {
             footer,
             ..Default::default()
         };
-        // Headers and footers push the body in when they outgrow the margins; floating tables
-        // inside them sit at their anchor and wrap body text around their exclusion rectangle.
-        let mut hf_excl = Vec::new();
+        // Headers and footers push the body in when they outgrow the margins; floating tables and
+        // wrapped objects inside them sit at their anchor, and body text goes around those too,
+        // even around ones behind it (measured in Word).
+        let mut hf_excl = (Vec::new(), Vec::new());
         let hf_frame = |oy: f32| Frame { w, h, ml: pt(ml), mr: pt(mr), mt: pt(mt), mb: pt(mb), ox: pt(ml), oy, grid: crate::DocGrid::default(), text_frame: None, column: None, even };
         let mut hf_h = |eng: &mut Engine, idx: Option<u32>, is_footer: bool| -> f32 {
             let Some(i) = idx else { return 0.0 };
             let Some(hf) = self.doc.header_footers.get(i as usize) else { return 0.0 };
             let mut tmp = Vec::new();
             let probe_info = crate::fields::PageInfo { page: "1", num_pages: "1", page_num: 1, total_pages: 1, section: 1, section_pages: 1, page_idx: 0 };
-            let has_float_tbl = hf.blocks.iter().any(|b| matches!(b, Block::Table(t) if t.props.float.is_some()));
-            if !has_float_tbl {
+            let floats = hf.blocks.iter().any(|b| match b {
+                Block::Table(t) => t.props.float.is_some(),
+                Block::Para(p) => p.objects.iter().any(|o| match o {
+                    Inline::Image(i) => i.anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None),
+                    Inline::Shape(d) => d.anchor.as_ref().is_some_and(|a| a.wrap != Wrap::None),
+                    _ => false,
+                }),
+            });
+            if !floats {
                 return layout_unpaged(eng, self.doc, &hf.blocks, Story::HeaderFooter(i), &Path::new(), text_w, &mut Counter::default(), Some(&probe_info), None, &mut tmp);
             }
             let mut fr = hf_frame(if is_footer { 0.0 } else { pt(s.header_dist) });
@@ -2856,7 +2878,8 @@ impl<'a> Paginator<'a> {
         // Notes carried over from the previous page sit at the bottom of this one.
         self.footnote_h = if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true) };
         self.excl.clear();
-        self.excl.extend(hf_excl);
+        self.excl.extend(hf_excl.0);
+        self.placed_others = hf_excl.1;
         self.placed_floats.clear();
         if let Some(ln) = self.sect.line_numbers
             && (ln.restart == LineNumberRestart::NewPage || self.line_num == 0)
@@ -4137,7 +4160,7 @@ impl<'a> Paginator<'a> {
         if let Some(f) = &t.props.float
             && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
-            self.place_floating_table(eng, &tl, f, path, grid_scale);
+            self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale);
             return;
         }
         // An inline table directly following a text-anchored floating table
@@ -4364,11 +4387,42 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// Where a floating table that overlaps nothing (`w:tblOverlap="never"`) goes instead of `y`,
+    /// and how many of its `rows` (heights) fit there, when the first `n0` would go at `y`: below
+    /// a wrapped object in its way if those all fit above `lowest`, or else above it, from Word
+    /// 2013 on, or else it stays. `None` sends it to the next page, as it would have to go above
+    /// `highest` (measured in Word).
+    fn clear_table(&self, [x0, x1]: [f32; 2], rows: &[f32], n0: usize, y: f32, [highest, lowest]: [f32; 2]) -> Option<(f32, usize)> {
+        let h0: f32 = rows[..n0].iter().sum();
+        let (start, mut y, mut n, mut h) = (y, y, n0, h0);
+        for _ in 0..16 {
+            let hit = self.placed_floats.iter().chain(&self.placed_others).find(|o| {
+                o.wrapped && x0 < o.x1 - 0.5 && x1 > o.x0 + 0.5 && y < o.y1 - 0.5 && y + h > o.y0 + 0.5
+            });
+            let Some(o) = hit else { break };
+            if o.y1 + h0 <= lowest + EPS {
+                y = o.y1;
+                (n, h) = (1, rows[0]);
+                while n < n0 && y + h + rows[n] <= self.bottom + EPS {
+                    h += rows[n];
+                    n += 1;
+                }
+            } else if legacy(self.doc) || o.y0 < h0 {
+                return Some((start, n0));
+            } else if o.y0 - h0 >= highest {
+                return Some((o.y0 - h0, n0));
+            } else {
+                return self.at_top.then_some((start, n0));
+            }
+        }
+        Some((y, n))
+    }
+
     /// A floating table: placed at its position (on this page) without taking part in the flow;
     /// the text after it wraps around it. Respects `w:dontBreakWrappedTables`: when false (modern
     /// Word default), multi-row floating tables overflowing the page split across pages; when true,
     /// the whole table moves to the next page instead of splitting.
-    fn place_floating_table(&mut self, eng: &mut Engine, tl: &crate::table::TableOut, f: &TableFloat, path: Path, grid_scale: f32) {
+    fn place_floating_table(&mut self, eng: &mut Engine, tl: &crate::table::TableOut, f: &TableFloat, no_overlap: bool, path: Path, grid_scale: f32) {
         let pt = units::twips_to_pt;
         let width = tl.edges.last().copied().unwrap_or(0.0);
         let height: f32 = tl.rows.iter().map(|r| r.height).sum();
@@ -4423,17 +4477,44 @@ impl<'a> Paginator<'a> {
         let Some(page) = self.out.pages.last() else { return };
         let (mut pw, mut ph, mut ml, mut mr, mut mt, mut mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
         let (mut y0, mut chunk_rows) = compute_y0(self, mt, mb, ph);
+        let heights: Vec<f32> = tl.rows.iter().map(|r| r.height).collect();
+        let no_overlap = no_overlap && self.pageless_w.is_none();
+        // Moving up, it stays below the text before it, and in the margins if it's placed by them.
+        let highest = |s: &Self, mt: f32| match (f.v_anchor, s.at_top) {
+            (AnchorRel::Margin, true) => mt,
+            (_, true) => 0.0,
+            _ => s.y,
+        };
+        let lowest = |s: &Self, ph: f32| if f.v_anchor == AnchorRel::Paragraph { s.bottom } else { ph };
+        let mut x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
+        let moves = no_overlap
+            && self.clear_table([x, x + width], &heights, chunk_rows, y0, [highest(self, mt), lowest(self, ph)]).is_some_and(|c| c.0 != y0);
         // In Word 2013+ (compatMode >= 15), a page/margin-anchored floating table whose first row
         // still extends past the bottom margin moves to the next page when content already sits on
         // this page (measured in Word).
-        if !legacy && self.pageless_w.is_none() && f.v_anchor != AnchorRel::Paragraph && !self.at_top && y0 + first_h > self.bottom + EPS {
+        if !legacy && !moves && self.pageless_w.is_none() && f.v_anchor != AnchorRel::Paragraph && !self.at_top && y0 + first_h > self.bottom + EPS {
             self.advance(eng, false);
             let Some(page) = self.out.pages.last() else { return };
             (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
             (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
+            x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         }
-        let x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         let d = f.dist.map(pt);
+        // How many rows go on this page, once the table has moved clear of another object.
+        let mut cut = None;
+        if no_overlap {
+            let mut clear = self.clear_table([x, x + width], &heights, chunk_rows, y0, [highest(self, mt), lowest(self, ph)]);
+            if clear.is_none() {
+                self.advance(eng, false);
+                let Some(page) = self.out.pages.last() else { return };
+                (ph, mt, mb) = (page.h, page.margin_top, page.margin_bottom);
+                (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
+                clear = self.clear_table([x, x + width], &heights, chunk_rows, y0, [highest(self, mt), lowest(self, ph)]);
+            }
+            if let Some((y, n)) = clear.filter(|c| c.0 != y0) {
+                (y0, cut) = (y, Some(n));
+            }
+        }
         // Before Word 2013, a page/margin-anchored floating table keeps its `chunk_rows` first-page
         // rows together even when they extend into the bottom margin, splitting remaining rows onto
         // the next page; text-anchored tables and Word 2013+ split at `self.bottom`.
@@ -4441,7 +4522,11 @@ impl<'a> Paginator<'a> {
         let can_split = !dont_break
             && tl.rows.len() > 1
             && self.pageless_w.is_none()
-            && if legacy_chunk { chunk_rows < tl.rows.len() } else { y0 + height > self.bottom + EPS };
+            && match cut {
+                Some(n) => n < tl.rows.len(),
+                None if legacy_chunk => chunk_rows < tl.rows.len(),
+                None => y0 + height > self.bottom + EPS,
+            };
         if !can_split {
             let mut y = y0;
             for row in &tl.rows {
@@ -4452,6 +4537,7 @@ impl<'a> Paginator<'a> {
                 y += row.height;
             }
             self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: y0 - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+            self.placed_others.push(PlacedFloat { x0: x, y0, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
             let pg = self.page_no();
             self.out.tables.push(crate::TableBox { page: pg, path, top: y0, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
             return;
@@ -4463,19 +4549,36 @@ impl<'a> Paginator<'a> {
         let mut placed_any = false;
         let mut on_first_page = true;
         for (ri, row) in tl.rows.iter().enumerate() {
-            let split_here = if on_first_page && legacy_chunk {
+            let split_here = if let Some(n) = cut {
+                ri == n
+            } else if on_first_page && legacy_chunk {
                 ri == chunk_rows
             } else {
                 placed_any && y + row.height > self.bottom + EPS
             };
             if split_here {
                 self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+                self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
                 let pg = self.page_no();
                 self.out.tables.push(crate::TableBox { page: pg, path: path.clone(), top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
                 self.advance(eng, false);
                 y = self.top;
                 seg_top = y;
                 on_first_page = false;
+                cut = None;
+                if no_overlap {
+                    let mut rest = heights[ri..].to_vec();
+                    rest[0] += header_rows.iter().map(|&hi| heights[hi]).sum::<f32>();
+                    let mut left = self.bottom - y;
+                    let fit = rest.iter().take_while(|&&h| {
+                        left -= h;
+                        left >= -EPS
+                    });
+                    let bounds = [highest(self, self.top), self.bottom];
+                    if let Some((clear, n)) = self.clear_table([x, x + width], &rest, fit.count().max(1), y, bounds).filter(|c| c.0 != y) {
+                        (y, seg_top, cut) = (clear, clear, Some(ri + n));
+                    }
+                }
                 for &hi in &header_rows {
                     let hr = &tl.rows[hi];
                     for it in &hr.items {
@@ -4491,6 +4594,7 @@ impl<'a> Paginator<'a> {
             placed_any = true;
         }
         self.excl.push(Excl { x0: x - d[0], x1: x + width + d[1], y0: seg_top - d[2], y1: y + d[3], full: false, side: WrapSide::BothSides, poly: false });
+        self.placed_others.push(PlacedFloat { x0: x, y0: seg_top, x1: x + width, y1: y, allow_overlap: true, wrapped: true });
         let pg = self.page_no();
         self.out.tables.push(crate::TableBox { page: pg, path, top: seg_top, bottom: y, edges: tl.edges.iter().map(|e| x + e).collect(), scale: grid_scale });
     }
@@ -4651,6 +4755,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         balance: None,
         excl: Vec::new(),
         placed_floats: Vec::new(),
+        placed_others: Vec::new(),
         line_num: 0,
         pageless_w,
         max_pages,
