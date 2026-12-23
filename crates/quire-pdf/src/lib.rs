@@ -106,6 +106,17 @@ fn fill_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb) {
     }
 }
 
+/// Ends the clipping there is and starts clipping to `area`.
+fn clip_to(s: &mut Surface, area: Option<[f32; 4]>, clipped: &mut bool) {
+    if std::mem::take(clipped) {
+        s.pop();
+    }
+    if let Some(c) = area.and_then(|[x, y, w, h]| Rect::from_xywh(x, y, w, h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() }) {
+        s.push_clip_path(&c, &FillRule::NonZero);
+        *clipped = true;
+    }
+}
+
 /// A box behind text, with the pattern of its shading.
 fn shade_rect(s: &mut Surface, x: f32, y: f32, w: f32, h: f32, c: Rgb, pattern: Option<ShadePattern>) {
     match ShadePattern::over(pattern, Some(c)) {
@@ -759,6 +770,7 @@ impl Ctx<'_> {
     }
 
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
+        let mut clipped = false;
         for it in items {
             match it {
                 Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
@@ -773,6 +785,7 @@ impl Ctx<'_> {
                     self.draw_image(s, &media, *x, *y, *w, *h, *crop, adjust);
                 }
                 Item::Shape { front: false, .. } => self.shape(s, it),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
                 _ => {}
             }
         }
@@ -780,6 +793,7 @@ impl Ctx<'_> {
             match it {
                 Item::Para(pp) => self.para(s, pp),
                 Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
+                Item::Clip(area) => clip_to(s, *area, &mut clipped),
                 _ => {}
             }
         }

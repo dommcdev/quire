@@ -588,8 +588,8 @@ fn layout_table_inner(
         over(t.props.borders, &st)
     };
     let margins = cell_margins(doc, t);
-    let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(0, |s| s.row_band_size) });
-    let col_band_size = (if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(0, |s| s.col_band_size) });
+    let row_band_size = if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(0, |s| s.row_band_size) };
+    let col_band_size = if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(0, |s| s.col_band_size) };
     // Heading rows right after the first row count as it too. They have one border around them, but
     // not if every row is one, nor if the first isn't (measured in Word).
     let heads = {
@@ -679,7 +679,6 @@ fn layout_table_inner(
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
-    let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
     // The width between the page's margins, and what a table that outgrows its grid may take: up
     // to the right edge of the text wherever its indent starts it (measured in Word; before Word
     // 2013 one without an indent starts at the text edge).
@@ -697,48 +696,7 @@ fn layout_table_inner(
         let cols = autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, grown_max);
         autofit(&cols, table_target, grown_max)
     } else {
-        let mut grid: Vec<f32> = if explicit_grid {
-            let mut grid: Vec<f32> = t.grid.iter().map(|&g| pt(g)).collect();
-            // The cells' own widths win over the grid's (measured in Word).
-            if t.rows.iter().all(|r| r.cells.len() == ncols) {
-                for (i, g) in grid.iter_mut().enumerate() {
-                    let w = |r: &Row| if r.cells[i].props.width.kind == WidthType::Dxa { r.cells[i].props.width.w } else { 0 };
-                    let own = t.rows.iter().map(w).max().unwrap_or(0);
-                    if own > 0 {
-                        *g = pt(own);
-                    }
-                }
-            }
-            grid
-        } else {
-            // Reconcile per-column hints from cell tcW (dxa or pct) across all rows.
-            let mut hints = vec![0.0f32; ncols];
-            let base_w = table_target.unwrap_or(avail);
-            for row in &t.rows {
-                let mut col = row.props.grid_before as usize;
-                for cell in &row.cells {
-                    let span = cell.span().min(ncols.saturating_sub(col)).max(1);
-                    let w = match cell.props.width.kind {
-                        WidthType::Dxa if cell.props.width.w > 0 => pt(cell.props.width.w),
-                        WidthType::Pct if cell.props.width.w > 0 => base_w * (cell.props.width.w as f32 / 5000.0),
-                        _ => 0.0,
-                    };
-                    if w > 0.0 {
-                        let per = w / span as f32;
-                        for slot in &mut hints[col..(col + span).min(ncols)] {
-                            if *slot <= 0.0 {
-                                *slot = per;
-                            }
-                        }
-                    }
-                    col += span;
-                }
-            }
-            let known_sum: f32 = hints.iter().sum();
-            let missing = hints.iter().filter(|&&w| w <= 0.0).count();
-            let fill = ((table_target.unwrap_or(avail) - known_sum).max(16.0) / missing.max(1) as f32).max(16.0);
-            hints.into_iter().map(|w| if w > 0.0 { w } else { fill }).collect()
-        };
+        let mut grid = fixed_columns(t, ncols, table_target, avail, cell_sp.unwrap_or(0.0));
         if let Some(target) = table_target {
             let scale = target / grid.iter().sum::<f32>().max(1.0);
             grid.iter_mut().for_each(|g| *g *= scale);
@@ -1642,6 +1600,43 @@ fn skipped_width(row: &Row, name: &str) -> Option<(f32, bool)> {
 fn column_count(t: &Table) -> usize {
     let count = |r: &Row| r.props.grid_before as usize + r.cells.iter().map(|c| c.span()).sum::<usize>() + r.props.grid_after as usize;
     t.rows.iter().map(count).max().unwrap_or(1).max(1)
+}
+
+/// The widths of a fixed table's `ncols` columns: each ends as far right as a cell ending there puts
+/// it, or the columns a row leaves out at an end, going by where they start and their own widths.
+/// The grid's count for those without one, 18 points where it's short of columns. `spacing` between
+/// cells isn't in their own widths (measured in Word).
+fn fixed_columns(t: &Table, ncols: usize, target: Option<f32>, avail: f32, spacing: f32) -> Vec<f32> {
+    let whole = target.unwrap_or(avail);
+    let gridded = |from: usize, to: usize| (from..to).map(|i| t.grid.get(i).map_or(18.0, |&g| g as f32 / 20.0)).sum::<f32>();
+    // Where each starts and ends, and how wide it is.
+    let mut cells: Vec<(usize, usize, f32)> = Vec::new();
+    for row in &t.rows {
+        let skipped = |name| skipped_width(row, name).map(|(w, share)| if share { whole * w / 5000.0 } else { w / 20.0 });
+        let mut col = 0;
+        let mut put = |span: usize, w: Option<f32>| {
+            let end = (col + span).min(ncols);
+            if end > col {
+                let gaps = spacing * (2 + (col == 0) as u8 + (end == ncols) as u8) as f32;
+                cells.push((col, end, w.map_or_else(|| gridded(col, end), |w| w + gaps)));
+            }
+            col = end;
+        };
+        put(row.props.grid_before as usize, skipped("w:wBefore"));
+        for c in &row.cells {
+            put(c.span(), match c.props.width.kind {
+                WidthType::Dxa if c.props.width.w > 0 => Some(c.props.width.w as f32 / 20.0),
+                WidthType::Pct if c.props.width.w > 0 && (target.is_some() || t.grid.len() < ncols) => Some(whole * c.props.width.w as f32 / 5000.0),
+                _ => None,
+            });
+        }
+        put(row.props.grid_after as usize, skipped("w:wAfter"));
+    }
+    let mut ends = vec![0.0f32; ncols + 1];
+    for i in 1..=ncols {
+        ends[i] = cells.iter().filter(|c| c.1 == i).fold(ends[i - 1], |x, c| x.max(ends[c.0] + c.2));
+    }
+    ends.windows(2).map(|e| e[1] - e[0]).collect()
 }
 
 /// What Word's autofit layout sizes a column, or the cells across several, by.
