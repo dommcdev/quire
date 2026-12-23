@@ -233,6 +233,8 @@ pub struct ShapeEffects {
     pub upright: Upright,
     /// The part is only seen in this box, in fractions of the drawing's (bars of a chart in its plot).
     pub clip: Option<[f32; 4]>,
+    /// The box of the text in a shape of custom paths, in fractions of the shape.
+    pub text_rect: Option<[f32; 4]>,
 }
 
 /// Whether text stays upright in a shape that's turned or mirrored (measured in Word).

@@ -2966,6 +2966,7 @@ impl Reader<'_> {
                 lines_rightwards: false,
                 upright: Upright::WithInsets,
                 clip: None,
+                text_rect: None,
             };
 
             ShapePart {
@@ -4127,6 +4128,7 @@ impl Reader<'_> {
                     part.effects.warp_adj = adjust_values(warp);
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
+                part.effects.text_rect = sp_pr.and_then(|p| p.child("a:custGeom")).and_then(custom_text_rect);
                 part.text_rot = match b.attr("vert") {
                     Some("vert" | "eaVert" | "mongolianVert") => 90.0,
                     Some("vert270") => 270.0,
@@ -5198,6 +5200,33 @@ fn hex_or_name(v: &str) -> Option<Rgb> {
 }
 
 /// A preset's named adjust values (`a:avLst`).
+/// The text box of a custom geometry, in fractions of the shape, when it's given by shares of the
+/// shape's size (`*/ w 1 2`).
+fn custom_text_rect(geom: &El) -> Option<[f32; 4]> {
+    let rect = geom.child("a:rect")?;
+    let share = |(i, side): (usize, &str)| -> Option<f32> {
+        let name = rect.attr(side)?;
+        match name {
+            "l" | "t" | "0" => return Some(0.0),
+            "r" | "b" => return Some(1.0),
+            _ => {}
+        }
+        let guide = geom.child("a:gdLst")?.children_named("a:gd").find(|g| g.attr("name") == Some(name))?;
+        let f: Vec<&str> = guide.attr("fmla")?.split_whitespace().collect();
+        let (a, b) = match f[..] {
+            ["*/", x, n, d] if x == ["w", "h"][i % 2] => (n, d),
+            ["*/", n, x, d] if x == ["w", "h"][i % 2] => (n, d),
+            _ => return None,
+        };
+        Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok().filter(|b| *b != 0.0)?)
+    };
+    let mut r = [0.0; 4];
+    for (i, side) in ["l", "t", "r", "b"].into_iter().enumerate() {
+        r[i] = share((i, side))?;
+    }
+    (r[2] > r[0] && r[3] > r[1] && r != [0.0, 0.0, 1.0, 1.0]).then_some(r)
+}
+
 fn adjust_values(preset: &El) -> Vec<(Arc<str>, i64)> {
     let value = |gd: &El| {
         let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
