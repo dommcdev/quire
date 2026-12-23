@@ -409,18 +409,7 @@ fn layout_table_inner(
     // Table-level borders override the style's side by side.
     let borders = {
         let st = style.as_ref().and_then(|s| s.borders).unwrap_or_default();
-        match t.props.borders {
-            Some(b) => Borders {
-                top: b.top.or(st.top),
-                left: b.left.or(st.left),
-                bottom: b.bottom.or(st.bottom),
-                right: b.right.or(st.right),
-                between: b.between.or(st.between),
-                inside_v: b.inside_v.or(st.inside_v),
-                ..Default::default()
-            },
-            None => st,
-        }
+        over(t.props.borders, &st)
     };
     let margins = cell_margins(doc, t);
     let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
@@ -463,8 +452,9 @@ fn layout_table_inner(
         .or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing))
         .map(|v| pt(v.max(0)));
     let edge_w = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
-    let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.left);
-    let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(borders.right);
+    let first_row = over(t.rows.first().and_then(|r| r.props.borders), &borders);
+    let first_left = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(first_row.left);
+    let last_right = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.borders.right).or(first_row.right);
     let bwidth = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width);
     let edge_s = if legacy || matches!(align, Some(Align::Center | Align::Right)) || cell_sp.is_some() { 0.0 } else { bwidth(first_left) / 2.0 };
     let pos_indent = if legacy || matches!(align, Some(Align::Center | Align::Right)) { 0.0 } else { pt(indent.unwrap_or(0) as i16 as i32).max(0.0) };
@@ -606,7 +596,10 @@ fn layout_table_inner(
     let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
     let mut outside: Vec<Vec<Outside>> = Vec::with_capacity(t.rows.len());
     let mut row_margins = Vec::new();
+    // Each row's exceptions replace the table's borders side by side (measured in Word).
+    let tables: Vec<Borders> = t.rows.iter().map(|r| over(r.props.borders, &borders)).collect();
     for (ri, row) in t.rows.iter().enumerate() {
+        let borders = tables[ri];
         let mut cells = Vec::new();
         let mut col = row.props.grid_before as usize;
         let mut row_h: f32 = 0.0;
@@ -747,7 +740,7 @@ fn layout_table_inner(
             let tw = cells
                 .iter()
                 .filter(|c| c.v_merge != VMerge::Continue)
-                .flat_map(|c| top_edges(c, above, ri, &borders))
+                .flat_map(|c| top_edges(c, above, ri, &tables))
                 .map(|(_, b)| edge_w(b))
                 .fold(0.0f32, f32::max);
             let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
@@ -811,12 +804,13 @@ fn layout_table_inner(
     let tops: Vec<Vec<_>> = (0..nrows)
         .map(|ri| {
             let above = if ri > 0 { &rows[ri - 1].0[..] } else { &[] };
-            rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &borders)).collect()
+            rows[ri].0.iter().filter(|c| c.v_merge != VMerge::Continue).flat_map(|c| top_edges(c, above, ri, &tables)).collect()
         })
         .collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
+        let borders = tables[ri];
         let mut items = Vec::new();
         let mut lines = Vec::new();
         // For a page break above or below the row.
@@ -1033,7 +1027,7 @@ fn layout_table_inner(
             let end = c.col + c.span;
             let left_cell = cells.iter().find(|p| p.col + p.span == c.col);
             let left = match left_cell {
-                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), borders.inside_v),
+                Some(p) => shared_edge((p.borders.right, p.borders.inside_v), (c.borders.left, c.borders.inside_v), (borders.inside_v, borders.inside_v)),
                 None => c.borders.left.or(borders.left),
             };
             let right = match cells.iter().find(|n| n.col == end) {
@@ -1220,6 +1214,20 @@ struct CellOut {
     mr: f32,
 }
 
+/// `own` borders, and those of `under` for the sides it doesn't give.
+fn over(own: Option<Borders>, under: &Borders) -> Borders {
+    let b = own.unwrap_or_default();
+    Borders {
+        top: b.top.or(under.top),
+        left: b.left.or(under.left),
+        bottom: b.bottom.or(under.bottom),
+        right: b.right.or(under.right),
+        between: b.between.or(under.between),
+        inside_v: b.inside_v.or(under.inside_v),
+        ..Default::default()
+    }
+}
+
 /// The border drawn on an edge two cells share (measured in Word): any over none, solid over
 /// dashed over dotted, then the widest, the most lines and the darkest.
 fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
@@ -1241,15 +1249,16 @@ fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
 }
 
 /// The border between two cells: each side's own, else the inside one of the table style's part
-/// both are in, else the table's.
-fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: Option<Border>) -> Option<Border> {
+/// both are in, else that of its row of the table.
+fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> Option<Border> {
     let part = a.1.is_some() && b.1.is_some();
-    stronger(a.0.or(a.1.filter(|_| part)).or(table), b.0.or(b.1.filter(|_| part)).or(table))
+    stronger(a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
 }
 
 /// The borders along a cell's top, by grid columns: shared with each cell above it.
-fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders) -> Vec<(std::ops::Range<usize>, Option<Border>)> {
+fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> Vec<(std::ops::Range<usize>, Option<Border>)> {
     let end = c.col + c.span;
+    let table = &tables[ri];
     let mut out: Vec<(std::ops::Range<usize>, Option<Border>)> = Vec::new();
     let mut at = c.col;
     for up in above.iter().filter(|u| u.col < end && u.col + u.span > c.col) {
@@ -1257,7 +1266,7 @@ fn top_edges(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders) -> Vec<
             out.push((at..up.col, c.borders.top.or(table.between)));
         }
         let to = end.min(up.col + up.span);
-        let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), table.between);
+        let b = shared_edge((up.borders.bottom, up.borders.between), (c.borders.top, c.borders.between), (tables[ri - 1].between, table.between));
         match out.last_mut() {
             Some(last) if last.1 == b => last.0.end = to,
             _ => out.push((at.max(up.col)..to, b)),
@@ -1317,6 +1326,7 @@ fn text_indents(doc: &Document, g: &ParaGeom, label: Option<&Label>) -> (f32, f3
 fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders: &Borders, margins: (f32, f32, f32, f32), spaced: bool) -> Vec<Vec<(f32, f32)>> {
     let half = |b: Option<Border>| b.filter(|b| !spaced && b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width) / 2.0;
     let rows = t.rows.iter().enumerate().map(|(ri, row)| {
+        let borders = over(row.props.borders, borders);
         let cells: Vec<_> = row
             .cells
             .iter()
@@ -1326,7 +1336,7 @@ fn side_pads(t: &Table, styled: &[Vec<(TableCond, Option<Vec<Block>>)>], borders
                 (cell.props.borders.left.or(cond.left), cell.props.borders.right.or(cond.right), cond.inside_v)
             })
             .collect();
-        let edge = |i: usize| shared_edge((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), borders.inside_v);
+        let edge = |i: usize| shared_edge((cells[i - 1].1, cells[i - 1].2), (cells[i].0, cells[i].2), (borders.inside_v, borders.inside_v));
         let pads = row.cells.iter().enumerate().map(|(i, cell)| {
             let left = if i > 0 { edge(i) } else { cells[i].0.or(borders.left) };
             let right = if i + 1 < cells.len() { edge(i + 1) } else { cells[i].1.or(borders.right) };
