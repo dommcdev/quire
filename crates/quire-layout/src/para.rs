@@ -821,11 +821,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         while end < n && cl[end].kind == Kind::Space {
                             end += 1;
                         }
-                        let ends_with_shift_ret = end < n && cl[end].kind == Kind::LineBreak && geom.expand_shift_return;
-                        let more_lines_follow = (end < n && !matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)) || ends_with_shift_ret;
+                        let ends_with_break = end < n && matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
                         let word_start = last_break.unwrap_or(j).min(j);
                         let word_w: f32 = (word_start..wend).filter(|&k| cl[k].kind != Kind::Space).map(|k| advs[k]).sum();
-                        if wend > j && more_lines_follow && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
+                        if wend > j && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
                             for k in j..wend {
                                 if k > j {
                                     x += room_before(k, seg_start);
@@ -838,7 +837,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 xs[k] = x;
                                 x += advs[k];
                             }
-                            if ends_with_shift_ret {
+                            if ends_with_break {
                                 xs[end] = x;
                                 advs[end] = 0.0;
                                 end += 1;
@@ -947,6 +946,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let shift_return_justify = geom.expand_shift_return
                 && range.end > range.start
                 && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
+            // A paragraph's last line is packed as the others are (measured in Word).
+            let packed = free < -EPS && geom.compress_justify && seg_ranges.len() == 1;
             if align == Align::Distribute && free > EPS && content_end > s_start + 1 {
                 // Distributed: the room goes between every two characters after the last tab,
                 // on every line (Word).
@@ -963,7 +964,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 }
-            } else if align == Align::Justify && !seg_is_last && (!broken || shift_return_justify) && free.abs() > EPS {
+            } else if align == Align::Justify && (!seg_is_last && (!broken || shift_return_justify) && free.abs() > EPS || packed) {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 // Those a line or the text after a tab starts with do neither (measured in Word).
