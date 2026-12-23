@@ -195,6 +195,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         };
         k.push(("w:vertAlign", format!("<w:vertAlign w:val=\"{v}\"/>")));
     }
+    if let Some(e) = c.emphasis {
+        k.push(("w:em", format!("<w:em w:val=\"{}\"/>", e.ooxml())));
+    }
     if let Some(l) = &c.lang {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }

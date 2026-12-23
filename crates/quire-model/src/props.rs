@@ -271,6 +271,39 @@ pub struct TextShadow {
     pub alpha: f32,
 }
 
+/// The mark over or under each letter (`w:em`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Emphasis {
+    #[default]
+    None,
+    Dot,
+    Comma,
+    Circle,
+    UnderDot,
+}
+
+impl Emphasis {
+    pub fn from_ooxml(s: &str) -> Emphasis {
+        match s {
+            "dot" => Emphasis::Dot,
+            "comma" => Emphasis::Comma,
+            "circle" => Emphasis::Circle,
+            "underDot" => Emphasis::UnderDot,
+            _ => Emphasis::None,
+        }
+    }
+
+    pub fn ooxml(self) -> &'static str {
+        match self {
+            Emphasis::None => "none",
+            Emphasis::Dot => "dot",
+            Emphasis::Comma => "comma",
+            Emphasis::Circle => "circle",
+            Emphasis::UnderDot => "underDot",
+        }
+    }
+}
+
 /// Run (character) properties. `None` = inherit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharProps {
@@ -309,6 +342,7 @@ pub struct CharProps {
     pub shadow: Option<bool>,
     pub emboss: Option<bool>,
     pub imprint: Option<bool>,
+    pub emphasis: Option<Emphasis>,
     /// DrawingML/Word 2010 text effects read from `w14:textOutline` and `w14:shadow` (kept verbatim
     /// in `extra` for saving).
     pub text_stroke: Option<TextStroke>,
@@ -400,6 +434,7 @@ impl CharProps {
             shadow,
             emboss,
             imprint,
+            emphasis,
             text_stroke,
             text_shadow,
             text_fill,
