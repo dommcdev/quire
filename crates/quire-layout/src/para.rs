@@ -46,7 +46,8 @@ pub struct ParaGeom {
     pub split_pg_break_and_para_mark: bool,
     /// Laid out as before Word 2013.
     pub legacy: bool,
-    /// `w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
+    /// `w:doNotUseIndentAsNumberingTabStop`, which counts before Word 2013: a list label's tab
+    /// skips the hanging indent.
     pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
     pub suppress_line_numbers: bool,
@@ -123,7 +124,7 @@ impl ParaGeom {
             // (Word 2013+ ignores it: measured in Word.)
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
-            no_indent_number_tab: settings.no_indent_number_tab,
+            no_indent_number_tab: settings.no_indent_number_tab && (settings.no_compat_mode || settings.compat_mode < 15),
             ul_trail_space: settings.ul_trail_space,
             auto_space: [p.auto_space_de, p.auto_space_dn].map(|s| s != Some(false)),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
@@ -1407,8 +1408,8 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
     let suffix = if (lb.text.is_empty() && lb.width <= 0.0 || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
     match suffix {
         numbering::Suffix::Tab => {
-            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
-            // a custom stop past it still wins (Word).
+            // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop` custom
+            // stops past it win, and without one default stops before it (measured in Word).
             // A stop or indent right where the label ends holds the text there, but a default
             // stop or one where an empty label starts doesn't (measured in Word).
             let held = |p: f32| p > lx + EPS && (p - x).abs() < EPS;
@@ -1416,6 +1417,7 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
             match custom {
                 Some(p) if geom.no_indent_number_tab || held(p) => p,
                 _ if held(geom.left) => geom.left,
+                _ if geom.no_indent_number_tab && geom.default_tab > 0.0 && geom.left > x + EPS => (((x + EPS) / geom.default_tab).floor() * geom.default_tab + geom.default_tab).min(geom.left),
                 _ => next_tab(geom, x, Some(geom.left), right_edge).0,
             }
         }

@@ -1121,7 +1121,10 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             || matches!(val(group, "c:scatterStyle").as_deref(), Some("smooth" | "smoothMarker"));
         // Automatic markers follow Excel's sequence: circle, square, triangle, diamond.
         let auto_symbol = ["circle", "square", "triangle", "diamond"][si % 4];
-        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth, marker: auto_symbol.into(), marker_size: 5.0, ..Default::default() };
+        // A line that doesn't say is smooth, with a marker of 7pt from another sequence (measured in Word).
+        let line = kind == Kind::Line && group.name != "c:stockChart" && !old;
+        let (auto_symbol, auto_size) = if line && s.child("c:marker").is_none() { (["diamond", "square", "triangle", "x"][si % 4], 7.0) } else { (auto_symbol, 5.0) };
+        let mut ser = Series { markers: matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar), smooth: group_smooth || line, marker: auto_symbol.into(), marker_size: auto_size, ..Default::default() };
         let source_num_fmt = source_num_format(s);
         ser.num_fmt = chart_num_format(
             s.child("c:dLbls").and_then(|d| d.child("c:numFmt")),
@@ -1617,16 +1620,35 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
             let stacked = grouping == "stacked" || grouping == "percentStacked";
             let percent = grouping == "percentStacked";
             let ncat = series.iter().map(|s| s.vals.len().max(s.cats.len())).max().unwrap_or(0).max(1);
+            // Areas and stacked lines go on from the sum of those before, whatever its sign.
+            let running = stacked && matches!(kind, Kind::Line | Kind::Area);
+            // Blanks in areas and lines are zeros unless they're left as gaps, those of stacked
+            // ones even then; an area's gap is a zero without a label (measured in Word).
+            let blanks = val(chart, "c:dispBlanksAs").unwrap_or_else(|| "zero".into());
+            if matches!(kind, Kind::Line | Kind::Area) && group.name != "c:stockChart" && (stacked || blanks == "zero" || kind == Kind::Area && blanks == "span") {
+                for s in &mut series {
+                    s.vals.resize(ncat, None);
+                    s.vals.iter_mut().for_each(|v| *v = v.or(Some(0.0)));
+                }
+            }
             // Value range.
             let (mut lo, mut hi) = (0.0f64, 0.0f64);
-            if stacked && matches!(kind, Kind::Col | Kind::Bar | Kind::Area) {
+            if stacked && kind != Kind::Scatter {
                 for i in 0..ncat {
                     let (mut neg, mut pos) = (0.0, 0.0);
                     let tot: f64 = series.iter().map(|s| s.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
                     for s in &series {
                         let v = s.vals.get(i).copied().flatten().unwrap_or(0.0);
                         let v = if percent { v / tot * 100.0 } else { v };
-                        if v < 0.0 { neg += v } else { pos += v }
+                        if running {
+                            pos += v;
+                            lo = lo.min(pos);
+                            hi = hi.max(pos);
+                        } else if v < 0.0 {
+                            neg += v;
+                        } else {
+                            pos += v;
+                        }
                     }
                     lo = lo.min(neg);
                     hi = hi.max(pos);
@@ -1742,10 +1764,10 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 let (lo_l, hi_l, ts) = log_axis_scale(min_pos, max_pos, val_ax, base);
                 (lo_l, hi_l, 1.0, ts)
             } else {
-                // A 100%-stacked chart's axis runs exactly to 100%.
+                // A 100%-stacked chart's axis runs exactly to 100%, but on below it (measured in Word).
                 let (vmin, vmax, step) = if percent && val_ax.and_then(|a| a.child("c:scaling")).and_then(|s| val(s, "c:max")).is_none() {
-                    let (_, _, step) = axis_scale(0.0, 100.0, val_ax, fit, head);
-                    (0.0, 100.0, step)
+                    let (min, _, step) = axis_scale(lo, 100.0, val_ax, fit, if lo < 0.0 { head } else { 0.0 });
+                    (if lo < 0.0 { min.max(-100.0) } else { 0.0 }, 100.0, step)
                 } else {
                     axis_scale(lo, hi, val_ax, fit, head)
                 };
@@ -1895,7 +1917,14 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                 let wide = (room - title - first).min((room - names) / (1.0 - crossing).max(1e-3)).max(10.0);
                 (px + room - wide, py, wide, (ph - cat_h).max(10.0))
             } else {
-                let (left, right) = (left.max(rot_left_overhang), if kind == Kind::Scatter { right.max(csize * 0.4) } else { right });
+                let (mut left, mut right) = (left.max(rot_left_overhang), if kind == Kind::Scatter { right.max(csize * 0.4) } else { right });
+                // The names of the first and last categories on the plot's edges stay inside too.
+                if on_ticks && show_cats && !auto_rot && !multi_level && dtable.is_none() {
+                    let half = |i: usize| cats.get(i).map_or(0.0, |c| wrapped(c, csize, est_slot * tick_lbl_skip as f32).into_iter().fold(0.0, f32::max) / 2.0);
+                    let ends = [half(0), if (ncat - 1) % tick_lbl_skip == 0 { half(ncat - 1) } else { 0.0 }];
+                    let [first, last] = if flip { [ends[1], ends[0]] } else { ends };
+                    (left, right) = (left.max(first), right.max(last));
+                }
                 // The top value's label may reach into the margin.
                 let up = if show_vals { (line_h(asize) / 2.0 - 6.0).max(0.0) } else { 0.0 };
                 let title = beyond(&foot_title, false, None);
@@ -2261,39 +2290,33 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                     }
                     let stock = group.name == "c:stockChart";
                     let mut acc = vec![0.0f64; ncat];
+                    let totals: Vec<f64> = (0..ncat).map(|i| series.iter().filter_map(|s| s.vals.get(i).copied().flatten()).map(f64::abs).sum::<f64>().max(1e-9)).collect();
                     for (si, s) in series.iter().enumerate() {
                         let c = s.line.or(s.color).unwrap_or(accents[si % 6]);
-                        let pts: Vec<(f32, f32)> = (0..s.vals.len())
-                            .filter_map(|i| {
-                                let raw = s.vals[i]?;
-                                let v = if percent && stacked {
-                                    let tot: f64 = series.iter().map(|sr| sr.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
-                                    acc[i] + raw / tot * 100.0
-                                } else if stacked {
-                                    acc[i] + raw
-                                } else {
-                                    raw
-                                };
-                                let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { cat_x(i) };
-                                Some((x, vpos(v.clamp(vmin, vmax))))
-                            })
-                            .collect();
-                        if stacked {
-                            for (i, v) in s.vals.iter().enumerate() {
-                                if let Some(v) = v {
-                                    if percent {
-                                        let tot: f64 = series.iter().map(|sr| sr.vals.get(i).copied().flatten().unwrap_or(0.0).abs()).sum::<f64>().max(1e-9);
-                                        acc[i] += v / tot * 100.0;
-                                    } else {
-                                        acc[i] += v;
-                                    }
-                                }
+                        // Each run of points without a gap in the line, the other edge of an area under them.
+                        let (mut runs, mut base, mut gap): (Vec<Vec<(f32, f32)>>, Vec<(f32, f32)>, bool) = (Vec::new(), Vec::new(), true);
+                        for i in 0..s.vals.len() {
+                            let Some(raw) = s.vals[i].or((kind == Kind::Area).then_some(0.0)) else {
+                                gap |= kind == Kind::Line && blanks == "gap";
+                                continue;
+                            };
+                            let from = if stacked { acc[i] } else { 0.0 };
+                            let v = from + if percent && stacked { raw / totals[i] * 100.0 } else { raw };
+                            if stacked {
+                                acc[i] = v;
                             }
+                            let x = if kind == Kind::Scatter { x_pos(s.xs.get(i).copied().unwrap_or(i as f64)) } else { cat_x(i) };
+                            if std::mem::take(&mut gap) {
+                                runs.push(Vec::new());
+                            }
+                            runs.last_mut().unwrap().push((x, vpos(v.clamp(vmin, vmax))));
+                            base.push((x, vpos(from.clamp(vmin, vmax))));
                         }
+                        let pts = runs.concat();
                         if pts.is_empty() {
                             continue;
                         }
-                        let d = line_path(&pts, s.smooth && kind != Kind::Area);
+                        let d: String = runs.iter().map(|r| line_path(r, s.smooth && kind != Kind::Area)).collect();
                         if stock {
                             continue;
                         }
@@ -2313,9 +2336,9 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                                 cv.path(d, Some((c & 0xFFFFFF00) | 0xB0), Some(c), 0.75);
                             }
                         } else if kind == Kind::Area {
-                            let (x0, x1) = (pts[0].0, pts[pts.len() - 1].0);
                             let mut a = d.clone();
-                            a.push_str(&format!("L{x1} {zero} L{x0} {zero} Z"));
+                            a.extend(base.iter().rev().map(|(x, y)| format!("L{x} {y} ")));
+                            a.push('Z');
                             let fill = s.color.unwrap_or(c);
                             cv.path(a, (!s.hollow).then_some(fill), s.outline.map(|o| o.0), s.outline.map_or(0.0, |o| o.1));
                             cv.last().line_dash = s.outline.map_or(LineDash::Solid, |o| o.2);
@@ -2329,9 +2352,24 @@ pub(super) fn themed_chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accent
                             }
                         }
                         if show_val {
-                            for ((x, y), v) in pts.iter().zip(s.vals.iter().flatten()) {
-                                let t = fmt_num_fmt(*v, 0.1, s.num_fmt.as_deref());
-                                cv.text(&t, x - dsize * 2.0, y - dsize * 1.8, dsize * 4.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                            let vals: Vec<Option<f64>> = if kind == Kind::Area { s.vals.clone() } else { s.vals.iter().copied().filter(Option::is_some).collect() };
+                            // An area's are in its middle, others at the right of the point unless they
+                            // say where; 4.5pt and half the marker clear of it, and 1.5 more beside it
+                            // (measured in Word).
+                            let clear = s.marker_size / 2.0 + 4.5;
+                            for ((&(x, y), &(_, foot)), v) in pts.iter().zip(&base).zip(vals) {
+                                let Some(v) = v else { continue };
+                                let t = fmt_num_fmt(v, 0.1, s.num_fmt.as_deref());
+                                let wide = dsize * 4.0;
+                                let (dx, dy, align) = match dlbl_pos.as_str() {
+                                    _ if kind == Kind::Area => (-wide / 2.0, (foot - y) / 2.0, Align::Center),
+                                    "t" => (-wide / 2.0, -clear - line_h(dsize) / 2.0, Align::Center),
+                                    "b" => (-wide / 2.0, clear + line_h(dsize) / 2.0, Align::Center),
+                                    "ctr" => (-wide / 2.0, 0.0, Align::Center),
+                                    "l" => (-wide - clear - 1.5, 0.0, Align::Right),
+                                    _ => (clear + 1.5, 0.0, Align::Left),
+                                };
+                                cv.text(&t, x + dx, y + dy - dsize * 0.755, wide, dsize * 1.5, dsize, dcolor.unwrap_or(INK), false, align);
                             }
                         }
                         if let Some(eb) = &s.err_bars {

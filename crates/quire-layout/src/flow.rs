@@ -913,7 +913,9 @@ struct Restart {
     at: Checkpoint,
 }
 
-/// How wide a text box whose lines don't wrap is with text up to `room` points wide.
+/// How wide a text box whose lines don't wrap is with text up to `room` points wide: what's beside
+/// its text in the size it's stored with adds to it, and an empty paragraph is as wide as its mark
+/// (measured in Word).
 fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Option<f32> {
     let [part] = &d.parts[..] else { return None };
     if !part.no_wrap
@@ -922,16 +924,21 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
         || part.follows_path()
         || part.text_rot != 0.0
         || part.rect != [0.0, 0.0, 1.0, 1.0]
-        || !matches!(&part.geom, Geom::Preset(n, _) if **n == *"rect")
+        || d.is_vml() && !part.geom.is_box()
     {
         return None;
     }
-    let ins = part.insets[0] + part.insets[2];
+    let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+    let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
     let max = (room - ins).max(4.0);
     let mut probe = Vec::new();
     layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
     let lines = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(&pp.layout.lines) } else { None });
     let tw = lines.map(|l| if let [l] = &l[..] { (l.right - l.left).min(max) } else { max }).fold(0.0f32, f32::max);
+    let tw = if tw > 0.0 { tw } else { part.text.iter().filter_map(Block::as_para).map(|p| {
+        let mark = eng.shaper.draw_style(doc, doc.styles.para_style_id(&p.props), &p.mark).0;
+        eng.shaper.measure("¶", &mark)
+    }).fold(0.0f32, f32::max) };
     // (A hair more than the text, so it fits when laid out again.)
     (tw > 0.0).then_some(tw + ins + if part.line.is_some() { part.line_w } else { 0.0 } + 0.05)
 }
@@ -1787,9 +1794,11 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         }
         let [rx, ry, rw, rh] = part.rect;
         let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
-        if let Some([l, t, r, b]) = crate::geom::preset_text_rect(&part.geom, pw, ph) {
-            px += l * pw;
-            py += t * ph;
+        if let Some([l, t, r, b]) = crate::geom::text_rect(part, pw, ph) {
+            // It's mirrored with the shape (measured in Word).
+            let mirrors = part.effects.upright == Upright::No || part.fit_text;
+            px += if mirrors && part.flip_h { 1.0 - r } else { l } * pw;
+            py += if mirrors && part.flip_v { 1.0 - b } else { t } * ph;
             pw *= r - l;
             ph *= b - t;
         }
@@ -1821,7 +1830,6 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             (px, py) = (bx + (bw - pw) / 2.0, by + (bh - ph) / 2.0);
             text_turn = 0.0;
         }
-        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
         let iw = (pw - ins[0] - ins[2]).max(4.0);
         let avail = ph - ins[1] - ins[3];
         let mut tmp = Vec::new();
@@ -1838,6 +1846,14 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
                 continue;
             }
         }
+        // It turns about the shape's centre, not its own (measured in Word).
+        let mid = |x: f32, y: f32, w: f32, h: f32| [x + w / 2.0, y + h / 2.0];
+        let ([sx, sy], [tx, ty]) = (mid(x + rx * w, y + ry * h, rw * w, rh * h), mid(px, py, pw, ph));
+        let [cx, cy] = if text_turn == 0.0 { [tx, ty] } else {
+            let (sin, cos) = text_turn.to_radians().sin_cos();
+            [sx + (tx - sx) * cos - (ty - sy) * sin, sy + (tx - sx) * sin + (ty - sy) * cos]
+        };
+        (px, py) = (px + cx - tx, py + cy - ty);
         if part.fit_text {
             // Laid out on one line at about the shape's size (so it's drawn sharp), centred on
             // the shape, and stretched to fill it.
@@ -2150,7 +2166,7 @@ fn item_ends(items: &[Item], h: f32) -> Vec<f32> {
 
 /// Whether `para` is hidden down to its mark: Word lays out what's around it as if it weren't there
 /// (measured in Word).
-fn vanishes(para: &Paragraph) -> bool {
+pub(crate) fn vanishes(para: &Paragraph) -> bool {
     para.mark.hidden == Some(true) && para.section.is_none() && para.objects.is_empty() && para.runs.iter().all(|r| r.props.hidden == Some(true))
 }
 
@@ -5197,6 +5213,9 @@ impl<'a> Paginator<'a> {
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
         let doc = self.doc;
         self.long_chain = false;
+        let whole = t;
+        let shown = crate::table::shown_rows(t);
+        let t = shown.as_ref().map_or(t, |s| &s.0);
         // "Page break before" on the first paragraph of the first cell starts the table on a new page.
         if t.props.float.is_none()
             && !self.at_top
@@ -5214,11 +5233,14 @@ impl<'a> Paginator<'a> {
         self.pending_after = 0.0;
         self.open_box = None;
         self.prev = None;
+        if t.rows.is_empty() {
+            return;
+        }
         let fr = self.frame();
         let style_before = (path[0] > 0).then(|| last_style(doc, doc.body.get(path[0] as usize - 1))).flatten();
         eng.column = self.col_w;
         eng.outside = legacy(doc).then(Vec::new);
-        let mut tl = crate::table::layout_table(eng, doc, t, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
+        let mut tl = crate::table::layout_table(eng, doc, whole, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
         eng.outside = None;
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
@@ -5733,6 +5755,8 @@ impl<'a> Paginator<'a> {
     /// is kept with the next stays with the next row, or what follows the table, whatever its
     /// other paragraphs say (measured in Word).
     fn rows_need(&self, eng: &mut Engine, t: &Table, tl: &crate::table::TableOut, from: usize, at: usize) -> f32 {
+        let shown = crate::table::shown_rows(t);
+        let t = shown.as_ref().map_or(t, |s| &s.0);
         let mut need = 0.0;
         for (ri, row) in tl.rows.iter().enumerate().skip(from) {
             if !row.header && !row.kept {

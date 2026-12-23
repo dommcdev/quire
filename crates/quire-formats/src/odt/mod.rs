@@ -1,5 +1,6 @@
 //! ODT (OpenDocument Text): read into the model natively and write a fresh package.
 
+mod enhanced;
 mod mathml;
 mod read;
 mod write;
