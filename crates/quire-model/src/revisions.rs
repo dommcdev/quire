@@ -116,6 +116,9 @@ impl Document {
     pub fn resolve_changes(&mut self, id: Option<u32>, accept: bool) {
         let matches = |r: &Option<Arc<Revision>>| r.as_ref().is_some_and(|r| id.is_none_or(|i| r.id == i));
         for story in self.stories() {
+            if let Some(blocks) = self.story_mut(story) {
+                resolve_rows(blocks, id, accept);
+            }
             // Backwards, so joining a paragraph with the next leaves earlier paths valid.
             for path in self.para_paths(story).into_iter().rev() {
                 let Some(p) = self.para(story, &path) else { continue };
@@ -144,13 +147,22 @@ impl Document {
                 let mark_join = [&p.mark.rev, &p.mark.mark_move].into_iter().any(|r| {
                     matches(r) && (r.as_ref().map(|rev| rev.kind) == Some(RevKind::Delete)) == accept
                 });
-                // A moved-away cell end cannot join the next cell. Word lays out its
-                // empty replacement with document spacing, overriding the table style.
-                let empty_cell_spacing = (mark_join && move_matches && path.len() > 1
-                    && self.container(story, &path).is_some_and(|(blocks, i)| i + 1 == blocks.len()))
-                    .then(|| {
-                        let d = &self.styles.default_para;
-                        (d.space_before, d.space_after, d.line)
+                // The end of a cell can't join the next cell, but its paragraph takes the properties
+                // of what the next mark ends: the next cell's first paragraph or, in a row's last
+                // cell, the row, which has the document's defaults (measured in Word).
+                let cell_end = (mark_join && (accept && id.is_none() || move_matches))
+                    .then(|| self.container(story, &path))
+                    .flatten()
+                    .filter(|(blocks, i)| path.len() > 1 && i + 1 == blocks.len())
+                    .map(|_| {
+                        let (cell, row) = (path[path.len() - 2] as usize, &path[..path.len() - 2]);
+                        let next = [row, &[cell as u32 + 1, 0]].concat();
+                        let first = self.container(story, &next).and_then(|(blocks, _)| blocks.first()?.as_para());
+                        first.map(|p| p.props.clone()).unwrap_or_else(|| {
+                            let d = &self.styles.default_para;
+                            // (Set on it, as they win over the table's style.)
+                            ParaProps { space_before: d.space_before, space_after: d.space_after, line: d.line, ..Default::default() }
+                        })
                     });
                 let Some(pm) = self.para_mut(story, &path) else { continue };
                 for (a, b) in fmt_ranges {
@@ -184,10 +196,8 @@ impl Document {
                 if move_matches {
                     Arc::make_mut(&mut pm.mark).mark_move = None;
                 }
-                if pm.is_empty() && let Some((before, after, line)) = empty_cell_spacing {
-                    pm.props.space_before = before;
-                    pm.props.space_after = after;
-                    pm.props.line = line;
+                if let Some(props) = cell_end {
+                    pm.props = props;
                 }
                 pm.normalize_runs();
                 pm.touch();
@@ -207,6 +217,49 @@ impl Document {
             }
         }
     }
+}
+
+/// Takes out the deleted rows of `blocks`' tables, and the tables left with none (inserted ones, when
+/// rejecting), whatever is in them (measured in Word); the others keep no mark of it.
+fn resolve_rows(blocks: &mut Vec<Block>, id: Option<u32>, accept: bool) {
+    let marked = |row: &Row| row.props.extra.as_deref().is_some_and(|x| ["w:del", "w:ins"].iter().any(|n| row_mark(x, n, id).is_some()));
+    fn any_marked(blocks: &[Block], marked: &impl Fn(&Row) -> bool) -> bool {
+        blocks.iter().any(|b| matches!(b, Block::Table(t) if t.rows.iter().any(|r| marked(r) || r.cells.iter().any(|c| any_marked(&c.blocks, marked)))))
+    }
+    if !any_marked(blocks, &marked) {
+        return;
+    }
+    let (gone, kept) = if accept { ("w:del", "w:ins") } else { ("w:ins", "w:del") };
+    blocks.retain_mut(|b| {
+        let Block::Table(t) = b else { return true };
+        let t = Arc::make_mut(t);
+        t.rows.retain(|r| r.props.extra.as_deref().is_none_or(|x| row_mark(x, gone, id).is_none()));
+        for row in &mut t.rows {
+            if let Some(x) = row.props.extra.as_deref()
+                && let Some(at) = row_mark(x, kept, id)
+            {
+                let rest = [&x[..at.start], &x[at.end..]].concat();
+                row.props.extra = (!rest.is_empty()).then(|| rest.into());
+            }
+            for cell in &mut row.cells {
+                resolve_rows(&mut cell.blocks, id, accept);
+            }
+        }
+        t.touch();
+        !t.rows.is_empty()
+    });
+    if !matches!(blocks.last(), Some(Block::Para(_))) {
+        blocks.push(Block::para(Paragraph::default()));
+    }
+}
+
+/// Where a row's `w:trPr` children have the mark `name` (`w:ins`, `w:del`) of the change `id`.
+fn row_mark(extra: &str, name: &str, id: Option<u32>) -> Option<std::ops::Range<usize>> {
+    let start = extra.find(&format!("<{name} "))?;
+    let tag = &extra[start..start + extra[start..].find('>')? + 1];
+    let end = if tag.ends_with("/>") { start + tag.len() } else { start + extra[start..].find(&format!("</{name}>"))? + name.len() + 3 };
+    let own = tag.split_once("w:id=\"").and_then(|(_, v)| v.split('"').next()?.parse().ok());
+    (id.is_none() || own == id).then_some(start..end)
 }
 
 impl Editor {
