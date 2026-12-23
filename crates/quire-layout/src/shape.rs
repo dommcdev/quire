@@ -851,7 +851,14 @@ impl Shaper {
                         }
                     }
                 }
-                Inline::Ruby(r) => crate::ruby::layout(self, input, r, place.and_then(|at| para.run_at(at, false)).and_then(|i| para.runs[i].props.rev.clone())),
+                Inline::Ruby(_) | Inline::Eq(_) => {
+                    let rev = place.and_then(|at| para.run_at(at, false)).and_then(|i| para.runs[i].props.rev.clone());
+                    match obj {
+                        Inline::Ruby(r) => crate::ruby::layout(self, input, r, rev),
+                        Inline::Eq(eq) => crate::eq::layout(self, input, eq, rev),
+                        _ => unreachable!(),
+                    }
+                }
                 Inline::Opaque(xml) if xml.starts_with("<w:ptab") => ptab_box(xml),
                 // The line above notes is a 2in wide character (measured in Word).
                 Inline::Opaque(xml) if is_note_separator(xml) => ObjBox::Text { text: "".into(), style: style_at, w: 144.0 },

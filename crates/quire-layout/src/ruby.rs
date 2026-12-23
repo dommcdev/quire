@@ -8,15 +8,16 @@ use crate::math::Piece;
 use crate::shape::{DrawStyle, ObjBox, ShapeInput, Shaper, VERTICAL_LEADING};
 
 /// A piece of shaped text: its letters, their style, width, and height above and below the baseline.
-struct Letter {
-    text: Arc<str>,
-    style: DrawStyle,
-    w: f32,
-    asc: f32,
-    desc: f32,
+pub(crate) struct Letter {
+    pub text: Arc<str>,
+    pub style: DrawStyle,
+    pub w: f32,
+    pub asc: f32,
+    pub desc: f32,
 }
 
-fn letters(shaper: &mut Shaper, input: &ShapeInput, p: &Paragraph, rev: &Option<Arc<Revision>>) -> Vec<Letter> {
+/// The letters of a paragraph, with their places in its text.
+pub(crate) fn letters(shaper: &mut Shaper, input: &ShapeInput, p: &Paragraph, rev: &Option<Arc<Revision>>) -> Vec<(usize, Letter)> {
     let mut p = p.clone();
     for r in &mut p.runs {
         Arc::make_mut(&mut r.props).rev = rev.clone();
@@ -24,19 +25,16 @@ fn letters(shaper: &mut Shaper, input: &ShapeInput, p: &Paragraph, rev: &Option<
     let s = shaper.shape(&ShapeInput { sources: &[], para: &p, ..*input });
     s.clusters
         .iter()
-        .map(|c| Letter {
-            text: s.text[c.start as usize..c.end as usize].replace(OBJ, "").into(),
-            style: s.styles[c.style as usize].clone(),
-            w: c.adv,
-            asc: c.ascent,
-            desc: c.descent,
+        .map(|c| {
+            let text = s.text[c.start as usize..c.end as usize].replace(OBJ, "").into();
+            (c.start as usize, Letter { text, style: s.styles[c.style as usize].clone(), w: c.adv, asc: c.ascent, desc: c.descent })
         })
         .collect()
 }
 
 pub(crate) fn layout(shaper: &mut Shaper, input: &ShapeInput, r: &Ruby, rev: Option<Arc<Revision>>) -> ObjBox {
-    let base = letters(shaper, input, &r.base, &rev);
-    let text = letters(shaper, input, &r.text, &rev);
+    let mut set = |p: &Paragraph| letters(shaper, input, p, &rev).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+    let (base, text) = (set(&r.base), set(&r.text));
     let width = |l: &[Letter]| l.iter().map(|l| l.w).sum::<f32>();
     let height = |l: &[Letter]| l.iter().fold((0.0f32, 0.0f32), |(a, d), l| (a.max(l.asc), d.max(l.desc)));
     let (base_w, text_w) = (width(&base), width(&text));

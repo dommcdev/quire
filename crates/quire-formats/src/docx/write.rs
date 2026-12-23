@@ -1542,6 +1542,14 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 Inline::Shape(sh) => {
                     write!(out, "<w:r>{rpr}{}</w:r>", sh.source_xml).ok();
                 }
+                Inline::Eq(eq) => {
+                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok();
+                    for (i, run) in eq.code.runs.iter().enumerate() {
+                        let text = escape(&eq.code.text[eq.code.run_range(i)]);
+                        write!(out, "<w:r>{}<w:instrText xml:space=\"preserve\">{text}</w:instrText></w:r>", rpr_xml(&run.props)).ok();
+                    }
+                    write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
+                }
                 Inline::Ruby(r) => {
                     write!(out, "<w:r>{rpr}{}</w:r>", r.source_xml).ok();
                 }

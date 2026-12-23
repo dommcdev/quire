@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::eq::EqField;
 use crate::numbering::Numbering;
 use crate::props::*;
 use crate::style::StyleSheet;
@@ -47,6 +48,8 @@ pub enum Inline {
     Shape(Arc<Drawing>),
     /// Text with its reading above it (`w:ruby`).
     Ruby(Arc<Ruby>),
+    /// An `EQ` field.
+    Eq(Arc<EqField>),
     /// Unmodelled inline XML (math, charts, content controls), kept verbatim for round-trip.
     Opaque(Arc<str>),
 }
