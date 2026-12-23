@@ -61,6 +61,10 @@ pub struct ParaGeom {
     /// Tab stops past the right margin are honoured (`w:tabOverMargin`, or Word before 2013);
     /// otherwise a tab with no stop left on the line wraps to the next line.
     pub tab_over_margin: bool,
+    /// Punctuation of justified lines can be squeezed (`w:characterSpacingControl`).
+    pub compress_punctuation: bool,
+    /// Punctuation can hang past the end of a line (`w:overflowPunct`, on unless turned off).
+    pub hang_punctuation: bool,
     /// Before Word 2013, a line that gets to one of its paragraph's own stops at the right edge or
     /// past it runs on from there without wrapping (measured in Word).
     pub tabs_run_on: bool,
@@ -132,6 +136,8 @@ impl ParaGeom {
             hyph_limit: settings.consecutive_hyphen_limit,
             tab_over_margin: settings.tab_over_margin || legacy,
             tabs_run_on: legacy,
+            compress_punctuation: settings.compress_punctuation,
+            hang_punctuation: !p.extra.as_deref().and_then(|x| x.split_once("<w:overflowPunct ")).is_some_and(|(_, tail)| ["w:val=\"0\"", "w:val=\"false\"", "w:val=\"off\""].iter().any(|v| tail.starts_with(v))),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
             char_space: 0.0,
@@ -221,6 +227,9 @@ pub struct Frag {
     pub style: u16,
     /// It runs right to left. A fragment has text of one direction.
     pub rtl: bool,
+    /// How much higher than its line's baseline it stands, among letters of other sizes in
+    /// vertical text.
+    pub rise: f32,
 }
 
 impl Frag {
@@ -481,6 +490,114 @@ pub(crate) fn break_lines_at_page_ends(shaped: Arc<Shaped>, geom: ParaGeom, widt
     break_lines_wrapped(shaped, geom, width, label, bands, page_ends, &[], [0.0; 2])
 }
 
+/// Full-width punctuation by where it has room to spare.
+#[derive(Clone, Copy, PartialEq)]
+enum Punct {
+    None,
+    /// Before it.
+    Opening,
+    /// After it.
+    Closing,
+    /// On both sides.
+    Middle,
+}
+
+impl Punct {
+    fn of(shaped: &Shaped, k: usize) -> Punct {
+        let c = &shaped.clusters[k];
+        if c.kind != Kind::Text || c.adv < shaped.styles[c.style as usize].size * 0.9 * shaped.styles[c.style as usize].scale_x {
+            return Punct::None;
+        }
+        match shaped.text[c.start as usize..].chars().next().unwrap_or(' ') {
+            '「' | '『' | '（' | '［' | '｛' | '【' | '〔' | '〈' | '《' | '〖' | '〘' | '〝' => Punct::Opening,
+            '、' | '。' | '，' | '．' | '」' | '』' | '）' | '］' | '｝' | '】' | '〕' | '〉' | '》' | '〗' | '〙' | '〟' => Punct::Closing,
+            '・' | '：' | '；' => Punct::Middle,
+            _ => Punct::None,
+        }
+    }
+
+    /// Whether `next` comes half a character nearer right after it.
+    fn closes_up(self, next: Punct) -> bool {
+        match self {
+            Punct::None => false,
+            Punct::Closing => next != Punct::None,
+            Punct::Opening | Punct::Middle => next == Punct::Opening,
+        }
+    }
+}
+
+/// East Asian characters justified lines can come apart between: Korean text only does at spaces.
+fn spreads(c: char) -> bool {
+    crate::shape::is_east_asian(c) && !matches!(c as u32, 0x1100..=0x11FF | 0xA960..=0xA97F | 0xAC00..=0xD7FF)
+}
+
+/// Gets what comes next on a justified line whose text `line` ends at `x`, by squeezing its
+/// punctuation or having a mark hang past the edge at `right`. Returns where the line then ends and
+/// how much hangs (all measured in Word).
+#[allow(clippy::too_many_arguments)]
+fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: &mut [f32], line: Range<usize>, last_break: Option<usize>, x: f32, right: f32) -> Option<(usize, f32)> {
+    let cl = &shaped.clusters;
+    let mut end = line.end + 1;
+    while end < cl.len() && !cl[end].break_before && cl[end].kind == Kind::Text {
+        end += 1;
+    }
+    if !cl[line.end..end].iter().all(|c| c.kind == Kind::Text) {
+        return None;
+    }
+    let from = (line.start..line.end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(line.start, |k| k + 1);
+    let width = |r: Range<usize>| r.map(|k| advs[k] + geom.script_gap(&cl[k])).sum::<f32>();
+    let full = x + width(line.end..end);
+    // A mark closing the line counts half.
+    let last = end - 1;
+    let closing = punct[last] == Punct::Closing;
+    let half = if closing { cl[last].adv / 2.0 } else { 0.0 };
+    let over = full - half - right;
+    let past_spaces = || (end..cl.len()).find(|&k| cl[k].kind != Kind::Space).unwrap_or(cl.len());
+    if over <= EPS && closing {
+        // (It's only squeezed as far as it must when it can't hang.)
+        return Some((past_spaces(), if geom.hang_punctuation { half } else { (full - right).max(0.0) }));
+    }
+    if geom.compress_punctuation {
+        // What each mark can still give up, before or after it.
+        let mut room: Vec<(usize, f32)> = Vec::new();
+        for k in from..last {
+            let free = |k: usize| advs[k] >= cl[k].adv * 0.75;
+            let em = cl[k].adv;
+            match punct[k] {
+                Punct::Closing if free(k) => room.push((k, em / 2.0)),
+                Punct::Opening if k > from && free(k - 1) => room.push((k - 1, em / 2.0)),
+                Punct::Middle => {
+                    if k > from && free(k - 1) {
+                        room.push((k - 1, em / 4.0));
+                    }
+                    if free(k) {
+                        room.push((k, em / 4.0));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if punct[last] == Punct::Opening && last > from {
+            room.push((last - 1, cl[last].adv / 2.0));
+        }
+        let total: f32 = room.iter().map(|r| r.1).sum();
+        // Only while that's better than ending the line earlier and stretching it: each mark gives
+        // up at most so many times what each character would get.
+        let stop = last_break.unwrap_or(line.end);
+        let marks = room.iter().map(|&(k, r)| r / (cl[k].adv.max(EPS) / 2.0)).sum::<f32>();
+        let left = right - x + width(stop..line.end);
+        let stretch = left / (stop - from).max(1) as f32;
+        if over <= total + EPS && over <= marks * stretch * 33.0 {
+            for (k, r) in room {
+                advs[k] -= over * r / total;
+            }
+            return Some((past_spaces(), half));
+        }
+    }
+    // The mark hangs past the edge whole.
+    (geom.hang_punctuation && closing && full - advs[last] <= right + EPS).then(|| (past_spaces(), advs[last]))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], [wrap_before, wrap_after]: [f32; 2]) -> ParaLayout {
     // A right-to-left paragraph is laid out from its start edge, then each line is mirrored.
@@ -504,6 +621,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
     };
     let mut advs: Vec<f32> = (0..n).map(advance).collect();
+    let punct: Vec<Punct> = (0..n).map(|k| Punct::of(&shaped, k)).collect();
+    // Neighbouring full-width punctuation closes up where both have room (measured in Word).
+    for k in 1..n {
+        if punct[k - 1].closes_up(punct[k]) {
+            advs[k - 1] -= cl[k - 1].adv / 2.0;
+        }
+    }
     // A break ending the paragraph can leave its mark on a line of its own: always after a column
     // break (measured in Word), after a page break only under `w:splitPgBreakAndParaMark`.
     let mark_after_break = cl.last().is_some_and(|c| match c.kind {
@@ -614,6 +738,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut first_start_x = indent;
         // Placed segments on this line: (cluster_start, cluster_end, start_x, right_edge).
         let mut seg_ranges: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(spans.len());
+        // How much of a line with squeezed punctuation hangs past its edge.
+        let mut hung: Option<f32> = None;
 
         for (si, &(span_l, mut right_edge)) in spans.iter().enumerate() {
             let mut x = if si == 0 {
@@ -786,6 +912,20 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 if forced.is_none() && x + adv + room(j) > eff_right - kept_free + EPS && !is_floating(&shaped, c) {
+                    if geom.align == Align::Justify
+                        && !has_more_segs
+                        && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
+                    {
+                        x = seg_start_x;
+                        for k in seg_start..end {
+                            x += room_before(k, seg_start);
+                            xs[k] = x;
+                            x += advs[k];
+                        }
+                        hung = Some(hangs);
+                        seg_end = end;
+                        break;
+                    }
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
                     // at most a quarter of their width, and no more than ~42% of the word itself
@@ -927,6 +1067,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             if hyph && idx + 1 == seg_ranges.len() {
                 seg_right += hyph_w(range.end);
             }
+            seg_right -= hung.unwrap_or(0.0);
             // (A line that runs on past the edge has no room to share out.)
             let free = if s_right_edge.is_finite() { s_right_edge - seg_right } else { 0.0 };
             // A displayed equation has its line's alignment.
@@ -963,7 +1104,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 }
-            } else if align == Align::Justify && !seg_is_last && (!broken || shift_return_justify) && free.abs() > EPS {
+            } else if align == Align::Justify && (!seg_is_last || hung.is_some()) && (!broken || shift_return_justify) && free.abs() > EPS {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 // Those a line or the text after a tab starts with do neither (measured in Word).
@@ -985,6 +1126,21 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             let delta = new_adv - advs[k];
                             advs[k] = new_adv;
                             add += delta;
+                        }
+                    }
+                    seg_right += add;
+                } else if free > 0.0 {
+                    // Without them the room goes between the East Asian characters (measured in Word).
+                    let wide = |k: usize| cl[k].kind == Kind::Text && shaped.text[cl[k].start as usize..].chars().next().is_some_and(spreads);
+                    let apart = |k: usize| k + 1 < content_end && (wide(k) || wide(k + 1));
+                    let gaps = (after_tab..content_end).filter(|&k| apart(k)).count();
+                    let per = free / gaps.max(1) as f32;
+                    let mut add = 0.0;
+                    for k in after_tab..s_end {
+                        xs[k] += add;
+                        if apart(k) {
+                            advs[k] += per;
+                            add += per;
                         }
                     }
                     seg_right += add;
@@ -1289,7 +1445,22 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             *x = width - *x - lb.width;
         }
     }
-    let (frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
+    let (mut frags, objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
+    if shaped.upright {
+        // The middle of a line's largest letters is at the middle of the others. Exact lines have
+        // it where others have the baseline (measured in Word).
+        let middle = |k: &crate::shape::Cluster| shaped.styles[k.style as usize].middle();
+        for (li, l) in lines.iter_mut().enumerate() {
+            let own = &shaped.clusters[l.clusters.start as usize..l.clusters.end as usize];
+            let Some(mid) = own.iter().max_by(|a, b| a.ascent.total_cmp(&b.ascent)).map(middle) else { continue };
+            if matches!(geom.line, LineSpacing::Exact(_)) {
+                l.baseline += mid;
+            }
+            for f in frags.iter_mut().filter(|f| f.line as usize == li) {
+                f.rise = mid - shaped.styles[f.style as usize].middle();
+            }
+        }
+    }
     ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, label: label_place, lead, height: top }
 }
 
@@ -1637,7 +1808,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                         }
                         frags.push(f);
                     }
-                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl() });
+                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
                 }
             }
             if (breaks_frag || c.order == Order::Forced) && let Some(f) = cur.take() {

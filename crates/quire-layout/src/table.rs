@@ -76,15 +76,17 @@ impl TurnedText {
         // Lines run up from the bottom and stack rightwards, or down from the top and
         // stack leftwards, or rightwards (`tbLrV`).
         let (rot, along, across) = match self.dir {
-            TextDirection::TbRl => (90.0, mt, right),
+            TextDirection::TbRl | TextDirection::TbRlV => (90.0, mt, right),
             TextDirection::TbLr => (90.0, mt, left),
             _ => (270.0, mb, left),
         };
         let mut text = Vec::new();
         let ground = std::mem::replace(&mut eng.shaper.ground, self.ground);
         eng.shaper.vertical = true;
+        eng.shaper.upright = self.dir == TextDirection::TbRlV;
         let content_h = layout_unpaged(eng, doc, &self.blocks, story, &self.path, (h - mt - mb).max(1.0), &mut self.before.clone(), page_info, None, &mut text);
         eng.shaper.vertical = false;
+        eng.shaper.upright = false;
         eng.shaper.ground = ground;
         // The far side's margin doesn't count, and before Word 2013 lines that don't fit stick out
         // past both sides of a centered cell, where they're cut off (measured in Word).

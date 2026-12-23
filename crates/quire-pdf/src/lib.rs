@@ -303,6 +303,19 @@ impl Ctx<'_> {
                         location: None,
                     })
                     .collect();
+                if st.upright {
+                    // Each letter is turned back around its middle.
+                    for (g, (_, gx, _, adv, _)) in glyphs.iter().zip(&run.glyphs) {
+                        let (mx, my) = (x + dx + (gx + adv / 2.0) * sx, base + dy - st.middle());
+                        s.push_transform(&Transform::from_row(0.0, -1.0, 1.0, 0.0, mx - my, my + mx));
+                        let back = Transform::from_row(0.0, 1.0, -1.0, 0.0, my + mx, my - mx);
+                        s.set_fill(fill(back));
+                        s.set_stroke(stroke(back));
+                        s.draw_glyphs(Point::from_xy(mx - adv / 2.0, my + st.middle()), std::slice::from_ref(g), font.clone(), text, size, outlined);
+                        s.pop();
+                    }
+                    continue;
+                }
                 let skew = run.skew;
                 let need_xform = skew != 0.0 || (sx - 1.0).abs() > 0.005;
                 if need_xform {
@@ -510,6 +523,7 @@ impl Ctx<'_> {
                 draw_halo(s, &halo, pp.x, baseline);
             }
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
+                let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
                 if let Some(c) = st.highlight

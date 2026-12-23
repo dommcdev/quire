@@ -118,10 +118,10 @@ pub(crate) fn share(eng: &mut Engine, doc: &Document, part: &ShapePart) -> Optio
         let width = if part.no_wrap { unwrapped_width(eng, doc, &blocks, width, &counter) } else { width };
         let mut items = Vec::new();
         let before = counter.clone();
-        let vertical = eng.shaper.vertical;
-        eng.shaper.vertical = turned(part);
+        let direction = (eng.shaper.vertical, eng.shaper.upright);
+        (eng.shaper.vertical, eng.shaper.upright) = (turned(part), turned(part) && part.effects.east_upright);
         layout_unpaged(eng, doc, &blocks, Story::Comment(u32::MAX), &Path::new(), width, &mut counter, None, None, &mut items);
-        eng.shaper.vertical = vertical;
+        (eng.shaper.vertical, eng.shaper.upright) = direction;
         match cut(doc, &blocks, &mut items, height) {
             Some(cut) => {
                 counter = before;

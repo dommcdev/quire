@@ -1907,10 +1907,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         } else {
             (iw, 0.0)
         };
-        let vertical = eng.shaper.vertical;
-        eng.shaper.vertical = turned;
+        let before = (eng.shaper.vertical, eng.shaper.upright);
+        (eng.shaper.vertical, eng.shaper.upright) = (turned, turned && part.effects.east_upright);
         let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, None, &mut tmp);
-        eng.shaper.vertical = vertical;
+        (eng.shaper.vertical, eng.shaper.upright) = before;
         let more = share.as_ref().is_some_and(|s| s.more);
         let th = more.then(|| crate::linked::cut(doc, blocks, &mut tmp, avail)).flatten().map_or(th, |c| c.y);
         let mut dy = match part.v_align {
@@ -6187,16 +6187,16 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         if p.stopped_early {
             break;
         }
-        // A quarter turn handles sideways text. Upright East Asian glyphs need
-        // vertical advances and substitutions before the page can be turned.
+        let direction = |names: &[&str]| sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
+            .and_then(|(_, tail)| tail.split_once('>'))
+            .is_some_and(|(tag, _)| names.iter().any(|v| tag.contains(&format!("w:val=\"{v}\""))));
+        // (Tables and pictures aren't turned with the page yet.)
         p.vertical = pageless_w.is_none()
-            && sect.extra.as_deref().and_then(|x| x.split_once("<w:textDirection "))
-                .and_then(|(_, tail)| tail.split_once('>'))
-                .is_some_and(|(tag, _)| ["rl", "tbRl", "btLr"].iter().any(|v| tag.contains(&format!("w:val=\"{v}\""))))
-            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para)
-                if para.objects.is_empty() && !para.text.chars().any(crate::shape::is_east_asian)));
+            && direction(&["rl", "tbRl", "btLr"])
+            && doc.body[range.clone()].iter().all(|block| matches!(block, Block::Para(para) if para.objects.is_empty()));
         p.begin_section(eng, si as u32, sect);
         eng.shaper.vertical = p.out.pages.last().is_some_and(|page| page.vertical);
+        eng.shaper.upright = eng.shaper.vertical && !direction(&["btLr"]);
         let next_continuous = sections.get(si + 1).is_some_and(|(_, n)| n.start == SectionStart::Continuous);
         p.next_continuous = next_continuous;
         // Endnotes gathered at the end of the document follow the last section the way a
@@ -6208,6 +6208,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
             p.place_range(eng, range.clone(), &mut counter);
         }
         eng.shaper.vertical = false;
+        eng.shaper.upright = false;
         if !p.stopped_early && doc.settings.endnotes_at_section_end && !doc.endnotes.is_empty() {
             let mut ids = Vec::new();
             for bi in range.clone() {
