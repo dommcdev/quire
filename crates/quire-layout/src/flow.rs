@@ -3081,18 +3081,17 @@ impl<'a> Paginator<'a> {
                 {
                     let pl = eng.para_layout(doc, para, self.col_w, None, None);
                     let g = &pl.geom;
-                    if self.at_top {
-                        let after = self.carry.as_ref().filter(|_| !self.next_continuous).map_or(0.0, |c| c.after).max(g.after);
-                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                    if self.at_top && self.next_continuous {
+                        self.carry = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
                     } else if self.next_continuous {
                         // The next section starts below the space after what's here; the mark's own
                         // only takes from the next paragraph's space before (measured in Word).
                         self.prev = Some(Prev { style: g.style.clone(), contextual: false, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
                     } else {
-                        // Its space after only consolidates with the next paragraph's space before.
-                        let after = self.prev.as_ref().map_or(0.0, |p| p.after).max(g.after);
-                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
-                        self.pending_after = self.pending_after.max(g.after);
+                        // Its space after only consolidates with the next paragraph's space before, which
+                        // that of the text before doesn't (measured in Word).
+                        self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(g)), list: None, after_auto: false });
+                        self.pending_after = g.after;
                     }
                     let lines = 0..pl.lines.len() as u32;
                     let (x, oy) = (self.col_x, self.y);
@@ -5100,7 +5099,9 @@ impl<'a> Paginator<'a> {
                     // text flowed onto does (measured in Word, modes 14 and 15).
                     self.explicit_top = false;
                     self.open_box = Some((ParaBox::of(&g), g.after));
-                    self.prev = None;
+                    // (That of a section's last paragraph still takes from the next one's space before.)
+                    let ends_section = para.section.is_some() && !self.next_continuous;
+                    self.prev = ends_section.then(|| Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: None, after_auto: false });
                     return;
                 }
                 if pl.lines[n - 1].column_break_after && self.pageless_w.is_none() {
