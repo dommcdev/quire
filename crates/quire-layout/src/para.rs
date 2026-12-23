@@ -1830,7 +1830,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && shaped.styles[c.style as usize].underline != Underline::None
                 && shaped.styles[c.style as usize].highlight.is_none();
             let breaks_frag = match c.kind {
-                Kind::Text | Kind::Space => (advs[k] - c.adv).abs() > 0.01,
+                Kind::Text | Kind::Space => (advs[k] - c.adv).abs() > 0.01 || shaped.styles[c.style as usize].fitted.is_some(),
                 _ => true,
             };
             if (c.kind == Kind::Tab || is_ptab(shaped, c))
@@ -1891,7 +1891,7 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                         }
                         frags.push(f);
                     }
-                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
+                    cur = Some(Frag { line: li as u32, bytes: c.start..c.end, x: xs[k] + shaped.styles[c.style as usize].fitted.unwrap_or(0.0), w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
                 }
             }
             if (breaks_frag || c.order == Order::Forced) && let Some(f) = cur.take() {
