@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook"].into_iter().chain(crate::metric_tables::KEYS.iter().copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook"].into_iter().chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         ("century", _, _) | ("century schoolbook", false, false) => &century::REGULAR,
         // (Stand-ins with their own widths.)
         ("pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
-        (k, b, i) => crate::metric_tables::lookup(k)?.1[b as usize + 2 * i as usize],
+        (k, b, i) => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.1[b as usize + 2 * i as usize],
     };
     // A symbol font's glyph may be given as the Unicode character it draws.
     let ch = if (ch as u32) > 0xFF && key.is_some_and(quire_model::symbols::is_symbol_font) { quire_model::symbols::unicode_to_symbol(key?, ch).unwrap_or(ch) } else { ch };
@@ -65,7 +65,7 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         // (Measured in Word.)
         "bookman old style" => (1932, 471),
         "century" | "century schoolbook" => (2021, 442),
-        k => crate::metric_tables::lookup(k)?.0,
+        k => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.0,
     };
     Some((a as f32 / 2048.0, d as f32 / 2048.0))
 }

@@ -281,6 +281,8 @@ pub struct PictureTile {
     pub size: [f32; 2],
     pub at: [f32; 2],
     pub by: [f32; 2],
+    /// They go from the page's corner instead, not the box's.
+    pub on_page: bool,
 }
 
 /// Linear gradient fill (`a:gradFill/a:lin`).

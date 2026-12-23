@@ -3007,12 +3007,32 @@ impl Reader<'_> {
     }
 
     fn dml_image_fill(&mut self, sp_pr: Option<&El>) -> Option<Arc<str>> {
+        if let Some(pattern) = sp_pr?.child("a:pattFill") {
+            return self.dml_pattern(pattern);
+        }
         let blip = sp_pr?.child("a:blipFill")?.child("a:blip")?;
         self.media_for(blip.attr("r:embed").or_else(|| blip.attr("r:link"))?)
     }
 
-    /// How an `a:blipFill` fills its shape.
+    /// The tile of an `a:pattFill`: black on white where it doesn't give its colours.
+    fn dml_pattern(&mut self, fill: &El) -> Option<Arc<str>> {
+        use super::pattern;
+        let color = |k: &str, none: u32| fill.child(k).and_then(|c| self.dml_color(c, None)).unwrap_or(none);
+        let (preset, fore, back) = (fill.attr("prst").unwrap_or("pct5"), color("a:fgClr", 0xFF), color("a:bgClr", 0xFFFFFFFF));
+        let name: Arc<str> = format!("{}{preset}-{fore:08x}-{back:08x}.png", pattern::PREFIX).into();
+        if !self.media.iter().any(|m| m.name == name) {
+            let data = pattern::tile(preset, fore, back)?;
+            self.media.push(Media { name: name.clone(), mime: "image/png".into(), data: data.into() });
+        }
+        Some(name)
+    }
+
+    /// How an `a:blipFill` or `a:pattFill` fills its shape.
     fn dml_picture(&self, fill: &El) -> PictureFill {
+        if fill.local() == "pattFill" {
+            let tile = PictureTile { size: [super::pattern::SIZE; 2], at: [0.0; 2], by: [0.0; 2], on_page: true };
+            return PictureFill { tile: Some(tile), upright: true, ..Default::default() };
+        }
         let share = |e: &El, k: &str| e.int(k).map_or(0.0, |v| v as f32 / 100_000.0);
         let sides = |e: Option<&El>| e.map_or([0.0; 4], |e| ["l", "t", "r", "b"].map(|k| share(e, k)));
         let blip = fill.child("a:blip");
@@ -3026,7 +3046,7 @@ impl Reader<'_> {
                 if algn.starts_with('t') { 0.0 } else if algn.starts_with('b') { 1.0 } else { 0.5 },
             ];
             let by = |k: &str| t.int(k).map_or(0.0, |v| units::emu_to_pt(v));
-            PictureTile { size, at, by: [by("tx") - at[0] * size[0], by("ty") - at[1] * size[1]] }
+            PictureTile { size, at, by: [by("tx") - at[0] * size[0], by("ty") - at[1] * size[1]], on_page: false }
         });
         PictureFill {
             inset: sides(fill.child("a:stretch").and_then(|s| s.child("a:fillRect"))),
@@ -3051,7 +3071,7 @@ impl Reader<'_> {
                 let size = pair("size").and_then(|(w, h)| Some([len(w)?, len(h)?])).filter(|s| s[0] > 0.1 && s[1] > 0.1).unwrap_or([w, h]);
                 let share = |k: &str| pair(k).map_or([0.0; 2], |(x, y)| [x, y].map(|v| vml_fraction(v.trim()).unwrap_or(0.0)));
                 let origin = share("origin");
-                Some(PictureTile { size, at: share("position"), by: [-origin[0] * size[0], -origin[1] * size[1]] })
+                Some(PictureTile { size, at: share("position"), by: [-origin[0] * size[0], -origin[1] * size[1]], on_page: false })
             }
             _ => return None,
         };
@@ -3700,8 +3720,8 @@ impl Reader<'_> {
                         let stops: Vec<&El> = c.find("a:gsLst").map(|l| l.children_named("a:gs").collect()).unwrap_or_default();
                         return stops.get(stops.len() / 2).and_then(|s| self.dml_color(s, None));
                     }
-                    "blipFill" => return None,
-                    "pattFill" | "grpFill" => return Some(0xD0D0D0FF),
+                    "blipFill" | "pattFill" => return None,
+                    "grpFill" => return Some(0xD0D0D0FF),
                     _ => {}
                 }
             }
@@ -3740,7 +3760,7 @@ impl Reader<'_> {
     /// Extra DrawingML shape effects: linear gradient fills, dashed outlines, arrow heads, outer drop shadow.
     fn dml_effects(&self, sp_pr: Option<&El>, style: Option<&El>) -> ShapeEffects {
         let Some(p) = sp_pr else { return ShapeEffects::default() };
-        let mut eff = ShapeEffects { picture: p.child("a:blipFill").map(|f| self.dml_picture(f)).unwrap_or_default(), ..Default::default() };
+        let mut eff = ShapeEffects { picture: p.child("a:blipFill").or_else(|| p.child("a:pattFill")).map(|f| self.dml_picture(f)).unwrap_or_default(), ..Default::default() };
         // Direct fills, including noFill, override the theme's one-based style index.
         let direct = p.elements().find(|e| matches!(e.local(), "solidFill" | "gradFill" | "noFill" | "blipFill" | "pattFill" | "grpFill"));
         let fill = direct.map(|e| (e, None)).or_else(|| {
