@@ -960,7 +960,24 @@ impl Reader<'_> {
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
-                "w14:shadow" => c.text_shadow = self.text_shadow(e),
+                "w14:shadow" => {
+                    c.text_shadow = self.text_shadow(e);
+                    c.text_cast = c.text_shadow.map(|s| text_cast(e, &s).into());
+                }
+                "w14:glow" => {
+                    let color = e.elements().find_map(|c| self.w14_color(c));
+                    c.text_glow = color.map(|(c, a)| TextGlow { radius: w14_pt(e, "w14:rad"), color: with_alpha(c, a) });
+                }
+                "w14:reflection" => {
+                    let part = |k: &str, or: i64| e.int(k).unwrap_or(or) as f32 / 100_000.0;
+                    c.text_reflection = Some(TextReflection {
+                        blur: w14_pt(e, "w14:blurRad"),
+                        dist: w14_pt(e, "w14:dist"),
+                        start: [part("w14:stA", 100_000), part("w14:stPos", 0)],
+                        end: [part("w14:endA", 0), part("w14:endPos", 100_000)],
+                        sy: part("w14:sy", 100_000),
+                    });
+                }
                 "w14:textFill" => c.text_fill = self.text_fill_color(e),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
@@ -3684,17 +3701,7 @@ impl Reader<'_> {
         let [sx, sy] = ["sx", "sy"].map(|k| sh.int(k).unwrap_or(100_000) as f32 / 100_000.0);
         let skew = ["kx", "ky"].map(|k| (sh.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().tan());
         let turns = !matches!(sh.attr("rotWithShape"), Some("0" | "false"));
-        let (ax, ay) = match sh.attr("algn").unwrap_or("b") {
-            "tl" => (0.0, 0.0),
-            "t" => (0.5, 0.0),
-            "tr" => (1.0, 0.0),
-            "l" => (0.0, 0.5),
-            "ctr" => (0.5, 0.5),
-            "r" => (1.0, 0.5),
-            "bl" => (0.0, 1.0),
-            "br" => (1.0, 1.0),
-            _ => (0.5, 1.0),
-        };
+        let (ax, ay) = rect_align(sh.attr("algn"));
         let blur = sh.int("blurRad").unwrap_or(0).max(0) as f32 / 12_700.0;
         let col = self.dml_color(sh, None).unwrap_or(0x0000_0055);
         Some(ShapeShadow { dx: dist * dir.cos(), dy: dist * dir.sin(), color: col, sx, sy, ax, ay, blur, skew, turns, outline: true })
@@ -4675,6 +4682,39 @@ fn vml_insets(inset: &str) -> [f32; 4] {
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
     (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
+}
+
+/// The point of a box an `algn` names, as shares of its width and height.
+fn rect_align(algn: Option<&str>) -> (f32, f32) {
+    match algn.unwrap_or("b") {
+        "tl" => (0.0, 0.0),
+        "t" => (0.5, 0.0),
+        "tr" => (1.0, 0.0),
+        "l" => (0.0, 0.5),
+        "ctr" => (0.5, 0.5),
+        "r" => (1.0, 0.5),
+        "bl" => (0.0, 1.0),
+        "br" => (1.0, 1.0),
+        _ => (0.5, 1.0),
+    }
+}
+
+/// A length of a Word 2010 text effect, in points.
+fn w14_pt(e: &El, key: &str) -> f32 {
+    e.int(key).unwrap_or(0).clamp(0, 20_116_800) as f32 / 12_700.0
+}
+
+fn with_alpha(c: Rgb, alpha: f32) -> u32 {
+    (c.0 << 8) | (alpha * 255.0).round() as u32
+}
+
+/// All of a `w14:shadow`, whose offset and colour are `s`.
+fn text_cast(e: &El, s: &TextShadow) -> ShapeShadow {
+    let (dist, dir) = (s.dist as f32 / 12_700.0, s.dir.to_radians());
+    let [sx, sy] = ["w14:sx", "w14:sy"].map(|k| e.int(k).unwrap_or(100_000) as f32 / 100_000.0);
+    let skew = ["w14:kx", "w14:ky"].map(|k| (e.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().tan());
+    let (ax, ay) = rect_align(e.attr("w14:algn"));
+    ShapeShadow { sx, sy, ax, ay, blur: s.blur as f32 / 12_700.0, skew, ..ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), with_alpha(s.color, s.alpha)) }
 }
 
 /// The height of a VML shape in the stack; one that doesn't say is at 0.
