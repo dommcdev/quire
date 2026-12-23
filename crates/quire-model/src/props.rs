@@ -508,6 +508,13 @@ pub struct CharProps {
     pub text_fill: Option<TextFill>,
     /// Right-to-left run (`w:rtl`).
     pub rtl: Option<bool>,
+    /// Complex script run (`w:cs`): it takes the complex script font and size.
+    pub complex: Option<bool>,
+    /// Bold and italic of right-to-left and complex script runs (`w:bCs`, `w:iCs`), and their
+    /// language (`w:lang/@w:bidi`).
+    pub cs_bold: Option<bool>,
+    pub cs_italic: Option<bool>,
+    pub cs_lang: Option<Arc<str>>,
     /// Raised/lowered position in half-points (`w:position`).
     pub position: Option<i16>,
     /// Hyperlink target (external URL, or `#bookmark`).
@@ -600,6 +607,10 @@ impl CharProps {
             text_reflection,
             text_fill,
             rtl,
+            complex,
+            cs_bold,
+            cs_italic,
+            cs_lang,
             position,
             link,
             clear,

@@ -655,20 +655,15 @@ impl Shaper {
                 segs.push((seg_start..r.end, ResolvedRun { style: s, size }));
             } else {
                 let size = st.size;
-                // Right-to-left runs are set in the complex script font (`w:rFonts/@w:cs`) and size
-                // (`w:szCs`), but for the font of their numbers (measured in Word).
+                // Right-to-left and complex script runs are set in the complex script font
+                // (`w:rFonts/@w:cs`) and size (`w:szCs`), but for the font of numbers in the former.
+                // In others that script is as any text (measured in Word).
                 let rtl = c.rtl == Some(true);
-                let cs_st = c.fonts.cs.as_ref().map(|font| {
-                    let mut cp = (*run.props).clone();
-                    cp.fonts.ascii = Some(font.clone());
-                    cp.fonts.h_ansi = Some(font.clone());
-                    cp.size = c.cs_size.or(c.size);
-                    self.draw_style(doc, para_style, &cp).0
-                });
+                let cs_st = (rtl || c.complex == Some(true)).then(|| self.draw_style(doc, para_style, &complex_props(&run.props, &c)).0);
                 let numbers = if rtl { numbers(&para.text[r.clone()]) } else { Vec::new() };
                 let mut remaining = numbers.as_slice();
-                let st = if rtl && c.cs_size.is_some_and(|size| Some(size) != c.size) {
-                    self.draw_style(doc, para_style, &CharProps { size: c.cs_size, ..(*run.props).clone() }).0
+                let st = if rtl {
+                    self.draw_style(doc, para_style, &CharProps { fonts: run.props.fonts.clone(), ..complex_props(&run.props, &c) }).0
                 } else {
                     st
                 };
@@ -702,7 +697,7 @@ impl Shaper {
                     }
                     let resolved = if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
-                    } else if is_complex_script(ch) || rtl && !remaining.first().is_some_and(|n| n.contains(&ci)) {
+                    } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
                         (latin, size)
@@ -719,15 +714,14 @@ impl Shaper {
                 }
             }
         }
-        // A right-to-left mark has the complex script font and size too (measured in Word).
+        // Such a mark has the complex script font and size too (measured in Word).
         let mut mark_props = para.mark.clone();
         let c = doc.styles.resolve_char(style_at(text.len()), &mark_props);
-        if c.rtl == Some(true) {
-            let props = Arc::make_mut(&mut mark_props);
-            props.size = c.cs_size.or(c.size);
-            if let Some(font) = c.fonts.cs {
-                (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
-            }
+        if c.rtl == Some(true) || c.complex == Some(true) {
+            mark_props = Arc::new(complex_props(&mark_props, &c));
+        } else if c.cs_size != c.size && c.cs_size.is_some() && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true) {
+            // (Of a right-to-left paragraph, any mark has the size.)
+            Arc::make_mut(&mut mark_props).size = c.cs_size;
         }
         let (mark_st, _) = self.draw_style(doc, style_at(text.len()), &mark_props);
         let mark_style = intern(mark_st);
@@ -2195,6 +2189,16 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.
+/// Right-to-left text only slants in Hebrew (measured in Word).
+fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
+    let font = c.fonts.cs.clone().unwrap_or_else(|| FontRef::Name("Times New Roman".into()));
+    let slants = c.complex == Some(true) || c.cs_lang.as_ref().is_some_and(|l| l.starts_with("he"));
+    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic).filter(|_| slants).or(Some(false)), ..props.clone() };
+    (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
+    props
 }
 
 /// Letters that aren't turned with vertical text (measured in Word).

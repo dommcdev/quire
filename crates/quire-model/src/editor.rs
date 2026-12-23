@@ -872,12 +872,12 @@ impl Editor {
 
     pub fn toggle_bold(&mut self) {
         let on = !self.resolved_caret().bold.unwrap_or(false);
-        self.format(move |c| c.bold = Some(on));
+        self.format(move |c| (c.bold, c.cs_bold) = (Some(on), Some(on)));
     }
 
     pub fn toggle_italic(&mut self) {
         let on = !self.resolved_caret().italic.unwrap_or(false);
-        self.format(move |c| c.italic = Some(on));
+        self.format(move |c| (c.italic, c.cs_italic) = (Some(on), Some(on)));
     }
 
     pub fn toggle_underline(&mut self) {
@@ -903,7 +903,7 @@ impl Editor {
 
     pub fn set_size(&mut self, pt: f32) {
         let hp = crate::units::pt_to_half_pt(pt.clamp(1.0, 400.0));
-        self.format(move |c| c.size = Some(hp));
+        self.format(move |c| (c.size, c.cs_size) = (Some(hp), Some(hp)));
     }
 
     /// Grows/shrinks font size to the next step (Ctrl+Shift+. / ,).
@@ -1017,9 +1017,9 @@ impl Editor {
             if let Some(p) = self.doc.para_mut(a.story, &path) {
                 let len = p.len();
                 p.format_range(0, len, &|c| {
-                    c.size = None;
-                    c.bold = None;
-                    c.italic = None;
+                    (c.size, c.cs_size) = (None, None);
+                    (c.bold, c.cs_bold) = (None, None);
+                    (c.italic, c.cs_italic) = (None, None);
                     c.color = None;
                     c.fonts = Fonts::default();
                 });

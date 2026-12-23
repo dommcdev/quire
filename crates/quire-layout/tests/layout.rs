@@ -1791,6 +1791,7 @@ fn complex_script_uses_run_cs_font_and_size() {
             ..Fonts::default()
         },
         cs_size: Some(36),
+        complex: Some(true),
         ..CharProps::default()
     });
     let mut p = Paragraph::new("Latin العربية", props);
@@ -1802,9 +1803,8 @@ fn complex_script_uses_run_cs_font_and_size() {
         Item::Para(pp) => Some(pp),
         _ => None,
     }).unwrap();
-    let styles = &pp.layout.shaped.styles;
-    assert!(styles.iter().any(|s| s.family == "Caladea"));
-    assert!(styles.iter().any(|s| s.family == "Carlito" && (s.size - 18.0).abs() < 0.01));
+    let shaped = &pp.layout.shaped;
+    assert!(shaped.clusters.iter().map(|c| &shaped.styles[c.style as usize]).all(|s| s.family == "Carlito" && (s.size - 18.0).abs() < 0.01));
 }
 
 #[test]

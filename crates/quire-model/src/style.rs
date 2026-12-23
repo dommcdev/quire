@@ -337,6 +337,8 @@ fn builtin_heading_outline(name: &str, id: &str) -> Option<u8> {
             }
             xor_toggle!(bold);
             xor_toggle!(italic);
+            xor_toggle!(cs_bold);
+            xor_toggle!(cs_italic);
             xor_toggle!(caps);
             xor_toggle!(small_caps);
             xor_toggle!(strike);
