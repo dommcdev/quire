@@ -2909,6 +2909,7 @@ fn default_settings(doc: &Document) -> String {
         (st.footnote_layout_like_ww8, "footnoteLayoutLikeWW8"),
         (st.do_not_use_html_auto_spacing, "doNotUseHTMLParagraphAutoSpacing"),
         (st.dont_break_wrapped_tables, "doNotBreakWrappedTables"),
+        (st.no_indent_number_tab, "doNotUseIndentAsNumberingTabStop"),
         (st.split_pg_break_and_para_mark, "splitPgBreakAndParaMark"),
         (st.dont_align_cell_with_float, "doNotVertAlignCellWithSp"),
     ] {

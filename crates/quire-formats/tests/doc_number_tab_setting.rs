@@ -21,7 +21,11 @@ fn flag(dop: &[u8]) -> bool {
         file.create_stream(name).unwrap().write_all(&bytes).unwrap();
     }
     file.flush().unwrap();
-    quire_formats::open(&file.into_inner().into_inner(), "dop.doc").unwrap().settings.no_indent_number_tab
+    let doc = quire_formats::open(&file.into_inner().into_inner(), "dop.doc").unwrap();
+    // It's kept in a DOCX.
+    let saved = quire_formats::docx::read(&quire_formats::docx::write(&doc).unwrap()).unwrap();
+    assert_eq!(saved.settings.no_indent_number_tab, doc.settings.no_indent_number_tab);
+    doc.settings.no_indent_number_tab
 }
 
 #[test]
