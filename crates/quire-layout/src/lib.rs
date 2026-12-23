@@ -214,10 +214,22 @@ fn border_boxes(pl: &ParaLayout, li: usize) -> Vec<((f32, f32, f32, f32, Border)
     let cl = &sh.clusters;
     let mut out: Vec<((f32, f32, f32, f32, Border), bool)> = Vec::new();
     let mut last: Option<&Frag> = None;
+    // A list label's box takes in the room up to the text, and the text's if it has the same border.
+    let label = pl.label.as_ref().filter(|_| li == pl.lead).map(|(l, _)| l);
+    let mut joined = None;
+    if let Some(l) = label
+        && let Some(b) = l.style.border
+        && let Some((x, w)) = label_span(pl)
+    {
+        let pad = shape::border_space(b);
+        let line = l.room - pad;
+        out.push(((x + line, w - 2.0 * line, -l.bounds.0 - pad, l.bounds.1 + pad, b), l.style.border_shadow));
+        joined = Some(&l.style);
+    }
     for f in pl.frags.iter().filter(|f| f.line as usize == li) {
         let st = &sh.styles[f.style as usize];
         let Some(b) = st.border else {
-            last = None;
+            (last, joined) = (None, None);
             continue;
         };
         let Some(w) = inked_width(pl, f) else { continue };
@@ -226,8 +238,10 @@ fn border_boxes(pl: &ParaLayout, li: usize) -> Vec<((f32, f32, f32, f32, Border)
         let top = -of.iter().map(|c| c.ascent).fold(f32::MIN, f32::max) - pad;
         let bottom = of.iter().map(|c| c.descent).fold(f32::MIN, f32::max) + pad;
         match out.last_mut() {
-            Some((o, _)) if last.is_some_and(|l| l.bytes.end >= f.bytes.start && sh.styles[l.style as usize].same_box(st)) => {
-                o.1 = f.x + w + pad - o.0;
+            Some((o, _)) if last.is_some_and(|l| l.bytes.end >= f.bytes.start && sh.styles[l.style as usize].same_box(st)) || last.is_none() && joined.is_some_and(|l| l.same_box(st)) => {
+                let end = (o.0 + o.1).max(f.x + w + pad);
+                o.0 = o.0.min(f.x - pad);
+                o.1 = end - o.0;
                 o.2 = o.2.min(top);
                 o.3 = o.3.max(bottom);
             }
@@ -293,20 +307,50 @@ fn inked_width(pl: &ParaLayout, f: &Frag) -> Option<f32> {
 /// the baseline: as tall as the line's text whatever its own size, without the extra of
 /// proportional or at-least line spacing, and not under spaces ending the line (measured in Word).
 pub fn highlight_box(pl: &ParaLayout, f: &Frag) -> Option<(f32, f32, f32, f32)> {
-    let line = pl.lines.get(f.line as usize)?;
     let w = inked_width(pl, f)?;
+    let (y, h) = shaded_height(pl, f.line as usize, &pl.shaped.styles[f.style as usize])?;
+    Some((f.x, y, w, h))
+}
+
+/// The box a list label's highlight or shading fills, from the label to the text after it.
+pub fn label_box(pl: &ParaLayout) -> Option<(f32, f32, f32, f32)> {
+    let (label, _) = pl.label.as_ref()?;
+    let (x, w) = label_span(pl)?;
+    let (y, h) = shaded_height(pl, pl.lead, &label.style)?;
+    Some((x, y, w, h))
+}
+
+/// Where a list label is struck through `(x, w)`: up to the text when that is too (measured in Word).
+pub fn label_strike(pl: &ParaLayout) -> Option<(f32, f32)> {
+    let (label, x) = pl.label.as_ref()?;
+    let st = &label.style;
+    let same = |f: &&Frag| {
+        let t = &pl.shaped.styles[f.style as usize];
+        (t.strike, t.dstrike) == (st.strike, st.dstrike)
+    };
+    pl.frags.iter().find(|f| f.line as usize == pl.lead).filter(same).and_then(|_| label_span(pl)).or(Some((*x, label.width)))
+}
+
+/// Where a list label and the tab or space after it are, relative to the column.
+fn label_span(pl: &ParaLayout) -> Option<(f32, f32)> {
+    let (label, x) = pl.label.as_ref().filter(|(l, _)| l.span > 0.0)?;
+    Some((if pl.geom.bidi { x + label.width + label.room - label.span } else { x - label.room }, label.span))
+}
+
+/// The top, relative to the baseline, and height of what `st`'s highlight or shading fills on a line.
+fn shaded_height(pl: &ParaLayout, li: usize, st: &DrawStyle) -> Option<(f32, f32)> {
+    let line = pl.lines.get(li)?;
     let (mut above, mut below) = (line.baseline - line.gap, line.height - line.baseline);
     if !matches!(pl.geom.line, LineSpacing::Exact(_)) {
         above = above.min(line.ascent);
         below = below.min(line.descent);
     }
     // Shading leaves out the room the text's own border takes; a highlight fills it.
-    let st = &pl.shaped.styles[f.style as usize];
     if st.shaded {
         above -= st.border_room();
         below -= st.border_room();
     }
-    Some((f.x, -above, w, above + below))
+    Some((-above, above + below))
 }
 
 /// Column-relative `(x, w)` underline spans for `frag`: a single span normally, or one span per
@@ -963,9 +1007,10 @@ impl Engine {
         }
         // Line heights depend on this document setting; shaped paragraphs cached under the other
         // rule are stale.
-        let wp = doc.settings.suppress_top_spacing_wp && doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
-        if self.shaper.wp_line_height != wp {
-            self.shaper.wp_line_height = wp;
+        let old = doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15;
+        let heights = (old && doc.settings.suppress_top_spacing_wp, old && doc.settings.no_leading);
+        if (self.shaper.wp_line_height, self.shaper.no_leading) != heights {
+            (self.shaper.wp_line_height, self.shaper.no_leading) = heights;
             self.clear_cache();
         }
         self.generation += 1;

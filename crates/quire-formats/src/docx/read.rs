@@ -90,6 +90,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         for c in x.children_named("w:compat") {
             settings.suppress_top_spacing |= c.child("w:suppressTopSpacing").is_some_and(|e| e.on());
             settings.suppress_top_spacing_wp |= c.child("w:suppressTopSpacingWP").is_some_and(|e| e.on());
+            settings.no_leading |= c.child("w:noLeading").is_some_and(|e| e.on());
             settings.do_not_expand_shift_return |= c.child("w:doNotExpandShiftReturn").is_some_and(|e| e.on());
             settings.do_not_use_html_auto_spacing |= c.child("w:doNotUseHTMLParagraphAutoSpacing").is_some_and(|e| e.on());
             settings.split_pg_break_and_para_mark |= c.child("w:splitPgBreakAndParaMark").is_some_and(|e| e.on());
@@ -748,8 +749,13 @@ impl Reader<'_> {
                     levels.insert(st.id.clone(), level.clamp(0, 8) as u8);
                 }
             }
-            if let Some(rp) = s.child("w:rPr") {
-                st.chars = self.read_rpr(rp);
+            // Run properties inside the paragraph's count as the style's own, the later of the two
+            // winning (measured in Word).
+            for e in s.elements() {
+                let rp = if e.name == "w:pPr" { e.child("w:rPr") } else { Some(e).filter(|e| e.name == "w:rPr") };
+                if let Some(rp) = rp {
+                    st.chars.merge_from(&self.read_rpr(rp));
+                }
             }
             if let Some(tp) = s.child("w:tblPr") {
                 st.table = Some(self.read_tblpr(tp));
@@ -1931,9 +1937,9 @@ impl Reader<'_> {
                 // A custom mark written as text (the symbol form is read above).
                 "w:t" if custom_ref.is_some() => {
                     let id = custom_ref.take().unwrap_or_default();
-                    self.custom_marks.push((id, c.text().into()));
+                    self.custom_marks.push((id, run_text(c).into()));
                 }
-                "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
+                "w:t" | "w:delText" => push_text(p, &run_text(c), fields),
                 "w:tab" => push_text(p, "\t", fields),
                 "w:ruby" => {
                     let ruby = self.read_ruby(c);
@@ -4714,6 +4720,16 @@ fn vml_insets(inset: &str) -> [f32; 4] {
         }
     }
     out
+}
+
+/// The text of a `w:t`: without `xml:space="preserve"` on it, white space at its ends goes and tabs in
+/// it are spaces (measured in Word).
+fn run_text(t: &El) -> String {
+    let text = t.text().replace(['\r', '\n'], " ");
+    if t.attr("xml:space") == Some("preserve") {
+        return text;
+    }
+    text.trim_matches([' ', '\t']).replace('\t', " ")
 }
 
 /// A cell's shading: one without a colour takes away the table style's, `nil` doesn't (measured in

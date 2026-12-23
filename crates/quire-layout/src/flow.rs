@@ -204,25 +204,42 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     let mut chars = (*para.mark).clone();
     chars.link = None;
     chars.underline = None;
-    chars.highlight = None;
-    chars.merge_from(&level.chars);
-    let (style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    // The level's character style does nothing (measured in Word).
+    chars.merge_from(&CharProps { style: None, ..level.chars.clone() });
+    let (mut style, _) = eng.shaper.draw_style(doc, para_style.as_deref(), &chars);
+    // The paragraph's highlight goes behind its number too, but only the level's own shading does
+    // (measured in Word).
+    if style.shaded && level.chars.shading.is_none() {
+        (style.highlight, style.shaded) = (None, false);
+    }
+    // Nor does the highlight of the mark's character style, and only the level underlines or hides
+    // the number (measured in Word).
+    if chars.highlight.is_none() && !style.shaded && chars.style.is_some() {
+        let plain = CharProps { style: None, ..chars.clone() };
+        style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
+    }
+    style.underline = level.chars.underline.unwrap_or_default();
+    style.hidden = level.chars.hidden == Some(true);
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let symbol = level.symbol.as_ref();
     let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
     };
+    let width = if style.hidden { 0.0 } else { width };
     // An empty label (`w:lvlText w:val=""`) draws nothing and adds no height to the line.
     // A symbol-font label sizes its line by its ascent alone, others by their ascent without
     // external leading and their descent (measured in Word).
     let (ascent, descent) = match symbol.and_then(|(f, _)| symbols::symbol_ascent(f)) {
-        _ if text.is_empty() => (0.0, 0.0),
+        _ if text.is_empty() || style.hidden => (0.0, 0.0),
         Some(a) if !eng.shaper.wp_line_height => (a * style.size, 0.0),
         _ => eng.shaper.label_metrics(&style),
     };
+    let bounds = eng.shaper.mark_metrics(&style);
+    let room = style.border_room();
+    let (ascent, descent) = if room > 0.0 { (bounds.0.max(ascent) + room, descent) } else { (ascent, descent) };
     let list = doc.numbering.num(nr.num_id)?.abstract_id;
-    Some(Label { list, text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent })
+    Some(Label { list, text: text.into(), style, width, align: level.align, suffix: level.suffix, ascent, descent, bounds, room, span: width })
 }
 
 /// Room Word leaves between a paragraph's text and the sides of its shading and borders, on top
