@@ -890,8 +890,8 @@ pub struct Engine {
     pub(crate) column: f32,
     pub(crate) chains: Arc<linked::Chains>,
     /// The page whose header or footer is being laid out, for the fields in its text boxes: its
-    /// number and the number of pages as text, and the rest.
-    pub(crate) printed: Option<(String, String, fields::PageInfo<'static>)>,
+    /// number, the number of pages and its chapter as text, and the rest.
+    pub(crate) printed: Option<([String; 3], fields::PageInfo<'static>)>,
 }
 
 impl Default for Engine {
@@ -1006,7 +1006,7 @@ impl Engine {
         // Only paragraphs with fields depend on page_info/field_state; only note-ref paragraphs depend on note labels.
         let has_any_field = para.objects.iter().any(|o| matches!(o, Inline::Field(_)));
         let printed = if has_any_field && page_info.is_none() { self.printed.clone() } else { None };
-        let printed = printed.as_ref().map(|(page, num_pages, info)| fields::PageInfo { page, num_pages, ..*info });
+        let printed = printed.as_ref().map(|([page, num_pages, chapter], info)| fields::PageInfo { page, num_pages, chapter, ..*info });
         let page_info = page_info.or(printed.as_ref());
         let page_hash = if has_any_field {
             page_info.map_or(0, fields::PageInfo::hash_value)
