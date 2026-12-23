@@ -219,6 +219,8 @@ pub struct ShapeEffects {
     /// The drawing whose first part this is, is a locked canvas of this width and height in points:
     /// a picture of what's painted at that size, stretched over the drawing's box.
     pub canvas: Option<[f32; 2]>,
+    /// The lines of its turned text stack rightwards (`mongolianVert`).
+    pub lines_rightwards: bool,
 }
 
 /// How VML WordArt's text fills its shape (`v:textpath`).
@@ -993,6 +995,8 @@ pub enum TextDirection {
     TbRl,
     /// Bottom-to-top, left-to-right (rotated 270° clockwise / 90° CCW: `btLr`).
     BtLr,
+    /// Top-to-bottom, left-to-right (letters rotated 90° clockwise: `tbLrV`, Mongolian).
+    TbLr,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

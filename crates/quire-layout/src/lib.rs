@@ -170,6 +170,8 @@ pub struct ShapeText {
     pub clip: bool,
     /// Where on the page it's cut off at the bottom: the text box's inset (measured in Word).
     pub bottom: Option<f32>,
+    /// Where on the page turned text is cut off at the left and right.
+    pub sides: Option<[f32; 2]>,
 }
 
 impl ShapeText {
@@ -177,7 +179,10 @@ impl ShapeText {
     pub fn window(&self, [x, y, w, h]: [f32; 4]) -> Option<[f32; 4]> {
         // (Only the bottom counts: text may stick out of the sides.)
         let above = |b: f32| [x - 2000.0, b - 4000.0, w + 4000.0, 4000.0];
-        if self.clip { Some([x, y, w, h]) } else { self.bottom.map(above) }
+        if self.clip {
+            return Some([x, y, w, h]);
+        }
+        self.sides.map(|[l, r]| [l, y - 2000.0, r - l, h + 4000.0]).or(self.bottom.map(above))
     }
 
     /// Whether it's drawn as laid out.
