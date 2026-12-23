@@ -121,6 +121,8 @@ fn para_html(doc: &Document, p: &Paragraph, out: &mut String) {
                         .ok();
                     } else if let Some(Inline::Field(f)) = p.objects.get(obj) {
                         out.push_str(&escape(&f.result));
+                    } else if let Some(Inline::Eq(eq)) = p.objects.get(obj) {
+                        out.push_str(&escape(&eq.plain_text()));
                     } else if let Some(Inline::Ruby(r)) = p.objects.get(obj) {
                         write!(out, "<ruby>{}<rt>{}</rt></ruby>", escape(&r.base.plain_text()), escape(&r.text.plain_text())).ok();
                     } else if matches!(p.objects.get(obj), Some(Inline::Opaque(x)) if x.starts_with("<w:ptab")) {

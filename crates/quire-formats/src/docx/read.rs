@@ -552,6 +552,8 @@ struct FieldState {
     /// Inside a complex field: collecting instruction text.
     in_instr: bool,
     instr: String,
+    /// The instruction of an `EQ` field, with its formatting.
+    eq: Option<Paragraph>,
     /// Collecting the result.
     in_result: bool,
     toc_result: bool,
@@ -2189,7 +2191,10 @@ impl Reader<'_> {
                                 }
                                 let kind = field_kind(fields.instr.trim());
                                 let keep_text = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
-                                if !keep_text && !fields.instr.trim().is_empty() {
+                                // Word works these out whatever their result says.
+                                if let Some(code) = fields.eq.take().filter(|_| !keep_text && EqField::is_one(&fields.instr)) {
+                                    p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &props);
+                                } else if !keep_text && !fields.instr.trim().is_empty() {
                                     let props = fields.result_props.clone().unwrap_or_else(|| props.clone());
                                     let at = p.len();
                                     p.insert_object(
@@ -2222,7 +2227,13 @@ impl Reader<'_> {
                 }
                 "w:instrText" | "w:delInstrText" => {
                     if fields.depth == 1 && fields.in_instr {
-                        fields.instr.push_str(&c.text());
+                        let text = c.text();
+                        fields.instr.push_str(&text);
+                        // (Its name comes in one piece, or `E` first.)
+                        if fields.eq.is_some() || "eq".starts_with(&fields.instr.trim().to_ascii_lowercase()) || EqField::is_one(&fields.instr) {
+                            let code = fields.eq.get_or_insert_default();
+                            code.insert_str(code.len(), &text, &props);
+                        }
                     } else if let Some(n) = fields.nested.last_mut()
                         && n.in_instr
                     {

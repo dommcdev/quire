@@ -3,6 +3,7 @@
 //! uses for carets and hit testing. Paragraph layouts are cached by revision, so an edit
 //! reshapes only the paragraph it touched.
 
+mod eq;
 pub mod fields;
 pub mod fonts;
 mod bidi;

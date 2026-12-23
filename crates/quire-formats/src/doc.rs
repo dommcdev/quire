@@ -1509,6 +1509,8 @@ impl Ctx<'_> {
         let mut field_depth = 0usize;
         let mut in_instr: Vec<bool> = Vec::new();
         let mut instr = String::new();
+        // The instruction of an EQ field, with its formatting.
+        let mut eq: Option<Paragraph> = None;
         let mut link: Option<Arc<str>> = None;
         // The instruction's own look (a MACROBUTTON's text is in it), and a form field's settings.
         let mut instr_props = Arc::new(CharProps::default());
@@ -1532,6 +1534,7 @@ impl Ctx<'_> {
                     in_instr.push(true);
                     if field_depth == 1 {
                         instr.clear();
+                        eq = None;
                         form = None;
                     }
                     continue;
@@ -1551,6 +1554,8 @@ impl Ctx<'_> {
                                 let kind = if w == "PAGE" { FieldKind::Page } else { FieldKind::NumPages };
                                 live_field = Some((kind, Arc::new(self.chp_at(fc))));
                             }
+                            // (Worked out whatever its result says.)
+                            Some(_) if EqField::is_one(&instr) => live_field = Some((FieldKind::Other, instr_props.clone())),
                             Some(w) if w == "FORMCHECKBOX" || w == "FORMDROPDOWN" => live_field = Some((FieldKind::Other, instr_props.clone())),
                             _ => {}
                         }
@@ -1562,6 +1567,12 @@ impl Ctx<'_> {
                     let in_instr_only = in_instr.pop() == Some(true);
                     if field_depth == 0 {
                         link = None;
+                        if let Some(code) = eq.take().filter(|_| EqField::is_one(&instr)) {
+                            flush(&mut p, &mut buf, &cur);
+                            p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &instr_props);
+                            live_field = None;
+                            continue;
+                        }
                         if in_instr_only && instr.split_whitespace().next().is_some_and(is_shown_from_instr) {
                             live_field = Some((FieldKind::Other, instr_props.clone()));
                         }
@@ -1588,7 +1599,12 @@ impl Ctx<'_> {
                     if ch == 0x01 {
                         form = self.pic_location(fc).and_then(|at| form_data(self.pics.data, at as usize)).map(Into::into);
                     } else {
-                        instr.push(symbol_char(&instr_props, ch).or(char::from_u32(ch as u32)).unwrap_or(' '));
+                        let ch = symbol_char(&instr_props, ch).or(char::from_u32(ch as u32)).unwrap_or(' ');
+                        instr.push(ch);
+                        if eq.is_some() || "eq".starts_with(&instr.trim().to_ascii_lowercase()) {
+                            let code = eq.get_or_insert_default();
+                            code.insert_str(code.len(), ch.encode_utf8(&mut [0; 4]), &instr_props);
+                        }
                     }
                 }
                 continue;
