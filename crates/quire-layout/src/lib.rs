@@ -13,6 +13,7 @@ mod math_metrics;
 mod metric_tables;
 pub mod para;
 mod presets;
+mod ruby;
 pub mod shape;
 mod table;
 

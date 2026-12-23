@@ -1718,6 +1718,38 @@ impl Reader<'_> {
         }
     }
 
+    fn read_ruby(&mut self, e: &El) -> Ruby {
+        let mut read = |name: &str| {
+            let mut p = Paragraph::default();
+            if let Some(c) = e.child(name) {
+                self.read_inline(c, &mut p, &mut FieldState::default(), None, &Arc::default());
+            }
+            p
+        };
+        let (base, mut text) = (read("w:rubyBase"), read("w:rt"));
+        let pr = e.child("w:rubyPr");
+        let val = |name: &str| pr.and_then(|p| p.child(name)).and_then(|v| v.attr("w:val"));
+        let half_points = |name: &str| val(name).and_then(|v| v.parse::<u16>().ok());
+        // The reading's size wins over its runs', and it's raised by whole points, by a point less
+        // than the base's size when that isn't given (measured in Word).
+        if let Some(size) = half_points("w:hps") {
+            for r in &mut text.runs {
+                let c = Arc::make_mut(&mut r.props);
+                (c.size, c.cs_size) = (Some(size), Some(size));
+            }
+        }
+        let raise = half_points("w:hpsRaise").or_else(|| half_points("w:hpsBaseText").map(|v| v.saturating_sub(2))).unwrap_or(0) / 2;
+        let align = match val("w:rubyAlign") {
+            Some("distributeLetter") => RubyAlign::DistributeLetter,
+            Some("distributeSpace") => RubyAlign::DistributeSpace,
+            Some("left") => RubyAlign::Left,
+            Some("right") => RubyAlign::Right,
+            Some("rightVertical") => RubyAlign::RightVertical,
+            _ => RubyAlign::Center,
+        };
+        Ruby { base, text, align, raise: raise.into(), source_xml: e.to_xml().into() }
+    }
+
     fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>) {
         let mut props = r.child("w:rPr").map(|rp| self.read_rpr(rp)).unwrap_or_default();
         if self.cur_rev.is_some() {
@@ -1858,6 +1890,15 @@ impl Reader<'_> {
                 }
                 "w:t" | "w:delText" => push_text(p, &c.text().replace(['\r', '\n'], " "), fields),
                 "w:tab" => push_text(p, "\t", fields),
+                "w:ruby" => {
+                    let ruby = self.read_ruby(c);
+                    if collect || nested_collect {
+                        push_text(p, &ruby.base.plain_text(), fields);
+                    } else {
+                        let at = p.len();
+                        p.insert_object(at, Inline::Ruby(Arc::new(ruby)), &props);
+                    }
+                }
                 // Positional tabs keep their XML (alignment, base, leader); layout reads it.
                 "w:ptab" if !collect => {
                     let at = p.len();

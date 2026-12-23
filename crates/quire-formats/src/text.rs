@@ -375,6 +375,7 @@ pub fn write_markdown(doc: &Document) -> String {
                                     Inline::FootnoteRef(id) | Inline::EndnoteRef(id) => {
                                         seg.push_str(&format!("[^{id}]"));
                                     }
+                                    Inline::Ruby(r) => seg.push_str(&r.base.plain_text()),
                                     Inline::Opaque(x) if x.starts_with("<w:ptab") => seg.push('\t'),
                                     _ => {}
                                 }

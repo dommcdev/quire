@@ -1489,6 +1489,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                 Inline::Shape(sh) => {
                     write!(out, "<w:r>{rpr}{}</w:r>", sh.source_xml).ok();
                 }
+                Inline::Ruby(r) => {
+                    write!(out, "<w:r>{rpr}{}</w:r>", r.source_xml).ok();
+                }
                 Inline::Opaque(x) => {
                     if x.starts_with("<m:") {
                         close_link(&mut open_link, out);
