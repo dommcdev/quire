@@ -811,6 +811,22 @@ pub fn outline_dashes(pts: &[[f32; 2]], closed: bool, effects: &ShapeEffects, li
     }
 }
 
+/// The outline of a picture in `(x, y, w, h)`, turned with it, and whether its lines are closed.
+pub fn picture_outline(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32) -> Option<(PictureOutline, Vec<Vec<[f32; 2]>>, bool)> {
+    let o = adjust.outline?;
+    let out = o.width / 2.0;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let (sin, cos) = adjust.rot.to_radians().sin_cos();
+    let turn = |p: [f32; 2]| {
+        let (dx, dy) = (p[0] - cx, p[1] - cy);
+        [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
+    };
+    let (l, t, r, b) = (x - out, y - out, x + w + out, y + h + out);
+    let around = [[l, b], [r, b], [r, t], [l, t]].map(turn);
+    let lines = dash_polyline(&around, true, o.dash, o.width);
+    Some((o, lines, o.dash == LineDash::Solid))
+}
+
 /// Cuts a polyline into the dashes of `pattern`: dashes and gaps in turn, in units of `w`.
 fn dash_by(pts: &[[f32; 2]], closed: bool, pattern: &[f32], w: f32) -> Vec<Vec<[f32; 2]>> {
     if pts.len() < 2 || pattern.iter().sum::<f32>() * w < 0.01 {

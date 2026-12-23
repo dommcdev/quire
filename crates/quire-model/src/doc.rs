@@ -472,6 +472,17 @@ pub struct ImageAdjust {
     pub on_side: bool,
     /// Outer drop shadow (`pic:spPr/a:effectLst/a:outerShdw`).
     pub shadow: Option<ShapeShadow>,
+    pub outline: Option<PictureOutline>,
+}
+
+/// A line around a picture (`pic:spPr/a:ln`), just outside it (measured in Word).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureOutline {
+    /// `0xRRGGBBAA`.
+    pub color: u32,
+    /// In points.
+    pub width: f32,
+    pub dash: LineDash,
 }
 
 impl ImageAdjust {
