@@ -4938,12 +4938,12 @@ impl<'a> Paginator<'a> {
                 if drop || (pl.geom.before_auto && path.as_slice() == [0]) {
                     0.0
                 } else if let Some(c) = &s.carry {
-                    // Consolidated with the space after left before the break.
+                    // Consolidated with the space after left before the break, unless they add up.
                     let same = c.style == pl.geom.style;
                     if pl.geom.contextual && same {
                         0.0
                     } else {
-                        let after = if c.contextual && same { 0.0 } else { c.after };
+                        let after = if c.contextual && same || pl.geom.cumulative_spacing { 0.0 } else { c.after };
                         (pl.geom.before - after).max(0.0)
                     }
                 } else {
