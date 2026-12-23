@@ -1038,6 +1038,8 @@ pub struct RowProps {
     pub align: Option<Align>,
     /// Row cell spacing (`w:trPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
     pub cell_spacing: Option<Twips>,
+    /// The sides that differ from the table's borders (`w:tblPrEx/w:tblBorders`).
+    pub borders: Option<Borders>,
     /// Preserved row-level `<w:sdt>` / `<w:customXml>` wrapper boundaries.
     pub sdt: Option<Arc<SdtWrap>>,
     pub extra: Extra,

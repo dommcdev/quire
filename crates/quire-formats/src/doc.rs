@@ -1791,6 +1791,18 @@ impl Ctx<'_> {
             for (cells, pap) in rows.drain(..) {
                 let cb = &pap.cells;
                 let mut row = Row { props: pap.row_props.clone(), cells: Vec::new() };
+                if pap.tbl_borders.is_some() && pap.tbl_borders != t.props.borders {
+                    let none = Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto };
+                    row.props.borders = pap.tbl_borders.map(|b| Borders {
+                        top: b.top.or(Some(none)),
+                        left: b.left.or(Some(none)),
+                        bottom: b.bottom.or(Some(none)),
+                        right: b.right.or(Some(none)),
+                        between: b.between.or(Some(none)),
+                        inside_v: b.inside_v.or(Some(none)),
+                        ..b
+                    });
+                }
                 row.props.align = pap.tbl_jc;
                 if let (Some(&a), Some(&b)) = (cb.first(), cb.last()) {
                     row.props.grid_before = col(a) as u16;

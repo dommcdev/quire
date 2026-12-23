@@ -713,6 +713,9 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             }
         }
         out.push_str("<w:tr>");
+        if let Some(b) = &row.props.borders {
+            out.push_str(&format!("<w:tblPrEx>{}</w:tblPrEx>", borders_xml("w:tblBorders", b, "w:insideH")));
+        }
         let mut k: Vec<(&'static str, String)> = Vec::new();
         if row.props.grid_before > 0 {
             k.push(("w:gridBefore", format!("<w:gridBefore w:val=\"{}\"/>", row.props.grid_before)));
