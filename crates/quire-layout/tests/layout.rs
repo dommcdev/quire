@@ -3860,7 +3860,7 @@ fn autofit_table_widens_column_to_fit_a_long_word() {
 
 /// In compatibility mode 14 and older `w:tblInd` places the first cell's text (its border sits a
 /// cell margin further left); from 15 on it places the border. Tables without a style take the
-/// default table style's padding, and none at all without one, as in Word.
+/// default table style's padding, and half a point without one, as in Word.
 #[test]
 fn table_indent_by_compat_mode_and_default_table_style_padding() {
     let mut eng = Engine::new();
@@ -3884,7 +3884,7 @@ fn table_indent_by_compat_mode_and_default_table_style_padding() {
     let (b14, t14) = left(14, true, &mut eng);
     assert!((b14 - 102.6).abs() < 0.01 && (t14 - 108.0).abs() < 0.01, "mode 14: text at the indent ({b14}, text {t14})");
     let (b, t) = left(15, false, &mut eng);
-    assert!((t - b - 0.25).abs() < 0.01, "no default table style: no cell padding, text half a border past the border ({b}, text {t})");
+    assert!((t - b - 0.5).abs() < 0.01, "no default table style: half a point of cell padding ({b}, text {t})");
 }
 
 /// From Word 2013 on, a table's left border is centred half its width inside `w:tblInd`, and the
@@ -5009,8 +5009,8 @@ fn right_aligned_legacy_tables_and_content_fitted_columns() {
         let l = Engine::new().layout(&d);
         l.pages[0].items.iter().find_map(|i| if let Item::Para(pp) = i { (pp.path.len() > 1).then_some(pp.x) } else { None }).unwrap()
     };
-    // A 144pt column ending at the 540pt margin: its text starts 5.4pt in, or 5.4pt further right.
-    assert!((text_x(15, 2880, false) - 401.4).abs() < 0.05, "{}", text_x(15, 2880, false));
+    // A 144pt column ending at the 540pt margin, border included: its text starts 5.4pt in, or 5.4pt further right.
+    assert!((text_x(15, 2880, false) - 401.15).abs() < 0.05, "{}", text_x(15, 2880, false));
     assert!((text_x(14, 2880, false) - 406.8).abs() < 0.05, "{}", text_x(14, 2880, false));
     // The same column with no preferred width shrinks round "Cell".
     assert!(text_x(15, 2880, true) > 500.0, "{}", text_x(15, 2880, true));
