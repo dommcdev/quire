@@ -27,9 +27,9 @@ fn paragraph_styles_inherit_list_id_and_level_independently() {
         (
             "word/styles.xml",
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-            <w:style w:styleId="Leaf"><w:basedOn w:val="Sub"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
-            <w:style w:styleId="Sub"><w:basedOn w:val="Root"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>
             <w:style w:styleId="Root"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+            <w:style w:styleId="Sub"><w:basedOn w:val="Root"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>
+            <w:style w:styleId="Leaf"><w:basedOn w:val="Sub"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
         </w:styles>"#,
         ),
         (
