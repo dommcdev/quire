@@ -55,6 +55,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         doc.numbering = Arc::new(r.with_part(&t, |r| r.read_numbering(&x)));
     }
+    levels_to_one_style(Arc::make_mut(&mut doc.styles), &doc.numbering);
     let mut settings = Settings { default_tab: 720, compat_mode: 15, no_compat_mode: true, ..Default::default() };
     // Word only shows the page colour with `w:displayBackgroundShape`.
     let mut display_background = false;
@@ -4302,6 +4303,42 @@ impl Reader<'_> {
             _ => [0.0; 4],
         };
         Some(Drawing { cx, cy, anchor, parts, chart_data, pad, source_xml: source.to_xml().into() })
+    }
+}
+
+/// A list level numbers one paragraph style: the one it names if that one is on it, or else the first
+/// that is. The others, but for ones based on it in the same list, only get its indents (measured in
+/// Word).
+fn levels_to_one_style(styles: &mut StyleSheet, numbering: &Numbering) {
+    let level = |s: &Style| {
+        let nr = s.para.numbering.flatten().filter(|_| s.kind == StyleKind::Paragraph)?;
+        Some((numbering.resolved_abstract(numbering.abstract_of(nr.num_id)).map_or(i32::MIN ^ nr.num_id, |a| a.id), nr.level))
+    };
+    let mut owners: HashMap<(i32, u8), &Style> = HashMap::new();
+    for s in &styles.styles {
+        let Some(at) = level(s) else { continue };
+        let named = numbering.abstract_num(at.0).and_then(|a| a.levels.iter().find(|l| l.ilvl == at.1)).is_some_and(|l| l.p_style.as_ref() == Some(&s.id));
+        if named {
+            owners.insert(at, s);
+        } else {
+            owners.entry(at).or_insert(s);
+        }
+    }
+    let lost: Vec<(usize, ParaProps)> = (styles.styles.iter().enumerate())
+        .filter_map(|(i, s)| {
+            let owner = owners[&level(s)?];
+            if styles.chain(&s.id).iter().any(|b| b.id == owner.id && b.para.numbering == s.para.numbering) {
+                return None;
+            }
+            let nr = s.para.numbering.flatten()?;
+            let mut para = numbering.level(nr.num_id, nr.level).map(|l| l.para.clone()).unwrap_or_default();
+            para.merge_from(&s.para);
+            para.numbering = Some(None);
+            Some((i, para))
+        })
+        .collect();
+    for (i, para) in lost {
+        styles.styles[i].para = para;
     }
 }
 
