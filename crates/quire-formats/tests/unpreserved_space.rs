@@ -24,6 +24,9 @@ fn white_space_is_trimmed_unless_preserved() {
     assert_eq!(text("<w:t> </w:t>"), "[]");
     assert_eq!(text("<w:t>\u{a0}a\u{2002}</w:t>"), "[\u{a0}a\u{2002}]");
     assert_eq!(text("<w:t xml:space=\"preserve\">\ttwo\twords </w:t>"), "[\ttwo\twords ]");
+    // On the document it holds for all its text.
+    let doc = open(&[("word/document.xml", r#"<w:document xml:space="preserve"><w:body><w:p><w:r><w:t> a </w:t></w:r></w:p></w:body></w:document>"#)]);
+    assert_eq!(&*doc.para(Story::Body, &[0]).unwrap().text, " a ");
 }
 
 #[test]

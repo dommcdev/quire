@@ -90,6 +90,23 @@ fn a_hidden_number_keeps_its_tab() {
     let l = numbered(CharProps { hidden: Some(true), size: Some(96), ..plain() }, plain(), plain(), |_| {});
     assert_eq!(l.frags[0].x, 72.0);
     assert!(l.lines[0].height < 20.0);
+    // A hidden mark doesn't hide it, unless the text is hidden too.
+    let hidden = || CharProps { hidden: Some(true), ..plain() };
+    assert!(!numbered(plain(), hidden(), plain(), |_| {}).label.unwrap().0.style.hidden);
+}
+
+#[test]
+fn a_hidden_paragraph_shows_no_number() {
+    let mut doc = Document::default();
+    let numbering = Arc::make_mut(&mut doc.numbering);
+    numbering.abstracts.push(AbstractNum { id: 0, levels: vec![Level::new(0, NumFormat::Decimal, "%1.", 1440, 720)], multi_level_type: None, style_link: None, num_style_link: None, source_xml: None });
+    numbering.nums.push(Num { id: 1, abstract_id: 0, overrides: Vec::new() });
+    let mut p = Paragraph::new("text", Arc::new(CharProps { hidden: Some(true), ..plain() }));
+    p.mark = p.runs[0].props.clone();
+    p.props.numbering = Some(Some(NumRef { num_id: 1, level: 0 }));
+    doc.body = vec![Block::para(p), Block::para(Paragraph::new("last", Arc::default()))];
+    let l = Engine::new().layout(&doc);
+    assert!(l.pages[0].items.iter().all(|i| !matches!(i, Item::Para(p) if p.layout.label.as_ref().is_some_and(|(l, _)| !l.style.hidden))));
 }
 
 #[test]

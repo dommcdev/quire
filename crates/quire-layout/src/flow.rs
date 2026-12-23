@@ -219,7 +219,9 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         style.highlight = doc.styles.resolve_char(para_style.as_deref(), &plain).highlight.and_then(|h| if let Highlight::Rgb(c) = h { Some(c) } else { None });
     }
     style.underline = level.chars.underline.unwrap_or_default();
-    style.hidden = level.chars.hidden == Some(true);
+    // (A paragraph hidden down to its mark shows nothing.)
+    let hidden = |c: &CharProps| doc.styles.resolve_char(para_style.as_deref(), c).hidden == Some(true);
+    style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let symbol = level.symbol.as_ref();
     let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
