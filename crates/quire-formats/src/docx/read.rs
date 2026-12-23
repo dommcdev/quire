@@ -1139,9 +1139,14 @@ impl Reader<'_> {
                         p.after_auto = Some(e.attr("w:afterAutospacing").is_some_and(|v| v == "1" || v == "true"));
                     }
                     if let Some(line) = e.int("w:line") {
+                        let twips = line.unsigned_abs() as i32;
+                        // Below zero, an exact height is a least one and any other an exact one
+                        // (measured in Word).
                         p.line = Some(match e.attr("w:lineRule") {
-                            Some("exact") => LineSpacing::Exact(line.unsigned_abs() as i32),
-                            Some("atLeast") => LineSpacing::AtLeast(line as i32),
+                            Some("exact") if line > 0 => LineSpacing::Exact(twips),
+                            Some("exact") => LineSpacing::AtLeast(twips),
+                            _ if line < 0 => LineSpacing::Exact(twips),
+                            Some("atLeast") => LineSpacing::AtLeast(twips),
                             _ => LineSpacing::Multiple(line as f32 / 240.0),
                         });
                     }
