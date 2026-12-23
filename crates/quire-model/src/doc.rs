@@ -178,6 +178,8 @@ pub struct ShapeEffects {
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
     pub shadow: Option<ShapeShadow>,
+    /// Glow (`a:glow`): its radius in points and its colour (`0xRRGGBBAA`).
+    pub glow: Option<(f32, u32)>,
     /// VML `v:textbox` `mso-fit-shape-to-text:t` (shape height fits its text).
     pub auto_fit_height: bool,
     /// How the shape's picture fills it.

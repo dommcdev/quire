@@ -964,8 +964,14 @@ fn floating_images(
                 && let Some(pts) = a.wrap_polygon.as_deref()
                 && pts.len() >= 3
             {
-                // (A wrap polygon already takes in the effects.)
-                polygon_excls(x, y, w, h, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // (A wrap polygon already takes in the effects.) It's turned and mirrored with the
+                // object (measured in Word).
+                let turn = match obj {
+                    Inline::Image(Image { adjust: t, .. }) => (t.rot, t.flip_h, t.flip_v),
+                    Inline::Shape(s) if s.parts.len() == 1 => (s.parts[0].rot, s.parts[0].flip_h, s.parts[0].flip_v),
+                    _ => (0.0, false, false),
+                };
+                polygon_excls(x, y, w, h, turn, a.dist.map(units::emu_to_pt), pts, a.wrap == Wrap::Through, a.wrap_side, excl);
             } else {
                 excl.push(Excl { x0: x - d[2], y0: y - d[0], x1: x + w + d[3], y1: y + h + d[1], full: a.wrap == Wrap::TopBottom, side: a.wrap_side, poly: false });
             }
@@ -976,10 +982,16 @@ fn floating_images(
 /// Converts a `wp:wrapPolygon` (in Word's 0..=21600 coordinate space) into horizontal exclusion
 /// bands. For `Tight` (`through == false`), each strip spans `[min_x, max_x]` of the contour; for
 /// `Through` (`through == true`), each filled even-odd segment becomes its own exclusion band so
-/// text can flow into concave pockets.
+/// text can flow into concave pockets. `turn` is how the object is turned (degrees) and mirrored.
 #[allow(clippy::too_many_arguments)]
-fn polygon_excls(x: f32, y: f32, w: f32, h: f32, d: [f32; 4], pts: &[(i32, i32)], through: bool, side: WrapSide, excl: &mut Vec<Excl>) {
-    let poly: Vec<(f32, f32)> = pts.iter().map(|&(px, py)| (x + (px as f32 / 21_600.0) * w, y + (py as f32 / 21_600.0) * h)).collect();
+fn polygon_excls(x: f32, y: f32, w: f32, h: f32, (rot, flip_h, flip_v): (f32, bool, bool), d: [f32; 4], pts: &[(i32, i32)], through: bool, side: WrapSide, excl: &mut Vec<Excl>) {
+    let (sin, cos) = rot.to_radians().sin_cos();
+    let place = |&(px, py): &(i32, i32)| {
+        let (dx, dy) = ((px as f32 / 21_600.0 - 0.5) * w, (py as f32 / 21_600.0 - 0.5) * h);
+        let (dx, dy) = (if flip_h { -dx } else { dx }, if flip_v { -dy } else { dy });
+        (x + w / 2.0 + dx * cos - dy * sin, y + h / 2.0 + dx * sin + dy * cos)
+    };
+    let poly: Vec<(f32, f32)> = pts.iter().map(place).collect();
     let py_min = poly.iter().map(|p| p.1).fold(f32::MAX, f32::min);
     let py_max = poly.iter().map(|p| p.1).fold(f32::MIN, f32::max);
     if py_max <= py_min + 0.1 {

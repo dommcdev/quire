@@ -7,6 +7,7 @@ pub mod fields;
 pub mod fonts;
 mod flow;
 pub mod geom;
+pub mod halo;
 pub mod math;
 mod metric_override;
 mod math_metrics;

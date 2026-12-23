@@ -641,9 +641,6 @@ impl Ctx<'_> {
         for part in &drawing.parts {
             let [rx, ry, rw, rh] = part.rect;
             let (px, py, pw, ph) = (x + rx * w, y + ry * h, (rw * w).max(0.0), (rh * h).max(0.0));
-            if let Some(m) = &part.image {
-                self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
-            }
             let paint = |c: u32| -> (krilla::paint::Paint, NormalizedF32) {
                 (rgb::Color::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8).into(), NormalizedF32::new((c & 255) as f32 / 255.0).unwrap_or(NormalizedF32::ONE))
             };
@@ -681,15 +678,28 @@ impl Ctx<'_> {
             };
             let paths = quire_layout::geom::part_paths(part, pw, ph);
             let lw = part.line_w.max(0.25);
-            if let Some(shadow) = part.effects.shadow {
+            if let Some(shadow) = part.effects.shadow.filter(|s| s.blur <= 0.0) {
                 for c in paths.iter().flatten() {
                     let shifted: Vec<[f32; 2]> = c.points.iter().map(|p| shadow.transform_point(p[0], p[1], pw, ph)).collect();
-                    if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some()) {
-                        draw_poly(s, &shifted, true, Some(shadow.color), None);
+                    if c.fill && c.closed && (part.fill.is_some() || part.effects.gradient.is_some() || part.image.is_some()) {
+                        draw_poly(s, &shifted, true, Some(quire_layout::halo::shadow_color(shadow.color, part.fill)), None);
                     } else if c.stroke && part.line.is_some() {
-                        draw_poly(s, &shifted, c.closed, None, Some((shadow.color, lw)));
+                        draw_poly(s, &shifted, c.closed, None, Some((quire_layout::halo::shadow_color(shadow.color, part.line), lw)));
                     }
                 }
+            }
+            for halo in quire_layout::halo::halos(part, pw, ph) {
+                let Some(m) = halo.mask() else { continue };
+                let [mx, my, mw, mh] = m.rect;
+                let Some(size) = Size::from_wh(mw, mh) else { continue };
+                let c = halo.color.to_be_bytes();
+                let rgba = m.alpha.iter().flat_map(|&a| [c[0], c[1], c[2], (a as u32 * c[3] as u32 / 255) as u8]).collect();
+                s.push_transform(&Transform::from_translate(px + mx, py + my));
+                s.draw_image(Image::from_rgba8(rgba, m.cols as u32, m.rows as u32), size);
+                s.pop();
+            }
+            if let Some(m) = &part.image {
+                self.picture_fill(s, &m.clone(), part, px, py, pw.max(0.1), ph.max(0.1));
             }
             for mut contours in paths {
                 if let Some(f) = quire_layout::geom::take_compound_fill(part, &mut contours) {
