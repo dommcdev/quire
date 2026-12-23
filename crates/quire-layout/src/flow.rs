@@ -2472,6 +2472,8 @@ struct Paginator<'a> {
     notes_done: bool,
     /// A note on this page continues on the next: the notes fill the page below the text.
     note_split: bool,
+    /// Whether the last paragraph with a note on the page can split.
+    noted_splits: bool,
     /// The section starting this page places footnotes beneath text (`w:footnotePr/w:pos="beneathText"`).
     footnotes_beneath_text: bool,
     /// The mandatory empty paragraph after a final table has been accounted for before notes.
@@ -2536,6 +2538,8 @@ struct Checkpoint {
     footnote_defer: Vec<u32>,
     notes_done: bool,
     note_split: bool,
+    /// Whether the last paragraph with a note on the page can split.
+    noted_splits: bool,
     next_number: u32,
     page_in_section: u32,
     region_top: f32,
@@ -2651,6 +2655,7 @@ impl<'a> Paginator<'a> {
             footnote_defer: self.footnote_defer.clone(),
             notes_done: self.notes_done,
             note_split: self.note_split,
+            noted_splits: self.noted_splits,
             next_number: self.next_number,
             page_in_section: self.page_in_section,
             region_top: self.region_top,
@@ -2689,6 +2694,7 @@ impl<'a> Paginator<'a> {
         self.footnote_defer = c.footnote_defer.clone();
         self.notes_done = c.notes_done;
         self.note_split = c.note_split;
+        self.noted_splits = c.noted_splits;
         self.next_number = c.next_number;
         self.page_in_section = c.page_in_section;
         self.region_top = c.region_top;
@@ -3546,7 +3552,7 @@ impl<'a> Paginator<'a> {
     /// A note's height, and the least of it that may end a page: its first paragraph whole
     /// when widow control keeps it from splitting, else its first line or two.
     /// `prev` is the note above it on the page.
-    fn footnote_heights(&mut self, eng: &mut Engine, id: u32, prev: Option<u32>) -> (f32, f32) {
+    fn footnote_heights(&self, eng: &mut Engine, id: u32, prev: Option<u32>) -> (f32, f32) {
         let (h, tmp) = self.footnote_items(eng, id, prev, self.col_w);
         let head = match tmp.first() {
             Some(Item::Para(pp)) => {
@@ -4083,12 +4089,25 @@ impl<'a> Paginator<'a> {
         (h - before, lines)
     }
 
+    /// The room footnotes `ids` need besides those on the page, the last one's first lines at least.
+    fn notes_need(&self, eng: &mut Engine, ids: &[u32]) -> f32 {
+        let Some((last, before)) = ids.split_last() else { return self.footnote_h };
+        let mut h = if self.footnotes.is_empty() && self.footnote_cont.is_empty() { self.footnote_sep_h(eng, false) } else { self.footnote_h };
+        let mut prev = self.footnotes.last().copied();
+        for &id in before {
+            h += self.footnote_heights(eng, id, prev.replace(id)).0;
+        }
+        h + self.footnote_heights(eng, *last, prev).1
+    }
+
     /// What becomes of a paragraph kept with the next, laid out as `pl` at `y`: it moves on with
     /// those after it that are kept too, when one doesn't fit whole or at least with its first
     /// lines, unless one before that can split instead (measured in Word).
-    fn keep_with_next(&self, eng: &mut Engine, pl: &Arc<ParaLayout>, path: &Path, next: Option<&Block>, mut y: f32, counter: &Counter) -> Kept {
+    fn keep_with_next(&self, eng: &mut Engine, para: &Paragraph, pl: &Arc<ParaLayout>, path: &Path, next: Option<&Block>, mut y: f32, counter: &Counter) -> Kept {
         let doc = self.doc;
         let mut current = pl.clone();
+        let mut text = para;
+        let mut ids = Vec::new();
         let mut block = next;
         let mut index = (path.len() == 1).then(|| path[0] as usize + 1);
         let mut splits = None;
@@ -4101,7 +4120,15 @@ impl<'a> Paginator<'a> {
         loop {
             let g = &current.geom;
             let n = current.lines.len();
-            let over = |k: usize| k > 0 && y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&current.lines[k - 1]) > self.bottom + EPS;
+            // (Their notes need room too.)
+            let mut over = |k: usize| {
+                if k == 0 {
+                    return false;
+                }
+                let mut ids = ids.clone();
+                ids.extend((0..k).flat_map(|i| Self::line_footnotes(&current, text, i)));
+                y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&current.lines[k - 1]) > self.bottom - self.notes_need(eng, &ids) + EPS
+            };
             // What follows a page break is on the next page anyway.
             if step > 0 && (g.page_break_before || n > 0 && only_break(&current, 0)) {
                 return Kept::Stays;
@@ -4120,16 +4147,18 @@ impl<'a> Paginator<'a> {
                 splits = Some(step);
             }
             y += current.height;
+            ids.extend((0..n).flat_map(|i| Self::line_footnotes(&current, text, i)));
             if let (Some(Block::Table(t)), Some(i)) = (block, index) {
                 // The start of a table is kept too (measured in Word).
                 let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), None);
                 let need = self.rows_need(eng, t, &tl, 0, i);
-                return if y + g.after + need > self.bottom + EPS && need <= self.bottom - self.top + EPS { fails(splits) } else { Kept::Stays };
+                return if y + g.after + need > self.bottom - self.notes_need(eng, &ids) + EPS && need <= self.bottom - self.top + EPS { fails(splits) } else { Kept::Stays };
             }
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             y += nl.geom.before.max(g.after);
             current = nl;
+            text = np;
             block = index.and_then(|i| doc.body.get(i + 1));
             index = index.map(|i| i + 1);
             step += 1;
@@ -4269,9 +4298,10 @@ impl<'a> Paginator<'a> {
             let page_h = self.bottom - self.top;
             let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
             let over = if g.keep_next && need <= page_h + EPS {
-                !self.long_chain && self.keep_with_next(eng, &pl, &path, next, self.y + before, counter) == Kept::Moves
+                !self.long_chain && self.keep_with_next(eng, para, &pl, &path, next, self.y + before, counter) == Kept::Moves
             } else {
-                self.y + need > self.bottom + EPS && need <= page_h + EPS
+                let ids: Vec<u32> = if g.keep_lines { (0..n0).flat_map(|i| Self::line_footnotes(&pl, para, i)).collect() } else { Vec::new() };
+                self.y + need > self.bottom - self.notes_need(eng, &ids) + EPS && need <= page_h + EPS
             };
             if over && !(only_break && self.y <= self.bottom + EPS) {
                 self.advance(eng, false);
@@ -4280,10 +4310,10 @@ impl<'a> Paginator<'a> {
         // Paragraphs kept together that don't fit a page fill it, starting at its top (measured in
         // Word).
         self.long_chain = g.keep_next
-            && (self.long_chain || self.at_top && self.keep_with_next(eng, &pl, &path, next, self.y + gap(self), counter) == Kept::Moves);
+            && (self.long_chain || self.at_top && self.keep_with_next(eng, para, &pl, &path, next, self.y + gap(self), counter) == Kept::Moves);
         // From Word 2013 on the last of them that can split gives its last lines to the next page
         // for what would go there alone (measured in Word).
-        let splits = g.keep_next && !self.long_chain && !legacy(doc) && self.keep_with_next(eng, &pl, &path, next, self.y + gap(self), counter) == Kept::Splits;
+        let splits = g.keep_next && !self.long_chain && !legacy(doc) && self.keep_with_next(eng, para, &pl, &path, next, self.y + gap(self), counter) == Kept::Splits;
         let before = gap(self);
         // Before Word 2013, balanced columns make room for the space before their first paragraph
         // though it isn't drawn (measured in Word).
@@ -4438,6 +4468,13 @@ impl<'a> Paginator<'a> {
             let mut end = start;
             let mut yy = self.y;
             let mut notes_h = 0.0;
+            // The first lines that go together.
+            let unit = match n {
+                1 => 1,
+                2 | 3 if g.widow_control => n,
+                _ if g.widow_control => 2,
+                _ => 1,
+            };
             // Per placed line: its notes, their height and notes moved on whole to the next page.
             let mut line_notes: Vec<(Vec<u32>, f32, Vec<u32>, bool)> = Vec::new();
             while end < n {
@@ -4457,9 +4494,18 @@ impl<'a> Paginator<'a> {
                 // moves on whole without taking its reference with it (Word).
                 let room = self.bottom - self.footnote_h - notes_h - yy - fit_h + EPS;
                 let mut deferred = Vec::new();
+                // Before Word 2013, lines that could only move with their whole paragraph stay even
+                // if their note has to move on, when the last paragraph with a note on the page
+                // couldn't split either. So does a line whose first note fits (measured in Word).
+                let noted = !self.footnotes.is_empty() && !self.noted_splits || line_notes.iter().any(|l| !l.0.is_empty());
+                let stays = legacy(doc) && start == 0 && !self.at_top && noted && end < unit;
+                let room = if stays { room - pl.lines[end + 1..unit].iter().map(|l| l.height).sum::<f32>() } else { room };
                 let split_before = self.note_split || line_notes.iter().any(|l| l.3);
                 let mut split = false;
                 let mut prev = line_notes.iter().rev().find_map(|l| l.0.last()).or(self.footnotes.last()).copied();
+                if line_notes.iter().any(|l| !l.2.is_empty()) {
+                    deferred = std::mem::take(&mut ids);
+                }
                 for k in 0..ids.len() {
                     let (h, head) = self.footnote_heights(eng, ids[k], prev.replace(ids[k]));
                     if split_before {
@@ -4478,7 +4524,7 @@ impl<'a> Paginator<'a> {
                         split = true;
                         deferred = ids.split_off(k + 1);
                         break;
-                    } else if k > 0 || !self.footnotes.is_empty() || line_notes.iter().any(|l| !l.0.is_empty()) {
+                    } else if stays || k > 0 && legacy(doc) {
                         deferred = ids.split_off(k);
                         break;
                     } else {
@@ -4501,7 +4547,7 @@ impl<'a> Paginator<'a> {
                 // the space after it (measured in Word).
                 let above_notes = doc.settings.compat_mode >= 15 && end + 1 == n && self.footnote_h + notes_h + extra > 0.0;
                 let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
-                let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS;
+                let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first
@@ -4517,7 +4563,7 @@ impl<'a> Paginator<'a> {
                 }
                 yy += h;
                 notes_h += extra;
-                let stop = !deferred.is_empty();
+                let stop = (!deferred.is_empty() || line_notes.iter().any(|l| !l.2.is_empty())) && !(stays && end + 1 < unit);
                 line_notes.push((ids, extra, deferred, split));
                 end += 1;
                 // A split note takes the rest of the page: the text stops as soon as widow control
@@ -4709,6 +4755,9 @@ impl<'a> Paginator<'a> {
                 self.pending_after = 0.0;
                 self.footnote_h += notes_h;
                 for (ids, _, deferred, split) in line_notes {
+                    if !ids.is_empty() {
+                        self.noted_splits = n > if g.widow_control { 3 } else { 1 };
+                    }
                     self.footnotes.extend(ids);
                     self.footnote_defer.extend(deferred);
                     self.note_split |= split;
@@ -5629,6 +5678,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footnote_defer: Vec::new(),
         notes_done: false,
         note_split: false,
+        noted_splits: false,
         footnotes_beneath_text: false,
         table_tail_done: false,
         cols: Vec::new(),

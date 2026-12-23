@@ -4142,7 +4142,7 @@ fn joined_paragraph_borders_pad_both_sides_of_the_between_line() {
 
 /// A line referencing two notes where only the first fits stays on the page: a second note
 /// widow control can't split (3 lines) moves whole to the next page, while a longer one leaves
-/// its first two lines beside the line and continues on the next page (Word).
+/// its first two lines beside the line and continues on the next page (before Word 2013).
 #[test]
 fn later_note_of_a_line_moves_on_or_splits() {
     let run = |note2: &str| {
@@ -4154,6 +4154,7 @@ fn later_note_of_a_line_moves_on_or_splits() {
         let mut d = doc(&paras);
         single(&mut d, "Arial", 22);
         let note = |id, t: &str| Note { mark: None, id, blocks: vec![Block::para(Paragraph::new(t, Arc::default()))] };
+        Arc::make_mut(&mut d.settings).compat_mode = 12;
         d.footnotes = Arc::new(vec![note(1, "Short"), note(2, note2)]);
         if let Block::Para(p) = &mut d.body[46] {
             let p = Arc::make_mut(p);
