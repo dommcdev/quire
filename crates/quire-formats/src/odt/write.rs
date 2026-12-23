@@ -1262,6 +1262,8 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let st = &doc.styles;
         let mut dp = st.default_para.clone();
         dp.numbering = None;
+        // (ODF's default is off.)
+        dp.widow_control = dp.widow_control.or(Some(true));
         let mut pa = para_attrs(&dp, false);
         if doc.settings.default_tab > 0 && doc.settings.default_tab != 720 {
             write!(pa, " style:tab-stop-distance=\"{}\"", len(doc.settings.default_tab)).ok();
