@@ -1355,7 +1355,7 @@ fn floating_images(
         let layer = (a.in_front(doc.settings.compat_mode.into()), a.height);
         match obj {
             Inline::Image(img) => {
-                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust.clone(), src: Some(src), front: layer.0, height: layer.1 });
+                out.push(Item::Image { x: x - fr.ox, y: y - fr.oy, w, h, media: img.media.clone(), crop: img.crop, adjust: img.adjust, src: Some(src), front: layer.0, height: layer.1 });
                 out.extend(missing_picture(eng, doc, img, x - fr.ox, y - fr.oy, layer));
             }
             Inline::Shape(d) => out.push(drawing_item(eng, doc, fitted.as_ref().unwrap_or(d), x - fr.ox, y - fr.oy, Some(src), layer)),
@@ -2423,7 +2423,7 @@ pub(crate) fn offset(it: &Item, dx: f32, dy: f32) -> Item {
         Item::Para(p) => Item::Para(ParaPlace { x: p.x + dx, oy: p.oy + dy, ..p.clone() }),
         Item::Rect { x, y, w, h, color } => Item::Rect { x: x + dx, y: y + dy, w: *w, h: *h, color: *color },
         Item::Line { x, y, w, h, color, style } => Item::Line { x: x + dx, y: y + dy, w: *w, h: *h, color: *color, style: *style },
-        Item::Image { x, y, w, h, media, crop, adjust, src, front, height } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: adjust.clone(), src: src.clone(), front: *front, height: *height },
+        Item::Image { x, y, w, h, media, crop, adjust, src, front, height } => Item::Image { x: x + dx, y: y + dy, w: *w, h: *h, media: media.clone(), crop: *crop, adjust: *adjust, src: src.clone(), front: *front, height: *height },
         Item::Shape { x, y, w, h, drawing, text, src, front, height } => Item::Shape {
             x: x + dx,
             y: y + dy,

@@ -1221,9 +1221,9 @@ impl Pictures<'_> {
                 Some(c) if shape.kind == 75 => {
                     let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
                     let width = shape.line_w as f32 / 12700.0;
-                    ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust.clone() }
+                    ImageAdjust { outline: Some(PictureOutline { color: rgb | 0xFF, width, dash: shape.dash }), pad: [width; 4], ..shape.adjust }
                 }
-                _ => shape.adjust.clone(),
+                _ => shape.adjust,
             } },
             anchor: Some(Self::anchor(&spa, shape)),
             source_xml: None,
@@ -1231,12 +1231,12 @@ impl Pictures<'_> {
     }
 
     /// The shape a floating picture is cut to: that of the shape it is (measured in Word).
-    fn cut(spa: &Fspa, shape: &officeart::Shape) -> Option<Arc<Geom>> {
+    fn cut(spa: &Fspa, shape: &officeart::Shape) -> Option<PictureShape> {
         if matches!(shape.kind, 75 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()) {
             return None;
         }
         let (w, h) = (units::twips_to_pt((spa.right - spa.left).max(1)), units::twips_to_pt((spa.bottom - spa.top).max(1)));
-        Some(officeart::geom(shape, w, h)).filter(|g| !g.is_box()).map(Into::into)
+        PictureShape::new(officeart::geom(shape, w, h))
     }
 
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.

@@ -707,7 +707,7 @@ impl Shaper {
                         h: h + pad[1] + pad[3],
                         media: img.media.clone(),
                         crop: img.crop,
-                        adjust: img.adjust.clone(),
+                        adjust: img.adjust,
                         floating: img.anchor.is_some(),
                     }
                 }

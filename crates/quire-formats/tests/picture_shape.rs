@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write};
 
-use quire_model::{Block, Geom, Image, Inline};
+use quire_model::{Block, Geom, Image, Inline, PictureShape};
 
 fn picture(geometry: &str) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -43,8 +43,8 @@ fn image(bytes: &[u8]) -> (quire_model::Document, Image) {
 fn a_pictures_shape_is_read_and_saved() {
     let round = r#"<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 40000"/></a:avLst></a:prstGeom>"#;
     let (mut doc, img) = image(&picture(round));
-    let shape = img.adjust.shape.clone();
-    assert_eq!(shape.as_deref(), Some(&Geom::Preset("roundRect".into(), vec![("adj".into(), 40_000)])));
+    let shape = img.adjust.shape;
+    assert_eq!(shape, PictureShape::new(Geom::Preset("roundRect".into(), vec![("adj".into(), 40_000)])));
 
     let Block::Para(p) = &mut doc.body[0] else { unreachable!() };
     let Inline::Image(i) = &mut std::sync::Arc::make_mut(p).objects[0] else { unreachable!() };

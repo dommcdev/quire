@@ -629,10 +629,12 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         _ => {
             let [l, t, r, b] = fill.inset;
             // Cut to the shape: what of the picture is in the shape's own box is its crop.
-            if !fill.upright && !part.geom.is_box() && (fill.crop == [0.0; 4] || fill.inset.iter().all(|v| *v <= 0.0)) {
+            if let Some(shape) = PictureShape::new(part.geom.clone()).filter(|_| !fill.upright)
+                && (fill.crop == [0.0; 4] || fill.inset.iter().all(|v| *v <= 0.0))
+            {
                 let (px, py, pw, ph) = Image::uncropped(fill.crop, l, t, (1.0 - l - r).max(0.01), (1.0 - t - b).max(0.01));
                 let crop = [-px / pw, -py / ph, (px + pw - 1.0) / pw, (py + ph - 1.0) / ph];
-                let adjust = ImageAdjust { shape: Some(Arc::new(part.geom.clone())), ..Default::default() };
+                let adjust = ImageAdjust { shape: Some(shape), ..Default::default() };
                 cropped_image_el(host, media, 0.0, 0.0, fw, fh, crop, &adjust, k)
             } else {
                 cropped_image_el(host, media, fw * l, fh * t, fw * (1.0 - l - r), fh * (1.0 - t - b), fill.crop, &ImageAdjust::default(), k)
@@ -693,7 +695,7 @@ pub fn image_el(host: &dyn Host, media: &Arc<str>, adjust: Option<&ImageAdjust>,
 #[allow(clippy::too_many_arguments)]
 pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
     // One in a shape has its pixels cut to it, by its box's proportions.
-    let cut = adjust.shape.is_some().then(|| ImageAdjust { cut: Some(((w / h.max(0.01) * 100.0).round() / 100.0, crop)), ..adjust.clone() });
+    let cut = adjust.shape.is_some().then(|| ImageAdjust { cut: Some(((w / h.max(0.01) * 100.0).round() / 100.0, crop)), ..*adjust });
     let adjust = cut.as_ref().unwrap_or(adjust);
     let e = if crop.iter().all(|c| c.abs() <= 1e-4) {
         image_el(host, media, Some(adjust), x, y, w, h, k)

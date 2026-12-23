@@ -478,7 +478,7 @@ pub struct Image {
 /// A picture's colour adjustments, as DrawingML's blip effects carry them: transparency (0 =
 /// opaque), brightness and contrast (-1–1, 0 = as is), greyscale, and a two-colour recolouring
 /// (dark to light).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ImageAdjust {
     pub transparency: f32,
     pub bright: f32,
@@ -502,10 +502,39 @@ pub struct ImageAdjust {
     pub shadow: Option<ShapeShadow>,
     pub outline: Option<PictureOutline>,
     /// The shape the picture is cut to, where it isn't its box.
-    pub shape: Option<Arc<Geom>>,
+    pub shape: Option<PictureShape>,
     /// Where the pixels themselves are cut to `shape`: how many times as wide as high the box is,
     /// and the picture's crop.
     pub cut: Option<(f32, [f32; 4])>,
+}
+
+/// The shape a picture is cut to. Alike ones are one, kept for good, so that it's as light as the
+/// rest of a picture's settings; documents have a few at most.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureShape(&'static Geom);
+
+impl PictureShape {
+    /// `None` for a plain box.
+    pub fn new(geom: Geom) -> Option<PictureShape> {
+        static KEPT: std::sync::Mutex<Vec<&'static Geom>> = std::sync::Mutex::new(Vec::new());
+        if geom.is_box() {
+            return None;
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        let same = kept.iter().copied().find(|g| **g == geom);
+        Some(PictureShape(same.unwrap_or_else(|| {
+            let geom = Box::leak(Box::new(geom));
+            kept.push(geom);
+            geom
+        })))
+    }
+}
+
+impl std::ops::Deref for PictureShape {
+    type Target = Geom;
+    fn deref(&self) -> &Geom {
+        self.0
+    }
 }
 
 /// A line around a picture (`pic:spPr/a:ln`), just outside it (measured in Word).

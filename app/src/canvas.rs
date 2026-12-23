@@ -26,7 +26,7 @@ impl quire_rune::Host for App {
             Some(adjust) if adjust.recolors() => {
                 let key = App::adjusted_key(media, adjust);
                 if !self.decoded.contains_key(&key) && !self.raster_failed.contains(&key) {
-                    self.want_adjusted.borrow_mut().push((media.clone(), adjust.clone()));
+                    self.want_adjusted.borrow_mut().push((media.clone(), *adjust));
                 }
                 if self.decoded.contains_key(&key) { key } else { media.clone() }
             }

@@ -510,7 +510,7 @@ impl Ctx<'_> {
             for o in pl.objs.iter().filter(|o| o.line as usize == li) {
                 match sh.objects.get(o.index as usize) {
                     Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
-                        let (media, adjust) = (media.clone(), adjust.clone());
+                        let (media, adjust) = (media.clone(), *adjust);
                         let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
                         self.draw_image(s, &media, ix, iy, iw, ih, *crop, &adjust);
                     }

@@ -1,14 +1,12 @@
 //! Word cuts a picture to its shape (`pic:spPr` geometry); its line stands just outside the shape,
 //! with sharp corners, and goes into its holes. Measured in Word on 72 by 48 pt pictures.
 
-use std::sync::Arc;
-
 use quire_layout::geom::{cut_picture, picture_clip, picture_outline};
-use quire_model::{Geom, ImageAdjust, LineDash, PictureOutline};
+use quire_model::{Geom, ImageAdjust, LineDash, PictureOutline, PictureShape};
 
 fn shaped(geom: Geom, line: f32) -> ImageAdjust {
     let outline = PictureOutline { color: 0xFF0000FF, width: line, dash: LineDash::Solid };
-    ImageAdjust { shape: Some(Arc::new(geom)), outline: Some(outline), ..Default::default() }
+    ImageAdjust { shape: PictureShape::new(geom), outline: Some(outline), ..Default::default() }
 }
 
 fn preset(name: &str) -> Geom {
