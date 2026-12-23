@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
@@ -76,7 +76,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         // Word has no other faces of Century: they have the regular one's widths.
         ("century", _, _) | ("century schoolbook", false, false) => &century::REGULAR,
         // (Stand-ins with their own widths.)
-        ("pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
+        ("arial" | "pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
         (k, b, i) => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.1[b as usize + 2 * i as usize],
     };
     // A symbol font's glyph may be given as the Unicode character it draws.
@@ -88,6 +88,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
 /// The requested font's Word ascent and descent (em).
 pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
     let (a, d) = match key? {
+        "arial" => return None,
         "cambria" => cambria::VERTICAL,
         "consolas" => consolas::VERTICAL,
         "tahoma" => tahoma::VERTICAL,

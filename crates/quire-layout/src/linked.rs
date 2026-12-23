@@ -63,7 +63,8 @@ impl Chains {
                                 && !self.0.contains_key(&link.id)
                             {
                                 let (_, _, w, h) = text_box(part, 0.0, 0.0, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
-                                self.0.insert(link.id.clone(), LinkedBox { part: part.clone(), room: [w, h], next: Some(link.next.clone()), prev: None });
+                                let room = if turned(part) { [h.max(4.0), w] } else { [w.max(4.0), h] };
+                                self.0.insert(link.id.clone(), LinkedBox { part: part.clone(), room, next: Some(link.next.clone()), prev: None });
                                 order.push(link.id.clone());
                             }
                         }
@@ -111,11 +112,16 @@ pub(crate) fn share(eng: &mut Engine, doc: &Document, part: &ShapePart) -> Optio
     }
     let mut counter = Counter::default();
     let mut at = first;
-    while at != id {
+    while at != id && !blocks.is_empty() {
         let [width, height] = boxes[at].room;
+        let part = &boxes[at].part;
+        let width = if part.no_wrap { unwrapped_width(eng, doc, &blocks, width, &counter) } else { width };
         let mut items = Vec::new();
         let before = counter.clone();
+        let vertical = eng.shaper.vertical;
+        eng.shaper.vertical = turned(part);
         layout_unpaged(eng, doc, &blocks, Story::Comment(u32::MAX), &Path::new(), width, &mut counter, None, None, &mut items);
+        eng.shaper.vertical = vertical;
         match cut(doc, &blocks, &mut items, height) {
             Some(cut) => {
                 counter = before;
@@ -165,8 +171,9 @@ impl Cut {
 /// Takes out of `items` what doesn't fit whole in `height`, but for a first line.
 pub(crate) fn cut(doc: &Document, blocks: &[Block], items: &mut Vec<Item>, height: f32) -> Option<Cut> {
     let mut found: Option<Cut> = None;
-    for (n, item) in items.iter().enumerate() {
-        let Item::Para(p) = item else { continue };
+    // Shading, borders and drawings can precede the first paragraph in the display list.
+    let paras = items.iter().filter_map(|item| if let Item::Para(p) = item { Some(p) } else { None });
+    for (n, p) in paras.enumerate() {
         let Some(i) = p.lines.clone().find(|&i| {
             let l = &p.layout.lines[i as usize];
             p.line_top(i as usize) + l.fit_height() > height + 0.05 && (n, i) != (0, p.lines.start)
@@ -224,6 +231,18 @@ fn keep_above(items: &mut Vec<Item>, y: f32, whole: impl Fn(&crate::ParaPlace) -
     });
 }
 
+pub(crate) fn turned(part: &ShapePart) -> bool {
+    (part.text_rot - 90.0).abs() < 0.5 || (part.text_rot - 270.0).abs() < 0.5
+}
+
+/// Replay and display must wrap the same text at the same width to agree on the cut.
+pub(crate) fn unwrapped_width(eng: &mut Engine, doc: &Document, blocks: &[Block], width: f32, counter: &Counter) -> f32 {
+    let mut probe = Vec::new();
+    layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut counter.clone(), None, None, &mut probe);
+    let tw = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(pp.layout.lines.iter().map(|l| l.right - l.left).fold(0.0f32, f32::max)) } else { None }).fold(0.0f32, f32::max);
+    (tw + 1.0).max(width)
+}
+
 /// Where a part's text goes in it, in a drawing at `(x, y)` of `w` by `h`: left, top, width, height.
 pub(crate) fn text_box(part: &ShapePart, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
     let [rx, ry, rw, rh] = part.rect;
@@ -236,5 +255,5 @@ pub(crate) fn text_box(part: &ShapePart, x: f32, y: f32, w: f32, h: f32) -> (f32
     }
     let half = if part.line.is_some() { part.line_w / 2.0 } else { 0.0 };
     let ins = part.insets.map(|i| i + half);
-    (px + ins[0], py + ins[1], (pw - ins[0] - ins[2]).max(4.0), ph - ins[1] - ins[3])
+    (px + ins[0], py + ins[1], pw - ins[0] - ins[2], ph - ins[1] - ins[3])
 }

@@ -3143,7 +3143,7 @@ fn border_dialog(s: &App) -> El {
             .child(widths)
             .child(dash)
             .child(row().gap(6.0).center_y().child(label("Border color")).child(swatches(Some(d.color.unwrap_or(Rgb(0))), false, |s, c| s.border_dialog.color = c)))
-            .child(row().gap(6.0).center_y().child(label("Background")).child(swatches(d.shading, true, |s, c| s.border_dialog.shading = c)))
+            .child(row().gap(6.0).center_y().child(label("Background")).child(swatches(d.shading, true, |s, c| s.border_dialog.set_shading(c))))
             .child(
                 row()
                     .gap(6.0)
@@ -3157,7 +3157,7 @@ fn border_dialog(s: &App) -> El {
                     .gap(8.0)
                     .child(button("Reset", false, |s, _| {
                         s.border_dialog.sides = [false; 5];
-                        s.border_dialog.shading = None;
+                        s.border_dialog.set_shading(None);
                     }))
                     .child(spacer())
                     .child(button("Cancel", false, |s, _| s.dialog = None))
@@ -3280,7 +3280,7 @@ fn apply_borders(s: &mut App, tx: &mut Tx) {
     s.ed.now = s.now;
     s.ed.format_para(move |p| {
         p.borders = borders;
-        p.shading = d.shading.map(Some);
+        d.apply_shading(p);
     });
     s.after_edit(tx);
 }

@@ -1891,15 +1891,13 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
             continue;
         }
         // Vertical text is laid out across the shape's height and turned into place.
-        let turned = (part.text_rot - 90.0).abs() < 0.5 || (part.text_rot - 270.0).abs() < 0.5;
+        let turned = crate::linked::turned(part);
         let (iw, avail) = if turned { ((ph - ins[1] - ins[3]).max(4.0), pw - ins[0] - ins[2]) } else { (iw, avail) };
         // Unwrapped lines are as long as they need; their alignment places them against the box.
+        let mut counter = share.as_ref().map(|s| s.counter.clone()).unwrap_or_default();
         let (lw, shift) = if part.no_wrap {
-            let mut probe = Vec::new();
-            layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), 20_000.0, &mut Counter::default(), None, None, &mut probe);
-            let tw = probe.iter().filter_map(|it| if let Item::Para(pp) = it { Some(pp.layout.lines.iter().map(|l| l.right - l.left).fold(0.0f32, f32::max)) } else { None }).fold(0.0f32, f32::max);
-            let w2 = (tw + 1.0).max(iw);
-            let align = part.text.iter().find_map(|b| b.as_para()).map(|p| doc.styles.resolve_para(&p.props, &doc.numbering).align.unwrap_or(Align::Left)).unwrap_or(Align::Left);
+            let w2 = crate::linked::unwrapped_width(eng, doc, blocks, iw, &counter);
+            let align = blocks.iter().find_map(|b| b.as_para()).map(|p| doc.styles.resolve_para(&p.props, &doc.numbering).align.unwrap_or(Align::Left)).unwrap_or(Align::Left);
             let f = match align {
                 Align::Center => 0.5,
                 Align::Right => 1.0,
@@ -1909,10 +1907,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         } else {
             (iw, 0.0)
         };
-        let mut counter = share.as_ref().map(|s| s.counter.clone()).unwrap_or_default();
+        let vertical = eng.shaper.vertical;
         eng.shaper.vertical = turned;
         let th = layout_unpaged(eng, doc, blocks, Story::Comment(u32::MAX), &Path::new(), lw, &mut counter, None, None, &mut tmp);
-        eng.shaper.vertical = false;
+        eng.shaper.vertical = vertical;
         let more = share.as_ref().is_some_and(|s| s.more);
         let th = more.then(|| crate::linked::cut(doc, blocks, &mut tmp, avail)).flatten().map_or(th, |c| c.y);
         let mut dy = match part.v_align {
@@ -2301,7 +2299,8 @@ fn layout_unpaged_impl(
                     gap_before(prev.as_ref(), &pl)
                 };
                 y += gap;
-                let join = border_join(doc, &pl, prev.as_ref().and_then(|p| p.boxed.as_ref()), next_shown(&blocks[i + 1..]), gap - gap_with(prev.as_ref(), &pl, 0.0));
+                let wrap_before = gap - gap_with(prev.as_ref(), &pl, 0.0);
+                let join = border_join(doc, &pl, prev.as_ref().and_then(|p| p.boxed.as_ref()), next_shown(&blocks[i + 1..]), wrap_before);
                 y += join.top_pad;
                 let top = y;
                 let first_float = box_excl.len();
@@ -2335,7 +2334,7 @@ fn layout_unpaged_impl(
                         let span = pl.height + wrap_after + 1.0;
                         let mut bands: Vec<Band> = box_excl
                             .iter()
-                            .filter(|e| e.wrap_bottom() > py && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
+                            .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
                             .map(|e| Band {
                                 top: e.y0 - py,
                                 bottom: e.wrap_bottom() - py,
@@ -2349,7 +2348,7 @@ fn layout_unpaged_impl(
                             break;
                         }
                         join.clear(&mut bands, &pl);
-                        let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, wrap_after);
+                        let next_pl = eng.para_layout_bands(doc, p, width, label.clone(), page_info, &bands, grid, [wrap_before, wrap_after]);
                         let grew = next_pl.height > pl.height + 0.5;
                         pl = next_pl;
                         if !grew {
@@ -2741,6 +2740,8 @@ struct Paginator<'a> {
     vertical: bool,
     doc: &'a Document,
     out: DocLayout,
+    /// Parity blanks count toward NUMPAGES but neither section's SECTIONPAGES.
+    blanks: Vec<usize>,
     sect: Arc<Section>,
     /// The section's document grid (`w:docGrid`).
     grid: crate::DocGrid,
@@ -3497,6 +3498,10 @@ impl<'a> Paginator<'a> {
     }
 
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
+        self.start_page(eng, explicit, None);
+    }
+
+    fn start_page(&mut self, eng: &mut Engine, explicit: bool, blank_number: Option<u32>) {
         if let Some(pw) = self.pageless_w {
             if !self.out.pages.is_empty() {
                 return;
@@ -3541,6 +3546,14 @@ impl<'a> Paginator<'a> {
             self.finish_footnotes(eng);
         }
         self.valign_page();
+        if let Some(number) = blank_number
+            && let Some(prev) = self.out.pages.last()
+        {
+            // Keep the preceding paper size without consuming the new section's title page.
+            let blank = Page { w: prev.w, h: prev.h, section: prev.section, number, ..Default::default() };
+            self.blanks.push(self.out.pages.len());
+            self.out.pages.push(blank);
+        }
         let s = self.sect.clone();
         let pt = units::twips_to_pt;
         let number = self.next_number;
@@ -3706,13 +3719,13 @@ impl<'a> Paginator<'a> {
         p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
-    /// The areas text `span` tall from the current y down keeps clear of, `down` further down in
-    /// its paragraph.
-    fn bands(&self, span: f32, down: f32) -> Vec<Band> {
+    /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
+    /// further down in its paragraph.
+    fn bands(&self, up: f32, span: f32, down: f32) -> Vec<Band> {
         let (y, cx, cw) = (self.y, self.col_x, self.col_w);
         self.excl
             .iter()
-            .filter(|e| e.wrap_bottom() > y && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
+            .filter(|e| e.wrap_bottom() > y - up && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
             .map(|e| Band {
                 top: e.y0 - y + down,
                 bottom: e.wrap_bottom() - y + down,
@@ -3753,12 +3766,12 @@ impl<'a> Paginator<'a> {
         }
         let mut pl = base.clone();
         for _ in 0..64 {
-            let mut bands = self.bands(pl.height + wrap_after + 1.0, 0.0);
+            let mut bands = self.bands(before_up, pl.height + wrap_after + 1.0, 0.0);
             if bands.is_empty() {
                 return pl;
             }
             join.clear(&mut bands, &pl);
-            let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, wrap_after);
+            let next = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]);
             let grew = next.height > pl.height + 0.5;
             pl = next;
             if !grew {
@@ -3831,6 +3844,7 @@ impl<'a> Paginator<'a> {
         inherit(&mut self.footers, &sect.footers);
         // A continuous section starts on the page in hand: its restart numbers that page, and the
         // next page follows on (Word).
+        let continued = self.next_number;
         if let Some(n) = sect.page_num_start {
             self.next_number = if continuous { n + 1 } else { n };
         }
@@ -3864,17 +3878,15 @@ impl<'a> Paginator<'a> {
         if matches!(sect.start, SectionStart::EvenPage | SectionStart::OddPage) {
             let want_even = sect.start == SectionStart::EvenPage;
             if (self.next_number % 2 == 0) != want_even {
-                // On the first section Word doesn't emit a leading blank page; it bumps the first
-                // page's number to match the requested parity, which also drives mirrored margins
-                // and even/odd headers/footers (measured in Word).
-                if self.out.pages.is_empty() {
-                    self.next_number += 1;
-                } else {
-                    self.new_page(eng, true);
-                }
+                self.next_number += 1;
             }
         }
-        self.new_page(eng, true);
+        // A restart can change sides freely unless the document has facing pages. With
+        // mirrored margins or even/odd headers Word inserts a completely blank sheet side
+        // to keep the restarted number on its side, even for an implicit nextPage.
+        let facing = self.doc.settings.mirror_margins || self.doc.settings.even_and_odd_headers;
+        let pad = !self.out.pages.is_empty() && (facing || sect.page_num_start.is_none()) && continued % 2 != self.next_number % 2;
+        self.start_page(eng, true, pad.then_some(continued));
         for mut it in carried {
             if let Item::Para(pp) = &mut it {
                 pp.oy = self.y;
@@ -4720,6 +4732,8 @@ impl<'a> Paginator<'a> {
             .map(|((at, _), _)| at)
             .collect();
         let mut late = usize::MAX;
+        // The space before its first line, on the page it starts on.
+        let mut wrap_before = bare_up;
         // Around the last page's objects the rest of the text has been laid out for this one.
         let mut rewrapped = false;
         // Lay this part out again now that `late` is known.
@@ -4751,10 +4765,9 @@ impl<'a> Paginator<'a> {
                 }
                 floats.clear();
                 page_ends.clear();
-                let float_before = if floats_at.is_none() { bare_up } else { 0.0 };
                 let wrap_after = legacy_wrap_after(doc, &base, next, false, None);
                 floats_at = Some((self.out.pages.len(), self.col, self.excl.len(), self.placed_floats.len()));
-                pl = self.wrap_para(eng, para, &path, &base, label.clone(), float_before, wrap_after, late, &join, &mut floats);
+                pl = self.wrap_para(eng, para, &path, &base, label.clone(), wrap_before, wrap_after, late, &join, &mut floats);
             } else if start > 0 && (retry || floats_at.is_none_or(|(pg, col, ..)| (pg, col) != (self.out.pages.len(), self.col))) {
                 // The rest of a paragraph on a new page or column.
                 let here = (self.out.pages.len(), self.col);
@@ -4779,14 +4792,14 @@ impl<'a> Paginator<'a> {
                     let bare = plain.clone();
                     let down = plain.lines[start].top;
                     for _ in 0..64 {
-                        let mut bands = self.bands(plain.height - down + wrap_after + 1.0, down);
+                        let mut bands = self.bands(0.0, plain.height - down + wrap_after + 1.0, down);
                         for b in &mut bands {
                             b.top = b.top.max(down);
                         }
                         if bands.is_empty() {
                             break;
                         }
-                        let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, wrap_after);
+                        let next = crate::para::break_lines_wrapped(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &bands, &[], &ends, [0.0, wrap_after]);
                         let grew = next.height > plain.height + 0.5;
                         plain = next;
                         rewrapped = true;
@@ -5149,6 +5162,7 @@ impl<'a> Paginator<'a> {
                 if end == 0 {
                     // Moving on whole, it leaves no space behind.
                     self.y = above_gap;
+                    wrap_before = 0.0;
                 }
                 self.advance(eng, col_break);
             }
@@ -5217,6 +5231,8 @@ impl<'a> Paginator<'a> {
             self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale, outside);
             return;
         }
+        // Avoid scanning the remaining rows for objects on every row of an ordinary table.
+        outside.truncate(outside.iter().rposition(|o| !o.is_empty()).map_or(0, |i| i + 1));
         // Where the table is now: beside a wrapped object, it's moved to its right.
         let tx = std::cell::Cell::new(tl.x);
         // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
@@ -5629,7 +5645,7 @@ impl<'a> Paginator<'a> {
     /// that reach up to it. Returns what goes over the row's text.
     fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize) -> Vec<Item> {
         let mut over = Vec::new();
-        if outside[ri..].iter().all(|o| o.is_empty()) {
+        if ri >= outside.len() {
             return over;
         }
         let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
@@ -6028,10 +6044,15 @@ impl<'a> Paginator<'a> {
         let total_pages = self.out.pages.len() as u32;
         let total = total_pages.to_string();
         let mut sect_counts: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
-        for p in &self.out.pages {
-            *sect_counts.entry(p.section).or_insert(0) += 1;
+        for (pi, p) in self.out.pages.iter().enumerate() {
+            if self.blanks.binary_search(&pi).is_err() {
+                *sect_counts.entry(p.section).or_insert(0) += 1;
+            }
         }
         for pi in 0..self.out.pages.len() {
+            if self.blanks.binary_search(&pi).is_ok() {
+                continue;
+            }
             let page = &self.out.pages[pi];
             let (page_num, page_sect, header, footer) = (page.number, page.section, page.header, page.footer);
             let number = crate::fields::page_number_text(page_num, page_fmt(page_sect));
@@ -6106,6 +6127,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         vertical: false,
         doc,
         out: DocLayout::default(),
+        blanks: Vec::new(),
         sect: doc.final_section.clone(),
         grid: crate::DocGrid::default(),
         section_index: 0,

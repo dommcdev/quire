@@ -527,10 +527,10 @@ impl MathCx<'_> {
         let text = text.replace(" : ", "∶");
         let chars: Vec<char> = text.chars().collect();
         for (i, &c) in chars.iter().enumerate() {
-            let next = chars[i + 1..].iter().find(|c| !c.is_whitespace()).map_or(self.next, |&c| class(c));
+            let next = || chars[i + 1..].iter().find(|c| !c.is_whitespace()).map_or(self.next, |&c| class(c));
             if c.is_whitespace() {
                 // (A single one after a comma is the comma's own.)
-                let own = self.prev == Class::Punct && i > 0 && class(chars[i - 1]) == Class::Punct && chars.get(i + 1).is_none_or(|c| !c.is_whitespace()) && next != Class::Edge;
+                let own = self.prev == Class::Punct && i > 0 && class(chars[i - 1]) == Class::Punct && chars.get(i + 1).is_none_or(|c| !c.is_whitespace()) && next() != Class::Edge;
                 if !own {
                     flush(self, &mut buf, &mut lead, &mut out);
                     let b = self.text(&c.to_string(), size, false, bold);
@@ -544,7 +544,7 @@ impl MathCx<'_> {
             if matches!(c, '.' | ',') && digit(Some(i + 1)) && (digit(i.checked_sub(1)) || c == '.' && self.prev != Class::Ord) {
                 kind = Class::Ord;
             }
-            let kind = resolve(self.prev, kind, next);
+            let kind = resolve(self.prev, kind, next());
             let gap = if reduced { 0.0 } else { space(self.prev, kind) * size };
             let c = match c {
                 '-' | '–' | '—' => '−',

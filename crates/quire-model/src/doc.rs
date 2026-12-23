@@ -1087,6 +1087,9 @@ pub struct Margins {
     pub right: Option<Twips>,
 }
 
+/// The band size of a table style read without one: Word gives its tables no bands (measured).
+pub const NO_BANDS: u8 = u8::MAX;
+
 /// Text flow direction inside a table cell (`w:textDirection`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextDirection {
@@ -1114,6 +1117,8 @@ pub struct CellProps {
     pub shading: Option<Option<Rgb>>,
     pub shade_pattern: Option<ShadePattern>,
     pub v_align: VAlign,
+    /// A `v_align` of `Top` is the cell's own, over the table style's.
+    pub own_top: bool,
     pub text_dir: TextDirection,
     pub margins: Margins,
     /// `w:cnfStyle` 12-bit conditional table-style mask (0 = unset; kept in `extra` verbatim).
@@ -1155,6 +1160,8 @@ pub enum HeightRule {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowProps {
+    /// Direct `w:trPr` insertions/deletions and their original XML, including extension attributes.
+    pub revisions: Vec<(Arc<Revision>, Arc<str>)>,
     pub height: Option<(Twips, HeightRule)>,
     pub header: bool,
     pub cant_split: bool,
@@ -1199,6 +1206,7 @@ pub struct TableProps {
     /// `w:tblLook` flags kept for round-trip and conditional formatting.
     pub look: Option<Arc<str>>,
     /// `w:tblStyleRowBandSize` (0 = default 1; kept in `extra` verbatim).
+    /// [`NO_BANDS`] for a style without bands.
     pub row_band_size: u8,
     /// `w:tblStyleColBandSize` (0 = default 1; kept in `extra` verbatim).
     pub col_band_size: u8,

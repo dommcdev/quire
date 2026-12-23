@@ -7,7 +7,7 @@
 //! imported.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
@@ -1856,15 +1856,63 @@ impl Ctx<'_> {
     /// The floating shape anchored at `cp`: its geometry, paint, and (for text boxes) its story's
     /// paragraphs and insets.
     fn shape(&self, cp: u32) -> Option<Drawing> {
-        let (mut spa, shape) = self.pics.spa(cp)?;
+        let (spa, shape) = self.pics.spa(cp)?;
         let boxes = &self.txbx[!self.pics.spa_main.contains_key(&cp) as usize];
+        if !shape.children.is_empty() {
+            return self.shape_group(spa, shape, boxes);
+        }
+        self.single_shape(spa, shape, boxes)
+    }
+
+    /// Keep one floating anchor and wrap region for all the group's parts.
+    fn shape_group(&self, spa: Fspa, shape: &officeart::Shape, boxes: &[(usize, usize)]) -> Option<Drawing> {
+        let (w, h) = (spa.right.checked_sub(spa.left)?, spa.bottom.checked_sub(spa.top)?);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let mut children = Vec::new();
+        officeart::group_members(shape, [0.0, 0.0, w as f64, h as f64], &mut children);
+        let (cx, cy) = (units::twips_to_emu(w), units::twips_to_emu(h));
+        let mut parts = Vec::new();
+        let mut xml = String::new();
+        for (child, rect) in children {
+            let [left, top, right, bottom] = rect.map(|v| v.round() as i32);
+            let (Some(width), Some(height)) = (right.checked_sub(left), bottom.checked_sub(top)) else { continue };
+            let local = Fspa { spid: child.spid, left: 0, top: 0, right: width, bottom: height, flags: spa.flags };
+            let Some(mut d) = self.single_shape(local, child, boxes) else { continue };
+            let mut part = d.parts.pop()?;
+            part.rect = [left as f32 / w as f32, top as f32 / h as f32, d.cx as f32 / cx as f32, d.cy as f32 / cy as f32];
+            parts.push(part);
+            // Keep the same rich story and shape properties when saving as a DrawingML group.
+            let wsp = &d.source_xml[d.source_xml.find("<wps:wsp")?..d.source_xml.rfind("</wps:wsp>")? + "</wps:wsp>".len()];
+            let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
+            xml.push_str(&wsp.replacen("<a:off x=\"0\" y=\"0\"/>", &off, 1));
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let source_xml = format!(
+            "<w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{}\" name=\"Group\"/>\
+            <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+            <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">\
+            <wpg:wgp xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">\
+            <wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+            <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></wpg:grpSpPr>\
+            {xml}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing>", spa.spid
+        );
+        let mut d = Drawing { cx, cy, anchor: None, parts, chart_data: None, pad: [0.0; 4], source_xml: source_xml.into() };
+        crate::docx::anchor_drawing(&mut d, Pictures::anchor(&spa, shape), spa.spid);
+        Some(d)
+    }
+
+    fn single_shape(&self, mut spa: Fspa, shape: &officeart::Shape, boxes: &[(usize, usize)]) -> Option<Drawing> {
         let story = shape.txid.and_then(|t| boxes.get(((t >> 16) as usize).checked_sub(1)?));
         // Groups, pictures and form controls (without their picture) have no outline of their own.
         if shape.hidden || (story.is_none() && (matches!(shape.kind, 75 | 201 | 202) || (shape.kind == 0 && shape.path.is_none()))) {
             return None;
         }
         // Turned nearer to upright than to level, the FSPA has the box lying as it's seen.
-        if (45.0..135.0).contains(&(shape.rot % 180.0)) {
+        if shape.child_anchor.is_none() && (45.0..135.0).contains(&(shape.rot % 180.0)) {
             let (w, h) = (spa.right - spa.left, spa.bottom - spa.top);
             spa.left += (w - h) / 2;
             spa.top += (h - w) / 2;
@@ -1930,6 +1978,10 @@ impl Ctx<'_> {
             if let Some(r) = span(&x, "<wps:txbx>", "</wps:txbx>") {
                 x.replace_range(r.start - "<wps:txbx>".len()..r.end + "</wps:txbx>".len(), "");
             }
+        }
+        if shape.child_anchor.is_some() {
+            d.source_xml = x.into();
+            return Some(d);
         }
         let anchor = Pictures::anchor(&spa, shape);
         if anchor.wrap != Wrap::None {
@@ -2427,7 +2479,17 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let font_table = read_fonts(&table, fc_ffn, lcb_ffn);
     let fonts: Vec<String> = font_table.iter().map(|f| f.name.clone()).collect();
     let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
-    let style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
+    // DOC references styles by index. Distinct names like "header" and "Header" can
+    // normalize to the same id. The '_' in the suffix never occurs in style_id's output.
+    let mut style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
+    let mut seen = HashSet::new();
+    for (i, id) in style_ids.iter_mut().enumerate() {
+        if let Some(id) = id
+            && !seen.insert(id.clone())
+        {
+            id.push_str(&format!("_{i}"));
+        }
+    }
 
     let mut doc = Document::default();
     doc.font_alts = Arc::new(font_table.iter().filter_map(|f| Some((f.name.as_str().into(), f.alt.as_deref()?.into()))).collect());

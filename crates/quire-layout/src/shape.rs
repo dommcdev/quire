@@ -645,6 +645,7 @@ impl Shaper {
                     self.draw_style(doc, para_style, &cp).0
                 });
                 let numbers = if rtl { numbers(&para.text[r.clone()]) } else { Vec::new() };
+                let mut remaining = numbers.as_slice();
                 let st = if rtl && c.cs_size.is_some_and(|size| Some(size) != c.size) {
                     self.draw_style(doc, para_style, &CharProps { size: c.cs_size, ..(*run.props).clone() }).0
                 } else {
@@ -668,9 +669,12 @@ impl Shaper {
                 let mut start = r.start;
                 let mut current: Option<(u16, f32)> = None;
                 for (ci, ch) in para.text[r.clone()].char_indices() {
+                    while remaining.first().is_some_and(|n| n.end <= ci) {
+                        remaining = &remaining[1..];
+                    }
                     let resolved = if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
-                    } else if is_complex_script(ch) || rtl && !numbers.iter().any(|n| n.contains(&ci)) {
+                    } else if is_complex_script(ch) || rtl && !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
                         (latin, size)
@@ -949,7 +953,12 @@ impl Shaper {
                             }
                             outlines.insert(r.start as u32, paths);
                         }
-                        let metrics = crate::metric_override::apply_vertical(wm, st.metrics);
+                        let mut metrics = crate::metric_override::apply_vertical(wm, st.metrics);
+                        // Liberation Sans matches Arial's advances but not its OS/2
+                        // xAvgCharWidth, which controls the space before East Asian text.
+                        if st.metrics == Some("arial") {
+                            metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
+                        }
                         let script = st.shift != st.raise
                             && !matches!(kind, Kind::Object(i) if matches!(para.objects.get(i as usize), Some(Inline::FootnoteRef(_))));
                         // A signed w:position moves both edges of the font box. Only

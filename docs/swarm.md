@@ -17,6 +17,30 @@ The tool is [`tools/swarm.py`](../tools/swarm.py) (`--help` lists its commands).
 Round 1 made about 70 documents OK per hour, against about 24 per hour for the earlier
 one-agent-per-document approach. All 411 workspace tests passed and open/layout speed was unchanged.
 
+## Compared with LibreOffice and ONLYOFFICE
+
+23 December 2026, on the 1,798 `lo/` fixtures, all scored against the same Word PDFs:
+
+| | OK (≤ 3%) | Mean error | Median error | Right page count | Hidden files OK |
+|---|---|---|---|---|---|
+| Quire 0.7.0 | 1,571 (87%) | 2.7% | 0.0% | 1,787 | 241 / 295 |
+| ONLYOFFICE 10.0.0 | 1,060 (59%) | 12.9% | 0.7% | 1,748 | 179 / 295 |
+| LibreOffice 26.8.3.1 | 699 (39%) | 15.5% | 7.4% | 1,730 | 114 / 295 |
+
+LibreOffice couldn't open 5 of them; its averages leave those out. All three used this machine's fonts.
+Quire was tuned on the visible part of this collection, so the hidden files are the fairer comparison, and
+even those come from the same source.
+
+These files come from LibreOffice's own tests, but passing there means little here: each test checks one
+property (`cjklist44` checks a paragraph's numbering type), not where things land on the page. Its source is
+still worth reading for file-format questions, above all `.doc` records and the files it gets right and we don't.
+
+`tools/compare-lo.py OUT.json` repeats the LibreOffice run (`--limit 100` for a fixed sample). The ONLYOFFICE
+script (its `x2t` converter, offline) is in the corpus state folder under `onlyoffice/`.
+
+Five `cjklist*` references were printed when Word stood in Microsoft JhengHei for a missing font. The same Word
+now picks PMingLiU, and Quire matches that within 0.2%: don't spend time on those files.
+
 ## How it works
 
 **Corpus.** About 2,400 `.docx`/`.doc`/`.odt` files, each with a PDF that real Word printed (`NAME.word.pdf`).

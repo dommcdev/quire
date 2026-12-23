@@ -455,7 +455,7 @@ impl Document {
         let Some(t) = self.table_mut(story, tpath) else { return };
         let Some(src) = t.rows.get(r) else { return };
         let row = Row {
-            props: RowProps { header: false, ..src.props.clone() },
+            props: RowProps { header: false, revisions: Vec::new(), ..src.props.clone() },
             cells: src
                 .cells
                 .iter()

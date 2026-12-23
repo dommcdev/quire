@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), keep_space: false, shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -128,7 +128,6 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let raw_doc = pkg
         .raw(&main)
         .ok_or_else(|| Error::Format("unreadable document.xml".into()))?;
-    r.keep_space = root_start_tag(raw_doc).contains(r#"xml:space="preserve""#);
     let mut blocks = Vec::new();
     let mut fields = FieldState { body: true, ..Default::default() };
     let mut final_sect: Option<Section> = None;
@@ -678,8 +677,6 @@ fn is_split_ref(m: &Marker) -> bool {
 }
 
 struct Reader<'a> {
-    /// The document's root element has `xml:space="preserve"`, which holds for all its text.
-    keep_space: bool,
     pkg: &'a Package,
     rels: Vec<Rel>,
     /// The part whose relationships `rels` are.
@@ -913,7 +910,11 @@ impl Reader<'_> {
                 }
             }
             if let Some(tp) = s.child("w:tblPr") {
-                st.table = Some(self.read_tblpr(tp));
+                let mut t = self.read_tblpr(tp);
+                for size in [&mut t.row_band_size, &mut t.col_band_size] {
+                    *size = if *size == 0 { NO_BANDS } else { *size };
+                }
+                st.table = Some(t);
             }
             if kind == StyleKind::Table {
                 // The style's own run/paragraph/cell formatting is the whole table's; then the
@@ -922,6 +923,8 @@ impl Reader<'_> {
                     if let Some(tc) = tc {
                         cond.shading = tc.child("w:shd").and_then(|s| self.cell_shading(s));
                         cond.shade_pattern = tc.child("w:shd").and_then(|s| shade_pattern(&self.themed(s)));
+                        cond.v_align = tc.child("w:vAlign").map(read_v_align);
+                        cond.margins = tc.child("w:tcMar").map(read_margins).unwrap_or_default();
                         if let Some(b) = tc.child("w:tcBorders") {
                             cond.borders = self.borders(b);
                         }
@@ -1844,6 +1847,10 @@ impl Reader<'_> {
             if let Some(trpr) = tr.child("w:trPr") {
                 for c in trpr.elements() {
                     match c.name.as_str() {
+                        "w:ins" | "w:del" => {
+                            let kind = if c.name == "w:ins" { RevKind::Insert } else { RevKind::Delete };
+                            rp.revisions.push((revision(c, kind), c.to_xml().into()));
+                        }
                         "w:trHeight" => {
                             let rule = match c.attr("w:hRule") {
                                 Some("exact") => HeightRule::Exact,
@@ -1864,7 +1871,7 @@ impl Reader<'_> {
                         _ => {}
                     }
                 }
-                rp.extra = trpr.extra_children(&["w:trHeight", "w:tblHeader", "w:cantSplit"]);
+                rp.extra = trpr.extra_children(&["w:trHeight", "w:tblHeader", "w:cantSplit", "w:ins", "w:del"]);
             }
             let mut cells = Vec::new();
             let mut tc_els = Vec::new();
@@ -1884,11 +1891,8 @@ impl Reader<'_> {
                             }
                             "w:shd" => (cp.shading, cp.shade_pattern) = (self.cell_shading(c), shade_pattern(&self.themed(c))),
                             "w:vAlign" => {
-                                cp.v_align = match c.val() {
-                                    Some("center") => VAlign::Center,
-                                    Some("bottom") => VAlign::Bottom,
-                                    _ => VAlign::Top,
-                                }
+                                cp.v_align = read_v_align(c);
+                                cp.own_top = cp.v_align == VAlign::Top;
                             }
                             "w:textDirection" => {
                                 cp.text_dir = match c.val() {
@@ -2274,9 +2278,9 @@ impl Reader<'_> {
                 // A custom mark written as text (the symbol form is read above).
                 "w:t" if custom_ref.is_some() => {
                     let id = custom_ref.take().unwrap_or_default();
-                    self.custom_marks.push((id, run_text(c, self.keep_space).into()));
+                    self.custom_marks.push((id, run_text(c).into()));
                 }
-                "w:t" | "w:delText" => push_text(p, &run_text(c, self.keep_space), fields),
+                "w:t" | "w:delText" => push_text(p, &run_text(c), fields),
                 "w:tab" => push_text(p, "\t", fields),
                 "w:ruby" => {
                     let ruby = self.read_ruby(c);
@@ -2507,7 +2511,8 @@ impl Reader<'_> {
         if vml_hidden(shape) {
             return None;
         }
-        let data = shape.find("v:imagedata")?;
+        // A picture inside a textbox belongs to its own shape, with its own dimensions.
+        let data = shape.child("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
         let style: Vec<(String, String)> = shape
@@ -3655,6 +3660,14 @@ fn read_width(e: &El) -> TblWidth {
         w = w.max(0);
     }
     TblWidth { w, kind }
+}
+
+fn read_v_align(e: &El) -> VAlign {
+    match e.val() {
+        Some("center") => VAlign::Center,
+        Some("bottom") => VAlign::Bottom,
+        _ => VAlign::Top,
+    }
 }
 
 fn read_margins(e: &El) -> Margins {
@@ -5093,11 +5106,10 @@ fn vml_insets(inset: &str) -> [f32; 4] {
     out
 }
 
-/// The text of a `w:t`: without `xml:space="preserve"` on it or the document (`keep`), white space at its ends goes and tabs in
-/// it are spaces (measured in Word).
-fn run_text(t: &El, keep: bool) -> String {
+/// Without an explicit or inherited `xml:space="preserve"`, edge spaces go and tabs become spaces.
+fn run_text(t: &El) -> String {
     let text = t.text().replace(['\r', '\n'], " ");
-    if keep || t.attr("xml:space") == Some("preserve") {
+    if t.attr("xml:space") == Some("preserve") {
         return text;
     }
     text.trim_matches([' ', '\t']).replace('\t', " ")

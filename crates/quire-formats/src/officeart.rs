@@ -197,6 +197,10 @@ pub fn fopt(r: &Rec) -> Vec<(u16, u32)> {
 #[derive(Clone, Debug, Default)]
 pub struct Shape {
     pub spid: u32,
+    /// FSPGR defines the coordinate system used by the members' ChildAnchor records.
+    pub group_bounds: Option<[i32; 4]>,
+    pub child_anchor: Option<[i32; 4]>,
+    pub children: Vec<Shape>,
     pub pib: Option<u32>,
     pub adjust: quire_model::ImageAdjust,
     /// Crop fractions (left, top, right, bottom), 16.16 fixed point.
@@ -488,7 +492,30 @@ pub fn geom(s: &Shape, w: f32, h: f32) -> Geom {
     Geom::Preset(preset_name(s.kind).into(), vals.iter().enumerate().map(|(i, v)| (name(i), (v * 100_000.0).round() as i64)).collect())
 }
 
-/// All shapes in a drawing container (recursing into groups).
+/// Leaf shapes in paint order. Compose nested child anchors in the parent's FSPA
+/// before rounding to twips. A rotated or mirrored group needs a different transform.
+pub fn group_members<'a>(group: &'a Shape, outer: [f64; 4], out: &mut Vec<(&'a Shape, [f64; 4])>) {
+    let Some(bounds) = group.group_bounds else { return };
+    if group.hidden || group.rot != 0.0 || group.flip_h || group.flip_v {
+        return;
+    }
+    for child in &group.children {
+        let Some(anchor) = child.child_anchor else { continue };
+        let rect = std::array::from_fn(|i| {
+            let a = i % 2;
+            let fraction = (anchor[i] as f64 - bounds[a] as f64) / (bounds[a + 2] as f64 - bounds[a] as f64);
+            outer[a] + fraction * (outer[a + 2] - outer[a])
+        });
+        if child.children.is_empty() {
+            out.push((child, rect));
+        } else {
+            group_members(child, rect, out);
+        }
+    }
+}
+
+/// All shapes in a drawing container. The patriarch's members have their own FSPAs;
+/// only a real group with a coordinate system owns its child shapes.
 pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
     for r in records(b) {
         match r.ty {
@@ -500,12 +527,23 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 let (mut shadow, mut shadowed, mut shadow_kind) = ((0x0080_8080, 0x10000, 25400, 25400), false, 0);
                 for c in records(r.body) {
                     match c.ty {
+                        0xF009 | 0xF00F if c.body.len() >= 16 => {
+                            let rect = [0, 4, 8, 12].map(|i| u32_at(c.body, i) as i32);
+                            if c.ty == 0xF009 {
+                                s.group_bounds = Some(rect);
+                            } else {
+                                s.child_anchor = Some(rect);
+                            }
+                        }
                         0xF00A => {
                             s.spid = u32_at(c.body, 0);
                             s.kind = c.inst;
                             // Picture frames have no line unless they say so.
                             lined = s.kind != 75;
                             let flags = u32_at(c.body, 4);
+                            if flags & 4 != 0 { // fPatriarch: the drawing root
+                                s.group_bounds = None;
+                            }
                             s.flip_h = flags & 0x40 != 0;
                             s.flip_v = flags & 0x80 != 0;
                         }
@@ -608,7 +646,17 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 s.rule = is_rule.then_some(rule);
                 out.push(s);
             }
-            0xF002 | 0xF003 => shapes(r.body, out),
+            0xF002 => shapes(r.body, out),
+            0xF003 => {
+                let start = out.len();
+                shapes(r.body, out);
+                if let Some([l, t, r, b]) = out.get(start).and_then(|s| s.group_bounds)
+                    && r > l && b > t
+                {
+                    let children = out.split_off(start + 1);
+                    out[start].children = children;
+                }
+            }
             _ => {}
         }
     }

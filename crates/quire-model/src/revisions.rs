@@ -84,6 +84,26 @@ impl Document {
                     Block::Table(t) => {
                         stack.push(i as u32);
                         for (ri, row) in t.rows.iter().enumerate() {
+                            if !row.props.revisions.is_empty() {
+                                let mut path = stack.clone();
+                                path.push(ri as u32);
+                                path.push(0);
+                                if let Some(cell) = row.cells.first() {
+                                    first_para_path(&cell.blocks, &mut path);
+                                }
+                                let start = Pos { story, path, offset: 0 };
+                                for (rev, _) in &row.props.revisions {
+                                    out.push(Change {
+                                        id: rev.id,
+                                        kind: rev.kind,
+                                        author: rev.author.clone(),
+                                        date: rev.date.clone(),
+                                        start: start.clone(),
+                                        end: start.clone(),
+                                        text: "Table row".into(),
+                                    });
+                                }
+                            }
                             for (ci, cell) in row.cells.iter().enumerate() {
                                 stack.push(ri as u32);
                                 stack.push(ci as u32);
@@ -222,25 +242,21 @@ impl Document {
 /// Takes out the deleted rows of `blocks`' tables, and the tables left with none (inserted ones, when
 /// rejecting), whatever is in them (measured in Word); the others keep no mark of it.
 fn resolve_rows(blocks: &mut Vec<Block>, id: Option<u32>, accept: bool) {
-    let marked = |row: &Row| row.props.extra.as_deref().is_some_and(|x| ["w:del", "w:ins"].iter().any(|n| row_mark(x, n, id).is_some()));
+    let matches = |rev: &Revision| id.is_none_or(|i| rev.id == i);
+    let marked = |row: &Row| row.props.revisions.iter().any(|(rev, _)| matches(rev));
     fn any_marked(blocks: &[Block], marked: &impl Fn(&Row) -> bool) -> bool {
         blocks.iter().any(|b| matches!(b, Block::Table(t) if t.rows.iter().any(|r| marked(r) || r.cells.iter().any(|c| any_marked(&c.blocks, marked)))))
     }
     if !any_marked(blocks, &marked) {
         return;
     }
-    let (gone, kept) = if accept { ("w:del", "w:ins") } else { ("w:ins", "w:del") };
+    let gone = if accept { RevKind::Delete } else { RevKind::Insert };
     blocks.retain_mut(|b| {
         let Block::Table(t) = b else { return true };
         let t = Arc::make_mut(t);
-        t.rows.retain(|r| r.props.extra.as_deref().is_none_or(|x| row_mark(x, gone, id).is_none()));
+        t.rows.retain(|r| !r.props.revisions.iter().any(|(rev, _)| rev.kind == gone && matches(rev)));
         for row in &mut t.rows {
-            if let Some(x) = row.props.extra.as_deref()
-                && let Some(at) = row_mark(x, kept, id)
-            {
-                let rest = [&x[..at.start], &x[at.end..]].concat();
-                row.props.extra = (!rest.is_empty()).then(|| rest.into());
-            }
+            row.props.revisions.retain(|(rev, _)| !matches(rev));
             for cell in &mut row.cells {
                 resolve_rows(&mut cell.blocks, id, accept);
             }
@@ -251,15 +267,6 @@ fn resolve_rows(blocks: &mut Vec<Block>, id: Option<u32>, accept: bool) {
     if !matches!(blocks.last(), Some(Block::Para(_))) {
         blocks.push(Block::para(Paragraph::default()));
     }
-}
-
-/// Where a row's `w:trPr` children have the mark `name` (`w:ins`, `w:del`) of the change `id`.
-fn row_mark(extra: &str, name: &str, id: Option<u32>) -> Option<std::ops::Range<usize>> {
-    let start = extra.find(&format!("<{name} "))?;
-    let tag = &extra[start..start + extra[start..].find('>')? + 1];
-    let end = if tag.ends_with("/>") { start + tag.len() } else { start + extra[start..].find(&format!("</{name}>"))? + name.len() + 3 };
-    let own = tag.split_once("w:id=\"").and_then(|(_, v)| v.split('"').next()?.parse().ok());
-    (id.is_none() || own == id).then_some(start..end)
 }
 
 impl Editor {

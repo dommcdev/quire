@@ -54,6 +54,13 @@ fn letters_go_where_word_has_them() {
 }
 
 #[test]
+fn sparse_array_keeps_spacing_without_allocating_empty_columns() {
+    assert_eq!(eq(r"eq \a\co2147483647(W,i)"), eq(r"eq \a\co2(W,i)"));
+    let width = eq(r"eq \a\co2\hs3(W,i)").0;
+    assert!((eq(r"eq \a\co5\hs3(W,i)").0 - width - 9.0).abs() < 0.01);
+}
+
+#[test]
 fn strokes_and_heights() {
     for (code, strokes) in [(r"eq \x(a)", 4), (r"eq \x\to\bo(a)", 2), (r"eq \f(a,b)", 1), (r"eq \r(x)", 1), (r"eq \b(a)", 2), (r"eq \d\fo20\li()", 1), (r"eq \o(a,b)", 0)] {
         assert_eq!(eq(code).2, strokes, "{code}");

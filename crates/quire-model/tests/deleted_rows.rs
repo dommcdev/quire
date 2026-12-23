@@ -17,11 +17,16 @@ fn para(text: &str, align: Option<Align>, mark_deleted: bool) -> Block {
     Block::para(p)
 }
 
-/// A table with a row for each of `marks`, the `w:trPr` children, and the row's number in its cells.
+/// A table with a row for each change and the row's number in its cells.
 fn table(marks: &[Option<&str>]) -> Block {
     let mut t = Table::new(marks.len(), 2, 4000, Arc::default());
     for (i, (row, mark)) in t.rows.iter_mut().zip(marks).enumerate() {
-        row.props.extra = mark.map(Into::into);
+        row.props.extra = mark.map(|_| REST.into());
+        if let Some(xml) = *mark && xml != REST {
+            let (id, kind) = if xml == DEL { (3, RevKind::Delete) } else { (4, RevKind::Insert) };
+            let rev = Revision { id, kind, author: "A".into(), date: None };
+            row.props.revisions.push((Arc::new(rev), xml.into()));
+        }
         for c in &mut row.cells {
             c.blocks = vec![para(&i.to_string(), None, false)];
         }
@@ -39,8 +44,8 @@ fn rows(d: &Document) -> Vec<(String, Option<Arc<str>>)> {
     d.body.iter().flat_map(|b| if let Block::Table(t) = b { t.rows.clone() } else { vec![] }).map(|r| (r.cells[0].blocks[0].as_para().unwrap().text.to_string(), r.props.extra.clone())).collect()
 }
 
-const DEL: &str = r#"<w:cnfStyle w:val="0"/><w:del w:id="3" w:author="A"/>"#;
-const INS: &str = r#"<w:ins w:id="4" w:author="A"></w:ins><w:cnfStyle w:val="0"/>"#;
+const DEL: &str = r#"<w:del w:id="3" w:author="A"/>"#;
+const INS: &str = r#"<w:ins w:id="4" w:author="A"></w:ins>"#;
 const REST: &str = r#"<w:cnfStyle w:val="0"/>"#;
 
 #[test]
@@ -50,7 +55,9 @@ fn deleted_rows_go_with_whatever_is_in_them() {
     assert_eq!(rows(&resolved(t(), None, true)), [row("0", None), row("2", Some(REST)), row("3", Some(REST))]);
     assert_eq!(rows(&resolved(t(), None, false)), [row("0", None), row("1", Some(REST)), row("3", Some(REST))]);
     // Only the change asked for.
-    assert_eq!(rows(&resolved(t(), Some(3), true)), [row("0", None), row("2", Some(INS)), row("3", Some(REST))]);
+    let d = resolved(t(), Some(3), true);
+    assert_eq!(rows(&d), [row("0", None), row("2", Some(REST)), row("3", Some(REST))]);
+    assert_eq!(d.changes().iter().map(|c| c.id).collect::<Vec<_>>(), [4]);
 }
 
 #[test]

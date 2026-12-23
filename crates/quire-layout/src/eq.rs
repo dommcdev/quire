@@ -379,7 +379,8 @@ fn closing(c: char) -> char {
 
 /// Elements in rows of so many columns, with room between, the whole centred on `axis`.
 fn stack(parts: Vec<Part>, columns: usize, [across, down]: [f32; 2], side: f32, axis: f32) -> Part {
-    let mut widths = vec![0.0f32; columns];
+    // A field can declare far more columns than cells. Empty columns only add spacing.
+    let mut widths = vec![0.0f32; columns.min(parts.len())];
     let mut rows: Vec<Vec<Part>> = Vec::new();
     for (i, part) in parts.into_iter().enumerate() {
         widths[i % columns] = widths[i % columns].max(part.w);
@@ -402,6 +403,7 @@ fn stack(parts: Vec<Part>, columns: usize, [across, down]: [f32; 2], side: f32, 
         }
         y += asc + desc + down;
     }
-    out.w = widths.iter().map(|w| w + across).sum();
+    out.w =
+        widths.iter().map(|w| w + across).sum::<f32>() + (columns - widths.len()) as f32 * across;
     out
 }

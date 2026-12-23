@@ -375,9 +375,10 @@ impl std::fmt::Display for XmlError {
     }
 }
 
-/// A scope of namespace declarations (only pushed for elements that declare namespaces).
+/// Inherited XML settings, pushed where a namespace or xml:space is declared.
 struct Scope {
     depth: usize,
+    preserve_space: bool,
     /// `(declared_prefix_or_empty, resolved_canonical_prefix_if_known)`
     decls: Vec<(String, Option<&'static str>)>,
 }
@@ -421,6 +422,7 @@ fn canonical(prefix: Option<&str>, local: &str, scopes: &[Scope], default_ns: bo
 fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>, depth: usize) -> Result<El, XmlError> {
     let mut decls = Vec::new();
     let mut raw_attrs = Vec::new();
+    let mut space = None;
     for a in e.attributes().with_checks(false) {
         let a = a.map_err(|e| XmlError(e.to_string()))?;
         let key_cow = String::from_utf8_lossy(a.key.as_ref());
@@ -445,11 +447,15 @@ fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>, depth: usize) -> Result<El,
             }
             decls.push((p_owned, cp));
         } else {
+            if key_cow == "xml:space" {
+                space = Some(val == "preserve");
+            }
             raw_attrs.push((key_cow.into_owned(), val));
         }
     }
-    if !decls.is_empty() {
-        scopes.push(Scope { depth, decls });
+    let inherited = scopes.last().is_some_and(|s| s.preserve_space);
+    if !decls.is_empty() || space.is_some() {
+        scopes.push(Scope { depth, decls, preserve_space: space.unwrap_or(inherited) });
     }
     let e_name = e.name();
     let qname = String::from_utf8_lossy(e_name.as_ref());
@@ -458,6 +464,10 @@ fn start_el(e: &BytesStart, scopes: &mut Vec<Scope>, depth: usize) -> Result<El,
         None => (None, qname.as_ref()),
     };
     let name = canonical(p, l, scopes, true);
+    // Word text runs are read separately from their ancestors, including streamed body blocks.
+    if inherited && space.is_none() && matches!(name.as_str(), "w:t" | "w:delText") {
+        raw_attrs.push(("xml:space".into(), "preserve".into()));
+    }
     let attrs = raw_attrs
         .into_iter()
         .map(|(k, v)| {
