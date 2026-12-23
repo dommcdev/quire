@@ -865,14 +865,13 @@ impl Ctx<'_> {
                     if c.stroke
                         && let Some(l) = part.line
                     {
-                        match quire_layout::geom::outline_dashes(&c.points, c.closed, &part.effects, lw) {
-                            None => draw_poly(s, [px, py], &c.points, c.closed, None, Some((l, lw))),
+                        let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, 1.0, &part.effects) };
+                        match quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw) {
+                            None => draw_poly(s, [px, py], &points, c.closed, None, Some((l, lw))),
                             Some(dashes) => dashes.iter().for_each(|seg| draw_poly(s, [px, py], seg, false, None, Some((l, lw)))),
                         }
-                        if !c.closed && (part.effects.head_end != quire_model::ArrowEnd::None || part.effects.tail_end != quire_model::ArrowEnd::None) {
-                            for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                                draw_poly(s, [px, py], &ah.points, ah.closed, (ah.fill && ah.closed).then_some(l), ah.stroke.then_some((l, lw)));
-                            }
+                        for head in heads {
+                            draw_poly(s, [px, py], &head.points, true, Some(l), None);
                         }
                     }
                 }

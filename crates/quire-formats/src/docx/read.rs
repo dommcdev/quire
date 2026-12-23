@@ -2737,7 +2737,8 @@ impl Reader<'_> {
         };
         let parse_arrow = |v: Option<&str>| -> ArrowEnd {
             match v.unwrap_or("").to_ascii_lowercase().as_str() {
-                "block" | "classic" => ArrowEnd::Triangle,
+                "block" => ArrowEnd::Triangle,
+                "classic" => ArrowEnd::Stealth,
                 "open" => ArrowEnd::Open,
                 "diamond" => ArrowEnd::Diamond,
                 "oval" => ArrowEnd::Oval,
@@ -2871,6 +2872,18 @@ impl Reader<'_> {
             } else {
                 0.0
             };
+            let [head_end, tail_end] = ["startarrow", "endarrow"].map(|a| parse_arrow(stroke_el.and_then(|s| s.attr(a))));
+            let arrow_size = |arrow: &str| {
+                let size = |of: &str| match stroke_el.and_then(|s| s.attr(&format!("{arrow}{of}"))) {
+                    Some("short" | "narrow") => 0,
+                    Some("long" | "wide") => 2,
+                    _ => 1,
+                };
+                ArrowSize { len: size("length"), width: size("width") }
+            };
+            // Lines with arrows are at least 1pt wide (measured in Word).
+            let arrows = (head_end, tail_end) != (ArrowEnd::None, ArrowEnd::None);
+            let line_w = if stroked && arrows { line_w.max(1.0) } else { line_w };
 
             let shadow = el.child("v:shadow").and_then(|s| vml_shadow(s, fill.map_or(0xFFFFFF, |f| f >> 8), line_w));
             let (gradient, blend) = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON))).unzip();
@@ -2919,8 +2932,10 @@ impl Reader<'_> {
                 text_path: None,
                 line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
                 dashes: None,
-                head_end: parse_arrow(stroke_el.and_then(|s| s.attr("startarrow"))),
-                tail_end: parse_arrow(stroke_el.and_then(|s| s.attr("endarrow"))),
+                head_end,
+                tail_end,
+                head_size: arrow_size("startarrow"),
+                tail_size: arrow_size("endarrow"),
                 glow: None,
                 shadow,
                 auto_fit_height,
@@ -3096,12 +3111,13 @@ impl Reader<'_> {
             let h = (y2 - y1).abs();
             (w, h, x1.min(x2), y1.min(y2), x2 < x1, y2 < y1)
         } else {
-            let cx = css_emu(&style, "width")?;
-            let cy = css_emu(&style, "height")?;
-            if cx <= 0 || cy <= 0 {
+            // 50pt if it's not given, and the other way from its position on if it's negative
+            // (measured in Word).
+            let [cx, cy] = ["width", "height"].map(|k| css_emu(&style, k).unwrap_or(50 * 12_700));
+            if cx == 0 && cy == 0 {
                 return None;
             }
-            (cx, cy, 0, 0, false, false)
+            (cx.abs(), cy.abs(), cx.min(0), cy.min(0), cx < 0, cy < 0)
         };
         let anchor = vml_anchor(shape, &style, extra_x, extra_y);
         let mut part = build_part(self, shape, [0.0, 0.0, 1.0, 1.0], (units::emu_to_pt(cx), units::emu_to_pt(cy)), flip_h, flip_v);
@@ -3919,6 +3935,16 @@ impl Reader<'_> {
             };
             eff.head_end = arrow("a:headEnd");
             eff.tail_end = arrow("a:tailEnd");
+            let size = |tag: &str| {
+                let of = |k: &str| match ln.child(tag).and_then(|e| e.attr(k)) {
+                    Some("sm") => 0,
+                    Some("lg") => 2,
+                    _ => 1,
+                };
+                ArrowSize { len: of("len"), width: of("w") }
+            };
+            eff.head_size = size("a:headEnd");
+            eff.tail_size = size("a:tailEnd");
         }
         // Effects of its own, even none, replace those of the theme's one-based style; numbers past
         // the last one mean that (measured in Word).

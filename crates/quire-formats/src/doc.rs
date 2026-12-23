@@ -1725,6 +1725,10 @@ impl Ctx<'_> {
         part.fill = shape.fill.filter(|_| !line).map(|c| rgb(c, 0xFFFF_FF00) | (shape.fill_opacity.min(0x10000) * 255 / 0x10000));
         part.line = shape.line.map(|c| rgb(c, 0) | 0xFF);
         part.line_w = shape.line_w as f32 / 12700.0;
+        if (shape.head_end, shape.tail_end) != Default::default() {
+            // Lines with arrows are at least 1pt wide (measured in Word).
+            part.line_w = part.line_w.max(1.0);
+        }
         // Its offset as DrawingML has it (whole EMUs along a direction in 60000ths of a degree), so
         // that saving keeps it exactly.
         let shadow = shape.shadow.map(|(c, opacity, dx, dy)| {
@@ -1734,7 +1738,7 @@ impl Ctx<'_> {
             let color = rgb(c, 0x8080_8000) | (opacity.min(0x10000) * 255 / 0x10000);
             ShapeShadow { outline: shape.line_w >= 19_050, ..ShapeShadow::new(dist * dir.cos(), dist * dir.sin(), color) }
         });
-        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, upright: Upright::WithInsets, ..Default::default() };
+        part.effects = ShapeEffects { shadow, line_dash: shape.dash, head_end: shape.head_end, tail_end: shape.tail_end, head_size: shape.head_size, tail_size: shape.tail_size, upright: Upright::WithInsets, ..Default::default() };
         part.insets = shape.insets.map(|v| v as f32 / 12700.0);
         let (v_align, anchor) = match shape.text_anchor {
             1 | 4 => (VAlign::Center, "ctr"),

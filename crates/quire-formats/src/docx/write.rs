@@ -2111,13 +2111,18 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
     if p.flip_v {
         xfrm.push_str(" flipV=\"1\"");
     }
-    let end = |tag: &str, a: ArrowEnd| match a {
-        ArrowEnd::None => String::new(),
-        ArrowEnd::Triangle => format!("<a:{tag} type=\"triangle\"/>"),
-        ArrowEnd::Stealth => format!("<a:{tag} type=\"stealth\"/>"),
-        ArrowEnd::Open => format!("<a:{tag} type=\"arrow\"/>"),
-        ArrowEnd::Diamond => format!("<a:{tag} type=\"diamond\"/>"),
-        ArrowEnd::Oval => format!("<a:{tag} type=\"oval\"/>"),
+    let end = |tag: &str, a: ArrowEnd, size: ArrowSize| {
+        let kind = match a {
+            ArrowEnd::None => return String::new(),
+            ArrowEnd::Triangle => "triangle",
+            ArrowEnd::Stealth => "stealth",
+            ArrowEnd::Open => "arrow",
+            ArrowEnd::Diamond => "diamond",
+            ArrowEnd::Oval => "oval",
+        };
+        let name = |size: u8| ["sm", "med", "lg"][size.min(2) as usize];
+        let size = if size == ArrowSize::default() { String::new() } else { format!(" w=\"{}\" len=\"{}\"", name(size.width), name(size.len)) };
+        format!("<a:{tag} type=\"{kind}\"{size}/>")
     };
     let ln = match p.line {
         Some(c) => {
@@ -2130,7 +2135,7 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
                 (_, d) => format!("<a:prstDash val=\"{}\"/>", d.name()),
             };
             let w = (p.line_w * 12_700.0).round() as i64;
-            format!("<a:ln w=\"{w}\">{}{dash}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end), end("tailEnd", p.effects.tail_end))
+            format!("<a:ln w=\"{w}\">{}{dash}{}{}</a:ln>", solid(c), end("headEnd", p.effects.head_end, p.effects.head_size), end("tailEnd", p.effects.tail_end, p.effects.tail_size))
         }
         None => "<a:ln><a:noFill/></a:ln>".to_owned(),
     };
