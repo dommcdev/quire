@@ -697,12 +697,13 @@ struct Reader<'a> {
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
-/// part): the theme's minor font at 12pt. Measured in Word.
+/// part): the theme's minor font at 12pt, kerned. Measured in Word.
 fn word_default_chars(theme: &Theme) -> CharProps {
     let font = FontRef::Name(theme.minor_latin.clone());
     CharProps {
         fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
         size: Some(24),
+        kern: Some(2),
         ..Default::default()
     }
 }
@@ -2808,6 +2809,7 @@ impl Reader<'_> {
             }
 
             let effects = ShapeEffects {
+                warp_adj: Vec::new(),
                 gradient,
                 gradient_blend: blend.unwrap_or_default(),
                 text_path: None,
@@ -3816,19 +3818,7 @@ impl Reader<'_> {
     fn dml_geom(sp_pr: Option<&El>) -> Geom {
         let Some(p) = sp_pr else { return Geom::Preset("rect".into(), Vec::new()) };
         if let Some(g) = p.child("a:prstGeom") {
-            let adj: Vec<(Arc<str>, i64)> = g
-                .find("a:avLst")
-                .map(|l| {
-                    l.children_named("a:gd")
-                        .filter_map(|gd| {
-                            let name = gd.attr("name").unwrap_or("");
-                            let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
-                            Some((Arc::from(name), val))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adj);
+            return Geom::Preset(g.attr("prst").unwrap_or("rect").into(), adjust_values(g));
         }
         if let Some(cg) = p.child("a:custGeom") {
             let mut paths = Vec::new();
@@ -3942,12 +3932,11 @@ impl Reader<'_> {
                     Some("b") => VAlign::Bottom,
                     _ => VAlign::Top,
                 };
-                // WordArt warps: plain stretches text to the shape, curved and envelope warps
-                // transform each letter along its curve or envelope.
-                match b.child("a:prstTxWarp").and_then(|w| w.attr("prst")) {
-                    Some("textPlain") => part.fit_text = true,
-                    Some("textNoShape") | None => {}
-                    Some(w) => part.warp = Some(w.into()),
+                if let Some(warp) = b.child("a:prstTxWarp")
+                    && let Some(name) = warp.attr("prst").filter(|w| *w != "textNoShape")
+                {
+                    part.warp = Some(name.into());
+                    part.effects.warp_adj = adjust_values(warp);
                 }
                 part.no_wrap = b.attr("wrap") == Some("none");
                 part.text_rot = match b.attr("vert") {
@@ -4951,6 +4940,15 @@ fn w14_pt(e: &El, key: &str) -> f32 {
 
 fn with_alpha(c: Rgb, alpha: f32) -> u32 {
     (c.0 << 8) | (alpha * 255.0).round() as u32
+}
+
+/// A preset's named adjust values (`a:avLst`).
+fn adjust_values(preset: &El) -> Vec<(Arc<str>, i64)> {
+    let value = |gd: &El| {
+        let val = gd.attr("fmla").and_then(|f| f.strip_prefix("val ")).and_then(|v| v.trim().parse().ok())?;
+        Some((Arc::from(gd.attr("name").unwrap_or("")), val))
+    };
+    preset.find("a:avLst").map(|l| l.children_named("a:gd").filter_map(value).collect()).unwrap_or_default()
 }
 
 /// All of a `w14:shadow`, whose offset and colour are `s`.

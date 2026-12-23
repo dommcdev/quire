@@ -23,6 +23,8 @@ mod presets;
 mod ruby;
 pub mod shape;
 mod table;
+mod warp;
+mod warp_presets;
 
 use std::ops::Range;
 use std::sync::Arc;
