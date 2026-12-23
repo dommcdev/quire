@@ -1525,7 +1525,14 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                         write!(out, "<w:r>{rpr}<w:footnoteRef/></w:r>").ok();
                     } else if let Some(mark) = ctx.doc.footnotes.iter().find(|n| n.id == *id).and_then(|n| n.mark.clone()) {
                         // A custom mark stands in for the number, in the reference's own run.
-                        write!(out, "<w:r>{rpr}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/><w:t xml:space=\"preserve\">{}</w:t></w:r>", escape(&mark)).ok();
+                        let mut run = String::new();
+                        write_text_run(&rpr, &mark, None, &mut run);
+                        let reference = format!("<w:r>{rpr}<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"{id}\"/>");
+                        if run.is_empty() {
+                            write!(out, "{reference}</w:r>").ok();
+                        } else {
+                            out.push_str(&run.replacen(&format!("<w:r>{rpr}"), &reference, 1));
+                        }
                     } else {
                         write!(out, "<w:r>{rpr}<w:footnoteReference w:id=\"{id}\"/></w:r>").ok();
                     }

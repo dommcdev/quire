@@ -2395,8 +2395,9 @@ impl Reader<'_> {
                         // Symbol fonts map into the private use area F0xx.
                         let v = if (0xF000..=0xF0FF).contains(&v) { v - 0xF000 } else { v };
                         let raw = char::from_u32(v).unwrap_or('\u{25A1}');
-                        // A Symbol or Wingdings glyph as the Unicode character it draws.
-                        c.attr("w:font").and_then(|f| quire_model::symbols::symbol_to_unicode(f, raw)).unwrap_or(raw)
+                        // A Symbol or Wingdings glyph as the Unicode character it draws; its blank isn't
+                        // a space to Word, which gives it a line of its font's height.
+                        c.attr("w:font").and_then(|f| quire_model::symbols::symbol_to_unicode(f, raw)).map_or(raw, |c| if c == ' ' { '\u{A0}' } else { c })
                     });
                     if let Some(ch) = ch {
                         match c.attr("w:font") {
@@ -2487,11 +2488,17 @@ impl Reader<'_> {
                 "w:footnoteReference" => {
                     let at = p.len();
                     let id = c.int("w:id").unwrap_or(0) as u32;
-                    p.insert_object(at, Inline::FootnoteRef(id), &props);
-                    // A custom mark follows in this run (a symbol): it stands in for the number.
+                    // A custom mark follows in this run (a symbol): it stands in for the number, in its
+                    // own font.
+                    let mut props = props.clone();
                     if c.attr("w:customMarkFollows").is_some_and(|v| v == "1" || v == "true") {
                         custom_ref = Some(id);
+                        let mark = r.elements().skip_while(|e| !std::ptr::eq(*e, c)).nth(1).filter(|e| e.name == "w:sym");
+                        if let Some(font) = mark.and_then(|m| m.attr("w:font")).filter(|f| quire_model::symbols::is_symbol_font(f)) {
+                            Arc::make_mut(&mut props).fonts = Fonts::all(font);
+                        }
                     }
+                    p.insert_object(at, Inline::FootnoteRef(id), &props);
                 }
                 "w:endnoteReference" => {
                     let at = p.len();
