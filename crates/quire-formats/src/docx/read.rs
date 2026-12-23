@@ -2650,15 +2650,12 @@ fn vml_textpath_warp(spt: i64) -> Option<&'static str> {
             let mut auto_fit_height = false;
 
             let mut text = Vec::new();
-            let mut insets = [7.2, 3.6, 7.2, 3.6];
+            let mut insets = vml_insets("");
             let mut v_align = VAlign::Top;
             let mut text_rot = 0.0;
             if let Some(tb) = el.child("v:textbox") {
                 if let Some(ins) = tb.attr("inset") {
-                    let vals: Vec<f32> = ins.split(',').filter_map(|s| units::parse_length_twips(s.trim()).map(units::twips_to_pt)).collect();
-                    if vals.len() == 4 {
-                        insets = [vals[0], vals[1], vals[2], vals[3]];
-                    }
+                    insets = vml_insets(ins);
                 }
                 let tb_style = parse_css(tb.attr("style"));
                 auto_fit_height = css_get(&tb_style, "mso-fit-shape-to-text")
@@ -4615,4 +4612,27 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u32, u32, u32) {
     let m = l - c / 2.0;
     let ch = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u32;
     (ch(r), ch(g), ch(b))
+}
+
+/// A VML text box's `inset` (left, top, right, bottom in points). A number without a unit is in EMUs,
+/// one left out keeps its default, and spaces and semicolons separate too (measured in Word).
+fn vml_insets(inset: &str) -> [f32; 4] {
+    let mut out = [7.2, 3.6, 7.2, 3.6];
+    let mut side = 0;
+    for part in inset.split([',', ';']) {
+        if part.trim().is_empty() {
+            side += 1;
+        }
+        for v in part.split_whitespace() {
+            let pt = match v.parse::<f32>() {
+                Ok(emu) => Some(emu / 12700.0),
+                Err(_) => units::parse_length_twips(v).map(units::twips_to_pt),
+            };
+            if let (Some(pt), Some(o)) = (pt, out.get_mut(side)) {
+                *o = pt;
+                side += 1;
+            }
+        }
+    }
+    out
 }
