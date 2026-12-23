@@ -749,6 +749,7 @@ pub enum AnchorRel {
     /// `EndMargin` on odd pages and `StartMargin` on even ones.
     OutsideMargin,
     Column,
+    /// Across the page, the character the anchor is at.
     Paragraph,
     /// The top of the line the anchor is in.
     Line,
