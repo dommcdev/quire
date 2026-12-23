@@ -247,7 +247,7 @@ pub(crate) fn unwrapped_width(eng: &mut Engine, doc: &Document, blocks: &[Block]
 pub(crate) fn text_box(part: &ShapePart, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
     let [rx, ry, rw, rh] = part.rect;
     let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
-    if let Some([l, t, r, b]) = crate::geom::preset_text_rect(&part.geom, pw, ph) {
+    if let Some([l, t, r, b]) = crate::geom::text_rect(part, pw, ph) {
         px += l * pw;
         py += t * ph;
         pw *= r - l;
