@@ -755,13 +755,16 @@ impl Ctx<'_> {
             }
         }
         for t in text {
-            if t.upright() {
-                self.items(s, &t.items);
-                continue;
-            }
-            let clip = t.clip.then(|| Rect::from_xywh(*x, *y, *w, *h).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() })).flatten();
+            let clip = t.window([*x, *y, *w, *h]).and_then(|[x, y, w, h]| Rect::from_xywh(x, y, w, h)).and_then(|r| { let mut pb = PathBuilder::new(); pb.push_rect(r); pb.finish() });
             if let Some(c) = &clip {
                 s.push_clip_path(c, &FillRule::NonZero);
+            }
+            if t.upright() {
+                self.items(s, &t.items);
+                if clip.is_some() {
+                    s.pop();
+                }
+                continue;
             }
             // Turned and stretched about the part's centre.
             for tr in [Transform::from_translate(t.cx, t.cy), Transform::from_rotate(t.rot), Transform::from_scale(t.scale[0], t.scale[1]), Transform::from_translate(-t.cx, -t.cy)] {

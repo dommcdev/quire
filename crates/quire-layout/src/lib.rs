@@ -6,6 +6,7 @@
 pub mod fields;
 pub mod fonts;
 mod flow;
+mod linked;
 pub mod geom;
 pub mod halo;
 pub mod math;
@@ -141,9 +142,18 @@ pub struct ShapeText {
     pub scale: [f32; 2],
     /// Cut off at the shape's box (a turned table cell's text).
     pub clip: bool,
+    /// Where on the page it's cut off at the bottom: the text box's inset (measured in Word).
+    pub bottom: Option<f32>,
 }
 
 impl ShapeText {
+    /// The part of the page it shows in, in a shape's box (left, top, width, height).
+    pub fn window(&self, [x, y, w, h]: [f32; 4]) -> Option<[f32; 4]> {
+        // (Only the bottom counts: text may stick out of the sides.)
+        let above = |b: f32| [x - 2000.0, b - 4000.0, w + 4000.0, 4000.0];
+        if self.clip { Some([x, y, w, h]) } else { self.bottom.map(above) }
+    }
+
     /// Whether it's drawn as laid out.
     pub fn upright(&self) -> bool {
         self.rot.rem_euclid(360.0).abs() < 0.01 && self.scale == [1.0, 1.0]
@@ -675,6 +685,7 @@ pub struct Engine {
     pub(crate) hide_mark: bool,
     /// Width of the page's column around what is being laid out, whatever cell or box it's in.
     pub(crate) column: f32,
+    pub(crate) chains: Arc<linked::Chains>,
 }
 
 impl Default for Engine {
@@ -686,6 +697,7 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Engine {
         Engine {
+            chains: Default::default(),
             joined: None,
             shaper: Shaper::new(),
             shaped: FxHashMap::default(),
@@ -895,6 +907,7 @@ impl Engine {
         self.last_shaped = 0;
         let has_each_page = self.prepare_note_labels(doc);
         self.field_state.prepare(doc);
+        self.chains = Arc::new(linked::Chains::of(doc));
         let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
         let need_pageref_pass = self.field_state.has_pageref && pageless_w.is_none();
         let need_fn_pass = has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() && self.apply_each_page_footnotes(doc, &out);
