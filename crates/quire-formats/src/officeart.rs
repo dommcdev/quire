@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use quire_model::{ArrowEnd, Geom, LineDash};
+use quire_model::{ArrowEnd, ArrowSize, Geom, LineDash};
 
 /// One OfficeArt record: version, instance, type and body.
 #[derive(Clone, Copy)]
@@ -216,6 +216,8 @@ pub struct Shape {
     pub shadow: Option<(u32, u32, i32, i32)>,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
+    pub head_size: ArrowSize,
+    pub tail_size: ArrowSize,
     /// Clockwise rotation in degrees, and mirroring before it.
     pub rot: f32,
     pub flip_h: bool,
@@ -498,6 +500,10 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x01CE => s.dash = dash(v),
                                     0x01D0 => s.head_end = arrow(v),
                                     0x01D1 => s.tail_end = arrow(v),
+                                    0x01D2 => s.head_size.width = v.min(2) as u8,
+                                    0x01D3 => s.head_size.len = v.min(2) as u8,
+                                    0x01D4 => s.tail_size.width = v.min(2) as u8,
+                                    0x01D5 => s.tail_size.len = v.min(2) as u8,
                                     0x03BF => {
                                         if v & 0x0002_0000 != 0 {
                                             s.hidden = v & 0x02 != 0;

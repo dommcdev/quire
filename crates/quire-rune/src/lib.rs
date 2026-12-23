@@ -601,22 +601,17 @@ fn drawing_els(host: &dyn Host, d: &Drawing, x: f32, y: f32, w: f32, h: f32, k: 
                 if c.stroke
                     && let Some(l) = part.line
                 {
-                    match quire_layout::geom::outline_dashes(&c.points, c.closed, &part.effects, lw) {
-                        None => sh = sh.stroke_with(c.points.clone(), c.closed, lw, rune::LineCap::Butt, rgba(l)),
+                    let (points, heads) = if c.closed { (c.points, Vec::new()) } else { quire_layout::geom::arrowed(&c.points, lw, k, &part.effects) };
+                    match quire_layout::geom::outline_dashes(&points, c.closed, &part.effects, lw) {
+                        None => sh = sh.stroke_with(points, c.closed, lw, rune::LineCap::Butt, rgba(l)),
                         Some(dashes) => {
                             for seg in dashes {
                                 sh = sh.stroke_with(seg, false, lw, rune::LineCap::Butt, rgba(l));
                             }
                         }
                     }
-                    if !c.closed && (part.effects.head_end != ArrowEnd::None || part.effects.tail_end != ArrowEnd::None) {
-                        for ah in quire_layout::geom::arrow_heads(&c.points, lw, part.effects.head_end, part.effects.tail_end) {
-                            if ah.fill && ah.closed {
-                                sh = sh.fill(ah.points, rgba(l));
-                            } else if ah.stroke {
-                                sh = sh.stroke_with(ah.points, ah.closed, lw, rune::LineCap::Butt, rgba(l));
-                            }
-                        }
+                    for head in heads {
+                        sh = sh.fill(head.points, rgba(l));
                     }
                 }
             }

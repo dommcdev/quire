@@ -937,104 +937,70 @@ fn dash_by(pts: &[[f32; 2]], closed: bool, pattern: &[f32], w: f32) -> Vec<Vec<[
     out
 }
 
-/// Generates arrow head contours for open polylines (`head` at start, `tail` at end).
+/// The heads of an open line with arrows of medium size, see [`arrowed`].
 pub fn arrow_heads(pts: &[[f32; 2]], line_w: f32, head: ArrowEnd, tail: ArrowEnd) -> Vec<Contour> {
-    if pts.len() < 2 {
-        return Vec::new();
+    arrowed(pts, line_w, 1.0, &ShapeEffects { head_end: head, tail_end: tail, ..Default::default() }).1
+}
+
+/// What's left of an open line under its arrow heads, `head` at its start and `tail` at its end, and
+/// their shapes. Heads are 2, 3 or 5 times as long and wide as the line, which counts as at least
+/// 2pt wide (`pt` is the length of a point; all measured in Word).
+pub fn arrowed(pts: &[[f32; 2]], line_w: f32, pt: f32, effects: &ShapeEffects) -> (Vec<[f32; 2]>, Vec<Contour>) {
+    let mut line = pts.to_vec();
+    let mut heads = Vec::new();
+    for (kind, size) in [(effects.tail_end, effects.tail_size), (effects.head_end, effects.head_size)] {
+        line.reverse();
+        if let Some((cut, points)) = arrow_head(&line, line_w, line_w.max(2.0 * pt), kind, size) {
+            heads.push(Contour { points, closed: true, fill: true, stroke: false, fill_mod: FillMod::Norm });
+            // (A longer head than the line leaves nothing of it.)
+            let mut left = cut;
+            while let [a, b, ..] = line[..] {
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                if len > left {
+                    line[0] = [a[0] + (b[0] - a[0]) * left / len, a[1] + (b[1] - a[1]) * left / len];
+                    break;
+                }
+                left -= len;
+                line.remove(0);
+            }
+        }
     }
-    let mut out = Vec::new();
-    let sz = (line_w * 4.0).clamp(4.0, 24.0);
-    let mut add = |tip: [f32; 2], from: [f32; 2], kind: ArrowEnd| {
-        if kind == ArrowEnd::None {
-            return;
+    (line, heads)
+}
+
+/// The head at the start of a line, and how much of the line it takes the place of.
+fn arrow_head(line: &[[f32; 2]], line_w: f32, unit: f32, kind: ArrowEnd, size: ArrowSize) -> Option<(f32, Vec<[f32; 2]>)> {
+    let tip = *line.first()?;
+    let from = line.iter().find(|p| (p[0] - tip[0]).hypot(p[1] - tip[1]) > 1e-4)?;
+    let d = (from[0] - tip[0]).hypot(from[1] - tip[1]);
+    let (ux, uy) = ((from[0] - tip[0]) / d, (from[1] - tip[1]) / d);
+    // A point so far along the line and beside it.
+    let at = |x: f32, y: f32| [tip[0] + ux * x - uy * y, tip[1] + uy * x + ux * y];
+    let of = |size: u8, [small, medium, large]: [f32; 3]| unit * [small, medium, large][size.min(2) as usize];
+    let (len, half) = (of(size.len, [2.0, 3.0, 5.0]), of(size.width, [1.0, 1.5, 2.5]));
+    let round = |x: f32, y: f32, rx: f32, ry: f32, from: f32, to: f32| ellipse_pts(x, y, rx, ry, from, to, 24).into_iter().map(|[x, y]| at(x, y)).collect::<Vec<_>>();
+    Some(match kind {
+        ArrowEnd::None => return None,
+        ArrowEnd::Triangle => (len - unit / 2.0, vec![at(0.0, 0.0), at(len, half), at(len, -half)]),
+        ArrowEnd::Stealth => {
+            let notch = len - unit * [1.0, 1.0, 2.0][size.len.min(2) as usize];
+            (notch, vec![at(0.0, 0.0), at(len, half), at(notch, 0.0), at(len, -half)])
         }
-        let (dx, dy) = (tip[0] - from[0], tip[1] - from[1]);
-        let len = dx.hypot(dy);
-        if len < 1e-4 {
-            return;
+        // Two strokes as wide as the line, with round ends, whose outer edges meet at the tip.
+        ArrowEnd::Open => {
+            let (len, half) = (of(size.len, [2.0, 3.0, 4.5]), of(size.width, [1.25, 1.75, 2.5]));
+            let turn = half.atan2(len);
+            let r = line_w / 2.0;
+            let apex = r / turn.sin();
+            let end = std::f32::consts::FRAC_PI_2 + turn;
+            let mut points = vec![at(0.0, 0.0)];
+            points.extend(round(apex + len, half, r, r, end, end - std::f32::consts::PI));
+            points.push(at(2.0 * apex, 0.0));
+            points.extend(round(apex + len, -half, r, r, std::f32::consts::PI - end, -end));
+            (apex, points)
         }
-        let (ux, uy) = (dx / len, dy / len);
-        let (px, py) = (-uy, ux);
-        match kind {
-            ArrowEnd::Triangle => {
-                let b = [tip[0] - ux * sz, tip[1] - uy * sz];
-                let hw = sz * 0.55;
-                out.push(Contour {
-                    points: vec![
-                        tip,
-                        [b[0] + px * hw, b[1] + py * hw],
-                        [b[0] - px * hw, b[1] - py * hw],
-                    ],
-                    closed: true,
-                    fill: true,
-                    stroke: false,
-                    fill_mod: FillMod::Norm,
-                });
-            }
-            ArrowEnd::Stealth => {
-                let b = [tip[0] - ux * sz * 1.15, tip[1] - uy * sz * 1.15];
-                let notch = [tip[0] - ux * sz * 0.72, tip[1] - uy * sz * 0.72];
-                let hw = sz * 0.55;
-                out.push(Contour {
-                    points: vec![
-                        tip,
-                        [b[0] + px * hw, b[1] + py * hw],
-                        notch,
-                        [b[0] - px * hw, b[1] - py * hw],
-                    ],
-                    closed: true,
-                    fill: true,
-                    stroke: false,
-                    fill_mod: FillMod::Norm,
-                });
-            }
-            ArrowEnd::Open => {
-                let b = [tip[0] - ux * sz, tip[1] - uy * sz];
-                let hw = sz * 0.55;
-                out.push(Contour {
-                    points: vec![
-                        [b[0] + px * hw, b[1] + py * hw],
-                        tip,
-                        [b[0] - px * hw, b[1] - py * hw],
-                    ],
-                    closed: false,
-                    fill: false,
-                    stroke: true,
-                    fill_mod: FillMod::Norm,
-                });
-            }
-            ArrowEnd::Diamond => {
-                let c = [tip[0] - ux * sz * 0.5, tip[1] - uy * sz * 0.5];
-                let b = [tip[0] - ux * sz, tip[1] - uy * sz];
-                let hw = sz * 0.5;
-                out.push(Contour {
-                    points: vec![
-                        tip,
-                        [c[0] + px * hw, c[1] + py * hw],
-                        b,
-                        [c[0] - px * hw, c[1] - py * hw],
-                    ],
-                    closed: true,
-                    fill: true,
-                    stroke: false,
-                    fill_mod: FillMod::Norm,
-                });
-            }
-            ArrowEnd::Oval => {
-                let r = sz * 0.42;
-                let c = [tip[0] - ux * r, tip[1] - uy * r];
-                out.push(Contour {
-                    points: ellipse_pts(c[0], c[1], r, r, 0.0, std::f32::consts::TAU, 16),
-                    closed: true,
-                    fill: true,
-                    stroke: false,
-                    fill_mod: FillMod::Norm,
-                });
-            }
-            ArrowEnd::None => {}
-        }
-    };
-    add(pts[0], pts[1], head);
-    add(pts[pts.len() - 1], pts[pts.len() - 2], tail);
-    out
+        // Around the end of the line.
+        ArrowEnd::Diamond => (0.0, vec![at(-len / 2.0, 0.0), at(0.0, half), at(len / 2.0, 0.0), at(0.0, -half)]),
+        ArrowEnd::Oval => (0.0, round(0.0, 0.0, len / 2.0, half, 0.0, std::f32::consts::TAU)),
+    })
 }

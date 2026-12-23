@@ -208,6 +208,8 @@ pub struct ShapeEffects {
     pub dashes: Option<Arc<[f32]>>,
     pub head_end: ArrowEnd,
     pub tail_end: ArrowEnd,
+    pub head_size: ArrowSize,
+    pub tail_size: ArrowSize,
     pub shadow: Option<ShapeShadow>,
     /// Glow (`a:glow`): its radius in points and its colour (`0xRRGGBBAA`).
     pub glow: Option<(f32, u32)>,
@@ -385,6 +387,19 @@ pub enum ArrowEnd {
     Open,
     Diamond,
     Oval,
+}
+
+/// How long and wide an arrow head is: 0 (small), 1 (medium) or 2 (large).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArrowSize {
+    pub len: u8,
+    pub width: u8,
+}
+
+impl Default for ArrowSize {
+    fn default() -> Self {
+        ArrowSize { len: 1, width: 1 }
+    }
 }
 
 /// DrawingML outer drop shadow (`a:outerShdw`).
