@@ -48,3 +48,32 @@ fn larger_runs_count_for_their_ink() {
     near(height(11, Some(20), &|r| format!("<m:sSub><m:e>{}</m:e><m:sub>{}</m:sub></m:sSub>", r("x"), r("1"))), 16.72, "a subscript");
     near(height(11, Some(20), &|r| format!("<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>", r("x"), r("2"))), 20.92, "a superscript");
 }
+
+fn fraction(kind: &str, num: String, den: String) -> String {
+    format!("<m:f><m:fPr><m:type m:val=\"{kind}\"/></m:fPr><m:num>{num}</m:num><m:den>{den}</m:den></m:f>")
+}
+
+fn root(e: String) -> String {
+    format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{e}</m:e></m:rad>")
+}
+
+#[test]
+fn fences_come_in_sizes() {
+    let fence = |e: String| format!("<m:d><m:e>{e}</m:e></m:d>");
+    near(height(20, None, &|r| fence(array(&[r("a"), r("b"), r("a")]))), 59.44, "three rows");
+    near(height(20, None, &|r| fence(fraction("bar", r("x"), r("y")))), 46.0, "a fraction");
+}
+
+#[test]
+fn root_signs_come_in_sizes() {
+    near(height(20, None, &|r| root(r("z"))), 25.6, "a small letter");
+    near(height(20, None, &|r| root(r("y"))), 29.08, "a letter with a descender");
+    near(height(20, None, &|r| root(fraction("bar", r("a"), r("b")))), 48.91, "a fraction");
+    near(height(20, None, &|r| root(fraction("bar", r("x"), r("y")))), 70.84, "a fraction with a descender");
+}
+
+#[test]
+fn fractions_in_fractions_are_compact() {
+    near(height(20, None, &|r| fraction("bar", fraction("bar", r("a"), r("b")), r("b"))), 56.92, "above");
+    near(height(20, None, &|r| fraction("bar", r("a"), fraction("bar", r("a"), r("b")))), 56.59, "below");
+}
