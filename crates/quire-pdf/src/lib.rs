@@ -340,6 +340,28 @@ impl Ctx<'_> {
                         }
                     }
                 }
+                for m in quire_layout::emphasis_marks(&pl, f) {
+                    let mut pb = PathBuilder::new();
+                    for (i, p) in m.points.iter().enumerate() {
+                        let (px, py) = (pp.x + p[0], baseline + p[1]);
+                        if i == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
+                    }
+                    pb.close();
+                    let Some(path) = pb.finish() else { continue };
+                    let paint = color(st.color).into();
+                    match m.stroke {
+                        Some(width) => {
+                            s.set_fill(None);
+                            s.set_stroke(Some(Stroke { paint, width, ..Default::default() }));
+                        }
+                        None => {
+                            s.set_stroke(None);
+                            s.set_fill(Some(Fill { paint, ..Default::default() }));
+                        }
+                    }
+                    s.draw_path(&path);
+                    s.set_stroke(None);
+                }
                 if st.strike || st.dstrike {
                     let sy = baseline - st.shift - st.size * 0.28;
                     fill_rect(s, x, sy, f.w, thick, st.color);

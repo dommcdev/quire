@@ -99,6 +99,10 @@ pub struct DrawStyle {
     /// Character border (`w:bdr`) boxed around the text.
     pub border: Option<Border>,
     pub border_shadow: bool,
+    /// Marks over or under the letters (`w:em`).
+    pub emphasis: Emphasis,
+    /// Circles over the letters come from the theme's Korean font, which has them higher.
+    pub high_circles: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,6 +506,8 @@ impl Shaper {
             leader_adv: [size * 0.28, size * 0.33, size * 0.55, size * 0.28],
             border: c.border.filter(|b| b.style != BorderStyle::None),
             border_shadow: c.border_shadow == Some(true),
+            emphasis: c.emphasis.unwrap_or_default(),
+            high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
         };
         (style, full)
     }

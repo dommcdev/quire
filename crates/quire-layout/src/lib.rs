@@ -76,12 +76,31 @@ pub enum Item {
     Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb },
     /// A border segment.
     Line { x: f32, y: f32, w: f32, h: f32, color: Rgb, style: BorderStyle },
-    /// A floating image positioned on the page.
-    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool },
+    /// A floating image positioned on the page, in front of the text or not, at its height among
+    /// the objects there.
+    Image { x: f32, y: f32, w: f32, h: f32, media: Arc<str>, crop: [f32; 4], adjust: ImageAdjust, src: Option<Pos>, front: bool, height: u32 },
     /// A drawing (shapes, text boxes): its box, and its text laid out on the page.
-    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool },
+    Shape { x: f32, y: f32, w: f32, h: f32, drawing: Arc<Drawing>, text: Vec<ShapeText>, src: Option<Pos>, front: bool, height: u32 },
     /// Standalone margin text (e.g. line numbers), positioned by left edge and baseline.
     Label { x: f32, baseline: f32, text: Arc<str>, style: DrawStyle },
+}
+
+/// Puts the floating objects among `items` in the order of their heights, each in the place of
+/// another; those of the same height stay as they are (measured in Word).
+fn stack_objects(items: &mut [Item]) {
+    let key = |it: &Item| match it {
+        Item::Image { front, height, .. } | Item::Shape { front, height, .. } => Some((*front, *height)),
+        _ => None,
+    };
+    if items.iter().filter_map(key).is_sorted() {
+        return;
+    }
+    let at: Vec<usize> = (0..items.len()).filter(|&i| key(&items[i]).is_some()).collect();
+    let mut objects: Vec<Item> = at.iter().map(|&i| items[i].clone()).collect();
+    objects.sort_by_key(key);
+    for (i, it) in at.into_iter().zip(objects) {
+        items[i] = it;
+    }
 }
 
 /// Where an image is drawn: page and box (page points), and whether it floats.
@@ -322,6 +341,46 @@ pub fn underline_spans(pl: &ParaLayout, f: &Frag, style: Underline) -> Vec<(f32,
         out.push((a, b - a));
     }
     out
+}
+
+/// A mark over or under a letter, around the middle of the letter's baseline: a closed outline,
+/// filled, or stroked at a width.
+pub struct EmphasisMark {
+    pub points: Vec<[f32; 2]>,
+    pub stroke: Option<f32>,
+}
+
+/// The emphasis marks of a fragment's letters (spaces have none), from the paragraph's left edge
+/// and the line's baseline. Their places and sizes are those of the characters Word draws.
+pub fn emphasis_marks(pl: &ParaLayout, f: &Frag) -> Vec<EmphasisMark> {
+    /// The ideographic comma, in ems from the middle of the letter.
+    const COMMA: [[f32; 2]; 15] = [[-0.077, 1.140], [-0.056, 1.140], [-0.004, 1.123], [0.058, 1.082], [0.110, 1.032], [0.142, 0.987], [0.145, 0.954], [0.131, 0.923], [0.107, 0.913], [0.083, 0.923], [0.069, 0.943], [0.048, 0.987], [0.013, 1.042], [-0.029, 1.089], [-0.073, 1.130]];
+    let st = &pl.shaped.styles[f.style as usize];
+    // Height over the baseline, radius and stroke of round marks, in ems.
+    let (y, r, stroke) = match st.emphasis {
+        quire_model::Emphasis::None => return Vec::new(),
+        quire_model::Emphasis::Dot => (1.072, 0.057, None),
+        quire_model::Emphasis::Circle if st.high_circles => (1.067, 0.076, Some(0.043)),
+        quire_model::Emphasis::Circle => (0.944, 0.078, Some(0.03)),
+        quire_model::Emphasis::UnderDot => (-0.31, 0.065, None),
+        quire_model::Emphasis::Comma => (0.0, 0.0, None),
+    };
+    let shape: Vec<[f32; 2]> = if st.emphasis == quire_model::Emphasis::Comma {
+        COMMA.into()
+    } else {
+        (0..24).map(|i| (i as f32 * std::f32::consts::TAU / 24.0).sin_cos()).map(|(sin, cos)| [r * cos, y + r * sin]).collect()
+    };
+    let Some(line) = pl.lines.get(f.line as usize) else { return Vec::new() };
+    let letters = line.clusters.clone().map(|k| k as usize).filter(|&k| {
+        let c = &pl.shaped.clusters[k];
+        c.kind == Kind::Text && c.start >= f.bytes.start && c.end <= f.bytes.end && c.adv > 0.0
+    });
+    letters
+        .map(|k| {
+            let x = pl.xs[k] + pl.advs[k] / 2.0;
+            EmphasisMark { points: shape.iter().map(|p| [x + p[0] * st.size * st.scale_x, -st.shift - p[1] * st.size]).collect(), stroke: stroke.map(|w| w * st.size) }
+        })
+        .collect()
 }
 
 /// Points of a wavy underline along `[x, x + w]` centred vertically on `y`.
@@ -683,6 +742,9 @@ pub struct Engine {
     pub(crate) in_cell: bool,
     /// The innermost table around what is being laid out has fixed column widths.
     pub(crate) fixed_columns: bool,
+    /// Collects the objects in the row being laid out that are placed on the page, not in their
+    /// cell, for a table that has text around it.
+    pub(crate) outside: Option<Vec<flow::Outside>>,
     /// The cell about to be laid out leaves out its last paragraph's mark (`w:hideMark`).
     pub(crate) hide_mark: bool,
     /// Width of the page's column around what is being laid out, whatever cell or box it's in.
@@ -712,6 +774,7 @@ impl Engine {
             last_shaped: 0,
             in_cell: false,
             fixed_columns: false,
+            outside: None,
             hide_mark: false,
             column: 0.0,
         }
@@ -916,6 +979,10 @@ impl Engine {
         if need_pageref_pass || need_fn_pass {
             self.generation += 1;
             out = flow::layout_document(self, doc, pageless_w, max_pages);
+        }
+        for page in &mut out.pages {
+            stack_objects(&mut page.items);
+            stack_objects(&mut page.hf_items);
         }
         // Only prune caches on full layouts so incremental passes never evict later pages.
         if max_pages.is_none() {

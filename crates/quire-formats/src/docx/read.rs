@@ -17,8 +17,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), fill_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new() };
 
+    r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
     // Theme first: fonts and colours resolve through it. Without a theme part Word's own theme
     // applies, whose fonts are Aptos Display and Aptos.
@@ -29,6 +30,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         r.theme = read_theme(&x);
         r.fill_styles = x.find("a:fillStyleLst").cloned();
+        // Office 2007's line style shades the grey that charts give it (measured in Word).
+        if let Some(l) = x.find("a:lnStyleLst").and_then(|l| l.child("a:ln")) {
+            let color = if l.find("a:shade").is_some() { 0x868686FF } else { 0x000000FF };
+            r.chart_line = Some((color, l.int("w").map_or(0.5, |w| w as f32 / 12_700.0)));
+        }
     }
     doc.theme = Arc::new(r.theme.clone());
     if let Some(t) = r.target_of_type(REL_STYLES)
@@ -537,6 +543,10 @@ struct Reader<'a> {
     hf_parts: HashMap<String, u32>,
     theme: Theme,
     fill_styles: Option<El>,
+    /// The line of a chart's parts that have none of their own, by the theme.
+    chart_line: Option<(u32, f32)>,
+    /// Written by Word 2007, whose charts leave out other defaults.
+    word_2007: bool,
     /// The tracked change (`w:ins`/`w:del`) runs being read are inside.
     cur_rev: Option<Arc<Revision>>,
     /// The note id when reading `footnotes.xml` or `endnotes.xml`.
@@ -903,7 +913,7 @@ impl Reader<'_> {
         let mut c = CharProps::default();
         const KNOWN: &[&str] = &[
             "w:rStyle", "w:rFonts", "w:b", "w:i", "w:u", "w:strike", "w:dstrike", "w:caps", "w:smallCaps", "w:vanish",
-            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
+            "w:outline", "w:shadow", "w:emboss", "w:imprint", "w:em", "w:rtl", "w:vertAlign", "w:color", "w:highlight", "w:shd", "w:spacing", "w:w", "w:kern",
             "w:position", "w:sz", "w:lang", "w:bCs", "w:iCs", "w:szCs", "w:ins", "w:del", "w:moveFrom", "w:moveTo", "w:rPrChange",
         ];
         for e in rpr.elements() {
@@ -946,6 +956,7 @@ impl Reader<'_> {
                 "w:outline" => c.outline = Some(e.on()),
                 "w:shadow" => c.shadow = Some(e.on()),
                 "w:emboss" => c.emboss = Some(e.on()),
+                "w:em" => c.emphasis = e.val().map(Emphasis::from_ooxml),
                 "w:imprint" => c.imprint = Some(e.on()),
                 "w:rtl" => c.rtl = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
@@ -2189,6 +2200,7 @@ impl Reader<'_> {
                 wrap,
                 wrap_side,
                 behind: get("z-index").is_some_and(|z| z.starts_with('-')),
+                height: vml_height(get("z-index")),
                 x: len("margin-left").or(len("left")).unwrap_or(0),
                 y: len("margin-top").or(len("top")).unwrap_or(0),
                 rel_x: rel("mso-position-horizontal-relative", AnchorRel::Column),
@@ -2508,6 +2520,8 @@ impl Reader<'_> {
                     let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.16667).clamp(0.0, 0.5);
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
+                // A text box, whose type has the outline of a rectangle.
+                _ if el.attr("path").is_none() && this.vml_spt(el) == Some(202) => Geom::Preset("rect".into(), Vec::new()),
                 _ => {
                     let st = Self::vml_type(el).and_then(|id| this.vml_types.get(id));
                     vml_path(el, st).unwrap_or_else(|| {
@@ -2637,7 +2651,7 @@ impl Reader<'_> {
                 insets,
                 v_align,
                 fit_text: false,
-                no_wrap: false,
+                no_wrap: css_get(&style, "mso-wrap-style") == Some("none"),
                 text_rot,
                 warp: None,
                 effects,
@@ -2782,8 +2796,8 @@ impl Reader<'_> {
         let (cx, cy, extra_x, extra_y, flip_h, flip_v) = if shape.name == "v:line" {
             let (x1, y1) = shape.attr("from").and_then(parse_pair_emu).unwrap_or((0, 0));
             let (x2, y2) = shape.attr("to").and_then(parse_pair_emu)?;
-            let w = (x2 - x1).abs().max(12_700);
-            let h = (y2 - y1).abs().max(12_700);
+            let w = (x2 - x1).abs();
+            let h = (y2 - y1).abs();
             (w, h, x1.min(x2), y1.min(y2), x2 < x1, y2 < y1)
         } else {
             let cx = css_emu(&style, "width")?;
@@ -3106,7 +3120,8 @@ impl Reader<'_> {
             let fits = container.find_outside("a:spAutoFit", "w:txbxContent").is_some()
                 && container.find_outside("wps:bodyPr", "w:txbxContent").and_then(|b| b.attr("vert")).is_none_or(|v| v == "horz");
             let rel_size = [rel("wp14:sizeRelH", "wp14:pctWidth"), rel("wp14:sizeRelV", "wp14:pctHeight").filter(|_| !fits)];
-            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
+            let height = container.attr("relativeHeight").and_then(|v| v.trim().parse().ok()).map_or(Anchor::HEIGHT, Anchor::drawing_height);
+            Anchor { wrap, wrap_side, behind: container.attr("behindDoc").is_some_and(|v| v == "1"), height, x, y, rel_x, rel_y, align_x, align_y, dist, wrap_polygon, allow_overlap, layout_in_cell, rel_size }
         })
     }
 
@@ -3801,12 +3816,13 @@ impl Reader<'_> {
                     std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                 let color = |e: &El| self.dml_color(e, None);
                 out.extend(
-                    super::chart::chart_parts(
+                    super::chart::themed_chart_parts(
                         &cs,
                         units::emu_to_pt(ex as i64),
                         units::emu_to_pt(ey as i64),
                         &color,
                         accents,
+                        self.chart_line, self.word_2007,
                     )
                     .into_iter()
                     .map(|mut part| {
@@ -3887,7 +3903,7 @@ impl Reader<'_> {
                     if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
-                        parts.extend(super::chart::chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents));
+                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, self.chart_line, self.word_2007));
                         chart_data = super::chart::extract_chart_data(&cs, path);
                     }
                 }
@@ -4030,6 +4046,7 @@ fn vml_anchor(el: &El, style: &[(String, String)], extra_x: i64, extra_y: i64) -
         wrap,
         wrap_side,
         behind: css_get(style, "z-index").is_some_and(|z| z.starts_with('-')),
+            height: vml_height(css_get(style, "z-index")),
         x: css_emu(style, "margin-left").or_else(|| css_emu(style, "left")).unwrap_or(0) + extra_x,
         y: css_emu(style, "margin-top").or_else(|| css_emu(style, "top")).unwrap_or(0) + extra_y,
         rel_x: rel("mso-position-horizontal-relative", "anchorx", AnchorRel::Column),
@@ -4703,4 +4720,9 @@ fn vml_insets(inset: &str) -> [f32; 4] {
 /// Word).
 fn cell_shading(shd: &El) -> Option<Option<Rgb>> {
     (shd.val() != Some("nil")).then(|| shd.attr("w:fill").filter(|f| *f != "auto").and_then(Rgb::from_hex))
+}
+
+/// The height of a VML shape in the stack; one that doesn't say is at 0.
+fn vml_height(z: Option<&str>) -> u32 {
+    Anchor::vml_height(z.and_then(|z| z.trim().parse().ok()).unwrap_or(0))
 }

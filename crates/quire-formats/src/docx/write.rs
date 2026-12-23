@@ -195,6 +195,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         };
         k.push(("w:vertAlign", format!("<w:vertAlign w:val=\"{v}\"/>")));
     }
+    if let Some(e) = c.emphasis {
+        k.push(("w:em", format!("<w:em w:val=\"{}\"/>", e.ooxml())));
+    }
     if let Some(l) = &c.lang {
         k.push(("w:lang", format!("<w:lang w:val=\"{}\"/>", escape(l))));
     }
@@ -972,7 +975,7 @@ fn anchor_xml(a: &Anchor, id: u32, graphic: &str) -> String {
         a.dist[1],
         a.dist[2],
         a.dist[3],
-        251_659_264 + id,
+        if a.height == Anchor::HEIGHT { 251_659_264 + id } else { a.relative_height() },
         if a.behind { 1 } else { 0 },
         if a.layout_in_cell { 1 } else { 0 },
         if a.allow_overlap { 1 } else { 0 },

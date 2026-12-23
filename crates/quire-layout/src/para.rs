@@ -947,6 +947,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // The room above and below a character border's box; one opening with a space takes none
         // (measured in Word).
         let mut box_room = 0.0;
+        // Whether emphasis marks go over, under its letters.
+        let mut marks = [false; 2];
         // What sizes the text of a line with nothing but objects and whitespace.
         let mut obj_text = 0.0f32;
         let (mut blanks, mut blanks_before_obj, mut line_end) = (0.0f32, 0.0f32, 0.0f32);
@@ -988,6 +990,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     _ => {}
                 }
+            }
+            match shaped.styles[c.style as usize].emphasis {
+                _ if c.kind != Kind::Text => {}
+                Emphasis::None => {}
+                Emphasis::UnderDot => marks[1] = true,
+                _ => marks[0] = true,
             }
             text_asc = text_asc.max(c.ascent + box_room);
             text_desc = text_desc.max(c.descent + box_room);
@@ -1051,6 +1059,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             line_height_leading(&geom, asc, desc, ordinary_h)
         } else {
             line_height_leading(&geom, asc, desc, text_nat)
+        };
+        let (height, baseline) = if marks == [false; 2] || hidden_empty {
+            (height, baseline)
+        } else {
+            let room = marks.map(|m| if m { (asc + desc) / 4.0 } else { 0.0 });
+            (asc, desc) = (asc + room[0], desc + room[1]);
+            marked_line_height(&geom, asc, desc, room[0] + room[1], (height, baseline))
         };
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
@@ -1250,6 +1265,22 @@ fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32,
         }
         LineSpacing::Exact(_) => unreachable!(),
     }
+}
+
+/// The height and baseline of a line whose emphasis marks take `room` of its `asc` and `desc`, and
+/// which has the height and baseline `plain` without them. Spacing that has the room for them
+/// leaves the height as it is; any other adds what it adds to the line without marks (measured in
+/// Word).
+fn marked_line_height(geom: &ParaGeom, asc: f32, desc: f32, room: f32, plain: (f32, f32)) -> (f32, f32) {
+    let natural = asc + desc;
+    match geom.line {
+        LineSpacing::Exact(_) => return plain,
+        LineSpacing::Multiple(m) if m >= 1.0 && geom.grid == 0.0 => {}
+        LineSpacing::AtLeast(_) if geom.grid == 0.0 => {}
+        _ => return line_height(geom, asc, desc),
+    }
+    let h = if plain.0 >= natural { plain.0 } else { plain.0 + room };
+    (h, if matches!(geom.line, LineSpacing::AtLeast(_)) { h - desc } else { asc })
 }
 
 fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {

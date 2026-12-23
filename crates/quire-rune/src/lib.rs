@@ -337,6 +337,15 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                     }
                 }
             }
+            for m in quire_layout::emphasis_marks(pl, f) {
+                let pts: Vec<[f32; 2]> = m.points.iter().map(|p| [p[0] * k, p[1] * k]).collect();
+                let col = rgb(st.color);
+                let sh = match m.stroke {
+                    Some(w) => rune::Shape::new().stroke_with(pts, true, (w * k).max(0.5), rune::LineCap::Round, col),
+                    None => rune::Shape::new().fill(pts, col),
+                };
+                out.push(el().absolute(pp.x * k, baseline * k).size(1.0, 1.0).shape(sh).inert());
+            }
             if st.strike || st.dstrike {
                 let y = baseline - st.shift - st.size * 0.28;
                 out.push(rect(x, y, f.w, thick, rgb(st.color), k));
