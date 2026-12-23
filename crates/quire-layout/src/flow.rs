@@ -343,7 +343,7 @@ impl Excl {
     }
 }
 
-/// A legacy text frame: paragraphs with `w:framePr` (other than drop caps), kept verbatim in the
+/// A legacy text frame: paragraphs with `w:framePr` (Word's drop caps too), kept verbatim in the
 /// paragraph's `extra` and read here. Lengths in points.
 pub(crate) struct TextFrame {
     /// The attributes it's made of: neighbours with the same ones share a frame.
@@ -362,6 +362,9 @@ pub(crate) struct TextFrame {
     v_space: f32,
     /// Degrees the text turns clockwise (`w:textDirection` tbRl 90, btLr 270; 0 horizontal).
     turn: f32,
+    /// Before Word 2013 a frame without a vertical offset or alignment is in line with the text
+    /// whatever its anchor; from then on only one anchored to the text is (measured in Word).
+    legacy: bool,
 }
 
 impl TextFrame {
@@ -393,9 +396,6 @@ impl TextFrame {
                 }
             }
             attrs.append(&mut own);
-        }
-        if attrs.contains_key("w:dropCap") {
-            return None;
         }
         let attr = |name: &str| attrs.get(name).map(String::as_str);
         // Attributes that say no more than the defaults (or nothing Word knows) leave the paragraph
@@ -438,7 +438,13 @@ impl TextFrame {
                 Some("btLr" | "btLrV") => 270.0,
                 _ => 0.0,
             },
+            legacy: legacy(doc),
         })
+    }
+
+    /// Whether the frame goes where the text has got to.
+    fn in_line(&self) -> bool {
+        self.y == 0.0 && self.y_align.is_empty() && (self.legacy || self.v_anchor == "text")
     }
 
     /// The frame `block` is in: a table's when all its paragraphs are in the same one.
@@ -481,7 +487,8 @@ impl TextFrame {
                     text_w = eng.shaper.measure("\u{b6}", &pl.shaped.styles[pl.shaped.mark_style as usize]);
                 }
                 let left = if pl.geom.align == Align::Left { line.left } else { pl.geom.left };
-                let fitted = (left + text_w + pl.geom.right).ceil();
+                // (Up to a whole twip.)
+                let fitted = units::twips_to_pt(units::pt_to_twips(left + text_w + pl.geom.right) + 1);
                 if fitted < width - 0.5 {
                     width = fitted;
                     items.clear();
@@ -496,8 +503,7 @@ impl TextFrame {
     }
 
     /// Where a frame `w` by `h` goes on page `fr`, for a column at `col` (x, width) with the text
-    /// so far ending at `flow_y`. Without a vertical offset or alignment the
-    /// frame is in line with the text whatever its anchor (measured in Word).
+    /// so far ending at `flow_y`.
     fn position(&self, w: f32, h: f32, fr: &Frame, col: (f32, f32), flow_y: f32) -> (f32, f32) {
         let (lo, hi) = match self.h_anchor.as_str() {
             "margin" => (fr.ml, fr.w - fr.mr),
@@ -507,6 +513,9 @@ impl TextFrame {
         let x = match self.x_align.as_str() {
             "center" => lo + (hi - lo - w) / 2.0,
             "right" | "outside" => hi - w,
+            // Without an offset from the page a frame stands in the margin beside the text (measured
+            // in Word).
+            _ if self.h_anchor == "page" && self.x == 0.0 && self.x_align.is_empty() => (fr.ml - w - self.h_space).max(0.0),
             _ => lo + self.x,
         };
         let (lo, hi) = match self.v_anchor.as_str() {
@@ -525,7 +534,8 @@ impl TextFrame {
             "center" => lo + (hi - lo - h) / 2.0,
             "bottom" | "outside" => hi - h,
             "top" | "inside" => lo,
-            _ => flow_y,
+            _ if self.in_line() => flow_y,
+            _ => lo,
         };
         (x, y)
     }
@@ -2370,7 +2380,7 @@ impl<'a> Paginator<'a> {
                 source_xml: "".into(),
             };
             items.push(drawing_item(eng, doc, &Arc::new(d), 0.0, 0.0, None, false));
-            return self.place_frame_items(fr, tf, width, tf.h, items, range);
+            return self.place_frame_items(eng, fr, tf, width, tf.h, items, range);
         }
         let (width, h) = tf.layout(eng, doc, &doc.body[range.clone()], Story::Body, self.col_w, counter, None, None, &mut items);
         // Before Word 2013 an in-line shape in a frame is drawn too high: by where the frame's text
@@ -2388,11 +2398,17 @@ impl<'a> Paginator<'a> {
                 }
             }
         }
-        self.place_frame_items(fr, tf, width, h, items, range)
+        self.place_frame_items(eng, fr, tf, width, h, items, range)
     }
 
     /// Places a frame's laid-out `items` (`width` by `h`, page-relative to the frame's anchor).
-    fn place_frame_items(&mut self, fr: Frame, tf: &TextFrame, width: f32, h: f32, items: Vec<Item>, range: std::ops::Range<usize>) {
+    fn place_frame_items(&mut self, eng: &mut Engine, fr: Frame, tf: &TextFrame, width: f32, h: f32, items: Vec<Item>, range: std::ops::Range<usize>) {
+        // One in line that doesn't fit below the text goes on to the next page or column, taking
+        // the text along (measured in Word).
+        let top = self.y + self.pending_after;
+        if tf.in_line() && !self.at_top && top + h > self.bottom + EPS && h <= self.bottom - self.top + EPS {
+            self.advance(eng, false);
+        }
         // The text the frame is anchored to starts below frames nothing goes beside.
         let mut flow_y = if self.at_top { self.y } else { self.y + self.pending_after };
         while let Some(e) = self.excl.iter().find(|e| e.full && e.y0 <= flow_y && flow_y < e.y1 && e.x0 < self.col_x + self.col_w && self.col_x < e.x1) {

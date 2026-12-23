@@ -306,8 +306,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
 
 /// Merges Word's canonical 2-paragraph drop cap (`<w:p>` with 1-char `w:framePr w:dropCap`
 /// immediately followed by a body `<w:p>`) into a single Quire paragraph with `props.drop_cap`.
-/// Unmerged multi-char framed drop caps (e.g. whole-word drop caps) keep their original
-/// `<w:framePr>` verbatim in `props.extra` rather than being split on save.
+/// Only a cap as Quire writes it is merged: one with formatting of its own (as Word makes them),
+/// or of several characters, stays the text frame it is, its `<w:framePr>` kept verbatim in
+/// `props.extra`.
 fn merge_word_drop_caps(blocks: &mut Vec<Block>) {
     let mut i = 0;
     while i < blocks.len() {
@@ -319,6 +320,8 @@ fn merge_word_drop_caps(blocks: &mut Vec<Block>) {
                         && p1.objects.is_empty()
                         && p1.section.is_none()
                         && p2.props.drop_cap.is_none()
+                        && p1.props == ParaProps { style: p2.props.style.clone(), drop_cap: p1.props.drop_cap, extra: p1.props.extra.clone(), ..Default::default() }
+                        && p1.props.drop_cap.is_some_and(|dc| p1.props.extra.as_deref() == Some(&super::write::drop_cap_frame(dc)))
                 }
                 _ => false,
             }
