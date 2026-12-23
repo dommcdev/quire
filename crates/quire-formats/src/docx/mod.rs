@@ -5,6 +5,7 @@
 //! relationships, content types) and copies every other part verbatim. Styles, numbering
 //! definitions and images we didn't touch are re-emitted from their original XML.
 
+mod background;
 mod chart;
 mod databind;
 mod read;
