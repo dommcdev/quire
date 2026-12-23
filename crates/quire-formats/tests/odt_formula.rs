@@ -21,6 +21,14 @@ fn omml(align: &str, math: &str) -> String {
         format!(r#"<office:document-content {ns}><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="{align}"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">{frame}</text:p></office:text></office:body></office:document-content>"#).as_bytes(),
     );
     let doc = quire_formats::open(&zip.finish().unwrap().into_inner(), "a.odt").unwrap();
+    let x = equation(&doc);
+    // Saving keeps it.
+    let again = quire_formats::save(&doc, quire_formats::SaveFormat::Odt).unwrap();
+    assert_eq!(equation(&quire_formats::open(&again, "a.odt").unwrap()), x);
+    x
+}
+
+fn equation(doc: &quire_model::Document) -> String {
     let p = doc.body[0].as_para().unwrap();
     p.objects
         .iter()
@@ -45,4 +53,15 @@ fn sums_and_names() {
     // What follows is the sum's operand; a name is upright.
     assert!(x.contains("<m:e><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>sin</m:t></m:r></m:e></m:nary><m:sSup>"), "{x}");
     assert!(x.contains("<m:r><m:t>c</m:t></m:r>"), "{x}");
+}
+
+#[test]
+fn all_kinds_are_kept() {
+    let x = omml(
+        "start",
+        "<mfrac><mi>a</mi><mn>2.5</mn></mfrac><msqrt><mi>b</mi><mo>+</mo><mn>1</mn></msqrt><mroot><mi>x</mi><mn>3</mn></mroot><msubsup><mo>∫</mo><mi>a</mi><mi>b</mi></msubsup><mrow><mi>y</mi></mrow><mfenced open=\"[\" close=\"]\"><mi>z</mi></mfenced><mover><mi>v</mi><mo>→</mo></mover><munder><mi>lim</mi><mi>n</mi></munder><msub><mi>k</mi><mn>0</mn></msub><mtext>a &lt; b</mtext><mtable><mtr><mtd><mi>p</mi></mtd><mtd><mi>q</mi></mtd></mtr></mtable>",
+    );
+    for tag in ["m:f", "m:rad", "m:nary", "m:d", "m:acc", "m:limLow", "m:sSub", "m:nor", "m:mr"] {
+        assert!(x.contains(&format!("<{tag}>")) || x.contains(&format!("<{tag}/>")), "{tag}: {x}");
+    }
 }
