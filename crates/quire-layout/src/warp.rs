@@ -89,13 +89,13 @@ pub(crate) fn warped(eng: &mut Engine, doc: &Document, part: &ShapePart, warp: &
     let parts = parts.into_iter().map(|(style, paths)| {
         let fx = &style.fx;
         let hollow = fx.hollow.then_some((0.25, paint(style.color, 1.0)));
-        let line = fx.stroke.map(|s| (s.width, paint(s.color.unwrap_or(style.color), s.alpha))).or(hollow);
+        let line = fx.stroke.as_ref().map(|s| (s.width, paint(s.color.unwrap_or(style.color), s.alpha))).or(hollow);
         ShapePart {
             geom: Geom::Paths(paths),
             flip_h: false,
             flip_v: false,
-            fill: match fx.fill {
-                Some(c) => Some(paint(c, 1.0)),
+            fill: match &fx.fill {
+                Some(f) => (f.alpha > 0.0).then(|| paint(f.color, f.alpha)),
                 // Hollow letters are white, but empty with an outline of their own.
                 None if fx.hollow => fx.stroke.is_none().then(|| paint(Rgb::WHITE, 1.0)),
                 None => Some(paint(style.color, 1.0)),

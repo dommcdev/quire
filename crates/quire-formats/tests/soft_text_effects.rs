@@ -12,7 +12,7 @@ fn soft_text_effects_are_read_and_kept() {
     let doc = quire_formats::open(&zip.finish().unwrap().into_inner(), "a.docx").unwrap();
     let c = doc.para(Story::Body, &[0]).unwrap().runs[0].props.clone();
     let g = c.text_glow.unwrap();
-    assert_eq!((g.radius, g.color), (18.0, 0x00B0F099));
+    assert_eq!((g.radius, g.color), (18.0, 0x00B0F066));
     let s = c.text_cast.as_ref().unwrap();
     assert_eq!((s.blur, s.sy, s.ax, s.ay, s.color), (5.0, -0.3, 0.0, 1.0, 0xFF0000FF));
     assert!((s.dy - 1.0).abs() < 1e-4 && (s.skew[0] + 0.237).abs() < 0.001);

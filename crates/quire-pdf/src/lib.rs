@@ -10,18 +10,81 @@ use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::Image;
 use krilla::page::PageSettings;
 use krilla::num::NormalizedF32;
-use krilla::paint::{Fill, FillRule, Stroke};
+use krilla::paint::{Fill, FillRule, LineCap, LineJoin, LinearGradient, Paint, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use quire_layout::math::Piece;
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
-use quire_model::{Document as Doc, Rgb, Underline};
+use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, TextGradient, Underline};
 
 struct Ctx<'a> {
     doc: &'a Doc,
     engine: &'a mut Engine,
     fonts: HashMap<(u64, u32), Font>,
     images: HashMap<Arc<str>, Option<Image>>,
+}
+
+/// A text gradient across a box (left, top, right and bottom), moved by `transform`.
+fn gradient(g: &TextGradient, [l, t, r, b]: [f32; 4], transform: Transform) -> Option<Paint> {
+    let (w, h) = (r - l, b - t);
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let stops: Vec<Stop> = g
+        .stops
+        .iter()
+        .map(|&(at, c)| {
+            let [r, g, b, a] = c.to_be_bytes();
+            Stop { offset: NormalizedF32::new(at).unwrap_or(NormalizedF32::ZERO), color: rgb::Color::new(r, g, b).into(), opacity: NormalizedF32::new(a as f32 / 255.0).unwrap_or(NormalizedF32::ONE) }
+        })
+        .collect();
+    let (spread_method, anti_alias) = (SpreadMethod::Pad, false);
+    Some(match g.shape {
+        GradientShape::Linear { angle, scaled } => {
+            let (mut uy, mut ux) = angle.to_radians().sin_cos();
+            if scaled {
+                let len = (ux * h).hypot(uy * w).max(1e-6);
+                (ux, uy) = (ux * h / len, uy * w / len);
+            }
+            // It ends where the lines across it leave the box.
+            let half = ((w * ux).abs() + (h * uy).abs()) / 2.0;
+            let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+            LinearGradient { x1: cx - ux * half, y1: cy - uy * half, x2: cx + ux * half, y2: cy + uy * half, transform, spread_method, stops, anti_alias }.into()
+        }
+        GradientShape::Path([fl, ft, fr, fb]) => {
+            let (mx, my) = ((fl + 1.0 - fr) / 2.0, (ft + 1.0 - fb) / 2.0);
+            let (cx, cy) = (l + mx * w, t + my * h);
+            let cr = (mx.max(1.0 - mx) * w).hypot(my.max(1.0 - my) * h);
+            RadialGradient { fx: cx, fy: cy, fr: 0.0, cx, cy, cr, transform, spread_method, stops, anti_alias }.into()
+        }
+    })
+}
+
+/// Strokes each line of a glyph's compound outline.
+fn compound_outline(s: &mut Surface, glyph: &[Vec<[f32; 2]>], place: impl Fn([f32; 2]) -> [f32; 2], stroke: &Stroke, o: &quire_layout::OutlineStroke) {
+    let contours: Vec<Vec<[f32; 2]>> = glyph.iter().map(|c| c.iter().map(|&p| place(p)).collect()).collect();
+    // The outside is on the left of every outline of a glyph, or on the right of them all.
+    let area = |c: &Vec<[f32; 2]>| (0..c.len()).map(|i| (c[i], c[(i + 1) % c.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>();
+    let out = if contours.iter().map(area).sum::<f32>() >= 0.0 { 1.0 } else { -1.0 };
+    let solid = o.pen.dash == Default::default();
+    for c in &contours {
+        for line in quire_layout::geom::dash_polyline(c, true, o.pen.dash, o.width) {
+            for &[a, b] in o.pen.compound.bands() {
+                let pts = quire_layout::geom::offset_line(&line, solid, (a + b) / 2.0 * o.width * out, o.pen.join == PenEnd::Round);
+                let mut pb = PathBuilder::new();
+                for (i, p) in pts.iter().enumerate() {
+                    if i == 0 { pb.move_to(p[0], p[1]) } else { pb.line_to(p[0], p[1]) }
+                }
+                if solid {
+                    pb.close();
+                }
+                if let Some(path) = pb.finish() {
+                    s.set_stroke(Some(Stroke { width: (b - a) * o.width, dash: None, ..stroke.clone() }));
+                    s.draw_path(&path);
+                }
+            }
+        }
+    }
 }
 
 /// Offset of emboss and imprint copies, points.
@@ -168,6 +231,11 @@ impl Ctx<'_> {
     }
 
     fn text(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32) {
+        self.text_across(s, text, st, x, baseline, None);
+    }
+
+    /// Text whose gradients go across a box: left, top, right and bottom.
+    fn text_across(&mut self, s: &mut Surface, text: &str, st: &DrawStyle, x: f32, baseline: f32, across: Option<[f32; 4]>) {
         if text.is_empty() || st.hidden {
             return;
         }
@@ -175,9 +243,10 @@ impl Ctx<'_> {
         let runs = self.engine.shaper.glyph_runs(text, st);
         let sx = st.scale_x;
         // Copies (shadows, relief) are drawn as glyph outlines, so they add no text to the text layer.
-        let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: Option<Fill>, stroke: Option<Stroke>, outlined: bool| {
-            s.set_fill(fill);
-            s.set_stroke(stroke);
+        // The paints are asked for with what puts something on the page into the glyphs' space.
+        let mut draw_pass = |s: &mut Surface, dx: f32, dy: f32, fill: &dyn Fn(Transform) -> Option<Fill>, stroke: &dyn Fn(Transform) -> Option<Stroke>, outlined: bool| {
+            s.set_fill(fill(Transform::identity()));
+            s.set_stroke(stroke(Transform::identity()));
             for run in &runs {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
@@ -201,6 +270,10 @@ impl Ctx<'_> {
                     let t = Transform::from_row(sx, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
                     s.push_transform(&Transform::from_translate(x + dx + x0 * sx, base + dy));
                     s.push_transform(&t);
+                    let (k, px, py) = (skew.to_radians().tan(), x + dx + x0 * sx, base + dy);
+                    let back = Transform::from_row(1.0 / sx, 0.0, k / sx, 1.0, (-px - k * py) / sx, -py);
+                    s.set_fill(fill(back));
+                    s.set_stroke(stroke(back));
                     s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, outlined);
                     s.pop();
                     s.pop();
@@ -218,9 +291,9 @@ impl Ctx<'_> {
         };
         // Behind the letters: a shadow copy, then Word's emboss (black and grey copies up left,
         // which are hidden under the letters where they overlap them) or imprint (down right).
-        let fx = st.fx;
+        let fx = &st.fx;
         if let Some(sh) = fx.shadow {
-            draw_pass(s, sh.dx, sh.dy, fill(sh.color, sh.alpha), None, true);
+            draw_pass(s, sh.dx, sh.dy, &|_| fill(sh.color, sh.alpha), &|_| None, true);
         }
         let grey = Rgb(0x999999);
         // Grey copies first, then black ones over them.
@@ -231,22 +304,56 @@ impl Ctx<'_> {
             Relief::Both => (&[RELIEF, -RELIEF], &[-RELIEF, RELIEF]),
         };
         for &d in grey_at {
-            draw_pass(s, d, d, fill(grey, 1.0), None, true);
+            draw_pass(s, d, d, &|_| fill(grey, 1.0), &|_| None, true);
         }
         for &d in black_at {
-            draw_pass(s, d, d, fill(Rgb::BLACK, 1.0), None, true);
+            draw_pass(s, d, d, &|_| fill(Rgb::BLACK, 1.0), &|_| None, true);
         }
         // The letters: hollow ones are white inside an outline in their colour; otherwise their
         // colour, with any text outline stroked over it (centred on the outline).
         if fx.hollow {
             let stroke = Stroke { paint: color(st.color).into(), width: HOLLOW_STROKE, ..Default::default() };
-            draw_pass(s, 0.0, 0.0, fill(Rgb::WHITE, 1.0), Some(stroke), false);
+            draw_pass(s, 0.0, 0.0, &|_| fill(Rgb::WHITE, 1.0), &|_| Some(stroke.clone()), false);
         } else {
-            let stroke = fx.stroke.map(|o| {
-                let (paint, opacity) = paint(o.color.unwrap_or(st.color), o.alpha);
-                Stroke { paint, opacity, width: o.width, ..Default::default() }
+            let blend = |g: &Option<Arc<TextGradient>>, t: Transform| Some((gradient(g.as_ref()?, across?, t)?, NormalizedF32::ONE));
+            let stroke = |t: Transform| fx.stroke.as_ref().map(|o| {
+                let (paint, opacity) = blend(&o.gradient, t).unwrap_or_else(|| paint(o.color.unwrap_or(st.color), o.alpha));
+                Stroke {
+                    paint,
+                    opacity,
+                    width: o.width,
+                    miter_limit: 10.0,
+                    line_cap: match o.pen.cap {
+                        PenEnd::Flat => LineCap::Butt,
+                        PenEnd::Round => LineCap::Round,
+                        PenEnd::Sharp => LineCap::Square,
+                    },
+                    line_join: match o.pen.join {
+                        PenEnd::Flat => LineJoin::Bevel,
+                        PenEnd::Round => LineJoin::Round,
+                        PenEnd::Sharp => LineJoin::Miter,
+                    },
+                    dash: (o.pen.dash != Default::default()).then(|| StrokeDash { array: quire_layout::geom::dash_pattern(o.pen.dash).iter().map(|d| d * o.width).collect(), offset: 0.0 }),
+                }
             });
-            draw_pass(s, 0.0, 0.0, fill(fx.fill.unwrap_or(st.color), 1.0), stroke, false);
+            let fill = |t: Transform| match &fx.fill {
+                Some(f) => blend(&f.gradient, t).map(|(paint, opacity)| Fill { paint, opacity, ..Default::default() }).or_else(|| fill(f.color, f.alpha)),
+                None => fill(st.color, 1.0),
+            };
+            match (&fx.stroke, stroke(Transform::identity())) {
+                (Some(o), Some(stroke)) if o.pen.compound != LineCompound::Single || o.gradient.is_some() => {
+                    // (Poppler strokes text with a gradient in black, but not paths.)
+                    draw_pass(s, 0.0, 0.0, &fill, &|_| None, false);
+                    s.set_fill(None);
+                    for run in &runs {
+                        for glyph in run.outlines().into_iter().flatten() {
+                            compound_outline(s, &glyph, |[px, py]| [x + px * sx, base + py], &stroke, o);
+                        }
+                    }
+                    s.set_stroke(None);
+                }
+                _ => draw_pass(s, 0.0, 0.0, &fill, &stroke, false),
+            }
         }
     }
 
@@ -369,7 +476,8 @@ impl Ctx<'_> {
                     fill_rect(s, pp.x + x, baseline + y, w, h, c);
                 }
                 let t = f.text(sh);
-                self.text(s, &t, st, x, baseline);
+                let across = quire_layout::gradient_box(&pl, f).map(|[l, t, r, b]| [pp.x + l, baseline + t, pp.x + r, baseline + b]);
+                self.text_across(s, &t, st, x, baseline, across);
                 self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 for m in quire_layout::emphasis_marks(&pl, f) {
                     let mut pb = PathBuilder::new();

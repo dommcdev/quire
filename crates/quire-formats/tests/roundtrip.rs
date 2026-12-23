@@ -1912,10 +1912,10 @@ fn text_effects_read_and_round_trip() {
     let emb = &p.runs[0].props;
     assert_eq!(emb.emboss, Some(true));
     let w = &p.runs[1].props;
-    let stroke = w.text_stroke.expect("outline");
+    let stroke = w.text_stroke.clone().expect("outline");
     assert_eq!(stroke.width, 25400);
     assert_eq!(stroke.color, Some(Rgb(0x0000FF)));
-    assert_eq!(w.text_fill, Some(Rgb(0xFFFFFF)));
+    assert_eq!(w.text_fill.as_ref().map(|f| f.color), Some(Rgb(0xFFFFFF)));
     let shadow = w.text_shadow.expect("shadow");
     assert_eq!(
         (shadow.dist, shadow.blur, shadow.color),
@@ -1925,7 +1925,7 @@ fn text_effects_read_and_round_trip() {
     assert!((shadow.alpha - 0.5).abs() < 1e-3);
     // The representative colour is the stop at position zero (white), not an average of the
     // differently positioned stops.
-    let gradient = p.runs[2].props.text_stroke.expect("gradient outline");
+    let gradient = p.runs[2].props.text_stroke.clone().expect("gradient outline");
     assert_eq!(gradient.color, Some(Rgb(0xFFFFFF)));
 
     let saved = quire_formats::save(&doc, quire_formats::SaveFormat::Docx).unwrap();

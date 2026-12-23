@@ -203,7 +203,7 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
     };
     // Font effects as the PDF draws them: a shadow copy, emboss / imprint copies, then the
     // letters (hollow ones white inside an outline; a text outline approximated by offset copies).
-    let fx = st.fx;
+    let fx = &st.fx;
     if let Some(sh) = fx.shadow {
         let a = (sh.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         out.push(make(sh.dx, sh.dy, Color::srgba_u8((sh.color.0 >> 16) as u8, (sh.color.0 >> 8) as u8, sh.color.0 as u8, a)));
@@ -238,14 +238,14 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         out.push(e);
         return;
     }
-    if let Some(stroke) = fx.stroke {
+    if let Some(stroke) = &fx.stroke {
         let o = stroke.width / 2.0;
         let col = rgb(stroke.color.unwrap_or(st.color));
         for (dx, dy) in [(-o, 0.0), (o, 0.0), (0.0, -o), (0.0, o)] {
             out.push(make(dx, dy, col));
         }
     }
-    let mut e = make(0.0, 0.0, rgb(fx.fill.unwrap_or(st.color)));
+    let mut e = make(0.0, 0.0, rgb(fx.fill.as_ref().map_or(st.color, |f| f.color)));
     if !misspelled.is_empty() || !grammar.is_empty() {
         e = e.text_decorations(proof_marks(misspelled, grammar, k));
     }

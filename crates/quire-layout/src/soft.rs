@@ -125,11 +125,38 @@ pub(crate) fn outline(font: &parley::FontData, glyph: u32, size: f32) -> Vec<Vec
     pen.0
 }
 
+/// The box gradients of a fragment's letters go across, from the paragraph's left edge and the
+/// line's baseline: that of the text around it which differs in nothing but being bold or italic,
+/// by the height of its font (measured in Word).
+pub fn gradient_box(pl: &ParaLayout, f: &Frag) -> Option<[f32; 4]> {
+    let styles = &pl.shaped.styles;
+    let st = &styles[f.style as usize];
+    if st.fx.gradients().iter().all(Option::is_none) {
+        return None;
+    }
+    let same = |style: u16| {
+        let o = &styles[style as usize];
+        style == f.style || o.family == st.family && o.size == st.size && o.shift == st.shift && o.color == st.color && o.fx.fill == st.fx.fill && o.fx.stroke == st.fx.stroke
+    };
+    let alike = |g: &&Frag| g.line == f.line && same(g.style);
+    let (mut left, mut right) = (f.x, f.x + f.w);
+    while let Some(g) = pl.frags.iter().filter(alike).find(|g| g.w > 0.01 && ((g.x + g.w - left).abs() < 0.05 || (g.x - right).abs() < 0.05)) {
+        (left, right) = (left.min(g.x), right.max(g.x + g.w));
+    }
+    // The paragraph's mark after them counts.
+    let last = f.line as usize + 1 == pl.lines.len() && !pl.frags.iter().any(|g| g.line == f.line && g.x > right - 0.05 && g.w > 0.01);
+    if last && same(pl.shaped.mark_style) {
+        right += pl.shaped.mark_width;
+    }
+    let [asc, desc] = st.fx.soft.line;
+    Some([left, -st.shift - asc, right, desc - st.shift])
+}
+
 /// What's drawn behind a fragment's letters, the furthest back first, from the paragraph's left
 /// edge and the line's baseline.
 pub fn soft_copies(pl: &ParaLayout, f: &Frag) -> Vec<Halo> {
     let st = &pl.shaped.styles[f.style as usize];
-    let TextEffects { soft, fill, .. } = st.fx;
+    let TextEffects { soft, fill, .. } = &st.fx;
     if !soft.any() || st.hidden {
         return Vec::new();
     }
@@ -156,7 +183,7 @@ pub fn soft_copies(pl: &ParaLayout, f: &Frag) -> Vec<Halo> {
         let (top, bottom) = (2.0 * m + r.sy * m, 2.0 * m - r.sy * asc);
         let y = |place: f32| top + (bottom - top) * place;
         let fade = Fade { top, from: [y(r.start[1]), r.start[0]], to: [y(r.end[1]), r.end[0]] };
-        out.push(Halo::of_letters(letters(&|[x, y]| [x, 2.0 * m + r.sy * y]), 0.0, r.blur / 3.0, (fill.unwrap_or(st.color).0 << 8) | 0xFF, Some(fade)));
+        out.push(Halo::of_letters(letters(&|[x, y]| [x, 2.0 * m + r.sy * y]), 0.0, r.blur / 3.0, (fill.as_ref().map_or(st.color, |f| f.color).0 << 8) | 0xFF, Some(fade)));
     }
     if let Some(s) = soft.shadow.filter(|s| !plain(s)) {
         let at = |[x, y]: [f32; 2]| {

@@ -925,7 +925,7 @@ fn font_effects_reach_the_draw_style() {
         let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).expect("para") else {
             unreachable!()
         };
-        pp.layout.shaped.styles[0].fx
+        pp.layout.shaped.styles[0].fx.clone()
     };
     let base = CharProps { size: Some(72), ..Default::default() };
     let legacy = fx(CharProps { shadow: Some(true), ..base.clone() });
@@ -952,13 +952,13 @@ fn font_effects_reach_the_draw_style() {
     assert_eq!(fx(CharProps { imprint: Some(true), ..base.clone() }).relief, Relief::Imprint);
     assert!(fx(CharProps { outline: Some(true), ..base.clone() }).hollow);
     let stroke = fx(CharProps {
-        text_stroke: Some(TextStroke { width: 50_800, color: None, alpha: 1.0 }),
-        text_fill: Some(Rgb(0xFFFFFF)),
+        text_stroke: Some(TextStroke { width: 50_800, color: None, alpha: 1.0, gradient: None, pen: Default::default() }),
+        text_fill: Some(TextFill { color: Rgb(0xFFFFFF), alpha: 1.0, gradient: None }),
         ..base.clone()
     });
     assert_eq!(stroke.stroke.map(|s| s.width), Some(4.0));
-    assert_eq!(stroke.fill, Some(Rgb(0xFFFFFF)));
-    assert!(fx(CharProps { text_stroke: Some(TextStroke { width: 0, color: None, alpha: 1.0 }), ..base }).stroke.is_none());
+    assert_eq!(stroke.fill.map(|f| f.color), Some(Rgb(0xFFFFFF)));
+    assert!(fx(CharProps { text_stroke: Some(TextStroke { width: 0, color: None, alpha: 1.0, gradient: None, pen: Default::default() }), ..base }).stroke.is_none());
 }
 
 /// A legacy frame whose paragraphs run top to bottom (`w:textDirection` tbRl) lays its text
@@ -988,7 +988,7 @@ fn shadow_suppresses_relief() {
         let mut e = Engine::new();
         let l = e.layout(&d);
         let Item::Para(pp) = l.pages[0].items.iter().find(|i| matches!(i, Item::Para(_))).expect("para") else { unreachable!() };
-        pp.layout.shaped.styles[0].fx
+        pp.layout.shaped.styles[0].fx.clone()
     };
     let base = CharProps { size: Some(24), ..Default::default() };
     assert_eq!(fx(CharProps { emboss: Some(true), shadow: Some(true), ..base.clone() }).relief, Relief::None);

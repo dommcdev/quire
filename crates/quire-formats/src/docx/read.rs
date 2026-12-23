@@ -1144,7 +1144,7 @@ impl Reader<'_> {
                         sy: part("w14:sy", 100_000),
                     });
                 }
-                "w14:textFill" => c.text_fill = self.text_fill_color(e),
+                "w14:textFill" => c.text_fill = self.text_fill(e),
                 "w:vertAlign" => {
                     c.vert_align = Some(match e.val() {
                         Some("superscript") => VertAlign::Super,
@@ -1181,14 +1181,20 @@ impl Reader<'_> {
 
     /// A Word 2010 colour (`w14:srgbClr` or `w14:schemeClr`), as RGB and opacity. Scheme colours
     /// take the theme's colour, then its modifiers apply in order (tint, shade, saturation and
-    /// lightness).
+    /// lightness). `w14:alpha` is how see-through it is (all measured in Word).
     fn w14_color(&self, e: &El) -> Option<(Rgb, f32)> {
         let mut rgb = match e.name.as_str() {
             "w14:srgbClr" => Rgb::from_hex(e.attr("w14:val")?)?,
             "w14:schemeClr" => self.theme.color(e.attr("w14:val")?)?,
             _ => return None,
         };
-        let modify = |c: u32, k: f32| (c as f32 * k).round().clamp(0.0, 255.0) as u32;
+        // A share of the light, and of white's.
+        let light = |c: u32, k: f32, white: f32| {
+            let c = c as f32 / 255.0;
+            let linear = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            let l = linear * k + white;
+            ((if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u32
+        };
         let (mut r, mut g, mut b) = ((rgb.0 >> 16) & 0xFF, (rgb.0 >> 8) & 0xFF, rgb.0 & 0xFF);
         for m in e.elements() {
             let Some(k) = m.int("w14:val").map(|v| v as f32 / 100_000.0) else { continue };
@@ -1196,15 +1202,17 @@ impl Reader<'_> {
                 // Towards white (tint) or black (shade) by the given fraction.
                 "w14:tint" => {
                     let k = k.clamp(0.0, 1.0);
-                    (r, g, b) = (modify(r, k) + modify(255, 1.0 - k), modify(g, k) + modify(255, 1.0 - k), modify(b, k) + modify(255, 1.0 - k));
+                    (r, g, b) = (light(r, k, 1.0 - k), light(g, k, 1.0 - k), light(b, k, 1.0 - k));
                 }
                 "w14:shade" => {
                     let k = k.clamp(0.0, 1.0);
-                    (r, g, b) = (modify(r, k), modify(g, k), modify(b, k));
+                    (r, g, b) = (light(r, k, 0.0), light(g, k, 0.0), light(b, k, 0.0));
                 }
                 "w14:satMod" => {
-                    let (h, sat, l) = rgb_to_hsl(r, g, b);
-                    (r, g, b) = hsl_to_rgb(h, (sat * k).clamp(0.0, 1.0), l);
+                    // More than all of it goes past the lightest and darkest there are.
+                    let l = (r.max(g).max(b) + r.min(g).min(b)) as f32 / 2.0;
+                    let away = |c: u32| (l + (c as f32 - l) * k).round().clamp(0.0, 255.0) as u32;
+                    (r, g, b) = (away(r), away(g), away(b));
                 }
                 // Lightness scaled by lumMod, then raised by lumOff.
                 "w14:lumMod" | "w14:lumOff" => {
@@ -1216,42 +1224,69 @@ impl Reader<'_> {
             }
         }
         rgb = Rgb((r.min(255) << 16) | (g.min(255) << 8) | b.min(255));
-        let alpha = e.child("w14:alpha").and_then(|a| a.int("w14:val")).map_or(1.0, |a| (a as f32 / 100_000.0).clamp(0.0, 1.0));
+        let alpha = e.child("w14:alpha").and_then(|a| a.int("w14:val")).map_or(1.0, |a| (1.0 - a as f32 / 100_000.0).clamp(0.0, 1.0));
         Some((rgb, alpha))
     }
 
-    /// The colour of a `w14:textFill`'s solid fill, or the first gradient stop as a representative
-    /// colour. Word's PDF renderer favours the start stop over an unweighted stop average.
-    fn text_fill_color(&self, e: &El) -> Option<Rgb> {
+    /// The colour, opacity and gradient of a `w14:textFill` or `w14:textOutline`. A gradient's colour
+    /// is its first stop's.
+    fn text_fill(&self, e: &El) -> Option<TextFill> {
+        if e.child("w14:noFill").is_some() {
+            return Some(TextFill { color: Rgb::BLACK, alpha: 0.0, gradient: None });
+        }
         if let Some(solid) = e.child("w14:solidFill") {
-            return solid.elements().find_map(|c| self.w14_color(c)).map(|(c, _)| c);
+            return solid.elements().find_map(|c| self.w14_color(c)).map(|(color, alpha)| TextFill { color, alpha, gradient: None });
         }
         let grad = e.child("w14:gradFill")?;
-        let mut stops: Vec<(u32, Rgb)> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| {
-            let pos = gs.int("w14:pos")?.clamp(0, 100_000) as u32;
-            let color = gs.elements().find_map(|c| self.w14_color(c))?.0;
-            Some((pos, color))
+        let share = |e: &El, a: &str| e.int(a).unwrap_or(0) as f32 / 100_000.0;
+        let mut stops: Vec<(f32, u32)> = grad.child("w14:gsLst")?.children_named("w14:gs").filter_map(|gs| {
+            let (c, alpha) = gs.elements().find_map(|c| self.w14_color(c))?;
+            Some((share(gs, "w14:pos").clamp(0.0, 1.0), c.0 << 8 | (alpha * 255.0).round() as u32))
         }).collect();
-        if stops.is_empty() {
-            return None;
-        }
-        stops.sort_by_key(|(pos, _)| *pos);
-        let (_, color) = stops.first()?;
-        Some(*color)
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let &(_, first) = stops.first()?;
+        let shape = match grad.child("w14:path") {
+            Some(p) => {
+                let to = p.child("w14:fillToRect");
+                GradientShape::Path(["w14:l", "w14:t", "w14:r", "w14:b"].map(|a| to.map_or(0.0, |t| share(t, a))))
+            }
+            None => {
+                let lin = grad.child("w14:lin");
+                let angle = lin.and_then(|l| l.int("w14:ang")).unwrap_or(0) as f32 / 60_000.0;
+                GradientShape::Linear { angle, scaled: lin.and_then(|l| l.attr("w14:scaled")).is_some_and(|v| matches!(v, "1" | "true")) }
+            }
+        };
+        Some(TextFill { color: Rgb(first >> 8), alpha: 1.0, gradient: Some(Arc::new(TextGradient { stops, shape })) })
     }
 
-    /// A `w14:textOutline`: its width (EMU, 0 when `noFill`) and the colour of its fill. A solid
-    /// fill is its colour, a gradient the average of its stops; without a fill the text's colour.
+    /// A `w14:textOutline`: its width (EMU, 0 when `noFill`), its fill (the text's colour without
+    /// one) and how it's drawn.
     fn text_outline(&self, e: &El) -> TextStroke {
-        let width = e.int("w14:w").map_or(9525, |w| w.clamp(0, 20_116_800) as u32);
-        if e.child("w14:noFill").is_some() {
-            return TextStroke { width: 0, color: None, alpha: 1.0 };
-        }
-        let (color, alpha) = match e.child("w14:solidFill").and_then(|s| s.elements().find_map(|c| self.w14_color(c))) {
-            Some((c, a)) => (Some(c), a),
-            None => (self.text_fill_color(e), 1.0),
+        let shown = e.child("w14:noFill").is_none();
+        let width = e.int("w14:w").filter(|_| shown).map_or(if shown { 9525 } else { 0 }, |w| w.clamp(0, 20_116_800) as u32);
+        let fill = self.text_fill(e);
+        let pen = TextPen {
+            compound: match e.attr("w14:cmpd") {
+                Some("dbl") => LineCompound::Double,
+                Some("thickThin") => LineCompound::ThickThin,
+                Some("thinThick") => LineCompound::ThinThick,
+                Some("tri") => LineCompound::Triple,
+                _ => LineCompound::Single,
+            },
+            dash: preset_dash(e.child("w14:prstDash").and_then(|d| d.attr("w14:val"))),
+            cap: match e.attr("w14:cap") {
+                Some("rnd") => PenEnd::Round,
+                Some("sq") => PenEnd::Sharp,
+                _ => PenEnd::Flat,
+            },
+            join: match (e.child("w14:bevel"), e.child("w14:miter")) {
+                (Some(_), _) => PenEnd::Flat,
+                (_, Some(_)) => PenEnd::Sharp,
+                _ => PenEnd::Round,
+            },
         };
-        TextStroke { width, color, alpha }
+        let (color, alpha, gradient) = fill.map_or((None, 1.0, None), |f| (Some(f.color), f.alpha, f.gradient));
+        TextStroke { width, color, alpha, gradient, pen }
     }
 
     /// A `w14:shadow`: its distance (EMU), direction (degrees clockwise) and colour.
@@ -2550,6 +2585,8 @@ impl Reader<'_> {
             width: stroke.and_then(|s| s.attr("weight")).or_else(|| shape.attr("strokeweight")).and_then(units::parse_length_twips).map_or(9_525, |w| units::twips_to_emu(w) as u32),
             color: Some(Rgb(stroke.and_then(|s| s.attr("color")).or_else(|| shape.attr("strokecolor")).and_then(vml_color).unwrap_or(0))),
             alpha: 1.0,
+            gradient: None,
+            pen: TextPen::default(),
         });
         let text_shadow = shape.find("v:shadow").filter(|sh| sh.attr("on").is_some_and(|v| v == "t" || v.eq_ignore_ascii_case("true"))).map(|sh| {
             let (dx, dy) = sh.attr("offset").map_or((2.0f32, 2.0f32), |off| {
@@ -2568,8 +2605,8 @@ impl Reader<'_> {
                 alpha: sh.attr("opacity").and_then(frac).unwrap_or(1.0).clamp(0.0, 1.0),
             }
         });
-        let line_w = text_stroke.map_or(0.0, |s: TextStroke| s.width as f32 / 12_700.0);
-        let line = text_stroke.or(outlined.then_some(TextStroke { width: 9_525, color: Some(Rgb(color)), alpha: 1.0 })).map(|s| s.color.unwrap_or(Rgb::BLACK).0 << 8 | 0xFF);
+        let line_w = text_stroke.as_ref().map_or(0.0, |s: &TextStroke| s.width as f32 / 12_700.0);
+        let line = text_stroke.as_ref().and_then(|s| s.color).or(outlined.then_some(Rgb(color))).map(|c| c.0 << 8 | 0xFF);
         let line_w = if outlined { 0.75 } else { line_w };
         let shadow = shape.find("v:shadow").and_then(|s| vml_shadow(s, rgb, line_w));
         let (gradient, gradient_blend) = gradient.map_or((None, GradientBlend::default()), |(g, b)| (Some(g), b));
@@ -3793,20 +3830,8 @@ impl Reader<'_> {
             }
         }
         if let Some(ln) = p.child("a:ln") {
-            if let Some(d) = ln.child("a:prstDash").and_then(|e| e.attr("val")) {
-                eff.line_dash = match d {
-                    "dot" => LineDash::Dot,
-                    "dash" => LineDash::Dash,
-                    "dashDot" => LineDash::DashDot,
-                    "lgDash" => LineDash::LongDash,
-                    "lgDashDot" => LineDash::LongDashDot,
-                    "lgDashDotDot" => LineDash::LongDashDotDot,
-                    "sysDot" => LineDash::SysDot,
-                    "sysDash" => LineDash::SysDash,
-                    "sysDashDot" => LineDash::SysDashDot,
-                    "sysDashDotDot" => LineDash::SysDashDotDot,
-                    _ => LineDash::Solid,
-                };
+            if let Some(d) = ln.child("a:prstDash") {
+                eff.line_dash = preset_dash(d.attr("val"));
             }
             // Lengths in line widths, in thousandths of a percent or with a percent sign; no
             // lengths are a solid line (measured in Word).
@@ -4200,6 +4225,22 @@ fn vml_turned(part: &mut ShapePart, rot: f32, cx: units::Emu, cy: units::Emu, in
     let x = spare(w, (w * cos).abs() + (h * sin).abs(), sw);
     let y = spare(h, (w * sin).abs() + (h * cos).abs(), sh);
     if inline { [0.0, 0.0, x, y] } else { [x / 2.0, y / 2.0, x / 2.0, y / 2.0] }
+}
+
+fn preset_dash(name: Option<&str>) -> LineDash {
+    match name {
+        Some("dot") => LineDash::Dot,
+        Some("dash") => LineDash::Dash,
+        Some("dashDot") => LineDash::DashDot,
+        Some("lgDash") => LineDash::LongDash,
+        Some("lgDashDot") => LineDash::LongDashDot,
+        Some("lgDashDotDot") => LineDash::LongDashDotDot,
+        Some("sysDot") => LineDash::SysDot,
+        Some("sysDash") => LineDash::SysDash,
+        Some("sysDashDot") => LineDash::SysDashDot,
+        Some("sysDashDotDot") => LineDash::SysDashDotDot,
+        _ => LineDash::Solid,
+    }
 }
 
 /// Where a VML shape with `style` floats, `extra_x` and `extra_y` off its position; `None` if it's in
