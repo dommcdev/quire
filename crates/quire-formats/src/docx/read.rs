@@ -923,7 +923,8 @@ impl Reader<'_> {
                 whole.row_align = row_align(s);
                 st.table_cond.push(whole);
                 for c in s.children_named("w:tblStylePr") {
-                    let Some(k) = c.attr("w:type").and_then(CondKind::parse) else { continue };
+                    // (Word ignores a part for the whole table; the style's own formatting is that.)
+                    let Some(k) = c.attr("w:type").and_then(CondKind::parse).filter(|k| *k != CondKind::WholeTable) else { continue };
                     let mut cond = TableCond { kind: Some(k), ..Default::default() };
                     if let Some(rp) = c.child("w:rPr") {
                         cond.chars = self.read_rpr(rp);
@@ -933,13 +934,6 @@ impl Reader<'_> {
                     }
                     cell(c.child("w:tcPr"), &mut cond);
                     cond.row_align = row_align(c);
-                    if let Some(tp) = c.child("w:tblPr")
-                        && let Some(b) = tp.child("w:tblBorders")
-                    {
-                        let tb = self.borders(b);
-                        cond.borders.top = cond.borders.top.or(tb.top);
-                        cond.borders.bottom = cond.borders.bottom.or(tb.bottom);
-                    }
                     st.table_cond.push(cond);
                 }
             }
@@ -3401,6 +3395,9 @@ impl Reader<'_> {
             }
             adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = self.dml_outer_shadow(Some(sp_pr));
+            if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
+                adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
+            }
         }
         if let Some(e) = container.child("wp:effectExtent") {
             adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));

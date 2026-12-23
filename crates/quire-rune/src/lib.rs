@@ -386,6 +386,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                         }
                     }
                     images.push(cropped_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
+                    images.extend(picture_outline_el(adjust, ix, iy, iw, ih, k));
                 }
                 Some(ObjBox::Text { text: t, style, .. }) => {
                     let st = &sh.styles[*style as usize];
@@ -464,7 +465,9 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                     let (sx, sy) = (if adjust.flip_h { -1.0 } else { 1.0 }, if adjust.flip_v { -1.0 } else { 1.0 });
                     e = el().absolute(0.0, 0.0).size(2.0 * cx * k, 2.0 * cy * k).rotate(adjust.rot.to_radians()).scale_xy(sx, sy).children(vec![e]).inert();
                 }
-                if *f { front.push(e) } else { images.push(e) }
+                let target = if *f { &mut front } else { &mut images };
+                target.push(e);
+                target.extend(picture_outline_el(adjust, *x, *y, *w, *h, k));
             }
             Item::Shape { x, y, w, h, drawing, text, front: f, .. } => {
                 let target = if *f { &mut front } else { &mut images };
@@ -643,6 +646,17 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         .child(picture)
         .opacity(1.0 - fill.transparency)
         .rotate(rot.to_radians())
+}
+
+/// The line around a picture in `(x, y, w, h)`.
+fn picture_outline_el(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32) -> Option<El> {
+    let (o, lines, closed) = quire_layout::geom::picture_outline(adjust, x, y, w, h)?;
+    let mut sh = rune::Shape::new();
+    for line in lines {
+        let pts = line.iter().map(|p| [(p[0] - x) * k, (p[1] - y) * k]).collect::<Vec<_>>();
+        sh = sh.stroke_with(pts, closed, (o.width * k).max(0.5), rune::LineCap::Butt, rgba(o.color));
+    }
+    Some(el().absolute(x * k, y * k).size(w * k, h * k).shape(sh).inert())
 }
 
 /// An image at page box `(x, y, w, h)`: its pixels once decoded, a placeholder before, and a
