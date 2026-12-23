@@ -222,7 +222,7 @@ pub struct Shape {
     pub tail_end: ArrowEnd,
     pub head_size: ArrowSize,
     pub tail_size: ArrowSize,
-    /// Clockwise rotation in degrees, and mirroring before it.
+    /// Clockwise rotation in degrees, and mirroring after it (see [`Shape::turn`]).
     pub rot: f32,
     pub flip_h: bool,
     pub flip_v: bool,
@@ -255,6 +255,14 @@ pub struct Shape {
     /// Distances text keeps (`dxWrapDistLeft`, `dyWrapDistTop`, `dxWrapDistRight`,
     /// `dyWrapDistBottom`) in EMUs, where set.
     pub wrap_dist: [Option<i32>; 4],
+}
+
+impl Shape {
+    /// The clockwise rotation in degrees of the shape as mirrored: the file mirrors what's turned
+    /// (measured in Word).
+    pub fn turn(&self) -> f32 {
+        if self.flip_h != self.flip_v { (-self.rot).rem_euclid(360.0) } else { self.rot }
+    }
 }
 
 /// The text of a WordArt shape (136-175) and how it's drawn.

@@ -984,7 +984,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\">{effects}</a:blip>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
-            "<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{shape}{outline}</pic:spPr>",
+            "<pic:spPr><a:xfrm{turned}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{shape}{outline}</pic:spPr>",
             "</pic:pic></a:graphicData></a:graphic>"
         ),
         cx = img.cx,
@@ -992,6 +992,7 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         id = id,
         alt = alt,
         rid = rid,
+        turned = turned(img.adjust.rot, img.adjust.flip_h, img.adjust.flip_v),
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g, None)),
         room = match img.adjust.outline {
@@ -2162,6 +2163,21 @@ fn geom_xml(geom: &Geom, text_rect: Option<[f32; 4]>) -> String {
     }
 }
 
+/// The attributes of an `a:xfrm` turned and mirrored so.
+fn turned(rot: f32, flip_h: bool, flip_v: bool) -> String {
+    let mut xfrm = String::new();
+    if rot != 0.0 {
+        write!(xfrm, " rot=\"{}\"", (rot * 60_000.0).round() as i64).ok();
+    }
+    if flip_h {
+        xfrm.push_str(" flipH=\"1\"");
+    }
+    if flip_v {
+        xfrm.push_str(" flipV=\"1\"");
+    }
+    xfrm
+}
+
 /// The contents of a lone shape's `wps:spPr`: its box turned and flipped, geometry and paint.
 pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
     let color = |c: u32| {
@@ -2172,16 +2188,7 @@ pub fn sp_pr_xml(p: &ShapePart, cx: i64, cy: i64) -> String {
         format!("<a:srgbClr val=\"{:06X}\">{alpha}</a:srgbClr>", c >> 8)
     };
     let solid = |c: u32| format!("<a:solidFill>{}</a:solidFill>", color(c));
-    let mut xfrm = String::new();
-    if p.rot != 0.0 {
-        write!(xfrm, " rot=\"{}\"", (p.rot * 60_000.0).round() as i64).ok();
-    }
-    if p.flip_h {
-        xfrm.push_str(" flipH=\"1\"");
-    }
-    if p.flip_v {
-        xfrm.push_str(" flipV=\"1\"");
-    }
+    let xfrm = turned(p.rot, p.flip_h, p.flip_v);
     let end = |tag: &str, a: ArrowEnd, size: ArrowSize| {
         let kind = match a {
             ArrowEnd::None => return String::new(),

@@ -1267,6 +1267,9 @@ impl Pictures<'_> {
             let width = b.size as f32 / 8.0;
             (adjust.outline, adjust.pad) = (Some(PictureOutline { color, width, dash: LineDash::Solid }), [width; 4]);
         }
+        if let Some(s) = shapes.first() {
+            (adjust.rot, adjust.flip_h, adjust.flip_v) = (s.turn(), s.flip_h, s.flip_v);
+        }
         Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust, anchor: None, source_xml: None })
     }
 
@@ -1311,7 +1314,7 @@ impl Pictures<'_> {
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
             alt: None,
             crop: shape.crop.map(officeart_crop),
-            adjust: ImageAdjust { shape: Self::cut(&spa, shape), ..match shape.line {
+            adjust: ImageAdjust { shape: Self::cut(&spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
                 // It stands on the picture's edges and takes room there (measured in Word).
                 Some(c) if shape.kind == 75 => {
                     let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
@@ -1997,7 +2000,7 @@ impl Ctx<'_> {
         let line = matches!(shape.kind, 20 | 32..=40);
         let part = &mut d.parts[0];
         part.geom = officeart::geom(shape, w, h);
-        part.rot = shape.rot;
+        part.rot = shape.turn();
         part.flip_h = shape.flip_h;
         // (The legacy trapezoid is wide at the top.)
         part.flip_v = shape.flip_v != (shape.kind == 8);
