@@ -1781,6 +1781,9 @@ pub struct Settings {
     /// and older, single lines are the font size plus 2pt (fixed-pitch fonts: just the size),
     /// like WordPerfect.
     pub suppress_top_spacing_wp: bool,
+    /// `w:compat/w:noLeading`: in compatibility mode 14 and older, lines leave out the external
+    /// leading of their fonts.
+    pub no_leading: bool,
     /// `w:compat/w:doNotExpandShiftReturn`: don't justify lines ended by soft line breaks.
     pub do_not_expand_shift_return: bool,
     /// `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: use 5pt (100 twips) instead of 14pt for auto paragraph spacing.

@@ -148,6 +148,12 @@ pub struct Label {
     /// Word ascent/descent of the label font.
     pub ascent: f32,
     pub descent: f32,
+    /// The label font's own ascent and descent, which its border goes around.
+    pub bounds: (f32, f32),
+    /// The room its border takes before it, and above and below.
+    pub room: f32,
+    /// From the start of that room to the paragraph's text, past the tab or space between them.
+    pub span: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -452,12 +458,29 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         })
         .collect();
+    // A break ending the paragraph can leave its mark on a line of its own: always after a column
+    // break (measured in Word), after a page break only under `w:splitPgBreakAndParaMark`.
+    let mark_after_break = cl.last().is_some_and(|c| match c.kind {
+        Kind::LineBreak | Kind::ColumnBreak => true,
+        Kind::PageBreak => geom.split_pg_break_and_para_mark,
+        _ => false,
+    });
+    // Floating objects between a page break and the paragraph's end stay on the break's line with the
+    // mark (measured in Word).
+    let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
+    let ends_at_break = !geom.split_pg_break_and_para_mark && floats_from > 0 && cl[floats_from - 1].kind == Kind::PageBreak;
+    let lead = cl
+        .iter()
+        .take(if ends_at_break { floats_from } else { n })
+        .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
+        .unwrap_or(if mark_after_break { n } else { 0 });
     // The room a character border takes beside cluster `k`, and between it and the one before on its
     // line (which starts at `start`): adjacent text with the same border shares a box.
     let boxed = shaped.styles.iter().any(|s| s.border.is_some());
     let room = |k: usize| if boxed { shaped.styles[cl[k].style as usize].border_room() } else { 0.0 };
+    let label_joined = label.as_ref().is_some_and(|l| l.style.border.is_some() && cl.get(lead).is_some_and(|c| shaped.styles[c.style as usize].same_box(&l.style)));
     let room_before = |k: usize, start: usize| {
-        if !boxed {
+        if !boxed || label_joined && k == start && k == lead {
             0.0
         } else if k == start {
             room(k)
@@ -477,22 +500,6 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut label_place = None;
 
     let mut i = 0usize;
-    // A break ending the paragraph can leave its mark on a line of its own: always after a column
-    // break (measured in Word), after a page break only under `w:splitPgBreakAndParaMark`.
-    let mark_after_break = cl.last().is_some_and(|c| match c.kind {
-        Kind::LineBreak | Kind::ColumnBreak => true,
-        Kind::PageBreak => geom.split_pg_break_and_para_mark,
-        _ => false,
-    });
-    // Floating objects between a page break and the paragraph's end stay on the break's line with the
-    // mark (measured in Word).
-    let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
-    let ends_at_break = !geom.split_pg_break_and_para_mark && floats_from > 0 && cl[floats_from - 1].kind == Kind::PageBreak;
-    let lead = cl
-        .iter()
-        .take(if ends_at_break { floats_from } else { n })
-        .position(|c| !matches!(c.kind, Kind::PageBreak | Kind::ColumnBreak))
-        .unwrap_or(if mark_after_break { n } else { 0 });
     let mut first = lead == 0;
     let mut top = 0.0f32;
     let mut last_h = shaped.mark_ascent + shaped.mark_descent;
@@ -563,12 +570,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 if first && let Some(lb) = &label {
                     // The label sits at the first-line position; text follows its suffix.
                     let lx = match lb.align {
-                        Align::Right => sx - lb.width,
-                        Align::Center => sx - lb.width / 2.0,
+                        Align::Right => sx - lb.room - lb.width,
+                        Align::Center => sx - (lb.room + lb.width) / 2.0,
                         _ => sx,
                     };
-                    label_place = Some((lb.clone(), lx));
                     sx = edge + after_label(&geom, lb, lx - edge, right_edge - edge);
+                    label_place = Some((Label { span: sx - lx, ..lb.clone() }, lx + lb.room));
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
                 }
@@ -1151,7 +1158,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let lx = match &label {
             Some(lb) => {
                 let x = geom.left + geom.first;
-                label_place = Some((lb.clone(), x));
+                label_place = Some((Label { span: after_label(&geom, lb, x, right_edge) - x, ..lb.clone() }, x + lb.room));
                 x + lb.width
             }
             None => geom.left + geom.first,
@@ -1289,15 +1296,10 @@ fn empty_line(shaped: &Shaped, geom: &ParaGeom) -> (f32, f32) {
 
 /// Where the text starts after a list label at `lx`.
 pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32) -> f32 {
-    // A hidden number takes no room, its tab or space neither (measured in Word).
-    if lb.style.hidden {
-        return lx;
-    }
-    let x = lx + lb.width;
-    // An empty label (`w:lvlText w:val=""`) has no suffix tab or space either.
-    // An empty label takes its tab only under a first-line or hanging indent (measured
-    // in Word).
-    let suffix = if lb.text.is_empty() && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
+    let x = lx + lb.room + lb.width;
+    // An empty label (`w:lvlText w:val=""`) or a hidden one takes its tab only under a first-line
+    // or hanging indent (measured in Word).
+    let suffix = if (lb.text.is_empty() || lb.style.hidden && lb.suffix == numbering::Suffix::Tab) && geom.first.abs() < EPS { numbering::Suffix::Nothing } else { lb.suffix };
     match suffix {
         numbering::Suffix::Tab => {
             // The hanging indent is a stop too; under `doNotUseIndentAsNumberingTabStop`
@@ -1308,7 +1310,7 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
                 _ => next_tab(geom, x, Some(geom.left), right_edge).0,
             }
         }
-        numbering::Suffix::Space => x + lb.style.size * 0.28,
+        numbering::Suffix::Space => x + (lb.style.size * 0.28).max(lb.room),
         numbering::Suffix::Nothing => x,
     }
 }
