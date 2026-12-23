@@ -2060,7 +2060,8 @@ pub fn apply_table_dialog(s: &mut App, tx: &mut Tx) {
             let cols = t.cell_cols(r);
             for (i, &g) in cols.iter().enumerate() {
                 if g >= g0 && g <= g1 {
-                    t.rows[r].cells[i].props.v_align = v;
+                    let p = &mut t.rows[r].cells[i].props;
+                    (p.v_align, p.own_top) = (v, v == VAlign::Top);
                 }
             }
         }

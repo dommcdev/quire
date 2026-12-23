@@ -803,6 +803,7 @@ fn write_table(ctx: &mut Ctx, t: &Table, media_prefix: &str, out: &mut String) {
             match c.v_align {
                 VAlign::Center => k.push(("w:vAlign", "<w:vAlign w:val=\"center\"/>".into())),
                 VAlign::Bottom => k.push(("w:vAlign", "<w:vAlign w:val=\"bottom\"/>".into())),
+                VAlign::Top if c.own_top => k.push(("w:vAlign", "<w:vAlign w:val=\"top\"/>".into())),
                 VAlign::Top => {}
             }
             let extra = c.extra.as_deref().map(|e| strip_known(e, &k));

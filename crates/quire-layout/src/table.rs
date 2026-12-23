@@ -326,7 +326,7 @@ fn cell_cond(conds: &[TableCond], look: &Look, bands: [usize; 2], row: (usize, u
     let band = |(i, n): (usize, usize), size: usize, a: usize, last: bool| {
         let b = n - (last && n > 1) as usize;
         // Which band it's in, and whether it's the band's first and last.
-        (a..b).contains(&i).then(|| ((i - a) / size % 2 == 0, (i - a) % size == 0, (i - a) % size + 1 == size || i + 1 == b))
+        (size > 0 && (a..b).contains(&i)).then(|| ((i - a) / size % 2 == 0, (i - a) % size == 0, (i - a) % size + 1 == size || i + 1 == b))
     };
     let all = (left, col.0 + 1 == col.1, row.0 == 0, row.0 + 1 == row.1);
     // The parts it's in, and whether it's at their left, right, top and bottom.
@@ -355,6 +355,13 @@ fn cell_cond(conds: &[TableCond], look: &Look, bands: [usize; 2], row: (usize, u
     let mut key = 0u64;
     for (k, (left, right, top, bottom)) in kinds {
         key |= 1 << (k as u64);
+        // (A style's part with something for cells takes the place of the one it's based on for
+        // these: measured in Word.)
+        let cells = |c: &TableCond| c.v_align.is_some() || c.shading.is_some() || c.margins != Margins::default() || c.borders != Borders::default();
+        if k != WholeTable && let Some(c) = conds.iter().rev().find(|c| c.kind == Some(k) && cells(c)) {
+            out.v_align = c.v_align.or(out.v_align);
+            out.margins = margins_over(c.margins, out.margins);
+        }
         for c in conds.iter().filter(|c| c.kind == Some(k)) {
             out.chars.merge_from(&c.chars);
             out.para.merge_from(&c.para);
@@ -370,6 +377,36 @@ fn cell_cond(conds: &[TableCond], look: &Look, bands: [usize; 2], row: (usize, u
         }
     }
     (out, key)
+}
+
+fn margins_over(m: Margins, under: Margins) -> Margins {
+    Margins { top: m.top.or(under.top), left: m.left.or(under.left), bottom: m.bottom.or(under.bottom), right: m.right.or(under.right) }
+}
+
+/// The table with the vertical alignment and margins its style gives its cells, if any. The
+/// margins of the style's parts are the whole row's, the last cell's winning; so is their alignment
+/// before Word 2013, when later only the style's own `Top` gives way to its parts (measured in Word).
+fn with_style_cells(t: &Table, conds: &[TableCond], styled: &[Vec<(TableCond, Option<Vec<Block>>)>], old: bool) -> Option<Table> {
+    if conds.iter().all(|c| c.v_align.is_none() && c.margins == Margins::default()) {
+        return None;
+    }
+    let whole = || conds.iter().rev().filter(|c| c.kind == Some(CondKind::WholeTable));
+    let own_align = whole().find_map(|c| c.v_align);
+    let own_margins = whole().fold(Margins::default(), |m, c| margins_over(m, c.margins));
+    let mut t = t.clone();
+    for (row, parts) in t.rows.iter_mut().zip(styled) {
+        let align = parts.iter().rev().find_map(|p| p.0.v_align);
+        let margins = parts.iter().rev().fold(Margins::default(), |m, p| margins_over(m, p.0.margins));
+        for (cell, part) in row.cells.iter_mut().zip(parts) {
+            let p = &mut cell.props;
+            p.margins = margins_over(p.margins, margins_over(margins, own_margins));
+            if p.v_align == VAlign::Top && !p.own_top {
+                let v = if old { align.or(own_align) } else { own_align.filter(|v| *v != VAlign::Top).or(part.0.v_align) };
+                p.v_align = v.unwrap_or_default();
+            }
+        }
+    }
+    Some(t)
 }
 
 /// The table style's paragraph formatting for a paragraph, less what the paragraph's style chain
@@ -551,15 +588,41 @@ fn layout_table_inner(
         over(t.props.borders, &st)
     };
     let margins = cell_margins(doc, t);
-    let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(1, |s| s.row_band_size) }).max(1) as usize;
-    let col_band_size = (if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(1, |s| s.col_band_size) }).max(1) as usize;
+    let row_band_size = (if t.props.row_band_size > 0 { t.props.row_band_size } else { style.as_ref().map_or(0, |s| s.row_band_size) });
+    let col_band_size = (if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(0, |s| s.col_band_size) });
+    // Heading rows right after the first row count as it too. They have one border around them, but
+    // not if every row is one, nor if the first isn't (measured in Word).
+    let heads = {
+        let more = t.rows.iter().skip(1).take_while(|r| r.props.header).count();
+        let whole = t.rows.first().is_some_and(|r| r.props.header) && more + 1 < t.rows.len();
+        [more + 1, if whole { more + 1 } else { 0 }]
+    };
+    // Every cell's part of the table style, and its paragraphs with that formatting underneath.
+    let styled: Vec<Vec<(TableCond, Option<Vec<Block>>)>> = t
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(ri, row)| {
+            row.cells
+                .iter()
+                .enumerate()
+                .map(|(ci, cell)| {
+                    let (cond, salt) = cell_cond(&conds, &look, [row_band_size, col_band_size].map(|s| if s == NO_BANDS { 0 } else { s.max(1) as usize }), (ri, t.rows.len()), (ci, row.cells.len()), heads);
+                    let blocks = styled_blocks(doc, &cell.blocks, &cond, salt);
+                    (cond, blocks)
+                })
+                .collect()
+        })
+        .collect();
+    let old = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
+    let filled = with_style_cells(t, &conds, &styled, old);
+    let t = filled.as_ref().unwrap_or(t);
     // Grid columns: account for gridBefore + cells + gridAfter per row.
     let ncols = column_count(t);
     // Before Word 2013, top-level tables (including top-level tables in textboxes) outdent by the
     // outer cell margins; nested tables inside cells never do, aligning their border to the parent
     // cell's text edge just like Word 2013+ (measured in Word).
     let nested = path.len() > 1;
-    let old = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
     let legacy = !nested && old;
     // Before Word 2013 the outside cell margins may extend past the text area.
     // This wider measure also supplies the base for percentage table widths.
@@ -616,30 +679,6 @@ fn layout_table_inner(
         WidthType::Dxa if t.props.width.w > 0 => Some(pt(t.props.width.w)),
         _ => None,
     };
-    // Heading rows right after the first row count as it too. They have one border around them, but
-    // not if every row is one, nor if the first isn't (measured in Word).
-    let heads = {
-        let more = t.rows.iter().skip(1).take_while(|r| r.props.header).count();
-        let whole = t.rows.first().is_some_and(|r| r.props.header) && more + 1 < t.rows.len();
-        [more + 1, if whole { more + 1 } else { 0 }]
-    };
-    // Every cell's part of the table style, and its paragraphs with that formatting underneath.
-    let styled: Vec<Vec<(TableCond, Option<Vec<Block>>)>> = t
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(ri, row)| {
-            row.cells
-                .iter()
-                .enumerate()
-                .map(|(ci, cell)| {
-                    let (cond, salt) = cell_cond(&conds, &look, [row_band_size, col_band_size], (ri, t.rows.len()), (ci, row.cells.len()), heads);
-                    let blocks = styled_blocks(doc, &cell.blocks, &cond, salt);
-                    (cond, blocks)
-                })
-                .collect()
-        })
-        .collect();
     let explicit_grid = t.grid.len() == ncols && t.grid.iter().all(|&g| g > 0);
     // The width between the page's margins, and what a table that outgrows its grid may take: up
     // to the right edge of the text wherever its indent starts it (measured in Word; before Word
@@ -1087,6 +1126,8 @@ fn layout_table_inner(
                     let bot_pad = if cell_sp.is_some() {
                         let (_, end_cb, end_bg) = sep_meta[k - 1];
                         end_cb + end_bg
+                    } else if k == nrows {
+                        last_bottom_w
                     } else {
                         0.0
                     };
