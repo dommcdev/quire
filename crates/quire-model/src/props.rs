@@ -842,6 +842,11 @@ pub struct Border {
 }
 
 impl Border {
+    /// No line and no room for one, as a side that isn't given.
+    pub const NONE: Border = Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto };
+    /// `nil`, which differs from `none` where borders are compared.
+    pub const NIL: Border = Border { color: Color::Rgb(Rgb::BLACK), ..Border::NONE };
+
     pub fn width_pt(&self) -> f32 {
         if self.style == BorderStyle::None {
             0.0
@@ -875,6 +880,20 @@ pub struct Borders {
 }
 
 impl Borders {
+    /// These with `o`'s sides over them.
+    pub fn over(self, o: Borders) -> Borders {
+        let lines = [o.top, o.left, o.bottom, o.right].iter().any(Option::is_some);
+        Borders {
+            top: o.top.or(self.top),
+            left: o.left.or(self.left),
+            bottom: o.bottom.or(self.bottom),
+            right: o.right.or(self.right),
+            between: o.between.or(self.between),
+            inside_v: o.inside_v.or(self.inside_v),
+            shadow: if lines { o.shadow } else { self.shadow },
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Borders::default()
     }
@@ -996,7 +1015,6 @@ impl ParaProps {
             auto_space_de,
             auto_space_dn,
             numbering,
-            borders,
             shading,
             shade_pattern,
             outline_level,
@@ -1005,6 +1023,10 @@ impl ParaProps {
             format_change,
             extra
         );
+        // Each side on its own (measured in Word).
+        if let Some(b) = o.borders {
+            self.borders = Some(self.borders.unwrap_or_default().over(b));
+        }
         if let Some(t) = &o.tabs {
             self.tabs = Some(merge_tabs(self.tabs.as_deref().unwrap_or(&[]), t));
         }

@@ -910,10 +910,14 @@ def cmd_submit(a):
         if r.returncode:
             done(False, "doesn't build after merging\n" + r.stderr[-3000:])
         cli = GATE_WT + "/target/fast/quire-cli"
-        # The tests run beside the scoring.
+        # The tests run beside the scoring, then again with only the fonts GitHub's runner has.
         log = tempfile.TemporaryFile("w+")
         tests = subprocess.Popen(
-            ["cargo", "test", "--workspace", "-q"],
+            [
+                "sh", "-c",
+                "cargo test --workspace -q && echo WITH THE FONTS OF CI: && "
+                "FONTCONFIG_FILE=$PWD/tools/ci-fonts.conf cargo test -q -p quire-model -p quire-layout -p quire-formats",
+            ],
             cwd=GATE_WT, stdout=log, stderr=log, start_new_session=True,
         )
         try:

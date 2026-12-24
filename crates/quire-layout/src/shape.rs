@@ -206,6 +206,8 @@ pub struct Cluster {
     pub digit_gap: bool,
     /// How much narrower a space can get for another word on its line.
     pub squeeze: f32,
+    /// How much wider it is to line breaking than drawn.
+    pub reach: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -1240,6 +1242,7 @@ impl Shaper {
                             digit_gap: false,
                             // To half the average width of the font's characters.
                             squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
+                            reach: 0.0,
                             level: 0,
                             hangs: false,
                             rtl_run: Some(false),
@@ -1343,25 +1346,58 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
+        // Lines of a Cyrillic name's font are broken as if its letters other than Western ones were
+        // Calibri's, though they're drawn in Times New Roman or the like (measured in Word).
+        if styles.iter().any(|s| s.cyrillic_name) {
+            let mut wide: Vec<(u16, &str, f32)> = Vec::new();
+            for c in &mut clusters {
+                let letter = &text[c.start as usize..c.end as usize];
+                let st = &styles[c.style as usize];
+                if !st.cyrillic_name || st.hidden || c.kind != Kind::Text || !letter.starts_with(is_far_letter) {
+                    continue;
+                }
+                let w = wide.iter().find(|w| (w.0, w.1) == (c.style, letter)).map(|w| w.2).unwrap_or_else(|| {
+                    let own = self.measure(letter, st);
+                    let calibri = DrawStyle { family: self.fonts.resolve("Calibri"), metrics: Some("calibri"), ..st.clone() };
+                    let w = self.measure(letter, &calibri) - own;
+                    wide.push((c.style, letter, w));
+                    w
+                });
+                c.reach = w;
+            }
+        }
         // Spaces are as wide as half an East Asian letter, or the average letter of their font where
-        // the run's East Asian font is a Western one: two or more, or one beside an equation or
-        // a letter in an East Asian font (measured in Word).
+        // the run's East Asian font is a Western one: two or more, or one beside an in-line object, a
+        // tab or a letter in an East Asian font, or starting a paragraph or the line after a break. A
+        // single no-break space only is before an object or such a letter (measured in Word).
         if balances {
             let run = |c: &Cluster| balanced.iter().find(|b| b.0.contains(&(c.start as usize)));
+            let object = |c: &Cluster| if let Kind::Object(k) = c.kind { objects.get(k as usize) } else { None };
             let east = |c: Option<&Cluster>| {
                 c.is_some_and(|c| match c.kind {
-                    Kind::Object(k) => para.objects.get(k as usize).is_some_and(is_math),
+                    Kind::Object(_) => matches!(object(c), Some(ObjBox::Image { .. } | ObjBox::Shape { .. } | ObjBox::Math { .. } | ObjBox::Ruby { .. })),
                     _ => text[c.start as usize..].starts_with(is_east_asian) && run(c).is_none_or(|b| b.2),
                 })
             };
+            // Neither floating objects nor hidden text are beside a space.
+            let hidden: Vec<bool> = styles.iter().map(|s| s.hidden).collect();
+            let shows = |c: &&Cluster| {
+                !hidden[c.style as usize] && !matches!(object(c), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. } | ObjBox::Empty))
+            };
+            let space = |c: &Cluster| matches!(&text[c.start as usize..c.end as usize], " " | "\u{a0}");
             let mut wide: Vec<(u16, u16)> = Vec::new();
             let mut k = 0;
             while k < clusters.len() {
                 let from = k;
-                while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
+                while k < clusters.len() && space(&clusters[k]) {
                     k += 1;
                 }
-                let beside = k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1)));
+                let beside = k > from && {
+                    let (before, after) = (clusters[..from].iter().rev().find(shows), clusters[k..].iter().find(shows));
+                    let plain = text[clusters[from].start as usize..].starts_with(' ');
+                    let opens = before.is_none_or(|c| matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak));
+                    east(after) || plain && (opens || east(before) || after.is_some_and(|c| c.kind == Kind::Tab))
+                };
                 if beside || k > from + 1 {
                     for c in &mut clusters[from..k] {
                         let st = &styles[c.style as usize];
@@ -2704,6 +2740,11 @@ fn script_of(ch: char) -> Script {
         '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
         _ => Script::Other,
     }
+}
+
+/// Whether the fonts Windows only has as other names for Cyrillic ones take it for one of theirs.
+pub(crate) fn is_far_letter(ch: char) -> bool {
+    matches!(ch, '\u{100}'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}')
 }
 
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
