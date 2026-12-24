@@ -1085,12 +1085,13 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern, uses_ligatures(st))), r.clone());
+                b.push(StyleProperty::FontFeatures(style_features(st)), r.clone());
                 complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
-                    StyleProperty::FontFamily(family_stack(st.family)),
+                    StyleProperty::FontFamily(family_stack(st.family, st.metrics)),
                     r.clone(),
                 );
+                east_asian_symbols(&mut b, &shape_text, r.clone(), st);
                 b.push(StyleProperty::FontSize(rr.size), r.clone());
                 if st.bold {
                     b.push(StyleProperty::FontWeight(FontWeight::BOLD), r.clone());
@@ -1472,6 +1473,7 @@ impl Shaper {
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
         complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
+        east_asian_symbols(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         for line in self.layout.lines() {
@@ -1490,7 +1492,9 @@ impl Shaper {
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
                         let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
-                        glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
+                        // (In the middle of the width the requested font has for it.)
+                        let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
+                        glyphs.push((g.id, x + g.x + middle, g.y, adv, r.clone()));
                         x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
@@ -1529,6 +1533,7 @@ impl Shaper {
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
         complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
+        east_asian_symbols(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         self.layout
@@ -2050,6 +2055,14 @@ fn word_features(kern: bool, ligatures: bool) -> parley::FontFeatures<'static> {
     )
 }
 
+/// The features of text in `st`: a stand-in for a proportional Japanese font has its own such widths.
+fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
+    if st.metrics.is_some_and(crate::metric_override::is_proportional) {
+        return parley::FontFeatures::Source("\"palt\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into());
+    }
+    word_features(st.kern, uses_ligatures(st))
+}
+
 /// Arabic isn't written without its ligatures (lam and alef).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
@@ -2057,14 +2070,22 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
     }
 }
 
+/// An East Asian font has its own symbols, wider than those of a Western stand-in.
+fn east_asian_symbols(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    let Some(face) = st.metrics.and_then(crate::metric_override::east_asian_face) else { return };
+    for (at, part) in text[range.clone()].match_indices(|c| matches!(c, '\u{2100}'..='\u{2BFF}')) {
+        b.push(StyleProperty::FontFamily(family_stack(face, None)), range.start + at..range.start + at + part.len());
+    }
+}
+
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
         (false, _) if matches!(st.script, 1 | 2) => parley::FontFeatures::Source(format!("\"ssty\" {}, \"liga\" 0, \"clig\" 0", st.script).into()),
-        (false, kern) => word_features(kern, uses_ligatures(st)),
+        (false, _) => style_features(st),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));
-    b.push_default(StyleProperty::FontFamily(family_stack(st.family)));
+    b.push_default(StyleProperty::FontFamily(family_stack(st.family, st.metrics)));
     b.push_default(StyleProperty::FontSize(st.size));
     if st.bold {
         b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
@@ -2429,9 +2450,11 @@ const FALLBACK: &[&str] = &[
     "Carlito",
 ];
 
-fn family_stack(primary: &'static str) -> FontFamily<'static> {
+fn family_stack(primary: &'static str, metrics: Option<&str>) -> FontFamily<'static> {
     let mut v = Vec::with_capacity(FALLBACK.len() + 2);
     v.push(FontFamilyName::named(primary));
+    // (Before the others, whose symbols are narrower.)
+    v.extend(metrics.and_then(crate::metric_override::east_asian_face).map(FontFamilyName::named));
     // Older versions of these lack letters that Word's have (Romanian's with a comma below).
     let twin = match primary {
         "Arial" => Some("Liberation Sans"),
