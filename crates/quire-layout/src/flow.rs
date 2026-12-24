@@ -2903,6 +2903,12 @@ fn lines_fitting(pp: &ParaPlace, from: usize, room: f32) -> usize {
     n
 }
 
+/// What a row of a floating table goes by: from Word 2013 on it splits even if it says it can't
+/// (measured in Word).
+fn float_row(doc: &Document, props: &RowProps) -> RowProps {
+    RowProps { cant_split: props.cant_split && legacy(doc), ..props.clone() }
+}
+
 /// Whether a floating table's `row`, taller than a page's `page_h`, goes on on the next page: not
 /// one of exact height or whose text fits a page, nor, before Word 2013, one that can't split
 /// (measured in Word).
@@ -5743,12 +5749,12 @@ impl<'a> Paginator<'a> {
         eng.outside = None;
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };
-        // A floating table with a row taller than the page splits across pages like one in the
-        // text (Word), so it takes the flow's path, from its own place.
+        // A floating table that doesn't fit the page splits across pages like one in the text, rows
+        // and all (measured in Word), so it takes the flow's path, from its own place.
         let page_h = self.bottom - self.top;
         let tall_row = tl.rows.iter().zip(&t.rows).any(|(r, row)| r.height > page_h - EPS && tall_row_splits(doc, r, &row.props, page_h, path.len() + 1));
         if let Some(f) = &tl.float
-            && !(tall_row && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
+            && !((tall_row || self.float_runs_over(f, &tl, t.props.no_overlap)) && !self.doc.settings.dont_break_wrapped_tables && self.pageless_w.is_none())
         {
             self.place_floating_table(eng, &tl, f, t.props.no_overlap, path, grid_scale, outside);
             return;
@@ -5763,7 +5769,7 @@ impl<'a> Paginator<'a> {
         let after = std::cell::Cell::new((self.y, self.at_top));
         let full_bottom = std::cell::Cell::new(None);
         if let Some(f) = &floats {
-            let blocks: Vec<_> = tl.rows.iter().map(|r| row_blocks(true, doc, r, path.len() + 1)).collect();
+            let blocks: Vec<_> = tl.rows.iter().zip(&t.rows).map(|(r, row)| (row_blocks(true, doc, r, path.len() + 1), table_row_min_height(doc, r, &float_row(doc, &row.props), path.len() + 1))).collect();
             let mut at = self.tall_float_y(f, &tl, &blocks);
             if let Some(raised) = self.raised(path[0]) {
                 at = Some((raised.at.1, at.map_or(self.bottom, |a| a.1)));
@@ -5870,7 +5876,12 @@ impl<'a> Paginator<'a> {
         let mut seg_top = self.y;
         let edges = |s: &Self| tl.edges.iter().map(|e| s.col_x + tx.get() + e).collect::<Vec<f32>>();
         for (ri, row) in tl.rows.iter().enumerate() {
-            let props = &t.rows[ri].props;
+            let float_props;
+            let mut props = &t.rows[ri].props;
+            if floats.is_some() && props.cant_split {
+                float_props = float_row(doc, props);
+                props = &float_props;
+            }
             let mut over = self.place_outside(&tl, &mut outside, ri);
             let (opened, aside);
             let mut row = row;
@@ -5930,8 +5941,8 @@ impl<'a> Paginator<'a> {
                     if inline_header {
                         min_h < row.height - EPS && min_h <= avail - s.footnote_h - extra + EPS
                     } else {
-                        (!props.cant_split || floats.is_some())
-                            && (row.height > s.bottom - s.top - EPS && (s.at_top || floats.is_some()) || (min_part < row.height - EPS && min_part <= avail - s.footnote_h - extra + EPS && !s.at_top))
+                        !props.cant_split
+                            && (row.height > s.bottom - s.top - EPS && (s.at_top || floats.is_some()) || (min_part < row.height - EPS && min_part <= avail - s.footnote_h - extra + EPS && (!s.at_top || floats.is_some())))
                             && row.items.iter().any(|it| matches!(it, Item::Para(_)))
                     }
                 };
@@ -5984,7 +5995,7 @@ impl<'a> Paginator<'a> {
                     // has the top one in what's cut, the last the bottom one.
                     let (mut lead, margin_b) = (0.0f32, row.margins.1 + row.spacing);
                     while remaining_h > EPS {
-                        let space = if inline_header {
+                        let space = if inline_header || floats.is_some() {
                             let available = self.bottom - self.y - self.footnote_h;
                             if available > EPS { available } else { remaining_h }
                         } else {
@@ -6208,9 +6219,29 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    /// Whether a floating table doesn't fit from its place, or from here in the text if it's placed
+    /// by the page: before Word 2013 only the latter counts (measured in Word).
+    fn float_runs_over(&self, f: &TableFloat, tl: &crate::table::TableOut, no_overlap: bool) -> bool {
+        let Some(page) = self.out.pages.last() else { return false };
+        // (One that has to move clear of others finds its place by whole rows.)
+        if no_overlap && !(self.placed_floats.is_empty() && self.placed_others.is_empty()) {
+            return false;
+        }
+        let height = tl.rows.iter().map(|r| r.height).sum::<f32>();
+        let over = |y: f32| y + height > self.bottom + EPS;
+        let y = units::twips_to_pt(f.y);
+        match f.v_anchor {
+            AnchorRel::Paragraph => over(self.y + y),
+            _ if over(self.y) => true,
+            _ if legacy(self.doc) || f.y_align.is_some() => false,
+            AnchorRel::Page => over(y),
+            _ => over(page.margin_top + y),
+        }
+    }
+
     /// Where on this page a floating table with a row taller than the page starts, and the bottom
     /// of its part there; `None` sends it to the next page (measured in Word).
-    fn tall_float_y(&self, f: &TableFloat, tl: &crate::table::TableOut, blocks: &[Vec<(u32, f32, f32)>]) -> Option<(f32, f32)> {
+    fn tall_float_y(&self, f: &TableFloat, tl: &crate::table::TableOut, blocks: &[(Vec<(u32, f32, f32)>, f32)]) -> Option<(f32, f32)> {
         let pt = units::twips_to_pt;
         let page = self.out.pages.last()?;
         let by_text = f.v_anchor == AnchorRel::Paragraph;
@@ -6218,7 +6249,7 @@ impl<'a> Paginator<'a> {
         let part = |from: f32| {
             let mut room = self.bottom - from;
             let mut part = 0.0;
-            for (row, blocks) in tl.rows.iter().zip(blocks) {
+            for (row, (blocks, least)) in tl.rows.iter().zip(blocks) {
                 if row.height + row.closing() <= room + EPS {
                     part += row.height;
                     room -= row.height;
@@ -6227,7 +6258,7 @@ impl<'a> Paginator<'a> {
                 let more = row.margins.1 + row.parted.as_ref().map_or(0.0, |p| p.close_w);
                 let cut = room - more;
                 let cut = blocks.iter().filter(|b| b.1 < cut - EPS && b.2 > cut + EPS).map(|b| b.1).fold(cut, f32::min);
-                if blocks.iter().any(|b| b.2 <= cut + EPS) {
+                if (*least < row.height - EPS && *least <= room + EPS || row.height > self.bottom - self.top) && blocks.iter().any(|b| b.2 <= cut + EPS) {
                     part += cut + more;
                 }
                 break;
@@ -6250,9 +6281,13 @@ impl<'a> Paginator<'a> {
         let y = y.min(page.h - h).max(0.0);
         // Before Word 2013 the text before it goes around it, and it may reach below the margin.
         if legacy(self.doc) {
+            // Its first row stays even without room.
+            if let Some(row) = tl.rows.first().filter(|r| h <= 0.0 && r.height < self.bottom - self.top) {
+                return Some((y.min(page.h - row.height).max(0.0), y + row.height + row.closing()));
+            }
             return (self.at_top || h > 0.0).then_some((y, y + self.bottom - self.y));
         }
-        (self.at_top || h > 0.0 && y >= self.y - EPS).then_some((y, self.bottom))
+        (self.at_top || y >= self.y - EPS && part(y) > 0.0).then_some((y, self.bottom.min(y + self.bottom - self.y)))
     }
 
     /// Notes what of row `ri`, whose items go on the page from here on, goes by the height of its
