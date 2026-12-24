@@ -599,7 +599,7 @@ impl Ctx<'_> {
                     }
                     Some(ObjBox::Math { parts, .. } | ObjBox::Ruby { parts, .. }) => {
                         let x0 = pp.x + o.x;
-                        let ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
+                        let mut ink = parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
                         for (px, py, piece) in parts.iter() {
                             let (x, y) = (x0 + px, baseline + py);
                             match piece {
@@ -607,6 +607,7 @@ impl Ctx<'_> {
                                     let (t, st) = (t.to_string(), st.clone());
                                     self.text(s, &t, &st, x, y);
                                 }
+                                Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
                                 Piece::Line(pts, w) => {
                                     let mut pb = PathBuilder::new();
