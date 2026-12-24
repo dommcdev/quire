@@ -929,8 +929,13 @@ impl Shaper {
                         floating: d.anchor.is_some(),
                     }
                 }
+                // One without its form's data isn't there (measured in Word).
+                Inline::Field(f) if crate::fields::is_checkbox(f) && f.form.is_none() => ObjBox::Math { w: 0.0, asc: 0.0, desc: 0.0, parts: Arc::default(), display: None },
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
-                    let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
+                    let mut st = styles[style_at as usize].clone();
+                    let (size, w, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), st.size);
+                    (st.size, st.line_size) = (size, st.line_size * size / st.size);
+                    let (asc, desc) = self.mark_metrics(&st);
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
