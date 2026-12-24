@@ -109,6 +109,9 @@ pub struct DrawStyle {
     pub italic: bool,
     /// Its letters are upright ones that lean: fonts have no Arabic italics.
     pub leans: bool,
+    /// Whether the font is one Windows only has as another name for a Cyrillic one, which takes more
+    /// room below its paragraph (see [`fonts::CYRILLIC_NAMES`]).
+    pub cyrillic_name: bool,
     pub color: Rgb,
     pub underline: Underline,
     pub underline_color: Option<Rgb>,
@@ -555,6 +558,7 @@ impl Shaper {
             None => "Times New Roman".to_string(),
         };
         let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
+        let cyrillic_name = fonts::CYRILLIC_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) && !self.fonts.is_installed(&name);
         let name = if theme_gap { name } else { self.word_name(doc, name) };
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
@@ -610,6 +614,7 @@ impl Shaper {
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
             leans: false,
+            cyrillic_name,
             color,
             underline,
             underline_color,

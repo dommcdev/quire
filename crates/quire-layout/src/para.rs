@@ -757,6 +757,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         true => Clear { line: c.line + wrap_before, above: c.above + wrap_before, step: c.step + wrap_before, ..c },
         false => Clear { line: c.line + wrap_before, text: c.text + wrap_before, step: c.step + wrap_before, ..c },
     };
+    // The room for other names' letters, which the last line has below it.
+    let mut late_room = 0.0f32;
     'lines: loop {
         let up = if lines.is_empty() { wrap_before } else { 0.0 };
         let saved_i = i;
@@ -1460,6 +1462,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             (asc, desc) = (asc + room[0], desc + room[1]);
             marked_line_height(&geom, asc, desc, room[0] + room[1], (height, baseline))
         };
+        let room_of = |c: &crate::shape::Cluster| {
+            let st = &shaped.styles[c.style as usize];
+            let far = st.cyrillic_name && !st.hidden && c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(|c| matches!(c, '\u{100}'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}'));
+            if far { st.size } else { 0.0 }
+        };
+        let far = cl[range.clone()].iter().map(room_of).fold(0.0, f32::max);
+        // Calibri's height.
+        let (tall, deep) = (asc.max(far * 1950.0 / 2048.0), desc.max(far * 550.0 / 2048.0));
+        let late = if far > 0.0 && geom.grid == 0.0 { (line_height_leading(&geom, tall, deep, text_nat + tall + deep - asc - desc).0 - height).max(0.0) } else { 0.0 };
         // From Word 2013 on the leading below a line may run into an object. Before, only a line's
         // text keeps clear of wrap polygons (measured in Word).
         let exact = matches!(geom.line, LineSpacing::Exact(_));
@@ -1491,6 +1502,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
         retried_line = false;
         let (height, baseline) = (height + gap, baseline + gap);
+        late_room += late;
         let mut beside: Vec<(f32, f32)> = spans.iter().map(|&(a, b)| (if a > lo + EPS { a } else { f32::NEG_INFINITY }, if b < full_right - EPS { b } else { f32::INFINITY })).collect();
         if beside == [(f32::NEG_INFINITY, f32::INFINITY)] {
             beside.clear();
@@ -1559,6 +1571,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
             break;
         }
+    }
+    if let Some(l) = lines.last_mut() {
+        l.height += late_room;
+        top += late_room;
     }
     if lines.is_empty() {
         let right_edge = full_right;
