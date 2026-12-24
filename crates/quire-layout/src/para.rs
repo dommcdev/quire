@@ -960,8 +960,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     // Word 2013+ justification space compression keeps an overflowing word on the
                     // line when shrinking the spaces after the last tab absorbs the overflow:
-                    // at most a quarter of their width, and no more than ~42% of the word itself
-                    // (probed in Word with short and long words).
+                    // at most a quarter of their width, and half of what they'd be stretched by
+                    // without the word (measured in Word).
                     if geom.align == Align::Justify
                         && geom.compress_justify
                         && !has_more_segs
@@ -995,8 +995,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         }
                         let ends_with_break = end < n && matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak);
                         let word_start = last_break.unwrap_or(j).min(j);
-                        let word_w: f32 = (word_start..wend).filter(|&k| cl[k].kind != Kind::Space).map(|k| advs[k]).sum();
-                        if wend > j && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow <= word_w * 0.418 + EPS {
+                        let kept = (after_tab..word_start).rev().find(|&k| cl[k].kind != Kind::Space).map_or(after_tab, |k| k + 1);
+                        let spaces = |to: usize| (after_tab..to).filter(|&k| cl[k].kind == Kind::Space).count() as f32;
+                        let stretched = (right_edge - xs[kept.min(j - 1)]) / spaces(kept);
+                        if wend > j && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow / spaces(j) <= stretched / 2.0 + EPS {
                             for k in j..wend {
                                 if k > j {
                                     x += room_before(k, seg_start);

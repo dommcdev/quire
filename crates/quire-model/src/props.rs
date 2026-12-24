@@ -490,6 +490,8 @@ pub struct CharProps {
     pub scale: Option<u16>,
     /// Minimum font size in half-points at which kerning applies (`w:kern`; 0 = off).
     pub kern: Option<HalfPt>,
+    /// Its font's standard ligatures are used (`w14:ligatures`, kept verbatim in `extra`).
+    pub ligatures: Option<bool>,
     /// Font effects: hollow (`w:outline`), shadow (`w:shadow`), relief (`w:emboss`, `w:imprint`).
     pub outline: Option<bool>,
     pub shadow: Option<bool>,
@@ -595,6 +597,7 @@ impl CharProps {
             spacing,
             scale,
             kern,
+            ligatures,
             outline,
             shadow,
             emboss,

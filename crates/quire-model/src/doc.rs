@@ -1991,6 +1991,8 @@ pub struct Settings {
     /// A DOCX without `w:compatibilityMode`: Word places its tables by their text as before Word
     /// 2013, though it otherwise lays it out like a current document.
     pub no_compat_mode: bool,
+    /// Fonts' ligatures aren't used (`enableOpenTypeFeatures` is off, or left out before Word 2013).
+    pub no_ligatures: bool,
     /// `w:characterSpacingControl` other than `doNotCompress`: East Asian punctuation in justified
     /// text gives up some of its room for another character on the line.
     pub compress_punctuation: bool,
