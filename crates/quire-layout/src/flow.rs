@@ -3158,6 +3158,8 @@ struct Paginator<'a> {
     notes_done: bool,
     /// A note on this page continues on the next: the notes fill the page below the text.
     note_split: bool,
+    /// Whether columns before the current one have their notes below them.
+    column_notes: bool,
     /// Whether the last paragraph with a note on the page can split.
     noted_splits: bool,
     /// The section starting this page places footnotes beneath text (`w:footnotePr/w:pos="beneathText"`).
@@ -3234,6 +3236,8 @@ struct Checkpoint {
     footnote_defer: Vec<u32>,
     notes_done: bool,
     note_split: bool,
+    /// Whether columns before the current one have their notes below them.
+    column_notes: bool,
     /// Whether the last paragraph with a note on the page can split.
     noted_splits: bool,
     next_number: u32,
@@ -3255,7 +3259,18 @@ impl<'a> Paginator<'a> {
     /// Whether the page's footnotes keep a continuous section off it, as before Word 2013 (measured in
     /// Word).
     fn notes_end_page(&self) -> bool {
-        legacy(self.doc) && self.pageless_w.is_none() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty())
+        legacy(self.doc) && self.pageless_w.is_none() && (self.column_notes || !(self.footnotes.is_empty() && self.footnote_cont.is_empty()))
+    }
+
+    /// Before Word 2013 each column has the notes referred to in it below it, as wide as it is, and
+    /// what they have left goes on in the next (measured in Word).
+    fn notes_by_column(&self) -> bool {
+        legacy(self.doc) && self.pageless_w.is_none() && self.cols.len() > 1 && self.balance.is_none() && !self.footnotes_beneath_text
+    }
+
+    /// The height of the notes going on from the page or column before.
+    fn carried_notes_h(&self, eng: &mut Engine) -> f32 {
+        if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true) }
     }
 
     /// The section of the page's first footnote, whose text width and columns its notes take, and
@@ -3334,6 +3349,13 @@ impl<'a> Paginator<'a> {
         // The box of a paragraph's borders and shading goes on on the next page (measured in Word).
         self.open_box = self.prev.as_ref().filter(|_| !explicit).and_then(|p| Some((p.boxed.clone()?, p.after)));
         if self.col + 1 < self.cols.len() {
+            if self.notes_by_column() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
+                if !self.notes_done {
+                    self.finish_footnotes(eng);
+                }
+                (self.notes_done, self.note_split, self.column_notes) = (false, false, true);
+                self.footnote_h = self.carried_notes_h(eng);
+            }
             self.col += 1;
             self.col_x = self.cols[self.col].0;
             self.col_w = self.cols[self.col].1;
@@ -3398,6 +3420,7 @@ impl<'a> Paginator<'a> {
             footnote_defer: self.footnote_defer.clone(),
             notes_done: self.notes_done,
             note_split: self.note_split,
+            column_notes: self.column_notes,
             noted_splits: self.noted_splits,
             next_number: self.next_number,
             page_in_section: self.page_in_section,
@@ -3438,6 +3461,7 @@ impl<'a> Paginator<'a> {
         self.footnote_defer = c.footnote_defer.clone();
         self.notes_done = c.notes_done;
         self.note_split = c.note_split;
+        self.column_notes = c.column_notes;
         self.noted_splits = c.noted_splits;
         self.next_number = c.next_number;
         self.page_in_section = c.page_in_section;
@@ -4191,9 +4215,10 @@ impl<'a> Paginator<'a> {
         self.prev = None;
         self.notes_done = false;
         self.note_split = false;
+        self.column_notes = false;
         self.footnotes_beneath_text = s.footnote_pr.as_ref().and_then(|p| p.pos.as_deref()) == Some("beneathText");
         // Notes carried over from the previous page sit at the bottom of this one.
-        self.footnote_h = if self.footnote_cont.is_empty() { 0.0 } else { self.footnote_cont.iter().map(|(_, h)| *h).sum::<f32>() + self.footnote_sep_h(eng, true) };
+        self.footnote_h = self.carried_notes_h(eng);
         self.excl.clear();
         self.excl.extend(hf_excl.0);
         self.placed_others = hf_excl.1;
@@ -4734,7 +4759,8 @@ impl<'a> Paginator<'a> {
         let cont = std::mem::take(&mut self.footnote_cont);
         let is_cont = !cont.is_empty();
         // Footnotes span the full page text margins in modern Word, or stay within the column under `w:footnoteLayoutLikeWW8`.
-        let (x, fn_w) = if self.doc.settings.footnote_layout_like_ww8 {
+        let by_column = self.notes_by_column();
+        let (x, fn_w) = if by_column || self.doc.settings.footnote_layout_like_ww8 && !legacy(self.doc) {
             (self.col_x, self.col_w)
         } else {
             let (ml, mr) = self.margins_of(&section);
@@ -4746,7 +4772,8 @@ impl<'a> Paginator<'a> {
         } else {
             // A note running over to the next page fills the page from just below the text and the
             // space after it (measured in Word).
-            let avail_h = if self.note_split { self.bottom - self.max_y.max(self.y + self.pending_after) } else { self.footnote_h };
+            let text_end = if by_column { 0.0 } else { self.max_y }.max(self.y + self.pending_after);
+            let avail_h = if self.note_split { self.bottom - text_end } else { self.footnote_h };
             // The notes end flush with the bottom margin below their separator (measured in Word).
             (self.bottom - avail_h).max(self.top)
         };
@@ -4840,7 +4867,7 @@ impl<'a> Paginator<'a> {
             if self.footnote_cont.is_empty() {
                 break;
             }
-            self.new_page(eng, false);
+            self.advance(eng, false);
             self.finish_footnotes(eng);
         }
     }
@@ -7061,6 +7088,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footnote_defer: Vec::new(),
         notes_done: false,
         note_split: false,
+        column_notes: false,
         noted_splits: false,
         footnotes_beneath_text: false,
         notice_h: 0.0,

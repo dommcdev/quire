@@ -27,6 +27,21 @@ one-agent-per-document approach. All 411 workspace tests passed and open/layout 
 | ONLYOFFICE 10.0.0 | 1,060 (59%) | 12.9% | 0.7% | 1,748 | 179 / 295 |
 | LibreOffice 26.8.3.1 | 699 (39%) | 15.5% | 7.4% | 1,730 | 114 / 295 |
 
+24 December 2026, on 499 `web/` documents (334 `.docx`, 165 `.doc`, one per site, from Common Crawl), each
+against a Word PDF printed in a fresh Word. The first three Quire rows had never seen these documents:
+
+| | OK | .docx | .doc | pages right |
+|---|---|---|---|---|
+| Quire v0.6.0 | 233 (47%) | 178 | 55 | 424 |
+| Quire v0.7.0 | 293 (59%) | 212 | 81 | 451 |
+| Quire 0069a66a3 | 367 (74%) | 271 | 96 | 462 |
+| Quire a1471d778, after half a day of fixes from them | 417 (84%) | 292 | 125 | 486 |
+| ONLYOFFICE 10.0.0 | 221 (44%) | 153 | 68 | 427 |
+| LibreOffice | 122 (24%) | 80 | 42 | 393 |
+
+Of the 98 hidden ones Quire went from 72 to 76. Print references one document per Word process: Word keeps the
+stand-in it chose for a missing font for the rest of its session, which spoiled about 30 `lo/` references.
+
 LibreOffice couldn't open 5 of them; its averages leave those out. All three used this machine's fonts.
 Quire was tuned on the visible part of this collection, so the hidden files are the fairer comparison, and
 even those come from the same source.

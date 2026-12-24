@@ -199,8 +199,14 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
+<<<<<<< HEAD
     /// What a space can be squeezed to before Word 2013: half its font's average character.
     pub least: f32,
+||||||| a1471d7
+=======
+    /// How much narrower a space can get for another word on its line.
+    pub squeeze: f32,
+>>>>>>> swarm/main
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -1195,7 +1201,13 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
+<<<<<<< HEAD
                             least: if ch == ' ' { adv.min(metrics.avg_width / 2.0 * size * st.scale_x) } else { adv },
+||||||| a1471d7
+=======
+                            // To half the average width of the font's characters.
+                            squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
+>>>>>>> swarm/main
                             level: 0,
                             rtl_run: Some(false),
                             order: Order::Level,

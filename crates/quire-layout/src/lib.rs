@@ -3,6 +3,7 @@
 //! uses for carets and hit testing. Paragraph layouts are cached by revision, so an edit
 //! reshapes only the paragraph it touched.
 
+mod east_asian_fonts;
 mod eq;
 pub mod fields;
 mod font_kerns;
@@ -1109,6 +1110,11 @@ impl Engine {
         }
         let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        geom.east_asian = match &doc.styles.default_chars.fonts.east_asia {
+            Some(FontRef::Name(f)) => metric_override::chinese_or_japanese(f),
+            Some(FontRef::Theme(t)) => Some(doc.theme.font(*t)).filter(|f| !f.is_empty()).is_none_or(metric_override::chinese_or_japanese),
+            None => true,
+        };
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;
         }
@@ -1139,15 +1145,9 @@ impl Engine {
     }
 
     fn layout_with(&mut self, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
-        if !doc.embedded_fonts.is_empty() {
-            let mut added = false;
-            for f in doc.embedded_fonts.iter() {
-                added |= self.shaper.fonts.register_embedded(&f.data);
-            }
-            if added {
-                self.shaper.clear_metric_cache();
-                self.clear_cache();
-            }
+        if self.shaper.fonts.set_embedded(doc.embedded_fonts.iter().map(|f| &f.data[..])) {
+            self.shaper.clear_metric_cache();
+            self.clear_cache();
         }
         // Line heights depend on this document setting; shaped paragraphs cached under the other
         // rule are stale.
