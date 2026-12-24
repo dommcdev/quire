@@ -142,7 +142,10 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     let c = u16::try_from(ch as u32).ok()?;
     // (What Arial Narrow's stand-in is condensed by comes on top.)
     let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
-    table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em)
+    let find = |table: &[(u16, u16)]| table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em);
+    // (Those tables have only the regular face of some fonts.)
+    let own = || find(crate::office_fonts::lookup(key?)?.1[bold as usize + 2 * italic as usize]);
+    (bold || italic).then(own).flatten().or_else(|| find(table))
 }
 
 /// The box a font of Word's draws for a letter it lacks: its advance, where its sides, top and bottom

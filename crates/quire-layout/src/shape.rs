@@ -525,7 +525,7 @@ impl Shaper {
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
         // (Having a font doesn't count where Word on another computer set the text without it.)
         let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        let missing = !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name));
+        let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
@@ -1186,6 +1186,14 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+            for i in 1..clusters.len() {
+                let (a, b) = (&clusters[i - 1], &clusters[i]);
+                let st = &styles[a.style as usize];
+                if st.kern && a.style == b.style && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
+                    let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
+                    clusters[i - 1].adv += kern * st.size * st.scale_x;
+                }
+            }
         }
         // A symbol font's stand-ins are where it has its glyphs, and as large.
         let mut fitted: Vec<(u16, &str, u16)> = Vec::new();
@@ -1491,7 +1499,7 @@ impl Shaper {
                     let before = glyphs.len();
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
-                        let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
+                        let adv = over.map_or(g.advance, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
                         glyphs.push((g.id, x + g.x + middle, g.y, adv, r.clone()));
@@ -1550,7 +1558,7 @@ impl Shaper {
                             .next()
                             .filter(|c| c.len_utf8() == r.len())
                             .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
-                            .map_or(cl.advance(), |em| em * size + st.letter_spacing)
+                            .map_or(cl.advance(), |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2038,6 +2046,14 @@ impl Shaper {
 /// The ligatures of a stand-in for a font with other widths aren't as wide as that font's.
 fn uses_ligatures(st: &DrawStyle) -> bool {
     st.ligatures && st.metrics.is_none()
+}
+
+/// The kerning between `letter` and the text after it (em) in the font a stand-in is drawn for.
+fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
+    match (letter.chars().next(), after.chars().next()) {
+        (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b),
+        _ => 0.0,
+    }
 }
 
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard

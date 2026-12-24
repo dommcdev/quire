@@ -48,12 +48,15 @@ pub(crate) fn lookup(key: &str) -> Option<((u16, u16), [&'static [(u16, u16)]; 4
     Some((m.vertical, std::array::from_fn(|i| &*m.faces[i])))
 }
 
+/// The digits are the characters from `#` to `~` but for the backslash and the bar.
+pub(crate) fn digit(b: u8) -> u16 {
+    (b - b'#') as u16 - (b > b'\\') as u16 - (b > b'|') as u16
+}
+
 fn decode(line: &str) -> Metrics {
     let mut parts = line.split('|').skip(1);
     let mut height = || parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let vertical = (height(), height());
-    // The digits are the characters from `#` to `~` but for the backslash and the bar.
-    let digit = |b: u8| (b - b'#') as u16 - (b > b'\\') as u16 - (b > b'|') as u16;
     let face = |s: &str| {
         let widths = s.as_bytes().chunks_exact(2).map(|d| digit(d[0]) * 90 + digit(d[1]));
         CHARS.into_iter().flatten().zip(widths).filter(|w| w.1 > 0).map(|(c, w)| (c, w - 1)).collect::<Vec<_>>()
