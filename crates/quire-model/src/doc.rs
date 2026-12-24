@@ -1233,6 +1233,13 @@ pub struct Row {
     pub cells: Vec<Cell>,
 }
 
+impl Row {
+    /// Whether it's marked as deleted.
+    pub fn is_deleted(&self) -> bool {
+        self.props.revisions.iter().any(|(r, _)| r.kind == RevKind::Delete)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableProps {
     pub style: Option<Arc<str>>,
@@ -1265,6 +1272,9 @@ pub struct TableProps {
     pub no_overlap: bool,
     /// Preserved block-level `<w:sdt>` content-control boundaries around this table.
     pub sdt: Option<Arc<SdtWrap>>,
+    /// The table with its deleted text and rows, where [`Document::resolve_changes`] took them out:
+    /// Word doesn't show them, but sizes columns for them and counts them in the table's style.
+    pub as_marked: Option<Arc<Table>>,
     pub extra: Extra,
 }
 

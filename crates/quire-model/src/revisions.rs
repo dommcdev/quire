@@ -138,6 +138,9 @@ impl Document {
         let noted = self.noted();
         for story in self.stories() {
             if let Some(blocks) = self.story_mut(story) {
+                if id.is_none() && accept {
+                    keep_marked(blocks);
+                }
                 resolve_rows(blocks, id, accept);
             }
             // Backwards, so joining a paragraph with the next leaves earlier paths valid.
@@ -261,6 +264,47 @@ impl Document {
     }
 }
 
+/// Whether text, paragraphs or rows of `blocks` are marked as deleted.
+fn has_deleted(blocks: &[Block]) -> bool {
+    let deleted = |c: &CharProps| c.rev.as_ref().is_some_and(|r| r.kind == RevKind::Delete);
+    blocks.iter().any(|b| match b {
+        Block::Para(p) => deleted(&p.mark) || p.runs.iter().any(|r| deleted(&r.props)),
+        Block::Table(t) => t.rows.iter().any(|r| r.is_deleted() || r.cells.iter().any(|c| has_deleted(&c.blocks))),
+    })
+}
+
+/// Tables with deleted text or rows remember what they were like with it.
+fn keep_marked(blocks: &mut [Block]) {
+    for b in blocks {
+        let Block::Table(t) = b else { continue };
+        if !has_deleted(&[Block::Table(t.clone())]) {
+            continue;
+        }
+        let marked = t.clone();
+        let t = Arc::make_mut(t);
+        t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| keep_marked(&mut c.blocks));
+        t.props.as_marked = Some(marked);
+        t.touch();
+    }
+}
+
+/// Tables forget what they were like with deleted text.
+fn forget_marked(blocks: &mut [Block]) {
+    fn any(blocks: &[Block]) -> bool {
+        blocks.iter().any(|b| matches!(b, Block::Table(t) if t.props.as_marked.is_some() || t.rows.iter().any(|r| r.cells.iter().any(|c| any(&c.blocks)))))
+    }
+    for b in blocks {
+        if any(std::slice::from_ref(b))
+            && let Block::Table(t) = b
+        {
+            let t = Arc::make_mut(t);
+            t.props.as_marked = None;
+            t.rows.iter_mut().flat_map(|r| &mut r.cells).for_each(|c| forget_marked(&mut c.blocks));
+            t.touch();
+        }
+    }
+}
+
 /// Takes out the deleted rows of `blocks`' tables, and the tables left with none (inserted ones, when
 /// rejecting), whatever is in them (measured in Word); the others keep no mark of it.
 fn resolve_rows(blocks: &mut Vec<Block>, id: Option<u32>, accept: bool) {
@@ -297,6 +341,11 @@ impl Editor {
         self.checkpoint(EditKind::Other);
         let caret = self.sel.focus.clone();
         self.doc.resolve_changes(id, accept);
+        for story in self.doc.stories() {
+            if let Some(blocks) = self.doc.story_mut(story) {
+                forget_marked(blocks);
+            }
+        }
         self.sel = Selection::caret(self.doc.clamp(&caret));
     }
 
