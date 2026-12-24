@@ -27,6 +27,20 @@ one-agent-per-document approach. All 411 workspace tests passed and open/layout 
 | ONLYOFFICE 10.0.0 | 1,060 (59%) | 12.9% | 0.7% | 1,748 | 179 / 295 |
 | LibreOffice 26.8.3.1 | 699 (39%) | 15.5% | 7.4% | 1,730 | 114 / 295 |
 
+LibreOffice couldn't open 5 of them; its averages leave those out. All three used this machine's fonts.
+Quire was tuned on the visible part of this collection, so the hidden files are the fairer comparison, and
+even those come from the same source.
+
+These files come from LibreOffice's own tests, but passing there means little here: each test checks one
+property (`cjklist44` checks a paragraph's numbering type), not where things land on the page. Its source is
+still worth reading for file-format questions, above all `.doc` records and the files it gets right and we don't.
+
+`tools/compare-lo.py OUT.json` repeats the LibreOffice run (`--limit 100` for a fixed sample). The ONLYOFFICE
+script (its `x2t` converter, offline) is in the corpus state folder under `onlyoffice/`.
+
+Five `cjklist*` references were printed when Word stood in Microsoft JhengHei for a missing font. The same Word
+now picks PMingLiU, and Quire matches that within 0.2%: don't spend time on those files.
+
 24 December 2026, on 499 `web/` documents (334 `.docx`, 165 `.doc`, one per site, from Common Crawl), each
 against a Word PDF printed in a fresh Word. The first three Quire rows had never seen these documents:
 
@@ -41,20 +55,6 @@ against a Word PDF printed in a fresh Word. The first three Quire rows had never
 
 Of the 98 hidden ones Quire went from 72 to 76. Print references one document per Word process: Word keeps the
 stand-in it chose for a missing font for the rest of its session, which spoiled about 30 `lo/` references.
-
-LibreOffice couldn't open 5 of them; its averages leave those out. All three used this machine's fonts.
-Quire was tuned on the visible part of this collection, so the hidden files are the fairer comparison, and
-even those come from the same source.
-
-These files come from LibreOffice's own tests, but passing there means little here: each test checks one
-property (`cjklist44` checks a paragraph's numbering type), not where things land on the page. Its source is
-still worth reading for file-format questions, above all `.doc` records and the files it gets right and we don't.
-
-`tools/compare-lo.py OUT.json` repeats the LibreOffice run (`--limit 100` for a fixed sample). The ONLYOFFICE
-script (its `x2t` converter, offline) is in the corpus state folder under `onlyoffice/`.
-
-Five `cjklist*` references were printed when Word stood in Microsoft JhengHei for a missing font. The same Word
-now picks PMingLiU, and Quire matches that within 0.2%: don't spend time on those files.
 
 ## How it works
 

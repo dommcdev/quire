@@ -310,6 +310,25 @@ impl FontSystem {
         v
     }
 
+    /// Whether `family` is an older Arial or Times New Roman without the Arabic letter `ch`: Word's have
+    /// them all, those of Pashto and Urdu too.
+    pub(crate) fn lacks_arabic(&mut self, family: &'static str, ch: char) -> bool {
+        matches!(ch, '\u{600}'..='\u{6ff}') && matches!(family, "Arial" | "Times New Roman") && self.lacks(family, ch)
+    }
+
+    /// The width (em) Word's font has for the letter at `at` in `text` when `family` lacks it.
+    pub(crate) fn lacked_advance(&mut self, family: &'static str, bold: bool, text: &str, at: usize) -> Option<f32> {
+        let ch = text[at..].chars().next()?;
+        self.lacks_arabic(family, ch).then(|| crate::arabic_widths::advance(family != "Arial", bold, text, at)).flatten()
+    }
+
+    /// Those of an installed family's regular face.
+    pub(crate) fn family_metrics(&mut self, family: &'static str) -> Option<LineMetrics> {
+        let font = self.fcx.collection.family_by_name(family)?.default_font()?.clone();
+        let data = font.load(Some(&mut self.fcx.source_cache))?;
+        Some(self.metrics(&FontData::new(data, font.index())))
+    }
+
     /// Word-compatible metrics for a shaped run's font.
     pub fn metrics(&mut self, font: &FontData) -> LineMetrics {
         let key = (font.data.id(), font.index);
