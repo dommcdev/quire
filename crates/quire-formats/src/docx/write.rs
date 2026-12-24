@@ -384,6 +384,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         }
     }
     onoff("w:suppressAutoHyphens", p.suppress_auto_hyphens, &mut k);
+    onoff("w:wordWrap", p.word_wrap, &mut k);
     onoff("w:bidi", p.bidi, &mut k);
     onoff("w:snapToGrid", p.snap_to_grid, &mut k);
     onoff("w:autoSpaceDE", p.auto_space_de, &mut k);

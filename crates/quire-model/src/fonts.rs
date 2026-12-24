@@ -199,6 +199,31 @@ pub fn word_font(name: &str) -> bool {
     WORD_FONTS.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
 }
 
+/// The font Word sets text in for an East Asian font it doesn't have whatever the font table says of it,
+/// even an alternative (measured in Word).
+pub fn firm_east_asian(name: &str) -> Option<&'static str> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "华文仿宋" | "华文细黑" | "华文行楷" | "华文新魏" | "华文彩云" | "华文琥珀" | "华文楷体" | "华文中宋" => "Microsoft YaHei",
+        "stfangsong" | "stxihei" | "stxingkai" | "stxinwei" | "stcaiyun" | "sthupo" | "stkaiti" | "stzhongsong" => "Microsoft YaHei",
+        "나눔고딕" => "Malgun Gothic",
+        n if n.starts_with("hgs") || n.starts_with("hgp") => "Yu Gothic",
+        _ => return None,
+    })
+}
+
+/// The font Word sets text in for the East Asian font `name` when it doesn't have it (measured in Word): by
+/// the character set the font table lists it with. None if neither that nor the name is East Asian.
+pub fn east_asian_stand_in(name: &str, listed: Option<&crate::ListedFont>) -> Option<&'static str> {
+    let own = !name.is_ascii() && name.chars().any(|c| matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7FF | 0xFF00..=0xFFEF));
+    match listed.map(|f| f.charset) {
+        None | Some(0x88) if matches!(name.trim(), "標楷體" | "DFKai-SB") => Some("Microsoft YaHei"),
+        Some(charset @ 0x80..=0x88) => by_charset(charset, listed.is_some_and(|f| f.roman)),
+        None if own && (name.ends_with("_GB2312") || name == "隶书") => Some("SimSun"),
+        None if own => Some("Yu Gothic"),
+        _ => None,
+    }
+}
+
 /// The font Word sets text in when it doesn't have `name` (measured in Word): by the character set
 /// the font table lists it with, by how the name begins, or by the listed family. Fonts that
 /// aren't listed count as roman ones.

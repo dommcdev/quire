@@ -284,18 +284,16 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
                     _ => VertAlign::Baseline,
                 })
             }
-            0x4A4F | 0x4A51 => {
+            // The fonts of ASCII, East Asian, other and complex script text.
+            0x4A4F | 0x4A50 | 0x4A51 | 0x4A5E => {
                 if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
-                    let mut fs = Fonts::all(f);
-                    if s.op == 0x4A51 {
-                        fs = c.fonts.clone();
-                    }
-                    c.fonts = Fonts { cs: c.fonts.cs.take(), ..fs };
-                }
-            }
-            0x4A5E => {
-                if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
-                    c.fonts.cs = Some(FontRef::Name(f.as_str().into()));
+                    let slot = match s.op {
+                        0x4A4F => &mut c.fonts.ascii,
+                        0x4A50 => &mut c.fonts.east_asia,
+                        0x4A51 => &mut c.fonts.h_ansi,
+                        _ => &mut c.fonts.cs,
+                    };
+                    *slot = Some(FontRef::Name(f.as_str().into()));
                 }
             }
             0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
@@ -573,6 +571,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x2407 => p.props.page_break_before = Some(b != 0),
             0x240C => p.props.suppress_line_numbers = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
+            0x2434 => p.props.word_wrap = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
             0x6424 | 0xC64E => {
                 let br = if s.op == 0x6424 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
@@ -936,14 +935,14 @@ fn style_toggle(styles: &[Option<StyleDef>], istd: u16, op: u16, on: bool, depth
     sprms(&d.chpx).iter().filter(|s| s.op == op).fold(on, |on, s| toggled(s.arg.first().copied().unwrap_or(0), on))
 }
 
-/// The styles, and the default fonts of Latin and of complex script text.
-fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, [u16; 2]) {
+/// The styles, and the default fonts of ASCII, East Asian, other and complex script text.
+fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, [u16; 4]) {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let cb_stshi = u16_at(b, 0) as usize;
     let cstd = u16_at(b, 2) as usize;
     let cb_base = u16_at(b, 4) as usize;
-    let default_ftc = u16_at(b, 14);
-    let default_ftc = [default_ftc, if cb_stshi >= 20 { u16_at(b, 20) } else { default_ftc }];
+    // (Old files lack the last.)
+    let default_ftc = [14, 16, 18, 20].map(|o| u16_at(b, if o < 2 + cb_stshi { o } else { 14 }));
     let mut out = Vec::with_capacity(cstd);
     let mut o = 2 + cb_stshi;
     for _ in 0..cstd {
@@ -2517,6 +2516,54 @@ fn msonfc(code: u8) -> NumFormat {
         9 => NumFormat::Chicago,
         22 => NumFormat::DecimalZero,
         23 => NumFormat::Bullet,
+        8 => NumFormat::parse("hex"),
+        10 => NumFormat::parse("ideographDigital"),
+        11 => NumFormat::parse("japaneseCounting"),
+        12 => NumFormat::parse("aiueo"),
+        13 => NumFormat::parse("iroha"),
+        14 => NumFormat::parse("decimalFullWidth"),
+        15 => NumFormat::parse("decimalHalfWidth"),
+        16 => NumFormat::parse("japaneseLegal"),
+        17 => NumFormat::parse("japaneseDigitalTenThousand"),
+        18 => NumFormat::parse("decimalEnclosedCircle"),
+        19 => NumFormat::parse("decimalFullWidth2"),
+        20 => NumFormat::parse("aiueoFullWidth"),
+        21 => NumFormat::parse("irohaFullWidth"),
+        24 => NumFormat::parse("ganada"),
+        25 => NumFormat::parse("chosung"),
+        26 => NumFormat::parse("decimalEnclosedFullstop"),
+        27 => NumFormat::parse("decimalEnclosedParen"),
+        28 => NumFormat::parse("decimalEnclosedCircleChinese"),
+        29 => NumFormat::parse("ideographEnclosedCircle"),
+        30 => NumFormat::parse("ideographTraditional"),
+        31 => NumFormat::parse("ideographZodiac"),
+        32 => NumFormat::parse("ideographZodiacTraditional"),
+        33 => NumFormat::parse("taiwaneseCounting"),
+        34 => NumFormat::parse("ideographLegalTraditional"),
+        35 => NumFormat::parse("taiwaneseCountingThousand"),
+        36 => NumFormat::parse("taiwaneseDigital"),
+        37 => NumFormat::parse("chineseCounting"),
+        38 => NumFormat::parse("chineseLegalSimplified"),
+        39 => NumFormat::parse("chineseCountingThousand"),
+        41 => NumFormat::parse("koreanDigital"),
+        42 => NumFormat::parse("koreanCounting"),
+        43 => NumFormat::parse("koreanLegal"),
+        44 => NumFormat::parse("koreanDigital2"),
+        45 => NumFormat::parse("hebrew1"),
+        46 => NumFormat::parse("arabicAlpha"),
+        47 => NumFormat::parse("hebrew2"),
+        48 => NumFormat::parse("arabicAbjad"),
+        49 => NumFormat::parse("hindiVowels"),
+        50 => NumFormat::parse("hindiConsonants"),
+        51 => NumFormat::parse("hindiNumbers"),
+        52 => NumFormat::parse("hindiCounting"),
+        53 => NumFormat::parse("thaiLetters"),
+        54 => NumFormat::parse("thaiNumbers"),
+        55 => NumFormat::parse("thaiCounting"),
+        56 => NumFormat::parse("vietnameseCounting"),
+        57 => NumFormat::parse("numberInDash"),
+        58 => NumFormat::parse("russianLower"),
+        59 => NumFormat::parse("russianUpper"),
         255 => NumFormat::None,
         _ => NumFormat::Decimal,
     }
@@ -2670,13 +2717,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
-    let [latin, complex] = default_ftc.map(|f| fonts.get(f as usize));
-    if let Some(f) = latin {
-        default_chars.fonts = Fonts::all(f);
-    }
-    if let Some(f) = complex {
-        default_chars.fonts.cs = Some(FontRef::Name(f.as_str().into()));
-    }
+    let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|i| fonts.get(i as usize).map(|f| FontRef::Name(f.as_str().into())));
+    default_chars.fonts = Fonts { ascii, east_asia, h_ansi, cs };
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
     for (i, d) in std_defs.iter().enumerate() {
