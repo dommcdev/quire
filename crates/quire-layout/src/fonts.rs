@@ -168,6 +168,7 @@ impl FontSystem {
         SUBSTITUTES.iter().any(|(n, _)| *n == lower)
             || crate::metric_tables::KEYS.contains(&lower.as_str())
             || crate::windows_tables::KEYS.contains(&lower.as_str())
+            || crate::metric_override::key_for(&lower, "").is_some() && !quire_model::fonts::downloaded(&lower)
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
