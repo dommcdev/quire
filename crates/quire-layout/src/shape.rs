@@ -206,6 +206,8 @@ pub struct Cluster {
     pub digit_gap: bool,
     /// How much narrower a space can get for another word on its line.
     pub squeeze: f32,
+    /// How much wider it is to line breaking than drawn.
+    pub reach: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -1119,7 +1121,7 @@ impl Shaper {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
                 for (i, c) in text[r.clone()].char_indices() {
-                    if private_box(st.metrics, st.family, c).is_some() {
+                    if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) {
                         shape_text.replace_range(r.start + i..r.start + i + c.len_utf8(), "■");
                     }
                 }
@@ -1193,8 +1195,9 @@ impl Shaper {
                             outlines.insert(r.start as u32, paths);
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
-                        let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
+                        let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
+                        let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) && !boxed { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -1239,6 +1242,7 @@ impl Shaper {
                             digit_gap: false,
                             // To half the average width of the font's characters.
                             squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
+                            reach: 0.0,
                             level: 0,
                             hangs: false,
                             rtl_run: Some(false),
@@ -1269,7 +1273,7 @@ impl Shaper {
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
             let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
-            let missing = private_box(st.metrics, st.family, ch);
+            let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
             let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
@@ -1340,6 +1344,26 @@ impl Shaper {
                 Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak
             ) {
                 c.adv = 0.0;
+            }
+        }
+        // Lines of a Cyrillic name's font are broken as if its letters other than Western ones were
+        // Calibri's, though they're drawn in Times New Roman or the like (measured in Word).
+        if styles.iter().any(|s| s.cyrillic_name) {
+            let mut wide: Vec<(u16, &str, f32)> = Vec::new();
+            for c in &mut clusters {
+                let letter = &text[c.start as usize..c.end as usize];
+                let st = &styles[c.style as usize];
+                if !st.cyrillic_name || st.hidden || c.kind != Kind::Text || !letter.starts_with(is_far_letter) {
+                    continue;
+                }
+                let w = wide.iter().find(|w| (w.0, w.1) == (c.style, letter)).map(|w| w.2).unwrap_or_else(|| {
+                    let own = self.measure(letter, st);
+                    let calibri = DrawStyle { family: self.fonts.resolve("Calibri"), metrics: Some("calibri"), ..st.clone() };
+                    let w = self.measure(letter, &calibri) - own;
+                    wide.push((c.style, letter, w));
+                    w
+                });
+                c.reach = w;
             }
         }
         // Spaces are as wide as half an East Asian letter, or the average letter of their font where
@@ -1582,8 +1606,8 @@ impl Shaper {
             return out;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1606,12 +1630,18 @@ impl Shaper {
                         continue;
                     }
                     let r = char_range(text, r);
-                    // (Nor does what joins letters to those beside the text.)
-                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" {
+                    // (Nor does what joins letters to those beside the text, or a soft hyphen.)
+                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" || text[r.clone()].starts_with(SOFT_HYPHEN) {
                         continue;
                     }
                     let before = glyphs.len();
                     let over = own_advance(st, text, &r);
+                    // (A blank separator has no glyph, but its room.)
+                    let blank = private_box(st.metrics, st.family, '\u{2028}');
+                    if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(is_separator) && blank.as_ref().is_none_or(|m| m.line == 0.0)) {
+                        x += blank.map_or(em, |m| m.adv) * run.font_size() + st.letter_spacing;
+                        continue;
+                    }
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
@@ -1668,8 +1698,8 @@ impl Shaper {
             return 0.0;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -2210,10 +2240,16 @@ fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
     word_features(st.kern, uses_ligatures(st))
 }
 
-/// Arabic isn't written without its ligatures (lam and alef).
+/// Arabic isn't written without its ligatures (lam and alef: older versions of Courier New have more
+/// than Word's, measured in Word).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    let few = st.metrics.unwrap_or(st.family).eq_ignore_ascii_case("courier new");
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
-        b.push(StyleProperty::FontFeatures(word_features(st.kern, true)), range.start + at..range.start + at + part.len());
+        let at = range.start + at;
+        let alef = |c| matches!(c, 'ا' | 'أ' | 'إ' | 'آ');
+        let allah = || [0, 2, 4].iter().any(|k| at.checked_sub(*k).and_then(|at| text.get(at..)).is_some_and(|t| t.starts_with("لله")));
+        let joins = !few || part.starts_with(alef) || part == "ل" && text[at + part.len()..].starts_with(alef) || allah();
+        b.push(StyleProperty::FontFeatures(word_features(st.kern, joins)), at..at + part.len());
     }
 }
 
@@ -2265,6 +2301,10 @@ fn nb_hyphens(s: &mut String) {
     if s.contains('\u{2011}') {
         *s = s.replace('\u{2011}', "-\u{AD}");
     }
+    // Arabic letters don't join across a soft hyphen (measured in Word), as they'd not across a space.
+    if s.contains(SOFT_HYPHEN) && s.contains(is_arabic) {
+        *s = s.replace(SOFT_HYPHEN, "\u{A0}");
+    }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
     }
@@ -2304,13 +2344,13 @@ impl DrawStyle {
 }
 
 fn is_private(c: char) -> bool {
-    ('\u{E000}'..='\u{F8FF}').contains(&c)
+    ('\u{E000}'..='\u{F8FF}').contains(&c) || is_separator(c)
 }
 
 /// Private-use characters that are drawn as a box are one of the same bytes, with an outline.
 fn private_boxes(s: &mut String, st: &DrawStyle) {
     if s.contains(is_private) {
-        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some() { '■' } else { c }).collect();
+        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) { '■' } else { c }).collect();
     }
 }
 
@@ -2700,6 +2740,11 @@ fn script_of(ch: char) -> Script {
         '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
         _ => Script::Other,
     }
+}
+
+/// Whether the fonts Windows only has as other names for Cyrillic ones take it for one of theirs.
+pub(crate) fn is_far_letter(ch: char) -> bool {
+    matches!(ch, '\u{100}'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}')
 }
 
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none

@@ -355,8 +355,9 @@ struct Pap {
     /// Room around the cells (sprmTCellSpacingDefault).
     cell_spacing: Option<i32>,
     tbl_jc: Option<Align>,
-    /// That's from sprmTJc, not sprmTJc90.
-    tbl_jc_logical: bool,
+    /// The table's side of the page by Word 97's own property; later versions write it too, but go
+    /// by the newer one alone (measured in Word).
+    tbl_jc97: Option<Align>,
     /// The columns run from right to left (sprmTFBiDi).
     tbl_bidi: bool,
     tbl_width: Option<TblWidth>,
@@ -838,12 +839,12 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
             }
             0x560B | 0x5664 => p.tbl_bidi = u16_at(s.arg, 0) != 0,
             0x5400 | 0x548A => {
-                p.tbl_jc_logical = s.op == 0x548A;
-                p.tbl_jc = Some(match u16_at(s.arg, 0) {
+                let jc = Some(match u16_at(s.arg, 0) {
                     1 => Align::Center,
                     2 => Align::Right,
                     _ => Align::Left,
-                })
+                });
+                *(if s.op == 0x5400 { &mut p.tbl_jc97 } else { &mut p.tbl_jc }) = jc;
             }
             0x3615 => p.tbl_autofit = s.arg.first().is_some_and(|&v| v != 0),
             0xF614 if s.arg.len() >= 3 => {
@@ -1330,6 +1331,8 @@ fn read_text(word: &[u8], table: &[u8], fc_clx: u32, lcb_clx: u32, fallback_len:
 
 struct Ctx<'a> {
     text: &'a Text,
+    /// Whether Word 97 wrote the file, not a later version.
+    word97: bool,
     chpx: Runs,
     papx: Runs,
     fonts: Vec<String>,
@@ -2378,10 +2381,10 @@ impl Ctx<'_> {
             // Mode 11 (pre-2013) indents place the first cell's text, not its border.
             let text_in = first.tcs.first().and_then(|tc| resolve_cell_margins(first, &tc.margins).left).or(cell_margins.left).unwrap_or(0);
             // sprmTJc90 says which side of the page, `w:jc` where the columns start.
-            let align = |p: &Pap| match p.tbl_jc {
-                Some(Align::Right) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Left),
-                Some(Align::Left) if p.tbl_bidi && !p.tbl_jc_logical => Some(Align::Right),
-                jc => jc,
+            let align = |p: &Pap| match p.tbl_jc97.filter(|_| self.word97) {
+                Some(Align::Right) if p.tbl_bidi => Some(Align::Left),
+                Some(Align::Left) if p.tbl_bidi => Some(Align::Right),
+                jc => p.tbl_jc.or(jc),
             };
             // DOCX keeps these verbatim in `extra`: write what the sprms said.
             let float_xml = first.tbl_float.as_ref().map(|f| {
@@ -3023,7 +3026,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     xml_doc.settings = doc.settings.clone();
     xml_doc.styles = doc.styles.clone();
     xml_doc.numbering = doc.numbering.clone();
-    let ctx = Ctx { footnote_marks: Default::default(), text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
+    let ctx = Ctx { word97: u16_at(&word, fclcb_at - 2) <= 93, footnote_marks: Default::default(), text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
     if let Some(at) = bookmark(&table, fc(21), fc(22), fc(23), "_PictureBullets") {
         picture_bullets(Arc::make_mut(&mut doc.numbering), &ctx, at);
     }
@@ -3384,7 +3387,7 @@ mod tests {
         assert_eq!(tbl.top.map(|b| b.size), Some(4));
         assert_eq!(tbl.bottom, None);
         assert_eq!((p.cell_mar.left, p.cell_mar.right, p.cell_mar.top), (Some(60), Some(60), None));
-        assert_eq!((p.gap_half, p.tbl_jc), (Some(108), Some(Align::Center)));
+        assert_eq!((p.gap_half, p.tbl_jc97), (Some(108), Some(Align::Center)));
     }
 
     /// sprmTTextFlow turns a range of cells vertical: grpfTFtbrl rotates clockwise, grpfTFbtlr
