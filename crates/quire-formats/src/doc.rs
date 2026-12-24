@@ -566,10 +566,16 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x2423 => p.frame.wrap = Some(b),
             0x842E => p.frame.v_space = Some(w),
             0x842F => p.frame.h_space = Some(w),
+            0x246D => p.props.contextual_spacing = Some(b != 0), // sprmPFContextualSpacing
             0x2405 => p.props.keep_lines = Some(b != 0),
             0x2406 => p.props.keep_next = Some(b != 0),
             0x2407 => p.props.page_break_before = Some(b != 0),
             0x240C => p.props.suppress_line_numbers = Some(b != 0),
+            0x242A => p.props.suppress_auto_hyphens = Some(b != 0),
+            // sprmPFOverflowPunct (on unless turned off), kept as DOCX has it.
+            0x2435 => p.props.extra = (b == 0).then(|| "<w:overflowPunct w:val=\"0\"/>".into()),
+            0x2437 => p.props.auto_space_de = Some(b != 0),
+            0x2438 => p.props.auto_space_dn = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
             0x2434 => p.props.word_wrap = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
@@ -1728,7 +1734,9 @@ impl Ctx<'_> {
         }
         // (A table's rows place the table with these.)
         if !p.in_table || p.frame.clears() {
-            p.props.extra = p.frame.xml().map(Into::into);
+            if let Some(frame) = p.frame.xml() {
+                p.props.extra = Some(format!("{frame}{}", p.props.extra.as_deref().unwrap_or_default()).into());
+            }
         }
         if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
             && id != "Normal"
