@@ -185,6 +185,19 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
     Some(Border { style, size, space, color })
 }
 
+/// The right-to-left language of an LCID, as far as text is set by it.
+fn complex_lang(lcid: u16) -> Option<&'static str> {
+    match lcid & 0x3FF {
+        0x01 => Some("ar-SA"),
+        0x0D => Some("he-IL"),
+        0x20 => Some("ur-PK"),
+        0x29 => Some("fa-IR"),
+        0x5A => Some("syr-SY"),
+        0x63 => Some("ps-AF"),
+        _ => None,
+    }
+}
+
 fn apply_chp(c: &mut CharProps, g: &[u8], fonts: &[String]) {
     apply_styled_chp(c, g, fonts, &|_| false);
 }
@@ -214,6 +227,13 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             0x083B => c.caps = Some(toggle(b)),
             0x083C => c.hidden = Some(toggle(b)),
             0x085A => c.rtl = Some(toggle(b)),
+            // sprmCFComplexScripts, sprmCFBoldBi, sprmCFItalicBi, sprmCHpsBi and sprmCLidBi (and
+            // sprmCFtcBi below): of right-to-left and complex script text.
+            0x0882 => c.complex = Some(toggle(b)),
+            0x085C => c.cs_bold = Some(toggle(b)),
+            0x085D => c.cs_italic = Some(toggle(b)),
+            0x4A61 => c.cs_size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
+            0x485F => c.cs_lang = complex_lang(u16_at(s.arg, 0)).map(Into::into),
             0x2A3E => {
                 c.underline = Some(match b {
                     0 => Underline::None,
@@ -268,9 +288,14 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
                 if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
                     let mut fs = Fonts::all(f);
                     if s.op == 0x4A51 {
-                        fs = Fonts { cs: fs.cs, ..c.fonts.clone() };
+                        fs = c.fonts.clone();
                     }
-                    c.fonts = fs;
+                    c.fonts = Fonts { cs: c.fonts.cs.take(), ..fs };
+                }
+            }
+            0x4A5E => {
+                if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
+                    c.fonts.cs = Some(FontRef::Name(f.as_str().into()));
                 }
             }
             0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
@@ -548,6 +573,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x2407 => p.props.page_break_before = Some(b != 0),
             0x240C => p.props.suppress_line_numbers = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
+            0x2434 => p.props.word_wrap = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
             0x6424 | 0xC64E => {
                 let br = if s.op == 0x6424 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
@@ -911,12 +937,14 @@ fn style_toggle(styles: &[Option<StyleDef>], istd: u16, op: u16, on: bool, depth
     sprms(&d.chpx).iter().filter(|s| s.op == op).fold(on, |on, s| toggled(s.arg.first().copied().unwrap_or(0), on))
 }
 
-fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
+/// The styles, and the default fonts of Latin and of complex script text.
+fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, [u16; 2]) {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let cb_stshi = u16_at(b, 0) as usize;
     let cstd = u16_at(b, 2) as usize;
     let cb_base = u16_at(b, 4) as usize;
     let default_ftc = u16_at(b, 14);
+    let default_ftc = [default_ftc, if cb_stshi >= 20 { u16_at(b, 20) } else { default_ftc }];
     let mut out = Vec::with_capacity(cstd);
     let mut o = 2 + cb_stshi;
     for _ in 0..cstd {
@@ -2642,9 +2670,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.font_signatures = Arc::new(font_table.iter().map(|f| (f.name.as_str().into(), f.signature)).collect());
     doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
-    let mut default_chars = CharProps { size: Some(20), ..Default::default() };
-    if let Some(f) = fonts.get(default_ftc as usize) {
+    let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
+    let [latin, complex] = default_ftc.map(|f| fonts.get(f as usize));
+    if let Some(f) = latin {
         default_chars.fonts = Fonts::all(f);
+    }
+    if let Some(f) = complex {
+        default_chars.fonts.cs = Some(FontRef::Name(f.as_str().into()));
     }
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
