@@ -57,3 +57,11 @@ fn lines_that_can_be_squeezed_keep_hyphenated_words() {
     assert_eq!(line(true), "sealed,");
     assert_eq!(line(false), "sealed, temperature-");
 }
+
+#[test]
+fn latin_letters_of_chinese_fonts_are_half_as_wide() {
+    for font in ["SimHei", "KaiTi", "FangSong"] {
+        assert_eq!(first_line(WORDS, 174.5, font, "SimSun", |s| s.compress_punctuation = false), SIX, "{font}");
+        assert_eq!(first_line(WORDS, 173.5, font, "SimSun", |s| s.compress_punctuation = false), "mnop hijk uvwx mnop hijk", "{font}");
+    }
+}
