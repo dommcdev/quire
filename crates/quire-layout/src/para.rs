@@ -1811,6 +1811,60 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
     w
 }
 
+/// The widths a column needs for the widest word of a paragraph and for its text without wrapping,
+/// whose first line starts at `first` and others at `rest`.
+///
+/// Spaces at a line's end don't count, and tabs go to the stops they would on such lines, though
+/// before Word 2013 as if there were no indent. The word after a tab stays with it (measured in Word).
+pub(crate) fn content_widths(shaped: &Shaped, geom: &ParaGeom, first: f32, rest: f32) -> (f32, f32) {
+    let (mut best_word, mut best_line) = (0.0f32, 0.0f32);
+    let (mut line_at, mut word_at) = (first, first);
+    let (mut line_w, mut word_w, mut spaces) = (0.0f32, 0.0f32, 0.0f32);
+    let stops_from = if geom.legacy { rest } else { 0.0 };
+    let mut hanging = Some(geom.left).filter(|_| geom.first < 0.0);
+    for (k, c) in shaped.clusters.iter().enumerate() {
+        match c.kind {
+            Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => {
+                best_line = best_line.max(line_at + line_w - spaces);
+                best_word = best_word.max(word_at + word_w);
+                (line_at, word_at) = (rest, rest);
+                (line_w, word_w, spaces) = (0.0, 0.0, 0.0);
+                hanging = None;
+            }
+            Kind::Space => {
+                line_w += c.adv;
+                spaces += c.adv;
+                best_word = best_word.max(word_at + word_w);
+                (word_at, word_w) = (rest, 0.0);
+            }
+            Kind::Tab => {
+                let x = line_at + line_w - stops_from;
+                let (stop, align, _) = next_tab(geom, x, hanging, f32::MAX);
+                let after = segment_width(shaped, geom, k + 1, align);
+                let adv = (stop - if align == TabAlign::Center { after / 2.0 } else { after } - x).max(0.0);
+                line_w += adv;
+                spaces = 0.0;
+                best_word = best_word.max(word_at + word_w);
+                (word_at, word_w) = (rest, adv);
+            }
+            _ => {
+                // A word may part at its soft hyphens, and from Word 2013 on where it's hyphenated
+                // automatically, with room for the hyphen (measured in Word).
+                if c.break_before && (c.hyphen != HYPH_AUTO || !geom.legacy) && !(k > 0 && shaped.clusters[k - 1].kind == Kind::Tab) {
+                    let hyphen = if c.hyphen == 0 || k == 0 { 0.0 } else { shaped.styles[shaped.clusters[k - 1].style as usize].leader_adv[1] };
+                    best_word = best_word.max(word_at + word_w + hyphen);
+                    (word_at, word_w) = (rest, 0.0);
+                }
+                let gap = if line_w > 0.0 { c.gap } else { 0.0 };
+                line_w += c.adv + gap;
+                word_w += c.adv + if word_w > 0.0 { gap } else { 0.0 };
+                spaces = 0.0;
+            }
+        }
+    }
+    (best_word.max(word_at + word_w), best_line.max(line_at + line_w - spaces))
+}
+
 /// `spaced`: characters may sit apart (distributed lines), so any gap starts a new fragment.
 #[allow(clippy::too_many_arguments)]
 fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool, spaced: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
