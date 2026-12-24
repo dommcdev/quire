@@ -887,7 +887,14 @@ fn layout_table_inner(
         let mark = row_mark_style(doc);
         // The largest top and bottom margins in the row are all its cells' (measured in Word).
         let widest = |own: fn(&Margins) -> Option<i32>, table: f32| row.cells.iter().map(|c| own(&c.props.margins).map_or(table, pt)).reduce(f32::max).unwrap_or(table);
-        let (mt, mb) = (widest(|m| m.top, margins.0), widest(|m| m.bottom, margins.2));
+        let mt = widest(|m| m.top, margins.0);
+        // Cells without a bottom border have that of the others in their margin (measured in Word).
+        let bottoms = row.cells.iter().zip(&styled[ri]).map(|(c, (cond, _))| {
+            let b = c.props.borders.bottom.or(cond.borders.bottom).or(if ri + 1 == t.rows.len() { borders.bottom } else { cond.borders.between.or(borders.between) });
+            (c.props.margins.bottom.map_or(margins.2, pt), edge_w(b))
+        });
+        let line = if cell_sp.is_some() { 0.0 } else { bottoms.clone().map(|b| b.1).fold(0.0, f32::max) };
+        let mb = bottoms.map(|(m, w)| if w > 0.0 { m } else { (m - line).max(0.0) }).reduce(f32::max).unwrap_or(margins.2);
         for (ci, cell) in row.cells.iter().enumerate() {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             let cw = col_x[(col + span).min(ncols)] - col_x[col.min(ncols)];
@@ -1016,9 +1023,9 @@ fn layout_table_inner(
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
             row_h = cells.iter().filter_map(|c| Some(c.turned.as_ref()?.2 + c.mt + c.mb)).fold(row_h, f32::max);
         }
-        // Word lays horizontal borders out as space of their own: a row's text starts below the
-        // thickest border on its top edge (its cells', else the table's top or inside one, or
-        // the bottom of the row above), and the last row makes room for the bottom border.
+        // Word lays horizontal borders out as space of their own: a row's text starts below its
+        // cells' top borders (else the table's top or inside one) with their margins, and below the
+        // bottom ones of the row above, and the last row makes room for the bottom border.
         let (top_w, bottom_w) = if let Some(sp) = cell_sp {
             let outer_top = if ri == 0 { edge_w(borders.top) } else { 0.0 };
             let outer_bot = if ri + 1 == t.rows.len() { edge_w(borders.bottom) } else { 0.0 };
@@ -1030,12 +1037,10 @@ fn layout_table_inner(
             (top_gap + ct, cb + bot_gap)
         } else {
             let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
-            let tw = cells
-                .iter()
-                .filter(|c| c.v_merge != VMerge::Continue)
-                .flat_map(|c| top_edges(c, above, ri, &tables))
-                .map(|(_, b)| edge_w(b))
-                .fold(0.0f32, f32::max);
+            let tw = cells.iter().zip(&row.cells).filter(|(c, _)| c.v_merge != VMerge::Continue).fold(mt, |top, (c, cell)| {
+                let (own, over) = top_widths(c, above, ri, &tables);
+                top.max(own + cell.props.margins.top.map_or(margins.0, pt)).max(over)
+            }) - mt;
             let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
             (tw, bw)
         };
@@ -1560,6 +1565,17 @@ fn stronger(a: Option<Border>, b: Option<Border>) -> Option<Border> {
 fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<Border>), table: (Option<Border>, Option<Border>)) -> Option<Border> {
     let part = a.1.is_some() && b.1.is_some();
     stronger(a.0.or(a.1.filter(|_| part)).or(table.0), b.0.or(b.1.filter(|_| part)).or(table.1))
+}
+
+/// The widths of a cell's own top border and of the bottom ones of the cells above it.
+fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> (f32, f32) {
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
+    let part = ups().all(|u| u.borders.between.is_some());
+    let table = if ri == 0 { tables[ri].top } else { tables[ri].between };
+    let own = c.borders.top.or(c.borders.between.filter(|_| part && ri > 0)).or(table);
+    let over = ups().map(|u| width(u.borders.bottom.or(u.borders.between.filter(|_| c.borders.between.is_some())).or(tables[ri - 1].between)));
+    (width(own), over.fold(0.0, f32::max))
 }
 
 /// The borders along a cell's top, by grid columns: shared with each cell above it.
