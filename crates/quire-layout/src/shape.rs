@@ -109,6 +109,9 @@ pub struct DrawStyle {
     pub italic: bool,
     /// Its letters are upright ones that lean: fonts have no Arabic italics.
     pub leans: bool,
+    /// Whether the font is one Windows only has as another name for a Cyrillic one, which takes more
+    /// room below its paragraph (see [`fonts::CYRILLIC_NAMES`]).
+    pub cyrillic_name: bool,
     pub color: Rgb,
     pub underline: Underline,
     pub underline_color: Option<Rgb>,
@@ -199,6 +202,8 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
+    /// How much narrower a space can get for another word on its line.
+    pub squeeze: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -553,6 +558,7 @@ impl Shaper {
             None => "Times New Roman".to_string(),
         };
         let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
+        let cyrillic_name = fonts::CYRILLIC_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) && !self.fonts.is_installed(&name);
         let name = if theme_gap { name } else { self.word_name(doc, name) };
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
@@ -608,6 +614,7 @@ impl Shaper {
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
             leans: false,
+            cyrillic_name,
             color,
             underline,
             underline_color,
@@ -1186,6 +1193,8 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
+                            // To half the average width of the font's characters.
+                            squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
                             level: 0,
                             rtl_run: Some(false),
                             order: Order::Level,

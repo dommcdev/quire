@@ -654,7 +654,9 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x244B => p.inner_cell = b != 0,
             0x244C => p.inner_ttp = b != 0,
             // sprmTFCantSplit90 (Word 97) and sprmTFCantSplit (Word 2000 on).
-            0x3403 | 0x3466 => p.row_props.cant_split = b != 0,
+            // sprmTFCantSplit90, not the older sprmTFCantSplit (0x3403), by which rows split all the
+            // same (measured in Word).
+            0x3466 => p.row_props.cant_split = b != 0,
             0x3404 => p.row_props.header = b != 0,
             0x9407 => {
                 let dya = i16_at(s.arg, 0) as i32;
@@ -2511,6 +2513,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut v_align = 0u8;
         let mut grid = None;
         let mut pitch = 360;
+        let mut char_space = 0;
         let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
@@ -2605,6 +2608,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                         _ => None,
                     },
                     0x9031 => pitch = w as i16, // sprmSDyaLinePitch
+                    // sprmSDxtCharSpace
+                    0x7030 => char_space = sp.arg.first_chunk().map_or(0, |b| i32::from_le_bytes(*b)),
                     _ => {}
                 }
             }
@@ -2616,7 +2621,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         s.extra = v_align_extra(v_align);
         if let Some(kind) = grid.filter(|_| pitch > 0) {
             let extra = s.extra.as_deref().unwrap_or_default();
-            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"/>").into());
+            let space = if char_space == 0 { String::new() } else { format!(" w:charSpace=\"{char_space}\"") };
+            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"{space}/>").into());
         }
         s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
         s.page_num_chapter = (1..=9).contains(&chapter.0).then_some(chapter);
@@ -3101,7 +3107,7 @@ mod tests {
         pg.push(10);
         pg.extend_from_slice(&[0, 0, 0, 0xFF, 0xE8, 0xF0, 0xFE, 0x00, 0, 0]);
         // sprmTFCantSplit(1), sprmTTableHeader(1), sprmTDyaRowHeight(-400 = exact 400 twips)
-        pg.extend_from_slice(&0x3403u16.to_le_bytes());
+        pg.extend_from_slice(&0x3466u16.to_le_bytes());
         pg.push(1);
         pg.extend_from_slice(&0x3404u16.to_le_bytes());
         pg.push(1);
