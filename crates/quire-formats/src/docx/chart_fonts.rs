@@ -5,6 +5,8 @@
 pub(super) struct Face<'a> {
     pub name: &'a str,
     pub size: f32,
+    /// What's added after each character.
+    pub spacing: f32,
     /// A line's height and the widths of the characters from space to tilde, in thousandths of the
     /// size.
     metrics: &'static (&'static str, f32, [u16; 95]),
@@ -15,11 +17,15 @@ impl<'a> Face<'a> {
     pub fn new(name: &'a str, size: f32) -> Face<'a> {
         let find = |n: &str| FONTS.binary_search_by(|f| f.0.cmp(n)).ok();
         let at = find(&name.to_lowercase()).or_else(|| find("calibri")).unwrap_or(0);
-        Face { name, size, metrics: &FONTS[at] }
+        Face { name, size, spacing: 0.0, metrics: &FONTS[at] }
     }
 
     pub fn sized(self, size: f32) -> Face<'a> {
         Face { size, ..self }
+    }
+
+    pub fn spaced(self, spacing: f32) -> Face<'a> {
+        Face { spacing, ..self }
     }
 
     pub fn line(&self) -> f32 {
@@ -39,7 +45,7 @@ impl<'a> Face<'a> {
 
     pub fn width(&self, s: &str) -> f32 {
         let w = |c: char| (c as usize).checked_sub(32).and_then(|i| self.metrics.2.get(i)).map_or(if c > '\u{2E80}' { 1000 } else { 500 }, |w| *w as u32);
-        s.chars().map(w).sum::<u32>() as f32 * self.size / 1000.0
+        s.chars().map(w).sum::<u32>() as f32 * self.size / 1000.0 + s.chars().count() as f32 * self.spacing
     }
 }
 

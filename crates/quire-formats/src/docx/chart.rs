@@ -9,6 +9,9 @@ use quire_model::*;
 
 use crate::xml::El;
 
+#[path = "chart_surface.rs"]
+mod surface;
+
 /// Resolves the colour inside a fill element (`a:solidFill` etc.) to RGBA.
 pub(super) type ColorFn<'a> = &'a dyn Fn(&El) -> Option<u32>;
 
@@ -81,6 +84,7 @@ enum Kind {
     Doughnut,
     Scatter,
     Radar,
+    Surface,
 }
 
 const GRID: u32 = 0xD9D9D9FF;
@@ -159,6 +163,7 @@ fn text_style<'a>(e: Option<&'a El>, color: ColorFn, auto: Face<'a>, fonts: [&'a
         Some(name) if !name.is_empty() => Face::new(name, sz),
         _ => auto.sized(sz),
     };
+    let face = face.spaced(rprs.iter().find_map(|r| r.int("spc")).map_or(auto.spacing, |v| v as f32 / 100.0));
     let bold = rprs.iter().find_map(|r| r.attr("b")).is_some_and(|v| v == "1");
     let italic = rprs.iter().find_map(|r| r.attr("i")).is_some_and(|v| v == "1");
     let c = rprs.iter().find_map(|r| r.child("a:solidFill")).and_then(color);
@@ -297,6 +302,7 @@ impl Canvas {
             bold: Some(bold),
             italic: Some(italic),
             fonts: Fonts::all(face.name),
+            spacing: (face.spacing != 0.0).then(|| (face.spacing * 20.0).round() as i32),
             ..Default::default()
         };
         let mut p = Paragraph::new(s, Arc::new(props.clone()));
@@ -385,11 +391,16 @@ struct Eye {
 
 impl Eye {
     /// A box of `size` in the `room` of a chart `h` high.
-    fn of(view: &El, size: [f32; 3], [x, y, w, h]: [f32; 4], chart_h: f32) -> Eye {
+    fn of(view: &El, size: [f32; 3], room: [f32; 4], chart_h: f32) -> Eye {
         let num = |k: &str, none: f32| val(view, k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(none);
-        let wide = (num("c:perspective", 30.0).clamp(1.0, 240.0) / 4.0).to_radians().tan();
-        let turns = [num("c:rotY", 0.0), num("c:rotX", 0.0)].map(|t| t.to_radians().sin_cos());
-        let mut eye = Eye { turns, size, far: (chart_h - 21.4).max(10.0) / 2.0 / wide, middle: [x + w / 2.0, y + h / 2.0], by: [0.0; 2] };
+        Eye::looking([num("c:rotY", 0.0), num("c:rotX", 0.0)], num("c:perspective", 30.0), size, room, chart_h - 21.4)
+    }
+
+    /// An eye that sees a height of `tall` within the angle of its perspective, `wide`.
+    fn looking(turns: [f32; 2], wide: f32, size: [f32; 3], [x, y, w, h]: [f32; 4], tall: f32) -> Eye {
+        let wide = (wide.clamp(1.0, 240.0) / 4.0).to_radians().tan();
+        let turns = turns.map(|t| t.to_radians().sin_cos());
+        let mut eye = Eye { turns, size, far: tall.max(10.0) / 2.0 / wide, middle: [x + w / 2.0, y + h / 2.0], by: [0.0; 2] };
         let corners: Vec<[f32; 3]> = (0..8).map(|i| eye.turned([0, 1, 2].map(|a| (i >> a & 1) as f32))).collect();
         // How far off the box has to be, `scale` times as big, for its picture to be in the middle of
         // the room, and how long that is; nothing if it's behind the eye.
@@ -1576,7 +1587,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     }
     let (plot_fill, plot_line) = sp_pr_style(plot.child("c:spPr"), color);
     // The first chart group we draw, and its series.
-    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart" | "c:stockChart")).collect();
+    let groups: Vec<&El> = plot.elements().filter(|e| matches!(e.name.as_str(), "c:barChart" | "c:bar3DChart" | "c:lineChart" | "c:line3DChart" | "c:areaChart" | "c:area3DChart" | "c:pieChart" | "c:pie3DChart" | "c:ofPieChart" | "c:doughnutChart" | "c:scatterChart" | "c:bubbleChart" | "c:radarChart" | "c:stockChart" | "c:surfaceChart" | "c:surface3DChart")).collect();
     let group = groups.first().copied();
     let Some(group) = group else { return cv.parts };
     let kind = match group.name.as_str() {
@@ -1592,6 +1603,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         "c:doughnutChart" => Kind::Doughnut,
         "c:scatterChart" | "c:bubbleChart" => Kind::Scatter,
         "c:radarChart" => Kind::Radar,
+        "c:surfaceChart" | "c:surface3DChart" => Kind::Surface,
         _ => Kind::Pie,
     };
     let grouping = val(group, "c:grouping").unwrap_or_else(|| "clustered".into());
@@ -1829,7 +1841,27 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     let legend = chart.child("c:legend");
     let pos = legend.and_then(|l| val(l, "c:legendPos")).unwrap_or_else(|| "r".into());
     let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
-    let mut entries: Vec<(String, u32, LegendKey)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
+    // A surface's legend has its heights, so they're needed first.
+    let surface_axis = |tag: &str| plot.child(tag);
+    let value_code = |group: &El| {
+        let source = group.children_named("c:ser").find_map(source_num_format);
+        chart_num_format(surface_axis("c:valAx").and_then(|a| a.child("c:numFmt")), source.as_deref())
+    };
+    let surface = (kind == Kind::Surface).then(|| {
+        let code = value_code(group);
+        let ax = surface_axis("c:valAx");
+        let face = text_style(ax.and_then(|a| a.child("c:txPr")), color, base_face, fonts).0;
+        let [beside, below] = match pos.as_str() {
+            _ if legend.is_none() => [0.0, 0.0],
+            "b" | "t" => [0.0, line_h(base_face) + 11.85],
+            _ => [36.0, 0.0],
+        };
+        let room = [MARGIN, top, w - 2.0 * MARGIN - face.size * 2.1 - beside, h - top - MARGIN - face.size * 1.4 - below];
+        surface::Bands::of(chart, group, ax, &series, &accents, (face, code.as_deref()), room, color)
+    });
+    let mut entries: Vec<(String, u32, LegendKey)> = if let Some(bands) = &surface {
+        bands.entries().into_iter().enumerate().filter(|(i, _)| !deleted.contains(i)).map(|(_, e)| e).collect()
+    } else if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
         let s = &series[0];
         // Points without categories are numbered.
         let names: Vec<String> = if s.cats.is_empty() && look.fonts.is_some() { (1..=s.vals.len()).map(|n| n.to_string()).collect() } else { s.cats.clone() };
@@ -1852,7 +1884,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     };
     // Names go the way the bars do: up from the bottom.
     let side_legend = matches!(pos.as_str(), "r" | "l" | "tr");
-    if kind == Kind::Bar && grouping == "clustered" && !vary || kind == Kind::Col && grouping != "clustered" && grouping != "standard" && side_legend {
+    if kind == Kind::Bar && grouping == "clustered" && !vary || kind == Kind::Col && grouping != "clustered" && grouping != "standard" && side_legend || surface.is_some() && side_legend {
         entries.reverse();
     }
     let (lface, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, base_face, fonts);
@@ -2008,6 +2040,38 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     let dsize = dface.size;
 
     match kind {
+        Kind::Surface => {
+            let Some(bands) = &surface else { return cv.parts };
+            // Its lines are black in charts without a style.
+            let styled = cs.child("c:style").is_some() || cs.child("mc:AlternateContent").is_some();
+            let theme_line = theme_line.map(|(c, w)| (if styled { c } else { 0x000000FF }, w));
+            let axis = |tag: &str, line: Option<(u32, f32)>| {
+                let ax = surface_axis(tag);
+                let (face, ink_of, ..) = text_style(ax.and_then(|a| a.child("c:txPr")), color, base_face, fonts);
+                let gone = ax.and_then(|a| val(a, "c:delete")).is_some_and(|v| v == "1");
+                surface::Axis { ax, line: if gone { None } else { line_of(ax, color, line) }, face, ink: ink_of.unwrap_or(ink) }
+            };
+            let along = theme_line.or(Some((AXIS, 0.75)));
+            let code = value_code(group);
+            let grid = surface_axis("c:valAx").and_then(|a| a.child("c:majorGridlines"));
+            let drawn = surface::Surface {
+                chart,
+                group,
+                series: &series,
+                bands,
+                axes: [axis("c:catAx", along), axis("c:valAx", theme_line), axis("c:serAx", along)],
+                code: code.as_deref(),
+                grid: grid.and_then(|g| line_of(Some(g), color, theme_line.or(Some((GRID, 0.75))))),
+                ticks: match () {
+                    _ if theme_line.is_none() => "none",
+                    _ if old => "out",
+                    _ => "cross",
+                },
+                floor: theme_line.or(Some((GRID, 0.75))),
+                manual: manual(Some(plot)).is_some_and(|m| m[2] > 0.0 && m[3] > 0.0),
+            };
+            drawn.draw(&mut cv, plot_box, color);
+        }
         Kind::Pie | Kind::Doughnut => {
             if plot_fill.is_some() || plot_line.is_some() {
                 cv.styled_rect(px, py, pw, ph, plot_fill, plot_line);
