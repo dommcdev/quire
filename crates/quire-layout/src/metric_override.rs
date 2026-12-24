@@ -104,8 +104,8 @@ pub(crate) fn english_name(name: &str) -> &str {
     }
 }
 
-/// A line or paragraph separator in text: a blank letter of MS Gothic to Word whatever the font,
-/// where lines don't break (measured in Word).
+/// A line or paragraph separator in text: to Word the font's own sign or box, or a blank letter of
+/// MS Gothic, where lines don't break (measured in Word).
 pub(crate) fn is_separator(ch: char) -> bool {
     matches!(ch, '\u{2028}' | '\u{2029}')
 }
@@ -182,6 +182,9 @@ pub(crate) struct MissingBox {
 /// for what it lacks, never another font's letter for it (measured in Word). `None` if it isn't one,
 /// or the font's box isn't known.
 pub(crate) fn private_box(key: Option<&str>, family: &str, c: char) -> Option<MissingBox> {
+    if is_separator(c) {
+        return separator_box(key.unwrap_or(family));
+    }
     if !('\u{E000}'..='\u{F8FF}').contains(&c) {
         return None;
     }
@@ -197,6 +200,26 @@ pub(crate) fn private_box(key: Option<&str>, family: &str, c: char) -> Option<Mi
         Some(MissingBox { adv, ink: [l, r, top, 0.0], line })
     };
     known(key.unwrap_or(family))
+}
+
+/// What Word draws for a line or paragraph separator in a font that has a sign for it, or whose box
+/// it shows (measured in Word). A box without a line isn't drawn.
+fn separator_box(font: &str) -> Option<MissingBox> {
+    let (adv, ink, line) = match font.to_ascii_lowercase().as_str() {
+        "times new roman" | "liberation serif" | "tinos" | "tahoma" | "microsoft sans serif" => (1.0, [0.0, 1.0, 0.8594, -0.1406], 0.05),
+        "cambria" | "cambria math" | "caladea" => (0.6582, [0.0928, 0.5654, 0.666, 0.0], 0.045),
+        "courier new" | "liberation mono" | "cousine" => (0.6001, [0.05, 0.55, 0.625, 0.0], 0.0156),
+        "georgia" => (1.0, [0.125, 0.875, 0.75, 0.0], 0.0625),
+        "garamond" => (0.75, [0.0, 0.5, 0.625, 0.0], 0.0156),
+        "book antiqua" | "century" | "bookman old style" => (0.75, [0.125, 0.625, 0.625, 0.0], 0.0156),
+        "consolas" => (0.5498, [0.043, 0.5068, 0.6382, 0.0], 0.045),
+        "constantia" => (0.4858, [0.0, 0.4858, 0.6816, 0.0], 0.048),
+        "comic sans ms" => (0.5, [0.0625, 0.4375, 0.7998, 0.0], 0.0625),
+        "palatino linotype" => (0.5356, [0.0; 4], 0.0),
+        "segoe ui" | "lucida sans unicode" => (0.0, [0.0; 4], 0.0),
+        _ => return None,
+    };
+    Some(MissingBox { adv, ink, line })
 }
 
 /// The line heights of the bold, italic and bold italic face of fonts whose regular one is higher or
