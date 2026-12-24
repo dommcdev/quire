@@ -311,6 +311,8 @@ struct Pap {
     /// The columns run from right to left (sprmTFBiDi).
     tbl_bidi: bool,
     tbl_width: Option<TblWidth>,
+    /// Whether the columns fit their content (sprmTFAutofit); otherwise they're as wide as stored.
+    tbl_autofit: bool,
     /// A positioned (floating) table: sprmTPc, sprmTDxaAbs/TDyaAbs and distances from text.
     tbl_float: Option<TableFloat>,
     frame: Frame,
@@ -764,6 +766,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
                     _ => Align::Left,
                 })
             }
+            0x3615 => p.tbl_autofit = s.arg.first().is_some_and(|&v| v != 0),
             0xF614 if s.arg.len() >= 3 => {
                 let w = u16_at(s.arg, 1) as i32;
                 p.tbl_width = match s.arg[0] {
@@ -1188,6 +1191,25 @@ struct Fspa {
     flags: u16,
 }
 
+/// The metafiles kept with OLE objects (`\x03META`, after its `METAFILEPICT`) that say how large
+/// they're shown (`\x03PIC`).
+fn read_objects(cfb: &mut cfb::CompoundFile<Cursor<&[u8]>>) -> HashMap<u32, (Blip, Vec<u8>)> {
+    let ids: Vec<u32> = cfb.read_storage("/ObjectPool").into_iter().flatten().filter_map(|e| e.name().strip_prefix('_')?.parse().ok()).collect();
+    let mut read = |id: u32, name: &str| {
+        let mut b = Vec::new();
+        cfb.open_stream(format!("/ObjectPool/_{id}/\u{3}{name}")).ok()?.read_to_end(&mut b).ok()?;
+        Some(b)
+    };
+    ids.into_iter()
+        .filter_map(|id| {
+            let pic = read(id, "PIC").filter(|p| p.len() >= 68)?;
+            let wmf = read(id, "META")?.get(8..)?.to_vec();
+            let data = officeart::placeable(&wmf, [0, 0, u32_at(&pic, 20) as i16, u32_at(&pic, 24) as i16]);
+            Some((id, (Blip { data, ext: "wmf", mime: "image/x-wmf" }, pic)))
+        })
+        .collect()
+}
+
 /// Pictures: the Data stream (inline pictures), the drawing layer (floating ones), and the media
 /// collected while reading.
 #[derive(Default)]
@@ -1196,6 +1218,8 @@ struct Pictures<'a> {
     /// BLIP store, 1-based by `pib`.
     bstore: Vec<Option<Blip>>,
     shapes: HashMap<u32, officeart::Shape>,
+    /// The pictures of OLE objects kept with the object, by its number, and their `\x03PIC` streams.
+    objects: HashMap<u32, (Blip, Vec<u8>)>,
     /// Floating shape anchors by CP: main document, then header stories (relative CPs).
     spa_main: HashMap<u32, Fspa>,
     spa_hdr: HashMap<u32, Fspa>,
@@ -1271,6 +1295,17 @@ impl Pictures<'_> {
             (adjust.rot, adjust.flip_h, adjust.flip_v) = (s.turn(), s.flip_h, s.flip_v);
         }
         Some(Image { media, cx: units::twips_to_emu(w as i32), cy: units::twips_to_emu(h as i32), alt: None, crop, adjust, anchor: None, source_xml: None })
+    }
+
+    /// The picture kept with the in-line OLE object `id`, as Word 95 and older files have them.
+    fn object(&self, id: u32) -> Option<Image> {
+        let (blip, pic) = self.objects.get(&id)?;
+        let v = |k: usize| u32_at(pic, k * 4) as i32 as i64;
+        // Its size in twips, its scale in thousandths, and what's cut off it.
+        let size = |k: usize| ((v(5 + k) - v(13 + k) - v(15 + k)) * v(11 + k).max(1) / 1000).max(1) as i32;
+        let crop = [0, 1, 2, 3].map(|k| if v(5 + k % 2) > 0 { crop_share(v(13 + k) as f64, v(5 + k % 2) as f64) } else { 0.0 });
+        let media = self.add(format!("ole:{id}"), blip);
+        Some(Image { media, cx: units::twips_to_emu(size(0)), cy: units::twips_to_emu(size(1)), alt: None, crop, adjust: ImageAdjust::default(), anchor: None, source_xml: None })
     }
 
     /// The WordArt whose `PICF` starts at `fc` in the Data stream.
@@ -1700,9 +1735,14 @@ impl Ctx<'_> {
     /// Where the picture or form field settings of the character at `fc` are in the Data stream
     /// (sprmCPicLocation), unless it's an OLE object's.
     fn pic_location(&self, fc: u32) -> Option<u32> {
+        self.pic_or_object(fc).filter(|(_, ole)| !ole).map(|(at, _)| at)
+    }
+
+    /// The same, or the number of the character's OLE object and true.
+    fn pic_or_object(&self, fc: u32) -> Option<(u32, bool)> {
         let sp = sprms(&self.chpx.at(fc)?.2);
         let ole = sp.iter().any(|s| s.op == 0x080A && s.arg.first().is_some_and(|&v| v != 0));
-        sp.iter().find(|s| s.op == 0x6A03).filter(|_| !ole).map(|s| u32_at(s.arg, 0))
+        sp.iter().find(|s| s.op == 0x6A03).map(|s| (u32_at(s.arg, 0), ole))
     }
 
     /// A paragraph from CPs `a..b` (the mark excluded).
@@ -1862,7 +1902,7 @@ impl Ctx<'_> {
                     let img = if ch == 0x08 {
                         self.pics.floating(cp as u32)
                     } else {
-                        self.pic_location(fc).and_then(|fc_pic| self.pics.inline(fc_pic))
+                        self.pic_or_object(fc).and_then(|(at, ole)| if ole { self.pics.object(at) } else { self.pics.inline(at) })
                     };
                     if let Some(img) = img {
                         flush(&mut p, &mut buf, &cur);
@@ -2167,6 +2207,7 @@ impl Ctx<'_> {
                     align: align(first),
                     bidi: first.tbl_bidi.then_some(true),
                     width: first.tbl_width.unwrap_or_default(),
+                    fixed_layout: !first.tbl_autofit,
                     float: first.tbl_float.clone(),
                     cell_spacing: first.cell_spacing,
                     extra: Some(float_xml.into_iter().chain(spacing_xml).collect::<String>()).filter(|x| !x.is_empty()).map(Into::into),
@@ -2682,6 +2723,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let (bstore, shapes) = read_drawings(&word, &table, fc_dgg, lcb_dgg);
     let pics = Pictures {
         data: &data,
+        objects: read_objects(&mut cfb),
         bstore,
         shapes,
         spa_main: read_spa(&table, fc_spa_mom, lcb_spa_mom),
