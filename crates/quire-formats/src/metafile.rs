@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use crate::gdi_fonts;
 use quire_model::fonts::{BUNDLED, SUBSTITUTES};
 use quire_model::symbols::symbol_to_unicode;
 
@@ -916,7 +917,7 @@ impl Gdi {
         } else if f.height < 0.0 {
             -f.height
         } else {
-            f.height * 0.83
+            gdi_fonts::em_of_cell(&f.face, f.weight >= 600, f.italic, f.height).unwrap_or(f.height * 0.83)
         };
         let size = em * sy;
         let align = self.dc.text_align;
@@ -925,7 +926,15 @@ impl Gdi {
             2 => "end",
             _ => "start",
         };
+        // Letters hang from the font's ascent in whole units (measured in Word).
+        let tall = gdi_fonts::heights(&f.face, f.weight >= 600, f.italic, em);
+        let down = match (&tall, align & 24) {
+            (None, _) | (_, 24) => 0.0,
+            (Some(t), 8) => (t.ascent - t.height) * sy,
+            (Some(t), _) => t.ascent * sy,
+        };
         let baseline = match align & 24 {
+            _ if tall.is_some() => "",
             24 => "",
             8 => " dominant-baseline=\"text-after-edge\"",
             _ => " dominant-baseline=\"text-before-edge\"",
@@ -962,7 +971,8 @@ impl Gdi {
         };
         writeln!(
             self.out,
-            "<text x=\"{xs}\" y=\"{py:.2}\" font-family=\"{}\" font-size=\"{size:.2}\" font-weight=\"{}\"{} fill=\"{}\" text-anchor=\"{anchor}\"{baseline}{deco}{rot} xml:space=\"preserve\">{}</text>",
+            "<text x=\"{xs}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{size:.2}\" font-weight=\"{}\"{} fill=\"{}\" text-anchor=\"{anchor}\"{baseline}{deco}{rot} xml:space=\"preserve\">{}</text>",
+            py + down,
             xml_escape(&f.families()),
             (f.weight.clamp(100, 900) / 100) * 100,
             if f.italic { " font-style=\"italic\"" } else { "" },
