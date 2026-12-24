@@ -2,7 +2,7 @@
 //! stands in for them, and the marks an older Arial lacks take no room and no other font's line.
 use std::sync::Arc;
 
-use quire_layout::{Engine, Item, ParaLayout};
+use quire_layout::{Engine, FontSystem, Item, ParaLayout};
 use quire_model::*;
 
 fn layout(text: &str, font: &str) -> Arc<ParaLayout> {
@@ -24,6 +24,11 @@ fn arabic_fonts_keep_their_line_heights() {
 
 #[test]
 fn quran_marks_take_no_room() {
+    let mut fonts = FontSystem::new();
+    if !["Arial", "Noto Sans Arabic"].iter().any(|f| fonts.is_installed(f)) {
+        eprintln!("skipped: no font for Arabic is installed");
+        return;
+    }
     for font in ["Arial", "Times New Roman"] {
         let (marked, plain) = (layout("ٱلۡمُحۡسِنِينَ", font), layout("المُحسِنِينَ", font));
         let width = |l: &ParaLayout| l.advs.iter().sum::<f32>();
