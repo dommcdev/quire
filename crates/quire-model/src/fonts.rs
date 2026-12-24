@@ -295,6 +295,8 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("verdana", &["DejaVu Sans", "Liberation Sans"]),
     ("georgia", &["Gelasio", "Liberation Serif"]),
     ("mongolian baiti", &["Liberation Serif"]),
+    // (Both draw Zapf Chancery's letters.)
+    ("monotype corsiva", &["Z003", "URW Chancery L", "Liberation Serif"]),
     ("sylfaen", &["Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
     (
