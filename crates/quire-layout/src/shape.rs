@@ -529,7 +529,7 @@ impl Shaper {
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if missing && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            Some((_, alt)) if missing && (self.fonts.word_has(alt) || quire_model::fonts::downloaded(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
             _ if missing && (name.is_ascii() || listed.is_some()) && !quire_model::fonts::word_font(&name) => {
                 let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
                 quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
