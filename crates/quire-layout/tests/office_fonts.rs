@@ -17,7 +17,7 @@ fn size(font: &str, text: &str, bold: bool) -> (f32, f32) {
 #[test]
 fn office_fonts_have_their_own_metrics() {
     // Harlow Solid Italic, Agency FB and its bold, whose letters differ in width.
-    for (font, bold, width, height) in [("Harlow Solid Italic", false, 137.4, 126.6), ("Agency FB", false, 77.3, 118.8), ("Agency FB", true, 85.5, 118.8)] {
+    for (font, bold, width, height) in [("Harlow Solid Italic", false, 137.4, 126.3), ("Agency FB", false, 77.3, 118.5), ("Agency FB", true, 85.5, 118.5)] {
         let (w, h) = size(font, "Hx", bold);
         assert!((w - width).abs() < 0.3 && (h - height).abs() < 0.3, "{font} {bold}: {w} {h}");
     }

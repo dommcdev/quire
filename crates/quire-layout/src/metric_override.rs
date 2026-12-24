@@ -16,8 +16,8 @@ pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
 /// How wide the letters of Arial are drawn for Arial Narrow.
 pub(crate) const NARROW: f32 = 0.82;
 
-/// The line heights (ascent and descent, in 2048ths) of East Asian fonts of which only that is
-/// known (measured in Word). Those it doesn't have take the ascent of its stand-in.
+/// The line heights (ascent and descent, in 2048ths) of fonts, mostly East Asian, of which only that
+/// is known (measured in Word). Those it doesn't have take the ascent of its stand-in.
 const EAST_ASIAN: &[(&str, (u16, u16))] = &[
     ("simhei", (2067, 595)),
     ("kaiti", (2067, 595)),

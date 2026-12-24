@@ -614,6 +614,13 @@ struct NestedField {
     para: u32,
 }
 
+impl NestedField {
+    /// Whether it's one that Word refreshes, all in paragraph `para`.
+    fn refreshed(&self, para: u32) -> bool {
+        self.para == para && self.instr.split_whitespace().next().is_some_and(|c| ["PAGEREF", "REF"].iter().any(|r| c.eq_ignore_ascii_case(r)))
+    }
+}
+
 /// A body field the story never closes: Word shows its instruction as text, then its result, where
 /// the field began.
 fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
@@ -2260,7 +2267,7 @@ impl Reader<'_> {
                             let para = fields.para;
                             if let Some(n) = fields.nested.last_mut() {
                                 n.in_instr = false;
-                                n.collect = kept && only && n.para == para && is_reference(&n.instr);
+                                n.collect = kept && only && n.refreshed(para);
                             }
                         }
                         Some("end") => {
@@ -2290,11 +2297,11 @@ impl Reader<'_> {
                                 *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
-                                // One saved without a result is refreshed too.
-                                let kept = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
-                                let (only, para) = (fields.nested.len() == 1, fields.para);
+                                let kept = fields.in_result && (fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr));
+                                let only = fields.nested.len() == 1;
                                 if let Some(n) = fields.nested.pop()
-                                    && (n.collect || n.in_instr && kept && only && n.para == para && is_reference(&n.instr))
+                                    // (Without a separator it never had a result.)
+                                    && (n.collect || n.in_instr && kept && only && n.refreshed(fields.para))
                                 {
                                     let at = p.len();
                                     let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
@@ -2914,7 +2921,7 @@ impl Reader<'_> {
                 "v:oval" => Geom::Preset("ellipse".into(), Vec::new()),
                 "v:line" => Geom::Preset("line".into(), Vec::new()),
                 "v:roundrect" => {
-                    let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.16667).clamp(0.0, 0.5);
+                    let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.2).clamp(0.0, 0.5);
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 // A text box, whose type has the outline of a rectangle.
@@ -4770,12 +4777,6 @@ fn eval_vml_formulas(el: &El, st: Option<&El>, adjs: &[Option<i32>; 8], w: f64, 
         vals.push(res);
     }
     vals
-}
-
-/// Whether a field refers to a bookmark's page or text.
-fn is_reference(instr: &str) -> bool {
-    let cmd = instr.split_whitespace().next().unwrap_or("");
-    cmd.eq_ignore_ascii_case("PAGEREF") || cmd.eq_ignore_ascii_case("REF")
 }
 
 /// Parses VML path parameter list where `,` separates values (omitted values are `0`) and `@N`/`#N`

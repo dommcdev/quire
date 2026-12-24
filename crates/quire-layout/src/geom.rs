@@ -197,8 +197,20 @@ fn preset_vars(tables: &Tables, def: &presets::PresetDef, adj: &[(Arc<str>, i64)
 }
 
 /// Where a shape's text goes in it, in fractions of its size, when that isn't all of it.
-pub fn text_rect(part: &ShapePart, w: f32, h: f32) -> Option<[f32; 4]> {
-    part.effects.text_rect.or_else(|| preset_text_rect(&part.geom, w, h))
+pub fn text_rect(part: &ShapePart, vml: bool, w: f32, h: f32) -> Option<[f32; 4]> {
+    let of = |w, h| part.effects.text_rect.or_else(|| preset_text_rect(&part.geom, w, h));
+    if !vml {
+        return of(w, h);
+    }
+    // VML shapes have it in what their insets and outline leave of the box (measured in Word).
+    let line = if part.line.is_some() { part.line_w } else { 0.0 };
+    let (iw, ih) = (w - part.insets[0] - part.insets[2] - line, h - part.insets[1] - part.insets[3] - line);
+    if iw <= 0.0 || ih <= 0.0 {
+        return of(w, h);
+    }
+    let [l, t, r, b] = of(iw, ih)?;
+    let (kw, kh) = (iw / w, ih / h);
+    Some([l * kw, t * kh, 1.0 - (1.0 - r) * kw, 1.0 - (1.0 - b) * kh])
 }
 
 /// Returns the preset definition's DrawingML text rectangle in normalized shape coordinates.
