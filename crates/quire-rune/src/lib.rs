@@ -426,6 +426,10 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
                             quire_layout::math::Piece::Text(t, st) => frag(t, st, x, y, k, out),
                             quire_layout::math::Piece::Ink(c) => ink = rgb(*c),
                             quire_layout::math::Piece::Rule(w, h) => out.push(rect(x, y, *w, *h, ink, k)),
+                            quire_layout::math::Piece::Fill(pts) => {
+                                let sh = rune::Shape::new().fill(pts.iter().map(|p| [p[0] * k, p[1] * k]).collect::<Vec<_>>(), ink);
+                                out.push(el().absolute(x * k, y * k).size(1.0, 1.0).shape(sh).inert());
+                            }
                             quire_layout::math::Piece::Line(pts, w) => {
                                 let pts: Vec<[f32; 2]> = pts.iter().map(|p| [p[0] * k, p[1] * k]).collect();
                                 let sh = rune::Shape::new().stroke_with(pts, false, (w * k).max(0.75), rune::LineCap::Round, ink);
