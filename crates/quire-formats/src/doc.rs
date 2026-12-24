@@ -2730,7 +2730,7 @@ fn read_dop(dop: &[u8]) -> Settings {
     st.ul_trail_space = copts60 & 1 << 14 == 0;
     st.balance_double_byte = copts60 & 1 << 15 == 0;
     // iJustification in DOPTYPOGRAPHY.
-    st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
+    st.compress_punctuation = dop.len() >= 92 && u16_at(dop, 90) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.
     st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;
     st.suppress_top_spacing_wp = copts80 & 1 << 6 != 0;
