@@ -2511,6 +2511,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut v_align = 0u8;
         let mut grid = None;
         let mut pitch = 360;
+        let mut char_space = 0;
         let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
@@ -2605,6 +2606,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                         _ => None,
                     },
                     0x9031 => pitch = w as i16, // sprmSDyaLinePitch
+                    // sprmSDxtCharSpace
+                    0x7030 => char_space = sp.arg.first_chunk().map_or(0, |b| i32::from_le_bytes(*b)),
                     _ => {}
                 }
             }
@@ -2616,7 +2619,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         s.extra = v_align_extra(v_align);
         if let Some(kind) = grid.filter(|_| pitch > 0) {
             let extra = s.extra.as_deref().unwrap_or_default();
-            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"/>").into());
+            let space = if char_space == 0 { String::new() } else { format!(" w:charSpace=\"{char_space}\"") };
+            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"{space}/>").into());
         }
         s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
         s.page_num_chapter = (1..=9).contains(&chapter.0).then_some(chapter);

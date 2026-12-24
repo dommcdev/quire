@@ -209,6 +209,8 @@ pub fn firm_east_asian(name: &str) -> Option<&'static str> {
         "华文仿宋" | "华文细黑" | "华文行楷" | "华文新魏" | "华文彩云" | "华文琥珀" | "华文楷体" | "华文中宋" => "Microsoft YaHei",
         "stfangsong" | "stxihei" | "stxingkai" | "stxinwei" | "stcaiyun" | "sthupo" | "stkaiti" | "stzhongsong" => "Microsoft YaHei",
         "나눔고딕" => "Malgun Gothic",
+        // (It has this one.)
+        "hgp創英角ｺﾞｼｯｸub" | "hgpsoeikakugothicub" => return None,
         n if n.starts_with("hgs") || n.starts_with("hgp") => "Yu Gothic",
         _ => return None,
     })
