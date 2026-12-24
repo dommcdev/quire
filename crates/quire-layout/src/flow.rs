@@ -6139,7 +6139,7 @@ impl<'a> Paginator<'a> {
                     extra = notes_h(self, eng);
                     header_omitted = repeat_header(self, ri, min_h, extra);
                     self.go_on_held(&mut held, self.col_x + tx.get(), self.y);
-                    if ri > 0 && self.y == seg_top && let Some(r) = row.opening(doc) {
+                    if ri > 0 && let Some(r) = if self.y == seg_top { row.opening(doc) } else { row.under_header(doc) } {
                         opened = r;
                         row = &opened;
                     }
