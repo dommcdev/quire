@@ -2912,7 +2912,7 @@ impl Reader<'_> {
                 "v:oval" => Geom::Preset("ellipse".into(), Vec::new()),
                 "v:line" => Geom::Preset("line".into(), Vec::new()),
                 "v:roundrect" => {
-                    let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.16667).clamp(0.0, 0.5);
+                    let frac = el.attr("arcsize").and_then(parse_frac).unwrap_or(0.2).clamp(0.0, 0.5);
                     Geom::Preset("roundRect".into(), vec![("adj".into(), (frac * 100_000.0).round() as i64)])
                 }
                 // A text box, whose type has the outline of a rectangle.
