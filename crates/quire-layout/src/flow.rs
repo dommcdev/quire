@@ -3123,6 +3123,8 @@ struct Paginator<'a> {
     /// Page number for the next page.
     next_number: u32,
     page_in_section: u32,
+    /// Where a continuous section starts: the pages and the last one's items by then.
+    section_from: (usize, usize),
     col_x: f32,
     col_w: f32,
     top: f32,
@@ -3242,6 +3244,8 @@ struct Checkpoint {
     noted_splits: bool,
     next_number: u32,
     page_in_section: u32,
+    /// Where a continuous section starts: the pages and the last one's items by then.
+    section_from: (usize, usize),
     region_top: f32,
     max_y: f32,
     filled: (f32, f32),
@@ -3348,7 +3352,10 @@ impl<'a> Paginator<'a> {
         self.overflowed |= self.runs_over();
         // The box of a paragraph's borders and shading goes on on the next page (measured in Word).
         self.open_box = self.prev.as_ref().filter(|_| !explicit).and_then(|p| Some((p.boxed.clone()?, p.after)));
-        if self.col + 1 < self.cols.len() {
+        // What doesn't fit in an empty column that starts below other text doesn't in the ones beside
+        // it either: it goes on the next page (measured in Word).
+        let no_room = !explicit && self.balance.is_none() && self.region_top > self.top + EPS && self.y <= self.region_top + EPS;
+        if self.col + 1 < self.cols.len() && !no_room {
             if self.notes_by_column() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
                 if !self.notes_done {
                     self.finish_footnotes(eng);
@@ -3424,6 +3431,7 @@ impl<'a> Paginator<'a> {
             noted_splits: self.noted_splits,
             next_number: self.next_number,
             page_in_section: self.page_in_section,
+            section_from: self.section_from,
             region_top: self.region_top,
             max_y: self.max_y,
             filled: self.filled,
@@ -3465,6 +3473,7 @@ impl<'a> Paginator<'a> {
         self.noted_splits = c.noted_splits;
         self.next_number = c.next_number;
         self.page_in_section = c.page_in_section;
+        self.section_from = c.section_from;
         self.region_top = c.region_top;
         self.max_y = c.max_y;
         self.filled = c.filled;
@@ -4008,7 +4017,18 @@ impl<'a> Paginator<'a> {
         page.items = page.items.iter().map(|it| offset(it, 0.0, dy)).collect();
     }
 
+    /// The pages so far and the items on the last one.
+    fn placed(&self) -> (usize, usize) {
+        (self.out.pages.len(), self.out.pages.last().map_or(0, |p| p.items.len()))
+    }
+
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
+        // A continuous section none of which fit on the page it was to go on on starts on this one:
+        // it's its first page and has its number (measured in Word).
+        if self.section_from == self.placed() && self.pageless_w.is_none() {
+            self.page_in_section = 0;
+            self.next_number = self.sect.page_num_start.unwrap_or(self.next_number);
+        }
         self.start_page(eng, explicit, None);
     }
 
@@ -4412,6 +4432,7 @@ impl<'a> Paginator<'a> {
             self.pending_after = self.prev.as_ref().filter(|_| !dropped).map_or(0.0, |p| p.after);
             self.y = self.region_top - self.pending_after;
             self.explicit_top |= self.at_top;
+            self.section_from = self.placed();
             self.set_columns();
             return;
         }
@@ -7079,6 +7100,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footers: HfRefs::default(),
         next_number: 1,
         page_in_section: 0,
+        section_from: (0, 0),
         col_x: 0.0,
         col_w: 0.0,
         top: 0.0,
