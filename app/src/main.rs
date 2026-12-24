@@ -334,7 +334,10 @@ fn main() {
     let wake: agent::Wake = std::sync::Arc::new(move || handle.wake());
     agent::start(wake.clone());
     proof::start(wake);
-    app.on_ime(keys::on_ime)
+    // Rune draws the letters of equations in a maths font of its own choice, unless told: ours, as in PDFs.
+    let maths = quire_model::fonts::SUBSTITUTES.iter().find(|(name, _)| *name == "cambria math").map_or(&[][..], |(_, fonts)| fonts);
+    app.script_fallback(*b"Zmth", format!("Cambria Math, {}", maths.join(", ")))
+        .on_ime(keys::on_ime)
         .on_close_request(|s: &mut App, _tx: &mut Tx| {
             if s.ed.is_dirty() {
                 s.dialog = Some(Dialog::Unsaved(AfterSave::Quit));
