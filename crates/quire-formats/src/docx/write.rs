@@ -1026,6 +1026,18 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
     anchor_xml(a, id, &graphic)
 }
 
+/// The picture of an importer's group as its part of the drawing and its XML, `off` being its `a:off`.
+pub(crate) fn grouped_picture(img: &Image, id: u32, off: &str) -> (ShapePart, String) {
+    let xml = new_drawing_xml(&Image { anchor: None, ..img.clone() }, &format!("{MEDIA_PLACEHOLDER}{}", img.media), id);
+    let xml = xml.find("<pic:pic>").zip(xml.find("</a:graphicData>")).map_or("", |(a, b)| &xml[a..b]).replacen("<a:off x=\"0\" y=\"0\"/>", off, 1);
+    let mut part = text_box("", 1.0, 1.0).parts.remove(0);
+    (part.fill, part.line, part.text) = (None, None, Vec::new());
+    (part.rot, part.flip_h, part.flip_v) = (img.adjust.rot, img.adjust.flip_h, img.adjust.flip_v);
+    part.effects.picture.crop = img.crop;
+    part.image = Some(img.media.clone());
+    (part, xml)
+}
+
 /// Makes an inline drawing (`wp:inline` source XML) a floating one placed by `a`.
 pub fn anchor_drawing(d: &mut Drawing, a: Anchor, id: u32) {
     let x = &d.source_xml;

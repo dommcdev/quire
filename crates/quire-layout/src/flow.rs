@@ -263,7 +263,12 @@ fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     if list && g.before_auto {
         before = 0.0;
     }
-    let after = if (prev.contextual && same) || (list && prev.after_auto) { 0.0 } else { prev.after };
+    // The space after that contextual spacing leaves out still takes from the space before (measured
+    // in Word).
+    if prev.contextual && same && !(list && prev.after_auto) {
+        return if g.cumulative_spacing { before } else { (before - prev.after).max(0.0) };
+    }
+    let after = if list && prev.after_auto { 0.0 } else { prev.after };
     if g.cumulative_spacing { after + before } else { after.max(before) }
 }
 
@@ -1651,6 +1656,12 @@ fn floating_images(
         }
         if outside && let Some(list) = &mut eng.outside {
             placed.truncate(marks.2);
+            // Before Word 2013 rows go below the object's effects too, where they're below its wrap
+            // polygon (measured in Word).
+            let last = excl[marks.1..].iter().map(|e| e.y1).fold(f32::MIN, f32::max);
+            for e in excl[marks.1..].iter_mut().filter(|e| legacy && e.poly && e.y1 >= last - EPS) {
+                e.y1 = e.y1.max(y + h + pad[3]);
+            }
             list.push(Outside {
                 items: out.drain(marks.0..).map(|it| offset(&it, fr.ox, fr.oy)).collect(),
                 excl: excl.drain(marks.1..).collect(),
@@ -6576,7 +6587,11 @@ impl<'a> Paginator<'a> {
                 Some([y0, y1]) => top.min(page_h - y1).max(-y0),
                 None => if o.by_row { top } else { 0.0 },
             };
-            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
+            // Before Word 2013 tight and through objects push on only the rows after their own, and
+            // it too if they reach above it. In a table wider than its column they push it on always,
+            // and the row above if they reach up to it (measured in Word).
+            let late = legacy(self.doc) && tl.edges.last().is_none_or(|w| *w <= self.col_w + EPS);
+            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| !(late && e.poly) && e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
                 let dy = by(&o);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
                 if o.behind {
@@ -6584,11 +6599,13 @@ impl<'a> Paginator<'a> {
                 } else {
                     over.extend(moved);
                 }
+                let above = o.excl.iter().any(|e| e.y0 + dy < top - EPS);
                 for e in o.excl {
-                    // A row that touches a square one goes beside or below it too, but none makes
-                    // room for tight or through objects of its own (measured in Word).
+                    // A row that touches a square one goes beside or below it too, but from Word 2013
+                    // on none makes room for tight or through objects of its own (measured in Word).
                     let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
-                    if e.poly && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
+                    let own = e.poly && k == ri && if legacy(self.doc) { late && !above } else { true };
+                    if own { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
             }
             top += tl.rows[k].height;

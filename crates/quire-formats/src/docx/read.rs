@@ -4300,6 +4300,7 @@ impl Reader<'_> {
         if sp.local() == "pic" {
             let rid = sp.find("a:blip").and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))?;
             part.image = self.media_for(rid);
+            part.effects.picture = sp.child("pic:blipFill").or_else(|| sp.child("a:blipFill")).map(|f| self.dml_picture(f)).unwrap_or_default();
         } else {
             part.fill = self.dml_fill(sp_pr, style);
             part.image = self.dml_image_fill(sp_pr);

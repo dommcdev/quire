@@ -1,0 +1,81 @@
+//! The space after that contextual spacing leaves out still takes from the next paragraph's space
+//! before; and what lines and table rows keep clear of around tight objects. Measured in Word.
+use quire_layout::{DocLayout, Engine, Item};
+use quire_model::*;
+use std::sync::Arc;
+
+const RECT: [(i32, i32); 5] = [(0, 0), (0, 21600), (21600, 21600), (21600, 0), (0, 0)];
+
+fn layout(mode: u8, body: Vec<Block>) -> DocLayout {
+    let mut d = Document { body, ..Default::default() };
+    Arc::make_mut(&mut d.settings).compat_mode = mode;
+    Engine::new().layout(&d)
+}
+
+/// How far below the first the paragraphs with an `r` are.
+fn tops(l: &DocLayout) -> Vec<f32> {
+    let para = |it: &Item| if let Item::Para(p) = it { p.layout.shaped.text.contains('r').then(|| p.oy + p.layout.lines[0].top + p.layout.lines[0].gap) } else { None };
+    let tops: Vec<f32> = l.pages[0].items.iter().filter_map(para).collect();
+    tops.iter().map(|t| (t - tops[0]).round()).collect()
+}
+
+/// A paragraph of a 12pt line with space before and after (points).
+fn para(text: &str, before: i32, after: i32, contextual: bool) -> Paragraph {
+    let mut p = Paragraph::new(text, Arc::default());
+    p.props.line = Some(LineSpacing::Exact(240));
+    (p.props.space_before, p.props.space_after) = (Some(before * 20), Some(after * 20));
+    p.props.contextual_spacing = Some(contextual);
+    p
+}
+
+/// A 100pt high object with a tight or square wrap `y` points below its paragraph.
+fn object(p: &mut Paragraph, wrap: Wrap, y: i64, width: i64) {
+    let anchor = Anchor { wrap, y: y * 12_700, dist: [0; 4], layout_in_cell: false, wrap_polygon: (wrap == Wrap::Tight).then(|| RECT.to_vec()), ..Default::default() };
+    let image = Image { media: "x.png".into(), cx: width * 12_700, cy: 1_270_000, alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: Some(anchor), source_xml: None };
+    p.insert_object(0, Inline::Image(image), &Arc::default());
+}
+
+#[test]
+fn space_left_out_takes_from_the_space_before() {
+    for mode in [11, 15] {
+        for ((first, second), before, after, gap) in [((true, false), 6, 6, 0.0), ((true, false), 12, 6, 6.0), ((true, false), 6, 12, 0.0), ((false, true), 12, 6, 6.0), ((false, false), 6, 12, 12.0), ((true, true), 12, 6, 0.0)] {
+            let l = layout(mode, vec![Block::para(para("r1", 0, after, first)), Block::para(para("r2", before, 0, second))]);
+            assert_eq!(tops(&l), [0.0, 12.0 + gap], "{mode} {first} {second} {before} {after}");
+        }
+    }
+}
+
+#[test]
+fn space_after_may_run_into_a_tight_object() {
+    for (wrap, second) in [(Wrap::Tight, 18.0), (Wrap::Square, 132.0)] {
+        // The object is 2pt below the second line, which has 6pt of space after.
+        let mut first = para("r1", 0, 6, false);
+        object(&mut first, wrap, 32, 468);
+        let l = layout(11, vec![Block::para(first), Block::para(para("r2", 0, 6, false))]);
+        assert_eq!(tops(&l)[1], second, "{wrap:?}");
+    }
+}
+
+#[test]
+fn rows_go_below_tight_objects_of_their_own() {
+    // Three rows of 20pt, the second with the object `y` points down.
+    let at = |y, width| {
+        let mut t = Table::new(3, 1, width, Arc::default());
+        t.props.fixed_layout = true;
+        for (i, row) in t.rows.iter_mut().enumerate() {
+            row.props.height = Some((400, HeightRule::Exact));
+            row.cells[0].props.width = TblWidth { w: width, kind: WidthType::Dxa };
+            let mut p = para(&format!("r{i}"), 0, 0, false);
+            if i == 1 {
+                object(&mut p, Wrap::Tight, y, 90);
+            }
+            row.cells[0].blocks = vec![Block::para(p)];
+        }
+        tops(&layout(11, vec![Block::Table(Arc::new(t))]))
+    };
+    // Only one that starts above its row pushes that on.
+    assert_eq!(at(3, 9000), [0.0, 20.0, 123.0]);
+    assert_eq!(at(-3, 9000), [0.0, 117.0, 137.0]);
+    // It's the other way round in a table wider than its column.
+    assert_eq!(at(3, 9600), [0.0, 123.0, 143.0]);
+}
