@@ -525,7 +525,7 @@ impl Shaper {
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
         // (Having a font doesn't count where Word on another computer set the text without it.)
         let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        let missing = !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name));
+        let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
