@@ -2725,7 +2725,9 @@ fn read_dop(dop: &[u8]) -> Settings {
     // (Not with Word 5 for Mac's own way, fSuppressTopSpacingMac5.)
     st.suppress_top_spacing = copts60 & 1 << 7 != 0 && copts80 & 1 == 0;
     st.no_leading = copts80 & 1 << 3 != 0;
-    // fDntBlnSbDbWid.
+    // fExpShRtn, fDntULTrlSpc and fDntBlnSbDbWid.
+    st.do_not_expand_shift_return = copts60 & 1 << 13 == 0;
+    st.ul_trail_space = copts60 & 1 << 14 == 0;
     st.balance_double_byte = copts60 & 1 << 15 == 0;
     // iJustification in DOPTYPOGRAPHY.
     st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
