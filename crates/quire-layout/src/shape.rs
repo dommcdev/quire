@@ -660,12 +660,17 @@ impl Shaper {
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
         let mut rtl_runs = Vec::with_capacity(para.runs.len());
+        // The languages of right-to-left runs, by where they start.
+        let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
         for (i, run) in para.runs.iter().enumerate() {
             let r = para.run_range(i);
             let para_style = style_at(r.start);
             let (st, _full) = self.draw_style(doc, para_style, &run.props);
             let c = doc.styles.resolve_char(para_style, &run.props);
             rtl_runs.push((r.clone(), c.rtl == Some(true)));
+            if c.rtl == Some(true) {
+                langs.push((r.start, c.cs_lang.clone()));
+            }
             let caps = c.caps.unwrap_or(false);
             let small = c.small_caps.unwrap_or(false) && !caps;
             if caps || small {
@@ -1296,7 +1301,8 @@ impl Shaper {
         }
         self.space_scripts(&text, &objects, &styles, &mut clusters);
         let bidi = text.contains(crate::bidi::MARKS) && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true);
-        crate::bidi::set_levels(&text, &rtl_runs, bidi, &objects, &mut clusters);
+        let lang = |at: usize| langs[..langs.partition_point(|l| l.0 <= at)].last().and_then(|l| l.1.as_deref()).unwrap_or("");
+        crate::bidi::set_levels(&text, &rtl_runs, lang, bidi, &objects, &mut clusters);
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
@@ -2321,11 +2327,9 @@ pub(crate) fn is_east_asian(ch: char) -> bool {
 }
 
 /// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.
-/// Right-to-left text only slants in Hebrew (measured in Word).
 fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
     let font = c.fonts.cs.clone().unwrap_or_else(|| FontRef::Name("Times New Roman".into()));
-    let slants = c.complex == Some(true) || c.cs_lang.as_ref().is_some_and(|l| l.starts_with("he"));
-    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic).filter(|_| slants).or(Some(false)), ..props.clone() };
+    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic), ..props.clone() };
     (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
     props
 }
