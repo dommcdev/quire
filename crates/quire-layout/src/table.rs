@@ -702,28 +702,34 @@ fn layout_table_inner(
     let col_band_size = if t.props.col_band_size > 0 { t.props.col_band_size } else { style.as_ref().map_or(0, |s| s.col_band_size) };
     // Heading rows right after the first row count as it too. They have one border around them, but
     // not if every row is one, nor if the first isn't (measured in Word).
+    // Deleted rows that aren't shown count too, so `t`'s rows are the `rows` of `marked` (measured
+    // in Word).
+    let marked = t.props.as_marked.as_deref().map(|m| (m, m.rows.iter().enumerate().filter(|(_, r)| !r.is_deleted()).map(|(i, _)| i).collect::<Vec<_>>())).filter(|(_, rows)| rows.len() == t.rows.len());
     let heads = {
+        let t = marked.as_ref().map_or(t, |m| m.0);
         let more = t.rows.iter().skip(1).take_while(|r| r.props.header).count();
         let whole = t.rows.first().is_some_and(|r| r.props.header) && more + 1 < t.rows.len();
         [more + 1, if whole { more + 1 } else { 0 }]
     };
     // Every cell's part of the table style, and its paragraphs with that formatting underneath.
-    let styled: Vec<Vec<(TableCond, Option<Vec<Block>>)>> = t
-        .rows
-        .iter()
+    let row_count = marked.as_ref().map_or(t.rows.len(), |m| m.0.rows.len());
+    let styled_rows = |rows: &[Row], place: &dyn Fn(usize) -> usize| -> Vec<Vec<(TableCond, Option<Vec<Block>>)>> {
+        rows.iter()
         .enumerate()
         .map(|(ri, row)| {
             row.cells
                 .iter()
                 .enumerate()
                 .map(|(ci, cell)| {
-                    let (cond, salt) = cell_cond(&conds, &look, [row_band_size, col_band_size].map(|s| if s == NO_BANDS { 0 } else { s.max(1) as usize }), (ri, t.rows.len()), (ci, row.cells.len()), heads);
+                    let (cond, salt) = cell_cond(&conds, &look, [row_band_size, col_band_size].map(|s| if s == NO_BANDS { 0 } else { s.max(1) as usize }), (place(ri), row_count), (ci, row.cells.len()), heads);
                     let blocks = styled_blocks(doc, &cell.blocks, &cond, salt);
                     (cond, blocks)
                 })
                 .collect()
         })
-        .collect();
+        .collect()
+    };
+    let styled = styled_rows(&t.rows, &|ri| marked.as_ref().map_or(ri, |m| m.1[ri]));
     let old = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
     let filled = with_style_cells(t, &conds, &styled, old);
     let t = filled.as_ref().unwrap_or(t);
@@ -814,7 +820,10 @@ fn layout_table_inner(
     let target = table_target.map(|w| (w - between).max(1.0));
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
-        let cols = autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, sp);
+        let cols = match &marked {
+            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, sp),
+            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, sp),
+        };
         autofit(&cols, target, room)
     } else {
         let mut grid = fixed_columns(t, ncols, target, avail, sp);
@@ -1975,6 +1984,7 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
 
 /// The least and the widest a table in a cell may be.
 fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, page_info: Option<&crate::fields::PageInfo>, page_w: f32) -> (f32, f32) {
+    let t = t.props.as_marked.as_deref().unwrap_or(t);
     let width = (t.props.width.kind == WidthType::Dxa && t.props.width.w > 0).then(|| units::twips_to_pt(t.props.width.w));
     let style = style_id(doc, t).and_then(|s| doc.styles.table_style(s).1);
     let line = |own: Option<Border>, style: Option<Border>| own.or(style).filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width) / 2.0;
