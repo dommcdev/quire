@@ -654,7 +654,9 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x244B => p.inner_cell = b != 0,
             0x244C => p.inner_ttp = b != 0,
             // sprmTFCantSplit90 (Word 97) and sprmTFCantSplit (Word 2000 on).
-            0x3403 | 0x3466 => p.row_props.cant_split = b != 0,
+            // sprmTFCantSplit90, not the older sprmTFCantSplit (0x3403), by which rows split all the
+            // same (measured in Word).
+            0x3466 => p.row_props.cant_split = b != 0,
             0x3404 => p.row_props.header = b != 0,
             0x9407 => {
                 let dya = i16_at(s.arg, 0) as i32;
@@ -3105,7 +3107,7 @@ mod tests {
         pg.push(10);
         pg.extend_from_slice(&[0, 0, 0, 0xFF, 0xE8, 0xF0, 0xFE, 0x00, 0, 0]);
         // sprmTFCantSplit(1), sprmTTableHeader(1), sprmTDyaRowHeight(-400 = exact 400 twips)
-        pg.extend_from_slice(&0x3403u16.to_le_bytes());
+        pg.extend_from_slice(&0x3466u16.to_le_bytes());
         pg.push(1);
         pg.extend_from_slice(&0x3404u16.to_le_bytes());
         pg.push(1);
