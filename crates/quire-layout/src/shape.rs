@@ -1323,7 +1323,7 @@ impl Shaper {
             }
         }
         let whole = doc.styles.resolve_para(&para.props, &doc.numbering).word_wrap != Some(false);
-        mark_breaks(&para.text, &mut clusters, whole, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
+        mark_breaks(&para.text, &mut clusters, whole, &objects);
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -2246,12 +2246,36 @@ fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
 }
 
 /// Line-break opportunities (UAX #14) at cluster starts, and unless words stay `whole` between any
-/// two letters but before closing punctuation and after opening punctuation. Objects that are `nothing` in the line
-/// don't come between letters.
-fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl Fn(usize) -> bool) {
+/// two letters but before closing punctuation and after opening punctuation. Fields and note marks
+/// are the text they show, and objects that are nothing in the line don't come between letters
+/// (measured in Word).
+fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[ObjBox]) {
     if clusters.is_empty() {
         return;
     }
+    // The text with that of its fields in it, where each of the text's characters is in that, and the
+    // objects left.
+    let mut shown = String::with_capacity(text.len());
+    let (mut places, mut left) = (Vec::new(), Vec::new());
+    if objects.iter().any(|o| matches!(o, ObjBox::Text { .. })) {
+        let mut n = 0;
+        for (i, c) in text.char_indices() {
+            places.push((i, shown.len()));
+            match objects.get(n).filter(|_| c == OBJ) {
+                Some(ObjBox::Text { text, .. }) => shown.push_str(text),
+                _ => {
+                    left.extend((c == OBJ).then_some(n));
+                    shown.push(c);
+                }
+            }
+            n += (c == OBJ) as usize;
+        }
+    } else {
+        shown.push_str(text);
+        left.extend(0..objects.len());
+    }
+    let text = &*shown;
+    let nothing = |n: usize| matches!(left.get(n).and_then(|&k| objects.get(k)), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. }));
     // Between Latin letters Word breaks only after spaces and hyphens/dashes (even before digits,
     // which UAX #14 forbids), never after '/', '?', '!', '…', closing brackets and the like that
     // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand, but Hangul
@@ -2323,10 +2347,12 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl 
     opps.dedup();
     let mut k = 0;
     for c in clusters.iter_mut() {
-        while k < opps.len() && opps[k] < c.start as usize {
+        let start = c.start as usize;
+        let start = places.binary_search_by_key(&start, |p| p.0).map_or(start, |i| places[i].1);
+        while k < opps.len() && opps[k] < start {
             k += 1;
         }
-        c.break_before = k < opps.len() && opps[k] == c.start as usize;
+        c.break_before = k < opps.len() && opps[k] == start;
     }
 }
 
