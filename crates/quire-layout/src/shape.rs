@@ -129,6 +129,9 @@ pub struct DrawStyle {
     pub fitted: Option<f32>,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
+    /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
+    /// those as they are at full size.
+    pub script: u8,
     /// Whether its font's standard ligatures are used (`w14:ligatures`).
     pub ligatures: bool,
     /// Font effects drawn with the glyphs.
@@ -154,9 +157,6 @@ pub struct DrawStyle {
     /// Its letters stand upright in turned text: each is drawn turned back around its middle
     /// (`middle`), in the form its font has for that.
     pub upright: bool,
-    /// It's in a script of an equation (1) or a script of a script (2), where Cambria Math has
-    /// letters of their own.
-    pub math_script: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -607,6 +607,7 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
+            script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
             ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
             fx: text_effects(&c, size),
@@ -623,7 +624,6 @@ impl Shaper {
             emphasis: c.emphasis.unwrap_or_default(),
             high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
             upright: false,
-            math_script: 0,
         };
         (style, full)
     }
@@ -1923,6 +1923,7 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
+        (false, _) if matches!(st.script, 1 | 2) => parley::FontFeatures::Source(format!("\"ssty\" {}, \"liga\" 0, \"clig\" 0", st.script).into()),
         (false, kern) => word_features(kern, uses_ligatures(st)),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
