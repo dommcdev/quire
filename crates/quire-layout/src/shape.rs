@@ -682,6 +682,12 @@ impl Shaper {
         }
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
+        let balances = balances_spaces(doc);
+        // With `w:balanceSingleByteDoubleByteWidth`, whether each run's widened spaces are half an em
+        // or its font's average letter, and whether one beside an East Asian letter is.
+        let mut balanced: Vec<(std::ops::Range<usize>, bool, bool)> = Vec::new();
+        // The average letter of the fonts of its spaces.
+        let mut average: Vec<(u32, f32)> = Vec::new();
         let mut rtl_runs = Vec::with_capacity(para.runs.len());
         // The languages of right-to-left runs, by where they start.
         let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
@@ -753,6 +759,18 @@ impl Shaper {
                     ea_st
                 };
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
+                if balances && para.text[r.clone()].contains(' ') {
+                    let name = |f: &Option<FontRef>| match f {
+                        Some(FontRef::Name(n)) => n.to_string(),
+                        Some(FontRef::Theme(t)) => doc.theme.font(*t).to_string(),
+                        None => String::new(),
+                    };
+                    let is_times = |n: &str| n.is_empty() || n.eq_ignore_ascii_case("Times New Roman");
+                    let east = name(&c.fonts.east_asia);
+                    let western = is_times(&east) || self.fonts.word_has(&east) && !crate::metric_override::is_east_asian_font(&crate::metric_override::english_name(&east).to_ascii_lowercase());
+                    let half = !western || is_times(&name(&c.fonts.ascii)) && !is_times(&east);
+                    balanced.push((r.clone(), half, !is_times(&east)));
+                }
                 let arabic = para.text[r.clone()].chars().any(is_arabic).then(|| {
                     let mut style = cs_st.as_ref().unwrap_or(&st).clone();
                     let family = self.fonts.for_arabic(style.family);
@@ -1162,6 +1180,9 @@ impl Shaper {
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
                         }
+                        if ch == ' ' && !balanced.is_empty() {
+                            average.push((r.start as u32, metrics.avg_width));
+                        }
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
@@ -1201,6 +1222,7 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+            average.sort_by_key(|a| a.0);
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
                 let st = &styles[a.style as usize];
@@ -1294,9 +1316,10 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
-        // Beside East Asian letters, spaces of East Asian fonts are as wide as half of one (measured
-        // in Word).
-        if doc.settings.balance_double_byte {
+        // Spaces are as wide as half an East Asian letter, or the average letter of their font where
+        // the run's East Asian font is a Western one: two or more, or one beside an East Asian
+        // letter (measured in Word).
+        if balances {
             let east = |c: Option<&Cluster>| c.is_some_and(|c| text[c.start as usize..].starts_with(is_east_asian));
             let mut wide: Vec<(u16, u16)> = Vec::new();
             let mut k = 0;
@@ -1305,19 +1328,28 @@ impl Shaper {
                 while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
                     k += 1;
                 }
-                if k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1))) {
+                let beside = k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1)));
+                if beside || k > from + 1 {
                     for c in &mut clusters[from..k] {
                         let st = &styles[c.style as usize];
-                        if !st.metrics.is_some_and(crate::metric_override::is_east_asian_font) {
+                        let own = st.metrics.is_some_and(crate::metric_override::is_east_asian_font);
+                        let (half, single) = balanced.iter().find(|b| b.0.contains(&(c.start as usize))).map_or((true, true), |b| (b.1, b.2));
+                        if st.hidden || !own && k == from + 1 && !single {
                             continue;
                         }
-                        let more = (st.size / 2.0 + st.letter_spacing) * st.scale_x - c.adv;
+                        let em = match average.binary_search_by_key(&c.start, |a| a.0) {
+                            Ok(i) if !own && !half => average[i].1,
+                            _ => 0.5,
+                        };
+                        // (Letter spacing counts twice, as for East Asian letters.)
+                        let spacing = if own { st.letter_spacing } else { st.letter_spacing * 2.0 };
+                        let more = (st.size * em + spacing) * st.scale_x - c.adv;
                         if more.abs() < 0.01 {
                             continue;
                         }
                         // They're drawn with what they have more as letter spacing.
                         let spacing = st.letter_spacing + more / st.scale_x;
-                        let own = match wide.iter().find(|w| w.0 == c.style) {
+                        let own = match wide.iter().find(|w| w.0 == c.style && (styles[w.1 as usize].letter_spacing - spacing).abs() < 0.001) {
                             Some(w) => w.1,
                             None => {
                                 styles.push(DrawStyle { letter_spacing: spacing, ..st.clone() });
@@ -2506,6 +2538,21 @@ const FALLBACK: &[&str] = &[
     "Noto Sans CJK SC",
     "Carlito",
 ];
+
+/// Whether `w:balanceSingleByteDoubleByteWidth` widens spaces: only where the document's defaults
+/// have an East Asian font for East Asian text, or there are none (measured in Word).
+fn balances_spaces(doc: &Document) -> bool {
+    let fonts = &doc.styles.default_chars.fonts;
+    doc.settings.balance_double_byte
+        && match &fonts.east_asia {
+            Some(FontRef::Theme(_)) => true,
+            Some(FontRef::Name(n)) => {
+                let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(n));
+                crate::metric_override::is_east_asian_font(&crate::metric_override::english_name(n).to_ascii_lowercase()) || quire_model::fonts::firm_east_asian(n).is_some() || quire_model::fonts::east_asian_stand_in(n, listed).is_some()
+            }
+            None => fonts.ascii.is_none(),
+        }
+}
 
 fn family_stack(primary: &'static str, metrics: Option<&str>) -> FontFamily<'static> {
     let mut v = Vec::with_capacity(FALLBACK.len() + 2);
