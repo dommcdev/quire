@@ -1125,7 +1125,7 @@ fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (L
     lv.chars = lvl_chars;
     // sprmCPbiGrf and sprmCPbiIBullet: a picture bullet, which one (`picture_bullets` adds the picture).
     let arg = |op: u16| sprms(chpx).iter().rev().find(|s| s.op == op).map(|s| s.arg.to_vec());
-    if arg(0x4888).is_some_and(|a| a[0] & 1 != 0)
+    if arg(0x4888).is_some_and(|a| u8_at(&a, 0) & 1 != 0)
         && let Some(a) = arg(0x6887)
     {
         lv.picture = Some(PictureBullet { id: i32_at(&a, 0), media: None, scale: [1.0; 2] });
