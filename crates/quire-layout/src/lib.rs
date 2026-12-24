@@ -1112,6 +1112,7 @@ impl Engine {
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;
         }
+        geom.squeeze = geom.legacy && geom.compress_punctuation && self.shaper.squeezes(doc);
         geom.char_space = grid.char_space;
         geom.line_pitch = grid.pitch;
         geom.char_grid = grid.char_pitch;

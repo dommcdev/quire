@@ -65,6 +65,8 @@ pub struct ParaGeom {
     pub tab_over_margin: bool,
     /// Punctuation of justified lines can be squeezed (`w:characterSpacingControl`).
     pub compress_punctuation: bool,
+    /// So can the spaces and punctuation of any line ([`crate::shape::Shaper::squeezes`]).
+    pub squeeze: bool,
     /// Punctuation can hang past the end of a line (`w:overflowPunct`, on unless turned off).
     pub hang_punctuation: bool,
     /// Before Word 2013, a line that gets to one of its paragraph's own stops at the right edge or
@@ -152,6 +154,7 @@ impl ParaGeom {
             tab_over_margin: settings.tab_over_margin || legacy,
             tabs_run_on: legacy,
             compress_punctuation: settings.compress_punctuation,
+            squeeze: false,
             hang_punctuation: !p.extra.as_deref().and_then(|x| x.split_once("<w:overflowPunct ")).is_some_and(|(_, tail)| ["w:val=\"0\"", "w:val=\"false\"", "w:val=\"off\""].iter().any(|v| tail.starts_with(v))),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
@@ -579,7 +582,7 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
         // (It's only squeezed as far as it must when it can't hang.)
         return Some((past_spaces(), if geom.hang_punctuation { half } else { (full - right).max(0.0) }));
     }
-    if geom.compress_punctuation {
+    if geom.compress_punctuation && !geom.squeeze {
         // What each mark can still give up, before or after it.
         let mut room: Vec<(usize, f32)> = Vec::new();
         for k in from..last {
@@ -620,6 +623,47 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     (geom.hang_punctuation && closing && full - advs[last] <= right + EPS).then(|| (past_spaces(), advs[last]))
 }
 
+/// Before Word 2013 `w:characterSpacingControl` has a line of any alignment take the word after the
+/// text `line`, ending at `x`, if squeezing its spaces and punctuation makes room for it. Returns
+/// where the line then ends (all measured in Word).
+fn squeeze_line(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: &mut [f32], line: Range<usize>, x: f32, right: f32) -> Option<usize> {
+    let cl = &shaped.clusters;
+    let end = (line.end + 1..cl.len()).find(|&k| cl[k].break_before || cl[k].kind != Kind::Text).unwrap_or(cl.len());
+    if cl[line.end].kind != Kind::Text || end < cl.len() && matches!(cl[end].kind, Kind::Object(_)) {
+        return None;
+    }
+    let from = (line.start..line.end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(line.start, |k| k + 1);
+    // (Spaces a line starts with keep their width.)
+    let from = from + cl[from..line.end].iter().take_while(|c| c.kind == Kind::Space).count();
+    let word = (from..line.end).rev().find(|&k| cl[k + 1].break_before).map_or(from, |k| k + 1);
+    let word = if cl[line.end].break_before { line.end } else { word };
+    let width = |r: Range<usize>| r.map(|k| advs[k] + geom.script_gap(&cl[k])).sum::<f32>();
+    let over = x + width(line.end..end) - right;
+    // An East Asian letter has to be in the line by half.
+    let letter = shaped.text[cl[word].start as usize..].chars().next().is_some_and(spreads);
+    if letter && over > width(word..end) / 2.0 + EPS {
+        return None;
+    }
+    // What each space and mark can give up.
+    let mut room: Vec<(usize, f32)> = Vec::new();
+    for k in from..end {
+        match punct[k] {
+            _ if cl[k].kind == Kind::Space => room.push((k, (advs[k] - cl[k].least).max(0.0))),
+            Punct::Closing | Punct::Middle if advs[k] >= cl[k].adv * 0.75 => room.push((k, cl[k].adv * 0.47)),
+            Punct::Opening if k > from && cl[k - 1].kind == Kind::Text && advs[k - 1] >= cl[k - 1].adv * 0.75 => room.push((k - 1, cl[k].adv * 0.47)),
+            _ => {}
+        }
+    }
+    let total: f32 = room.iter().map(|r| r.1).sum();
+    if over > total + EPS {
+        return None;
+    }
+    for (k, r) in room {
+        advs[k] -= over * r / total.max(EPS);
+    }
+    Some((end..cl.len()).find(|&k| cl[k].kind != Kind::Space).unwrap_or(cl.len()))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width: f32, label: Option<Label>, bands: &[Band], page_ends: &[usize], line_ends: &[usize], [wrap_before, wrap_after]: [f32; 2]) -> ParaLayout {
     // A right-to-left paragraph is laid out from its start edge, then each line is mirrored.
@@ -631,6 +675,18 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     } else {
         bands
     };
+    let mut shaped = shaped;
+    if geom.squeeze {
+        // Lines that can be squeezed don't break after a hyphen or an em dash in a word (measured in Word).
+        let joined = |c: &Cluster| {
+            c.break_before && c.hyphen == 0 && c.kind == Kind::Text && shaped.text[..c.start as usize].ends_with(['-', '\u{2014}']) && !shaped.text[c.start as usize..].starts_with(crate::shape::is_east_asian)
+        };
+        let at: Vec<usize> = (1..shaped.clusters.len()).filter(|&k| joined(&shaped.clusters[k])).collect();
+        if !at.is_empty() {
+            let own = Arc::make_mut(&mut shaped);
+            at.into_iter().for_each(|k| own.clusters[k].break_before = false);
+        }
+    }
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
@@ -944,15 +1000,27 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 if forced.is_none() && x + adv + room(j) > eff_right - kept_free + EPS && !is_floating(&shaped, c) {
-                    if geom.align == Align::Justify
-                        && !has_more_segs
-                        && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
-                    {
+                    let squeezed = if has_more_segs {
+                        None
+                    } else if let Some(end) = (geom.squeeze && j > seg_start).then(|| squeeze_line(&shaped, &geom, &punct, &mut advs, seg_start..j, x, right_edge)).flatten() {
+                        Some((end, 0.0))
+                    } else if geom.align == Align::Justify {
+                        squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
+                    } else {
+                        None
+                    };
+                    if let Some((mut end, hangs)) = squeezed {
                         x = seg_start_x;
                         for k in seg_start..end {
                             x += room_before(k, seg_start);
                             xs[k] = x;
                             x += advs[k];
+                        }
+                        if geom.squeeze && end < n && matches!(cl[end].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
+                            xs[end] = x;
+                            advs[end] = 0.0;
+                            end += 1;
+                            mandatory = true;
                         }
                         hung = Some(hangs);
                         seg_end = end;

@@ -199,6 +199,8 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
+    /// What a space can be squeezed to before Word 2013: half its font's average character.
+    pub least: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -649,6 +651,10 @@ impl Shaper {
         let para = input.para;
         let doc = input.doc;
         let mut styles: Vec<DrawStyle> = Vec::new();
+        // Under `w:balanceSingleByteDoubleByteWidth` spaces aren't squeezed to less than half an East Asian
+        // font's average character: the styles this goes for (measured in Word).
+        let keeps_quarter = doc.settings.balance_double_byte && doc.settings.compress_punctuation && doc.settings.compat_mode < 15;
+        let mut quarter: Vec<u16> = Vec::new();
         let mut intern = |s: DrawStyle| -> u16 {
             match styles.iter().position(|x| *x == s) {
                 Some(i) => i as u16,
@@ -761,6 +767,9 @@ impl Shaper {
                     (intern(style), size)
                 });
                 let latin = intern(st);
+                if keeps_quarter && c.fonts.east_asia.as_ref().is_some_and(|f| self.is_east_asian_font(doc, f)) {
+                    quarter.push(latin);
+                }
                 let complex = cs_st.map(|style| {
                     let size = style.size;
                     (intern(style), size)
@@ -1179,6 +1188,7 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
+                            least: if ch == ' ' { adv.min(metrics.avg_width / 2.0 * size * st.scale_x) } else { adv },
                             level: 0,
                             rtl_run: Some(false),
                             order: Order::Level,
@@ -1187,6 +1197,10 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+            for c in clusters.iter_mut().filter(|c| c.kind == Kind::Space && quarter.contains(&c.style)) {
+                let st = &styles[c.style as usize];
+                c.least = c.least.max(st.size * st.scale_x / 4.0).min(c.adv);
+            }
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
                 let st = &styles[a.style as usize];
@@ -1916,6 +1930,28 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             ..st.clone()
         })
+    }
+
+    /// Whether text in `font` is in one for Chinese, Japanese or Korean.
+    fn is_east_asian_font(&mut self, doc: &Document, font: &FontRef) -> bool {
+        let name = match font {
+            FontRef::Name(n) => n.to_string(),
+            FontRef::Theme(t) => doc.theme.font(*t).to_string(),
+        };
+        let name = self.word_name(doc, name);
+        let name = crate::metric_override::english_name(&name);
+        let (family, _) = self.fonts.resolve_for_shaping(name);
+        name.is_empty() || self.fonts.metrics_key(name, family).is_some_and(crate::metric_override::is_east_asian_font)
+    }
+
+    /// Whether lines of any alignment are squeezed to take another word where `w:characterSpacingControl`
+    /// has it before Word 2013: only when the document's default East Asian font is one, as Word's own
+    /// default is (measured in Word).
+    pub(crate) fn squeezes(&mut self, doc: &Document) -> bool {
+        match &doc.styles.default_chars.fonts.east_asia {
+            Some(font) => self.is_east_asian_font(doc, font),
+            None => !doc.styles.defaults_xml.as_deref().is_some_and(|x| x.contains("<w:rPrDefault")),
+        }
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
