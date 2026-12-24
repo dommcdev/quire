@@ -698,6 +698,8 @@ fn tblpr_xml(t: &TableProps) -> String {
     }
     if let Some(i) = t.indent {
         k.push(("w:tblInd", format!("<w:tblInd w:w=\"{i}\" w:type=\"dxa\"/>")));
+    } else if t.no_indent {
+        k.push(("w:tblInd", "<w:tblInd w:w=\"0\" w:type=\"auto\"/>".to_owned()));
     }
     if let Some(b) = &t.borders {
         k.push(("w:tblBorders", borders_xml("w:tblBorders", b, "w:insideH")));
