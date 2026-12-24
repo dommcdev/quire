@@ -545,6 +545,31 @@ pub struct ImageAdjust {
     /// Where the pixels themselves are cut to `shape`: how many times as wide as high the box is,
     /// and the picture's crop.
     pub cut: Option<(f32, [f32; 4])>,
+    pub effects: PictureEffects,
+    /// Where the pixels themselves are one layer of the picture's effects: which, the size of its
+    /// box in points and its crop.
+    pub layer: Option<(PictureLayer, [f32; 2], [f32; 4])>,
+}
+
+/// What `pic:spPr` does to a picture's pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PictureEffects {
+    /// A glow's radius in points and colour (`0xRRGGBBAA`).
+    pub glow: Option<(f32, u32)>,
+    pub reflection: Option<TextReflection>,
+    /// How far in the edges fade, in points (`a:softEdge`).
+    pub soft: f32,
+    /// Where a camera that isn't in front of the picture sees its points: the matrix's rows
+    /// (`a:scene3d`).
+    pub camera: Option<[[f32; 2]; 2]>,
+}
+
+/// A picture drawn for the effects of another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureLayer {
+    Reflection,
+    Glow,
+    Picture,
 }
 
 /// The shape a picture is cut to. Alike ones are one, kept for good, so that it's as light as the
@@ -594,7 +619,7 @@ impl ImageAdjust {
 
     /// Whether it changes the pixels (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.cut.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.cut.is_some() || self.layer.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -648,7 +673,8 @@ impl ImageAdjust {
     /// A short key telling adjustments apart (for caches).
     pub fn key(&self) -> String {
         let cut = self.cut.map(|c| (c, &self.shape));
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
+        let layer = self.layer.map(|l| (l, self.effects, self.rot, self.flip_h, self.flip_v));
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}/{layer:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
     }
 }
 

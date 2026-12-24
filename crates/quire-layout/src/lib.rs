@@ -22,6 +22,7 @@ mod math_metrics;
 mod metric_tables;
 mod office_fonts;
 pub mod para;
+pub mod picture;
 mod presets;
 mod ruby;
 pub mod shape;

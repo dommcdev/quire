@@ -1048,6 +1048,13 @@ pub fn picture_shadow(adjust: &ImageAdjust, w: f32, h: f32) -> Option<ShapePart>
     })
 }
 
+/// The `w` by `h` RGBA pixels of a picture cut to its shape, or of the layer of its effects that
+/// `adjust` is.
+pub fn picture_pixels(adjust: &ImageAdjust, w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let (w, h, px) = cut_picture(adjust, w, h, px);
+    crate::picture::layer_pixels(adjust, w, h, px)
+}
+
 /// Cuts the `w` by `h` RGBA pixels of a picture to its shape, enlarging a small one for a smooth edge.
 pub fn cut_picture(adjust: &ImageAdjust, w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
     let (Some((ratio, crop)), true) = (adjust.cut, w > 0 && h > 0) else { return (w, h, px) };

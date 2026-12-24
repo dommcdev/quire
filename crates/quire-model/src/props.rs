@@ -412,7 +412,7 @@ pub struct TextGlow {
 }
 
 /// A reflection under letters (`w14:reflection`), blurred by and `dist` points under them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextReflection {
     pub blur: f32,
     pub dist: f32,
