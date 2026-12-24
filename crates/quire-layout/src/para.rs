@@ -718,7 +718,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         true => Clear { line: c.line + wrap_before, above: c.above + wrap_before, step: c.step + wrap_before, ..c },
         false => Clear { line: c.line + wrap_before, text: c.text + wrap_before, step: c.step + wrap_before, ..c },
     };
-    loop {
+    'lines: loop {
         let up = if lines.is_empty() { wrap_before } else { 0.0 };
         let saved_i = i;
         let above = below;
@@ -894,6 +894,38 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                                 }
                             }
                         };
+                        // Beside an object, a tab to a stop at the text's right edge or past it goes on to the next
+                        // line, and past the object from a line's start. A right one stays if no
+                        // other tab follows (measured in Word).
+                        if forced.is_none()
+                            && !geom.tab_over_margin
+                            && !geom.tabs_run_on
+                            && c.kind == Kind::Tab
+                            && !(first && label.is_some())
+                            && span_l > lo + EPS
+                            && !has_more_segs
+                            && geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS).is_some_and(|p| p >= full_right - EPS)
+                            && (align == TabAlign::Left || cl[j + 1..].iter().find(|c| matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)).is_some_and(|c| c.kind == Kind::Tab))
+                        {
+                            if !cl[line_start..j].iter().all(|c| is_floating(&shaped, c)) {
+                                seg_end = j;
+                                break;
+                            }
+                            let line = top + gap;
+                            let past = bands.iter().filter(|b| b.top < line + clear.line - EPS && b.bottom > line + EPS).map(|b| b.bottom).fold(0.0, f32::max);
+                            if past > below {
+                                for k in saved_i..j {
+                                    advs[k] = advance(k);
+                                }
+                                i = saved_i;
+                                below = past;
+                                tab_leaders.truncate(saved_leaders);
+                                label_place = saved_label;
+                                consec_hyph = saved_consec;
+                                retried_line = false;
+                                continue 'lines;
+                            }
+                        }
                         if geom.tabs_run_on && c.kind == Kind::Tab && stop >= right_edge - EPS && geom.tabs.iter().any(|t| units::twips_to_pt(t.pos) == stop) {
                             eff_right = f32::INFINITY;
                         } else if geom.tab_over_margin && align != TabAlign::Left && stop > eff_right {
