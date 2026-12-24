@@ -102,7 +102,7 @@ def ref(doc):
 def corpus():
     return sorted(
         d + "/" + f
-        for d in ("flat", "lo")
+        for d in ("flat", "lo", "web")
         for f in os.listdir(f"{CORPUS}/{d}")
         if f.lower().endswith((".docx", ".doc", ".odt"))
         and os.path.exists(ref(f"{CORPUS}/{d}/{f}"))
@@ -827,6 +827,7 @@ def cmd_summary(_):
         ("hidden", hidden),
         ("school", lambda n: n[0] == "f"),
         ("lo", lambda n: n[0] == "l"),
+        ("web", lambda n: n[0] == "w"),
     ):
         print(f"{label:8}", totals({n: v for n, v in s.items() if f(n)}))
 

@@ -840,7 +840,7 @@ impl Border {
         if self.style == BorderStyle::None {
             0.0
         } else {
-            (self.size as f32 / 8.0).max(0.25)
+            (self.size as f32 / 8.0).max(0.125)
         }
     }
 
