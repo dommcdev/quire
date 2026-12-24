@@ -135,6 +135,8 @@ pub struct DrawStyle {
     pub fitted: Option<f32>,
     /// The font has no letters with a comma below (Ș, ț): it draws the ones with a cedilla for them.
     pub cedillas: bool,
+    /// The font has no marks of the Quran's: it draws the usual ones most like them.
+    pub plain_marks: bool,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
@@ -632,6 +634,7 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
             cedillas: false,
+            plain_marks: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
@@ -781,7 +784,11 @@ impl Shaper {
                     // Tahoma and Segoe UI have their own, which leans in for those without in
                     // italics too: DejaVu's are about as wide.
                     if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui" | "segoe ui light" | "segoe ui semibold" | "segoe ui semilight")) {
-                        (style.family, style.metrics) = (family, self.fonts.metrics_key(family, family));
+                        style.family = family;
+                        // (Arabic fonts keep the height of their own lines, measured in Word.)
+                        if !style.metrics.is_some_and(crate::metric_override::is_arabic_font) {
+                            style.metrics = self.fonts.metrics_key(family, family);
+                        }
                     }
                     (style.italic, style.leans) = (false, style.italic);
                     let size = style.size;
@@ -1093,10 +1100,11 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
-        if text.contains(COMMA_BELOW) {
+        if text.contains(COMMA_BELOW) || text.contains(is_quran_mark) {
             for (r, rr) in &segs {
                 let st = &mut styles[rr.style as usize];
                 st.cedillas = text[r.clone()].contains(COMMA_BELOW) && self.fonts.lacks(st.family, 'ș') && !self.fonts.lacks(st.family, 'ş') || st.cedillas;
+                st.plain_marks = text[r.clone()].contains(is_quran_mark) && self.fonts.lacks(st.family, '\u{6E1}') && !self.fonts.lacks(st.family, '\u{652}') || st.plain_marks;
                 let drawn = st.drawn(&shape_text[r.clone()]).into_owned();
                 shape_text.replace_range(r.clone(), &drawn);
             }
@@ -1193,7 +1201,7 @@ impl Shaper {
                             0.0
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
-                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten().or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
+                        } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em).or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
                             // A stand-in font drawn at the requested font's widths.
                             (em * size + st.letter_spacing) * st.scale_x
                         } else {
@@ -1570,7 +1578,7 @@ impl Shaper {
                         continue;
                     }
                     let before = glyphs.len();
-                    let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
+                    let over = own_advance(st, text, &r);
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
@@ -1583,7 +1591,12 @@ impl Shaper {
                         widths.push((glyphs.len(), squeeze));
                     }
                     for g in cl.glyphs() {
-                        let adv = over.map_or(g.advance * squeeze, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
+                        let adv = match over {
+                            // (Marks on a letter take no room. Lam and alef are one glyph.)
+                            Some(_) if g.advance == 0.0 && r.len() > 2 => 0.0,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing,
+                            None => g.advance * squeeze,
+                        };
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
                         glyphs.push((g.id, x + g.x * squeeze + middle, g.y, adv, r.clone()));
@@ -1641,13 +1654,9 @@ impl Shaper {
                     .filter(|cl| text.is_char_boundary(cl.text_range().start))
                     .map(|cl| {
                         let r = char_range(text, cl.text_range());
-                        text[r.clone()]
-                            .chars()
-                            .next()
-                            .filter(|c| c.len_utf8() == r.len())
-                            .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
-                            .or_else(|| self.fonts.lacked_advance(st.family, st.bold, text, r.start))
-                            .map_or(cl.advance(), |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
+                        own_advance(st, text, &r)
+                            .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
+                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2228,23 +2237,36 @@ fn nb_hyphens(s: &mut String) {
     }
 }
 
+/// Marks above and below the Arabic letters of the Quran, and its alef with one, which older versions
+/// of fonts lack (or have as an empty box).
+fn is_quran_mark(c: char) -> bool {
+    matches!(c, '\u{671}' | '\u{653}' | '\u{654}' | '\u{656}' | '\u{657}' | '\u{65E}' | '\u{670}' | '\u{6D6}'..='\u{6DC}' | '\u{6DF}'..='\u{6E2}')
+}
+
 /// Romanian letters with a comma below, which older versions of fonts lack.
 const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
 
 impl DrawStyle {
     /// What `text` is drawn as: with the letters its font has, each as many bytes long.
     pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        if !self.cedillas || !text.contains(COMMA_BELOW) {
+        if !(self.cedillas && text.contains(COMMA_BELOW) || self.plain_marks && text.contains(is_quran_mark)) {
             return text.into();
         }
-        let cedilla = |c| match c {
-            'Ș' => 'Ş',
-            'ș' => 'ş',
-            'Ț' => 'Ţ',
-            'ț' => 'ţ',
+        let own = |c| match c {
+            'Ș' if self.cedillas => 'Ş',
+            'ș' if self.cedillas => 'ş',
+            'Ț' if self.cedillas => 'Ţ',
+            'ț' if self.cedillas => 'ţ',
+            c if !self.plain_marks => c,
+            '\u{656}' => '\u{650}',
+            '\u{657}' => '\u{64F}',
+            '\u{65E}' => '\u{64B}',
+            '\u{653}' | '\u{654}' | '\u{670}' => '\u{64E}',
+            '\u{671}' => '\u{627}',
+            c if is_quran_mark(c) => '\u{652}',
             c => c,
         };
-        text.chars().map(cedilla).collect::<String>().into()
+        text.chars().map(own).collect::<String>().into()
     }
 }
 
@@ -2260,6 +2282,18 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
 }
 
 /// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
+/// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
+/// and whether it's half of an Arabic pair drawn as one glyph.
+fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
+    if let Some(key) = st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+        && let Some(own) = crate::arabic_fonts::advance(key, st.bold, text, r.clone())
+    {
+        return Some(own);
+    }
+    let ch = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len())?;
+    Some((crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)?, false))
+}
+
 fn char_range(text: &str, mut r: std::ops::Range<usize>) -> std::ops::Range<usize> {
     while r.end < text.len() && !text.is_char_boundary(r.end) {
         r.end += 1;
