@@ -38,3 +38,16 @@ fn spaces_are_widened_where_the_document_is_east_asian() {
     check("x      x", times, sun, times, 0.0);
     check("中 中", times, sun, arial, 0.0);
 }
+
+#[test]
+fn a_space_that_opens_a_line_or_is_beside_a_tab_is_widened() {
+    let more = |text: &str| width(text, "Times New Roman", "SimSun", "SimSun", true) - width(text, "Times New Roman", "SimSun", "SimSun", false);
+    let near = |got: f32, want: f32| assert!((got - want).abs() < 0.01, "{got} for {want}");
+    near(more(" x"), 0.25);
+    near(more("x\t x"), 0.25);
+    // A no-break space is only by what's after it.
+    near(more("\u{a0}x"), 0.0);
+    near(more("中\u{a0}x"), 0.0);
+    near(more("x\u{a0}中"), 0.25);
+    near(more("x\u{a0}\u{a0}x"), 0.5);
+}

@@ -268,7 +268,10 @@ fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
     let mut s = format!("<{tag}>");
     for (n, v) in [("w:top", b.top), ("w:left", b.left), ("w:bottom", b.bottom), ("w:right", b.right), (inside_h, b.between), ("w:insideV", b.inside_v)] {
         if let Some(v) = v {
-            s.push_str(&border_xml(n, &v, b.shadow));
+            let xml = border_xml(n, &v, b.shadow);
+            // A paragraph's `none` can take room, and `nil` doesn't.
+            let none = tag == "w:pBdr" && v.style == BorderStyle::None && v != Border::NIL;
+            s.push_str(&if none { xml.replacen("\"nil\"", "\"none\"", 1) } else { xml });
         }
     }
     write!(s, "</{tag}>").ok();
