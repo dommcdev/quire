@@ -1573,8 +1573,8 @@ impl Shaper {
                         continue;
                     }
                     let r = char_range(text, r);
-                    // (Nor does what joins letters to those beside the text.)
-                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" {
+                    // (Nor does what joins letters to those beside the text, or a soft hyphen.)
+                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" || text[r.clone()].starts_with(SOFT_HYPHEN) {
                         continue;
                     }
                     let before = glyphs.len();
@@ -2177,10 +2177,16 @@ fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
     word_features(st.kern, uses_ligatures(st))
 }
 
-/// Arabic isn't written without its ligatures (lam and alef).
+/// Arabic isn't written without its ligatures (lam and alef: older versions of Courier New have more
+/// than Word's, measured in Word).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    let few = st.metrics.unwrap_or(st.family).eq_ignore_ascii_case("courier new");
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
-        b.push(StyleProperty::FontFeatures(word_features(st.kern, true)), range.start + at..range.start + at + part.len());
+        let at = range.start + at;
+        let alef = |c| matches!(c, 'ا' | 'أ' | 'إ' | 'آ');
+        let allah = || [0, 2, 4].iter().any(|k| at.checked_sub(*k).and_then(|at| text.get(at..)).is_some_and(|t| t.starts_with("لله")));
+        let joins = !few || part.starts_with(alef) || part == "ل" && text[at + part.len()..].starts_with(alef) || allah();
+        b.push(StyleProperty::FontFeatures(word_features(st.kern, joins)), at..at + part.len());
     }
 }
 
@@ -2231,6 +2237,10 @@ pub fn author_color(name: &str) -> Rgb {
 fn nb_hyphens(s: &mut String) {
     if s.contains('\u{2011}') {
         *s = s.replace('\u{2011}', "-\u{AD}");
+    }
+    // Arabic letters don't join across a soft hyphen (measured in Word), as they'd not across a space.
+    if s.contains(SOFT_HYPHEN) && s.contains(is_arabic) {
+        *s = s.replace(SOFT_HYPHEN, "\u{A0}");
     }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
