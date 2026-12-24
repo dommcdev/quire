@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quire_model::*;
 
 use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cell, layout_unpaged, row_mark_style, table_offset, widest_cell_float};
-use crate::para::{Label, ParaGeom, after_label};
+use crate::para::{Label, ParaGeom, after_label, content_widths};
 use crate::{Engine, Item};
 
 pub struct RowOut {
@@ -2034,52 +2034,13 @@ fn autofit_columns(
                             float_w[col] = float_w[col].max(float + pad);
                         }
                         let pl = eng.para_layout(doc, p, 20_000.0, None, page_info);
-                        let mut line_w = 0.0f32;
-                        let mut best_line = 0.0f32;
-                        let mut word_w = 0.0f32;
-                        let mut best_word = 0.0f32;
                         let label = label_for(eng, doc, p, &mut counter);
                         // An empty paragraph takes no room, even with a list label (measured in Word).
                         if pl.shaped.clusters.is_empty() {
                             continue;
                         }
                         let (first, rest, right) = text_indents(doc, &pl.geom, label.as_ref());
-                        let (mut line_at, mut word_at) = (first, first);
-                        for (k, cl) in pl.shaped.clusters.iter().enumerate() {
-                            match cl.kind {
-                                crate::shape::Kind::LineBreak
-                                | crate::shape::Kind::PageBreak
-                                | crate::shape::Kind::ColumnBreak => {
-                                    best_line = best_line.max(line_at + line_w);
-                                    best_word = best_word.max(word_at + word_w);
-                                    (line_at, word_at) = (rest, rest);
-                                    line_w = 0.0;
-                                    word_w = 0.0;
-                                }
-                                crate::shape::Kind::Space | crate::shape::Kind::Tab => {
-                                    line_w += cl.adv;
-                                    best_word = best_word.max(word_at + word_w);
-                                    word_at = rest;
-                                    word_w = 0.0;
-                                }
-                                _ => {
-                                    // A word may part at its soft hyphens, and from Word 2013 on where
-                                    // it's hyphenated automatically, with room for the hyphen (measured
-                                    // in Word).
-                                    if cl.break_before && (cl.hyphen != crate::shape::HYPH_AUTO || !pl.geom.legacy) {
-                                        let hyphen = if cl.hyphen == 0 || k == 0 { 0.0 } else { pl.shaped.styles[pl.shaped.clusters[k - 1].style as usize].leader_adv[1] };
-                                        best_word = best_word.max(word_at + word_w + hyphen);
-                                        word_at = rest;
-                                        word_w = 0.0;
-                                    }
-                                    let gap = if line_w > 0.0 { cl.gap } else { 0.0 };
-                                    line_w += cl.adv + gap;
-                                    word_w += cl.adv + if word_w > 0.0 { gap } else { 0.0 };
-                                }
-                            }
-                        }
-                        best_line = best_line.max(line_at + line_w);
-                        best_word = best_word.max(word_at + word_w);
+                        let (best_word, best_line) = content_widths(&pl.shaped, &pl.geom, first, rest);
                         // Side borders within the margins add nothing: a column holds its text exactly (measured in Word).
                         cw.max = cw.max.max(best_line + right + pad);
                         cw.min = cw.min.max(best_word + right + pad);
@@ -2145,7 +2106,7 @@ fn autofit_columns(
     }
     // What a cell across several columns needs over theirs is shared out by their widths.
     for (r, cell) in spans {
-        let cols = &mut cols[r];
+        let cols = &mut cols[r.clone()];
         let unsized_ = |c: &ColWidth| c.dxa == 0.0 && c.pct == 0.0;
         // Shares `need` out among the columns `which` by their widths.
         let share = |cols: &mut [ColWidth], need: f32, which: fn(&ColWidth) -> bool, get: fn(&mut ColWidth) -> &mut f32| {
@@ -2162,9 +2123,15 @@ fn autofit_columns(
         if cell.dxa > 0.0 && cols.iter().all(|c| c.pct == 0.0) {
             let extra = cell.dxa - cols.iter().map(|c| if unsized_(c) { c.max } else { c.dxa }).sum::<f32>();
             if extra > 0.0 {
-                match cols.iter_mut().rfind(|c| !unsized_(c)) {
-                    Some(c) => c.dxa += extra,
-                    None => share(cols, cell.dxa, |_| true, |c| &mut c.max),
+                // Where the cells above and below the wide one say where each of its columns ends, the
+                // last gets what's left; else all grow alike, with widths of their own or not
+                // (measured in Word).
+                let within: Vec<(usize, usize, f32)> = sized.iter().filter(|s| s.0 >= r.start && s.1 <= r.end).map(|s| (s.0 - r.start, s.1 - r.start, s.2)).collect();
+                if let (said, true) = pushed(&within, cols.len()) {
+                    cols.iter_mut().zip(said).for_each(|(c, w)| c.dxa = w.max(0.01));
+                } else {
+                    let by = cell.dxa / (cell.dxa - extra).max(0.01);
+                    cols.iter_mut().for_each(|c| (c.dxa, c.max) = (c.dxa * by, c.max * by));
                 }
             }
         }
