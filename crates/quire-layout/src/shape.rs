@@ -9,6 +9,7 @@ use parley::{Layout, LayoutContext};
 use quire_model::*;
 
 use crate::fonts::{FontSystem, LineMetrics};
+use crate::metric_override::is_separator;
 
 /// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
 const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
@@ -1065,7 +1066,7 @@ impl Shaper {
                             }
                             outlines.insert(r.start as u32, paths);
                         }
-                        let mut metrics = crate::metric_override::apply_vertical(wm, st.metrics);
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics });
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -1936,10 +1937,14 @@ pub fn author_color(name: &str) -> Rgb {
 /// Replaces characters that should shape as nothing visible with same-length stand-ins: object
 /// marks, breaks and tabs become spaces so fallback fonts don't split runs around them.
 /// A non-breaking hyphen is drawn with the font's own hyphen (Word); many fonts have no U+2011
-/// glyph. A soft hyphen (drawn as nothing) fills out its bytes, so offsets stay put.
+/// glyph. A soft hyphen (drawn as nothing) fills out its bytes, so offsets stay put. Separators
+/// (which would end the line) are blank.
 fn nb_hyphens(s: &mut String) {
     if s.contains('\u{2011}') {
         *s = s.replace('\u{2011}', "-\u{AD}");
+    }
+    if s.contains(is_separator) {
+        *s = s.replace(is_separator, "\u{200B}");
     }
 }
 
@@ -2029,6 +2034,8 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> 
         let (prev, next) = (text[..i].chars().next_back(), text[i..].chars().next());
         prev.is_some_and(|p| p.is_whitespace() || dash(p) || cjk(p)) || next.is_some_and(cjk)
     };
+    let letters = text.contains(is_separator).then(|| text.replace(is_separator, "\u{1E8B}"));
+    let text = letters.as_deref().unwrap_or(text);
     let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
         .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && word_break(*i))
         .map(|(i, _)| i)

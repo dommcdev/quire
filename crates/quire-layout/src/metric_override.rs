@@ -10,7 +10,8 @@
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
     let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested))?;
-    (!resolved.eq_ignore_ascii_case(key)).then_some(key)
+    // (Linux has another version of Noto Sans, with other digits and punctuation, than Word.)
+    (!resolved.eq_ignore_ascii_case(key) || key == "noto sans").then_some(key)
 }
 
 /// How wide the letters of Arial are drawn for Arial Narrow.
@@ -67,8 +68,17 @@ pub(crate) fn english_name(name: &str) -> &str {
     }
 }
 
+/// A line or paragraph separator in text: a blank letter of MS Gothic to Word whatever the font,
+/// where lines don't break (measured in Word).
+pub(crate) fn is_separator(ch: char) -> bool {
+    matches!(ch, '\u{2028}' | '\u{2029}')
+}
+
 /// The requested font's advance (em) for `ch` in the given face.
 pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: char) -> Option<f32> {
+    if is_separator(ch) {
+        return Some(0.5);
+    }
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
         ("cambria", true, false) => &cambria::BOLD,
