@@ -5,6 +5,7 @@
 
 mod eq;
 pub mod fields;
+mod arabic_widths;
 mod font_kerns;
 pub mod fonts;
 mod bidi;

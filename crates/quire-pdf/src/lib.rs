@@ -308,13 +308,14 @@ impl Ctx<'_> {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
                 let size = run.size.max(0.1);
+                let wide = sx * run.squeeze;
                 let glyphs: Vec<KrillaGlyph> = run
                     .glyphs
                     .iter()
                     .map(|(id, _, y, adv, r)| KrillaGlyph {
                         glyph_id: GlyphId::new(*id),
                         text_range: r.clone(),
-                        x_advance: adv / size,
+                        x_advance: adv / size / run.squeeze,
                         x_offset: 0.0,
                         y_offset: -y / size,
                         y_advance: 0.0,
@@ -335,13 +336,13 @@ impl Ctx<'_> {
                     continue;
                 }
                 let skew = run.skew;
-                let need_xform = skew != 0.0 || (sx - 1.0).abs() > 0.005;
+                let need_xform = skew != 0.0 || (wide - 1.0).abs() > 0.005;
                 if need_xform {
-                    let t = Transform::from_row(sx, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
+                    let t = Transform::from_row(wide, 0.0, -skew.to_radians().tan(), 1.0, 0.0, 0.0);
                     s.push_transform(&Transform::from_translate(x + dx + x0 * sx, base + dy));
                     s.push_transform(&t);
                     let (k, px, py) = (skew.to_radians().tan(), x + dx + x0 * sx, base + dy);
-                    let back = Transform::from_row(1.0 / sx, 0.0, k / sx, 1.0, (-px - k * py) / sx, -py);
+                    let back = Transform::from_row(1.0 / wide, 0.0, k / wide, 1.0, (-px - k * py) / wide, -py);
                     s.set_fill(fill(back));
                     s.set_stroke(stroke(back));
                     s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, outlined);
