@@ -1119,7 +1119,7 @@ impl Shaper {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
                 for (i, c) in text[r.clone()].char_indices() {
-                    if private_box(st.metrics, st.family, c).is_some() {
+                    if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) {
                         shape_text.replace_range(r.start + i..r.start + i + c.len_utf8(), "■");
                     }
                 }
@@ -1193,8 +1193,9 @@ impl Shaper {
                             outlines.insert(r.start as u32, paths);
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
-                        let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
+                        let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
+                        let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) && !boxed { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -1269,7 +1270,7 @@ impl Shaper {
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
             let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
-            let missing = private_box(st.metrics, st.family, ch);
+            let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
             let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
@@ -1569,8 +1570,8 @@ impl Shaper {
             return out;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1599,6 +1600,12 @@ impl Shaper {
                     }
                     let before = glyphs.len();
                     let over = own_advance(st, text, &r);
+                    // (A blank separator has no glyph, but its room.)
+                    let blank = private_box(st.metrics, st.family, '\u{2028}');
+                    if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(is_separator) && blank.as_ref().is_none_or(|m| m.line == 0.0)) {
+                        x += blank.map_or(em, |m| m.adv) * run.font_size() + st.letter_spacing;
+                        continue;
+                    }
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
@@ -1655,8 +1662,8 @@ impl Shaper {
             return 0.0;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -2301,13 +2308,13 @@ impl DrawStyle {
 }
 
 fn is_private(c: char) -> bool {
-    ('\u{E000}'..='\u{F8FF}').contains(&c)
+    ('\u{E000}'..='\u{F8FF}').contains(&c) || is_separator(c)
 }
 
 /// Private-use characters that are drawn as a box are one of the same bytes, with an outline.
 fn private_boxes(s: &mut String, st: &DrawStyle) {
     if s.contains(is_private) {
-        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some() { '■' } else { c }).collect();
+        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) { '■' } else { c }).collect();
     }
 }
 
