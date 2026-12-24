@@ -120,6 +120,12 @@ impl Item {
     }
 
     /// The same shading of another box.
+    /// Cuts off what's below `y`.
+    pub(crate) fn cut_below(y: f32) -> Item {
+        const FAR: f32 = 5000.0;
+        Item::Clip(Some([-FAR, y - FAR, 2.0 * FAR, FAR]))
+    }
+
     pub(crate) fn reshaped(&self, x: f32, y: f32, w: f32, h: f32) -> Item {
         match self {
             Item::Rect { color, .. } => Item::Rect { x, y, w, h, color: *color },
