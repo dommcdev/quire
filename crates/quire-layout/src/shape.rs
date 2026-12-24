@@ -406,6 +406,8 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
+    /// Nothing but an embedded (OLE) object, and spaces after it.
+    pub(crate) embedded: bool,
     /// The outlines of letters with soft effects, by where they start in the text, from their left
     /// edge on the baseline.
     pub(crate) outlines: rustc_hash::FxHashMap<u32, Vec<Vec<[f32; 2]>>>,
@@ -1504,10 +1506,13 @@ impl Shaper {
         }
         let mark = &styles[mark_style as usize];
         let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
+        let object = |o: &Inline| matches!(o, Inline::Image(i) if i.anchor.is_none() && i.source_xml.as_deref().is_some_and(|x| x.contains("OLEObject")));
+        let embedded = para.objects.first().is_some_and(object) && text.strip_prefix(OBJ).is_some_and(|t| t.trim_matches(' ').is_empty());
         Shaped {
             mark_width,
             upright: self.upright,
             joins,
+            embedded,
             join_spacing,
             text,
             clusters,
