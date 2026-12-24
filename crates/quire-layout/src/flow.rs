@@ -5068,6 +5068,22 @@ impl<'a> Paginator<'a> {
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             y += nl.geom.before.max(g.after);
+            // Its own objects may leave its first line no room above the page's end.
+            if let (Some(i), Some(line)) = (index, nl.lines.first()) {
+                let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
+                floating_images(eng, doc, np, Story::Body, &Path::from_slice(&[i as u32]), 0..usize::MAX, (self.col_x, self.col_w), y, 0.0, &self.frame(), None, &mut Vec::new(), &mut excl, &mut placed);
+                // (Word sets no text beside one in less than an inch.)
+                let across = |e: &&Excl| e.full || e.x0 - self.col_x < 72.0 && self.col_x + self.col_w - e.x1 < 72.0;
+                let mut top = y;
+                for e in excl.iter().filter(across) {
+                    if e.y0 < top + line.height && e.y1 > top {
+                        top = e.y1;
+                    }
+                }
+                if top > y && top + self.fit_height(line) > self.bottom + EPS {
+                    return fails(splits);
+                }
+            }
             current = nl;
             text = np;
             block = index.and_then(|i| doc.body.get(i + 1));
