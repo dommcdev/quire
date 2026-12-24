@@ -1285,6 +1285,8 @@ struct Ctx<'a> {
     styles: Vec<Option<StyleDef>>,
     style_ids: Vec<Option<String>>,
     footnote_refs: HashMap<u32, u32>,
+    /// The marks of footnotes that have their own instead of a number.
+    footnote_marks: std::cell::RefCell<HashMap<u32, Arc<str>>>,
     endnote_refs: HashMap<u32, u32>,
     pics: Pictures<'a>,
     authors: Vec<Arc<str>>,
@@ -2000,6 +2002,8 @@ impl Ctx<'_> {
                 flush(&mut p, &mut buf, &cur);
                 cur = Some(props.clone());
             }
+            // Any other character where a footnote's number would be is the note's own mark.
+            let own_mark = self.footnote_refs.get(&(cp as u32)).copied().filter(|_| ch >= 0x20);
             // sprmCSymbol: the character is a symbol font's glyph (its text holds a placeholder).
             let sym = self.chpx.at(fc).and_then(|r| sprms(&r.2).iter().find(|s| s.op == 0x6A09 && s.arg.len() >= 4).map(|s| (u16_at(s.arg, 0), u16_at(s.arg, 2))));
             if let Some((ftc, xch)) = sym {
@@ -2011,7 +2015,18 @@ impl Ctx<'_> {
                 let mut c = props.clone();
                 c.fonts = Fonts::all(&font);
                 let at = p.len();
+                if let Some(id) = own_mark {
+                    self.footnote_marks.borrow_mut().insert(id, ch.to_string().into());
+                    p.insert_object(at, Inline::FootnoteRef(id), &Arc::new(c));
+                    continue;
+                }
                 p.insert_str(at, &ch.to_string(), &Arc::new(c));
+                continue;
+            }
+            if let Some((id, mark)) = own_mark.zip(char::from_u32(ch as u32)) {
+                flush(&mut p, &mut buf, &cur);
+                self.footnote_marks.borrow_mut().insert(id, mark.to_string().into());
+                p.insert_object(p.len(), Inline::FootnoteRef(id), &Arc::new(props));
                 continue;
             }
             match ch {
@@ -2936,7 +2951,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     xml_doc.settings = doc.settings.clone();
     xml_doc.styles = doc.styles.clone();
     xml_doc.numbering = doc.numbering.clone();
-    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
+    let ctx = Ctx { footnote_marks: Default::default(), text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
     if let Some(at) = bookmark(&table, fc(21), fc(22), fc(23), "_PictureBullets") {
         picture_bullets(Arc::make_mut(&mut doc.numbering), &ctx, at);
     }
@@ -3005,7 +3020,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     for k in 0..ntxt.min(nrefs) {
         let a = ccp_text + u32_at(txt, k * 4) as usize;
         let b = ccp_text + u32_at(txt, (k + 1) * 4) as usize;
-        notes.push(Note { mark: None, id: k as u32 + 1, blocks: ctx.blocks(a, b, &[]) });
+        let id = k as u32 + 1;
+        notes.push(Note { mark: ctx.footnote_marks.borrow_mut().remove(&id), id, blocks: ctx.blocks(a, b, &[]) });
     }
     doc.footnotes = Arc::new(notes);
     // Endnote texts.
