@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -53,6 +53,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         if settings_xml.as_ref().is_some_and(|s| s.child("w:linkStyles").is_some_and(|e| e.on()) && s.child("w:attachedTemplate").is_none()) {
             styles = word_template_styles(styles, &r.theme);
         }
+        r.style_names = styles.styles.iter().flat_map(|s| [s.name.to_lowercase(), s.id.to_lowercase()]).collect();
         doc.styles = Arc::new(styles);
     } else {
         doc.styles = Arc::new(StyleSheet::new(word_default_chars(&r.theme), word_default_para(), Vec::new()));
@@ -578,6 +579,10 @@ struct FieldState {
     locked: bool,
     result: String,
     result_props: Option<Arc<CharProps>>,
+    /// The formatting of the instruction's first character that isn't a space.
+    instr_props: Option<Arc<CharProps>>,
+    /// The formatting of the `separate` mark.
+    separate_props: Option<Arc<CharProps>>,
     depth: u32,
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
@@ -611,7 +616,17 @@ struct NestedField {
     collect: bool,
     result: String,
     result_props: Option<Arc<CharProps>>,
+    instr_props: Option<Arc<CharProps>>,
     para: u32,
+}
+
+/// Whether Word sets a new result of this field like its instruction: it works the field out again
+/// when it prints, and nothing (`\* MERGEFORMAT`) says to keep the formatting of the last result
+/// (measured in Word). A `REF` has the formatting of what it refers to.
+fn formats_by_instr(instr: &str) -> bool {
+    let instr = instr.trim().to_ascii_uppercase();
+    let cmd = instr.split_whitespace().next().unwrap_or("");
+    matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF") && !instr.contains("MERGEFORMAT")
 }
 
 impl NestedField {
@@ -747,6 +762,8 @@ struct Reader<'a> {
     /// Turned drawings nearer to lying on their side take the room they do then: from Word 2010 on
     /// (measured in Word).
     turns: bool,
+    /// The names and ids of the document's styles, in lower case.
+    style_names: std::collections::HashSet<String>,
 }
 
 /// Word's character defaults where `w:docDefaults` has no `w:rPrDefault` (or there is no styles
@@ -776,7 +793,7 @@ fn word_template_styles(sheet: StyleSheet, theme: &Theme) -> StyleSheet {
     for s in &mut styles {
         match (s.kind, &*s.name) {
             (StyleKind::Paragraph, "Normal") => {
-                s.chars = word_default_chars(theme);
+                s.chars = CharProps { lang: Some("en-US".into()), ..word_default_chars(theme) };
                 s.para = ParaProps { space_before: Some(0), align: sheet.default_para.align.map(|_| Align::Left), ..word_default_para() };
             }
             (StyleKind::Table, "Normal Table") => {
@@ -2214,6 +2231,18 @@ impl Reader<'_> {
         Ruby { base, text, align, raise: raise.into(), source_xml: e.to_xml().into() }
     }
 
+    /// Whether `instr` is a `STYLEREF` to a style the document doesn't have.
+    fn no_style_to_refer_to(&self, instr: &str) -> bool {
+        let Some((cmd, rest)) = instr.trim().split_once(char::is_whitespace) else { return false };
+        let rest = rest.trim_start();
+        let name = match rest.strip_prefix('"') {
+            Some(r) => r.split('"').next(),
+            None => rest.split_whitespace().next(),
+        };
+        // (A number stands for the heading of that level.)
+        cmd.eq_ignore_ascii_case("STYLEREF") && name.is_some_and(|n| n.trim().parse::<u32>().is_err() && !self.style_names.contains(&n.trim().to_lowercase()))
+    }
+
     fn read_run(&mut self, r: &El, p: &mut Paragraph, fields: &mut FieldState, link: Option<&Arc<str>>) {
         let mut props = r.child("w:rPr").map(|rp| self.read_rpr(rp)).unwrap_or_default();
         if self.cur_rev.is_some() {
@@ -2247,6 +2276,7 @@ impl Reader<'_> {
                         Some("separate") if fields.depth == 1 => {
                             fields.in_instr = false;
                             fields.in_result = true;
+                            fields.separate_props = Some(props.clone());
                             // Keep the TOC around its editable result: flattening it on save
                             // would turn its links into ordinary styled hyperlinks on reopen.
                             if fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("TOC")) {
@@ -2285,7 +2315,13 @@ impl Reader<'_> {
                                 if let Some(code) = fields.eq.take().filter(|_| !keep_text && EqField::is_one(&fields.instr)) {
                                     p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &props);
                                 } else if !keep_text && !fields.instr.trim().is_empty() {
-                                    let props = fields.result_props.clone().unwrap_or_else(|| props.clone());
+                                    // An error message is set like the mark before the result.
+                                    let new = if self.no_style_to_refer_to(&fields.instr) {
+                                        fields.separate_props.take()
+                                    } else {
+                                        fields.instr_props.take().filter(|_| !fields.locked && formats_by_instr(&fields.instr))
+                                    };
+                                    let props = new.or(fields.result_props.take()).unwrap_or_else(|| props.clone());
                                     let at = p.len();
                                     p.insert_object(
                                         at,
@@ -2304,7 +2340,8 @@ impl Reader<'_> {
                                     && (n.collect || n.in_instr && kept && only && n.refreshed(fields.para))
                                 {
                                     let at = p.len();
-                                    let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
+                                    let new = n.instr_props.filter(|_| formats_by_instr(&n.instr));
+                                    let rprops = new.or(n.result_props).unwrap_or_else(|| props.clone());
                                     if rprops.rev.is_none() {
                                         p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr: n.instr.trim().into(), result: n.result.into(), form: None }), &rprops);
                                     } else {
@@ -2322,6 +2359,9 @@ impl Reader<'_> {
                     if fields.depth == 1 && fields.in_instr {
                         let text = c.text();
                         fields.instr.push_str(&text);
+                        if !text.trim().is_empty() {
+                            fields.instr_props.get_or_insert_with(|| props.clone());
+                        }
                         // (Its name comes in one piece, or `E` first.)
                         if fields.eq.is_some() || "eq".starts_with(&fields.instr.trim().to_ascii_lowercase()) || EqField::is_one(&fields.instr) {
                             let code = fields.eq.get_or_insert_default();
@@ -2330,7 +2370,11 @@ impl Reader<'_> {
                     } else if let Some(n) = fields.nested.last_mut()
                         && n.in_instr
                     {
-                        n.instr.push_str(&c.text());
+                        let text = c.text();
+                        n.instr.push_str(&text);
+                        if !text.trim().is_empty() {
+                            n.instr_props.get_or_insert_with(|| props.clone());
+                        }
                     }
                     continue;
                 }
