@@ -1343,24 +1343,37 @@ impl Shaper {
             }
         }
         // Spaces are as wide as half an East Asian letter, or the average letter of their font where
-        // the run's East Asian font is a Western one: two or more, or one beside an equation or
-        // a letter in an East Asian font (measured in Word).
+        // the run's East Asian font is a Western one: two or more, or one beside an in-line object, a
+        // tab or a letter in an East Asian font, or starting a paragraph or the line after a break. A
+        // single no-break space only is before an object or such a letter (measured in Word).
         if balances {
             let run = |c: &Cluster| balanced.iter().find(|b| b.0.contains(&(c.start as usize)));
+            let object = |c: &Cluster| if let Kind::Object(k) = c.kind { objects.get(k as usize) } else { None };
             let east = |c: Option<&Cluster>| {
                 c.is_some_and(|c| match c.kind {
-                    Kind::Object(k) => para.objects.get(k as usize).is_some_and(is_math),
+                    Kind::Object(_) => matches!(object(c), Some(ObjBox::Image { .. } | ObjBox::Shape { .. } | ObjBox::Math { .. } | ObjBox::Ruby { .. })),
                     _ => text[c.start as usize..].starts_with(is_east_asian) && run(c).is_none_or(|b| b.2),
                 })
             };
+            // Neither floating objects nor hidden text are beside a space.
+            let hidden: Vec<bool> = styles.iter().map(|s| s.hidden).collect();
+            let shows = |c: &&Cluster| {
+                !hidden[c.style as usize] && !matches!(object(c), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. } | ObjBox::Empty))
+            };
+            let space = |c: &Cluster| matches!(&text[c.start as usize..c.end as usize], " " | "\u{a0}");
             let mut wide: Vec<(u16, u16)> = Vec::new();
             let mut k = 0;
             while k < clusters.len() {
                 let from = k;
-                while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
+                while k < clusters.len() && space(&clusters[k]) {
                     k += 1;
                 }
-                let beside = k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1)));
+                let beside = k > from && {
+                    let (before, after) = (clusters[..from].iter().rev().find(shows), clusters[k..].iter().find(shows));
+                    let plain = text[clusters[from].start as usize..].starts_with(' ');
+                    let opens = before.is_none_or(|c| matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak));
+                    east(after) || plain && (opens || east(before) || after.is_some_and(|c| c.kind == Kind::Tab))
+                };
                 if beside || k > from + 1 {
                     for c in &mut clusters[from..k] {
                         let st = &styles[c.style as usize];

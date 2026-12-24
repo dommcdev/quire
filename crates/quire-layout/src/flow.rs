@@ -47,7 +47,11 @@ impl ParaBox {
         // (A hanging first line is inside it.)
         let hang = g.first.min(0.0);
         let sides = if g.bidi { [g.left, g.right + hang] } else { [g.left + hang, g.right] };
-        ParaBox { borders: g.borders, sides, shaded: g.shading.is_some() }
+        // A side that isn't given is the same as one of `none` with no size, space or colour (measured in Word).
+        let b = g.borders;
+        let given = |b: Option<Border>| b.or(Some(Border::NONE));
+        let borders = Borders { top: given(b.top), left: given(b.left), bottom: given(b.bottom), right: given(b.right), between: given(b.between), ..b };
+        ParaBox { borders, sides, shaded: g.shading.is_some() }
     }
 
     fn goes_on(&self, o: &ParaBox) -> bool {
