@@ -12,6 +12,7 @@ use skrifa::{
     metrics::BoundingBox,
 };
 
+use crate::math_fences;
 use crate::math_scripts::{self, Corner, Glyph, PLAIN, kern};
 use crate::shape::{DrawStyle, Shaper};
 
@@ -24,6 +25,8 @@ pub enum Piece {
     Rule(f32, f32),
     /// A stroked polyline (radical signs), points relative to the piece's offset, and width.
     Line(Vec<[f32; 2]>, f32),
+    /// A filled outline (tall fences), points relative to the piece's offset.
+    Fill(Vec<[f32; 2]>),
     /// The colour of the rules and lines from here on; before the first it's that of the first text.
     Ink(Rgb),
 }
@@ -67,7 +70,7 @@ impl MathBox {
     /// Has the rules and lines whose colour isn't set drawn in `color`: those of a construct, not
     /// those of what's in it.
     fn inked(mut self, color: Rgb) -> MathBox {
-        let is_line = |p: &Piece| matches!(p, Piece::Rule(w, _) if *w > 0.0) || matches!(p, Piece::Line(..));
+        let is_line = |p: &Piece| matches!(p, Piece::Rule(w, _) if *w > 0.0) || matches!(p, Piece::Line(..) | Piece::Fill(_));
         if self.parts.iter().any(|p| is_line(&p.2)) {
             let mut set = false;
             for part in std::mem::take(&mut self.parts) {
@@ -355,6 +358,11 @@ fn last_class(nodes: &[Node]) -> Class {
     }
 }
 
+/// Whether something in `n` makes the fences around it tall.
+fn has_tall(n: &Node) -> bool {
+    n.children.iter().any(|c| matches!(c.name.as_str(), "m:f" | "m:m" | "m:eqArr" | "m:nary") || has_tall(c))
+}
+
 /// The class of what comes first in `nodes`.
 fn first_class(nodes: &[Node]) -> Class {
     for n in nodes.iter().filter(|n| n.is_content()) {
@@ -394,6 +402,8 @@ pub(crate) struct MathCx<'a> {
     /// font's own for scripts and have scripts tucked in (measured in Word).
     own_size: Option<f32>,
     own: bool,
+    /// What comes before and after the whole equation.
+    ends: (Class, Class),
 }
 
 /// A line of Cambria Math above and below its baseline, in ems, whatever stands in for it.
@@ -516,6 +526,12 @@ impl MathCx<'_> {
                     }
                 }
                 Piece::Ink(_) => {}
+                Piece::Fill(points) => {
+                    for point in points {
+                        asc = asc.max(-y - point[1]);
+                        desc = desc.max(y + point[1]);
+                    }
+                }
                 Piece::Rule(_, h) => {
                     asc = asc.max(-y);
                     desc = desc.max(y + h);
@@ -694,10 +710,15 @@ impl MathCx<'_> {
         let mut accent = None;
         let mut sum = false;
         let around = (std::mem::take(&mut self.prev), self.next);
+        let ends = if n.name == "m:oMath" { self.ends } else { (Class::Edge, Class::Edge) };
+        self.prev = ends.0;
         let color = std::mem::replace(&mut self.base.color, self.ink);
         for (i, c) in n.children.iter().enumerate().filter(|(_, c)| c.is_content()) {
             let alone = out.parts.is_empty();
-            self.next = first_class(&n.children[i + 1..]);
+            self.next = match first_class(&n.children[i + 1..]) {
+                Class::Edge => ends.1,
+                class => class,
+            };
             if c.name == "m:r" {
                 let b = self.run_segment(c, &c.run_text());
                 accent = if alone { b.accent } else { None };
@@ -907,7 +928,7 @@ impl MathCx<'_> {
             let (_, d) = self.ink(&deg);
             let y = sign_y - (ink.y_max - ink.y_min) * 0.65 - ink.y_min - d;
             b.asc = b.asc.max(-y + deg.asc);
-            b.add(deg, 0.0, y);
+            b.add(deg, size * 0.066, y);
         }
         b.add(e, lead + sign_w, 0.0);
         b
@@ -1051,7 +1072,7 @@ impl MathCx<'_> {
                     let w = op.w.max(sub.w).max(sup.w);
                     let (ow, sw, uw) = (op.w, sub.w, sup.w);
                     b.w = w;
-                    let sup_y = -(op_asc + (size * 0.24).max(sup_desc + size * 0.08));
+                    let sup_y = -(op_asc + size * 0.232 + sup_desc);
                     let sub_y = op_desc + (size * 0.62).max(sub_asc + size * 0.08);
                     b.asc = if sup.w > 0.0 {
                         -sup_y + sup_asc + size * 0.12
@@ -1152,25 +1173,30 @@ impl MathCx<'_> {
                 let reach = (ink_asc - axis).max(ink_desc + axis) * 2.0 / size;
                 let need = (reach - 0.39).max(reach * 0.82);
                 let line_ascent = inner.asc.min(ink_asc + size * INK_TOP);
-                // (Half a fence's line is outside its points.)
-                let rim = (size * 0.055).max(0.6) / 2.0;
                 let grow = !pr.and_then(|p| p.val("m:grow")).is_some_and(|v| matches!(v, "0" | "off" | "false"));
                 let mut b = MathBox::default();
                 let delim = |cx: &mut MathCx, c: &str, b: &mut MathBox| {
                     if c.is_empty() {
                         return;
                     }
-                    let half = fence(c, need).0 * size / 2.0;
-                    // For tall enclosures, draw crisp vector stretchy fences so brackets/parens stay proportional.
-                    if grow && half > size * 0.55
-                        && let Some(d) = stretchy_fence(c, axis + half - rim, half - axis - rim, size)
+                    let c = match c {
+                        "\u{3008}" => "⟨",
+                        "\u{3009}" => "⟩",
+                        c => c,
+                    };
+                    let (h, w) = fence(c, need);
+                    let half = h * size / 2.0;
+                    if grow && h > 1.1
+                        && let Some(w) = w
+                        && let Some(outlines) = math_fences::outlines(c, h, w)
                     {
-                        let w = fence(c, need).1.map_or(d.w, |w| w * size);
-                        let x = b.w + (w - d.w) / 2.0;
-                        b.w += w;
-                        b.asc = b.asc.max(d.asc + rim + size * INK_TOP).max(line_ascent);
-                        b.desc = b.desc.max(d.desc + rim);
-                        b.add(d, x, 0.0);
+                        for mut points in outlines {
+                            points.iter_mut().for_each(|p| *p = [p[0] * size, p[1] * size - axis]);
+                            b.parts.push((b.w, 0.0, Piece::Fill(points)));
+                        }
+                        b.w += w * size;
+                        b.asc = b.asc.max(axis + half + size * INK_TOP).max(line_ascent);
+                        b.desc = b.desc.max(half - axis);
                         return;
                     }
                     let grown = grow && half > size * 0.55;
@@ -1185,8 +1211,18 @@ impl MathCx<'_> {
                         _ => 0.0,
                     };
                     let (asc, desc) = if grown { (d.asc - dy, d.desc + dy) } else { (size * LINE.0, size * LINE.1) };
-                    let w = fence(c, if grow { need } else { 0.0 }).1.map_or(d.w, |w| w * size);
-                    let x = b.w + (w - d.w) / 2.0;
+                    let (h, w) = fence(c, if grow { need } else { 0.0 });
+                    // It stands where Word's does in its room.
+                    let middle = match (w.and_then(|w| math_fences::outlines(c, h, w)), &d.parts[0].2) {
+                        (Some(outlines), Piece::Text(text, style)) => {
+                            let xs = || outlines.iter().flatten().map(|p| p[0]);
+                            let (left, right) = (xs().fold(f32::MAX, f32::min), xs().fold(0.0, f32::max));
+                            cx.text_ink(text, style).map(|ink| (left + right) / 2.0 * size - (ink.x_min + ink.x_max) / 2.0)
+                        }
+                        _ => None,
+                    };
+                    let w = w.map_or(d.w, |w| w * size);
+                    let x = b.w + middle.unwrap_or((w - d.w) / 2.0);
                     b.w += w;
                     b.asc = b.asc.max(asc);
                     b.desc = b.desc.max(desc);
@@ -1261,7 +1297,7 @@ impl MathCx<'_> {
                     b.desc = b.desc.max(y + lim_desc);
                     b.add(lim, (w - lw) / 2.0, y);
                 } else {
-                    let y = -(e_asc + (csz * 0.24).max(lim_desc + csz * 0.08));
+                    let y = -(e_asc + csz * 0.232 + lim_desc);
                     b.asc = b.asc.max(-y + lim_asc + csz * 0.16);
                     b.add(lim, (w - lw) / 2.0, y);
                 }
@@ -1562,9 +1598,8 @@ impl MathCx<'_> {
                 col_w[i] = col_w[i].max(c.w);
             }
         }
-        // Matrix columns sit 1.05 em apart (measured in Word: 17.8 pt between an 11 pt matrix's
-        // columns, whose cells are as wide as Cambria Math's glyphs).
-        let col_gap = size * 1.05;
+        // Matrix columns sit an em apart (measured in Word from 8 to 28 pt).
+        let col_gap = size;
         let (bases, mut first_top, mut last_bot) = self.row_bases(&rows, size);
         let span = bases.last().copied().unwrap_or(0.0);
         let y0 = centred(first_top, span, last_bot, size);
@@ -1782,7 +1817,7 @@ fn fences(ch: &str) -> Option<&'static [(f32, f32)]> {
         "[" | "]" => &[(0.932, 0.35), (1.208, 0.356), (1.641, 0.365), (1.99, 0.379), (2.524, 0.384), (2.966, 0.399), (3.668, 0.408), (4.275, 0.421)],
         "{" | "}" => &[(0.932, 0.387), (1.203, 0.387), (1.639, 0.424), (1.994, 0.387), (2.531, 0.498), (2.971, 0.396), (3.685, 0.595), (4.297, 0.646)],
         "|" => &[(0.909, 0.316), (1.208, 0.316), (1.641, 0.321), (1.99, 0.323), (2.524, 0.329), (2.966, 0.332), (3.668, 0.34), (4.275, 0.346)],
-        "‖" | "||" => &[(0.909, 0.528), (1.208, 0.528), (1.641, 0.552), (1.99, 0.6), (2.524, 0.576), (2.966, 0.624), (3.668, 0.66), (4.275, 0.66)],
+        "‖" | "||" => &[(0.909, 0.528), (1.208, 0.528), (1.641, 0.636), (1.99, 0.552), (2.524, 0.6), (2.966, 0.576), (3.668, 0.624), (4.275, 0.66)],
         "⟨" | "⟩" => &[(0.914, 0.359), (1.197, 0.359), (1.933, 0.359), (2.905, 0.385), (4.209, 0.42)],
         "⌊" | "⌋" | "⌈" | "⌉" => &[(0.909, 0.35), (1.208, 0.356), (1.641, 0.365), (1.99, 0.379), (2.524, 0.384), (2.966, 0.421), (3.667, 0.408), (4.275, 0.421)],
         _ => return None,
@@ -1799,82 +1834,11 @@ fn fence(ch: &str, need: f32) -> (f32, Option<f32>) {
     let (least, width) = match ch {
         "(" | ")" => (5.547, 0.758),
         "{" | "}" => (5.208, 0.685),
+        "‖" | "||" => (0.0, 0.66),
         "⟨" | "⟩" => return (sizes[sizes.len() - 1].0, Some(sizes[sizes.len() - 1].1)),
         _ => (0.0, sizes[0].1),
     };
     (need.max(least), Some(width))
-}
-
-/// Crisp vector stretchy delimiters for tall math enclosures (`( ) [ ] { } | ‖`).
-fn stretchy_fence(ch: &str, asc: f32, desc: f32, size: f32) -> Option<MathBox> {
-    let top = -asc;
-    let bot = desc;
-    let h = bot - top;
-    let lw = (size * 0.055).max(0.6);
-    let mut b = MathBox { w: size * 0.34, asc: -top, desc: bot, parts: Vec::new(), display_align: None, ..Default::default() };
-    match ch {
-        "[" => {
-            let w = size * 0.28;
-            b.w = w + lw * 2.0;
-            b.parts.push((lw, 0.0, Piece::Line(vec![[w, top], [0.0, top], [0.0, bot], [w, bot]], lw)));
-        }
-        "]" => {
-            let w = size * 0.28;
-            b.w = w + lw * 2.0;
-            b.parts.push((lw, 0.0, Piece::Line(vec![[0.0, top], [w, top], [w, bot], [0.0, bot]], lw)));
-        }
-        "|" => {
-            b.w = size * 0.22;
-            let x = b.w * 0.5;
-            b.parts.push((0.0, 0.0, Piece::Line(vec![[x, top], [x, bot]], lw)));
-        }
-        "‖" | "||" => {
-            b.w = size * 0.34;
-            let (x0, x1) = (b.w * 0.32, b.w * 0.68);
-            b.parts.push((0.0, 0.0, Piece::Line(vec![[x0, top], [x0, bot]], lw)));
-            b.parts.push((0.0, 0.0, Piece::Line(vec![[x1, top], [x1, bot]], lw)));
-        }
-        "(" | ")" => {
-            let w = (size * 0.36).min(h * 0.22);
-            b.w = w + lw * 2.0;
-            let left = ch == "(";
-            let pts: Vec<[f32; 2]> = (0..=16)
-                .map(|i| {
-                    let t = i as f32 / 16.0;
-                    let curve = 4.0 * (t - 0.5) * (t - 0.5);
-                    let x = if left { lw + w * curve } else { lw + w * (1.0 - curve) };
-                    [x, top + h * t]
-                })
-                .collect();
-            b.parts.push((0.0, 0.0, Piece::Line(pts, lw)));
-        }
-        "{" | "}" => {
-            let w = (size * 0.42).min(h * 0.25);
-            b.w = w + lw * 2.0;
-            let left = ch == "{";
-            let mid = (top + bot) * 0.5;
-            let r = (w * 0.45).min(h * 0.12);
-            let mx = w * 0.5;
-            let pts = vec![
-                [w, top],
-                [mx + r, top],
-                [mx, top + r],
-                [mx, mid - r],
-                [0.0, mid],
-                [mx, mid + r],
-                [mx, bot - r],
-                [mx + r, bot],
-                [w, bot],
-            ];
-            let pts: Vec<[f32; 2]> = pts
-                .into_iter()
-                .map(|p| [lw + if left { p[0] } else { w - p[0] }, p[1]])
-                .collect();
-            b.parts.push((0.0, 0.0, Piece::Line(pts, lw)));
-        }
-        _ => return None,
-    }
-    Some(b)
 }
 
 /// The size (pt) of the first run in `n` whose `w:rPr` sets one.
@@ -1894,8 +1858,22 @@ fn run_size(run: &Node) -> Option<f32> {
 
 /// Lays out an `m:oMath`/`m:oMathPara` element's XML at the text style `base`: displayed on a
 /// line of its own, or in a line of text.
-pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed: bool) -> Option<MathBox> {
+///
+/// Displayed equations right after another are spaced as one (measured in Word): `around` are those
+/// before and after it.
+pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed: bool, around: [Option<&str>; 2]) -> Option<MathBox> {
     let root = parse(xml)?;
+    let [before, after] = around.map(|xml| xml.and_then(parse).filter(|n| n.name == "m:oMath" && root.name == "m:oMath"));
+    let before = before.map_or(Class::Edge, |n| match n.children.iter().rfind(|c| c.is_content()) {
+        // (A sum keeps its own room after it.)
+        Some(c) if c.name == "m:nary" => Class::Edge,
+        Some(c) if c.name == "m:d" && has_tall(c) => Class::Inner,
+        _ => match last_class(&n.children) {
+            Class::Sign => Class::Binary,
+            class => class,
+        },
+    });
+    let ends = (before, after.map_or(Class::Edge, |n| first_class(&n.children)));
     let family = shaper.fonts.resolve("Cambria Math");
     // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
     // the paragraph's, when they say so.
@@ -1906,7 +1884,7 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
         base.line_size = size;
     }
     let size = base.size;
-    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, ink: base.color, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false, level: 0, own_size: None, own: true };
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, ink: base.color, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false, level: 0, own_size: None, own: true, ends };
     let mut b = cx.node(&root, size);
     if let Some(extent) = cx.extent(&root, &b) {
         (b.asc, b.desc) = extent;

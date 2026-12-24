@@ -17,6 +17,7 @@ pub use soft::{SoftEffects, gradient_box, soft_copies};
 pub mod math;
 mod metric_override;
 mod math_accents;
+mod math_fences;
 mod math_heights;
 mod math_metrics;
 mod math_scripts;
