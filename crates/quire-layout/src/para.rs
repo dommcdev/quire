@@ -855,6 +855,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         }
                         break;
                     }
+                    // A tab with no stop left before the right edge goes on to the next line,
+                    // whatever is after it. Before Word 2013 one starting at the edge or past it
+                    // runs on (measured in Word).
+                    Kind::Tab if forced.is_none() && j > seg_start && (!geom.tab_over_margin || x < right_edge - EPS) && out_of_stops(&geom, x, right_edge.max(eff_right)) => {
+                        seg_end = j;
+                        break;
+                    }
                     _ if c.kind == Kind::Tab || is_ptab(&shaped, c) => {
                         let (stop, align, leader) = match c.kind {
                             Kind::Object(o) => {
@@ -1712,6 +1719,13 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
         p = p.min(right_edge.max(x));
     }
     (p, TabAlign::Left, TabLeader::None)
+}
+
+/// Whether the next tab stop after `x` is a default one past `right_edge`.
+fn out_of_stops(geom: &ParaGeom, x: f32, right_edge: f32) -> bool {
+    let d = geom.default_tab;
+    let own = |t: &TabStop| !matches!(t.align, TabAlign::Clear | TabAlign::Bar) && units::twips_to_pt(t.pos) > x + EPS;
+    d > 0.0 && ((x + EPS) / d).floor() * d + d > right_edge + EPS && !geom.tabs.iter().any(own)
 }
 
 /// Whether `c` is a horizontal rule.
