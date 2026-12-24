@@ -1167,7 +1167,7 @@ impl Shaper {
                             0.0
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
-                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
+                        } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em) {
                             // A stand-in font drawn at the requested font's widths.
                             (em * size + st.letter_spacing) * st.scale_x
                         } else {
@@ -1511,9 +1511,14 @@ impl Shaper {
                     }
                     let r = char_range(text, r);
                     let before = glyphs.len();
-                    let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
+                    let over = own_advance(st, text, &r);
                     for g in cl.glyphs() {
-                        let adv = over.map_or(g.advance, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
+                        let adv = match over {
+                            // (Marks on a letter take no room. Lam and alef are one glyph.)
+                            Some(_) if g.advance == 0.0 && r.len() > 2 => 0.0,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing,
+                            None => g.advance,
+                        };
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
                         glyphs.push((g.id, x + g.x + middle, g.y, adv, r.clone()));
@@ -1567,12 +1572,8 @@ impl Shaper {
                     .filter(|cl| text.is_char_boundary(cl.text_range().start))
                     .map(|cl| {
                         let r = char_range(text, cl.text_range());
-                        text[r.clone()]
-                            .chars()
-                            .next()
-                            .filter(|c| c.len_utf8() == r.len())
-                            .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
-                            .map_or(cl.advance(), |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
+                        own_advance(st, text, &r)
+                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2198,6 +2199,18 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
 }
 
 /// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
+/// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
+/// and whether it's half of an Arabic pair drawn as one glyph.
+fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
+    if let Some(key) = st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+        && let Some(own) = crate::arabic_widths::advance(key, st.bold, text, r.clone())
+    {
+        return Some(own);
+    }
+    let ch = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len())?;
+    Some((crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)?, false))
+}
+
 fn char_range(text: &str, mut r: std::ops::Range<usize>) -> std::ops::Range<usize> {
     while r.end < text.len() && !text.is_char_boundary(r.end) {
         r.end += 1;

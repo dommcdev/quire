@@ -31,3 +31,18 @@ fn quran_marks_take_no_room() {
         assert_eq!(marked.lines[0].height, plain.lines[0].height, "{font}");
     }
 }
+
+#[test]
+fn arabic_letters_have_their_fonts_widths_as_they_join() {
+    // Widths at 20pt in Word, over 20: words of one letter on its own, then joined ones and lam-alef.
+    let width = |t: &str, f: &str| layout(t, f).advs.iter().sum::<f32>() / 14.0;
+    for (text, em) in [("ء", 0.2995), ("آ", 0.2345), ("ـأـ", 0.2195 + 0.108)] {
+        assert!((width(text, "Traditional Arabic") - em).abs() < 0.003, "{text}: {}", width(text, "Traditional Arabic"));
+    }
+    // (At 12pt in Word: في is 3.22 + 7.06 wide and الأ 2.48 + 6.53.)
+    for (text, pt) in [("في", 10.28), ("الأ", 9.01), ("فِي", 10.28)] {
+        assert!((width(text, "Arabic Transparent") * 12.0 - pt).abs() < 0.04, "{text}: {}", width(text, "Arabic Transparent") * 12.0);
+    }
+    // A non-breaking hyphen next to it is no trouble.
+    layout("في\u{2011}في", "Simplified Arabic");
+}
