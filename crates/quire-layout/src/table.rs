@@ -777,21 +777,31 @@ fn layout_table_inner(
             Some(Align::Center | Align::Right) => 0.0,
             _ => indent.map_or(if legacy { margins.1 } else { 0.0 }, |i| pt(i as i16 as i32)),
         };
-        (room_for_grid + pos_indent - start + outside_w).max(1.0)
+        // (An indent before Word 2013 places the first cell's text, not the spacing beside it.)
+        let outside = if indent.is_some() && !matches!(align, Some(Align::Center | Align::Right)) { outside_w } else { outside_w / 2.0 };
+        (room_for_grid + pos_indent - start + outside).max(1.0)
     };
     // (A table in a cell has to have a width to be fixed.)
     let fixed = t.props.fixed_layout && !(nested && !matches!(t.props.width.kind, WidthType::Dxa if t.props.width.w > 0));
-    let grid: Vec<f32> = if !fixed {
-        let cols = autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, grown_max);
-        autofit(&cols, table_target, grown_max)
+    // The cells share the width that the spacing between them leaves (measured in Word).
+    let sp = cell_sp.unwrap_or(0.0);
+    let between = sp * (2 * ncols + 2) as f32;
+    let target = table_target.map(|w| (w - between).max(1.0));
+    let mut grid: Vec<f32> = if !fixed {
+        let room = (grown_max - between).max(1.0);
+        let cols = autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, sp);
+        autofit(&cols, target, room)
     } else {
-        let mut grid = fixed_columns(t, ncols, table_target, avail, cell_sp.unwrap_or(0.0));
-        if let Some(target) = table_target {
+        let mut grid = fixed_columns(t, ncols, target, avail, sp);
+        if let Some(target) = target {
             let scale = target / grid.iter().sum::<f32>().max(1.0);
             grid.iter_mut().for_each(|g| *g *= scale);
         }
         grid
     };
+    for (i, g) in grid.iter_mut().enumerate() {
+        *g += sp * (2 + (i == 0) as u8 + (i + 1 == ncols) as u8) as f32;
+    }
     let width: f32 = grid.iter().sum();
     let mut col_x = vec![0.0f32; ncols + 1];
     for i in 0..ncols {
@@ -1280,13 +1290,8 @@ fn layout_table_inner(
                     let hx1 = if cr_w > 0.0 || (at_right && edge_w(right) > 0.0) { bx1 } else { x1 };
                     let mut push_sep = |edge: Option<Border>, horiz: bool, x: f32, y: f32, len: f32, top_or_left: bool| {
                         let Some(b) = edge.filter(|b| b.style != BorderStyle::None && b.size > 0) else { return };
-                        let w = edge_width(b);
-                        let color = sep_border_rgb(b, top_or_left, false);
-                        let (strokes, style) = match compound(b) {
-                            Some([first, gap, second]) => (vec![(0.0, first), (first + gap, second)], BorderStyle::Single),
-                            None => (vec![(0.0, w)], b.style),
-                        };
-                        for (off, t) in strokes {
+                        let style = if compound(b).is_some() { BorderStyle::Single } else { b.style };
+                        for (off, t, color) in strokes(b, sep_border_rgb(b, top_or_left, false)) {
                             lines.push(Item::Line {
                                 x: if horiz { x } else { x + off },
                                 y: if horiz { y + off } else { y },
@@ -1363,10 +1368,7 @@ fn layout_table_inner(
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None) else { continue };
                 let width = edge_width(b);
                 let start = if horizontal { pos } else { pos - width / 2.0 };
-                let (strokes, over, style) = match compound(b) {
-                    Some([first, gap, second]) => (vec![(start, first), (start + first + gap, second)], 0.0, BorderStyle::Single),
-                    None => (vec![(start, width)], width / 2.0, b.style),
-                };
+                let (over, style) = if compound(b).is_some() { (0.0, BorderStyle::Single) } else { (width / 2.0, b.style) };
                 let (from, to) = if horizontal { (from - over, to + over) } else { (0.0, row_h) };
                 let runs = match style {
                     BorderStyle::Dotted | BorderStyle::Dashed if horizontal => {
@@ -1375,7 +1377,7 @@ fn layout_table_inner(
                     BorderStyle::Dotted | BorderStyle::Dashed => vec![(from, from + row_top, BorderStyle::Single), (from + row_top, to, style)],
                     _ => vec![(from, to, style)],
                 };
-                for ((at, thickness), (from, to, style)) in strokes.into_iter().flat_map(|s| runs.iter().map(move |r| (s, *r))) {
+                for ((at, thickness, color), (from, to, style)) in strokes(b, rgb(b.color)).into_iter().map(|(at, t, c)| (start + at, t, c)).flat_map(|s| runs.iter().map(move |r| (s, *r))) {
                     if to <= from {
                         continue;
                     }
@@ -1384,7 +1386,7 @@ fn layout_table_inner(
                         y: if horizontal { at } else { from },
                         w: if horizontal { to - from } else { thickness },
                         h: if horizontal { thickness } else { to - from },
-                        color: rgb(b.color),
+                        color,
                         style,
                     };
                     match k.checked_sub(own_tops) {
@@ -1406,13 +1408,8 @@ fn layout_table_inner(
             let (ol_w, or_w) = (edge_w(left), edge_w(right));
             let mut push_outer = |edge: Option<Border>, horiz: bool, x: f32, y: f32, len: f32, top_or_left: bool| {
                 let Some(b) = edge.filter(|b| b.style != BorderStyle::None && b.size > 0) else { return };
-                let w = edge_width(b);
-                let color = sep_border_rgb(b, top_or_left, true);
-                let (strokes, style) = match compound(b) {
-                    Some([first, gap, second]) => (vec![(0.0, first), (first + gap, second)], BorderStyle::Single),
-                    None => (vec![(0.0, w)], b.style),
-                };
-                for (off, t) in strokes {
+                let style = if compound(b).is_some() { BorderStyle::Single } else { b.style };
+                for (off, t, color) in strokes(b, sep_border_rgb(b, top_or_left, true)) {
                     lines.push(Item::Line {
                         x: if horiz { x } else { x + off },
                         y: if horiz { y + off } else { y },
@@ -1615,8 +1612,53 @@ pub(crate) fn compound(b: Border) -> Option<[f32; 3]> {
         ThinThickMediumGap => [w, w / 2.0, w / 2.0],
         ThickThinLargeGap => [0.75, w, 1.5],
         ThinThickLargeGap => [1.5, w, 0.75],
+        // The gap is filled in, see `relief`.
+        ThreeDEmboss | ThreeDEngrave if w < 3.0 => [0.75, w, 0.75],
+        ThreeDEmboss | ThreeDEngrave => [1.5, w, 1.5],
         _ => return Option::None,
     })
+}
+
+/// The colours, in page order on every side, of the strokes of a border in relief and of what's
+/// between them: a light one, one 7/24 of the lightness range darker, and one 1/3 darker (measured
+/// in Word).
+pub(crate) fn relief(b: Border) -> Option<[Rgb; 3]> {
+    let engraved = match b.style {
+        BorderStyle::ThreeDEmboss => false,
+        BorderStyle::ThreeDEngrave => true,
+        _ => return None,
+    };
+    let c = rgb(b.color).0;
+    let mut out = match c {
+        0 => [0xC0C0C0, 0x606060, 0],
+        0xFFFFFF => [0xFFFFFF, 0xA0A0A0, 0x808080],
+        _ => {
+            let c = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0);
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let l = (hi + lo) / 2.0;
+            let light = if l < 0.5 { l + 1.0 / 6.0 } else { l };
+            // The same hue and saturation in another lightness.
+            let lit = |to: f32| {
+                let scale = (1.0 - (2.0 * to - 1.0).abs()) / (1.0 - (2.0 * l - 1.0).abs());
+                c.iter().fold(0, |out, v| out << 8 | ((to + (v - l) * scale).clamp(0.0, 1.0) * 255.0).round() as u32)
+            };
+            [lit(light), lit(light - 7.0 / 24.0), lit(light - 1.0 / 3.0)]
+        }
+    };
+    if engraved {
+        out.reverse();
+    }
+    Some(out.map(Rgb))
+}
+
+/// The lines a border is drawn with, in `color` unless it's in relief: how far each is from its
+/// left or top, how thick it is, and its colour.
+fn strokes(b: Border, color: Rgb) -> Vec<(f32, f32, Rgb)> {
+    match (compound(b), relief(b)) {
+        (Some([first, gap, second]), Some([c0, c1, c2])) => vec![(0.0, first, c0), (first, gap, c1), (first + gap, second, c2)],
+        (Some([first, gap, second]), None) => vec![(0.0, first, color), (first + gap, second, color)],
+        (None, _) => vec![(0.0, b.width_pt(), color)],
+    }
 }
 
 pub(crate) fn edge_width(b: Border) -> f32 {
@@ -1734,8 +1776,9 @@ fn fixed_columns(t: &Table, ncols: usize, target: Option<f32>, avail: f32, spaci
         let mut put = |span: usize, w: Option<f32>| {
             let end = (col + span).min(ncols);
             if end > col {
-                let gaps = spacing * (2 + (col == 0) as u8 + (end == ncols) as u8) as f32;
-                cells.push((col, end, w.map_or_else(|| gridded(col, end), |w| w + gaps)));
+                let all = spacing * (2 * (end - col) + (col == 0) as usize + (end == ncols) as usize) as f32;
+                let within = spacing * (2 * (end - col - 1)) as f32;
+                cells.push((col, end, w.map_or_else(|| gridded(col, end) - all, |w| w - within).max(0.0)));
             }
             col = end;
         };
@@ -1870,14 +1913,16 @@ fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, 
     let line = |own: Option<Border>, style: Option<Border>| own.or(style).filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width) / 2.0;
     let (own, sb) = (t.props.borders.unwrap_or_default(), style.as_ref().and_then(|s| s.borders).unwrap_or_default());
     let borders = Borders { left: own.left.or(sb.left), right: own.right.or(sb.right), inside_v: own.inside_v.or(sb.inside_v), ..Default::default() };
-    let (cols, _) = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX);
+    let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map_or(0.0, |v| units::twips_to_pt(v.max(0)));
+    let between = sp * (2 * column_count(t) + 2) as f32;
+    let (cols, _) = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
     let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
-    let min = cols.iter().map(|c| c.min).sum::<f32>().max(width.unwrap_or(0.0)) + around;
-    let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum()) + around;
+    let min = (cols.iter().map(|c| c.min).sum::<f32>() + between).max(width.unwrap_or(0.0)) + around;
+    let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum::<f32>() + between) + around;
     (min, max)
 }
 
-/// The columns of an autofit table, and the usual padding of their cells. A float text wraps around
+/// The columns of an autofit table without the `spacing` between its cells, and the usual padding of their cells. A float text wraps around
 /// is like a word, except that it never squeezes the other columns' words out of `room`.
 #[allow(clippy::too_many_arguments)]
 fn autofit_columns(
@@ -1892,9 +1937,9 @@ fn autofit_columns(
     page_info: Option<&crate::fields::PageInfo>,
     page_w: f32,
     room: f32,
+    spacing: f32,
 ) -> (Vec<ColWidth>, f32) {
     let mut float_w = vec![0.0f32; ncols];
-    let spacing = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map_or(0.0, |v| units::twips_to_pt(v.max(0)));
     let pads = side_pads(t, styled, borders, margins, spacing > 0.0);
     let mut counter = counter.clone();
     let mut cols = vec![ColWidth::default(); ncols];
@@ -1906,11 +1951,13 @@ fn autofit_columns(
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             if col < ncols {
                 let (ml, mr) = pads[ri][ci];
-                let pad = ml + mr + spacing * if col == 0 { 2.0 } else { 1.0 } + spacing * if col + span >= ncols { 2.0 } else { 1.0 };
+                // (The spacing within a cell across several columns is part of it.)
+                let within = spacing * 2.0 * (span - 1) as f32;
+                let pad = ml + mr - within;
                 let own = &cell.props.width;
                 let mut cw = ColWidth { min: pad + 0.25, max: pad + 0.25, ..Default::default() };
                 match own.kind {
-                    WidthType::Dxa if own.w > 0 => cw.dxa = units::twips_to_pt(own.w),
+                    WidthType::Dxa if own.w > 0 => cw.dxa = (units::twips_to_pt(own.w) - within).max(0.0),
                     WidthType::Pct if own.w > 0 => cw.pct = own.w as f32 / 5000.0,
                     _ => {}
                 }
