@@ -5328,9 +5328,12 @@ impl<'a> Paginator<'a> {
                     None => 0.0,
                 }
             };
+            // (The mark of a section's end after a line break needs no room: measured in Word.)
+            let marks = para.section.is_some() && n0 > 1 && pl.lines[n0 - 1].clusters.is_empty();
+            let n0 = n0 - usize::from(marks);
             let need = before
                 + if g.keep_lines {
-                    lines_need(&pl.lines)
+                    lines_need(&pl.lines[..n0])
                 } else {
                     // Orphan control keeps two lines together, unless the first ends in a
                     // page or column break and the second goes on anyway.
