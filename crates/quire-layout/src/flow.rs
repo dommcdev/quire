@@ -3850,19 +3850,25 @@ impl<'a> Paginator<'a> {
             && !self.footnotes.is_empty() && (from.block..end).all(|i| matches!(self.doc.body[i], Block::Para(_)));
         let (notes, notes_h) = if apart { (self.footnotes.clone(), self.footnote_h) } else { (Vec::new(), 0.0) };
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - top).max(1.0));
+        let most = hi;
         // Before Word 2013 the columns are at least as high as if all spacing were spread over them
         // evenly, and what follows starts there, whatever the last space after, unless there are
         // column breaks (measured in Word).
         let breaks = |b: &Block| matches!(b, Block::Para(p) if p.text.contains(COLUMN_BREAK));
-        let even = (legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[from.block..end].iter().any(breaks)).then(|| {
-            self.fill_column();
+        let ours = |it: &Item| matches!(it, Item::Para(p) if p.path.first().is_some_and(|&b| (from.block..end).contains(&(b as usize))));
+        let spread = |s: &mut Self| {
+            s.fill_column();
             let lines = |it: &Item| match it {
-                Item::Para(p) if p.path.first().is_some_and(|&b| (from.block..end).contains(&(b as usize))) && (p.path[0] as usize + 1 < end || !p.layout.shaped.text.is_empty()) => p.lines.len(),
+                Item::Para(p) if ours(it) && (p.path[0] as usize + 1 < end || !p.layout.shaped.text.is_empty()) => p.lines.len(),
                 _ => 0,
             };
-            let lines: usize = self.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
-            self.filled.0 / lines.clamp(1, self.cols.len()) as f32
-        });
+            let lines: usize = s.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
+            s.filled.0 / lines.clamp(1, s.cols.len()) as f32
+        };
+        let old = legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[from.block..end].iter().any(breaks);
+        // The height of the last line.
+        let line = self.out.pages.last().and_then(|p| p.items.iter().rev().filter(|it| ours(it)).find_map(|it| if let Item::Para(p) = it { p.layout.lines[p.lines.start as usize..p.lines.end as usize].last() } else { None })).map_or(0.0, |l| l.height);
+        let even = old.then(|| spread(self));
         let mut even = even.filter(|&h| h < hi);
         let mut place = |s: &mut Self, height: f32| {
             s.balanced = Some(Balance { page, height, notes: notes.clone(), notes_h });
@@ -3870,20 +3876,31 @@ impl<'a> Paginator<'a> {
             s.place_range(eng, from.block..end, counter);
             s.out.pages.len() == page && !s.overflowed && !s.runs_over()
         };
-        for i in 0..11 {
-            let mid = match even {
-                Some(h) if i == 0 => h,
-                _ => (lo + hi) / 2.0,
-            };
-            if place(self, mid) {
-                hi = mid;
-                if i == 0 && even.is_some() {
-                    break;
-                }
-            } else {
-                lo = mid;
-                even = None;
+        // Columns of other widths are filled by what goes in each at the least height.
+        if even.is_some() && self.cols.iter().any(|c| (c.1 - self.cols[0].1).abs() > 1.0) {
+            let (mut low, mut high) = (0.0, hi);
+            for _ in 0..10 {
+                let mid = (low + high) / 2.0;
+                if place(self, mid) { high = mid } else { low = mid }
             }
+            place(self, high + 0.5);
+            even = Some(spread(self)).filter(|&h| h < hi);
+        }
+        even = even.filter(|&h| place(self, h));
+        if let Some(h) = even {
+            (lo, hi) = (h, h);
+        }
+        for _ in 0..11 {
+            if lo == hi {
+                break;
+            }
+            let mid = (lo + hi) / 2.0;
+            if place(self, mid) { hi = mid } else { lo = mid }
+        }
+        // When the text doesn't fit so, Word doesn't look for the least height that will do: it stops up to
+        // some lines above it, by steps that aren't known. This tells most of what was measured.
+        if old && even.is_none() {
+            hi = (hi + line * 0.2).min(most);
         }
         place(self, hi + 0.5);
         self.balanced = None;

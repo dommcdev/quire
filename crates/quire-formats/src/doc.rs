@@ -2389,6 +2389,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         // MS-DOC's default SEP: 1.25" side margins, unlike OOXML's 1".
         let mut s = Section { margin_left: 1800, margin_right: 1800, ..Default::default() };
         let mut pgn_restart = false;
+        let (mut even, mut columns) = (true, Vec::new());
         let mut chapter = (0, '-');
         let mut pgn_start = 1u32;
         let mut v_align = 0u8;
@@ -2420,6 +2421,14 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     0x301D => s.landscape = b == 2,
                     0x500B => s.columns = (w as u16 + 1).clamp(1, 16),
                     0x900C => s.column_space = w,
+                    0x3005 => even = b != 0,
+                    // sprmSDxaColWidth, sprmSDxaColSpacing: of one column, and after it.
+                    0xF203 | 0xF204 if b < 45 => {
+                        let i = b as usize;
+                        columns.resize(columns.len().max(i + 1), (0, 0));
+                        let v = u16_at(sp.arg, 1) as i32;
+                        if sp.op == 0xF203 { columns[i].0 = v } else { columns[i].1 = v }
+                    }
                     0x3019 => s.column_sep = b != 0,
                     0x300A => s.title_page = b != 0,
                     0x3011 => pgn_restart = b != 0,
@@ -2483,6 +2492,10 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                     _ => {}
                 }
             }
+        }
+        if !even && s.columns > 1 {
+            columns.resize(s.columns as usize, (0, 0));
+            s.column_widths = columns;
         }
         s.extra = v_align_extra(v_align);
         if let Some(kind) = grid.filter(|_| pitch > 0) {
