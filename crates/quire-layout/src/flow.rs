@@ -5843,6 +5843,17 @@ impl<'a> Paginator<'a> {
         self.y += join.bottom_pad;
         self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: pl.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto });
         self.pending_after = g.after;
+        // Before Word 2013 the mark of a section's end after a line break takes no room, as an empty
+        // paragraph's doesn't: the next section starts at the break's end (measured in Word).
+        if para.section.is_some()
+            && self.next_continuous
+            && legacy(doc)
+            && para.text.ends_with('\n')
+            && let Some(l) = pl.lines.last().filter(|l| l.clusters.is_empty())
+        {
+            self.y -= l.height;
+            self.pending_after = 0.0;
+        }
     }
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
