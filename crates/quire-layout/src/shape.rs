@@ -976,9 +976,16 @@ impl Shaper {
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
-                    match crate::math::layout(self, xml, &base, displayed.get(k) == Some(&true)) {
+                    let shown = displayed.get(k) == Some(&true);
+                    let xml_at = |k: Option<usize>| match para.objects.get(k?) {
+                        Some(Inline::Opaque(xml)) if shown => Some(&**xml),
+                        _ => None,
+                    };
+                    let first = k == 0 || last.contains(&(k - 1));
+                    let around = [xml_at((!first).then(|| k - 1)), xml_at((!last.contains(&k)).then_some(k + 1))];
+                    match crate::math::layout(self, xml, &base, shown, around) {
                         Some(b) => ObjBox::Math {
-                            w: b.w + if displayed.get(k) == Some(&true) && !last.contains(&k) { b.after } else { 0.0 },
+                            w: b.w + if shown && !last.contains(&k) { b.after } else { 0.0 },
                             asc: b.asc,
                             desc: b.desc,
                             parts: Arc::new(b.parts),
