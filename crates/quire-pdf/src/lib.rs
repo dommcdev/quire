@@ -253,6 +253,7 @@ impl Ctx<'_> {
         }
         let img = self.decode_media(media).map(|(w, h, mut px)| {
             adjust.apply(&mut px, true);
+            let (w, h, px) = quire_layout::geom::picture_pixels(adjust, w, h, px);
             Image::from_rgba8(px, w, h)
         });
         self.images.insert(key, img.clone());
@@ -738,13 +739,29 @@ impl Ctx<'_> {
         }
     }
 
+    /// One layer of the effects of a picture at `(x, y)`.
+    fn draw_layer(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, (adjust, [dx, dy, w, h]): &(quire_model::ImageAdjust, [f32; 4])) {
+        let (Some(img), Some(size)) = (self.adjusted(media, adjust), Size::from_wh(*w, *h)) else { return };
+        s.push_transform(&Transform::from_translate(x + dx, y + dy));
+        s.draw_image(img, size);
+        s.pop();
+    }
+
     /// An image in `(x, y, w, h)`; a cropped one is drawn whole, clipped to the box.
     #[allow(clippy::too_many_arguments)]
     fn draw_image(&mut self, s: &mut Surface, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &quire_model::ImageAdjust) {
-        if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
+        let (layers, instead) = quire_layout::picture::layers(adjust, crop, w, h);
+        let own = layers.len() - instead as usize;
+        layers[..own].iter().for_each(|l| self.draw_layer(s, media, x, y, l));
+        if adjust.effects.camera.is_some() {
+        } else if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
             draw_shadow(s, &part, x, y, w, h);
         } else if let Some(sh) = adjust.shadow {
             self.draw_image_shadow(s, media, x, y, w, h, crop, adjust, sh);
+        }
+        if instead {
+            layers[own..].iter().for_each(|l| self.draw_layer(s, media, x, y, l));
+            return;
         }
         let cropped = crop.iter().any(|c| c.abs() > 1e-4);
         let Some(img) = self.adjusted(media, adjust) else { return };

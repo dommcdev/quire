@@ -21,6 +21,7 @@ mod math_heights;
 mod math_metrics;
 mod metric_tables;
 pub mod para;
+pub mod picture;
 mod presets;
 mod ruby;
 pub mod shape;

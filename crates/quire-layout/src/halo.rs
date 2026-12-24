@@ -212,8 +212,13 @@ impl Halo {
     }
 }
 
+/// How many cells either way three box blurs take to come near a normal one of `sigma` cells.
+pub(crate) fn blur_cells(sigma: f32) -> usize {
+    (((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0).round() as usize
+}
+
 /// Averages each of the `n` cells from `start`, `step` apart, with `r` cells either side.
-fn blur(a: &mut [f32], start: usize, step: usize, n: usize, r: usize, line: &mut Vec<f32>) {
+pub(crate) fn blur(a: &mut [f32], start: usize, step: usize, n: usize, r: usize, line: &mut Vec<f32>) {
     line.clear();
     line.extend((0..n).map(|i| a[start + i * step]));
     let at = |i: usize| line.get(i).copied().unwrap_or(0.0);

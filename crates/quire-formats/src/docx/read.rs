@@ -3621,6 +3621,7 @@ impl Reader<'_> {
             adjust.shape = PictureShape::new(Self::dml_geom(Some(sp_pr)));
             adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
+            adjust.effects = self.picture_effects(sp_pr);
             if let (Some(color), width) = self.dml_line(Some(sp_pr), None) {
                 adjust.outline = Some(PictureOutline { color, width, dash: self.dml_effects(Some(sp_pr), None).line_dash });
             }
@@ -3629,6 +3630,20 @@ impl Reader<'_> {
             adjust.pad = ["l", "t", "r", "b"].map(|n| (e.int(n).unwrap_or(0) as f32 / 12_700.0).max(0.0));
         }
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(d.to_xml().into()) })
+    }
+
+    /// What a picture's properties do to its pixels.
+    fn picture_effects(&self, sp_pr: &El) -> PictureEffects {
+        let mut out = PictureEffects { camera: sp_pr.child("a:scene3d").and_then(|s| camera_view(s.child("a:camera")?)), ..Default::default() };
+        let Some(list) = sp_pr.child("a:effectLst") else { return out };
+        let pt = |e: &El, k: &str| e.int(k).unwrap_or(0).max(0) as f32 / 12_700.0;
+        out.soft = list.child("a:softEdge").map_or(0.0, |e| pt(e, "rad"));
+        out.glow = list.child("a:glow").and_then(|e| Some((pt(e, "rad"), self.dml_color(e, None)?))).filter(|g| g.0 > 0.0);
+        out.reflection = list.child("a:reflection").map(|e| {
+            let part = |k: &str, or: i64| e.int(k).unwrap_or(or) as f32 / 100_000.0;
+            TextReflection { blur: pt(e, "blurRad"), dist: pt(e, "dist"), start: [part("stA", 100_000), part("stPos", 0)], end: [part("endA", 0), part("endPos", 100_000)], sy: part("sy", 100_000) }
+        });
+        out
     }
 
     /// A blip's colour effects: transparency, luminance, greyscale and duotone recolouring. (Word
@@ -5361,6 +5376,43 @@ fn shade_pattern(shd: &El) -> Option<ShadePattern> {
     };
     let color = |k: &str| shd.attr(k).filter(|c| *c != "auto").and_then(hex_or_name);
     Some(ShadePattern { dots, fore: color("w:color").unwrap_or(Rgb::BLACK), back: color("w:fill").unwrap_or(Rgb::WHITE), mean: shading(shd)? })
+}
+
+/// Where a camera sees the points of what it looks at (the matrix's rows), if it's not in front of
+/// it. Those that see things smaller further away aren't followed. (The angles of the named ones are
+/// measured in Word.)
+fn camera_view(c: &El) -> Option<[[f32; 2]; 2]> {
+    let prst = c.attr("prst")?;
+    if prst.starts_with("perspective") || prst.starts_with("legacyPerspective") {
+        return None;
+    }
+    if let Some(r) = c.child("a:rot") {
+        let [lat, lon, rev] = ["lat", "lon", "rev"].map(|k| (r.int(k).unwrap_or(0) as f32 / 60_000.0).to_radians().sin_cos());
+        let (x, y) = ([lon.1, lon.0 * lat.0], [0.0, lat.1]);
+        let spin = |[x, y]: [f32; 2]| [x * rev.1 + y * rev.0, y * rev.1 - x * rev.0];
+        let (x, y) = (spin(x), spin(y));
+        let m = [[x[0], y[0]], [x[1], y[1]]];
+        return (m != [[1.0, 0.0], [0.0, 1.0]]).then_some(m);
+    }
+    // Seen from 35.26 degrees above and 45 to a side, or from 18 above and 26 or 64 to it.
+    const ISO: [f32; 3] = [0.7071, 0.4082, 0.8165];
+    const NEAR: [f32; 3] = [0.8988, 0.1355, 0.9511];
+    const WIDE: [f32; 3] = [0.4384, 0.2777, 0.9511];
+    let side = |[x, down, y]: [f32; 3], by: f32| Some([[x, 0.0], [by * down, y]]);
+    let flat = |a: [f32; 3], b: [f32; 3], by: f32| Some([[a[0], -by * b[0]], [by * a[1], b[1]]]);
+    match prst.strip_prefix("isometric")? {
+        "LeftDown" | "RightDown" => side(ISO, 1.0),
+        "LeftUp" | "RightUp" => side(ISO, -1.0),
+        "TopUp" | "BottomUp" => flat(ISO, ISO, -1.0),
+        "TopDown" | "BottomDown" => flat(ISO, ISO, 1.0),
+        "OffAxis1Left" | "OffAxis4Right" => side(WIDE, 1.0),
+        "OffAxis2Right" | "OffAxis3Left" => side(WIDE, -1.0),
+        "OffAxis2Left" | "OffAxis3Right" => side(NEAR, 1.0),
+        "OffAxis1Right" | "OffAxis4Left" => side(NEAR, -1.0),
+        "OffAxis1Top" | "OffAxis4Bottom" => flat(NEAR, WIDE, -1.0),
+        "OffAxis2Top" | "OffAxis3Bottom" => flat(NEAR, WIDE, 1.0),
+        _ => None,
+    }
 }
 
 /// The point of a box an `algn` names, as shares of its width and height.

@@ -409,7 +409,7 @@ fn draw_para(host: &dyn Host, pp: &ParaPlace, k: f32, out: &mut Vec<El>, images:
             match sh.objects.get(o.index as usize) {
                 Some(ObjBox::Image { w, h, media, crop, adjust, floating: false }) => {
                     let (ix, iy, iw, ih) = adjust.inset(pp.x + o.x, baseline - h, *w, *h);
-                    picture_shadow_els(adjust, ix, iy, iw, ih, k, images);
+                    picture_shadow_els(host, media, *crop, adjust, ix, iy, iw, ih, k, images);
                     images.push(turned_image_el(host, media, ix, iy, iw, ih, *crop, adjust, k));
                     images.extend(picture_outline_el(adjust, ix, iy, iw, ih, k));
                 }
@@ -489,7 +489,7 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
                 }
             }
             Item::Image { x, y, w, h, media, crop, adjust, front: f, .. } => {
-                picture_shadow_els(adjust, *x, *y, *w, *h, k, if *f { &mut front } else { &mut images });
+                picture_shadow_els(host, media, *crop, adjust, *x, *y, *w, *h, k, if *f { &mut front } else { &mut images });
                 let target = if *f { &mut front } else { &mut images };
                 target.push(turned_image_el(host, media, *x, *y, *w, *h, *crop, adjust, k));
                 target.extend(picture_outline_el(adjust, *x, *y, *w, *h, k));
@@ -694,9 +694,15 @@ fn picture_fill_el(host: &dyn Host, media: &Arc<str>, part: &ShapePart, x: f32, 
         .scale_xy(if flip_h { -1.0 } else { 1.0 }, if flip_v { -1.0 } else { 1.0 })
 }
 
-/// The shadow of a picture in `(x, y, w, h)`.
-fn picture_shadow_els(adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
-    if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
+/// What's behind a picture in `(x, y, w, h)`: its reflection, shadow and glow.
+#[allow(clippy::too_many_arguments)]
+fn picture_shadow_els(host: &dyn Host, media: &Arc<str>, crop: [f32; 4], adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32, out: &mut Vec<El>) {
+    let (layers, instead) = quire_layout::picture::layers(adjust, crop, w, h);
+    for (a, b) in &layers[..layers.len() - instead as usize] {
+        out.push(layer_el(host, media, a, x + b[0], y + b[1], b[2], b[3], k).inert());
+    }
+    if adjust.effects.camera.is_some() {
+    } else if let Some(part) = quire_layout::geom::picture_shadow(adjust, w, h) {
         shadow_els(&part, x, y, w, h, k, out);
     } else if let Some(sh) = adjust.shadow {
         let (sx, sy, sw, sh_h) = sh.rect(x, y, w, h);
@@ -751,9 +757,21 @@ pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f3
     if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
 }
 
+/// A layer of a picture's effects, once it's made.
+#[allow(clippy::too_many_arguments)]
+fn layer_el(host: &dyn Host, media: &Arc<str>, adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
+    let e = image_el(host, media, Some(adjust), x, y, w, h, k);
+    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+}
+
 /// A picture as [`cropped_image_el`], turned and mirrored about its centre.
 #[allow(clippy::too_many_arguments)]
 fn turned_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    if let (layers, true) = quire_layout::picture::layers(adjust, crop, w, h)
+        && let Some((a, b)) = layers.last()
+    {
+        return layer_el(host, media, a, x + b[0], y + b[1], b[2], b[3], k);
+    }
     let e = cropped_image_el(host, media, x, y, w, h, crop, adjust, k);
     if adjust.rot.abs() <= 1e-3 && !adjust.flip_h && !adjust.flip_v {
         return e;

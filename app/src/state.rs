@@ -830,7 +830,7 @@ impl App {
                 // Transparency is drawn as opacity, so only the colours change here.
                 let px = raw.map(|(w, h, mut px)| {
                     adjust.apply(&mut px, false);
-                    quire_layout::geom::cut_picture(&adjust, w, h, px)
+                    quire_layout::geom::picture_pixels(&adjust, w, h, px)
                 });
                 let _ = tx.send((key, px));
                 if let Some(w) = waker {
