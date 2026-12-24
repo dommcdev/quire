@@ -344,6 +344,8 @@ pub(crate) struct MathCx<'a> {
     pub para_size: f32,
     /// An equation in a line of text (not `m:oMathPara`): its fractions are set smaller.
     pub inline: bool,
+    /// Whether the run being set is in a script (1) or a script of a script (2).
+    script: u8,
     /// Radicands and denominators use the lower superscript shift of cramped math style.
     cramped: bool,
     /// What comes before and after the part of a row being laid out.
@@ -360,12 +362,67 @@ const LINE: (f32, f32) = (0.95, 0.222);
 /// The room above the ink of an equation's parts (Cambria Math's leading, as measured in Word).
 const INK_TOP: f32 = 0.146;
 
+/// How far the axis that operators and fences are centred on is above the baseline, in ems.
+const AXIS: f32 = 0.288;
+
 /// The gap to a bar over or under something, and the bar's thickness, in ems.
 const BAR: (f32, f32) = (0.168, 0.065);
 
 /// The heights Cambria Math's root sign and fences come in, in ems; taller ones are put together.
 const ROOTS: &[f32] = &[0.963, 1.242, 2.231, 3.334, 4.458, 5.581];
 const FENCES: &[f32] = &[0.927, 1.208, 1.65, 1.976, 2.55, 2.956, 3.717, 4.336];
+
+/// How far a superscript is raised and a subscript lowered to have a gap between them, given how far
+/// they'd be alone: each does half of what's missing, and what reaches down in the superscript then
+/// stays well above the baseline (measured in Word).
+fn part_scripts(up: f32, down: f32, sup_desc: f32, sub_asc: f32, size: f32) -> (f32, f32) {
+    let missing = size * 0.144 - (up + down - sup_desc - sub_asc);
+    if missing <= 0.0 {
+        return (up, down);
+    }
+    ((up + missing / 2.0).max(sup_desc + size * 0.372), down + missing / 2.0)
+}
+
+/// One of the sizes a large operator comes in: how far its ink is above and below the baseline, and
+/// where limits beside it start, in ems.
+#[derive(Clone, Copy)]
+struct OperatorSize {
+    asc: f32,
+    desc: f32,
+    sub_x: f32,
+    sup_x: f32,
+}
+
+/// The sizes of a large operator in Cambria Math: in text, a larger one, displayed, and what grows
+/// further (measured in Word).
+fn operator_sizes(chr: &str) -> Vec<OperatorSize> {
+    let signs = match chr {
+        "∫" | "∮" | "∱" | "∲" | "∳" => 0.0,
+        "∬" | "∯" => 1.0,
+        "∭" | "∰" => 2.0,
+        _ => {
+            let widths: &[f32] = match chr {
+                "∑" => &[0.708, 1.134, 1.326, 2.088, 2.904],
+                "∏" | "∐" => &[0.816, 1.014, 1.512, 2.154, 2.922],
+                "⋁" | "⋀" => &[0.666, 0.912, 1.44],
+                "⨀" | "⨁" | "⨂" => &[0.87, 1.32, 2.13],
+                _ => &[0.774, 0.93, 1.398],
+            };
+            let ink = [(0.739, 0.167), (0.85, 0.275), (1.244, 0.668), (1.736, 1.154), (2.39, 1.808)];
+            return widths.iter().zip(ink).map(|(&w, (asc, desc))| OperatorSize { asc, desc, sub_x: w, sup_x: w }).collect();
+        }
+    };
+    // Each sign further of a double or triple integral makes it wider.
+    let sizes = [
+        (0.828, 0.25, 0.384, 0.588, 0.338),
+        (0.965, 0.386, 0.39, 0.594, 0.358),
+        (1.366, 0.79, 0.438, 0.81, 0.398),
+        (1.9, 1.323, 0.498, 1.038, 0.498),
+        (2.6, 2.02, 0.642, 1.308, 0.6),
+        (3.126, 2.548, 0.612, 1.23, 0.6),
+    ];
+    sizes.iter().map(|&(asc, desc, sub_x, sup_x, more)| OperatorSize { asc, desc, sub_x: sub_x + signs * more, sup_x: sup_x + signs * more }).collect()
+}
 
 impl MathCx<'_> {
     fn text_ink(&mut self, text: &str, style: &DrawStyle) -> Option<BoundingBox> {
@@ -409,8 +466,8 @@ impl MathCx<'_> {
                     // A letter or digit is as tall as Word's, whatever font stands in for it.
                     let mut chars = text.chars();
                     if let (Some(c), None) = (chars.next(), chars.next())
-                        && c.is_alphanumeric()
-                        && let Some((above, below)) = crate::math_heights::ink(c)
+                        && (c.is_alphanumeric() || c == '∞')
+                        && let Some((above, below)) = crate::math_heights::script_ink(c, style.math_script).or_else(|| crate::math_heights::ink(c))
                     {
                         asc = asc.max(above * style.size - y);
                         desc = desc.max(y + below * style.size);
@@ -444,6 +501,7 @@ impl MathCx<'_> {
         st.bold = bold;
         st.shift = 0.0;
         st.raise = 0.0;
+        st.math_script = self.script;
         st.underline = quire_model::Underline::None;
         st.strike = false;
         let m = self.shaper.style_metrics_pub(&st);
@@ -461,11 +519,16 @@ impl MathCx<'_> {
         let mut buf = [0u8; 4];
         for c in s.chars() {
             let t: &str = c.encode_utf8(&mut buf);
-            let w = match crate::math_metrics::advance(c) {
+            let own = if bold { None } else { crate::math_metrics::script_advance(c, self.script) };
+            let w = match own.or_else(|| crate::math_metrics::advance(c)) {
                 Some(em) => em * size,
                 None => self.shaper.measure(t, &st),
             };
-            b.parts.push((b.w, 0.0, Piece::Text(t.into(), st.clone())));
+            let mut st = st.clone();
+            if let (Some(own), Some(plain)) = (own, crate::math_metrics::advance(c)) {
+                st.scale_x = own / plain;
+            }
+            b.parts.push((b.w, 0.0, Piece::Text(t.into(), st)));
             b.w += w;
         }
         b.letter = s.starts_with(char::is_alphanumeric);
@@ -481,9 +544,19 @@ impl MathCx<'_> {
     /// superscript of an 11 pt run is 8 pt).
     fn run_segment(&mut self, r: &Node, text: &str, size: f32) -> MathBox {
         let level = size / self.base.size;
-        let size = run_size(r).map_or(size, |points| points * level);
+        let mut size = run_size(r).map_or(size, |points| points * level);
+        if level < 1.0 {
+            // (Word rounds these down to half points.)
+            size = (size * 2.0 + 0.01).floor() / 2.0;
+        }
         let saved_color = r.child("w:rPr").and_then(|p| p.wval("w:color")).and_then(Rgb::from_hex).map(|c| std::mem::replace(&mut self.base.color, c));
+        // Scripts have letters of their own, but not ordinary text or runs of another size than the
+        // equation's (measured in Word).
+        let usual = !r.is_normal() && run_size(r).is_none_or(|s| (s - self.para_size).abs() < 0.01);
+        let script = if !usual || level > 0.9 { 0 } else { 1 + (level < 0.65) as u8 };
+        let outer = std::mem::replace(&mut self.script, script);
         let out = self.run_text(r, text, size, level < 1.0);
+        self.script = outer;
         if let Some(c) = saved_color {
             self.base.color = c;
         }
@@ -638,10 +711,7 @@ impl MathCx<'_> {
             return None;
         }
         let (asc, desc) = self.ink(b);
-        // (A script on top takes less.)
-        let script = |c: &&Node| matches!(c.name.as_str(), "m:sSup" | "m:sSubSup" | "m:sPre" | "m:limUpp");
-        let top = if items.iter().any(script) { 0.125 } else { INK_TOP };
-        let mut out = (asc + self.para_size * top, desc);
+        let mut out = (asc + self.para_size * INK_TOP, desc);
         for c in items {
             let size = match c.name.as_str() {
                 "m:m" | "m:eqArr" => {
@@ -717,26 +787,21 @@ impl MathCx<'_> {
         up = up.max(sup_desc + csz * 0.117);
         down = down.max(sub_asc - csz * 0.371);
         if !sup.parts.is_empty() && !sub.parts.is_empty() {
-            let shortfall = csz * 0.114 - (up + down - sup_desc - sub_asc);
-            if shortfall > 0.0 {
-                let raise = (csz * 0.374 + sup_desc - up).clamp(0.0, shortfall);
-                up += raise;
-                down += shortfall - raise;
-            }
+            (up, down) = part_scripts(up, down, sup_desc, sub_asc, csz);
         }
 
-        let script_w = sup.w.max(sub.w);
+        let script_w = if prescript { sup.w.max(sub.w) } else { sup.w.max(sub.w - base.corr) };
         let space = csz * 0.042;
         let (sup_x, sub_x) = if prescript {
             // Prescripts end just before their base; align both on their right edge.
             let dx = script_w + space;
             base.parts.iter_mut().for_each(|(x, _, _)| *x += dx);
-            (script_w - sup.w, script_w - sub.w)
+            (dx - sup.w, dx - sub.w)
         } else {
             (base.w, base.w - base.corr)
         };
         if !sup.parts.is_empty() {
-            base.asc = base.asc.max(up + sup_asc);
+            base.asc = base.asc.max(up + sup_asc + csz * INK_TOP);
             base.add(sup, sup_x, -up);
         }
         if !sub.parts.is_empty() {
@@ -809,7 +874,7 @@ impl MathCx<'_> {
     fn node(&mut self, n: &Node, size: f32) -> MathBox {
         let axis = size * 0.286;
         // The second script level is about 60% of the full-size equation (80% of the first).
-        let script = size * if size < self.base.size { 0.81 } else { 0.73 };
+        let script = size * if size < self.base.size { 0.6 / 0.73 } else { 0.73 };
         match n.name.as_str() {
             "m:r" => self.run_segment(n, &n.run_text(), size),
             "m:f" => {
@@ -875,7 +940,7 @@ impl MathCx<'_> {
             "m:rad" => {
                 let hide = n.child("m:radPr").and_then(|p| p.val("m:degHide")).is_some_and(|v| v == "1" || v == "on" || v == "true");
                 let csz = self.ctrl_size(n, "m:radPr", size);
-                let deg = if hide { MathBox::default() } else { self.sub(n, "m:deg", size * 0.5) };
+                let deg = if hide { MathBox::default() } else { self.sub(n, "m:deg", size * 0.6) };
                 let e = self.cramped_sub(n, "m:e", size);
                 let mut b = self.radical(e, deg, csz, size < self.base.size);
                 b.after_root = n.child("m:e").is_some_and(|e| e.children.iter().any(|c| c.name == "m:f"));
@@ -893,58 +958,27 @@ impl MathCx<'_> {
                 let sub = if hide_sub { MathBox::default() } else { self.sub(n, "m:sub", script) };
                 let sup = if hide_sup { MathBox::default() } else { self.sub(n, "m:sup", script) };
                 let e = self.sub(n, "m:e", size);
+                let sizes = operator_sizes(&chr);
+                // It's as large as what it stands before asks for, if it grows: the first of the
+                // sizes its font has that covers it, to a tenth, around the axis (measured in Word).
                 let (e_asc, e_desc) = self.ink(&e);
-                let grown_inline = self.inline && grow && (e_asc + e_desc) > size * 1.1;
-                let big_op = !self.inline || grown_inline;
-
-                // Display (or grown inline) operators in Cambria Math: integrals are 2.30 em tall
-                // (-1.36..+0.94 em) with widths 0.807 / 1.204 / 1.602 em; large non-integral
-                // operators (∑, ∏, …) are 1.90 em tall centered on the math axis (-1.24..+0.66 em).
-                let (op, oy, op_asc, op_desc) = if big_op && integral {
-                    let target_h = size * 2.30;
-                    let target_w = size * match chr.as_str() {
-                        "∫" | "∮" => 0.807,
-                        "∬" | "∯" => 1.204,
-                        _ => 1.602,
-                    };
-                    let mut st = self.style(size, false, false);
-                    let natural = self.text_ink(&chr, &st).map_or(size * 1.15, |ink| (ink.y_max - ink.y_min).max(1.0));
-                    st = self.style(size * target_h / natural, false, false);
-                    let raw_w = self.shaper.measure(&chr, &st).max(1.0);
-                    st.scale_x = (target_w / raw_w).min(1.0);
-                    let oy = self.text_ink(&chr, &st).map_or(size * 0.2, |ink| {
-                        (ink.y_min + ink.y_max) * 0.5 - size * 0.21
-                    });
-                    let mut op = MathBox { w: target_w, asc: size * 1.36, desc: size * 0.94, ..Default::default() };
-                    op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
-                    (op, oy, size * 1.36, size * 0.94)
-                } else if big_op {
-                    let target_h = size * 1.90;
-                    let mut st = self.style(size, false, false);
-                    let natural = self.text_ink(&chr, &st).map_or(size * 1.0, |ink| (ink.y_max - ink.y_min).max(1.0));
-                    st = self.style(size * target_h / natural, false, false);
-                    let raw_w = self.shaper.measure(&chr, &st).max(1.0);
-                    let target_w = match chr.as_str() {
-                        "∑" => size * 15.9 / 12.0,
-                        "∏" => size * 18.0 / 12.0,
-                        _ => raw_w,
-                    };
-                    st.scale_x = (target_w / raw_w).min(1.0);
-                    let oy = self.text_ink(&chr, &st).map_or(size * 0.12, |ink| {
-                        (ink.y_min + ink.y_max) * 0.5 - axis
-                    });
-                    let mut op = MathBox { w: target_w, asc: size * 1.24, desc: size * 0.66, ..Default::default() };
-                    op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
-                    (op, oy, size * 1.24, size * 0.66)
-                } else {
-                    // Inline operators (measured in Word, 11 pt text): a sum is 10.9 pt tall, a
-                    // single integral 14.9 pt, and a triple integral sits at the text's size.
-                    let factor = if chr == "∫" { 1.25 } else { 1.0 };
-                    let op = self.text(&chr, size * factor, false, false);
-                    let oy = size * 0.12;
-                    let (oa, od) = (op.asc - oy, op.desc + oy);
-                    (op, oy, oa, od)
-                };
+                let need = if grow { (e_asc / size - AXIS).max(e_desc / size + AXIS) * 2.0 * 0.901 } else { 0.0 };
+                let least = if self.inline { 0 } else { 2 };
+                let last = sizes.len() - 1;
+                let step = (least..last).find(|&i| sizes[i].asc + sizes[i].desc >= need).unwrap_or(last);
+                let OperatorSize { asc: op_asc, desc: op_desc, sub_x, sup_x } = sizes[step];
+                let (op_asc, op_desc) = (op_asc * size, op_desc * size);
+                let (sub_x, sup_x) = (sub_x * size, sup_x * size);
+                let mut st = self.style(size, false, false);
+                let natural = self.text_ink(&chr, &st).map_or(size, |ink| (ink.y_max - ink.y_min).max(1.0));
+                if step > 0 || chr == "∫" {
+                    st = self.style(size * (op_asc + op_desc) / natural, false, false);
+                }
+                let raw_w = self.shaper.measure(&chr, &st).max(1.0);
+                st.scale_x = (sup_x / raw_w).min(1.0);
+                let oy = self.text_ink(&chr, &st).map_or(0.0, |ink| (ink.y_min + ink.y_max) * 0.5 - (op_asc - op_desc) * 0.5);
+                let mut op = MathBox { w: sup_x, asc: op_asc, desc: op_desc, ..Default::default() };
+                op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
                 let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
                 let mut b = MathBox::default();
                 if lim_loc == "undOvr" {
@@ -982,69 +1016,31 @@ impl MathCx<'_> {
                     if !sub.parts.is_empty() {
                         b.add(sub, (w - sw) / 2.0, sub_y);
                     }
-                } else if big_op {
-                    // Display integral or grown inline operator subSup limits (measured in Word, 12 pt):
-                    // integral superscript starts at op.w at -1.14 em and subscript is tucked 0.37 em
-                    // left at +0.95 em; grown non-integral limits sit at op.w at -1.08 / +0.77 em.
-                    let (sup_asc, _) = self.ink(&sup);
-                    let (_, sub_desc) = self.ink(&sub);
-                    let sup_x = op.w;
-                    let sub_x = if integral { (op.w - size * 0.37).max(0.0) } else { op.w };
-                    let sup_slot_w = if sup.w > 0.0 {
-                        sup.w
-                    } else if !hide_sup {
-                        size * 0.63
-                    } else {
-                        0.0
-                    };
-                    let sub_slot_w = if sub.w > 0.0 {
-                        sub.w
-                    } else if !hide_sub {
-                        size * 0.55
-                    } else {
-                        0.0
-                    };
-                    let up = size * if integral { 1.14 } else { 1.08 };
-                    let down = size * if integral { 0.95 } else { 0.77 };
-                    b.w = op.w.max(sup_x + sup_slot_w).max(sub_x + sub_slot_w);
-                    let sup_top = if !hide_sup { up + sup_asc.max(size * 0.50) + size * 0.16 } else { 0.0 };
-                    b.asc = (op_asc + size * 0.16).max(sup_top);
-                    b.desc = op_desc.max(if !hide_sub { down + sub_desc } else { 0.0 });
-                    b.add(op, 0.0, oy);
-                    if !sup.parts.is_empty() {
-                        b.add(sup, sup_x, -up);
-                    }
-                    if !sub.parts.is_empty() {
-                        b.add(sub, sub_x, down);
-                    }
                 } else {
-                    let x = op.w + size * 0.02;
-                    let w = sub.w.max(sup.w);
-                    b.w = x + w;
-                    b.asc = op_asc.max(op_asc * 0.6 + sup.asc);
-                    b.desc = op_desc.max(op_desc * 0.6 + sub.desc);
-                    // A sum's limits are where scripts go, an integral's further (measured in Word).
-                    let (up, sub_y) = match chr.as_str() {
-                        "∫" => (size * 0.578, size * 0.436),
-                        _ if !integral => (size * 0.366, size * 0.23),
-                        _ => (op_asc * 0.6, op_desc * 0.6 + sub.asc * 0.3),
+                    // Limits beside it hang from its top and bottom, a small sum's from its line.
+                    let (sup_asc, sup_desc) = self.ink(&sup);
+                    let (sub_asc, sub_desc) = self.ink(&sub);
+                    let slot = |b: &MathBox, hidden: bool, room: f32| match b.w > 0.0 {
+                        true => b.w,
+                        false if hidden || self.inline => 0.0,
+                        false => size * room,
                     };
-                    if !integral {
-                        let (sup_asc, sub_desc) = (self.ink(&sup).0, self.ink(&sub).1);
-                        b.asc = (size * LINE.0).max(up + sup_asc + size * INK_TOP);
-                        b.desc = (size * LINE.1).max(sub_y + sub_desc);
-                    }
+                    let (up, down) = if step == 0 && !integral { part_scripts(size * 0.366, size * 0.204, sup_desc, sub_asc, size) } else { (op_asc - size * 0.23, op_desc + size * 0.16) };
+                    b.w = op.w.max(sup_x + slot(&sup, hide_sup, 0.63)).max(sub_x + slot(&sub, hide_sub, 0.55));
+                    let sup_asc = if sup.w > 0.0 { sup_asc } else { size * 0.5 };
+                    b.asc = (size * LINE.0).max(op_asc + size * INK_TOP).max(if hide_sup { 0.0 } else { up + sup_asc + size * INK_TOP });
+                    b.desc = (size * LINE.1).max(op_desc).max(if hide_sub { 0.0 } else { down + sub_desc });
                     b.add(op, 0.0, oy);
-                    b.add(sup, x, -up);
-                    b.add(sub, x - if integral { size * 0.15 } else { 0.0 }, sub_y);
+                    b.add(sup, sup_x, -up);
+                    b.add(sub, sub_x, down);
                 }
                 // The sum and empty operand together span 28.94 pt at 12 pt.
                 let e_gap = if empty_operand {
                     size * (28.94 - 15.9) / 12.0
-                } else if !self.inline && integral && !(hide_sup && hide_sub) {
-                    size * 0.02
+                } else if !self.inline && lim_loc == "subSup" && !(hide_sup && hide_sub) {
+                    size * 0.01
                 } else {
-                    size * 0.12
+                    size / 6.0
                 };
                 let corr = e.corr;
                 b.push_right(e, e_gap);
@@ -1809,7 +1805,7 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
         base.line_size = size;
     }
     let size = base.size;
-    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false };
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false, script: 0 };
     let mut b = cx.node(&root, size);
     if displayed && let Some(extent) = cx.extent(&root, &b) {
         (b.asc, b.desc) = extent;

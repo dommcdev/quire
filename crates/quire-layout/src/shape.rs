@@ -152,6 +152,9 @@ pub struct DrawStyle {
     /// Its letters stand upright in turned text: each is drawn turned back around its middle
     /// (`middle`), in the form its font has for that.
     pub upright: bool,
+    /// It's in a script of an equation (1) or a script of a script (2), where Cambria Math has
+    /// letters of their own.
+    pub math_script: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -612,6 +615,7 @@ impl Shaper {
             emphasis: c.emphasis.unwrap_or_default(),
             high_circles: matches!(c.fonts.east_asia, Some(FontRef::Theme(_))),
             upright: false,
+            math_script: 0,
         };
         (style, full)
     }
