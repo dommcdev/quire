@@ -780,7 +780,7 @@ struct Reader<'a> {
 fn word_default_chars(theme: &Theme) -> CharProps {
     let font = FontRef::Name(theme.minor_latin.clone());
     CharProps {
-        fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), ..Default::default() },
+        fonts: Fonts { ascii: Some(font.clone()), h_ansi: Some(font), east_asia: Some(FontRef::Theme(ThemeFont::MinorEastAsia)), ..Default::default() },
         size: Some(24),
         cs_size: Some(24),
         kern: Some(2),

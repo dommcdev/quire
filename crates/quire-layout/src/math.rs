@@ -252,11 +252,16 @@ fn math_alphabet(s: &str, style: &str, script: Option<&str>) -> String {
                     let start = if bold_italic { 0x1D468 } else { 0x1D434 };
                     char::from_u32(start + (c as u32 - 'A' as u32)).unwrap_or(c)
                 }
-                'α'..='ω' => {
-                    let letters = "αβγδεζηθικλμνξοπρστυφχψω";
+                'α'..='ω' | '∂' | 'ϵ' | 'ϑ' | 'ϰ' | 'ϕ' | 'ϱ' | 'ϖ' => {
                     let start = if bold_italic { 0x1D736 } else { 0x1D6FC };
-                    letters.chars().position(|letter| letter == c).and_then(|i| char::from_u32(start + i as u32)).unwrap_or(c)
+                    let i = "∂ϵϑϰϕϱϖ".chars().position(|v| v == c).map_or(c as u32 - 'α' as u32, |i| 25 + i as u32);
+                    char::from_u32(start + i).unwrap_or(c)
                 }
+                'Α'..='Ω' => {
+                    let start = if bold_italic { 0x1D71C } else { 0x1D6E2 };
+                    char::from_u32(start + (c as u32 - 'Α' as u32)).unwrap_or(c)
+                }
+                '0'..='9' if bold_italic => char::from_u32(0x1D7CE + (c as u32 - '0' as u32)).unwrap_or(c),
                 '-' => '−',
                 c => c,
             }
@@ -764,8 +769,10 @@ impl MathCx<'_> {
             return None;
         }
         let (asc, desc) = self.ink(b);
-        // (Of a construct, what's on the baseline in its own size.)
-        let on_line = b.parts.iter().filter_map(|(_, y, p)| if let Piece::Text(_, st) = p { (*y == 0.0 && st.script != PLAIN).then_some(st.size) } else { None }).fold(self.para_size, f32::max);
+        // (Of a construct, what's on the baseline in its own size, or in a line of text the
+        // equation's.)
+        let least = if self.inline { self.base.size } else { self.para_size };
+        let on_line = b.parts.iter().filter_map(|(_, y, p)| if let Piece::Text(_, st) = p { (*y == 0.0 && st.script != PLAIN).then_some(st.size) } else { None }).fold(least, f32::max);
         let mut out = (asc + on_line * INK_TOP, desc);
         for c in items {
             let size = match c.name.as_str() {
@@ -879,13 +886,13 @@ impl MathCx<'_> {
         let (asc, desc) = self.ink(&e);
         let rule = size * BAR.1;
         // (Less of a gap in text and in fractions.) A descender doesn't fit in the smallest sign at full size. The room a sign
-        // leaves goes half below, but at most 0.11 em, and the rest above (measured in Word).
+        // leaves goes half below, but at most 0.11 em when displayed, and the rest above (measured in Word).
         let mut gap = size * if self.inline || self.nested { 0.081 } else { 0.168 };
         let need = asc + desc + gap + rule;
         let signs = if desc > size * 0.1 && !reduced { &ROOTS[1..] } else { ROOTS };
         let sign_h = signs.iter().map(|h| h * size).find(|&h| h >= need - if reduced { size * 0.04 } else { 0.0 }).unwrap_or(need);
         let spare = (sign_h - need).max(0.0);
-        gap += (spare / 2.0).max(spare - size * 0.11);
+        gap += if self.inline { spare / 2.0 } else { (spare / 2.0).max(spare - size * 0.11) };
         let top = -asc - gap - rule;
         let desc = top + sign_h;
         let mut st = self.style(size, false, false);
@@ -921,7 +928,7 @@ impl MathCx<'_> {
         };
         b.parts.push((lead, sign_y, Piece::Text(sign.into(), st)));
         b.parts.push((rule_x, rule_y, Piece::Rule(end - rule_x, rule)));
-        if !reduced {
+        if !reduced || self.inline {
             b.keep(rule_y - rule, rule);
         }
         if !deg.parts.is_empty() {
@@ -1915,6 +1922,8 @@ mod tests {
     fn maps_omml_italic_alphabets() {
         assert_eq!(math_alphabet("ahzA", "i", None), "𝑎ℎ𝑧𝐴");
         assert_eq!(math_alphabet("θ", "i", None), "𝜃");
+        assert_eq!(math_alphabet("ςω∂ϖΓΩ", "i", None), "𝜍𝜔𝜕𝜛𝛤𝛺");
+        assert_eq!(math_alphabet("ω5Ω", "bi", None), "𝝎𝟓𝜴");
         assert_eq!(math_alphabet("xR", "bi", None), "𝒙𝑹");
     }
 
