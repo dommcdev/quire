@@ -91,3 +91,27 @@ fn justified_lines_come_apart_between_east_asian_letters_too() {
     let other = line(12, "Malgun Gothic");
     assert!(near(other[letter], 14.0) && near(other[space], 9.5), "{other:?}");
 }
+
+/// How many letters are on the first line of a document older than Word 2013, `room` points wide, and
+/// how much room its first mark, the third letter, has.
+fn squeezed(text: &str, room: f32) -> (u32, f32) {
+    let l = lay_out(text, "MS Mincho", "MS Mincho", 12, Align::Left, room, |_| ());
+    (l.lines[0].clusters.end as u32, steps(&l)[2])
+}
+
+#[test]
+fn marks_of_older_documents_are_squeezed_for_a_letter_mostly_before_the_edge() {
+    let text = "日本、日本、日本日本日本日本日本日本日本日本日本日本日本日本日本";
+    // Two marks for a 26th letter: until half of it is missing.
+    let (n, mark) = squeezed(text, 26.0 * 14.0 - 6.0);
+    assert!(n == 26 && near(mark, 11.0), "{n} {mark}");
+    assert_eq!(squeezed(text, 26.0 * 14.0 - 8.0).0, 25);
+    // The mark after such a letter comes along whole, however much that takes.
+    let text = "日本、日本、日本、日本、日本日本日本日本日本日本日本日。日本日本日本";
+    let (n, mark) = squeezed(text, 27.0 * 14.0 - 6.0);
+    assert!(n == 28 && near(mark, 14.0 - 20.0 / 4.0), "{n} {mark}");
+    // Spaces a line starts with aren't squeezed.
+    let l = lay_out("    日、本日本日本日本日本日本日本日本日本日本日本日本日本", "SimSun", "SimSun", 12, Align::Left, 28.0 + 22.0 * 14.0 - 5.0, |_| ());
+    let s = steps(&l);
+    assert!(near(s[0], 7.0) && near(s[5], 9.0), "{s:?}");
+}

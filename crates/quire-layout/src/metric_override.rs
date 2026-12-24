@@ -81,7 +81,7 @@ pub(crate) fn english_name(name: &str) -> &str {
         "ＭＳ Ｐゴシック" => "MS PGothic",
         "ＭＳ 明朝" => "MS Mincho",
         "ＭＳ Ｐ明朝" => "MS PMincho",
-        "HGP創英角ｺﾞｼｯｸUB" => "HGPSoeiKakugothicUB",
+        "HGP創英角ｺﾞｼｯｸUB" | "hgp創英角ｺﾞｼｯｸub" => "HGPSoeiKakugothicUB",
         "游ゴシック" => "Yu Gothic",
         "游ゴシック Light" => "Yu Gothic Light",
         "游明朝" => "Yu Mincho",

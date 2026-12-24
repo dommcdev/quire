@@ -577,73 +577,83 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
         return None;
     }
     let from = (line.start..line.end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(line.start, |k| k + 1);
+    // (Spaces it starts with keep their width.)
+    let from = from + cl[from..line.end].iter().take_while(|c| c.kind == Kind::Space).count();
     let width = |r: Range<usize>| r.map(|k| advs[k] + geom.script_gap(&cl[k])).sum::<f32>();
     let full = x + width(line.end..end);
-    // A mark closing the line counts half.
     let last = end - 1;
     let closing = punct[last] == Punct::Closing;
+    let past_spaces = || (end..cl.len()).find(|&k| cl[k].kind != Kind::Space).unwrap_or(cl.len());
+    let squeezes = geom.compress_punctuation && geom.east_asian;
+    let style = |k: usize| &shaped.styles[cl[k].style as usize];
+    // What its spaces can give up, which they do first.
+    let give = |k: usize| match cl[k].kind {
+        Kind::Space if !geom.legacy => cl[k].adv / 4.0,
+        Kind::Space if geom.balance && shaped.text.as_bytes()[cl[k].start as usize] == b' ' => (cl[k].adv - style(k).size * style(k).scale_x / 4.0).max(0.0),
+        _ => cl[k].squeeze,
+    };
+    let spaces: f32 = if squeezes { (from..line.end).map(give).sum() } else { 0.0 };
+    // What each mark can still give up, before or after it.
+    let mut room: Vec<(usize, f32)> = Vec::new();
+    for k in from..if squeezes { last } else { from } {
+        let free = |k: usize| advs[k] >= cl[k].adv * 0.75;
+        let em = cl[k].adv;
+        match punct[k] {
+            Punct::Closing if free(k) => room.push((k, em / 2.0)),
+            Punct::Opening if k > from && free(k - 1) => room.push((k - 1, em / 2.0)),
+            Punct::Middle => {
+                if k > from && free(k - 1) {
+                    room.push((k - 1, em / 4.0));
+                }
+                if free(k) {
+                    room.push((k, em / 4.0));
+                }
+            }
+            _ => {}
+        }
+    }
+    if squeezes && punct[last] == Punct::Opening && last > from {
+        room.push((last - 1, cl[last].adv / 2.0));
+    }
+    let total: f32 = room.iter().map(|r| r.1).sum();
+    // Takes `over` out of the line.
+    let squeeze = |advs: &mut [f32], over: f32| {
+        let of_spaces = over.clamp(0.0, spaces);
+        for k in from..line.end {
+            advs[k] -= of_spaces * give(k) / spaces.max(EPS);
+        }
+        for &(k, r) in &room {
+            advs[k] -= (over - spaces).max(0.0) * r / total.max(EPS);
+        }
+    };
+    // A mark closing the line counts half.
     let half = if closing { cl[last].adv / 2.0 } else { 0.0 };
     let over = full - half - right;
-    let past_spaces = || (end..cl.len()).find(|&k| cl[k].kind != Kind::Space).unwrap_or(cl.len());
     if over <= EPS && closing {
         // (It's only squeezed as far as it must when it can't hang.)
         return Some((past_spaces(), if geom.hang_punctuation { half } else { (full - right).max(0.0) }));
     }
-    if geom.compress_punctuation && geom.east_asian {
-        // Its spaces first give up what they can. (Those of newer documents do below if that's enough.)
-        let style = |k: usize| &shaped.styles[cl[k].style as usize];
-        let give = |k: usize| match cl[k].kind {
-            Kind::Space if !geom.legacy => cl[k].adv / 4.0,
-            Kind::Space if geom.balance && shaped.text.as_bytes()[cl[k].start as usize] == b' ' => (cl[k].adv - style(k).size * style(k).scale_x / 4.0).max(0.0),
-            _ => cl[k].squeeze,
-        };
-        let spaces: f32 = (from..line.end).map(give).sum();
-        // Older documents only do so for an East Asian letter if most of it is before the edge.
-        let near = !shaped.text[cl[line.end].start as usize..].chars().next().is_some_and(spreads) || over <= cl[line.end].adv / 2.0 + EPS;
-        if geom.legacy && near && over <= spaces + EPS {
-            for k in from..line.end {
-                advs[k] -= over.max(0.0) * give(k) / spaces.max(EPS);
-            }
-            return Some((past_spaces(), half));
-        }
-        // What each mark can still give up, before or after it.
-        let mut room: Vec<(usize, f32)> = Vec::new();
-        for k in from..last {
-            let free = |k: usize| advs[k] >= cl[k].adv * 0.75;
-            let em = cl[k].adv;
-            match punct[k] {
-                Punct::Closing if free(k) => room.push((k, em / 2.0)),
-                Punct::Opening if k > from && free(k - 1) => room.push((k - 1, em / 2.0)),
-                Punct::Middle => {
-                    if k > from && free(k - 1) {
-                        room.push((k - 1, em / 4.0));
-                    }
-                    if free(k) {
-                        room.push((k, em / 4.0));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if punct[last] == Punct::Opening && last > from {
-            room.push((last - 1, cl[last].adv / 2.0));
-        }
-        let total: f32 = room.iter().map(|r| r.1).sum();
-        let left_over = over - spaces;
+    // Older documents do so for an East Asian letter if most of it is before the edge, and the marks
+    // after it come along whole if there's room.
+    let near = match punct[line.end] {
+        Punct::None => !shaped.text[cl[line.end].start as usize..].chars().next().is_some_and(spreads) || x + width(line.end..line.end + 1) - right <= cl[line.end].adv / 2.0 + EPS,
+        _ => true,
+    };
+    if geom.legacy && squeezes && near && full - right <= spaces + total + EPS {
+        squeeze(advs, full - right);
+        return Some((past_spaces(), 0.0));
+    }
+    if squeezes {
         // Only while that's better than ending the line earlier and stretching it: each mark gives
         // up at most so many times what each character would get.
         let stop = last_break.unwrap_or(line.end);
         let marks = room.iter().map(|&(k, r)| r / (cl[k].adv.max(EPS) / 2.0)).sum::<f32>();
         let left = right - x + width(stop..line.end);
         let stretch = left / (stop - from).max(1) as f32;
-        let fits = if geom.legacy { near && left_over <= total + EPS } else { left_over > 0.0 && over <= total + EPS && over <= marks * stretch * 33.0 };
+        // (Spaces that are enough are left to the line's other rules.)
+        let fits = if geom.legacy { near && over <= spaces + total + EPS } else { over > spaces && over <= total + EPS && over <= marks * stretch * 33.0 };
         if fits {
-            for (k, r) in room {
-                advs[k] -= left_over * r / total;
-            }
-            for k in from..line.end {
-                advs[k] -= give(k);
-            }
+            squeeze(advs, over);
             return Some((past_spaces(), half));
         }
     }
