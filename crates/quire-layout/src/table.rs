@@ -886,6 +886,8 @@ fn layout_table_inner(
     let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
     let mut outside: Vec<Vec<Outside>> = Vec::with_capacity(t.rows.len());
     let mut row_margins = Vec::new();
+    // What the rows of a least height have above their text besides margins.
+    let mut borders_above: Vec<f32> = Vec::with_capacity(t.rows.len());
     // Each row's exceptions replace the table's borders side by side (measured in Word).
     let tables: Vec<Borders> = t.rows.iter().map(|r| over(r.props.borders, &borders)).collect();
     let ink = eng.shaper.ink;
@@ -1063,6 +1065,7 @@ fn layout_table_inner(
             row_h += top_w;
         }
         row_h += bottom_w;
+        let mut above = 0.0;
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
             // The height is for the text: an at-least row adds its cells' top and bottom margins
@@ -1071,6 +1074,7 @@ fn layout_table_inner(
             // (An exact row's top border is inside its height; the table's bottom border adds
             // below the last.)
             let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
+            above = (both - mt - mb).max(0.0);
             row_h = match rule {
                 HeightRule::Exact => h + mb + bottom_w,
                 _ => row_h.max(h + both + bottom_w),
@@ -1079,6 +1083,7 @@ fn layout_table_inner(
         outside.push(eng.outside.as_mut().map(std::mem::take).unwrap_or_default());
         rows.push((cells, row_h.max(0.0)));
         row_margins.push((mt, mb));
+        borders_above.push(above);
         last_bottom_w = bottom_w;
     }
     // Vertically merged cells: make the merged rows tall enough for the first cell's content. The
@@ -1452,7 +1457,8 @@ fn layout_table_inner(
             whole: match t.rows[ri].props.height {
                 _ if t.rows[ri].props.cant_split || ri < headers => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
-                Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1),
+                // (With its top border: measured in Word.)
+                Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1 + borders_above[ri]),
                 None => 0.0,
             },
             inner,
@@ -1874,7 +1880,6 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
         }
         return w;
     }
-    let mut left = table - words;
     // Shares over a whole table are cut off.
     let mut whole = 1.0f32;
     let pct: Vec<f32> = cols
@@ -1885,7 +1890,14 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
             p
         })
         .collect();
-    widen(&mut w, |i| (cols[i].pct > 0.0).then_some(pct[i] * table), &mut left);
+    // Columns in percent get their share even if their words need more, until the end, and all less
+    // where the words of the others leave too little.
+    let words: f32 = cols.iter().filter(|c| c.pct == 0.0).map(|c| c.min).sum();
+    let scale = ((table - words) / (pct.iter().sum::<f32>() * table).max(0.01)).min(1.0);
+    for (i, w) in w.iter_mut().enumerate().filter(|(i, _)| cols[*i].pct > 0.0) {
+        *w = pct[i] * table * scale;
+    }
+    let mut left = table - w.iter().sum::<f32>();
     widen(&mut w, |i| (cols[i].pct == 0.0 && cols[i].dxa > 0.0).then_some(cols[i].dxa), &mut left);
     let auto = |i: usize| cols[i].pct == 0.0 && cols[i].dxa == 0.0;
     widen(&mut w, |i| auto(i).then_some(cols[i].max), &mut left);
@@ -1901,6 +1913,25 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
         let sum: f32 = to.iter().map(|&i| w[i]).sum();
         for i in to {
             w[i] += left * w[i] / sum.max(0.01);
+        }
+    }
+    // What their words need more comes from the other columns in equal parts, as far as their own
+    // words let them (measured in Word).
+    let mut lack = 0.0;
+    for (w, c) in w.iter_mut().zip(cols).filter(|(w, c)| **w < c.min) {
+        lack += c.min - *w;
+        *w = c.min;
+    }
+    while lack > 0.01 {
+        let wide: Vec<usize> = (0..w.len()).filter(|&i| w[i] > cols[i].min + 0.001).collect();
+        if wide.is_empty() {
+            break;
+        }
+        let part = lack / wide.len() as f32;
+        for i in wide {
+            let less = part.min(w[i] - cols[i].min);
+            w[i] -= less;
+            lack -= less;
         }
     }
     w
@@ -2014,7 +2045,7 @@ fn autofit_columns(
                         }
                         let (first, rest, right) = text_indents(doc, &pl.geom, label.as_ref());
                         let (mut line_at, mut word_at) = (first, first);
-                        for cl in &pl.shaped.clusters {
+                        for (k, cl) in pl.shaped.clusters.iter().enumerate() {
                             match cl.kind {
                                 crate::shape::Kind::LineBreak
                                 | crate::shape::Kind::PageBreak
@@ -2032,8 +2063,12 @@ fn autofit_columns(
                                     word_w = 0.0;
                                 }
                                 _ => {
-                                    if cl.break_before && cl.hyphen == 0 {
-                                        best_word = best_word.max(word_at + word_w);
+                                    // A word may part at its soft hyphens, and from Word 2013 on where
+                                    // it's hyphenated automatically, with room for the hyphen (measured
+                                    // in Word).
+                                    if cl.break_before && (cl.hyphen != crate::shape::HYPH_AUTO || !pl.geom.legacy) {
+                                        let hyphen = if cl.hyphen == 0 || k == 0 { 0.0 } else { pl.shaped.styles[pl.shaped.clusters[k - 1].style as usize].leader_adv[1] };
+                                        best_word = best_word.max(word_at + word_w + hyphen);
                                         word_at = rest;
                                         word_w = 0.0;
                                     }
