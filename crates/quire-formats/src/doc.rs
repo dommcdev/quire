@@ -1834,6 +1834,19 @@ impl Ctx<'_> {
         p
     }
 
+    /// Whether the paragraph goes on after the paragraph mark at `cp`, before `end`: one ends where
+    /// the range of its properties does, a mark within it only breaks the line (measured in Word).
+    fn goes_on(&self, cp: usize, fc: u32, end: usize) -> bool {
+        let (Some(run), Some(&(_, next))) = (self.papx.at(fc), self.text.chars.get(cp + 1)) else { return false };
+        let step = next.wrapping_sub(fc);
+        if !(1..=2).contains(&step) || next >= run.1 {
+            return false;
+        }
+        // In the same piece of text.
+        let last = cp + ((run.1 - fc) / step) as usize - 1;
+        last < end && self.text.chars.get(last).is_some_and(|c| c.1 == run.1 - step)
+    }
+
     /// The properties of the character at `fc`, in a paragraph of the style `istd`.
     fn chp_at(&self, fc: u32, istd: u16) -> CharProps {
         let mut c = CharProps::default();
@@ -2031,7 +2044,7 @@ impl Ctx<'_> {
             }
             match ch {
                 0x09 => buf.push('\t'),
-                0x0B => buf.push(LINE_BREAK),
+                0x0B | 0x0D => buf.push(LINE_BREAK),
                 0x0C => buf.push(PAGE_BREAK),
                 0x0E => buf.push(COLUMN_BREAK),
                 0x1E => buf.push('\u{2011}'),
@@ -2084,7 +2097,7 @@ impl Ctx<'_> {
                     let xml = if ch == 3 { "<w:separator/>" } else { "<w:continuationSeparator/>" };
                     p.insert_object(p.len(), Inline::Opaque(xml.into()), &Arc::new(props.clone()));
                 }
-                0x05 | 0x07 | 0x0D => {}
+                0x05 | 0x07 => {}
                 c if c < 0x20 => {}
                 c => {
                     if let Some(u) = symbol_char(&props, c) {
@@ -2439,6 +2452,9 @@ impl Ctx<'_> {
             let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
             let section_end = section_ends.iter().find(|(end, _)| *end == cp + 1);
             if ch != 0x0D && ch != 0x07 && !(ch == 0x0C && section_end.is_some()) {
+                continue;
+            }
+            if ch == 0x0D && self.goes_on(cp, fc, b) {
                 continue;
             }
             let pap = self.pap_at(fc);
