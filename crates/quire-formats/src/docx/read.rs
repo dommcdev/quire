@@ -963,8 +963,11 @@ impl Reader<'_> {
                 Some("numbering") => StyleKind::Numbering,
                 _ => StyleKind::Paragraph,
             };
-            let Some(id) = s.attr("w:styleId") else { continue };
-            let name = s.child("w:name").and_then(|n| n.val()).unwrap_or(id);
+            let name = s.child("w:name").and_then(|n| n.val());
+            // One without an id goes by its name, but for the built-in headings (measured in Word).
+            let id = s.attr("w:styleId").filter(|id| !id.is_empty()).or(name.filter(|n| !n.starts_with("heading ")));
+            let Some(id) = id else { continue };
+            let name = name.unwrap_or(id);
             let mut st = Style::para(id, name);
             st.kind = kind;
             st.based_on = s.child("w:basedOn").and_then(|e| e.val()).map(Into::into);
