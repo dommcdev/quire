@@ -1069,21 +1069,28 @@ fn layout_table_inner(
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
             row_h = cells.iter().filter_map(|c| Some(c.turned.as_ref()?.2 + c.mt + c.mb)).fold(row_h, f32::max);
         }
+        // A row of only merged cells, some with `w:hideMark`, is as high as an empty paragraph of the
+        // default style with the space after it (measured in Word).
+        if row.cells.iter().any(|c| c.props.hide_mark) && row.cells.iter().all(|c| c.props.v_merge != VMerge::None) {
+            let empty = eng.para_layout(doc, &Arc::new(Paragraph::default()), avail, None, page_info);
+            row_h = row_h.max(empty.height + empty.geom.after + mt + mb);
+        }
         // Word lays horizontal borders out as space of their own: a row's text starts below its
         // cells' top borders (else the table's top or inside one) with their margins, and below the
-        // bottom ones of the row above, and the last row makes room for the bottom border.
+        // bottom ones of the row above, and the last row makes room for the bottom border. Cells merged
+        // with those above count too.
         let (top_w, bottom_w) = if let Some(sp) = cell_sp {
             let outer_top = if ri == 0 { edge_w(borders.top) } else { 0.0 };
             let outer_bot = if ri + 1 == t.rows.len() { edge_w(borders.bottom) } else { 0.0 };
             let top_gap = if ri == 0 { outer_top + 2.0 * sp } else { sp };
             let bot_gap = if ri + 1 == t.rows.len() { 2.0 * sp + outer_bot } else { sp };
-            let ct = cells.iter().filter(|c| c.v_merge != VMerge::Continue).map(|c| edge_w(c.borders.top.or(borders.between))).fold(0.0f32, f32::max);
+            let ct = cells.iter().map(|c| edge_w(c.borders.top.or(borders.between))).fold(0.0f32, f32::max);
             let cb = cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.between))).fold(0.0f32, f32::max);
             sep_meta.push((top_gap + ct, cb, bot_gap));
             (top_gap + ct, cb + bot_gap)
         } else {
             let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
-            let tw = cells.iter().zip(&row.cells).filter(|(c, _)| c.v_merge != VMerge::Continue).fold(mt, |top, (c, cell)| {
+            let tw = cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
                 let (own, over) = top_widths(c, above, ri, &tables);
                 top.max(own + cell.props.margins.top.map_or(margins.0, pt)).max(over)
             }) - mt;

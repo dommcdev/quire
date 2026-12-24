@@ -130,6 +130,8 @@ pub struct DrawStyle {
     /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
     /// of its place.
     pub fitted: Option<f32>,
+    /// The font has no letters with a comma below (Ș, ț): it draws the ones with a cedilla for them.
+    pub cedillas: bool,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
@@ -523,7 +525,7 @@ impl Shaper {
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
         // (Having a font doesn't count where Word on another computer set the text without it.)
         let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        let missing = !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name));
+        let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
@@ -620,6 +622,7 @@ impl Shaper {
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
+            cedillas: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
@@ -1057,6 +1060,14 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
+        if text.contains(COMMA_BELOW) {
+            for (r, rr) in &segs {
+                let st = &mut styles[rr.style as usize];
+                st.cedillas = text[r.clone()].contains(COMMA_BELOW) && self.fonts.lacks(st.family, 'ș') && !self.fonts.lacks(st.family, 'ş') || st.cedillas;
+                let drawn = st.drawn(&shape_text[r.clone()]).into_owned();
+                shape_text.replace_range(r.clone(), &drawn);
+            }
+        }
         if text.contains(is_private) {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
@@ -1176,6 +1187,14 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
+            for i in 1..clusters.len() {
+                let (a, b) = (&clusters[i - 1], &clusters[i]);
+                let st = &styles[a.style as usize];
+                if st.kern && a.style == b.style && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
+                    let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
+                    clusters[i - 1].adv += kern * st.size * st.scale_x;
+                }
+            }
         }
         // A symbol font's stand-ins are where it has its glyphs, and as large.
         let mut fitted: Vec<(u16, &str, u16)> = Vec::new();
@@ -1455,7 +1474,7 @@ impl Shaper {
         if text.is_empty() {
             return out;
         }
-        let mut shape_text = text.to_owned();
+        let mut shape_text = st.drawn(text).into_owned();
         nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
         let mut b = self
@@ -1480,7 +1499,7 @@ impl Shaper {
                     let before = glyphs.len();
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
-                        let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
+                        let adv = over.map_or(g.advance, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
                         glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
                         x += adv;
                     }
@@ -1512,7 +1531,7 @@ impl Shaper {
         if text.is_empty() {
             return 0.0;
         }
-        let mut shape_text = text.to_owned();
+        let mut shape_text = st.drawn(text).into_owned();
         nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
         let mut b = self
@@ -1536,7 +1555,7 @@ impl Shaper {
                             .next()
                             .filter(|c| c.len_utf8() == r.len())
                             .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
-                            .map_or(cl.advance(), |em| em * size + st.letter_spacing)
+                            .map_or(cl.advance(), |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2029,6 +2048,14 @@ fn uses_ligatures(st: &DrawStyle) -> bool {
     st.ligatures && st.metrics.is_none()
 }
 
+/// The kerning between `letter` and the text after it (em) in the font a stand-in is drawn for.
+fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
+    match (letter.chars().next(), after.chars().next()) {
+        (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b),
+        _ => 0.0,
+    }
+}
+
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
 /// ligatures unless asked (`w14:ligatures`), but for complex scripts, unlike shaping engines'
 /// defaults.
@@ -2093,6 +2120,26 @@ fn nb_hyphens(s: &mut String) {
     }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
+    }
+}
+
+/// Romanian letters with a comma below, which older versions of fonts lack.
+const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
+
+impl DrawStyle {
+    /// What `text` is drawn as: with the letters its font has, each as many bytes long.
+    pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if !self.cedillas || !text.contains(COMMA_BELOW) {
+            return text.into();
+        }
+        let cedilla = |c| match c {
+            'Ș' => 'Ş',
+            'ș' => 'ş',
+            'Ț' => 'Ţ',
+            'ț' => 'ţ',
+            c => c,
+        };
+        text.chars().map(cedilla).collect::<String>().into()
     }
 }
 
@@ -2407,8 +2454,16 @@ const FALLBACK: &[&str] = &[
 ];
 
 fn family_stack(primary: &'static str) -> FontFamily<'static> {
-    let mut v = Vec::with_capacity(FALLBACK.len() + 1);
+    let mut v = Vec::with_capacity(FALLBACK.len() + 2);
     v.push(FontFamilyName::named(primary));
+    // Older versions of these lack letters that Word's have (Romanian's with a comma below).
+    let twin = match primary {
+        "Arial" => Some("Liberation Sans"),
+        "Times New Roman" => Some("Liberation Serif"),
+        "Courier New" => Some("Liberation Mono"),
+        _ => None,
+    };
+    v.extend(twin.map(FontFamilyName::named));
     v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
     FontFamily::List(std::borrow::Cow::Owned(v))
 }
