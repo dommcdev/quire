@@ -11,6 +11,7 @@ mod flow;
 mod linked;
 pub mod geom;
 pub mod halo;
+mod hyphens;
 mod soft;
 pub use soft::{SoftEffects, gradient_box, soft_copies};
 pub mod math;
