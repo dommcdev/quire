@@ -2203,7 +2203,7 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
 /// and whether it's half of an Arabic pair drawn as one glyph.
 fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
     if let Some(key) = st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
-        && let Some(own) = crate::arabic_widths::advance(key, st.bold, text, r.clone())
+        && let Some(own) = crate::arabic_fonts::advance(key, st.bold, text, r.clone())
     {
         return Some(own);
     }

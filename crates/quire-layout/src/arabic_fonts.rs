@@ -7,7 +7,7 @@ use crate::office_fonts::digit;
 /// A font a line: `name|regular|bold`. A face holds two digits, as those of `office_fonts`, for the
 /// isolated, final, initial and medial form of each of `LETTERS`, for the isolated and final form
 /// of lam with each of `ALEFS`, and for each of `OTHERS`.
-const TABLE: &str = include_str!("arabic_widths.txt");
+const TABLE: &str = include_str!("arabic_fonts.txt");
 const LETTERS: &str = "ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيٱپچژکگی";
 const ALEFS: &str = "اأإآ";
 const OTHERS: &str = "٠١٢٣٤٥٦٧٨٩،؛؟ـ";
