@@ -99,3 +99,14 @@ fn right_to_left_runs_take_the_complex_script_font_but_for_numbers() {
     assert_eq!(of, "llllllllllll");
     assert!(sizes.iter().all(|&s| s == 20.0));
 }
+
+#[test]
+fn signs_beside_numbers_after_arabic_letters_are_in_the_complex_script_font() {
+    let props = CharProps { fonts: Fonts { cs: Some(FontRef::Name("Caladea".into())), ..Fonts::default() }, ..Default::default() };
+    for (text, expected) in [("ב 5% #6", "ccllcll"), ("ب 5% #6", "lcccl")] {
+        let l = lay(true, &[(text, true)], &props);
+        let of: String = l.shaped.clusters.iter().map(|c| if l.shaped.styles[c.style as usize].family == "Caladea" { 'c' } else { 'l' }).collect();
+        // (The Arabic letter's own font is another.)
+        assert_eq!(of[of.len() - expected.len()..], *expected, "{text}");
+    }
+}

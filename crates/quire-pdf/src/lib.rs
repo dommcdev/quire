@@ -318,7 +318,8 @@ impl Ctx<'_> {
                         pen += adv;
                         KrillaGlyph {
                             glyph_id: GlyphId::new(*id),
-                            text_range: r.clone(),
+                            // (A lengthened join's tatweels stand for no text.)
+                            text_range: if text == "\u{640}" { 0..0 } else { r.clone() },
                             x_advance: adv / size / run.squeeze,
                             x_offset,
                             y_offset: -y / size,
