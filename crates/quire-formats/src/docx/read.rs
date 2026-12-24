@@ -1507,7 +1507,7 @@ impl Reader<'_> {
         let mut sect = None;
         const KNOWN: &[&str] = &[
             "w:pStyle", "w:jc", "w:textAlignment", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
-            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
+            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:wordWrap", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
         ];
         for e in ppr.elements() {
             match e.name.as_str() {
@@ -1567,6 +1567,7 @@ impl Reader<'_> {
                         _ => TextAlignment::Auto,
                     })
                 }
+                "w:wordWrap" => p.word_wrap = Some(e.on()),
                 "w:autoSpaceDE" => p.auto_space_de = Some(e.on()),
                 "w:autoSpaceDN" => p.auto_space_dn = Some(e.on()),
                 "w:numPr" => {
