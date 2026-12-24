@@ -138,7 +138,7 @@ impl ParaGeom {
             outline_level: p.outline_level,
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
-            compress_justify: align == Align::Justify && (settings.compat_mode == 0 || settings.compat_mode >= 15),
+            compress_justify: align == Align::Justify && !settings.no_compat_mode && (settings.compat_mode == 0 || settings.compat_mode >= 15),
             // (Word 2013+ ignores it: measured in Word.)
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark && (settings.no_compat_mode || settings.compat_mode < 15),
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
