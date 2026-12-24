@@ -794,8 +794,12 @@ impl Shaper {
                     let size = style.size;
                     (intern(style), size)
                 });
-                // Arial and Calibri have no word joiner: Word takes Segoe UI Symbol's, whose lines are higher.
-                let joiner = (para.text[r.clone()].contains('\u{2060}') && (self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito"))).then(|| {
+                // Word takes many symbols from Segoe UI Symbol, whose lines are higher, for any other
+                // font but East Asian ones, Aptos and symbol fonts, and for Arial and Calibri the word joiner.
+                let joins = self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito");
+                let own = st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)));
+                let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
+                let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
                 let latin = intern(st);
@@ -820,10 +824,10 @@ impl Shaper {
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
                         current
-                    } else if let ('\u{2060}', Some(joiner)) = (ch, joiner) {
-                        (joiner, size)
                     } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
+                    } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
+                        (symbols, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
@@ -2678,6 +2682,16 @@ fn script_of(ch: char) -> Script {
         '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
         _ => Script::Other,
     }
+}
+
+/// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
+/// of which have it (measured in Word).
+fn is_segoe_symbol(ch: char) -> bool {
+    matches!(ch, '\u{232B}'..='\u{232F}' | '\u{23D0}'..='\u{23DB}' | '\u{23E1}'..='\u{244A}' | '\u{24B6}'..='\u{24CF}' | '\u{24F5}'..='\u{24FE}'
+        | '\u{254C}'..='\u{254F}' | '\u{256D}'..='\u{257F}' | '\u{2582}' | '\u{2583}' | '\u{2585}'..='\u{2587}' | '\u{2589}'..='\u{258B}' | '\u{258D}'..='\u{258F}' | '\u{2594}'..='\u{259F}'
+        | '\u{2600}'..='\u{2639}' | '\u{263D}'..='\u{263F}' | '\u{2641}' | '\u{2643}'..='\u{265F}' | '\u{2661}' | '\u{2662}' | '\u{2664}' | '\u{2667}'..='\u{2669}' | '\u{266C}'..='\u{266E}' | '\u{2670}'..='\u{26FF}'
+        | '\u{2701}'..='\u{2775}' | '\u{2780}'..='\u{27BE}'
+        | '\u{2B00}'..='\u{2B03}' | '\u{2B05}' | '\u{2B08}'..='\u{2B0B}' | '\u{2B0E}'..='\u{2B19}' | '\u{2B1D}'..='\u{2B73}' | '\u{2B76}'..='\u{2B95}' | '\u{2B97}'..='\u{2BFF}')
 }
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and
