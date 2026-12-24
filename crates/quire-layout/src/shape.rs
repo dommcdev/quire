@@ -758,6 +758,10 @@ impl Shaper {
                     let size = style.size;
                     (intern(style), size)
                 });
+                // Arial and Calibri have no word joiner: Word takes Segoe UI Symbol's, whose lines are higher.
+                let joiner = (para.text[r.clone()].contains('\u{2060}') && (self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito"))).then(|| {
+                    intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
+                });
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -780,6 +784,8 @@ impl Shaper {
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
                         current
+                    } else if let ('\u{2060}', Some(joiner)) = (ch, joiner) {
+                        (joiner, size)
                     } else if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
