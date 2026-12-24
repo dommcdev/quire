@@ -689,7 +689,7 @@ impl Shaper {
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
         let balances = balances_spaces(doc);
         // With `w:balanceSingleByteDoubleByteWidth`, whether each run's widened spaces are half an em
-        // or its font's average letter, and whether one beside an East Asian letter is.
+        // or its font's average letter, and whether its East Asian letters widen one beside them.
         let mut balanced: Vec<(std::ops::Range<usize>, bool, bool)> = Vec::new();
         // The average letter of the fonts of its spaces.
         let mut average: Vec<(u32, f32)> = Vec::new();
@@ -766,7 +766,7 @@ impl Shaper {
                     ea_st
                 };
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
-                if balances && para.text[r.clone()].contains(' ') {
+                if balances {
                     let name = |f: &Option<FontRef>| match f {
                         Some(FontRef::Name(n)) => n.to_string(),
                         Some(FontRef::Theme(t)) => doc.theme.font(*t).to_string(),
@@ -776,7 +776,7 @@ impl Shaper {
                     let east = name(&c.fonts.east_asia);
                     let western = is_times(&east) || self.fonts.word_has(&east) && !crate::metric_override::is_east_asian_font(&crate::metric_override::english_name(&east).to_ascii_lowercase());
                     let half = !western || is_times(&name(&c.fonts.ascii)) && !is_times(&east);
-                    balanced.push((r.clone(), half, !is_times(&east)));
+                    balanced.push((r.clone(), half, east.is_empty() || !is_times(&east)));
                 }
                 let arabic = para.text[r.clone()].chars().any(is_arabic).then(|| {
                     let mut style = cs_st.as_ref().unwrap_or(&st).clone();
@@ -1188,11 +1188,15 @@ impl Shaper {
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
                         let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics });
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
                             metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
+                        }
+                        // So does Liberation Serif Times New Roman's.
+                        if st.family == "Liberation Serif" && st.metrics.is_none_or(|m| m == "times new roman") {
+                            metrics.avg_width = if st.bold { 873.0 } else { 821.0 } / 2048.0;
                         }
                         if ch == ' ' && !balanced.is_empty() {
                             average.push((r.start as u32, metrics.avg_width));
@@ -1222,6 +1226,7 @@ impl Shaper {
                             // Room after it, until its neighbours are known.
                             gap: match script_of(ch) {
                                 Script::EastAsian => 0.25 * size * st.scale_x + st.letter_spacing / 4.0,
+                                Script::Letter | Script::Digit if doc.settings.balance_double_byte => 0.25 * size * st.scale_x + st.letter_spacing / 4.0,
                                 Script::Letter | Script::Digit => (metrics.avg_width / 2.0 * size + st.letter_spacing / 4.0) * st.scale_x,
                                 Script::Other => 0.0,
                             },
@@ -1332,10 +1337,16 @@ impl Shaper {
             }
         }
         // Spaces are as wide as half an East Asian letter, or the average letter of their font where
-        // the run's East Asian font is a Western one: two or more, or one beside an East Asian
-        // letter (measured in Word).
+        // the run's East Asian font is a Western one: two or more, or one beside an equation or
+        // a letter in an East Asian font (measured in Word).
         if balances {
-            let east = |c: Option<&Cluster>| c.is_some_and(|c| text[c.start as usize..].starts_with(is_east_asian));
+            let run = |c: &Cluster| balanced.iter().find(|b| b.0.contains(&(c.start as usize)));
+            let east = |c: Option<&Cluster>| {
+                c.is_some_and(|c| match c.kind {
+                    Kind::Object(k) => para.objects.get(k as usize).is_some_and(is_math),
+                    _ => text[c.start as usize..].starts_with(is_east_asian) && run(c).is_none_or(|b| b.2),
+                })
+            };
             let mut wide: Vec<(u16, u16)> = Vec::new();
             let mut k = 0;
             while k < clusters.len() {
@@ -1348,8 +1359,8 @@ impl Shaper {
                     for c in &mut clusters[from..k] {
                         let st = &styles[c.style as usize];
                         let own = st.metrics.is_some_and(crate::metric_override::is_east_asian_font);
-                        let (half, single) = balanced.iter().find(|b| b.0.contains(&(c.start as usize))).map_or((true, true), |b| (b.1, b.2));
-                        if st.hidden || !own && k == from + 1 && !single {
+                        let half = run(c).is_none_or(|b| b.1);
+                        if st.hidden {
                             continue;
                         }
                         let em = match average.binary_search_by_key(&c.start, |a| a.0) {
@@ -2034,7 +2045,7 @@ impl Shaper {
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
             let size = st.line_size;
             let font = run.font().clone();
-            let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
+            let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics, st.bold, st.italic);
             out = (
                 (self.line_ascent(&m, size) + st.raise).max(0.0),
                 (m.descent * size - st.raise).max(0.0),

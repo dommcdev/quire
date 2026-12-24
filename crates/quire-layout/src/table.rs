@@ -2126,15 +2126,21 @@ fn autofit_columns(
     }
     spans.sort_by_key(|(r, _)| r.len());
     // Where cells with widths end at every column, they alone say how wide it is, the same way as a
-    // fixed table's do (measured in Word).
-    let sized: Vec<(usize, usize, f32)> = cols.iter().enumerate().map(|(i, c)| (i..i + 1, c)).chain(spans.iter().map(|(r, c)| (r.clone(), c))).filter(|(_, c)| c.dxa > 0.0).map(|(r, c)| (r.start, r.end, c.dxa)).collect();
-    let (said, all) = pushed(&sized, ncols);
-    if all && cols.iter().chain(spans.iter().map(|s| &s.1)).all(|c| c.pct == 0.0) {
-        for (c, w) in cols.iter_mut().zip(said) {
-            c.dxa = w.max(0.01);
+    // fixed table's do, all in points or all in percent (measured in Word).
+    let sized = |width: fn(&mut ColWidth) -> &mut f32| -> Vec<(usize, usize, f32)> {
+        let own = cols.iter().enumerate().map(|(i, c)| (i..i + 1, *c));
+        own.chain(spans.iter().cloned()).map(|(r, mut c)| (r.start, r.end, *width(&mut c))).filter(|c| c.2 > 0.0).collect()
+    };
+    let (in_points, in_percent) = (sized(|c| &mut c.dxa), sized(|c| &mut c.pct));
+    for (said, others, width) in [(&in_points, &in_percent, (|c| &mut c.dxa) as fn(&mut ColWidth) -> &mut f32), (&in_percent, &in_points, |c| &mut c.pct)] {
+        if let (said, true) = pushed(said, ncols)
+            && others.is_empty()
+        {
+            cols.iter_mut().zip(said).for_each(|(c, w)| *width(c) = w.max(if in_points.is_empty() { 0.0001 } else { 0.01 }));
+            spans.iter_mut().for_each(|(_, c)| *width(c) = 0.0);
         }
-        spans.iter_mut().for_each(|(_, c)| c.dxa = 0.0);
     }
+    let sized = in_points;
     // Spanned columns with no width of their own get what the others leave of their cells'.
     let own: Vec<bool> = cols.iter().map(|c| c.dxa == 0.0 && c.pct == 0.0 && c.max == 0.0).collect();
     loop {
@@ -2196,7 +2202,11 @@ fn autofit_columns(
         share(cols, cell.pct, |c| c.pct == 0.0, |c| &mut c.pct);
         // Words that need more than the columns would take spread over them by what each needs and
         // would take together (measured in Word).
-        if cell.min > cols.iter().map(ColWidth::pref).sum() {
+        if cols.iter().all(|c| c.pct > 0.0) {
+            // (Over columns in percent, by those.)
+            let of: f32 = cols.iter().map(|c| c.pct).sum();
+            cols.iter_mut().for_each(|c| c.min = c.min.max(cell.min * c.pct / of));
+        } else if cell.min > cols.iter().map(ColWidth::pref).sum() {
             let of: f32 = cols.iter().map(|c| c.min + c.pref()).sum();
             for c in cols.iter_mut() {
                 c.min = c.min.max(cell.min * (c.min + c.pref()) / of.max(0.01));
