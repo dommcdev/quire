@@ -3,7 +3,7 @@ use quire_model::*;
 use std::sync::Arc;
 
 /// The lines of a paragraph with an object `width` points wide in the 468pt wide column, and `text` after it.
-fn lines(width: i64, text: &str, mode: u16, embedded: bool) -> usize {
+fn lines(width: i64, text: &str, mode: u8, embedded: bool) -> usize {
     let source_xml = embedded.then(|| "<w:object><o:OLEObject/></w:object>".into());
     let object = Image { media: "a".into(), cx: width * 12_700, cy: 254_000, alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: None, source_xml };
     let mut p = Paragraph::new(text, Default::default());
