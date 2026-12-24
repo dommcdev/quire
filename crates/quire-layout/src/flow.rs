@@ -7,7 +7,7 @@ use quire_model::symbols;
 use quire_model::*;
 
 use crate::para::{Band, Label, ParaGeom, ParaLayout};
-use crate::table::{Fit, InnerRow, RowOut, compound, edge_width};
+use crate::table::{Fit, InnerRow, RowOut, compound, relief, edge_width};
 use crate::{DocLayout, Engine, Item, Page, ParaPlace, ShapeText};
 
 const EPS: f32 = 0.01;
@@ -517,10 +517,11 @@ fn box_lines([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], betw
     let outer = |b: Option<Border>, near: bool| b.map_or(0.0, |b| if near || compound(b).is_none() { parts(b)[0] } else { parts(b)[2] });
     let (ix0, ix1) = (x0 + inner(l, true), x1 - inner(r, false));
     let (iy0, iy1) = (y0 + inner(t, true), y1 - inner(b, false));
-    let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, corners: (f32, f32)| {
-        let color = match b.color {
-            Color::Rgb(c) => c,
-            Color::Auto => Rgb::BLACK,
+    let mut push = |horizontal: bool, at: f32, from: f32, to: f32, thick: f32, b: Border, stroke: usize, corners: (f32, f32)| {
+        let color = match (relief(b), b.color) {
+            (Some(c), _) => c[stroke],
+            (_, Color::Rgb(c)) => c,
+            (_, Color::Auto) => Rgb::BLACK,
         };
         let mut line = |from: f32, to: f32, style: BorderStyle| {
             if to > from {
@@ -543,26 +544,29 @@ fn box_lines([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], betw
         let x = if near { x } else { x - a - gap - z };
         let (o, i) = ((y0 + outer(t, true), y1 - outer(b, false)), (iy0, iy1));
         if z > 0.0 {
-            let ((ox, ow), (ix, iw)) = if near { ((x, a), (x + a + gap, z)) } else { ((x + a + gap, z), (x, a)) };
-            push(false, ox, o.0, o.1, ow, e, (0.0, 0.0));
+            let ((ox, ow, os), (ix, iw, is)) = if near { ((x, a, 0), (x + a + gap, z, 2)) } else { ((x + a + gap, z, 2), (x, a, 0)) };
+            push(false, ox, o.0, o.1, ow, e, os, (0.0, 0.0));
+            if relief(e).is_some() {
+                push(false, x + a, o.0, o.1, gap, e, 1, (0.0, 0.0));
+            }
             // The inner box stops at a line of two strokes across.
             match between.filter(|(_, m)| compound(*m).is_some()) {
                 Some((my, m)) => {
                     let [ma, mgap, _] = parts(m);
-                    push(false, ix, i.0, my + ma, iw, e, (0.0, 0.0));
-                    push(false, ix, my + ma + mgap, i.1, iw, e, (0.0, 0.0));
+                    push(false, ix, i.0, my + ma, iw, e, is, (0.0, 0.0));
+                    push(false, ix, my + ma + mgap, i.1, iw, e, is, (0.0, 0.0));
                 }
-                None => push(false, ix, i.0, i.1, iw, e, (0.0, 0.0)),
+                None => push(false, ix, i.0, i.1, iw, e, is, (0.0, 0.0)),
             }
         } else if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed)
             && let Some((my, m)) = between
         {
-            push(false, x, i.0.min(my), my, a, e, (0.0, 0.0));
-            push(false, x, my, i.1, a, e, (edge_width(m), 0.0));
+            push(false, x, i.0.min(my), my, a, e, 0, (0.0, 0.0));
+            push(false, x, my, i.1, a, e, 0, (edge_width(m), 0.0));
         } else {
             // (A solid one goes on under single lines at its ends.)
             let end = |b: Option<Border>, inside: f32, edge: f32| if matches!(e.style, BorderStyle::Dotted | BorderStyle::Dashed) || b.is_some_and(|b| compound(b).is_some()) { inside } else { edge };
-            push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, (0.0, 0.0));
+            push(false, x, end(t, i.0, y0), end(b, i.1, y1), a, e, 0, (0.0, 0.0));
         }
     }
     for (side, y, near) in [(t, y0, true), (b, y1, false)] {
@@ -571,17 +575,23 @@ fn box_lines([x0, y0, x1, y1]: [f32; 4], [l, t, r, b]: [Option<Border>; 4], betw
         let y = if near { y } else { y - a - gap - z };
         let (first, second) = if near { ((x0, x1), (ix0, ix1)) } else { ((ix0, ix1), (x0, x1)) };
         if z == 0.0 {
-            push(true, y, x0, x1, a, e, corners);
+            push(true, y, x0, x1, a, e, 0, corners);
         } else {
-            push(true, y, first.0, first.1, a, e, corners);
-            push(true, y + a + gap, second.0, second.1, z, e, corners);
+            push(true, y, first.0, first.1, a, e, 0, corners);
+            if relief(e).is_some() {
+                push(true, y + a, x0 + outer(l, true), x1 - outer(r, false), gap, e, 1, corners);
+            }
+            push(true, y + a + gap, second.0, second.1, z, e, 2, corners);
         }
     }
     if let Some((y, m)) = between {
         let [a, gap, z] = parts(m);
-        push(true, y, ix0, ix1, a, m, (0.0, 0.0));
+        push(true, y, ix0, ix1, a, m, 0, (0.0, 0.0));
+        if relief(m).is_some() {
+            push(true, y + a, ix0, ix1, gap, m, 1, (0.0, 0.0));
+        }
         if z > 0.0 {
-            push(true, y + a + gap, ix0, ix1, z, m, (0.0, 0.0));
+            push(true, y + a + gap, ix0, ix1, z, m, 2, (0.0, 0.0));
         }
     }
 }
@@ -3003,9 +3013,10 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     }
     let raised = row.raised(doc);
     let row = raised.as_ref().unwrap_or(row);
-    // (Below the lines goes the row's bottom margin; its height is for the text between margins.)
+    // (Below the lines goes the row's bottom margin; its height is for the text between margins and
+    // below its top border.)
     let mut start = table_row_first_lines_height(row, &row_blocks(true, doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
-    let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h) + row.margins.0 + row.margins.1);
+    let specified = if props.height.is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it

@@ -1256,7 +1256,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 Kind::Tab => continue,
                 // Floating (anchored) objects sit outside the line.
-                _ if is_floating(&shaped, c) => continue,
+                _ if is_floating(&shaped, c) || shows_nothing(&shaped, c) => continue,
                 _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind {
@@ -1736,6 +1736,15 @@ fn is_rule(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
 /// Whether `c` is a floating object's anchor.
 pub(crate) fn is_floating(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
     matches!(c.kind, Kind::Object(o) if matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })))
+}
+
+/// Whether `c` is the mark of a comment or a field without a result, which take no part in their
+/// line's height (measured in Word).
+fn shows_nothing(shaped: &Shaped, c: &crate::shape::Cluster) -> bool {
+    matches!(c.kind, Kind::Object(o) if match shaped.objects.get(o as usize) {
+        Some(ObjBox::Text { text, w, .. }) => text.is_empty() && *w == 0.0,
+        b => matches!(b, Some(ObjBox::Empty)),
+    })
 }
 
 /// Whether `c` is a positional tab (`w:ptab`).

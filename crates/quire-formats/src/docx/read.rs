@@ -2558,6 +2558,13 @@ impl Reader<'_> {
                     let at = p.len();
                     p.insert_object(at, obj, &props);
                 }
+                // One that only defines shape types is nothing on the page, not even an empty line's
+                // height beside an object (measured in Word).
+                "w:pict" if !collect && !nested_collect && c.elements().all(|e| e.name == "v:shapetype") => {
+                    self.note_vml_types(c);
+                    let own = r.child("w:rPr").map(El::to_xml).unwrap_or_default();
+                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("<w:r>{own}{}</w:r>", c.to_xml()).into()) });
+                }
                 "w:pict" | "w:object" => {
                     let at = p.len();
                     self.note_vml_types(c);
