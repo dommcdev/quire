@@ -132,6 +132,8 @@ pub struct DrawStyle {
     pub fitted: Option<f32>,
     /// The font has no letters with a comma below (Ș, ț): it draws the ones with a cedilla for them.
     pub cedillas: bool,
+    /// The font has no marks of the Quran's: it draws the usual ones most like them.
+    pub plain_marks: bool,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
@@ -623,6 +625,7 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
             cedillas: false,
+            plain_marks: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
@@ -752,7 +755,11 @@ impl Shaper {
                     // Tahoma and Segoe UI have their own, which leans in for those without in
                     // italics too: DejaVu's are about as wide.
                     if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui")) {
-                        (style.family, style.metrics) = (family, self.fonts.metrics_key(family, family));
+                        style.family = family;
+                        // (Arabic fonts keep the height of their own lines, measured in Word.)
+                        if !style.metrics.is_some_and(crate::metric_override::is_arabic_font) {
+                            style.metrics = self.fonts.metrics_key(family, family);
+                        }
                     }
                     (style.italic, style.leans) = (false, style.italic);
                     let size = style.size;
@@ -1064,10 +1071,11 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
-        if text.contains(COMMA_BELOW) {
+        if text.contains(COMMA_BELOW) || text.contains(is_quran_mark) {
             for (r, rr) in &segs {
                 let st = &mut styles[rr.style as usize];
                 st.cedillas = text[r.clone()].contains(COMMA_BELOW) && self.fonts.lacks(st.family, 'ș') && !self.fonts.lacks(st.family, 'ş') || st.cedillas;
+                st.plain_marks = text[r.clone()].contains(is_quran_mark) && self.fonts.lacks(st.family, '\u{6E1}') && !self.fonts.lacks(st.family, '\u{652}') || st.plain_marks;
                 let drawn = st.drawn(&shape_text[r.clone()]).into_owned();
                 shape_text.replace_range(r.clone(), &drawn);
             }
@@ -2145,23 +2153,36 @@ fn nb_hyphens(s: &mut String) {
     }
 }
 
+/// Marks above and below the Arabic letters of the Quran, and its alef with one, which older versions
+/// of fonts lack (or have as an empty box).
+fn is_quran_mark(c: char) -> bool {
+    matches!(c, '\u{671}' | '\u{653}' | '\u{654}' | '\u{656}' | '\u{657}' | '\u{65E}' | '\u{670}' | '\u{6D6}'..='\u{6DC}' | '\u{6DF}'..='\u{6E2}')
+}
+
 /// Romanian letters with a comma below, which older versions of fonts lack.
 const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
 
 impl DrawStyle {
     /// What `text` is drawn as: with the letters its font has, each as many bytes long.
     pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        if !self.cedillas || !text.contains(COMMA_BELOW) {
+        if !(self.cedillas && text.contains(COMMA_BELOW) || self.plain_marks && text.contains(is_quran_mark)) {
             return text.into();
         }
-        let cedilla = |c| match c {
-            'Ș' => 'Ş',
-            'ș' => 'ş',
-            'Ț' => 'Ţ',
-            'ț' => 'ţ',
+        let own = |c| match c {
+            'Ș' if self.cedillas => 'Ş',
+            'ș' if self.cedillas => 'ş',
+            'Ț' if self.cedillas => 'Ţ',
+            'ț' if self.cedillas => 'ţ',
+            c if !self.plain_marks => c,
+            '\u{656}' => '\u{650}',
+            '\u{657}' => '\u{64F}',
+            '\u{65E}' => '\u{64B}',
+            '\u{653}' | '\u{654}' | '\u{670}' => '\u{64E}',
+            '\u{671}' => '\u{627}',
+            c if is_quran_mark(c) => '\u{652}',
             c => c,
         };
-        text.chars().map(cedilla).collect::<String>().into()
+        text.chars().map(own).collect::<String>().into()
     }
 }
 

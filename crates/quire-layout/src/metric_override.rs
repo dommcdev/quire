@@ -105,6 +105,11 @@ pub(crate) fn western(family: &str) -> Option<&'static str> {
     (word_font(family) || SUBSTITUTES.iter().any(|(n, s)| n.eq_ignore_ascii_case(family) || s.contains(&family))).then_some("western")
 }
 
+/// Whether Word's font of this key has Arabic letters of its own, that Arial's stand in for.
+pub(crate) fn is_arabic_font(key: &str) -> bool {
+    matches!(key, "traditional arabic" | "simplified arabic" | "arabic typesetting" | "sakkal majalla" | "arabic transparent")
+}
+
 /// Hangul syllables and the letters they're made of.
 pub(crate) fn is_hangul(ch: char) -> bool {
     matches!(ch, '\u{3131}'..='\u{318E}' | '\u{AC00}'..='\u{D7A3}')
@@ -118,6 +123,9 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     // A Hangul syllable is an em wide in all of Word's fonts, unlike in Noto's (measured in Word).
     if is_hangul(ch) && key.is_some() {
         return Some(1.0);
+    }
+    if key == Some("traditional arabic") && matches!(ch, '\u{FD3E}' | '\u{FD3F}') {
+        return Some(0.5557);
     }
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
