@@ -602,6 +602,8 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     // What its spaces can give up, which they do first.
     let give = |k: usize| match cl[k].kind {
         Kind::Space if !geom.legacy => cl[k].adv / 4.0,
+        // (Not those beside East Asian letters, measured in Word.)
+        Kind::Space if shaped.text[..cl[k].start as usize].ends_with(crate::shape::is_east_asian) || shaped.text[cl[k].end as usize..].starts_with(crate::shape::is_east_asian) => 0.0,
         Kind::Space if geom.balance && shaped.text.as_bytes()[cl[k].start as usize] == b' ' => (cl[k].adv - style(k).size * style(k).scale_x / 4.0).max(0.0),
         _ => cl[k].squeeze,
     };
@@ -641,7 +643,9 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     };
     // A mark closing the line can hang past the edge, but not in a table's cells.
     let justified = geom.align == Align::Justify;
-    let hangs = geom.hang_punctuation && !geom.in_cell && (justified && closing || geom.east_asian && (justified || geom.legacy) && cl[last].hangs);
+    let hangs = geom.hang_punctuation && !geom.in_cell && (justified && closing || geom.east_asian && (justified || geom.legacy) && cl[last].hangs)
+        // (In squeezed lines of older documents Western ones don't at the end of the paragraph, measured in Word.)
+        && !(geom.legacy && squeezes && !closing && past_spaces() == cl.len());
     // Where punctuation is squeezed a full-width one counts half.
     let half = if closing && (squeezes || hangs) { cl[last].adv / 2.0 } else { 0.0 };
     let over = full - half - right;
@@ -675,7 +679,7 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     }
     // The mark hangs past the edge whole.
     let over = full - advs[last] - right;
-    if hangs && over <= EPS + if closing { 0.0 } else { spaces } {
+    if hangs && over <= EPS + if closing && !(geom.legacy && squeezes) { 0.0 } else { spaces } {
         squeeze(advs, over.max(0.0));
         return Some((past_spaces(), advs[last]));
     }
