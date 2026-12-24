@@ -2322,8 +2322,16 @@ const FALLBACK: &[&str] = &[
 ];
 
 fn family_stack(primary: &'static str) -> FontFamily<'static> {
-    let mut v = Vec::with_capacity(FALLBACK.len() + 1);
+    let mut v = Vec::with_capacity(FALLBACK.len() + 2);
     v.push(FontFamilyName::named(primary));
+    // Older versions of these lack letters that Word's have (Romanian's with a comma below).
+    let twin = match primary {
+        "Arial" => Some("Liberation Sans"),
+        "Times New Roman" => Some("Liberation Serif"),
+        "Courier New" => Some("Liberation Mono"),
+        _ => None,
+    };
+    v.extend(twin.map(FontFamilyName::named));
     v.extend(FALLBACK.iter().map(|f| FontFamilyName::named(f)));
     FontFamily::List(std::borrow::Cow::Owned(v))
 }
