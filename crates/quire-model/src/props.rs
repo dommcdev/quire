@@ -512,6 +512,8 @@ pub struct CharProps {
     pub rtl: Option<bool>,
     /// Complex script run (`w:cs`): it takes the complex script font and size.
     pub complex: Option<bool>,
+    /// Signs that are in Latin and East Asian fonts alike take the East Asian one (`w:rFonts/@w:hint`).
+    pub east_asian_hint: Option<bool>,
     /// Bold and italic of right-to-left and complex script runs (`w:bCs`, `w:iCs`), and their
     /// language (`w:lang/@w:bidi`).
     pub cs_bold: Option<bool>,
@@ -611,6 +613,7 @@ impl CharProps {
             text_fill,
             rtl,
             complex,
+            east_asian_hint,
             cs_bold,
             cs_italic,
             cs_lang,

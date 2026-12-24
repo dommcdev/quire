@@ -734,7 +734,9 @@ impl Shaper {
                 };
                 let size = if rtl { st.size } else { size };
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
-                let ea_st = para.text[r.clone()].chars().any(is_east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
+                let hint = c.east_asian_hint == Some(true);
+                let east_asian = |ch| is_east_asian(ch) || hint && is_shared_sign(ch);
+                let ea_st = para.text[r.clone()].chars().any(east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
                 let ea_st = if doc.settings.balance_double_byte && st.letter_spacing != 0.0 {
                     let mut east = ea_st.unwrap_or_else(|| st.clone());
                     east.letter_spacing *= 2.0;
@@ -777,7 +779,7 @@ impl Shaper {
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
                         current
-                    } else if is_east_asian(ch) {
+                    } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
@@ -1886,9 +1888,12 @@ impl Shaper {
         let name = self.word_name(doc, name);
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
+        let metrics = self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family));
+        // (A stand-in for Latin letters has quotes and signs too, narrow ones.)
+        let family = if metrics.is_some_and(crate::metric_override::is_east_asian_font) && self.fonts.is_installed(EAST_ASIAN_FALLBACK) { EAST_ASIAN_FALLBACK } else { family };
         Some(DrawStyle {
             family,
-            metrics: self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family)),
+            metrics,
             scale_x: run_width_scale(c.scale) * font_scale,
             ..st.clone()
         })
@@ -2385,6 +2390,9 @@ impl GlyphRunOut {
     }
 }
 
+/// The family of Chinese, Japanese and Korean letters the document's font lacks.
+const EAST_ASIAN_FALLBACK: &str = "Noto Sans CJK SC";
+
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
 /// other scripts), as Word and browsers fall back.
 const FALLBACK: &[&str] = &[
@@ -2394,7 +2402,7 @@ const FALLBACK: &[&str] = &[
     "Noto Sans Symbols",
     "Noto Sans Symbols 2",
     "Noto Color Emoji",
-    "Noto Sans CJK SC",
+    EAST_ASIAN_FALLBACK,
     "Carlito",
 ];
 
@@ -2429,6 +2437,16 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// Whether `ch` is in East Asian fonts and others alike, so that text hinted to be East Asian has it in
+/// that font (measured in Word with SimSun).
+fn is_shared_sign(ch: char) -> bool {
+    matches!(ch as u32, 0xA1 | 0xA4 | 0xA7 | 0xA8 | 0xAA | 0xAF..=0xB4 | 0xB6..=0xBA | 0xBC..=0xBF | 0xD7 | 0xF7 | 0x2C6 | 0x2C7 | 0x2C9..=0x2CB | 0x2D9 | 0x2DC
+        | 0x391..=0x3A9 | 0x3B1..=0x3C1 | 0x3C3..=0x3C9 | 0x401 | 0x410..=0x44F | 0x451 | 0x2010 | 0x2013..=0x2016 | 0x2018..=0x201A | 0x201C..=0x201E
+        | 0x2020..=0x2022 | 0x2025 | 0x2026 | 0x2030 | 0x2032 | 0x2033 | 0x2035 | 0x2039..=0x203B | 0x20AC | 0x2103 | 0x2105 | 0x2109 | 0x2116 | 0x2121 | 0x2122
+        | 0x2150..=0x2193 | 0x2196..=0x2199 | 0x2208..=0x22BF | 0x2312 | 0x2460..=0x2573 | 0x2581..=0x258F | 0x2593..=0x2595 | 0x25A0 | 0x25A1 | 0x25B2 | 0x25B3
+        | 0x25BC | 0x25BD | 0x25C6 | 0x25C7 | 0x25CB | 0x25CE | 0x25CF | 0x25E2..=0x25E5 | 0x2605 | 0x2606 | 0x2609 | 0x2640 | 0x2642)
 }
 
 /// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.

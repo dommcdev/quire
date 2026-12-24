@@ -119,8 +119,11 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(s) = &c.style {
         k.push(("w:rStyle", format!("<w:rStyle w:val=\"{}\"/>", escape(s))));
     }
-    if !c.fonts.is_empty() {
+    if !c.fonts.is_empty() || c.east_asian_hint.is_some() {
         let mut s = String::from("<w:rFonts");
+        if let Some(east) = c.east_asian_hint {
+            write!(s, " w:hint=\"{}\"", if east { "eastAsia" } else { "default" }).ok();
+        }
         font_attr(&c.fonts.ascii, "ascii", "asciiTheme", &mut s);
         font_attr(&c.fonts.h_ansi, "hAnsi", "hAnsiTheme", &mut s);
         font_attr(&c.fonts.east_asia, "eastAsia", "eastAsiaTheme", &mut s);

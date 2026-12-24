@@ -296,6 +296,8 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
                     *slot = Some(FontRef::Name(f.as_str().into()));
                 }
             }
+            // sprmCIdctHint
+            0x286F => c.east_asian_hint = Some(b == 1),
             0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
             0x8840 => c.spacing = Some(i16_at(s.arg, 0) as i32),
             _ => {}

@@ -1267,6 +1267,7 @@ impl Reader<'_> {
                         east_asia: f("w:eastAsia", "w:eastAsiaTheme"),
                         cs: f("w:cs", "w:cstheme"),
                     };
+                    c.east_asian_hint = e.attr("w:hint").map(|h| h == "eastAsia");
                 }
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
