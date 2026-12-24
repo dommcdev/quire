@@ -225,10 +225,12 @@ impl FieldState {
             used(&doc.body, doc, &mut ids);
             self.used_styles = ids.into_iter().flat_map(|id| style_keys(doc, id)).collect();
         }
-        if need_bookmarks || need_seq || need_counts {
+        if need_seq {
+            self.number_sequences(&doc.body, doc, &mut FxHashMap::default());
+        }
+        if need_bookmarks || need_counts {
             let mut open_bm: Vec<(u32, String, String)> = Vec::new();
-            let mut seq_counters: FxHashMap<String, u32> = FxHashMap::default();
-            self.walk_body(&doc.body, need_bookmarks, need_seq, need_counts, &mut open_bm, &mut seq_counters);
+            self.walk_body(&doc.body, need_bookmarks, need_counts, &mut open_bm);
             for (_, name, text) in open_bm {
                 if !text.is_empty() {
                     self.bookmarks.entry(name.to_ascii_lowercase()).or_insert(text);
@@ -328,7 +330,9 @@ impl FieldState {
         plain.sort();
         plain.hash(&mut h);
         self.bookmark_pages.len().hash(&mut h);
-        self.seq_values.len().hash(&mut h);
+        let mut numbers: Vec<_> = self.seq_values.iter().collect();
+        numbers.sort();
+        numbers.hash(&mut h);
         self.doc_props.len().hash(&mut h);
         self.page_stylerefs.len().hash(&mut h);
         self.pages_ready.hash(&mut h);
@@ -370,14 +374,40 @@ impl FieldState {
         }
     }
 
+    /// The numbers of the `SEQ` fields in reading order, those in text boxes where the box is
+    /// anchored. Deleted ones don't count, and one with `\s` starts anew after each heading up to
+    /// its level (measured in Word).
+    fn number_sequences(&mut self, blocks: &[Block], doc: &Document, counters: &mut FxHashMap<String, (u32, u32)>) {
+        for b in blocks {
+            match b {
+                Block::Para(p) => {
+                    if let Some(level) = heading_level(doc, p) {
+                        counters.values_mut().for_each(|c| c.1 = c.1.min(level));
+                    }
+                    let at = p.text.char_indices().filter(|c| c.1 == OBJ).map(|c| c.0);
+                    for (oi, (o, at)) in p.objects.iter().zip(at).enumerate() {
+                        match o {
+                            Inline::Shape(d) => d.parts.iter().for_each(|part| self.number_sequences(&part.text, doc, counters)),
+                            Inline::Field(f) if field_cmd(&f.instr) == "SEQ" && !p.props_at(at + 1).rev.as_ref().is_some_and(|r| r.kind == RevKind::Delete) => {
+                                if let Some(val) = eval_seq_step(&f.instr, counters) {
+                                    self.seq_values.insert((p.rev, oi as u16), val);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).for_each(|c| self.number_sequences(&c.blocks, doc, counters)),
+            }
+        }
+    }
+
     fn walk_body(
         &mut self,
         blocks: &[Block],
         need_bookmarks: bool,
-        need_seq: bool,
         need_counts: bool,
         open_bm: &mut Vec<(u32, String, String)>,
-        seq_counters: &mut FxHashMap<String, u32>,
     ) {
         for b in blocks {
             match b {
@@ -431,20 +461,11 @@ impl FieldState {
                             }
                         }
                     }
-                    if need_seq {
-                        for (oi, o) in p.objects.iter().enumerate() {
-                            let Inline::Field(f) = o else { continue };
-                            if field_cmd(&f.instr) == "SEQ" {
-                                let val = eval_seq_step(&f.instr, seq_counters);
-                                self.seq_values.insert((p.rev, oi as u16), val);
-                            }
-                        }
-                    }
                 }
                 Block::Table(t) => {
                     for r in &t.rows {
                         for c in &r.cells {
-                            self.walk_body(&c.blocks, need_bookmarks, need_seq, need_counts, open_bm, seq_counters);
+                            self.walk_body(&c.blocks, need_bookmarks, need_counts, open_bm);
                         }
                     }
                 }
@@ -587,7 +608,7 @@ pub fn eval_field(
     {
         return apply_case_switch(text.clone(), parsed.format_switch.as_deref()).into();
     }
-    let force = force || (cmd == "PAGEREF" && state.pages_ready);
+    let force = force || (cmd == "PAGEREF" && state.pages_ready) || (cmd == "SEQ" && state.seq_values.contains_key(&(para_rev, obj_idx)));
 
     // 3. Document / expression / metadata fields: preserve Word's saved result unless empty or forced.
     if !force && !field.result.is_empty() {
@@ -1000,20 +1021,31 @@ fn parse_instr(instr: &str) -> ParsedInstr {
     ParsedInstr { cmd, args, flags, format_switch, num_pic, date_pic }
 }
 
-fn eval_seq_step(instr: &str, counters: &mut FxHashMap<String, u32>) -> Option<u32> {
+/// The level of the heading `p` is, by its style's name.
+fn heading_level(doc: &Document, p: &Paragraph) -> Option<u32> {
+    let style = doc.styles.get(doc.styles.para_style_id(&p.props)?)?;
+    let name = style.name.to_ascii_lowercase();
+    name.strip_prefix("heading ")?.parse().ok()
+}
+
+/// Steps the counter of a `SEQ` field: its number and the level of the highest heading since. The
+/// number it shows, with nothing inside for a hidden one. One that refers to a bookmark isn't
+/// counted.
+fn eval_seq_step(instr: &str, counters: &mut FxHashMap<String, (u32, u32)>) -> Option<Option<u32>> {
     let p = parse_instr(instr);
     let id = p.args.first()?.to_ascii_lowercase();
-    let val = if let Some(r) = p.flag_val('r').and_then(|s| s.parse::<u32>().ok()) {
-        counters.insert(id, r);
-        r
-    } else if p.has_flag('c') {
-        *counters.get(&id).unwrap_or(&0)
-    } else {
-        let e = counters.entry(id).or_insert(0);
-        *e += 1;
-        *e
-    };
-    if p.has_flag('h') { None } else { Some(val) }
+    if p.args.len() > 1 {
+        return None;
+    }
+    let number = |s: Option<&str>| s.and_then(|s| s.parse::<u32>().ok());
+    let (n, heading) = counters.entry(id).or_insert((0, u32::MAX));
+    if let Some(r) = number(p.flag_val('r')) {
+        *n = r;
+    } else if !p.has_flag('c') {
+        *n = if number(p.flag_val('s')).is_some_and(|s| *heading <= s) { 1 } else { *n + 1 };
+    }
+    *heading = u32::MAX;
+    Some(Some(*n).filter(|_| !p.has_flag('h') || p.format_switch.is_some()))
 }
 
 fn format_int_with_switches(n: u32, p: &ParsedInstr) -> String {

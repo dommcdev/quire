@@ -2260,8 +2260,7 @@ impl Reader<'_> {
                             let para = fields.para;
                             if let Some(n) = fields.nested.last_mut() {
                                 n.in_instr = false;
-                                let cmd = n.instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-                                n.collect = kept && only && n.para == para && matches!(cmd.as_str(), "PAGEREF" | "REF");
+                                n.collect = kept && only && n.para == para && is_reference(&n.instr);
                             }
                         }
                         Some("end") => {
@@ -2291,8 +2290,11 @@ impl Reader<'_> {
                                 *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
+                                // One saved without a result is refreshed too.
+                                let kept = fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr);
+                                let (only, para) = (fields.nested.len() == 1, fields.para);
                                 if let Some(n) = fields.nested.pop()
-                                    && n.collect
+                                    && (n.collect || n.in_instr && kept && only && n.para == para && is_reference(&n.instr))
                                 {
                                     let at = p.len();
                                     let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
@@ -4270,7 +4272,12 @@ impl Reader<'_> {
         });
         let start = out.len();
         let (cex, cey) = match xf.filter(|_| !auto_origin) {
-            Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
+            Some(x) => {
+                // Without a size of its own the space of the group's shapes isn't scaled
+                // (measured in Word).
+                let size = |a, i: usize| Some(v(x.child("a:chExt"), a)).filter(|&s| s > 0.0).unwrap_or(outer[2 + i] * [emu.0, emu.1][i]).max(1.0);
+                (size("cx", 0), size("cy", 1))
+            }
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };
         for c in g.elements() {
@@ -4763,6 +4770,12 @@ fn eval_vml_formulas(el: &El, st: Option<&El>, adjs: &[Option<i32>; 8], w: f64, 
         vals.push(res);
     }
     vals
+}
+
+/// Whether a field refers to a bookmark's page or text.
+fn is_reference(instr: &str) -> bool {
+    let cmd = instr.split_whitespace().next().unwrap_or("");
+    cmd.eq_ignore_ascii_case("PAGEREF") || cmd.eq_ignore_ascii_case("REF")
 }
 
 /// Parses VML path parameter list where `,` separates values (omitted values are `0`) and `@N`/`#N`

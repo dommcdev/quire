@@ -9,7 +9,7 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k))?;
+    let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested))?;
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
@@ -34,7 +34,8 @@ const EAST_ASIAN: &[(&str, (u16, u16))] = &[
     ("meiryo", (2626, 1368)),
 ];
 
-/// The English name of a font documents may name in Chinese, Japanese or Korean.
+/// The name of the font Word uses for `name`: the English one of a font documents may name in
+/// Chinese, Japanese or Korean, or the font it has instead.
 pub(crate) fn english_name(name: &str) -> &str {
     match name {
         "宋体" | "新宋体" | "NSimSun" => "SimSun",
@@ -58,6 +59,10 @@ pub(crate) fn english_name(name: &str) -> &str {
         "돋움" => "Dotum",
         "굴림" => "Gulim",
         "궁서" => "Gungsuh",
+        // What Word takes for these (measured).
+        "Palatino" => "Palatino Linotype",
+        "Baskerville" => "Baskerville Old Face",
+        "MS Sans Serif" => "Microsoft Sans Serif",
         _ => name,
     }
 }
@@ -80,7 +85,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         ("century", _, _) | ("century schoolbook", false, false) => &century::REGULAR,
         // (Stand-ins with their own widths.)
         ("arial" | "pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
-        (k, b, i) => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.1[b as usize + 2 * i as usize],
+        (k, b, i) => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k)).or_else(|| crate::office_fonts::lookup(k))?.1[b as usize + 2 * i as usize],
     };
     // A symbol font's glyph may be given as the Unicode character it draws.
     let ch = if (ch as u32) > 0xFF && key.is_some_and(quire_model::symbols::is_symbol_font) { quire_model::symbols::unicode_to_symbol(key?, ch).unwrap_or(ch) } else { ch };
@@ -104,7 +109,7 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         "century" | "century schoolbook" => (2021, 442),
         k => match EAST_ASIAN.iter().find(|f| f.0 == k) {
             Some(f) => f.1,
-            None => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k))?.0,
+            None => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k)).or_else(|| crate::office_fonts::lookup(k))?.0,
         },
     };
     Some((a as f32 / 2048.0, d as f32 / 2048.0))
