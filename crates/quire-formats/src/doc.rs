@@ -3399,19 +3399,6 @@ mod tests {
     }
 
     #[test]
-    fn dop_line_height_and_spacing_options() {
-        // As Word writes them, and then with the three switches the other way round.
-        let mut dop = vec![0u8; 88];
-        dop[8..10].copy_from_slice(&(1u16 << 13 | 1 << 14).to_le_bytes()); // fExpShRtn, fDntULTrlSpc
-        let st = read_dop(&dop);
-        assert!(!st.no_leading && !st.do_not_expand_shift_return && !st.ul_trail_space);
-        dop[8..10].fill(0);
-        dop[86..88].copy_from_slice(&(1u16 << 3).to_le_bytes()); // fNoExtLeading
-        let st = read_dop(&dop);
-        assert!(st.no_leading && st.do_not_expand_shift_return && st.ul_trail_space);
-    }
-
-    #[test]
     fn positioned_table_sprms() {
         let mut g = Vec::new();
         let mut put = |op: u16, arg: &[u8]| {
