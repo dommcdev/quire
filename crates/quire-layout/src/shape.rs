@@ -1188,7 +1188,7 @@ impl Shaper {
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
                         let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics });
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -2045,7 +2045,7 @@ impl Shaper {
         if let Some(run) = self.layout.lines().next().and_then(|l| l.runs().next()) {
             let size = st.line_size;
             let font = run.font().clone();
-            let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics);
+            let m = crate::metric_override::apply_vertical(self.fonts.metrics(&font), st.metrics, st.bold, st.italic);
             out = (
                 (self.line_ascent(&m, size) + st.raise).max(0.0),
                 (m.descent * size - st.raise).max(0.0),
