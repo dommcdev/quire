@@ -2162,12 +2162,13 @@ fn mark_hyphens(text: &str, clusters: &mut [Cluster], langs: &[(std::ops::Range<
                 }
             }
             at.push(range.start + we);
-            let mut off = 0usize;
-            let mut syllables = hypher::hyphenate(&bare, lang).peekable();
-            while let Some(s) = syllables.next() {
-                off += s.len();
-                if syllables.peek().is_some()
-                    && let Some(k) = idx_of(clusters, at[off])
+            let mut points: Vec<usize> = hypher::hyphenate(&bare, lang).scan(0, |off, s| { *off += s.len(); Some(*off) }).collect();
+            points.pop();
+            if lang == hypher::Lang::English {
+                points = crate::hyphens::english(&bare, &points);
+            }
+            for off in points {
+                if let Some(k) = idx_of(clusters, at[off])
                     && k > 0
                     && clusters[k].kind == Kind::Text
                     && clusters[k - 1].kind == Kind::Text
