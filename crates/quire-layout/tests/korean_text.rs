@@ -7,7 +7,9 @@ use quire_model::*;
 fn layout(text: &str, font: &str, props: ParaProps, settings: Settings) -> (Arc<ParaLayout>, Vec<String>) {
     let mut p = Paragraph::new(text, Arc::new(CharProps { fonts: Fonts::all(font), size: Some(24), ..Default::default() }));
     p.props = props;
-    let doc = Document { body: vec![Block::para(p)], settings: settings.into(), ..Default::default() };
+    let mut doc = Document { body: vec![Block::para(p)], settings: settings.into(), ..Default::default() };
+    // As Korean documents have.
+    Arc::make_mut(&mut doc.styles).default_chars.fonts.east_asia = Some(FontRef::Name("Batang".into()));
     let out = Engine::new().layout(&doc);
     let l = out.pages[0].items.iter().find_map(|i| if let Item::Para(p) = i { Some(p.layout.clone()) } else { None }).unwrap();
     let chars: Vec<char> = text.chars().collect();
