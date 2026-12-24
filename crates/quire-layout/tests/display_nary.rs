@@ -106,7 +106,7 @@ fn display_sum_and_grown_inline_sum_match_word_metrics() {
     assert!((iy - 15.36).abs() < 0.5, "lower limit y: {iy}");
 
     // Inline sum with m:grow="1" grows to display size beside a tall operand (noBar fraction),
-    // keeping subSup limits beside it at -1.08 / +0.77 em.
+    // keeping subSup limits beside it at -1.014 / +0.828 em.
     let grow_xml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:nary><m:naryPr><m:chr m:val="∑"/><m:grow m:val="1"/></m:naryPr><m:sub><m:r><m:t>k</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:d><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n</m:t></m:r></m:num><m:den><m:r><m:t>k</m:t></m:r></m:den></m:f></m:e></m:d></m:e></m:nary></m:oMath>"#;
     let (_, _, gparts) = layout_math("Text ", grow_xml);
     let (sx, _, gsz) = gparts
@@ -125,5 +125,5 @@ fn display_sum_and_grown_inline_sum_match_word_metrics() {
         .unwrap();
     assert!(gsz > 18.0, "grown inline sum should scale above text size: {gsz}");
     assert!((nx - sx - 15.9).abs() < 0.2, "sup x beside grown sum: {}", nx - sx);
-    assert!((ny + 12.96).abs() < 0.2, "sup y beside grown sum: {ny}");
+    assert!((ny + 12.17).abs() < 0.2, "sup y beside grown sum: {ny}");
 }

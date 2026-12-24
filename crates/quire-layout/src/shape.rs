@@ -132,6 +132,8 @@ pub struct DrawStyle {
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
     /// those as they are at full size.
     pub script: u8,
+    /// Whether its font's standard ligatures are used (`w14:ligatures`).
+    pub ligatures: bool,
     /// Font effects drawn with the glyphs.
     pub fx: TextEffects,
     pub link: Option<Arc<str>>,
@@ -524,12 +526,16 @@ impl Shaper {
             // With no font or size anywhere, Word sets text in Times New Roman 10pt.
             None => "Times New Roman".to_string(),
         };
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
+        // (Having a font doesn't count where Word on another computer set the text without it.)
+        let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
-            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) => {
-                quire_model::fonts::stand_in(&name, doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name))).to_string()
+            Some((_, alt)) if !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) => {
+                let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
+                quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
             }
             _ => name,
         };
@@ -602,6 +608,8 @@ impl Shaper {
             fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             script: 0,
+            // (Letters that are spaced or scaled have none, measured in Word.)
+            ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
             fx: text_effects(&c, size),
             link: c.link.clone(),
             clear: c.clear,
@@ -1013,7 +1021,7 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern, false)), r.clone());
+                b.push(StyleProperty::FontFeatures(word_features(st.kern, uses_ligatures(st))), r.clone());
                 complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
                     StyleProperty::FontFamily(family_stack(st.family)),
@@ -1886,12 +1894,17 @@ impl Shaper {
     }
 }
 
+/// The ligatures of a stand-in for a font with other widths aren't as wide as that font's.
+fn uses_ligatures(st: &DrawStyle) -> bool {
+    st.ligatures && st.metrics.is_none()
+}
+
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
-/// ligatures unless asked (`w14:ligatures`, not modelled), but for `complex` scripts, unlike
-/// shaping engines' defaults.
-fn word_features(kern: bool, complex: bool) -> parley::FontFeatures<'static> {
+/// ligatures unless asked (`w14:ligatures`), but for complex scripts, unlike shaping engines'
+/// defaults.
+fn word_features(kern: bool, ligatures: bool) -> parley::FontFeatures<'static> {
     parley::FontFeatures::Source(
-        match (kern, complex) {
+        match (kern, ligatures) {
             (true, false) => "\"liga\" 0, \"clig\" 0",
             (false, false) => "\"kern\" 0, \"liga\" 0, \"clig\" 0",
             (true, true) => "\"liga\" 1",
@@ -1911,7 +1924,7 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
         (false, _) if matches!(st.script, 1 | 2) => parley::FontFeatures::Source(format!("\"ssty\" {}, \"liga\" 0, \"clig\" 0", st.script).into()),
-        (false, kern) => word_features(kern, false),
+        (false, kern) => word_features(kern, uses_ligatures(st)),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));
