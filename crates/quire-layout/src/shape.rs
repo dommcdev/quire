@@ -1933,8 +1933,6 @@ impl Shaper {
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let metrics = self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family));
-        // (A stand-in for Latin letters has quotes and signs too, narrow ones.)
-        let family = if metrics.is_some_and(crate::metric_override::is_east_asian_font) && self.fonts.is_installed(EAST_ASIAN_FALLBACK) { EAST_ASIAN_FALLBACK } else { family };
         Some(DrawStyle {
             family,
             metrics,
@@ -2526,9 +2524,6 @@ impl GlyphRunOut {
     }
 }
 
-/// The family of Chinese, Japanese and Korean letters the document's font lacks.
-const EAST_ASIAN_FALLBACK: &str = "Noto Sans CJK SC";
-
 /// Families tried, in order, for characters the document's font lacks (symbols, math, emoji,
 /// other scripts), as Word and browsers fall back.
 const FALLBACK: &[&str] = &[
@@ -2538,7 +2533,7 @@ const FALLBACK: &[&str] = &[
     "Noto Sans Symbols",
     "Noto Sans Symbols 2",
     "Noto Color Emoji",
-    EAST_ASIAN_FALLBACK,
+    "Noto Sans CJK SC",
     "Carlito",
 ];
 
