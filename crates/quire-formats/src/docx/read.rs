@@ -1728,7 +1728,10 @@ impl Reader<'_> {
                 "w:tblStyle" => t.style = c.val().map(Into::into),
                 "w:tblW" => t.width = read_width(c),
                 "w:jc" => t.align = c.val().map(Align::parse_ooxml),
-                "w:tblInd" => t.indent = c.int("w:w").map(|v| v as i32),
+                "w:tblInd" => {
+                    t.no_indent = c.attr("w:type").is_some_and(|k| k != "dxa");
+                    t.indent = c.int("w:w").map(|v| v as i32).filter(|_| !t.no_indent);
+                }
                 "w:tblBorders" => t.borders = Some(self.borders(c)),
                 "w:tblCellSpacing" if !matches!(c.attr("w:type"), Some("nil" | "auto")) => {
                     t.cell_spacing = Some(c.int("w:w").unwrap_or(0) as i32);

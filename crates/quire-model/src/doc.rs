@@ -1239,6 +1239,9 @@ pub struct TableProps {
     pub width: TblWidth,
     pub align: Option<Align>,
     pub indent: Option<Twips>,
+    /// Its indent isn't a length (`w:tblInd` of type `auto`, `nil` or `pct`): it starts at the
+    /// margin, whatever its style says.
+    pub no_indent: bool,
     pub borders: Option<Borders>,
     /// Cell spacing (`w:tblPr/w:tblCellSpacing`, twips; kept in `extra` verbatim).
     pub cell_spacing: Option<Twips>,

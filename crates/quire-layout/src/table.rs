@@ -716,10 +716,11 @@ fn layout_table_inner(
     // Rows carry their own alignment (`w:trPr/w:jc`, usually the same on every row), which wins
     // over the table's. The table style's count under both, its rows' first (measured in Word).
     // A table without its own `w:tblInd` takes its table style's (defaulting to 0 when a table
-    // style applies; without a table style or explicit `w:tblInd`, legacy Word does not outdent).
+    // style applies; without a table style or explicit `w:tblInd`, legacy Word does not outdent, nor
+    // one whose own is no length; measured in Word).
     // From Word 2013 on the left border is centred half its width inside the indent, and the cell
     // text starts at least that far past the border's centre (measured in Word).
-    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0));
+    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0)).filter(|_| t.props.indent.is_some() || !t.props.no_indent);
     let style_align = || {
         let of = |kind| conds.iter().rev().filter(|c| c.kind == Some(kind)).find_map(|c| c.row_align);
         let first = if look.first_row { of(CondKind::FirstRow) } else { None };
