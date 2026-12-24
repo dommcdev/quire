@@ -731,6 +731,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         Kind::PageBreak => geom.split_pg_break_and_para_mark,
         _ => false,
     });
+    // Before Word 2013 what follows an embedded object wider than its line goes on the next one: a space,
+    // and in a cell the paragraph's mark alone (measured in Word). (Columns fitted to one are as wide.)
+    let mark_after_object = geom.legacy && shaped.embedded && (geom.in_cell || n > 1) && label.is_none() && cl[0].adv > width - geom.right - geom.left - geom.first + EPS;
     // Floating objects between a page break and the paragraph's end stay on the break's line with the
     // mark (measured in Word).
     let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
@@ -1481,7 +1484,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             // text, or else whitespace before the object or what ends the line (measured in Word).
             if !geom.legacy {
                 text_nat = text_nat.max(obj_text);
-            } else if text_nat == 0.0 {
+            } else if text_nat == 0.0 && !mark_after_object {
                 text_nat = if blanks_before_obj > 0.0 {
                     blanks_before_obj
                 } else if is_last && !shaped.styles[shaped.mark_style as usize].hidden && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
@@ -1589,7 +1592,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         i = range.end.max(line_start + usize::from(range.is_empty() && line_start < n));
         if i >= n {
             // One more trailing empty line for the paragraph mark.
-            if mandatory && i == n && mark_after_break {
+            if mandatory && i == n && mark_after_break || mark_after_object && lines.len() == 1 {
                 // (A hidden mark has no line.)
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
