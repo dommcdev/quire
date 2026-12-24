@@ -233,6 +233,17 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             0x085C => c.cs_bold = Some(toggle(b)),
             0x085D => c.cs_italic = Some(toggle(b)),
             0x4A61 => c.cs_size = Some(u16_at(s.arg, 0).clamp(2, 3276)),
+            // sprmCRgLid1_80 and sprmCRgLid1
+            0x486E | 0x4874 => {
+                c.east_asian_lang = match u16_at(s.arg, 0) {
+                    0x0404 | 0x0C04 | 0x1404 => Some("zh-TW"),
+                    0x0411 => Some("ja-JP"),
+                    0x0412 => Some("ko-KR"),
+                    0x0804 | 0x1004 => Some("zh-CN"),
+                    _ => Some("en-US"),
+                }
+                .map(Into::into)
+            }
             0x485F => c.cs_lang = complex_lang(u16_at(s.arg, 0)).map(Into::into),
             0x2A3E => {
                 c.underline = Some(match b {

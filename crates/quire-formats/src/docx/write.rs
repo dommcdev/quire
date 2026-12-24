@@ -201,9 +201,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(e) = c.emphasis {
         k.push(("w:em", format!("<w:em w:val=\"{}\"/>", e.ooxml())));
     }
-    if c.lang.is_some() || c.cs_lang.is_some() {
+    if c.lang.is_some() || c.cs_lang.is_some() || c.east_asian_lang.is_some() {
         let attr = |name: &str, l: &Option<Arc<str>>| l.as_ref().map_or(String::new(), |l| format!(" w:{name}=\"{}\"", escape(l)));
-        k.push(("w:lang", format!("<w:lang{}{}/>", attr("val", &c.lang), attr("bidi", &c.cs_lang))));
+        k.push(("w:lang", format!("<w:lang{}{}{}/>", attr("val", &c.lang), attr("eastAsia", &c.east_asian_lang), attr("bidi", &c.cs_lang))));
     }
     onoff("w:rtl", c.rtl, &mut k);
     onoff("w:cs", c.complex, &mut k);

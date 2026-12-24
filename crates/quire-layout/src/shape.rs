@@ -199,17 +199,13 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
-<<<<<<< HEAD
-    /// What a space can be squeezed to before Word 2013: half its font's average character.
-    pub least: f32,
-||||||| a1471d7
-=======
     /// How much narrower a space can get for another word on its line.
     pub squeeze: f32,
->>>>>>> swarm/main
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
+    /// A mark that can hang past the end of its line, as in Chinese, Japanese and Korean text.
+    pub hangs: bool,
     pub rtl_run: Option<bool>,
     pub order: Order,
 }
@@ -657,10 +653,6 @@ impl Shaper {
         let para = input.para;
         let doc = input.doc;
         let mut styles: Vec<DrawStyle> = Vec::new();
-        // Under `w:balanceSingleByteDoubleByteWidth` spaces aren't squeezed to less than half an East Asian
-        // font's average character: the styles this goes for (measured in Word).
-        let keeps_quarter = doc.settings.balance_double_byte && doc.settings.compress_punctuation && doc.settings.compat_mode < 15;
-        let mut quarter: Vec<u16> = Vec::new();
         let mut intern = |s: DrawStyle| -> u16 {
             match styles.iter().position(|x| *x == s) {
                 Some(i) => i as u16,
@@ -777,9 +769,6 @@ impl Shaper {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
                 let latin = intern(st);
-                if keeps_quarter && c.fonts.east_asia.as_ref().is_some_and(|f| self.is_east_asian_font(doc, f)) {
-                    quarter.push(latin);
-                }
                 let complex = cs_st.map(|style| {
                     let size = style.size;
                     (intern(style), size)
@@ -1201,14 +1190,10 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
-<<<<<<< HEAD
-                            least: if ch == ' ' { adv.min(metrics.avg_width / 2.0 * size * st.scale_x) } else { adv },
-||||||| a1471d7
-=======
                             // To half the average width of the font's characters.
                             squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
->>>>>>> swarm/main
                             level: 0,
+                            hangs: false,
                             rtl_run: Some(false),
                             order: Order::Level,
                         });
@@ -1216,10 +1201,6 @@ impl Shaper {
                 }
             }
             clusters.sort_by_key(|c| c.start);
-            for c in clusters.iter_mut().filter(|c| c.kind == Kind::Space && quarter.contains(&c.style)) {
-                let st = &styles[c.style as usize];
-                c.least = c.least.max(st.size * st.scale_x / 4.0).min(c.adv);
-            }
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
                 let st = &styles[a.style as usize];
@@ -1377,6 +1358,19 @@ impl Shaper {
                 &langs,
                 doc.settings.do_not_hyphenate_caps,
             );
+        }
+        for i in 0..para.runs.len() {
+            let range = para.run_range(i);
+            if !text.get(range.clone()).is_some_and(|t| t.contains(|c| hanging_mark(c, "zh-CN"))) {
+                continue;
+            }
+            let c = doc.styles.resolve_char(style_at(range.start), &para.runs[i].props);
+            let Some(lang) = c.east_asian_lang.as_deref() else { continue };
+            for c in clusters.iter_mut().filter(|c| range.contains(&(c.start as usize)) && c.kind == Kind::Text) {
+                // (Not the full-width ones of a proportional font, narrower than that.)
+                let wide = c.adv >= styles[c.style as usize].size * styles[c.style as usize].scale_x * 0.9;
+                c.hangs = text[c.start as usize..].chars().next().is_some_and(|m| hanging_mark(m, lang) && (m.is_ascii() || wide));
+            }
         }
         // A field's result breaks across lines like text (Word): it shapes as one object per word,
         // each keeping its trailing spaces, with a break allowed before all but the first. Its East
@@ -1944,37 +1938,12 @@ impl Shaper {
         let name = self.word_name(doc, name);
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
-        let metrics = self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family));
         Some(DrawStyle {
             family,
-            metrics,
+            metrics: self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family)),
             scale_x: run_width_scale(c.scale) * font_scale,
-            // (Not with a stand-in's pairs of kana.)
-            kern: st.kern && !metrics.is_some_and(crate::metric_override::is_east_asian_font),
             ..st.clone()
         })
-    }
-
-    /// Whether text in `font` is in one for Chinese, Japanese or Korean.
-    fn is_east_asian_font(&mut self, doc: &Document, font: &FontRef) -> bool {
-        let name = match font {
-            FontRef::Name(n) => n.to_string(),
-            FontRef::Theme(t) => doc.theme.font(*t).to_string(),
-        };
-        let name = self.word_name(doc, name);
-        let name = crate::metric_override::english_name(&name);
-        let (family, _) = self.fonts.resolve_for_shaping(name);
-        name.is_empty() || self.fonts.metrics_key(name, family).is_some_and(crate::metric_override::is_east_asian_font)
-    }
-
-    /// Whether lines of any alignment are squeezed to take another word where `w:characterSpacingControl`
-    /// has it before Word 2013: only when the document's default East Asian font is one, as Word's own
-    /// default is (measured in Word).
-    pub(crate) fn squeezes(&mut self, doc: &Document) -> bool {
-        match &doc.styles.default_chars.fonts.east_asia {
-            Some(font) => self.is_east_asian_font(doc, font),
-            None => !doc.styles.defaults_xml.as_deref().is_some_and(|x| x.contains("<w:rPrDefault")),
-        }
     }
 
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
@@ -2592,6 +2561,17 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// Whether Word has the mark `ch` hang past the end of a line of text whose East Asian language is
+/// `lang` (measured).
+fn hanging_mark(ch: char, lang: &str) -> bool {
+    let full_width = matches!(ch, '、' | '。' | '，' | '．');
+    match lang.get(..2) {
+        Some("ja") => full_width || matches!(ch, ',' | '.'),
+        Some("zh" | "ko") => full_width || matches!(ch, ',' | '.' | ';' | ':' | ')' | '!' | '?' | ']' | '}') || ch == '%' && lang != "zh-TW",
+        _ => false,
+    }
 }
 
 /// Whether `ch` is in East Asian fonts and others alike, so that text hinted to be East Asian has it in

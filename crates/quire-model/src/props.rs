@@ -529,6 +529,8 @@ pub struct CharProps {
     /// w:clear`).
     pub clear: Option<[bool; 2]>,
     pub lang: Option<Arc<str>>,
+    /// The language of its Chinese, Japanese or Korean text (`w:lang/@w:eastAsia`).
+    pub east_asian_lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
     /// Moved paragraph break. Resolve with the move without adding a separate suggestion.
@@ -621,6 +623,7 @@ impl CharProps {
             link,
             clear,
             lang,
+            east_asian_lang,
             rev,
             format_change,
             extra

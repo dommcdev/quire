@@ -1110,6 +1110,7 @@ impl Engine {
         }
         let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        geom.in_cell = self.in_cell;
         geom.east_asian = match &doc.styles.default_chars.fonts.east_asia {
             Some(FontRef::Name(f)) => metric_override::chinese_or_japanese(f),
             Some(FontRef::Theme(t)) => Some(doc.theme.font(*t)).filter(|f| !f.is_empty()).is_none_or(metric_override::chinese_or_japanese),
@@ -1118,7 +1119,6 @@ impl Engine {
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;
         }
-        geom.squeeze = geom.legacy && geom.compress_punctuation && self.shaper.squeezes(doc);
         geom.char_space = grid.char_space;
         geom.line_pitch = grid.pitch;
         geom.char_grid = grid.char_pitch;

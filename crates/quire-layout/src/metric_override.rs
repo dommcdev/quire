@@ -130,10 +130,6 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     if is_hangul(ch) && key.is_some() {
         return Some(1.0);
     }
-    // These have Latin letters half as wide as Chinese ones (measured in Word).
-    if matches!(key, Some("simhei" | "kaiti" | "fangsong")) && (' '..='~').contains(&ch) {
-        return Some(0.5);
-    }
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
         ("cambria", true, false) => &cambria::BOLD,
@@ -225,12 +221,7 @@ pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>
         Some("cambria") => 0.624,
         Some("tahoma") => 0.44,
         Some("segoe ui") => 0.54,
-<<<<<<< HEAD
-        Some("simsun" | "simhei" | "kaiti" | "fangsong" | "ms gothic" | "ms mincho") => 0.5,
-||||||| a1471d7
-=======
         Some("simsun" | "ms gothic" | "ms mincho" | "simhei" | "kaiti" | "fangsong") => 0.5,
->>>>>>> swarm/main
         _ => m.avg_width,
     };
     m
