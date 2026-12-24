@@ -464,10 +464,11 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, nee
             }
             return (gap, segs);
         }
-        // Too narrow: drop below the object that ends first, but past a polygon line by line
-        // (measured in Word).
-        let next = over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min);
-        gap = if over.iter().any(|b| b.poly) { gap + step.max(1.0) } else { (next - top).max(gap + 1.0) };
+        // Too narrow: drop below the object that ends first, but past a polygon line by line, unless
+        // one across the whole width is in the way (measured in Word).
+        let across = over.iter().find(|b| !b.poly && b.left <= lo && b.right >= hi);
+        let next = across.map_or_else(|| over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min), |b| b.bottom);
+        gap = if across.is_none() && over.iter().any(|b| b.poly) { gap + step.max(1.0) } else { (next - top).max(gap + 1.0) };
     }
     (gap, vec![(lo, hi)])
 }
@@ -1606,6 +1607,14 @@ mod tests {
         let retried = eng.para_layout_wrapped(&doc, &p, 180.0, None, None, &[band(50.0)]);
         assert_eq!(retried.advs, direct.advs);
         assert_eq!(retried.xs, direct.xs);
+    }
+
+    /// A line goes on right below an object across the whole width, also with a polygon beside it.
+    #[test]
+    fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
+        let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false };
+        let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true };
+        assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0, 480.0, 0.0), (53.7, vec![(0.0, 480.0)]));
     }
 
     #[test]
