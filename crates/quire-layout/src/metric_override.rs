@@ -30,9 +30,13 @@ const EAST_ASIAN: &[(&str, (u16, u16))] = &[
     ("dengxian light", (2572, 90)),
     ("fangsong", (2067, 595)),
     ("gulim", (2067, 595)),
-    ("gungsuh", (2638, 24)),
     ("meiryo", (2626, 1368)),
 ];
+
+/// Whether the font of this key is one for Chinese, Japanese or Korean.
+pub(crate) fn is_east_asian_font(key: &str) -> bool {
+    EAST_ASIAN.iter().any(|f| f.0 == key) || matches!(key, "simsun" | "pmingliu" | "microsoft yahei" | "microsoft jhenghei" | "ms gothic" | "ms mincho" | "yu gothic" | "malgun gothic")
+}
 
 /// The name of the font Word uses for `name`: the English one of a font documents may name in
 /// Chinese, Japanese or Korean, or the font it has instead.
@@ -58,10 +62,10 @@ pub(crate) fn english_name(name: &str) -> &str {
         "바탕" | "바탕체" | "BatangChe" => "Batang",
         "돋움" => "Dotum",
         "굴림" | "굴림체" | "GulimChe" => "Gulim",
-        "궁서" => "Gungsuh",
         // What Word takes for these (measured).
         "Palatino" => "Palatino Linotype",
         "Baskerville" => "Baskerville Old Face",
+        "Gungsuh" | "궁서" => "Malgun Gothic",
         "MS Sans Serif" => "Microsoft Sans Serif",
         _ => name,
     }
@@ -73,10 +77,25 @@ pub(crate) fn is_separator(ch: char) -> bool {
     matches!(ch, '\u{2028}' | '\u{2029}')
 }
 
+/// The key for a font of letters like Latin ones only: what Word has for Hangul in it is as wide as ever.
+pub(crate) fn western(family: &str) -> Option<&'static str> {
+    use quire_model::fonts::{SUBSTITUTES, word_font};
+    (word_font(family) || SUBSTITUTES.iter().any(|(n, s)| n.eq_ignore_ascii_case(family) || s.contains(&family))).then_some("western")
+}
+
+/// Hangul syllables and the letters they're made of.
+pub(crate) fn is_hangul(ch: char) -> bool {
+    matches!(ch, '\u{3131}'..='\u{318E}' | '\u{AC00}'..='\u{D7A3}')
+}
+
 /// The requested font's advance (em) for `ch` in the given face.
 pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: char) -> Option<f32> {
     if is_separator(ch) {
         return Some(0.5);
+    }
+    // A Hangul syllable is an em wide in all of Word's fonts, unlike in Noto's (measured in Word).
+    if is_hangul(ch) && key.is_some() {
+        return Some(1.0);
     }
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
