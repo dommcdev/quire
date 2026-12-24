@@ -8,6 +8,7 @@ use parley::style::{FontFamily, FontFamilyName, FontStyle, FontWeight, StyleProp
 use parley::{Layout, LayoutContext};
 use quire_model::*;
 
+use crate::metric_override::private_box;
 use crate::fonts::{FontSystem, LineMetrics};
 use crate::metric_override::is_separator;
 
@@ -1012,6 +1013,16 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
+        if text.contains(is_private) {
+            for (r, rr) in &segs {
+                let st = &styles[rr.style as usize];
+                for (i, c) in text[r.clone()].char_indices() {
+                    if private_box(st.metrics, st.family, c).is_some() {
+                        shape_text.replace_range(r.start + i..r.start + i + c.len_utf8(), "■");
+                    }
+                }
+            }
+        }
         let mut clusters: Vec<Cluster> = Vec::with_capacity(text.len());
         let mut outlines = rustc_hash::FxHashMap::default();
         if !shape_text.is_empty() {
@@ -1086,6 +1097,8 @@ impl Shaper {
                         }
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
+                        } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
+                            (missing.adv * size + st.letter_spacing) * st.scale_x
                         } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
                             // A stand-in font drawn at the requested font's widths.
                             (em * size + st.letter_spacing) * st.scale_x
@@ -1130,14 +1143,25 @@ impl Shaper {
             }
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
-            let Some(ink) = letter.chars().next().filter(|_| plain).and_then(|ch| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
+            let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
+            let missing = private_box(st.metrics, st.family, ch);
+            // (The middle of the box's line.)
+            let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
+            let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
             let mut st = st.clone();
             let (size, scale) = (st.size, st.scale_x);
+            let letter = if let Some(m) = missing {
+                st.fx.fill = Some(quire_model::TextFill { color: st.color, alpha: 0.0, gradient: None });
+                st.fx.stroke = Some(OutlineStroke { width: m.line * size, color: None, alpha: 1.0, gradient: None, pen: TextPen { join: quire_model::PenEnd::Sharp, ..Default::default() } });
+                "■"
+            } else {
+                letter
+            };
             let [l, r, t, b] = ink.map(|v| v * size);
             st.fitted = Some(self.fit_ink(letter, &mut st, [l * scale, r * scale, t, b]));
             styles.push(st);
             let own = styles.len() as u16 - 1;
-            fitted.push((c.style, letter, own));
+            fitted.push((c.style, &text[c.start as usize..c.end as usize], own));
             c.style = own;
         }
         if self.vertical {
@@ -1350,6 +1374,7 @@ impl Shaper {
         }
         let mut shape_text = text.to_owned();
         nb_hyphens(&mut shape_text);
+        private_boxes(&mut shape_text, st);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1405,6 +1430,7 @@ impl Shaper {
         }
         let mut shape_text = text.to_owned();
         nb_hyphens(&mut shape_text);
+        private_boxes(&mut shape_text, st);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1963,6 +1989,17 @@ fn nb_hyphens(s: &mut String) {
     }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
+    }
+}
+
+fn is_private(c: char) -> bool {
+    ('\u{E000}'..='\u{F8FF}').contains(&c)
+}
+
+/// Private-use characters that are drawn as a box are one of the same bytes, with an outline.
+fn private_boxes(s: &mut String, st: &DrawStyle) {
+    if s.contains(is_private) {
+        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some() { '■' } else { c }).collect();
     }
 }
 

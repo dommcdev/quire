@@ -105,6 +105,35 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em)
 }
 
+/// The box a font of Word's draws for a letter it lacks: its advance, where its sides, top and bottom
+/// are above the baseline, and its line (em).
+pub(crate) struct MissingBox {
+    pub adv: f32,
+    pub ink: [f32; 4],
+    pub line: f32,
+}
+
+/// What Word draws for a private-use character `c` in the font of this key or family: the font's box
+/// for what it lacks, never another font's letter for it (measured in Word). `None` if it isn't one,
+/// or the font's box isn't known.
+pub(crate) fn private_box(key: Option<&str>, family: &str, c: char) -> Option<MissingBox> {
+    if !('\u{E000}'..='\u{F8FF}').contains(&c) {
+        return None;
+    }
+    let known = |f: &str| {
+        let (adv, l, r, top, line) = match f.to_ascii_lowercase().as_str() {
+            "times new roman" | "liberation serif" | "tinos" => (0.7778, 0.1387, 0.6387, 0.625, 0.0156),
+            "arial" | "liberation sans" | "arimo" => (0.75, 0.125, 0.625, 0.625, 0.0156),
+            "courier new" | "liberation mono" | "cousine" => (0.6001, 0.05, 0.55, 0.625, 0.0156),
+            "georgia" | "verdana" | "tahoma" => (1.0, 0.125, 0.875, 0.75, 0.0625),
+            "segoe ui" => (0.6455, 0.081, 0.564, 0.683, 0.072),
+            _ => return None,
+        };
+        Some(MissingBox { adv, ink: [l, r, top, 0.0], line })
+    };
+    known(key.unwrap_or(family))
+}
+
 /// The requested font's Word ascent and descent (em).
 pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
     let (a, d) = match key? {
