@@ -110,6 +110,11 @@ const DOWNLOADED: &[&str] = &[
     "vrinda", "work sans",
 ];
 
+/// Fonts Word lacks whose stand-in goes by their name wherever the font table lists them as East Asian
+/// (lowercase; measured in Word).
+const EAST_ASIAN_STAND_INS: &[(&str, &str)] =
+    &[("dfkai-sb", "Microsoft YaHei"), ("华文中宋", "Microsoft YaHei"), ("华文细黑", "Microsoft YaHei"), ("mincho", "MS Mincho")];
+
 /// How the names begin whose [`STAND_INS`] come before what the font has letters for.
 const FIRM: [&str; 4] = ["arial", "courier", "skia", "ms sans serif"];
 
@@ -217,7 +222,8 @@ pub fn signed_stand_in(name: &str, listed: Option<&crate::ListedFont>, signature
     // (Greek, Turkish, Baltic, Cyrillic and Central European ones have no stand-ins of their own.)
     let signed = || if matches!(charset, 0xA1 | 0xA2 | 0xBA | 0xCC | 0xEE) { None } else { by_signature(signature, roman) };
     let listed = by_charset(charset, roman);
-    listed.filter(|_| matches!(charset, 0x80..=0x88)).or_else(firm).or(listed).or_else(signed).or_else(by_name).unwrap_or(if roman { "Cambria" } else { "Calibri" })
+    let east = listed.map(|font| EAST_ASIAN_STAND_INS.iter().find(|(n, _)| *n == lower).map_or(font, |(_, s)| *s));
+    east.filter(|_| matches!(charset, 0x80..=0x88)).or_else(firm).or(listed).or_else(signed).or_else(by_name).unwrap_or(if roman { "Cambria" } else { "Calibri" })
 }
 
 /// Metric-compatible (or closest) substitutes for common document fonts, tried in order.

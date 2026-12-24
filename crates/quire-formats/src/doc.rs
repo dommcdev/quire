@@ -264,13 +264,16 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
                     _ => VertAlign::Baseline,
                 })
             }
-            0x4A4F | 0x4A51 => {
+            // sprmCRgFtc0, 1 and 2 and sprmCFtcBi: the font of ASCII, East Asian, other and complex script text.
+            0x4A4F | 0x4A50 | 0x4A51 | 0x4A5E => {
                 if let Some(f) = fonts.get(u16_at(s.arg, 0) as usize) {
-                    let mut fs = Fonts::all(f);
-                    if s.op == 0x4A51 {
-                        fs = Fonts { cs: fs.cs, ..c.fonts.clone() };
-                    }
-                    c.fonts = fs;
+                    let slot = match s.op {
+                        0x4A4F => &mut c.fonts.ascii,
+                        0x4A50 => &mut c.fonts.east_asia,
+                        0x4A51 => &mut c.fonts.h_ansi,
+                        _ => &mut c.fonts.cs,
+                    };
+                    *slot = Some(FontRef::Name(f.as_str().into()));
                 }
             }
             0x2A0C => c.highlight = Some(if b == 0 { Highlight::None } else { Highlight::Rgb(Rgb(ICO[(b as usize).min(16)])) }),
@@ -911,12 +914,13 @@ fn style_toggle(styles: &[Option<StyleDef>], istd: u16, op: u16, on: bool, depth
     sprms(&d.chpx).iter().filter(|s| s.op == op).fold(on, |on, s| toggled(s.arg.first().copied().unwrap_or(0), on))
 }
 
-fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
+/// The styles, and the default fonts (in the font table) of ASCII, East Asian, other and complex script text.
+fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, [Option<u16>; 4]) {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let cb_stshi = u16_at(b, 0) as usize;
     let cstd = u16_at(b, 2) as usize;
     let cb_base = u16_at(b, 4) as usize;
-    let default_ftc = u16_at(b, 14);
+    let default_ftc = [14, 16, 18, 20].map(|o| (o + 2 <= 2 + cb_stshi).then(|| u16_at(b, o)));
     let mut out = Vec::with_capacity(cstd);
     let mut o = 2 + cb_stshi;
     for _ in 0..cstd {
@@ -2643,9 +2647,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
     let mut default_chars = CharProps { size: Some(20), ..Default::default() };
-    if let Some(f) = fonts.get(default_ftc as usize) {
-        default_chars.fonts = Fonts::all(f);
-    }
+    let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|ftc| Some(FontRef::Name(fonts.get(ftc? as usize)?.as_str().into())));
+    default_chars.fonts = Fonts { ascii, h_ansi, east_asia, cs };
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
     for (i, d) in std_defs.iter().enumerate() {

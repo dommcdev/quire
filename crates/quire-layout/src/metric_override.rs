@@ -29,8 +29,8 @@ const EAST_ASIAN: &[(&str, (u16, u16))] = &[
     ("yu gothic light", (2412, 1014)),
     ("dengxian", (1974, 803)),
     ("dengxian light", (2572, 90)),
-    ("fangsong", (2572, 90)),
-    ("gulim", (2638, 24)),
+    ("fangsong", (2067, 595)),
+    ("gulim", (2067, 595)),
     ("gungsuh", (2638, 24)),
     ("meiryo", (2626, 1368)),
 ];
