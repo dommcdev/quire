@@ -2061,6 +2061,13 @@ pub struct EmbeddedFont {
     pub data: Arc<[u8]>,
 }
 
+/// What a font has letters for (`w:sig`): OpenType's bits for Unicode ranges and code pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontSignature {
+    pub ranges: u128,
+    pub pages: u32,
+}
+
 /// A font table's entry (`w:font`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedFont {
@@ -2102,6 +2109,8 @@ pub struct Document {
     /// The fonts the font table lists, which tells what Word sets their text in when it doesn't
     /// have them (see [`fonts::stand_in`]).
     pub listed_fonts: Arc<Vec<ListedFont>>,
+    /// What the font table's fonts have letters for, by name.
+    pub font_signatures: Arc<Vec<(Arc<str>, FontSignature)>>,
     pub preserved: Arc<Preserved>,
     pub title: Option<Arc<str>>,
     /// Bumped whenever styles, numbering, theme or settings change: layout caches key on it.
@@ -2139,6 +2148,7 @@ impl Default for Document {
             embedded_fonts: Arc::default(),
             font_alts: Arc::default(),
             listed_fonts: Arc::default(),
+            font_signatures: Arc::default(),
             preserved: Arc::default(),
             title: None,
             styles_rev: next_rev(),

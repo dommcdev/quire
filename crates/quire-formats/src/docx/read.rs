@@ -327,6 +327,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             Some(ListedFont { name: f.attr("w:name")?.into(), roman: f.child("w:family").and_then(|x| x.val()) == Some("roman"), charset })
         };
         doc.listed_fonts = Arc::new(ft.children_named("w:font").filter_map(listed).collect());
+        let signed = |f: &El| {
+            let sig = f.child("w:sig")?;
+            let bits = |name: &str| sig.attr(name).and_then(|v| u32::from_str_radix(v, 16).ok()).unwrap_or(0);
+            let ranges = ["w:usb3", "w:usb2", "w:usb1", "w:usb0"].iter().fold(0, |all, name| all << 32 | bits(name) as u128);
+            Some((f.attr("w:name")?.into(), FontSignature { ranges, pages: bits("w:csb0") }))
+        };
+        doc.font_signatures = Arc::new(ft.children_named("w:font").filter_map(signed).collect());
         let fonts = read_embedded_fonts(&pkg, &ft_path, &ft);
         if !fonts.is_empty() {
             doc.embedded_fonts = Arc::new(fonts);

@@ -524,12 +524,16 @@ impl Shaper {
             // With no font or size anywhere, Word sets text in Times New Roman 10pt.
             None => "Times New Roman".to_string(),
         };
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
+        // (Having a font doesn't count where Word on another computer set the text without it.)
+        let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
-            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && !self.fonts.is_installed(&name) => {
-                quire_model::fonts::stand_in(&name, doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name))).to_string()
+            Some((_, alt)) if !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) => {
+                let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
+                quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
             }
             _ => name,
         };

@@ -110,6 +110,85 @@ const DOWNLOADED: &[&str] = &[
     "vrinda", "work sans",
 ];
 
+/// How the names begin whose [`STAND_INS`] come before what the font has letters for.
+const FIRM: [&str; 4] = ["arial", "courier", "skia", "ms sans serif"];
+
+/// The stand-ins for fonts with letters of a Unicode range (OpenType's bit), roman ones and others.
+const BY_RANGE: &[(u8, &str, &str)] = &[
+    (8, "Segoe UI Historic", "Segoe UI Historic"),
+    (10, "Sylfaen", "Sylfaen"),
+    (12, "Ebrima", "Ebrima"),
+    (14, "Ebrima", "Ebrima"),
+    (15, "Kokila", "Mangal"),
+    (16, "Shonar Bangla", "Shonar Bangla"),
+    (17, "Raavi", "Raavi"),
+    (18, "Shruti", "Shruti"),
+    (19, "Kalinga", "Kalinga"),
+    (20, "Vijaya", "Vijaya"),
+    (21, "Microsoft New Tai Lue", "Microsoft New Tai Lue"),
+    (22, "Tunga", "Tunga"),
+    (23, "Kartika", "Kartika"),
+    (25, "DokChampa", "DokChampa"),
+    (26, "Sylfaen", "Sylfaen"),
+    (51, "MingLiU", "Microsoft JhengHei"),
+    (53, "Microsoft PhagsPa", "Microsoft PhagsPa"),
+    (70, "Microsoft Himalaya", "Microsoft Himalaya"),
+    (71, "Segoe UI Historic", "Segoe UI Historic"),
+    (72, "MV Boli", "MV Boli"),
+    (73, "Iskoola Pota", "Iskoola Pota"),
+    (74, "Myanmar Text", "Myanmar Text"),
+    (75, "Nyala", "Nyala"),
+    (76, "Plantagenet Cherokee", "Gadugi"),
+    (77, "Gadugi", "Gadugi"),
+    (78, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (79, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (80, "DaunPenh", "Khmer UI"),
+    (81, "Mongolian Baiti", "Mongolian Baiti"),
+    (82, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (83, "Microsoft Yi Baiti", "Microsoft Yi Baiti"),
+    (85, "Segoe UI Historic", "Segoe UI Historic"),
+    (86, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (87, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (94, "Microsoft Tai Le", "Microsoft Tai Le"),
+    (95, "Microsoft New Tai Lue", "Microsoft New Tai Lue"),
+    (96, "Leelawadee UI", "Leelawadee UI"),
+    (97, "Segoe UI Symbol", "Segoe UI Symbol"),
+    (98, "Ebrima", "Ebrima"),
+    (106, "Ebrima", "Ebrima"),
+    (114, "Nirmala UI", "Nirmala UI"),
+];
+
+/// The stand-in for a font by what it has `signature`'s letters for, if that tells one (measured in
+/// Word): East Asian code pages, then Hebrew, Arabic and Thai ones unless it has all European ones
+/// too, then its first Unicode range that isn't common.
+fn by_signature(signature: crate::FontSignature, roman: bool) -> Option<&'static str> {
+    let page = |bit: u32| signature.pages & (1 << bit) != 0;
+    let mut pages: Vec<(u32, u8)> = vec![(17, 0x80), (19, 0x81), (20, 0x88), (18, 0x86)];
+    if !(1..=4).all(page) {
+        pages.extend([(5, 0xB1), (6, 0xB2), (16, 0xDE)]);
+    }
+    match pages.iter().find(|(bit, _)| page(*bit)) {
+        Some((_, charset)) => by_charset(*charset, roman),
+        None => BY_RANGE.iter().find(|(bit, ..)| signature.ranges & (1 << bit) != 0).map(|(_, serif, sans)| if roman { *serif } else { *sans }),
+    }
+}
+
+/// The stand-in for fonts of a Windows character set.
+fn by_charset(charset: u8, roman: bool) -> Option<&'static str> {
+    let (serif, sans) = match charset {
+        0x80 => ("Yu Gothic", "Yu Gothic"),
+        0x81 => ("Batang", "Malgun Gothic"),
+        0x86 => ("SimSun", "Microsoft YaHei"),
+        0x88 => ("PMingLiU", "Microsoft JhengHei"),
+        0xA3 => ("Arial", "Arial"),
+        0xB1 => ("Times New Roman", "Arial"),
+        0xB2 => ("Sakkal Majalla", "Arial"),
+        0xDE => ("Angsana New", "Browallia New"),
+        _ => return None,
+    };
+    Some(if roman { serif } else { sans })
+}
+
 /// Whether Word downloads `name` when text in a document is in it, and otherwise doesn't have it.
 pub fn downloaded(name: &str) -> bool {
     DOWNLOADED.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
@@ -124,27 +203,21 @@ pub fn word_font(name: &str) -> bool {
 /// the font table lists it with, by how the name begins, or by the listed family. Fonts that
 /// aren't listed count as roman ones.
 pub fn stand_in(name: &str, listed: Option<&crate::ListedFont>) -> &'static str {
+    signed_stand_in(name, listed, Default::default())
+}
+
+/// [`stand_in`] for a font with letters for what `signature` says, which tells its stand-in rather
+/// than most names do.
+pub fn signed_stand_in(name: &str, listed: Option<&crate::ListedFont>, signature: crate::FontSignature) -> &'static str {
     let roman = listed.is_none_or(|f| f.roman);
-    let pick = |serif, sans| if roman { serif } else { sans };
     let charset = listed.map_or(0, |f| f.charset);
-    match charset {
-        0x80 => return "Yu Gothic",
-        0x81 => return pick("Batang", "Malgun Gothic"),
-        0x86 => return pick("SimSun", "Microsoft YaHei"),
-        0x88 => return pick("PMingLiU", "Microsoft JhengHei"),
-        _ => {}
-    }
     let lower = name.trim().to_ascii_lowercase();
-    if let Some((_, s)) = STAND_INS.iter().find(|(n, _)| lower.starts_with(n)) {
-        return s;
-    }
-    match charset {
-        0xA3 => "Arial",
-        0xB1 => pick("Times New Roman", "Arial"),
-        0xB2 => pick("Calibri", "Arial"),
-        0xDE => pick("Angsana New", "Browallia New"),
-        _ => pick("Cambria", "Calibri"),
-    }
+    let by_name = || STAND_INS.iter().find(|(n, _)| lower.starts_with(n)).map(|(_, s)| *s);
+    let firm = || FIRM.iter().any(|n| lower.starts_with(n)).then(by_name).flatten();
+    // (Greek, Turkish, Baltic, Cyrillic and Central European ones have no stand-ins of their own.)
+    let signed = || if matches!(charset, 0xA1 | 0xA2 | 0xBA | 0xCC | 0xEE) { None } else { by_signature(signature, roman) };
+    let listed = by_charset(charset, roman);
+    listed.filter(|_| matches!(charset, 0x80..=0x88)).or_else(firm).or(listed).or_else(signed).or_else(by_name).unwrap_or(if roman { "Cambria" } else { "Calibri" })
 }
 
 /// Metric-compatible (or closest) substitutes for common document fonts, tried in order.
@@ -188,6 +261,7 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("verdana", &["DejaVu Sans", "Liberation Sans"]),
     ("georgia", &["Gelasio", "Liberation Serif"]),
     ("mongolian baiti", &["Liberation Serif"]),
+    ("sylfaen", &["Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
     (
         "book antiqua",
