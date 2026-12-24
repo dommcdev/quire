@@ -533,6 +533,7 @@ impl Shaper {
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            _ if let Some(own) = self.missing_east_asian(doc, &name) => own,
             Some((_, alt)) if !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
             _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) => {
                 let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
@@ -1775,6 +1776,22 @@ impl Shaper {
         }
     }
 
+    /// What Word sets text in for the East Asian font `name` when it doesn't have it: the font table's
+    /// alternative if it has that, else by the character set it's listed with.
+    fn missing_east_asian(&mut self, doc: &Document, name: &str) -> Option<String> {
+        use quire_model::fonts;
+        if self.fonts.word_has(name) || fonts::word_font(name) || self.fonts.is_installed(name) {
+            return None;
+        }
+        if let Some(firm) = fonts::firm_east_asian(name) {
+            return Some(firm.into());
+        }
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(name));
+        let own = fonts::east_asian_stand_in(name, listed)?;
+        let alt = doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, a)| a.to_string());
+        Some(alt.filter(|a| self.fonts.word_has(a) && !matches!(crate::metric_override::english_name(a), "Arial")).unwrap_or_else(|| own.into()))
+    }
+
     /// The style of the Chinese, Japanese and Korean text of a run in `st` with the resolved
     /// properties `c`, if it has a font for it.
     pub(crate) fn east_asian_style(&mut self, doc: &Document, c: &CharProps, st: &DrawStyle) -> Option<DrawStyle> {
@@ -1785,6 +1802,7 @@ impl Shaper {
         if name.is_empty() {
             return None;
         }
+        let name = self.missing_east_asian(doc, &name).unwrap_or(name);
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         Some(DrawStyle {
