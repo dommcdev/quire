@@ -43,6 +43,8 @@ pub struct ParaGeom {
     /// How much of its width a justified line's text may take before it's stretched
     /// ([`Align::fill`]).
     pub fill: f32,
+    /// Justified lines are stretched by lengthening Arabic letters' joins.
+    pub kashida: bool,
     pub split_pg_break_and_para_mark: bool,
     /// Laid out as before Word 2013.
     pub legacy: bool,
@@ -116,6 +118,7 @@ impl ParaGeom {
         let mut geom = ParaGeom {
             align: if align.fill().is_some() { Align::Justify } else { align },
             fill: align.fill().unwrap_or(1.0),
+            kashida: matches!(align, Align::LowKashida | Align::MediumKashida | Align::HighKashida),
             left: pt(p.indent_left.unwrap_or(0)),
             right: pt(p.indent_right.unwrap_or(0)),
             first: pt(p.indent_first.unwrap_or(0)),
@@ -255,7 +258,14 @@ pub struct Frag {
 impl Frag {
     /// Its text, for renderers to shape.
     pub fn text<'a>(&self, shaped: &'a Shaped) -> std::borrow::Cow<'a, str> {
-        crate::bidi::drawn(&shaped.text[self.bytes.start as usize..self.bytes.end as usize], self.rtl)
+        let (a, b) = (self.bytes.start as usize, self.bytes.end as usize);
+        let text = crate::bidi::drawn(&shaped.text[a..b], self.rtl);
+        // Letters keep their joined forms where it's cut.
+        let cut = |at: usize| if self.rtl && crate::kashida::joined(&shaped.text, at) { "\u{200D}" } else { "" };
+        match (cut(a), cut(b)) {
+            ("", "") => text,
+            (before, after) => format!("{before}{text}{after}").into(),
+        }
     }
 }
 
@@ -1184,7 +1194,22 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 // The room between scripts stretches as spaces do (measured in Word).
                 let gap = |k: usize| free > 0.0 && k < content_end && script_gap(k, after_tab) > 0.0;
                 let gaps = (after_tab..content_end).filter(|&k| gap(k)).count();
-                if spaces + gaps > 0 {
+                let kashidas = (geom.kashida && free > 0.0).then(|| crate::kashida::spread(&shaped, cl, after_tab..content_end, |k| cl[k].kind == Kind::Space || gap(k), free, geom.legacy)).flatten();
+                if let Some(more) = kashidas {
+                    let mut add = 0.0;
+                    for k in after_tab..s_end {
+                        let more = more.get(k - after_tab).copied().unwrap_or(0.0);
+                        if gap(k) {
+                            add += more;
+                            xs[k] += add;
+                            continue;
+                        }
+                        xs[k] += add;
+                        advs[k] += more;
+                        add += more;
+                    }
+                    seg_right += add;
+                } else if spaces + gaps > 0 {
                     let per = free / (spaces + gaps) as f32;
                     let mut add = 0.0;
                     for k in after_tab..s_end {
@@ -1952,7 +1977,17 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 && c.kind == Kind::Space
                 && shaped.styles[c.style as usize].underline != Underline::None
                 && shaped.styles[c.style as usize].highlight.is_none();
+            // A lengthened join is right of its letter, with tatweels in it.
+            let kashida = c.kind == Kind::Text && c.is_rtl() && advs[k] > c.adv + 0.01 && !style_hidden && crate::kashida::joined(&shaped.text, c.start as usize);
+            if kashida {
+                frags.extend(cur.take());
+                let w = advs[k] - c.adv;
+                for x in crate::kashida::tatweels(&shaped.styles[c.style as usize], w) {
+                    leaders.push(TabLeaderPlace { line: li as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
+                }
+            }
             let breaks_frag = match c.kind {
+                Kind::Text if kashida => shaped.styles[c.style as usize].fitted.is_some(),
                 Kind::Text | Kind::Space => (advs[k] - c.adv).abs() > 0.01 || shaped.styles[c.style as usize].fitted.is_some(),
                 _ => true,
             };

@@ -313,7 +313,8 @@ impl Ctx<'_> {
                     .iter()
                     .map(|(id, _, y, adv, r)| KrillaGlyph {
                         glyph_id: GlyphId::new(*id),
-                        text_range: r.clone(),
+                        // (A lengthened join's tatweels stand for no text.)
+                        text_range: if text == "\u{640}" { 0..0 } else { r.clone() },
                         x_advance: adv / size,
                         x_offset: 0.0,
                         y_offset: -y / size,

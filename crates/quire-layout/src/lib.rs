@@ -9,6 +9,7 @@ mod font_kerns;
 pub mod fonts;
 mod bidi;
 mod flow;
+mod kashida;
 mod linked;
 pub mod geom;
 pub mod halo;

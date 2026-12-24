@@ -500,7 +500,26 @@ impl Frame {
 }
 
 fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
+    apply_styled_pap(p, g, settings, false);
+}
+
+/// Whether a style's paragraphs run right to left, by itself or those it's based on.
+fn style_bidi(defs: &[Option<StyleDef>], mut istd: u16) -> bool {
+    for _ in 0..defs.len() {
+        let Some(Some(d)) = defs.get(istd as usize) else { break };
+        if let Some(s) = sprms(&d.papx).iter().rev().find(|s| s.op == 0x2441) {
+            return s.arg.first().is_some_and(|&b| b != 0);
+        }
+        istd = d.base;
+    }
+    false
+}
+
+/// `bidi`: whether the style it's in runs right to left.
+fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
     let mut physical_align = false;
+    // The indents given by the page's sides, and by the text's.
+    let (mut sides, mut ends) = ([None; 2], [None; 2]);
     for s in sprms(g) {
         let b = s.arg.first().copied().unwrap_or(0);
         let w = i16_at(s.arg, 0) as i32;
@@ -520,8 +539,10 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             }
             0x2441 => p.props.bidi = Some(b != 0),
             0x2447 => p.props.snap_to_grid = Some(b != 0), // sprmPFUsePgsuSettings
-            0x840F | 0x845E => p.props.indent_left = Some(w),
-            0x840E | 0x845D => p.props.indent_right = Some(w),
+            0x840F => sides[0] = Some(w),
+            0x840E => sides[1] = Some(w),
+            0x845E => ends[0] = Some(w),
+            0x845D => ends[1] = Some(w),
             0x8411 | 0x8460 => p.props.indent_first = Some(w),
             // sprmPDxcRight, sprmPDxcLeft, sprmPDxcLeft1: in hundredths of a character.
             0x4455 => p.props.indent_right_chars = Some(w),
@@ -861,9 +882,15 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
     }
     // sprmPJc80 specifies a physical edge, unlike the direction-relative sprmPJc.
     // sprmPFBiDi can follow it in the same property list.
-    if physical_align && p.props.bidi == Some(true) {
+    let bidi = p.props.bidi.unwrap_or(bidi);
+    if physical_align && bidi {
         p.props.align = p.props.align.map(|a| a.mirrored(true));
     }
+    if bidi {
+        sides.reverse();
+    }
+    p.props.indent_left = ends[0].or(sides[0]).or(p.props.indent_left);
+    p.props.indent_right = ends[1].or(sides[1]).or(p.props.indent_right);
 }
 
 /// FC-keyed formatting runs from an FKP table (`PlcBteChpx` / `PlcBtePapx`).
@@ -1800,14 +1827,15 @@ impl Ctx<'_> {
         let mut p = Pap::default();
         if let Some(r) = self.papx.at(fc) {
             p.istd = r.3;
-            apply_pap(&mut p, &r.2, &self.xml_doc.settings);
+            let bidi = style_bidi(&self.styles, r.3);
+            apply_styled_pap(&mut p, &r.2, &self.xml_doc.settings, bidi);
             // sprmPHugePapx: the paragraph's (typically a table row's) properties are too big
             // for the FKP and live in the Data stream as a length-prefixed grpprl.
             if let Some(h) = sprms(&r.2).iter().find(|s| s.op == 0x6646) {
                 let at = u32_at(h.arg, 0) as usize;
                 let cb = u16_at(self.pics.data, at) as usize;
                 if let Some(g) = self.pics.data.get(at + 2..at + 2 + cb) {
-                    apply_pap(&mut p, g, &self.xml_doc.settings);
+                    apply_styled_pap(&mut p, g, &self.xml_doc.settings, bidi);
                 }
             }
         }
@@ -2856,7 +2884,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         st.based_on = style_ids.get(d.base as usize).cloned().flatten().filter(|_| d.base != 0x0FFF).map(Into::into);
         st.next = style_ids.get(d.next as usize).cloned().flatten().map(Into::into);
         let mut pap = Pap::default();
-        apply_pap(&mut pap, &d.papx, &doc.settings);
+        apply_styled_pap(&mut pap, &d.papx, &doc.settings, style_bidi(&std_defs, i as u16));
         if sprms(&d.papx).iter().any(|s| s.op == 0x260A) {
             levels.insert(st.id.clone(), pap.ilvl);
         }
@@ -3033,6 +3061,21 @@ mod tests {
 
     /// A floating shape aligned horizontally (OfficeArt `posh`) sits by that alignment, not its
     /// FSPA's left, which Word leaves at 0; its FSPA keeps its vertical place.
+    #[test]
+    fn old_indents_are_the_pages_sides() {
+        // sprmPDxaRight80, sprmPDxaLeft80 and sprmPDxaLeft (measured in Word).
+        let mut g = Vec::new();
+        for (op, w) in [(0x840Eu16, 180i16), (0x840F, 40), (0x845E, 200)] {
+            g.extend_from_slice(&op.to_le_bytes());
+            g.extend_from_slice(&w.to_le_bytes());
+        }
+        for (bidi, indents) in [(false, (200, 180)), (true, (200, 40))] {
+            let mut p = Pap::default();
+            apply_styled_pap(&mut p, &g, &Settings::default(), bidi);
+            assert_eq!((p.props.indent_left, p.props.indent_right), (Some(indents.0), Some(indents.1)));
+        }
+    }
+
     #[test]
     fn officeart_horizontal_alignment() {
         let spa = Fspa { spid: 1, left: 0, top: 648, right: 960, bottom: 1728, flags: 0x4c };

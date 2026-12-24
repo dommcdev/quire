@@ -1502,6 +1502,10 @@ impl Shaper {
                         continue;
                     }
                     let r = char_range(text, r);
+                    // (Nor does what joins letters to those beside the text.)
+                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" {
+                        continue;
+                    }
                     let before = glyphs.len();
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
@@ -2563,7 +2567,7 @@ fn is_complex_script(ch: char) -> bool {
 }
 
 /// Where the numbers of a right-to-left run are, with the separators in them, and after its first
-/// letter the signs beside them. Digits after Latin letters are part of their word.
+/// letter the signs beside them, unless that's Arabic (measured in Word). Digits after Latin letters are part of their word.
 fn numbers(text: &str) -> Vec<std::ops::Range<usize>> {
     let b = text.as_bytes();
     let sign = |c: char| matches!(c, '#' | '$' | '%' | '¢'..='¥' | '°' | '±' | '\u{2030}'..='\u{2034}' | '\u{20A0}'..='\u{20CF}');
@@ -2587,7 +2591,7 @@ fn numbers(text: &str) -> Vec<std::ops::Range<usize>> {
                 }
             }
         } else if c.is_alphabetic() {
-            (letters, word) = (true, !is_complex_script(c));
+            (letters, word) = (!is_arabic(c), !is_complex_script(c));
         }
         signs = None;
     }
