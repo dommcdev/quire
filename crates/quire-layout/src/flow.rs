@@ -1217,6 +1217,7 @@ fn floating_images(
             Some(o @ Inline::Shape(d)) => (o, d.cx, d.cy),
             _ => (obj, cx, cy),
         };
+        let by_side = a.rel_x == AnchorRel::Page && matches!(a.align_x, Some(PosAlign::Start | PosAlign::End));
         let page_inset = if a.rel_y == AnchorRel::Page && matches!(a.align_y, Some(PosAlign::Inside | PosAlign::Outside)) { INSIDE_PAGE } else { 0.0 };
         let a = &Anchor {
             rel_x: a.rel_x.on_page(fr.even),
@@ -1530,6 +1531,12 @@ fn floating_images(
         } else {
             place(rx0, rx1, w, a.align_x, a.x)
         } + turned.0;
+        // Before Word 2013 one aligned to the page's side that fits in the margin is there beside the
+        // text (measured in Word).
+        if legacy && by_side && in_cell_box.is_none() {
+            let spare = if on_side { (w - h) / 2.0 } else { 0.0 };
+            x = if a.align_x == Some(PosAlign::Start) { x.max(fr.ml - w + spare) } else { x.min(fr.w - fr.mr - spare) };
+        }
         if let Some((inset, width)) = cell
             && a.wrap != Wrap::None
             && in_cell(doc, a)
