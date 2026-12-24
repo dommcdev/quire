@@ -1712,7 +1712,7 @@ fn typography_scale_and_omml_fences_phant_eqarr() {
     assert!(
         parts
             .iter()
-            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))),
+            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Fill(..))),
         "tall matrix should use stretchy vector brackets"
     );
 }
