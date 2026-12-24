@@ -2113,8 +2113,10 @@ fn hyph_lang(tag: Option<&str>) -> Option<hypher::Lang> {
     if b.len() < 2 {
         return Some(hypher::Lang::English);
     }
-    // Languages Word can't hyphenate here (CJK, Arabic, ...) have no patterns: leave them alone.
+    // Word hyphenates only the languages it has proofing tools for: an English one comes with those
+    // for French and Spanish too, and leaves all others alone (measured in Word).
     hypher::Lang::from_iso([b[0].to_ascii_lowercase(), b[1].to_ascii_lowercase()])
+        .filter(|l| matches!(l, hypher::Lang::English | hypher::Lang::French | hypher::Lang::Spanish))
 }
 
 /// Marks hyphenation points: after each soft hyphen (always honoured), and, for runs with a
