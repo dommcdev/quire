@@ -191,8 +191,51 @@ pub(crate) fn private_box(key: Option<&str>, family: &str, c: char) -> Option<Mi
     known(key.unwrap_or(family))
 }
 
-/// The requested font's Word ascent and descent (em).
-pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
+/// The line heights of the bold, italic and bold italic face of fonts whose regular one is higher or
+/// lower: Word leaves out the line gap of a font it has to embolden or slant itself (measured in Word).
+const FACE_HEIGHTS: &[(&str, [(u16, u16); 3])] = &[
+    ("agency fb", [(2045, 408), (1893, 402), (1982, 408)]),
+    ("algerian", [(1818, 456), (1825, 451), (1825, 456)]),
+    ("angsana new", [(1975, 859), (1927, 818), (2038, 859)]),
+    ("angsanaupc", [(1982, 859), (1927, 811), (2037, 859)]),
+    ("bauhaus 93", [(1845, 470), (1847, 477), (1839, 477)]),
+    ("berlin sans fb", [(2098, 443), (1825, 415), (1852, 429)]),
+    ("book antiqua", [(1929, 545), (1900, 565), (1900, 572)]),
+    ("browallia new", [(1784, 886), (1772, 777), (1791, 798)]),
+    ("browalliaupc", [(1784, 886), (1770, 777), (1792, 798)]),
+    ("californian fb", [(1825, 525), (1989, 538), (1825, 525)]),
+    ("calisto mt", [(1956, 463), (1852, 511), (1893, 511)]),
+    ("centaur", [(1743, 572), (1743, 567), (1743, 572)]),
+    ("cordia new", [(1709, 852), (1839, 934), (1709, 819)]),
+    ("cordiaupc", [(1709, 852), (1845, 934), (1702, 818)]),
+    ("ebrima", [(2120, 497), (2269, 511), (2119, 490)]),
+    ("forte", [(1805, 436), (1805, 436), (1805, 437)]),
+    ("goudy old style", [(1975, 477), (2064, 395), (1825, 484)]),
+    ("haettenschweiler", [(1886, 246), (1886, 238), (1886, 245)]),
+    ("informal roman", [(1634, 443), (1634, 449), (1629, 449)]),
+    ("juice itc", [(1866, 456), (1866, 456), (1866, 456)]),
+    ("kunstler script", [(1668, 545), (1668, 538), (1668, 545)]),
+    ("lucida calligraphy", [(1901, 668), (1900, 661), (1900, 668)]),
+    ("lucida handwriting", [(1968, 661), (1970, 661), (1968, 661)]),
+    ("meiryo ui", [(2562, 818), (2412, 1016), (2419, 1002)]),
+    ("modern no. 20", [(1668, 429), (1668, 429), (1669, 429)]),
+    ("monotype corsiva", [(1620, 620), (1675, 620), (1620, 620)]),
+    ("myanmar text", [(2214, 1685), (2125, 1685), (2214, 1685)]),
+    ("neue haas grotesk text pro", [(2043, 538), (2002, 504), (2023, 538)]),
+    ("niagara solid", [(1791, 369), (1798, 368), (1791, 368)]),
+    ("perpetua titling mt", [(2010, 456), (1968, 456), (2002, 456)]),
+    ("segoe script", [(2270, 1016), (2235, 1009), (2276, 1016)]),
+    ("shonar bangla", [(1723, 976), (1654, 996), (1723, 982)]),
+    ("traditional arabic", [(2098, 1043), (2037, 1023), (2098, 1045)]),
+];
+
+/// The requested font's Word ascent and descent (em) in the given face.
+pub(crate) fn vertical(key: Option<&str>, bold: bool, italic: bool) -> Option<(f32, f32)> {
+    let face = (bold || italic).then(|| FACE_HEIGHTS.iter().find(|f| Some(f.0) == key)).flatten();
+    if let Some((_, faces)) = face {
+        let (a, d) = faces[bold as usize + 2 * italic as usize - 1];
+        return Some((a as f32 / 2048.0, d as f32 / 2048.0));
+    }
     let (a, d) = match key? {
         "arial" => return None,
         "cambria" => cambria::VERTICAL,
@@ -212,8 +255,8 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
 }
 
 /// `m` (a stand-in's metrics) with the requested font's line height.
-pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>) -> crate::fonts::LineMetrics {
-    if let Some((a, d)) = vertical(key) {
+pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>, bold: bool, italic: bool) -> crate::fonts::LineMetrics {
+    if let Some((a, d)) = vertical(key, bold, italic) {
         (m.ascent, m.descent, m.bare_ascent) = (a, d, a);
     }
     // (Measured in Word.)
@@ -1849,9 +1892,9 @@ mod tests {
         // Symbol fonts' private-use glyphs, drawn by stand-ins, keep the real font's line height.
         assert_eq!(key_for("Wingdings", "Noto Sans Symbols"), Some("wingdings"));
         assert_eq!(key_for("Segoe UI Symbol", "Inter"), Some("segoe ui symbol"));
-        let (a, d) = vertical(Some("wingdings")).unwrap();
+        let (a, d) = vertical(Some("wingdings"), false, false).unwrap();
         assert!((a + d - 1.11).abs() < 0.01, "{a} {d}");
-        let (a, d) = vertical(Some("ms mincho")).unwrap();
+        let (a, d) = vertical(Some("ms mincho"), false, false).unwrap();
         assert!((a - 1.009).abs() < 0.002 && (d - 0.291).abs() < 0.002, "CJK fonts get 1.3x their win height: {a} {d}");
         assert_eq!(key_for("Cambria", "Cambria"), None);
         assert_eq!(key_for("Courier New", "Liberation Mono"), None);
@@ -1869,6 +1912,6 @@ mod tests {
         // Century Gothic's wide geometric 'o'; Book Antiqua lacks a bold face and uses its regular.
         assert!(advance_override(Some("century gothic"), false, false, 'o').is_some_and(|w| w > 0.55));
         assert_eq!(advance_override(Some("book antiqua"), true, false, 'a'), advance_override(Some("book antiqua"), false, false, 'a'));
-        assert!(vertical(Some("garamond")).is_some());
+        assert!(vertical(Some("garamond"), false, false).is_some());
     }
 }
