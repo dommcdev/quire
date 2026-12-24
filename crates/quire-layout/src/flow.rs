@@ -1464,9 +1464,10 @@ fn floating_images(
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
         let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
         let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+            let line = eng.para_layout(doc, para, col.1, None, None).lines.first().map_or(0.0, |l| l.height);
             let mut left = rx0;
             loop {
-                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
                 if next <= left + 0.01 {
                     break left;
                 }
@@ -4256,7 +4257,14 @@ impl<'a> Paginator<'a> {
             self.last_float = Some(f);
         } else {
             let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
-            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            // Before Word 2013 they go down with a first line that earlier tight or through objects
+            // push below them (measured in Word).
+            let mut down = 0.0;
+            if legacy(self.doc) && self.excl.iter().any(|e| e.poly) && para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
+                let bands: Vec<Band> = self.bands(before_up, 1000.0, 0.0).into_iter().filter(|b| b.poly).collect();
+                down = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]).lines.first().map_or(0.0, |l| l.gap);
+            }
+            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y + down, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
             if self.excl.len() > marks.0 {
                 self.last_float = Some(Raised {
                     block: path[0] as usize,
