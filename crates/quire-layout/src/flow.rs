@@ -2332,6 +2332,27 @@ pub(crate) fn run_in(doc: &Document, blocks: &[Block], i: usize, styles_have_fra
     Some((joined, end))
 }
 
+/// The border under a paragraph others are run into: before Word 2013 its last line, when none of it
+/// belongs to those before, has the bottom border of the paragraph it ends, which takes no room
+/// (measured in Word).
+fn run_in_border(eng: &Engine, doc: &Document, para: &Paragraph, pl: &ParaLayout, x: f32, bottom: f32, out: &mut Vec<Item>) {
+    let Some(Block::Para(end)) = eng.joined.as_ref().filter(|(rev, _)| *rev == para.rev && legacy(doc)).and_then(|(_, blocks)| blocks.last()) else { return };
+    let from = (para.text.len() - end.text.len()) as u32;
+    let shows = |c: &crate::shape::Cluster| c.start < from && !pl.shaped.styles[c.style as usize].hidden;
+    let [.., _, last] = &pl.lines[..] else { return };
+    if boxed(&pl.geom) || pl.shaped.clusters[last.clusters.start as usize..last.clusters.end as usize].iter().any(shows) {
+        return;
+    }
+    let own = doc.styles.resolve_para(&end.props, &doc.numbering);
+    let borders = own.borders.unwrap_or_default();
+    let Some(line) = visible(borders.bottom) else { return };
+    let indent = |t: Option<i32>| t.map_or(0.0, units::twips_to_pt);
+    let (reach_l, reach_r) = side_reach(&borders, false);
+    let left = x + indent(own.indent_left) + indent(own.indent_first).min(0.0) - reach_l;
+    let below = bottom + line.space as f32 + edge_width(line);
+    box_lines([left, bottom, x + pl.width - indent(own.indent_right) + reach_r, below], [None, None, None, Some(line)], None, out);
+}
+
 /// The first of `blocks` that takes part in the layout.
 fn next_shown(blocks: &[Block]) -> Option<&Block> {
     blocks.iter().enumerate().find(|(i, b)| i + 1 == blocks.len() || !matches!(b, Block::Para(p) if vanishes(p))).map(|(_, b)| b)
@@ -5530,6 +5551,9 @@ impl<'a> Paginator<'a> {
                     }
                 } else {
                     para_decor(&pl, start..end, self.col_x, self.y, bottom_y, start == lead, end == n, false, &join, &mut decor);
+                    if end == n {
+                        run_in_border(eng, doc, para, &pl, self.col_x, bottom_y, &mut decor);
+                    }
                 }
                 for d in decor {
                     self.push(d);
