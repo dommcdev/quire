@@ -2718,14 +2718,18 @@ fn read_dop(dop: &[u8]) -> Settings {
     let copts60 = u16_at(dop, 8);
     st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
     st.suppress_top_spacing = copts60 & 1 << 7 != 0;
-    // fDntBlnSbDbWid.
+    // fExpShRtn, fDntULTrlSpc and fDntBlnSbDbWid.
+    st.do_not_expand_shift_return = copts60 & 1 << 13 == 0;
+    st.ul_trail_space = copts60 & 1 << 14 == 0;
     st.balance_double_byte = copts60 & 1 << 15 == 0;
     // iJustification in DOPTYPOGRAPHY.
     st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.
     st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;
     if dop.len() >= 88 {
-        st.suppress_top_spacing_wp = u16_at(dop, 86) & 1 << 6 != 0;
+        let copts80 = u16_at(dop, 86);
+        st.no_leading = copts80 & 1 << 3 != 0;
+        st.suppress_top_spacing_wp = copts80 & 1 << 6 != 0;
     }
     st.grid_in_tables = true;
     if dop.len() >= 516 {
