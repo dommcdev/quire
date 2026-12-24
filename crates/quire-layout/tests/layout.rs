@@ -5618,18 +5618,18 @@ fn form_dropdown_shows_its_selected_entry() {
 fn form_checkbox_box_follows_its_size_and_checked_state() {
     use quire_layout::fields::checkbox_box;
     let auto = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox></w:ffData>"#;
-    let (adv, asc, desc, parts) = checkbox_box(auto, 9.96);
+    let (size, adv, parts) = checkbox_box(auto, 9.96);
     assert!((adv - 12.26).abs() < 0.1, "label advance {adv} (Word: 12.26)");
-    assert!(asc > 8.0 && desc > 0.0, "asc {asc} desc {desc}");
+    assert_eq!(size, 9.96);
     assert_eq!(parts.len(), 4, "unchecked: four sides");
     let checked = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="0"/><w:checked/></w:checkBox></w:ffData>"#;
-    assert_eq!(checkbox_box(checked, 9.96).3.len(), 6, "checked: sides and a cross");
+    assert_eq!(checkbox_box(checked, 9.96).2.len(), 6, "checked: sides and a cross");
     let by_default = r#"<w:ffData><w:checkBox><w:sizeAuto/><w:default w:val="1"/></w:checkBox></w:ffData>"#;
-    assert_eq!(checkbox_box(by_default, 9.96).3.len(), 6, "default checked");
+    assert_eq!(checkbox_box(by_default, 9.96).2.len(), 6, "default checked");
     let fixed = r#"<w:ffData><w:checkBox><w:size w:val="32"/><w:default w:val="0"/></w:checkBox></w:ffData>"#;
-    let (adv16, asc16, _, _) = checkbox_box(fixed, 9.96);
+    let (size, adv16, _) = checkbox_box(fixed, 9.96);
     assert!((adv16 - 19.58).abs() < 0.2, "16pt box advance {adv16} (Word: 19.58)");
-    assert!(asc16 > asc, "a larger box rises higher");
+    assert_eq!(size, 16.0);
     assert!(quire_layout::fields::is_checkbox(&Field { kind: FieldKind::Other, instr: "FORMCHECKBOX".into(), result: "".into(), form: None }));
 }
 
