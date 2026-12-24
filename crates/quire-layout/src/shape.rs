@@ -107,6 +107,8 @@ pub struct DrawStyle {
     pub size: f32,
     pub bold: bool,
     pub italic: bool,
+    /// Its letters are upright ones that lean: fonts have no Arabic italics.
+    pub leans: bool,
     pub color: Rgb,
     pub underline: Underline,
     pub underline_color: Option<Rgb>,
@@ -593,6 +595,7 @@ impl Shaper {
             size,
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
+            leans: false,
             color,
             underline,
             underline_color,
@@ -730,6 +733,18 @@ impl Shaper {
                     ea_st
                 };
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
+                let arabic = para.text[r.clone()].chars().any(is_arabic).then(|| {
+                    let mut style = cs_st.as_ref().unwrap_or(&st).clone();
+                    let family = self.fonts.for_arabic(style.family);
+                    // Tahoma and Segoe UI have their own, which leans in for those without in
+                    // italics too: DejaVu's are about as wide.
+                    if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui")) {
+                        (style.family, style.metrics) = (family, self.fonts.metrics_key(family, family));
+                    }
+                    (style.italic, style.leans) = (false, style.italic);
+                    let size = style.size;
+                    (intern(style), size)
+                });
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -747,7 +762,12 @@ impl Shaper {
                     while remaining.first().is_some_and(|n| n.end <= ci) {
                         remaining = &remaining[1..];
                     }
-                    let resolved = if is_east_asian(ch) {
+                    let resolved = if is_arabic(ch) {
+                        arabic.unwrap_or((latin, size))
+                    } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
+                        // (These join or part the letters beside them.)
+                        current
+                    } else if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
@@ -1421,7 +1441,8 @@ impl Shaper {
                     font: run.font().clone(),
                     size: run.font_size(),
                     embolden: synth.embolden(),
-                    skew: synth.skew().unwrap_or(0.0),
+                    // (By a third, measured in Word.)
+                    skew: if st.leans { (1.0f32 / 3.0).atan().to_degrees() } else { synth.skew().unwrap_or(0.0) },
                     glyphs,
                 });
             }
@@ -2337,6 +2358,10 @@ fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
 /// Letters that aren't turned with vertical text (measured in Word).
 fn stands_upright(ch: char) -> bool {
     is_east_asian(ch) || matches!(ch, '§' | '℃' | '\u{2460}'..='\u{24FF}')
+}
+
+fn is_arabic(ch: char) -> bool {
+    matches!(ch as u32, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFE)
 }
 
 fn is_complex_script(ch: char) -> bool {
