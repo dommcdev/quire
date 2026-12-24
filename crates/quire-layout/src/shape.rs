@@ -129,6 +129,8 @@ pub struct DrawStyle {
     pub fitted: Option<f32>,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
+    /// Whether its font's standard ligatures are used (`w14:ligatures`).
+    pub ligatures: bool,
     /// Font effects drawn with the glyphs.
     pub fx: TextEffects,
     pub link: Option<Arc<str>>,
@@ -601,6 +603,8 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
+            // (Letters that are spaced or scaled have none, measured in Word.)
+            ligatures: c.ligatures == Some(true) && !doc.settings.no_ligatures && c.spacing.unwrap_or(0) == 0 && c.scale.is_none_or(|s| s == 100),
             fx: text_effects(&c, size),
             link: c.link.clone(),
             clear: c.clear,
@@ -1013,7 +1017,7 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern, false)), r.clone());
+                b.push(StyleProperty::FontFeatures(word_features(st.kern, uses_ligatures(st))), r.clone());
                 complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
                     StyleProperty::FontFamily(family_stack(st.family)),
@@ -1886,12 +1890,17 @@ impl Shaper {
     }
 }
 
+/// The ligatures of a stand-in for a font with other widths aren't as wide as that font's.
+fn uses_ligatures(st: &DrawStyle) -> bool {
+    st.ligatures && st.metrics.is_none()
+}
+
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
-/// ligatures unless asked (`w14:ligatures`, not modelled), but for `complex` scripts, unlike
-/// shaping engines' defaults.
-fn word_features(kern: bool, complex: bool) -> parley::FontFeatures<'static> {
+/// ligatures unless asked (`w14:ligatures`), but for complex scripts, unlike shaping engines'
+/// defaults.
+fn word_features(kern: bool, ligatures: bool) -> parley::FontFeatures<'static> {
     parley::FontFeatures::Source(
-        match (kern, complex) {
+        match (kern, ligatures) {
             (true, false) => "\"liga\" 0, \"clig\" 0",
             (false, false) => "\"kern\" 0, \"liga\" 0, \"clig\" 0",
             (true, true) => "\"liga\" 1",
@@ -1910,7 +1919,7 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
-        (false, kern) => word_features(kern, false),
+        (false, kern) => word_features(kern, uses_ligatures(st)),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));

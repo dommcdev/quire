@@ -118,10 +118,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.use_single_border_for_contiguous_cells |= c.child("w:useSingleBorderforContiguousCells").is_some_and(|e| e.on());
             settings.footnote_layout_like_ww8 |= c.child("w:footnoteLayoutLikeWW8").is_some_and(|e| e.on());
             settings.tab_over_margin |= c.child("w:tabOverMargin").is_some_and(|e| e.on());
-            let mut override_table = None;
+            let (mut override_table, mut open_type) = (None, None);
             for s in c.children_named("w:compatSetting") {
                 match s.attr("w:name") {
                     Some("overrideTableStyleFontSizeAndJustification") => override_table = Some(s.on()),
+                    Some("enableOpenTypeFeatures") => open_type = Some(s.on()),
                     Some("compatibilityMode") => {
                         settings.compat_mode = s.int("w:val").unwrap_or(15) as u8;
                         settings.no_compat_mode = false;
@@ -133,6 +134,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             }
             settings.override_table_style_font_size_and_justification =
                 override_table.unwrap_or(!settings.no_compat_mode && settings.compat_mode >= 15);
+            settings.no_ligatures = !open_type.unwrap_or(!settings.no_compat_mode && settings.compat_mode >= 15);
         }
     }
     r.legacy = settings.no_compat_mode || settings.compat_mode < 15;
@@ -1280,6 +1282,7 @@ impl Reader<'_> {
                 "w:bCs" => c.cs_bold = Some(e.on()),
                 "w:iCs" => c.cs_italic = Some(e.on()),
                 "w14:textOutline" => c.text_stroke = Some(self.text_outline(e)),
+                "w14:ligatures" => c.ligatures = e.attr("w14:val").map(|v| v == "all" || v.starts_with("standard")),
                 "w14:shadow" => {
                     c.text_shadow = self.text_shadow(e);
                     c.text_cast = c.text_shadow.map(|s| text_cast(e, &s).into());
