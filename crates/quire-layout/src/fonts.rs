@@ -7,9 +7,9 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use parley::fontique::{Blob, FamilyId};
+use parley::fontique::{Blob, Collection, FamilyId};
 use parley::{FontContext, FontData};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::raw::TableProvider;
 use std::hash::{Hash, Hasher};
 
@@ -85,7 +85,10 @@ pub struct FontSystem {
     pub fcx: FontContext,
     resolved: FxHashMap<String, &'static str>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
-    embedded: FxHashSet<u64>,
+    /// The document's embedded fonts, by their content.
+    embedded: Vec<u64>,
+    /// The fonts without any embedded ones, once there are some.
+    own: Option<Collection>,
     /// The families checked for having Arabic letters, and whether they do.
     arabic: FxHashMap<&'static str, bool>,
     /// The family last checked for having Arial's letters, and whether it does.
@@ -114,7 +117,8 @@ impl FontSystem {
             fcx,
             resolved: FxHashMap::default(),
             metrics: FxHashMap::default(),
-            embedded: FxHashSet::default(),
+            embedded: Vec::new(),
+            own: None,
             arabic: FxHashMap::default(),
             arial: None,
             lacking: Vec::new(),
@@ -317,18 +321,23 @@ impl FontSystem {
         m
     }
 
-    /// Registers an embedded document font once per unique content hash. Returns `true` if newly
-    /// registered (callers should clear layout caches so substituted names re-resolve).
-    pub fn register_embedded(&mut self, data: &[u8]) -> bool {
-        let mut h = FxHasher::default();
-        data.hash(&mut h);
-        let id = h.finish();
-        if !self.embedded.insert(id) {
+    /// Has the fonts embedded in the document laid out, and no longer those of the one before.
+    /// Returns `true` if they changed (callers should clear layout caches so names re-resolve).
+    pub fn set_embedded<'a>(&mut self, fonts: impl Iterator<Item = &'a [u8]> + Clone) -> bool {
+        let ids: Vec<u64> = fonts.clone().map(|data| {
+            let mut h = FxHasher::default();
+            data.hash(&mut h);
+            h.finish()
+        }).collect();
+        if ids == self.embedded {
             return false;
         }
-        self.fcx
-            .collection
-            .register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        self.embedded = ids;
+        let own = self.own.get_or_insert_with(|| self.fcx.collection.clone());
+        self.fcx.collection = own.clone();
+        for data in fonts {
+            self.fcx.collection.register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        }
         self.resolved.clear();
         self.arabic.clear();
         self.arial = None;
