@@ -5,6 +5,7 @@
 
 mod eq;
 pub mod fields;
+mod font_kerns;
 pub mod fonts;
 mod bidi;
 mod flow;

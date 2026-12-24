@@ -9,11 +9,13 @@ use std::sync::{LazyLock, OnceLock};
 /// one, and an empty bold italic those of the bold one.
 const TABLE: &str = include_str!("office_fonts.txt");
 
-const CHARS: [RangeInclusive<u16>; 21] = [
+const CHARS: [RangeInclusive<u16>; 26] = [
     0x0020..=0x007E, 0x00A1..=0x00AC, 0x00AE..=0x017F, 0x0192..=0x0192, 0x0218..=0x021B, 0x2013..=0x2014, 0x2018..=0x201A,
     0x201C..=0x201E, 0x2020..=0x2022, 0x2026..=0x2026, 0x2030..=0x2030, 0x2039..=0x203A, 0x20AC..=0x20AC, 0x2122..=0x2122,
     // (East Asian fonts only.)
     0x2025..=0x2025, 0x203B..=0x203B, 0x2190..=0x2193, 0x2219..=0x2219, 0x25A0..=0x25A1, 0x25B2..=0x25B2, 0x25BC..=0x25BC,
+    // (Proportional Japanese fonts only.)
+    0x3000..=0x3002, 0x3008..=0x3011, 0x3014..=0x3015, 0x3041..=0x30FE, 0xFF01..=0xFF9F,
 ];
 
 struct Font {
@@ -46,12 +48,15 @@ pub(crate) fn lookup(key: &str) -> Option<((u16, u16), [&'static [(u16, u16)]; 4
     Some((m.vertical, std::array::from_fn(|i| &*m.faces[i])))
 }
 
+/// The digits are the characters from `#` to `~` but for the backslash and the bar.
+pub(crate) fn digit(b: u8) -> u16 {
+    (b - b'#') as u16 - (b > b'\\') as u16 - (b > b'|') as u16
+}
+
 fn decode(line: &str) -> Metrics {
     let mut parts = line.split('|').skip(1);
     let mut height = || parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let vertical = (height(), height());
-    // The digits are the characters from `#` to `~` but for the backslash and the bar.
-    let digit = |b: u8| (b - b'#') as u16 - (b > b'\\') as u16 - (b > b'|') as u16;
     let face = |s: &str| {
         let widths = s.as_bytes().chunks_exact(2).map(|d| digit(d[0]) * 90 + digit(d[1]));
         CHARS.into_iter().flatten().zip(widths).filter(|w| w.1 > 0).map(|(c, w)| (c, w - 1)).collect::<Vec<_>>()

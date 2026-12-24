@@ -1464,9 +1464,10 @@ fn floating_images(
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
         let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
         let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+            let line = eng.para_layout(doc, para, col.1, None, None).lines.first().map_or(0.0, |l| l.height);
             let mut left = rx0;
             loop {
-                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
                 if next <= left + 0.01 {
                     break left;
                 }
@@ -4256,7 +4257,14 @@ impl<'a> Paginator<'a> {
             self.last_float = Some(f);
         } else {
             let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
-            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            // Before Word 2013 they go down with a first line that earlier tight or through objects
+            // push below them (measured in Word).
+            let mut down = 0.0;
+            if legacy(self.doc) && self.excl.iter().any(|e| e.poly) && para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
+                let bands: Vec<Band> = self.bands(before_up, 1000.0, 0.0).into_iter().filter(|b| b.poly).collect();
+                down = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]).lines.first().map_or(0.0, |l| l.gap);
+            }
+            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y + down, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
             if self.excl.len() > marks.0 {
                 self.last_float = Some(Raised {
                     block: path[0] as usize,
@@ -5085,6 +5093,22 @@ impl<'a> Paginator<'a> {
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             y += nl.geom.before.max(g.after);
+            // Its own objects may leave its first line no room above the page's end.
+            if let (Some(i), Some(line)) = (index, nl.lines.first()) {
+                let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
+                floating_images(eng, doc, np, Story::Body, &Path::from_slice(&[i as u32]), 0..usize::MAX, (self.col_x, self.col_w), y, 0.0, &self.frame(), None, &mut Vec::new(), &mut excl, &mut placed);
+                // (Word sets no text beside one in less than an inch.)
+                let across = |e: &&Excl| e.full || e.x0 - self.col_x < 72.0 && self.col_x + self.col_w - e.x1 < 72.0;
+                let mut top = y;
+                for e in excl.iter().filter(across) {
+                    if e.y0 < top + line.height && e.y1 > top {
+                        top = e.y1;
+                    }
+                }
+                if top > y && top + self.fit_height(line) > self.bottom + EPS {
+                    return fails(splits);
+                }
+            }
             current = nl;
             text = np;
             block = index.and_then(|i| doc.body.get(i + 1));

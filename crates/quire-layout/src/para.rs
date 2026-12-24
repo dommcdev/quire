@@ -418,8 +418,9 @@ pub struct Band {
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
 /// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits in it, and it's at least 18pt wide (measured in Word).
-fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+/// word (`need` wide) fits in it, and it's at least 18pt wide (measured in Word). It goes past
+/// polygons by `step`.
+fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
     // At least 18pt, even for an empty line (measured in Word).
     let min_w = need.max(18.0).min(hi - lo);
@@ -466,18 +467,19 @@ fn line_spans(bands: &[Band], top: f32, h: f32, lo: f32, hi: f32, need: f32) -> 
         // Too narrow: drop below the object that ends first, but past a polygon line by line
         // (measured in Word).
         let next = over.iter().map(|b| b.bottom).fold(f32::MAX, f32::min);
-        gap = if over.iter().any(|b| b.poly) { gap + h.max(1.0) } else { (next - top).max(gap + 1.0) };
+        gap = if over.iter().any(|b| b.poly) { gap + step.max(1.0) } else { (next - top).max(gap + 1.0) };
     }
     (gap, vec![(lo, hi)])
 }
 
 /// The heights a line keeps clear of objects with: `line` of square ones, and `text`, from `above`
-/// down from its top, of wrap polygons.
+/// down from its top, of wrap polygons. It moves on past those by `step`.
 #[derive(Clone, Copy, PartialEq)]
 struct Clear {
     line: f32,
     above: f32,
     text: f32,
+    step: f32,
 }
 
 /// [`line_spans`] of a line that also goes below `below`. That tries a line's centre against wrap
@@ -493,7 +495,7 @@ fn spans_below(bands: &[Band], top: f32, below: f32, clear: Clear, lo: f32, hi: 
     } else {
         bands
     };
-    let (gap, spans) = line_spans(bands, top + skip, h, lo, hi, need);
+    let (gap, spans) = line_spans(bands, top + skip, h, clear.step, lo, hi, need);
     (gap + skip, spans)
 }
 
@@ -701,7 +703,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     let mut top = 0.0f32;
     let mark_h = shaped.mark_ascent + shaped.mark_descent;
     // What the line before kept clear with, a first guess for the next.
-    let mut clear = Clear { line: mark_h, above: 0.0, text: mark_h };
+    let mut clear = Clear { line: mark_h, above: 0.0, text: mark_h, step: mark_h };
     // Width of the hyphen drawn when breaking before cluster `k`.
     let hyph_w = |k: usize| shaped.styles[cl[k.saturating_sub(1)].style as usize].leader_adv[1];
     // Successive lines ended by an automatic hyphen (`w:consecutiveHyphenLimit`).
@@ -713,8 +715,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     // The first line keeps its space before clear of objects too, so moved below one it has that
     // space again there (measured in Word). Before Word 2013 it may run past wrap polygons.
     let clear_first = |c: Clear| match geom.legacy {
-        true => Clear { line: c.line + wrap_before, above: c.above + wrap_before, ..c },
-        false => Clear { line: c.line + wrap_before, text: c.text + wrap_before, ..c },
+        true => Clear { line: c.line + wrap_before, above: c.above + wrap_before, step: c.step + wrap_before, ..c },
+        false => Clear { line: c.line + wrap_before, text: c.text + wrap_before, step: c.step + wrap_before, ..c },
     };
     'lines: loop {
         let up = if lines.is_empty() { wrap_before } else { 0.0 };
@@ -1403,7 +1405,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // text keeps clear of wrap polygons (measured in Word).
         let exact = matches!(geom.line, LineSpacing::Exact(_));
         let line = if geom.legacy || exact { height } else { height.min(baseline + desc) };
-        let used = std::mem::replace(&mut clear, if geom.legacy && !exact { Clear { line, above: baseline - asc, text: asc + desc } } else { Clear { line, above: 0.0, text: line } });
+        let step = if exact { height } else { height.min(baseline + desc) };
+        let used = std::mem::replace(&mut clear, if geom.legacy && !exact { Clear { line, above: baseline - asc, text: asc + desc, step } } else { Clear { line, above: 0.0, text: line, step } });
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
         // paragraph's space after (measured in Word).
         let after = if is_last && !has_trailing { wrap_after } else { 0.0 };
@@ -1472,7 +1475,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
                     let h = h + wrap_after;
-                    spans_below(bands, top, below, Clear { line: h, above: 0.0, text: h }, lo, full_right, 0.0).0
+                    spans_below(bands, top, below, Clear { line: h, above: 0.0, text: h, step: h }, lo, full_right, 0.0).0
                 } else {
                     (below - top).max(0.0)
                 };
@@ -1617,7 +1620,7 @@ mod tests {
         }];
         // Word places a line beside a tight contour according to its vertical center, rather than
         // treating any polygon that clips the line box's top or bottom as a full-height obstacle.
-        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 0.0, 200.0, 20.0);
+        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 12.0, 0.0, 200.0, 20.0);
         assert_eq!(gap, 0.0);
         assert_eq!(spans, vec![(0.0, 200.0)]);
     }

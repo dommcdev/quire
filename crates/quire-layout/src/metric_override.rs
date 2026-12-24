@@ -35,7 +35,27 @@ const EAST_ASIAN: &[(&str, (u16, u16))] = &[
 
 /// Whether the font of this key is one for Chinese, Japanese or Korean.
 pub(crate) fn is_east_asian_font(key: &str) -> bool {
-    EAST_ASIAN.iter().any(|f| f.0 == key) || matches!(key, "simsun" | "pmingliu" | "microsoft yahei" | "microsoft jhenghei" | "ms gothic" | "ms mincho" | "yu gothic" | "malgun gothic")
+    EAST_ASIAN.iter().any(|f| f.0 == key) || matches!(key, "simsun" | "pmingliu" | "microsoft yahei" | "microsoft jhenghei" | "ms gothic" | "ms mincho" | "yu gothic" | "malgun gothic") || is_proportional(key)
+}
+
+/// The font whose East Asian letters and symbols look like those of the font of this key.
+pub(crate) fn east_asian_face(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "ms mincho" | "ms pmincho" | "yu mincho" => "Noto Serif CJK JP",
+        "ms gothic" | "ms pgothic" | "ms ui gothic" | "yu gothic" | "yu gothic light" | "meiryo" => "Noto Sans CJK JP",
+        "simsun" | "kaiti" | "fangsong" => "Noto Serif CJK SC",
+        "pmingliu" => "Noto Serif CJK TC",
+        "microsoft jhenghei" => "Noto Sans CJK TC",
+        "batang" => "Noto Serif CJK KR",
+        "dotum" | "gulim" | "malgun gothic" => "Noto Sans CJK KR",
+        _ => return None,
+    })
+}
+
+/// Whether the font of this key is a Japanese one whose kana, punctuation and full-width letters each
+/// have a width of their own.
+pub(crate) fn is_proportional(key: &str) -> bool {
+    matches!(key, "ms pgothic" | "ms pmincho" | "ms ui gothic")
 }
 
 /// The name of the font Word uses for `name`: the English one of a font documents may name in
@@ -47,8 +67,10 @@ pub(crate) fn english_name(name: &str) -> &str {
         "微软雅黑" => "Microsoft YaHei",
         "微軟正黑體" => "Microsoft JhengHei",
         "맑은 고딕" => "Malgun Gothic",
-        "ＭＳ ゴシック" | "ＭＳ Ｐゴシック" | "MS PGothic" | "MS UI Gothic" => "MS Gothic",
-        "ＭＳ 明朝" | "ＭＳ Ｐ明朝" | "MS PMincho" => "MS Mincho",
+        "ＭＳ ゴシック" => "MS Gothic",
+        "ＭＳ Ｐゴシック" => "MS PGothic",
+        "ＭＳ 明朝" => "MS Mincho",
+        "ＭＳ Ｐ明朝" => "MS PMincho",
         "游ゴシック" => "Yu Gothic",
         "游ゴシック Light" => "Yu Gothic Light",
         "游明朝" => "Yu Mincho",
@@ -120,7 +142,10 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     let c = u16::try_from(ch as u32).ok()?;
     // (What Arial Narrow's stand-in is condensed by comes on top.)
     let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
-    table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em)
+    let find = |table: &[(u16, u16)]| table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em);
+    // (Those tables have only the regular face of some fonts.)
+    let own = || find(crate::office_fonts::lookup(key?)?.1[bold as usize + 2 * italic as usize]);
+    (bold || italic).then(own).flatten().or_else(|| find(table))
 }
 
 /// The box a font of Word's draws for a letter it lacks: its advance, where its sides, top and bottom
@@ -189,7 +214,7 @@ pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>
 
 /// Century, whose widths regular Century Schoolbook has too (from the fonts Word puts in its PDFs).
 mod century {
-    pub(super) const REGULAR: [(u16, u16); 465] = [
+    pub(super) const REGULAR: [(u16, u16); 466] = [
         (0x0020, 569), (0x0021, 606), (0x0022, 797), (0x0023, 1139), (0x0024, 1139), (0x0025, 1706), (0x0026, 1669), (0x0027, 418), (0x0028, 682), (0x0029, 682),
         (0x002A, 1024), (0x002B, 1241), (0x002C, 569), (0x002D, 682), (0x002E, 569), (0x002F, 569), (0x0030, 1139), (0x0031, 1139), (0x0032, 1139), (0x0033, 1139),
         (0x0034, 1139), (0x0035, 1139), (0x0036, 1139), (0x0037, 1139), (0x0038, 1139), (0x0039, 1139), (0x003A, 569), (0x003B, 569), (0x003C, 1241), (0x003D, 1241),
@@ -236,7 +261,7 @@ mod century {
         (0x043A, 1182), (0x043B, 1262), (0x043C, 1450), (0x043D, 1284), (0x043E, 1024), (0x043F, 1259), (0x0440, 1176), (0x0441, 909), (0x0442, 997), (0x0443, 1100),
         (0x0444, 1548), (0x0445, 1100), (0x0446, 1272), (0x0447, 1165), (0x0448, 1780), (0x0449, 1780), (0x044A, 1268), (0x044B, 1552), (0x044C, 1079), (0x044D, 926),
         (0x044E, 1532), (0x044F, 1182), (0x2013, 1139), (0x2014, 2048), (0x2018, 418), (0x2019, 418), (0x201C, 797), (0x201D, 797), (0x2020, 1024), (0x2022, 1241),
-        (0x2026, 2048), (0x2044, 342), (0x20AC, 1139), (0x2122, 2048), (0x2215, 342),
+        (0x2026, 2048), (0x2044, 342), (0x20AC, 1139), (0x2122, 2048), (0x2215, 342), (0x25CF, 1237),
     ];
 }
 
