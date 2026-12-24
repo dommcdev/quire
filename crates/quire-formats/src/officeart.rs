@@ -132,10 +132,11 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
 
 /// Prepends an Aldus placeable header to a bare WMF, from the BLIP's bounds.
 fn placeable_wmf(data: &[u8], h: &[u8]) -> Vec<u8> {
-    let l = u32_at(h, 4) as i16;
-    let t = u32_at(h, 8) as i16;
-    let r = u32_at(h, 12) as i16;
-    let b = u32_at(h, 16) as i16;
+    placeable(data, [4, 8, 12, 16].map(|o| u32_at(h, o) as i16))
+}
+
+/// A bare WMF with a placeable header with these bounds (left, top, right and bottom, in twips).
+pub fn placeable(data: &[u8], [l, t, r, b]: [i16; 4]) -> Vec<u8> {
     let mut hdr = Vec::with_capacity(22);
     hdr.extend_from_slice(&0x9AC6_CDD7u32.to_le_bytes());
     hdr.extend_from_slice(&0u16.to_le_bytes());

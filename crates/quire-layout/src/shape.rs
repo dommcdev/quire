@@ -578,7 +578,7 @@ impl Shaper {
         };
         let style = DrawStyle {
             family,
-            metrics: crate::metric_override::key_for(&name, family),
+            metrics: self.fonts.metrics_key(&name, family),
             size,
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
@@ -1750,7 +1750,7 @@ impl Shaper {
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         Some(DrawStyle {
             family,
-            metrics: crate::metric_override::key_for(&name, family),
+            metrics: self.fonts.metrics_key(&name, family),
             scale_x: run_width_scale(c.scale) * font_scale,
             ..st.clone()
         })

@@ -13,6 +13,9 @@ pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     (!resolved.eq_ignore_ascii_case(key)).then_some(key)
 }
 
+/// How wide the letters of Arial are drawn for Arial Narrow.
+pub(crate) const NARROW: f32 = 0.82;
+
 /// The line heights (ascent and descent, in 2048ths) of East Asian fonts of which only that is
 /// known (measured in Word). Those it doesn't have take the ascent of its stand-in.
 const EAST_ASIAN: &[(&str, (u16, u16))] = &[
@@ -82,7 +85,9 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     // A symbol font's glyph may be given as the Unicode character it draws.
     let ch = if (ch as u32) > 0xFF && key.is_some_and(quire_model::symbols::is_symbol_font) { quire_model::symbols::unicode_to_symbol(key?, ch).unwrap_or(ch) } else { ch };
     let c = u16::try_from(ch as u32).ok()?;
-    table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / 2048.0)
+    // (What Arial Narrow's stand-in is condensed by comes on top.)
+    let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
+    table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em)
 }
 
 /// The requested font's Word ascent and descent (em).
