@@ -5197,10 +5197,9 @@ impl<'a> Paginator<'a> {
             if lead > 0 {
                 if s.at_top { 0.0 } else { gap_with(s.prev.as_ref(), &pl, 0.0) }
             } else if s.at_top {
-                // Space before is dropped at the top of a page the text flowed onto, under
-                // `suppressTopSpacing`, or after an explicit page break under `suppressSpBfAfterPgBrk`.
+                // Space before is dropped at the top of a page the text flowed onto, or after an
+                // explicit page break under `suppressSpBfAfterPgBrk`.
                 let drop = !s.explicit_top
-                    || doc.settings.suppress_top_spacing
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
                 if drop || (pl.geom.before_auto && path.as_slice() == [0]) {
                     0.0
@@ -5268,9 +5267,19 @@ impl<'a> Paginator<'a> {
         }
         let above_gap = self.y;
         self.y += before;
+        // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
+        // or of the part of an exact one above the baseline (measured in Word).
+        if doc.settings.suppress_top_spacing && self.at_top && self.pageless_w.is_none() {
+            let above = match pl.geom.line {
+                LineSpacing::AtLeast(l) => l as f32 / 20.0,
+                LineSpacing::Exact(l) => l as f32 / 20.0 * 0.8,
+                _ => 0.0,
+            };
+            self.y -= (above - 9.6).max(0.0);
+        }
         // Before Word 2013, or in a column starting below the page's top, text after an opening break
         // keeps the paragraph's space before, less the previous paragraph's space after.
-        let lead_before = if lead > 0 && !doc.settings.suppress_top_spacing {
+        let lead_before = if lead > 0 {
             let after = gap_with(self.prev.as_ref(), &pl, 0.0);
             (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
         } else {
