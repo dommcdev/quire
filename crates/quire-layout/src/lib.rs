@@ -19,6 +19,7 @@ mod metric_override;
 mod math_accents;
 mod math_heights;
 mod math_metrics;
+mod math_scripts;
 mod metric_tables;
 mod office_fonts;
 pub mod para;

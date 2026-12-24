@@ -129,6 +129,9 @@ pub struct DrawStyle {
     pub fitted: Option<f32>,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
+    /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
+    /// those as they are at full size.
+    pub script: u8,
     /// Font effects drawn with the glyphs.
     pub fx: TextEffects,
     pub link: Option<Arc<str>>,
@@ -598,6 +601,7 @@ impl Shaper {
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
+            script: 0,
             fx: text_effects(&c, size),
             link: c.link.clone(),
             clear: c.clear,
@@ -1906,6 +1910,7 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
 
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
+        (false, _) if matches!(st.script, 1 | 2) => parley::FontFeatures::Source(format!("\"ssty\" {}, \"liga\" 0, \"clig\" 0", st.script).into()),
         (false, kern) => word_features(kern, false),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
