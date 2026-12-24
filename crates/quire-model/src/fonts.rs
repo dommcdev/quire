@@ -49,6 +49,10 @@ const STAND_INS: &[(&str, &str)] = &[
     ("ms sans serif", "Microsoft Sans Serif"),
 ];
 
+/// Other names Windows has for the Cyrillic of a font. Word makes room for Calibri in lines with
+/// letters past Latin-1 in them, but has it all after the paragraph's last line (measured in Word).
+pub const CYRILLIC_NAMES: [&str; 3] = ["Times New Roman CYR", "Arial CYR", "Courier New CYR"];
+
 /// Fonts Word has, with Windows or downloaded when a document names them, besides the ones in
 /// [`SUBSTITUTES`] (lowercase, sorted).
 #[rustfmt::skip]
@@ -209,6 +213,8 @@ pub fn firm_east_asian(name: &str) -> Option<&'static str> {
         "华文仿宋" | "华文细黑" | "华文行楷" | "华文新魏" | "华文彩云" | "华文琥珀" | "华文楷体" | "华文中宋" => "Microsoft YaHei",
         "stfangsong" | "stxihei" | "stxingkai" | "stxinwei" | "stcaiyun" | "sthupo" | "stkaiti" | "stzhongsong" => "Microsoft YaHei",
         "나눔고딕" => "Malgun Gothic",
+        // (It has this one.)
+        "hgp創英角ｺﾞｼｯｸub" | "hgpsoeikakugothicub" => return None,
         n if n.starts_with("hgs") || n.starts_with("hgp") => "Yu Gothic",
         _ => return None,
     })

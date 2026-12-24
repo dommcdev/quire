@@ -308,18 +308,23 @@ impl Ctx<'_> {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
                 let size = run.size.max(0.1);
+                let mut pen = x0;
                 let glyphs: Vec<KrillaGlyph> = run
                     .glyphs
                     .iter()
-                    .map(|(id, _, y, adv, r)| KrillaGlyph {
-                        glyph_id: GlyphId::new(*id),
-                        // (A lengthened join's tatweels stand for no text.)
-                        text_range: if text == "\u{640}" { 0..0 } else { r.clone() },
-                        x_advance: adv / size,
-                        x_offset: 0.0,
-                        y_offset: -y / size,
-                        y_advance: 0.0,
-                        location: None,
+                    .map(|(id, gx, y, adv, r)| {
+                        let x_offset = (gx - pen) / size;
+                        pen += adv;
+                        KrillaGlyph {
+                            glyph_id: GlyphId::new(*id),
+                            // (A lengthened join's tatweels stand for no text.)
+                            text_range: if text == "\u{640}" { 0..0 } else { r.clone() },
+                            x_advance: adv / size,
+                            x_offset,
+                            y_offset: -y / size,
+                            y_advance: 0.0,
+                            location: None,
+                        }
                     })
                     .collect();
                 if st.upright {
