@@ -345,13 +345,17 @@ pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32,
         };
         let total = a + gap + z;
         // How far each box reaches past the area, and its strokes left and top, right and bottom.
-        let boxes = if z > 0.0 { vec![(total, total, a, z), (z, a, z, a)] } else { vec![(a, a, a, a)] };
-        for (lt, rb, t0, t1) in boxes {
+        let boxes = match table::relief(b) {
+            Some([c0, c1, c2]) => vec![(total, total, a, z, c0, c2), (gap + z, a + gap, gap, gap, c1, c1), (z, a, z, a, c2, c0)],
+            None if z > 0.0 => vec![(total, total, a, z, c, c), (z, a, z, a, c, c)],
+            None => vec![(a, a, a, a, c, c)],
+        };
+        for (lt, rb, t0, t1, c0, c1) in boxes {
             let (x0, y0, x1, y1) = (x - lt, top - lt, x + w + rb, bottom + rb);
-            out.push((x0, y0, x1 - x0, t0, c, style));
-            out.push((x0, y1 - t1, x1 - x0, t1, c, style));
-            out.push((x0, y0, t0, y1 - y0, c, style));
-            out.push((x1 - t1, y0, t1, y1 - y0, c, style));
+            out.push((x0, y0, x1 - x0, t0, c0, style));
+            out.push((x0, y1 - t1, x1 - x0, t1, c1, style));
+            out.push((x0, y0, t0, y1 - y0, c0, style));
+            out.push((x1 - t1, y0, t1, y1 - y0, c1, style));
         }
         if shadow {
             // Black, right of the box from its top line down and below it from its left line on.

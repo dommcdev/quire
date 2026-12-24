@@ -775,6 +775,8 @@ pub enum BorderStyle {
     Thick,
     Outset,
     Inset,
+    ThreeDEmboss,
+    ThreeDEngrave,
 }
 
 impl BorderStyle {
@@ -793,6 +795,8 @@ impl BorderStyle {
             "thick" => BorderStyle::Thick,
             "outset" => BorderStyle::Outset,
             "inset" => BorderStyle::Inset,
+            "threeDEmboss" => BorderStyle::ThreeDEmboss,
+            "threeDEngrave" => BorderStyle::ThreeDEngrave,
             _ => BorderStyle::Single,
         }
     }
@@ -813,6 +817,8 @@ impl BorderStyle {
             BorderStyle::Thick => "thick",
             BorderStyle::Outset => "outset",
             BorderStyle::Inset => "inset",
+            BorderStyle::ThreeDEmboss => "threeDEmboss",
+            BorderStyle::ThreeDEngrave => "threeDEngrave",
         }
     }
 }

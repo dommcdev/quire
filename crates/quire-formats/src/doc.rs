@@ -146,6 +146,8 @@ fn decode_brc_type(ty: u8) -> BorderStyle {
         15 => BorderStyle::ThickThinMediumGap,
         17 => BorderStyle::ThinThickLargeGap,
         18 => BorderStyle::ThickThinLargeGap,
+        24 => BorderStyle::ThreeDEmboss,
+        25 => BorderStyle::ThreeDEngrave,
         26 => BorderStyle::Outset,
         27 => BorderStyle::Inset,
         6 => BorderStyle::Dotted,
