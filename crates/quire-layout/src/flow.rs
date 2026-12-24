@@ -2054,6 +2054,10 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         };
         let items = tmp.iter().map(|it| offset(it, ox - shift, oy + dy)).collect();
         let rot = text_turn + if turned { part.text_rot } else { 0.0 };
+        // A turned shape without any room between its insets shows no text (measured in Word).
+        if text_turn != 0.0 && !turned && avail <= 0.0 && !part.effects.auto_fit_height {
+            continue;
+        }
         // Text past the bottom inset, or the side one the lines of turned text end at, is cut off
         // there (measured in Word).
         let past = text_turn == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height;

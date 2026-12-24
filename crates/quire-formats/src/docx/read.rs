@@ -614,6 +614,13 @@ struct NestedField {
     para: u32,
 }
 
+impl NestedField {
+    /// Whether it's one that Word refreshes, all in paragraph `para`.
+    fn refreshed(&self, para: u32) -> bool {
+        self.para == para && self.instr.split_whitespace().next().is_some_and(|c| ["PAGEREF", "REF"].iter().any(|r| c.eq_ignore_ascii_case(r)))
+    }
+}
+
 /// A body field the story never closes: Word shows its instruction as text, then its result, where
 /// the field began.
 fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
@@ -2260,8 +2267,7 @@ impl Reader<'_> {
                             let para = fields.para;
                             if let Some(n) = fields.nested.last_mut() {
                                 n.in_instr = false;
-                                let cmd = n.instr.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-                                n.collect = kept && only && n.para == para && matches!(cmd.as_str(), "PAGEREF" | "REF");
+                                n.collect = kept && only && n.refreshed(para);
                             }
                         }
                         Some("end") => {
@@ -2291,8 +2297,11 @@ impl Reader<'_> {
                                 *fields = FieldState { para, body: fields.body, ..Default::default() };
                             } else {
                                 fields.depth = fields.depth.saturating_sub(1);
+                                let kept = fields.in_result && (fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr));
+                                let only = fields.nested.len() == 1;
                                 if let Some(n) = fields.nested.pop()
-                                    && n.collect
+                                    // (Without a separator it never had a result.)
+                                    && (n.collect || n.in_instr && kept && only && n.refreshed(fields.para))
                                 {
                                     let at = p.len();
                                     let rprops = n.result_props.clone().unwrap_or_else(|| props.clone());
@@ -4270,7 +4279,11 @@ impl Reader<'_> {
         });
         let start = out.len();
         let (cex, cey) = match xf.filter(|_| !auto_origin) {
-            Some(x) => (v(x.child("a:chExt"), "cx").max(1.0), v(x.child("a:chExt"), "cy").max(1.0)),
+            // Without a size along an axis, what's in the group isn't scaled there (measured in Word).
+            Some(x) => {
+                let size = |a: &str| if v(x.child("a:chExt"), a) > 0.0 { v(x.child("a:chExt"), a) } else { v(x.child("a:ext"), a).max(1.0) };
+                (size("cx"), size("cy"))
+            }
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };
         for c in g.elements() {

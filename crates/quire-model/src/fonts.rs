@@ -58,7 +58,7 @@ const WORD_FONTS: &[&str] = &[
     "candara light", "cascadia code", "cascadia mono", "castellar", "cavolini", "comic sans ms", "corbel light", "cordia new", "cordiaupc",
     "daunpenh", "david", "dokchampa", "dreaming outloud pro", "dubai", "dubai light", "dubai medium", "eb garamond", "ebrima", "edwardian script itc",
     "euphemia", "fira sans", "franklin gothic book", "franklin gothic demi", "franklin gothic demi cond", "gabriola", "gadugi", "georgia pro",
-    "gill sans mt", "gill sans nova", "gisha", "goudy old style", "grandview", "haettenschweiler", "impact", "inconsolata", "ink free",
+    "gill sans mt", "gill sans nova", "gisha", "goudy old style", "grandview", "haettenschweiler", "harlow solid italic", "impact", "inconsolata", "ink free",
     "iskoola pota", "javanese text", "karla", "kartika", "khmer ui", "latha", "leelawadee", "leelawadee ui", "leelawadee ui semilight",
     "lucida bright", "lucida fax", "lucida sans", "lucida sans typewriter", "malgun gothic semilight", "mangal", "marlett", "merriweather",
     "microsoft himalaya", "microsoft jhenghei light", "microsoft jhenghei ui", "microsoft new tai lue", "microsoft phagspa", "microsoft sans serif",
