@@ -3003,9 +3003,10 @@ fn table_row_min_height(doc: &Document, row: &crate::table::RowOut, props: &RowP
     }
     let raised = row.raised(doc);
     let row = raised.as_ref().unwrap_or(row);
-    // (Below the lines goes the row's bottom margin; its height is for the text between margins.)
+    // (Below the lines goes the row's bottom margin; its height is for the text between margins and
+    // below its top border.)
     let mut start = table_row_first_lines_height(row, &row_blocks(doc, row, cell_depth), 0.0).map_or(row.height, |h| h + row.margins.1 + row.spacing);
-    let specified = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h) + row.margins.0 + row.margins.1);
+    let specified = if props.height.is_some() { row.whole } else { 0.0 };
     // An object floating beside the first lines, which made the row taller, stays with them.
     for it in &row.items {
         if let Item::Image { y, h, .. } | Item::Shape { y, h, .. } = it
