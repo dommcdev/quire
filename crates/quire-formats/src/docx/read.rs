@@ -4323,10 +4323,11 @@ impl Reader<'_> {
         });
         let start = out.len();
         let (cex, cey) = match xf.filter(|_| !auto_origin) {
-            // Without a size along an axis, what's in the group isn't scaled there (measured in Word).
             Some(x) => {
-                let size = |a: &str| if v(x.child("a:chExt"), a) > 0.0 { v(x.child("a:chExt"), a) } else { v(x.child("a:ext"), a).max(1.0) };
-                (size("cx"), size("cy"))
+                // Without a size of its own the space of the group's shapes isn't scaled
+                // (measured in Word).
+                let size = |a, i: usize| Some(v(x.child("a:chExt"), a)).filter(|&s| s > 0.0).unwrap_or(outer[2 + i] * [emu.0, emu.1][i]).max(1.0);
+                (size("cx", 0), size("cy", 1))
             }
             None => (emu.0.max(1.0), emu.1.max(1.0)),
         };

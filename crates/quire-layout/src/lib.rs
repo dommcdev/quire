@@ -20,6 +20,7 @@ mod math_accents;
 mod math_heights;
 mod math_metrics;
 mod metric_tables;
+mod office_fonts;
 pub mod para;
 mod presets;
 mod ruby;
