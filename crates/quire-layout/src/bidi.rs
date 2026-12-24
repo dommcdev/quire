@@ -54,7 +54,8 @@ pub(crate) fn has_rtl(text: &str) -> bool {
 
 /// The levels of characters on their own in a stretch of level 1 (`rtl`) or 0 (rules W1 to I2,
 /// but brackets go by the text around them, and left to right if only one of a pair would).
-fn levels(mut cs: Vec<Class>, rtl: bool) -> Vec<u8> {
+/// Numbers before any letter are as after an Arabic one if `arabic`.
+fn levels(mut cs: Vec<Class>, rtl: bool, arabic: bool) -> Vec<u8> {
     use Class::*;
     let own = if rtl { Right } else { Left };
     let n = cs.len();
@@ -66,7 +67,7 @@ fn levels(mut cs: Vec<Class>, rtl: bool) -> Vec<u8> {
             _ => pairs.extend(open.pop().map(|from| (from, i))),
         }
     }
-    let (mut before, mut strong) = (own, own);
+    let (mut before, mut strong) = (own, if arabic { ArabicLetter } else { own });
     for i in 0..n {
         // (Marks go with their letter, digits after Arabic letters are Arabic ones.)
         if cs[i] == Mark {
@@ -259,9 +260,10 @@ fn parts(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool) -> Vec<(Rang
 }
 
 /// Sets the clusters' levels. Each stretch of runs with (or without) `w:rtl` is on its own: its
-/// punctuation and spaces go in its direction, whatever is beside it, and a percent or currency
-/// sign isn't part of the number before the first letter of right-to-left ones (measured in Word).
-pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bool, objects: &[ObjBox], clusters: &mut [Cluster]) {
+/// punctuation and spaces go in its direction, whatever is beside it. In right-to-left ones numbers
+/// before any letter are as after a letter of the language (`lang` at a place in the text), Arabic
+/// unless told, and only in Hebrew is a slash part of the number it's in (measured in Word).
+pub(crate) fn set_levels<'a>(text: &str, rtl_runs: &[(Range<usize>, bool)], lang: impl Fn(usize) -> &'a str, bidi: bool, objects: &[ObjBox], clusters: &mut [Cluster]) {
     if !rtl_runs.iter().any(|r| r.1) && !has_rtl(text) && !text.contains(MARKS) && !objects.iter().any(|o| matches!(o, ObjBox::Text { text, .. } if has_rtl(text))) {
         return;
     }
@@ -284,7 +286,6 @@ pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bo
         from = to;
         let mut classes = Vec::with_capacity(stretch_clusters.len());
         let mut starts = Vec::with_capacity(stretch_clusters.len());
-        let mut letters = false;
         for c in stretch_clusters.iter() {
             starts.push(classes.len());
             match c.kind {
@@ -292,18 +293,17 @@ pub(crate) fn set_levels(text: &str, rtl_runs: &[(Range<usize>, bool)], bidi: bo
                     Some(ObjBox::Text { text, .. }) => class(text.chars().find(|c| c.is_alphanumeric()).unwrap_or(OBJ)),
                     _ => Class::Neutral,
                 }),
-                Kind::Text => classes.extend(text[c.start as usize..c.end as usize].chars().map(|ch| match class(ch) {
-                    Class::Unit if rtl && !letters => Class::Neutral,
-                    class => {
-                        letters |= matches!(class, Class::Left | Class::Right | Class::ArabicLetter);
-                        class
-                    }
+                Kind::Text => classes.extend(text[c.start as usize..c.end as usize].chars().map(|ch| match ch {
+                    '/' if rtl && !lang(c.start as usize).starts_with("he") => Class::Neutral,
+                    ch => class(ch),
                 })),
                 _ => classes.push(Class::Neutral),
             }
         }
         let strong: Vec<bool> = classes.iter().map(|c| matches!(c, Class::Left | Class::Right | Class::ArabicLetter | Class::Mark)).collect();
-        let levels = levels(classes, rtl);
+        let own_lang = lang(stretch[0].0.start);
+        let arabic = rtl && (own_lang.is_empty() || own_lang.starts_with("ar"));
+        let levels = levels(classes, rtl, arabic);
         for (c, at) in stretch_clusters.iter_mut().zip(starts) {
             let own = levels.get(at).copied().unwrap_or(rtl as u8);
             (c.level, c.rtl_run) = (base + own - rtl as u8, Some(rtl));

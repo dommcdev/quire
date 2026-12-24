@@ -33,7 +33,7 @@ fn colors(omml: &str) -> Vec<(String, Rgb)> {
         match p {
             Piece::Text(t, s) => out.push((t.to_string(), s.color)),
             Piece::Ink(c) => ink = *c,
-            Piece::Rule(..) | Piece::Line(..) => out.push(("-".into(), ink)),
+            Piece::Rule(..) | Piece::Line(..) | Piece::Fill(_) => out.push(("-".into(), ink)),
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));

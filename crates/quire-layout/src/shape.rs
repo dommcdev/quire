@@ -107,6 +107,8 @@ pub struct DrawStyle {
     pub size: f32,
     pub bold: bool,
     pub italic: bool,
+    /// Its letters are upright ones that lean: fonts have no Arabic italics.
+    pub leans: bool,
     pub color: Rgb,
     pub underline: Underline,
     pub underline_color: Option<Rgb>,
@@ -513,22 +515,22 @@ impl Shaper {
         self.metric_cache.clear();
     }
 
-    /// The font Word sets text in for the document's font `name`: that one, or what it has instead.
-    fn words_font(&mut self, doc: &Document, name: String) -> String {
+    /// The font Word sets text in `name` in: that one, or what it has instead.
+    fn word_name(&mut self, doc: &Document, name: String) -> String {
+        if let Some(own) = self.missing_east_asian(doc, &name) {
+            return own;
+        }
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
         // (Having a font doesn't count where Word on another computer set the text without it.)
         let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        let english = crate::metric_override::english_name(&name);
-        let east_asian = listed.is_some_and(|f| matches!(f.charset, 0x80..=0x88));
-        // (Word doesn't have DFKai-SB either; the metrics known for it are those of the stand-in it has unlisted.)
-        let lacks = |fonts: &mut FontSystem| !fonts.word_has(english) || east_asian && english == "DFKai-SB";
+        let missing = !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
-            _ if (name.is_ascii() || east_asian) && !quire_model::fonts::word_font(&name) && lacks(&mut self.fonts) && (ours || !self.fonts.is_installed(&name)) => {
+            Some((_, alt)) if missing && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ if missing && (name.is_ascii() || listed.is_some()) && !quire_model::fonts::word_font(&name) => {
                 let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
-                quire_model::fonts::signed_stand_in(english, listed, signature).to_string()
+                quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
             }
             _ => name,
         }
@@ -548,7 +550,8 @@ impl Shaper {
             // With no font or size anywhere, Word sets text in Times New Roman 10pt.
             None => "Times New Roman".to_string(),
         };
-        let name = if name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_))) { name } else { self.words_font(doc, name) };
+        let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
+        let name = if theme_gap { name } else { self.word_name(doc, name) };
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
@@ -602,6 +605,7 @@ impl Shaper {
             size,
             bold: c.bold.unwrap_or(false),
             italic: c.italic.unwrap_or(false),
+            leans: false,
             color,
             underline,
             underline_color,
@@ -669,12 +673,17 @@ impl Shaper {
         let style_at = |off| source_styles.get(joins.partition_point(|&start| start <= off)).copied().unwrap_or(input.para_style);
         let mut segs: Vec<(std::ops::Range<usize>, ResolvedRun)> = Vec::new();
         let mut rtl_runs = Vec::with_capacity(para.runs.len());
+        // The languages of right-to-left runs, by where they start.
+        let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
         for (i, run) in para.runs.iter().enumerate() {
             let r = para.run_range(i);
             let para_style = style_at(r.start);
             let (st, _full) = self.draw_style(doc, para_style, &run.props);
             let c = doc.styles.resolve_char(para_style, &run.props);
             rtl_runs.push((r.clone(), c.rtl == Some(true)));
+            if c.rtl == Some(true) {
+                langs.push((r.start, c.cs_lang.clone()));
+            }
             let caps = c.caps.unwrap_or(false);
             let small = c.small_caps.unwrap_or(false) && !caps;
             if caps || small {
@@ -734,6 +743,18 @@ impl Shaper {
                     ea_st
                 };
                 let east_is_latin = ea_st.as_ref().is_some_and(|east| *east == st);
+                let arabic = para.text[r.clone()].chars().any(is_arabic).then(|| {
+                    let mut style = cs_st.as_ref().unwrap_or(&st).clone();
+                    let family = self.fonts.for_arabic(style.family);
+                    // Tahoma and Segoe UI have their own, which leans in for those without in
+                    // italics too: DejaVu's are about as wide.
+                    if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui")) {
+                        (style.family, style.metrics) = (family, self.fonts.metrics_key(family, family));
+                    }
+                    (style.italic, style.leans) = (false, style.italic);
+                    let size = style.size;
+                    (intern(style), size)
+                });
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -751,7 +772,12 @@ impl Shaper {
                     while remaining.first().is_some_and(|n| n.end <= ci) {
                         remaining = &remaining[1..];
                     }
-                    let resolved = if is_east_asian(ch) {
+                    let resolved = if is_arabic(ch) {
+                        arabic.unwrap_or((latin, size))
+                    } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
+                        // (These join or part the letters beside them.)
+                        current
+                    } else if is_east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
@@ -960,9 +986,16 @@ impl Shaper {
                 }
                 Inline::Opaque(xml) if xml.starts_with("<m:") => {
                     let base = styles[style_at as usize].clone();
-                    match crate::math::layout(self, xml, &base, displayed.get(k) == Some(&true)) {
+                    let shown = displayed.get(k) == Some(&true);
+                    let xml_at = |k: Option<usize>| match para.objects.get(k?) {
+                        Some(Inline::Opaque(xml)) if shown => Some(&**xml),
+                        _ => None,
+                    };
+                    let first = k == 0 || last.contains(&(k - 1));
+                    let around = [xml_at((!first).then(|| k - 1)), xml_at((!last.contains(&k)).then_some(k + 1))];
+                    match crate::math::layout(self, xml, &base, shown, around) {
                         Some(b) => ObjBox::Math {
-                            w: b.w + if displayed.get(k) == Some(&true) && !last.contains(&k) { b.after } else { 0.0 },
+                            w: b.w + if shown && !last.contains(&k) { b.after } else { 0.0 },
                             asc: b.asc,
                             desc: b.desc,
                             parts: Arc::new(b.parts),
@@ -1226,7 +1259,45 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
-        mark_breaks(&para.text, &mut clusters, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
+        // Beside East Asian letters, spaces of East Asian fonts are as wide as half of one (measured
+        // in Word).
+        if doc.settings.balance_double_byte {
+            let east = |c: Option<&Cluster>| c.is_some_and(|c| text[c.start as usize..].starts_with(is_east_asian));
+            let mut wide: Vec<(u16, u16)> = Vec::new();
+            let mut k = 0;
+            while k < clusters.len() {
+                let from = k;
+                while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
+                    k += 1;
+                }
+                if k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1))) {
+                    for c in &mut clusters[from..k] {
+                        let st = &styles[c.style as usize];
+                        if !st.metrics.is_some_and(crate::metric_override::is_east_asian_font) {
+                            continue;
+                        }
+                        let more = (st.size / 2.0 + st.letter_spacing) * st.scale_x - c.adv;
+                        if more.abs() < 0.01 {
+                            continue;
+                        }
+                        // They're drawn with what they have more as letter spacing.
+                        let spacing = st.letter_spacing + more / st.scale_x;
+                        let own = match wide.iter().find(|w| w.0 == c.style) {
+                            Some(w) => w.1,
+                            None => {
+                                styles.push(DrawStyle { letter_spacing: spacing, ..st.clone() });
+                                wide.push((c.style, styles.len() as u16 - 1));
+                                styles.len() as u16 - 1
+                            }
+                        };
+                        (c.adv, c.style) = (c.adv + more, own);
+                    }
+                }
+                k = k.max(from + 1);
+            }
+        }
+        let whole = doc.styles.resolve_para(&para.props, &doc.numbering).word_wrap != Some(false);
+        mark_breaks(&para.text, &mut clusters, whole, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -1305,7 +1376,8 @@ impl Shaper {
         }
         self.space_scripts(&text, &objects, &styles, &mut clusters);
         let bidi = text.contains(crate::bidi::MARKS) && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true);
-        crate::bidi::set_levels(&text, &rtl_runs, bidi, &objects, &mut clusters);
+        let lang = |at: usize| langs[..langs.partition_point(|l| l.0 <= at)].last().and_then(|l| l.1.as_deref()).unwrap_or("");
+        crate::bidi::set_levels(&text, &rtl_runs, lang, bidi, &objects, &mut clusters);
         // The paragraph mark's metrics, and each style's own font metrics for drawing.
         let (mut mark_ascent, mut mark_descent) = self.mark_metrics(&styles[mark_style as usize].clone());
         if let Some((_, [up, down])) = rooms.iter().find(|r| r.0 == mark_style) {
@@ -1424,7 +1496,8 @@ impl Shaper {
                     font: run.font().clone(),
                     size: run.font_size(),
                     embolden: synth.embolden(),
-                    skew: synth.skew().unwrap_or(0.0),
+                    // (By a third, measured in Word.)
+                    skew: if st.leans { (1.0f32 / 3.0).atan().to_degrees() } else { synth.skew().unwrap_or(0.0) },
                     glyphs,
                 });
             }
@@ -1784,6 +1857,22 @@ impl Shaper {
         }
     }
 
+    /// What Word sets text in for the East Asian font `name` when it doesn't have it: the font table's
+    /// alternative if it has that, else by the character set it's listed with.
+    fn missing_east_asian(&mut self, doc: &Document, name: &str) -> Option<String> {
+        use quire_model::fonts;
+        if self.fonts.word_has(name) || fonts::word_font(name) || self.fonts.is_installed(name) {
+            return None;
+        }
+        if let Some(firm) = fonts::firm_east_asian(name) {
+            return Some(firm.into());
+        }
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(name));
+        let own = fonts::east_asian_stand_in(name, listed)?;
+        let alt = doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, a)| a.to_string());
+        Some(alt.filter(|a| self.fonts.word_has(a) && !matches!(crate::metric_override::english_name(a), "Arial")).unwrap_or_else(|| own.into()))
+    }
+
     /// The style of the Chinese, Japanese and Korean text of a run in `st` with the resolved
     /// properties `c`, if it has a font for it.
     pub(crate) fn east_asian_style(&mut self, doc: &Document, c: &CharProps, st: &DrawStyle) -> Option<DrawStyle> {
@@ -1794,12 +1883,12 @@ impl Shaper {
         if name.is_empty() {
             return None;
         }
-        let name = self.words_font(doc, name);
+        let name = self.word_name(doc, name);
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         Some(DrawStyle {
             family,
-            metrics: self.fonts.metrics_key(&name, family),
+            metrics: self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family)),
             scale_x: run_width_scale(c.scale) * font_scale,
             ..st.clone()
         })
@@ -2082,18 +2171,20 @@ fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
     s.replace_range(range, &out);
 }
 
-/// Line-break opportunities (UAX #14) at cluster starts. Objects that are `nothing` in the line
+/// Line-break opportunities (UAX #14) at cluster starts, and unless words stay `whole` between any
+/// two letters but before closing punctuation and after opening punctuation. Objects that are `nothing` in the line
 /// don't come between letters.
-fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> bool) {
+fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl Fn(usize) -> bool) {
     if clusters.is_empty() {
         return;
     }
     // Between Latin letters Word breaks only after spaces and hyphens/dashes (even before digits,
     // which UAX #14 forbids), never after '/', '?', '!', '…', closing brackets and the like that
-    // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand.
+    // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand, but Hangul
+    // is like Latin letters (measured in Word).
     let dash = |c: char| matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}');
     let cjk = |c: char| {
-        matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{2FFFF}')
+        !crate::metric_override::is_hangul(c) && matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{2FFFF}')
     };
     let word_break = |i: usize| {
         let (prev, next) = (text[..i].chars().next_back(), text[i..].chars().next());
@@ -2113,6 +2204,16 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> 
             opps.push(i);
         }
         prev = Some(c);
+    }
+    if !whole {
+        let mut prev = None;
+        for (i, c) in text.char_indices() {
+            let parts = |p: char| !p.is_whitespace() && !cjk(p) && !matches!(p, OBJ | '(' | '[' | '{' | '“' | '‘' | '$' | '£' | '¥');
+            if prev.is_some_and(parts) && !c.is_whitespace() && !cjk(c) && !matches!(c, OBJ | '!' | '%' | ')' | ',' | '.' | ':' | ';' | '?' | ']' | '}' | '”' | '’') {
+                opps.push(i);
+            }
+            prev = Some(c);
+        }
     }
     for (i, c) in text.char_indices() {
         let j = i + c.len_utf8();
@@ -2331,11 +2432,9 @@ pub(crate) fn is_east_asian(ch: char) -> bool {
 }
 
 /// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.
-/// Right-to-left text only slants in Hebrew (measured in Word).
 fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
     let font = c.fonts.cs.clone().unwrap_or_else(|| FontRef::Name("Times New Roman".into()));
-    let slants = c.complex == Some(true) || c.cs_lang.as_ref().is_some_and(|l| l.starts_with("he"));
-    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic).filter(|_| slants).or(Some(false)), ..props.clone() };
+    let mut props = CharProps { size: c.cs_size.or(c.size), bold: c.cs_bold.or(c.bold), italic: c.cs_italic.or(c.italic), ..props.clone() };
     (props.fonts.ascii, props.fonts.h_ansi) = (Some(font.clone()), Some(font));
     props
 }
@@ -2343,6 +2442,10 @@ fn complex_props(props: &CharProps, c: &CharProps) -> CharProps {
 /// Letters that aren't turned with vertical text (measured in Word).
 fn stands_upright(ch: char) -> bool {
     is_east_asian(ch) || matches!(ch, '§' | '℃' | '\u{2460}'..='\u{24FF}')
+}
+
+fn is_arabic(ch: char) -> bool {
+    matches!(ch as u32, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFE)
 }
 
 fn is_complex_script(ch: char) -> bool {
