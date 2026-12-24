@@ -86,6 +86,8 @@ pub struct FontSystem {
     resolved: FxHashMap<String, &'static str>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
     embedded: FxHashSet<u64>,
+    /// The family last checked for having Arial's letters, and whether it does.
+    arial: Option<(&'static str, bool)>,
     pub default_sans: &'static str,
     pub default_serif: &'static str,
     pub default_mono: &'static str,
@@ -109,6 +111,7 @@ impl FontSystem {
             resolved: FxHashMap::default(),
             metrics: FxHashMap::default(),
             embedded: FxHashSet::default(),
+            arial: None,
             default_sans: "sans-serif",
             default_serif: "serif",
             default_mono: "monospace",
@@ -203,11 +206,35 @@ impl FontSystem {
             && !family.eq_ignore_ascii_case("Arial Narrow")
             && !family.eq_ignore_ascii_case("Liberation Sans Narrow")
         {
-            0.82
+            crate::metric_override::NARROW
         } else {
             1.0
         };
         (family, scale)
+    }
+
+    /// The font whose metrics text in `name` takes, when `family` stands in for it. Arial Narrow's go
+    /// with Arial's letters only.
+    pub(crate) fn metrics_key(&mut self, name: &str, family: &'static str) -> Option<&'static str> {
+        crate::metric_override::key_for(name, family).filter(|k| *k != "arial narrow" || self.like_arial(family))
+    }
+
+    /// Whether the letters of `family` are as wide as Arial's.
+    fn like_arial(&mut self, family: &'static str) -> bool {
+        if let Some((_, like)) = self.arial.filter(|a| a.0 == family) {
+            return like;
+        }
+        let like = (|| {
+            let info = self.fcx.collection.family_by_name(family)?;
+            let font = info.default_font()?;
+            let blob = font.load(Some(&mut self.fcx.source_cache))?;
+            let f = skrifa::FontRef::from_index(blob.data(), font.index()).ok()?;
+            let n = f.cmap().ok()?.map_codepoint('n')?;
+            let em = f.hmtx().ok()?.advance(n)? as f32 / f.head().ok()?.units_per_em() as f32;
+            Some((em - 1139.0 / 2048.0).abs() < 0.002)
+        })() == Some(true);
+        self.arial = Some((family, like));
+        like
     }
 
     /// The stand-in for a font neither Word nor this machine has: a serif or monospace face when
@@ -260,6 +287,7 @@ impl FontSystem {
             .collection
             .register_fonts(Blob::new(Arc::new(data.to_vec())), None);
         self.resolved.clear();
+        self.arial = None;
         true
     }
 }
