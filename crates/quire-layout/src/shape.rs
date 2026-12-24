@@ -130,6 +130,8 @@ pub struct DrawStyle {
     /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
     /// of its place.
     pub fitted: Option<f32>,
+    /// The font has no letters with a comma below (Ș, ț): it draws the ones with a cedilla for them.
+    pub cedillas: bool,
     /// Whether kerning is enabled for this run at its font size (`w:kern`).
     pub kern: bool,
     /// The level of an equation's scripts it's in, whose letters a maths font has of their own, or 3 for
@@ -620,6 +622,7 @@ impl Shaper {
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
+            cedillas: false,
             kern: c.kern.is_some_and(|k| k > 0 && c.size.unwrap_or(20) >= k),
             script: 0,
             // (Letters that are spaced or scaled have none, measured in Word.)
@@ -1055,6 +1058,14 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
+        if text.contains(COMMA_BELOW) {
+            for (r, rr) in &segs {
+                let st = &mut styles[rr.style as usize];
+                st.cedillas = text[r.clone()].contains(COMMA_BELOW) && self.fonts.lacks(st.family, 'ș') && !self.fonts.lacks(st.family, 'ş') || st.cedillas;
+                let drawn = st.drawn(&shape_text[r.clone()]).into_owned();
+                shape_text.replace_range(r.clone(), &drawn);
+            }
+        }
         if text.contains(is_private) {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
@@ -1453,7 +1464,7 @@ impl Shaper {
         if text.is_empty() {
             return out;
         }
-        let mut shape_text = text.to_owned();
+        let mut shape_text = st.drawn(text).into_owned();
         nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
         let mut b = self
@@ -1510,7 +1521,7 @@ impl Shaper {
         if text.is_empty() {
             return 0.0;
         }
-        let mut shape_text = text.to_owned();
+        let mut shape_text = st.drawn(text).into_owned();
         nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
         let mut b = self
@@ -2088,6 +2099,26 @@ fn nb_hyphens(s: &mut String) {
     }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
+    }
+}
+
+/// Romanian letters with a comma below, which older versions of fonts lack.
+const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
+
+impl DrawStyle {
+    /// What `text` is drawn as: with the letters its font has, each as many bytes long.
+    pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if !self.cedillas || !text.contains(COMMA_BELOW) {
+            return text.into();
+        }
+        let cedilla = |c| match c {
+            'Ș' => 'Ş',
+            'ș' => 'ş',
+            'Ț' => 'Ţ',
+            'ț' => 'ţ',
+            c => c,
+        };
+        text.chars().map(cedilla).collect::<String>().into()
     }
 }
 

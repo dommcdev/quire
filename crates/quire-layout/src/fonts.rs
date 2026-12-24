@@ -90,6 +90,8 @@ pub struct FontSystem {
     arabic: FxHashMap<&'static str, bool>,
     /// The family last checked for having Arial's letters, and whether it does.
     arial: Option<(&'static str, bool)>,
+    /// Whether families lack letters they were checked for.
+    lacking: Vec<(&'static str, char, bool)>,
     pub default_sans: &'static str,
     pub default_serif: &'static str,
     pub default_mono: &'static str,
@@ -115,6 +117,7 @@ impl FontSystem {
             embedded: FxHashSet::default(),
             arabic: FxHashMap::default(),
             arial: None,
+            lacking: Vec::new(),
             default_sans: "sans-serif",
             default_serif: "serif",
             default_mono: "monospace",
@@ -262,6 +265,21 @@ impl FontSystem {
         like
     }
 
+    /// Whether `family` is installed but has no `letter`.
+    pub(crate) fn lacks(&mut self, family: &'static str, letter: char) -> bool {
+        if let Some(&(.., lacks)) = self.lacking.iter().find(|l| (l.0, l.1) == (family, letter)) {
+            return lacks;
+        }
+        let lacks = (|| {
+            let font = self.fcx.collection.family_by_name(family)?.default_font()?.clone();
+            let blob = font.load(Some(&mut self.fcx.source_cache))?;
+            let f = skrifa::FontRef::from_index(blob.data(), font.index()).ok()?;
+            Some(f.cmap().ok()?.map_codepoint(letter).is_none())
+        })() == Some(true);
+        self.lacking.push((family, letter, lacks));
+        lacks
+    }
+
     /// The stand-in for a font neither Word nor this machine has: a serif or monospace face when
     /// its name says so, otherwise Calibri, which Word substitutes for a name it doesn't know
     /// (measured in Word).
@@ -314,6 +332,7 @@ impl FontSystem {
         self.resolved.clear();
         self.arabic.clear();
         self.arial = None;
+        self.lacking.clear();
         true
     }
 }
