@@ -86,6 +86,8 @@ pub struct FontSystem {
     resolved: FxHashMap<String, &'static str>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
     embedded: FxHashSet<u64>,
+    /// The families checked for having Arabic letters, and whether they do.
+    arabic: FxHashMap<&'static str, bool>,
     /// The family last checked for having Arial's letters, and whether it does.
     arial: Option<(&'static str, bool)>,
     pub default_sans: &'static str,
@@ -111,6 +113,7 @@ impl FontSystem {
             resolved: FxHashMap::default(),
             metrics: FxHashMap::default(),
             embedded: FxHashSet::default(),
+            arabic: FxHashMap::default(),
             arial: None,
             default_sans: "sans-serif",
             default_serif: "serif",
@@ -220,6 +223,27 @@ impl FontSystem {
         crate::metric_override::key_for(name, family).filter(|k| *k != "arial narrow" || self.like_arial(family))
     }
 
+    /// The font for Arabic letters in `family`: Arial, if that has none (measured in Word).
+    pub(crate) fn for_arabic(&mut self, family: &'static str) -> &'static str {
+        if self.has_arabic(family) || !self.has_arabic("Arial") { family } else { "Arial" }
+    }
+
+    fn has_arabic(&mut self, family: &'static str) -> bool {
+        if let Some(&has) = self.arabic.get(family) {
+            return has;
+        }
+        let has = (|| {
+            let info = self.fcx.collection.family_by_name(family)?;
+            let font = info.default_font()?;
+            let blob = font.load(Some(&mut self.fcx.source_cache))?;
+            let f = skrifa::FontRef::from_index(blob.data(), font.index()).ok()?;
+            f.cmap().ok()?.map_codepoint('ب')
+        })()
+        .is_some();
+        self.arabic.insert(family, has);
+        has
+    }
+
     /// Whether the letters of `family` are as wide as Arial's.
     fn like_arial(&mut self, family: &'static str) -> bool {
         if let Some((_, like)) = self.arial.filter(|a| a.0 == family) {
@@ -288,6 +312,7 @@ impl FontSystem {
             .collection
             .register_fonts(Blob::new(Arc::new(data.to_vec())), None);
         self.resolved.clear();
+        self.arabic.clear();
         self.arial = None;
         true
     }

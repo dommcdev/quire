@@ -40,14 +40,13 @@ fn marked_runs_are_in_the_complex_script_font() {
     let (rtl, complex) = (CharProps { rtl: Some(true), ..props() }, CharProps { complex: Some(true), ..props() });
     let own = ("Caladea", 20.0, false, false);
     let cs = ("Carlito", 10.0, true, true);
-    let upright = ("Carlito", 10.0, true, false);
     assert_eq!(styles("a1", props()), [own, own]);
     assert_eq!(styles("a1", complex.clone()), [cs, cs]);
-    assert_eq!(styles("a", rtl.clone()), [upright]);
-    assert_eq!(styles("1", rtl.clone()), [("Caladea", 10.0, true, false)]);
-    // Right-to-left text slants in Hebrew alone.
+    assert_eq!(styles("a", rtl.clone()), [cs]);
+    assert_eq!(styles("1", rtl.clone()), [("Caladea", 10.0, true, true)]);
+    // Whatever the language (Word leans an upright font in most).
     assert_eq!(styles("a", CharProps { cs_lang: Some("he-IL".into()), ..rtl.clone() }), [cs]);
-    assert_eq!(styles("a", CharProps { cs_lang: Some("ar-SA".into()), ..rtl }), [upright]);
+    assert_eq!(styles("a", CharProps { cs_lang: Some("ar-SA".into()), ..rtl }), [cs]);
 }
 
 #[test]
