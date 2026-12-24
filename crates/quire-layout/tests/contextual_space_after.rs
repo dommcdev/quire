@@ -79,3 +79,39 @@ fn rows_go_below_tight_objects_of_their_own() {
     // It's the other way round in a table wider than its column.
     assert_eq!(at(3, 9600), [0.0, 123.0, 143.0]);
 }
+
+#[test]
+fn text_and_tables_go_on_the_sides_that_are_open() {
+    // How far right the text after a 100pt wide object at `x` is, beside it.
+    let at = |mode, wrap, side, x: i64, table: bool| {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, wrap, 0, 100);
+        let Inline::Image(i) = &mut p.objects[0] else { unreachable!() };
+        let a = i.anchor.as_mut().unwrap();
+        (a.x, a.wrap_side) = (x * 12_700, side);
+        let after = if table {
+            let mut t = Table::new(1, 1, 2000, Arc::default());
+            t.props.fixed_layout = true;
+            t.rows[0].cells[0].props.width = TblWidth { w: 2000, kind: WidthType::Dxa };
+            t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+            Block::Table(Arc::new(t))
+        } else {
+            Block::para(para("r1", 0, 0, false))
+        };
+        let l = layout(mode, vec![Block::para(p), after]);
+        let item = l.pages[0].items.iter().filter_map(|it| if let Item::Para(p) = it { Some(p) } else { None }).last().unwrap();
+        (item.x + item.layout.lines[0].left - 72.0 > (x + 99) as f32, item.oy + item.layout.lines[0].top + item.layout.lines[0].gap > 150.0)
+    };
+    let (beside, right, below) = ((false, false), (true, false), (false, true));
+    // No room on the left: before Word 2013 it's on the right of square ones.
+    assert_eq!(at(11, Wrap::Square, WrapSide::Left, 0, false), right);
+    assert_eq!(at(11, Wrap::Tight, WrapSide::Left, 0, false), below);
+    assert_eq!(at(15, Wrap::Square, WrapSide::Left, 0, false), below);
+    // Tables have a side too.
+    for mode in [11, 15] {
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Left, 200, true), beside);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Right, 200, true), right);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Left, 60, true), below);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Largest, 150, true), right);
+    }
+}
