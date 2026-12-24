@@ -573,6 +573,7 @@ fn apply_pap(p: &mut Pap, g: &[u8], settings: &Settings) {
             0x2407 => p.props.page_break_before = Some(b != 0),
             0x240C => p.props.suppress_line_numbers = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
+            0x2434 => p.props.word_wrap = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
             0x6424 | 0xC64E => {
                 let br = if s.op == 0x6424 { decode_brc80(s.arg) } else { decode_brc(s.arg) };

@@ -515,6 +515,24 @@ impl Shaper {
         self.metric_cache.clear();
     }
 
+    /// The font Word sets text in `name` in: that one, or what it has instead.
+    fn word_name(&mut self, doc: &Document, name: String) -> String {
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
+        // (Having a font doesn't count where Word on another computer set the text without it.)
+        let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
+        let missing = !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name));
+        // A font Word doesn't have gives way to the font table's alternative for it, when that's
+        // one Word has (Word).
+        match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some((_, alt)) if missing && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            _ if missing && (name.is_ascii() || listed.is_some()) && !quire_model::fonts::word_font(&name) => {
+                let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
+                quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
+            }
+            _ => name,
+        }
+    }
+
     /// Resolves a run's character properties into a draw style.
     pub fn draw_style(
         &mut self,
@@ -529,19 +547,8 @@ impl Shaper {
             // With no font or size anywhere, Word sets text in Times New Roman 10pt.
             None => "Times New Roman".to_string(),
         };
-        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
-        // (Having a font doesn't count where Word on another computer set the text without it.)
-        let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
-        // A font Word doesn't have gives way to the font table's alternative for it, when that's
-        // one Word has (Word).
-        let name = match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
-            _ if name.is_ascii() && !(name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)))) && !quire_model::fonts::word_font(&name) && !self.fonts.word_has(&name) && (ours || !self.fonts.is_installed(&name)) => {
-                let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
-                quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
-            }
-            _ => name,
-        };
+        let theme_gap = name.is_empty() && matches!(c.fonts.ascii, Some(FontRef::Theme(_)));
+        let name = if theme_gap { name } else { self.word_name(doc, name) };
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
@@ -1249,7 +1256,45 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
-        mark_breaks(&para.text, &mut clusters, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
+        // Beside East Asian letters, spaces of East Asian fonts are as wide as half of one (measured
+        // in Word).
+        if doc.settings.balance_double_byte {
+            let east = |c: Option<&Cluster>| c.is_some_and(|c| text[c.start as usize..].starts_with(is_east_asian));
+            let mut wide: Vec<(u16, u16)> = Vec::new();
+            let mut k = 0;
+            while k < clusters.len() {
+                let from = k;
+                while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
+                    k += 1;
+                }
+                if k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1))) {
+                    for c in &mut clusters[from..k] {
+                        let st = &styles[c.style as usize];
+                        if !st.metrics.is_some_and(crate::metric_override::is_east_asian_font) {
+                            continue;
+                        }
+                        let more = (st.size / 2.0 + st.letter_spacing) * st.scale_x - c.adv;
+                        if more.abs() < 0.01 {
+                            continue;
+                        }
+                        // They're drawn with what they have more as letter spacing.
+                        let spacing = st.letter_spacing + more / st.scale_x;
+                        let own = match wide.iter().find(|w| w.0 == c.style) {
+                            Some(w) => w.1,
+                            None => {
+                                styles.push(DrawStyle { letter_spacing: spacing, ..st.clone() });
+                                wide.push((c.style, styles.len() as u16 - 1));
+                                styles.len() as u16 - 1
+                            }
+                        };
+                        (c.adv, c.style) = (c.adv + more, own);
+                    }
+                }
+                k = k.max(from + 1);
+            }
+        }
+        let whole = doc.styles.resolve_para(&para.props, &doc.numbering).word_wrap != Some(false);
+        mark_breaks(&para.text, &mut clusters, whole, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -1819,11 +1864,12 @@ impl Shaper {
         if name.is_empty() {
             return None;
         }
+        let name = self.word_name(doc, name);
         let name = crate::metric_override::english_name(&name).to_owned();
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         Some(DrawStyle {
             family,
-            metrics: self.fonts.metrics_key(&name, family),
+            metrics: self.fonts.metrics_key(&name, family).or(crate::metric_override::western(family)),
             scale_x: run_width_scale(c.scale) * font_scale,
             ..st.clone()
         })
@@ -2106,18 +2152,20 @@ fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
     s.replace_range(range, &out);
 }
 
-/// Line-break opportunities (UAX #14) at cluster starts. Objects that are `nothing` in the line
+/// Line-break opportunities (UAX #14) at cluster starts, and unless words stay `whole` between any
+/// two letters but before closing punctuation and after opening punctuation. Objects that are `nothing` in the line
 /// don't come between letters.
-fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> bool) {
+fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl Fn(usize) -> bool) {
     if clusters.is_empty() {
         return;
     }
     // Between Latin letters Word breaks only after spaces and hyphens/dashes (even before digits,
     // which UAX #14 forbids), never after '/', '?', '!', '…', closing brackets and the like that
-    // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand.
+    // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand, but Hangul
+    // is like Latin letters (measured in Word).
     let dash = |c: char| matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}');
     let cjk = |c: char| {
-        matches!(c, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{2FFFF}')
+        !crate::metric_override::is_hangul(c) && matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FE30}'..='\u{FE4F}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{2FFFF}')
     };
     let word_break = |i: usize| {
         let (prev, next) = (text[..i].chars().next_back(), text[i..].chars().next());
@@ -2137,6 +2185,16 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], nothing: impl Fn(usize) -> 
             opps.push(i);
         }
         prev = Some(c);
+    }
+    if !whole {
+        let mut prev = None;
+        for (i, c) in text.char_indices() {
+            let parts = |p: char| !p.is_whitespace() && !cjk(p) && !matches!(p, OBJ | '(' | '[' | '{' | '“' | '‘' | '$' | '£' | '¥');
+            if prev.is_some_and(parts) && !c.is_whitespace() && !cjk(c) && !matches!(c, OBJ | '!' | '%' | ')' | ',' | '.' | ':' | ';' | '?' | ']' | '}' | '”' | '’') {
+                opps.push(i);
+            }
+            prev = Some(c);
+        }
     }
     for (i, c) in text.char_indices() {
         let j = i + c.len_utf8();
