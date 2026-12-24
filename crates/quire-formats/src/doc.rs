@@ -1038,6 +1038,41 @@ fn style_id(def: &StyleDef) -> String {
     }
 }
 
+/// The people who made tracked changes (`SttbfRMark`).
+fn read_authors(table: &[u8], fc: u32, lcb: u32) -> Vec<Arc<str>> {
+    let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let mut o = 6;
+    let mut out = Vec::new();
+    for _ in 0..u16_at(b, 2) {
+        let n = u16_at(b, o) as usize;
+        out.push(String::from_utf16_lossy(&(0..n).map(|k| u16_at(b, o + 2 + 2 * k)).collect::<Vec<_>>()).into());
+        o += 2 + 2 * n;
+    }
+    out
+}
+
+/// When something was changed (`DTTM`), as DOCX has it.
+fn dttm(v: u32) -> Option<Arc<str>> {
+    let part = |at: u32, bits: u32| (v >> at) & ((1 << bits) - 1);
+    let (minute, hour, day, month, year) = (part(0, 6), part(6, 5), part(11, 5), part(16, 4), 1900 + part(20, 9));
+    (day > 0 && month > 0).then(|| format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z").into())
+}
+
+/// The tracked change text with the character properties `g` is part of, its id left 0: it's deleted
+/// (sprmCFRMarkDel, by whom and when) or else inserted (sprmCFRMarkIns).
+fn revision(g: &[u8], authors: &[Arc<str>]) -> Option<Revision> {
+    let all = sprms(g);
+    let arg = |op: u16| all.iter().rev().find(|s| s.op == op).map(|s| s.arg);
+    let on = |op: u16| arg(op).is_some_and(|a| toggled(u8_at(a, 0) as u8, false));
+    let (kind, by, when) = match (on(0x0800), on(0x0801)) {
+        (true, _) => (RevKind::Delete, 0x4863, 0x6864),
+        (_, true) => (RevKind::Insert, 0x4804, 0x6805),
+        _ => return None,
+    };
+    let author = arg(by).and_then(|a| authors.get(u16_at(a, 0) as usize)).or(authors.first()).cloned().unwrap_or_default();
+    Some(Revision { kind, id: 0, author, date: arg(when).and_then(|a| dttm(u32_at(a, 0))) })
+}
+
 /// A list level (`LVL`), and its length.
 fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (Level, usize) {
     let start = i32_at(lvl, 0).max(0) as u32;
@@ -1088,6 +1123,13 @@ fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (L
     apply_pap(&mut pap, papx, settings);
     lv.para = pap.props;
     lv.chars = lvl_chars;
+    // sprmCPbiGrf and sprmCPbiIBullet: a picture bullet, which one (`picture_bullets` adds the picture).
+    let arg = |op: u16| sprms(chpx).iter().rev().find(|s| s.op == op).map(|s| s.arg.to_vec());
+    if arg(0x4888).is_some_and(|a| u8_at(&a, 0) & 1 != 0)
+        && let Some(a) = arg(0x6887)
+    {
+        lv.picture = Some(PictureBullet { id: i32_at(&a, 0), media: None, scale: [1.0; 2] });
+    }
     if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
         lv.chars.fonts = Fonts::all("Arial");
         let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
@@ -1153,6 +1195,40 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
     num
 }
 
+/// The CPs of the text the bookmark `name` is around.
+fn bookmark(table: &[u8], names: (u32, u32), starts: (u32, u32), ends: (u32, u32), name: &str) -> Option<std::ops::Range<usize>> {
+    let part = |(fc, lcb): (u32, u32)| table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let (b, starts, ends) = (part(names), part(starts), part(ends));
+    let n = u16_at(b, 2) as usize;
+    let mut o = 6;
+    for k in 0..n {
+        let len = u16_at(b, o) as usize;
+        if len == name.len() && name.bytes().enumerate().all(|(i, c)| u16_at(b, o + 2 + 2 * i) == c as u16) {
+            let end = u16_at(starts, 4 * (n + 1) + 4 * k) as usize;
+            return Some(u32_at(starts, 4 * k) as usize..u32_at(ends, 4 * end) as usize);
+        }
+        o += 2 + 2 * len;
+    }
+    None
+}
+
+/// Gives the picture bullets of lists their pictures, characters in the bookmark `_PictureBullets`.
+/// Its shape's size counts against the picture's own, as in DOCX.
+fn picture_bullets(num: &mut Numbering, ctx: &Ctx, at: std::ops::Range<usize>) {
+    let own = num.abstracts.iter_mut().flat_map(|a| &mut a.levels);
+    let changed = num.nums.iter_mut().flat_map(|n| &mut n.overrides).filter_map(|o| o.level.as_mut());
+    for p in own.chain(changed).filter_map(|l| l.picture.as_mut()) {
+        let cp = at.start.saturating_add(p.id.max(0) as usize);
+        let Some(&(0x01, fc)) = ctx.text.chars.get(cp).filter(|_| at.contains(&cp)) else { continue };
+        let Some(img) = ctx.pic_location(fc).and_then(|at| ctx.pics.inline(at)) else { continue };
+        let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
+        let media = ctx.pics.media.borrow();
+        let size = media.iter().find(|m| m.name == img.media).and_then(|m| crate::metafile::natural_size(&m.data));
+        let tall = size.filter(|s| s.1 > 0.0).map_or(1.0, |s| h / s.1);
+        (p.media, p.scale) = (Some(img.media.clone()), [tall * w / h, tall]);
+    }
+}
+
 struct Text {
     /// (char, fc) for every CP.
     chars: Vec<(u16, u32)>,
@@ -1209,6 +1285,9 @@ struct Ctx<'a> {
     footnote_refs: HashMap<u32, u32>,
     endnote_refs: HashMap<u32, u32>,
     pics: Pictures<'a>,
+    authors: Vec<Arc<str>>,
+    /// The last tracked change read, for one over several runs.
+    last_rev: RefCell<Option<Arc<Revision>>>,
     /// Text box stories (absolute CP ranges, each ending in its paragraph mark), by index.
     /// Of the main document, then of the headers.
     txbx: [Vec<(usize, usize)>; 2],
@@ -1766,8 +1845,22 @@ impl Ctx<'_> {
             {
                 c.style = Some(id.as_str().into());
             }
+            c.rev = revision(&r.2, &self.authors).map(|r| self.numbered(r));
         }
         c
+    }
+
+    /// `rev` as the last one read if they're alike, or with an id of its own.
+    fn numbered(&self, mut rev: Revision) -> Arc<Revision> {
+        let mut last = self.last_rev.borrow_mut();
+        if let Some(l) = &*last {
+            rev.id = l.id;
+            if **l == rev {
+                return l.clone();
+            }
+        }
+        rev.id += 1;
+        last.insert(Arc::new(rev)).clone()
     }
 
     /// Where the picture or form field settings of the character at `fc` are in the Data stream
@@ -2834,8 +2927,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     xml_doc.settings = doc.settings.clone();
     xml_doc.styles = doc.styles.clone();
     xml_doc.numbering = doc.numbering.clone();
-    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, txbx, xml_doc };
-    let _ = &ctx.styles;
+    let ctx = Ctx { text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
+    if let Some(at) = bookmark(&table, fc(21), fc(22), fc(23), "_PictureBullets") {
+        picture_bullets(Arc::make_mut(&mut doc.numbering), &ctx, at);
+    }
     // Headers and footers: after six document-wide separator stories come six per section (even
     // hdr, odd hdr, even ftr, odd ftr, first hdr, first ftr). An empty story inherits the previous
     // section's, which is what a missing reference means in the model too.
