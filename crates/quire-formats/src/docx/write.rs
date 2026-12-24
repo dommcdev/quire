@@ -256,7 +256,7 @@ fn strip_known(extra: &str, known: &[(&'static str, String)]) -> String {
 fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
     format!(
         "<{name} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"{}/>",
-        b.style.as_ooxml(),
+        if b.style == BorderStyle::None && b.space > 0 { "none" } else { b.style.as_ooxml() },
         b.size,
         b.space,
         color_val(b.color),

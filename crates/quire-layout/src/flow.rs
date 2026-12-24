@@ -117,12 +117,13 @@ impl BorderJoin {
     }
 }
 
-fn visible(b: Option<Border>) -> Option<Border> {
-    b.filter(|b| b.style != BorderStyle::None)
+/// A side that takes room: one of no line keeps its space (`none`; `nil` has none, measured in Word).
+fn takes_room(b: Option<Border>) -> Option<Border> {
+    b.filter(|b| b.style != BorderStyle::None || b.space > 0)
 }
 
 fn has_borders(b: &Borders) -> bool {
-    [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| visible(x).is_some())
+    [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| takes_room(x).is_some())
 }
 
 /// `gap` is what's left of the space above when the paragraph before has had its space after.
@@ -137,12 +138,12 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     let joined_next = after.is_some();
     let gap_above = if joined_prev { gap.max(0.0) } else { 0.0 };
     // (With the room above a line between them.)
-    let gap_below = after.map_or(0.0, |a| a + visible(own.between).map_or(0.0, |b| b.space as f32));
+    let gap_below = after.map_or(0.0, |a| a + takes_room(own.between).map_or(0.0, |b| b.space as f32));
     if !has_borders(own) {
         return BorderJoin { gap_above, gap_below, ..Default::default() };
     }
-    let top = if joined_prev { visible(own.between) } else { visible(own.top) };
-    let bottom = if joined_next { None } else { visible(own.bottom) };
+    let top = if joined_prev { takes_room(own.between) } else { takes_room(own.top) };
+    let bottom = if joined_next { None } else { takes_room(own.bottom) };
     let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + edge_width(b));
     // A between line keeps its padding both above and below it (measured in Word).
     let top_pad = match (joined_prev, top) {
@@ -356,7 +357,7 @@ const SIDE_ROOM: f32 = 1.5;
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
 /// right). In a text frame a side with no border has no room to spare.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
-    let side = |b: Option<Border>| match visible(b) {
+    let side = |b: Option<Border>| match takes_room(b) {
         Some(b) => SIDE_ROOM + b.space as f32 + edge_width(b),
         None if framed => 0.0,
         None => SIDE_ROOM,
@@ -469,7 +470,7 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
     let (left, b) = (x + left, &b);
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
-    let (l, r) = (visible(b.left), visible(b.right));
+    let (l, r) = (takes_room(b.left), takes_room(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
     let (reach_l, reach_r) = side_reach(b, framed);
     let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
@@ -489,15 +490,16 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
         let to = y1 - bottom_line.map_or(0.0, edge_width);
         let from = mid.unwrap_or(y0 + top_line.map_or(0.0, edge_width));
         // (The room above a line between it and the next one apart.)
-        let room = if last && join.gap_below > 0.0 { visible(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
+        let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
         rect(from, to - room);
         rect(to - room, to);
     }
-    let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line];
+    let drawn = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
+    let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line].map(drawn);
     if b.shadow {
-        box_shadow([hx, y0, hx + hw, y1], [l, sides[1].filter(|_| join.shadow[0] > 0.0), r, bottom_line], out);
+        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, between.map(|t| (line_y, t)), out);
+    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), out);
 }
 
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
@@ -2365,7 +2367,7 @@ fn run_in_border(eng: &Engine, doc: &Document, para: &Paragraph, pl: &ParaLayout
     }
     let own = doc.styles.resolve_para(&end.props, &doc.numbering);
     let borders = own.borders.unwrap_or_default();
-    let Some(line) = visible(borders.bottom) else { return };
+    let Some(line) = borders.bottom.filter(|b| b.style != BorderStyle::None) else { return };
     let indent = |t: Option<i32>| t.map_or(0.0, units::twips_to_pt);
     let (reach_l, reach_r) = side_reach(&borders, false);
     let left = x + indent(own.indent_left) + indent(own.indent_first).min(0.0) - reach_l;

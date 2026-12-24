@@ -1471,11 +1471,13 @@ impl Reader<'_> {
     }
 
     fn border(&self, e: &El) -> Option<Border> {
-        let style = BorderStyle::parse(e.val().unwrap_or("nil"));
+        let val = e.val().unwrap_or("nil");
+        let style = BorderStyle::parse(val);
         Some(Border {
             style,
             size: e.int("w:sz").unwrap_or(0).clamp(0, 96) as u16,
-            space: e.int("w:space").unwrap_or(0).clamp(0, 31) as u16,
+            // (Of no line at all, unlike one of `none`.)
+            space: if val == "nil" { 0 } else { e.int("w:space").unwrap_or(0).clamp(0, 31) as u16 },
             color: self.color(e, "w:color").unwrap_or(Color::Auto),
         })
     }
