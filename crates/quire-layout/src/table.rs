@@ -19,6 +19,8 @@ pub struct RowOut {
     pub margins: (f32, f32),
     /// The room around its cells (`w:tblCellSpacing`).
     pub spacing: f32,
+    /// Its height is exact.
+    pub(crate) exact: bool,
     /// Items relative to the table's left edge and the row's top.
     pub items: Vec<Item>,
     /// How the row's edges change at a page break (tables in the body).
@@ -59,8 +61,9 @@ pub(crate) struct Held {
 pub(crate) enum Fit {
     /// Its shading, which goes on on the next page.
     Fill,
-    /// Text `dy` down in the cell, which needs a height of `need`.
-    Upright { v_align: VAlign, dy: f32, need: f32 },
+    /// Text `dy` down in the cell, which needs a height of `need` with the cell's top and bottom
+    /// margins. Lines that don't fit go on on the next page.
+    Upright { v_align: VAlign, dy: f32, need: f32, margins: [f32; 2] },
     Turned(Box<TurnedText>),
 }
 
@@ -232,6 +235,14 @@ pub struct Parted {
     last: bool,
 }
 
+/// Whether text moved `dy` down reaches over the top or sides of its cell, from `x0` to `x1`.
+fn sticks_out(it: &Item, x0: f32, x1: f32, dy: f32) -> bool {
+    let Item::Para(p) = it else { return false };
+    p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().any(|l| {
+        l.right > l.left && (p.x + l.left < x0 - 0.5 || p.x + l.right > x1 + 0.5) || p.oy + dy + l.top + l.baseline - l.ascent < -0.5
+    })
+}
+
 impl RowOut {
     /// Room to keep below the row, for the border closing the page if the table goes on.
     pub fn closing(&self) -> f32 {
@@ -250,7 +261,19 @@ impl RowOut {
         };
         let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
         let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() })
+        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() })
+    }
+
+    /// The row `by` taller.
+    pub(crate) fn taller(&self, doc: &Document, by: f32) -> RowOut {
+        let ends = |y: f32| y > self.height - 2.0;
+        let items = self.items.iter().map(|it| match it {
+            Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if ends(y + h) => it.reshaped(*x, *y, *w, h + by),
+            Item::Line { x, y, w, h, color, style } if ends(y + h) && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
+            Item::Line { y, .. } if ends(*y) => table_offset(doc, it, 0.0, by),
+            it => it.clone(),
+        }).collect();
+        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: self.parted.clone(), outside: Vec::new(), whole: self.whole, inner: self.inner.clone(), held: self.held.clone(), lowered: self.lowered.clone() }
     }
 
     /// The row with all its text at the top of the cells, which is how a page break parts it
@@ -271,6 +294,7 @@ impl RowOut {
             kept: self.kept,
             margins: self.margins,
             spacing: self.spacing,
+            exact: self.exact,
             items,
             parted: self.parted.clone(),
             outside: Vec::new(),
@@ -1206,11 +1230,21 @@ fn layout_table_inner(
                         VAlign::Center => ((span_h - c.content_h - c.mt - c.mb - bot_pad) / 2.0).max(0.0),
                         VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb - bot_pad).max(0.0),
                     };
+                    // What sticks out of the cell is cut off: more than an exact height has room
+                    // for, letters too tall for their line, negative indents (measured in Word).
+                    let cut = c.mt + c.content_h > span_h + 0.01 && matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)))
+                        || c.inner.is_empty() && c.items.iter().any(|it| sticks_out(it, x0, x1, dy));
+                    if cut {
+                        items.push(Item::Clip(Some([x0, 0.0, x1 - x0, span_h])));
+                    }
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
                     if dy > 0.0 && k == ri + 1 && c.inner.is_empty() {
                         lowered.push(Lowered { items: items.len() - c.items.len()..items.len(), v_align: c.v_align, dy, bottom: c.mt + c.content_h });
                     }
-                    hold(items.len() - c.items.len()..items.len(), Fit::Upright { v_align: c.v_align, dy, need: c.content_h + c.mt + c.mb });
+                    hold(items.len() - c.items.len()..items.len(), Fit::Upright { v_align: c.v_align, dy, need: c.content_h + c.mt + c.mb, margins: [c.mt, c.mb] });
+                    if cut {
+                        items.push(Item::Clip(None));
+                    }
                     items.extend(c.fixed_items.iter().cloned());
                     inner.extend(c.inner.iter().map(|r| InnerRow { y: r.y + c.mt + dy, ..r.clone() }));
                 }
@@ -1455,6 +1489,7 @@ fn layout_table_inner(
         out.push(RowOut {
             margins: row_margins[ri],
             spacing: cell_sp.unwrap_or(0.0),
+            exact: matches!(t.rows[ri].props.height, Some((_, HeightRule::Exact))),
             whole: match t.rows[ri].props.height {
                 _ if t.rows[ri].props.cant_split || ri < headers => row_h,
                 Some((_, HeightRule::Exact)) => row_h,
