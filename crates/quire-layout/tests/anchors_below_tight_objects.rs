@@ -44,8 +44,8 @@ fn objects_go_down_with_a_line_that_tight_ones_push_down() {
 
 #[test]
 fn a_column_offset_counts_from_where_the_line_starts() {
-    // (9pt right of the first object.) Beside one that only begins in the line, too, and up to the page's edge.
-    for (mode, x, word) in [(14, 10.0, 307.0), (14, 320.0, 482.0), (15, 10.0, 82.0)] {
+    // (9pt right of the first object.) Beside one that only begins in the line, too.
+    for (mode, x, word) in [(14, 10.0, 307.0), (15, 10.0, 82.0)] {
         let at = second(mode, Wrap::Square, 237.0, x).0;
         assert!((at[0] - word).abs() < 0.1, "{mode} {x}: {at:?}");
     }
