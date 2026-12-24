@@ -119,8 +119,11 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(s) = &c.style {
         k.push(("w:rStyle", format!("<w:rStyle w:val=\"{}\"/>", escape(s))));
     }
-    if !c.fonts.is_empty() {
+    if !c.fonts.is_empty() || c.east_asian_hint.is_some() {
         let mut s = String::from("<w:rFonts");
+        if let Some(east) = c.east_asian_hint {
+            write!(s, " w:hint=\"{}\"", if east { "eastAsia" } else { "default" }).ok();
+        }
         font_attr(&c.fonts.ascii, "ascii", "asciiTheme", &mut s);
         font_attr(&c.fonts.h_ansi, "hAnsi", "hAnsiTheme", &mut s);
         font_attr(&c.fonts.east_asia, "eastAsia", "eastAsiaTheme", &mut s);
@@ -198,9 +201,9 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
     if let Some(e) = c.emphasis {
         k.push(("w:em", format!("<w:em w:val=\"{}\"/>", e.ooxml())));
     }
-    if c.lang.is_some() || c.cs_lang.is_some() {
+    if c.lang.is_some() || c.cs_lang.is_some() || c.east_asian_lang.is_some() {
         let attr = |name: &str, l: &Option<Arc<str>>| l.as_ref().map_or(String::new(), |l| format!(" w:{name}=\"{}\"", escape(l)));
-        k.push(("w:lang", format!("<w:lang{}{}/>", attr("val", &c.lang), attr("bidi", &c.cs_lang))));
+        k.push(("w:lang", format!("<w:lang{}{}{}/>", attr("val", &c.lang), attr("eastAsia", &c.east_asian_lang), attr("bidi", &c.cs_lang))));
     }
     onoff("w:rtl", c.rtl, &mut k);
     onoff("w:cs", c.complex, &mut k);

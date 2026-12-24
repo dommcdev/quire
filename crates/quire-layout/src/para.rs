@@ -72,6 +72,8 @@ pub struct ParaGeom {
     /// Whether the document's own font for East Asian text is a Chinese or Japanese one: its lines
     /// are only squeezed, and stretched between letters, if so (measured in Word).
     pub east_asian: bool,
+    /// In a table's cell, where no punctuation hangs past the end of a line (measured in Word).
+    pub in_cell: bool,
     /// Punctuation can hang past the end of a line (`w:overflowPunct`, on unless turned off).
     pub hang_punctuation: bool,
     /// Before Word 2013, a line that gets to one of its paragraph's own stops at the right edge or
@@ -162,6 +164,7 @@ impl ParaGeom {
             compress_punctuation: settings.compress_punctuation,
             balance: settings.balance_double_byte,
             east_asian: true,
+            in_cell: false,
             hang_punctuation: !p.extra.as_deref().and_then(|x| x.split_once("<w:overflowPunct ")).is_some_and(|(_, tail)| ["w:val=\"0\"", "w:val=\"false\"", "w:val=\"off\""].iter().any(|v| tail.starts_with(v))),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
@@ -636,12 +639,15 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
             advs[k] -= (over - spaces).max(0.0) * r / total.max(EPS);
         }
     };
-    // A mark closing the line counts half.
-    let half = if closing { cl[last].adv / 2.0 } else { 0.0 };
+    // A mark closing the line can hang past the edge, but not in a table's cells.
+    let justified = geom.align == Align::Justify;
+    let hangs = geom.hang_punctuation && !geom.in_cell && (justified && closing || geom.east_asian && (justified || geom.legacy) && cl[last].hangs);
+    // Where punctuation is squeezed a full-width one counts half.
+    let half = if closing && (squeezes || hangs) { cl[last].adv / 2.0 } else { 0.0 };
     let over = full - half - right;
-    if over <= EPS && closing {
+    if over <= EPS && half > 0.0 {
         // (It's only squeezed as far as it must when it can't hang.)
-        return Some((past_spaces(), if geom.hang_punctuation { half } else { (full - right).max(0.0) }));
+        return Some((past_spaces(), if hangs { half } else { (full - right).max(0.0) }));
     }
     // Older documents do so for an East Asian letter if most of it is before the edge, and the marks
     // after it come along whole if there's room.
@@ -668,7 +674,12 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
         }
     }
     // The mark hangs past the edge whole.
-    (geom.hang_punctuation && closing && full - advs[last] <= right + EPS).then(|| (past_spaces(), advs[last]))
+    let over = full - advs[last] - right;
+    if hangs && over <= EPS + if closing { 0.0 } else { spaces } {
+        squeeze(advs, over.max(0.0));
+        return Some((past_spaces(), advs[last]));
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -682,6 +693,18 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     } else {
         bands
     };
+    let mut shaped = shaped;
+    if geom.legacy && geom.compress_punctuation && geom.east_asian {
+        // Lines that can be squeezed don't break after a hyphen or an em dash in a word (measured in Word).
+        let joined = |c: &crate::shape::Cluster| {
+            c.break_before && c.hyphen == 0 && c.kind == Kind::Text && shaped.text[..c.start as usize].ends_with(['-', '\u{2014}']) && !shaped.text[c.start as usize..].starts_with(crate::shape::is_east_asian)
+        };
+        let at: Vec<usize> = (1..shaped.clusters.len()).filter(|&k| joined(&shaped.clusters[k])).collect();
+        if !at.is_empty() {
+            let own = Arc::make_mut(&mut shaped);
+            at.into_iter().for_each(|k| own.clusters[k].break_before = false);
+        }
+    }
     let cl = &shaped.clusters;
     let n = cl.len();
     let mut xs = vec![0.0f32; n];
@@ -1029,7 +1052,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 if forced.is_none() && x + adv + room(j) > eff_right - kept_free + EPS && !is_floating(&shaped, c) {
-                    if (geom.align == Align::Justify || geom.legacy && geom.compress_punctuation && geom.east_asian)
+                    if (geom.align == Align::Justify || geom.legacy && geom.east_asian)
                         && !has_more_segs
                         && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
                     {

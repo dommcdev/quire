@@ -512,6 +512,8 @@ pub struct CharProps {
     pub rtl: Option<bool>,
     /// Complex script run (`w:cs`): it takes the complex script font and size.
     pub complex: Option<bool>,
+    /// Signs that are in Latin and East Asian fonts alike take the East Asian one (`w:rFonts/@w:hint`).
+    pub east_asian_hint: Option<bool>,
     /// Bold and italic of right-to-left and complex script runs (`w:bCs`, `w:iCs`), and their
     /// language (`w:lang/@w:bidi`).
     pub cs_bold: Option<bool>,
@@ -527,6 +529,8 @@ pub struct CharProps {
     /// w:clear`).
     pub clear: Option<[bool; 2]>,
     pub lang: Option<Arc<str>>,
+    /// The language of its Chinese, Japanese or Korean text (`w:lang/@w:eastAsia`).
+    pub east_asian_lang: Option<Arc<str>>,
     /// A tracked change this text (or paragraph mark) is part of.
     pub rev: Option<Arc<Revision>>,
     /// Moved paragraph break. Resolve with the move without adding a separate suggestion.
@@ -611,6 +615,7 @@ impl CharProps {
             text_fill,
             rtl,
             complex,
+            east_asian_hint,
             cs_bold,
             cs_italic,
             cs_lang,
@@ -618,6 +623,7 @@ impl CharProps {
             link,
             clear,
             lang,
+            east_asian_lang,
             rev,
             format_change,
             extra

@@ -1270,6 +1270,7 @@ impl Reader<'_> {
                         east_asia: f("w:eastAsia", "w:eastAsiaTheme"),
                         cs: f("w:cs", "w:cstheme"),
                     };
+                    c.east_asian_hint = e.attr("w:hint").map(|h| h == "eastAsia");
                 }
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
@@ -1335,7 +1336,7 @@ impl Reader<'_> {
                 "w:position" => c.position = e.int("w:val").map(|v| v as i16),
                 "w:sz" => c.size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
                 "w:szCs" => c.cs_size = e.int("w:val").map(|v| v.clamp(1, 3276) as u16),
-                "w:lang" => (c.lang, c.cs_lang) = (e.val().map(Into::into), e.attr("w:bidi").map(Into::into)),
+                "w:lang" => (c.lang, c.cs_lang, c.east_asian_lang) = (e.val().map(Into::into), e.attr("w:bidi").map(Into::into), e.attr("w:eastAsia").map(Into::into)),
                 "w:rPrChange" => {
                     let prev = e.child("w:rPr").map(|pr| self.read_rpr(pr)).unwrap_or_default();
                     c.format_change = Some(Arc::new(CharFormatChange { rev: revision(e, RevKind::Format), prev: Arc::new(prev) }));

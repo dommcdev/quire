@@ -207,6 +207,8 @@ pub struct Cluster {
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
+    /// A mark that can hang past the end of its line, as in Chinese, Japanese and Korean text.
+    pub hangs: bool,
     pub rtl_run: Option<bool>,
     pub order: Order,
 }
@@ -744,7 +746,9 @@ impl Shaper {
                 };
                 let size = if rtl { st.size } else { size };
                 // Chinese, Japanese and Korean text takes the run's East Asian font (Word).
-                let ea_st = para.text[r.clone()].chars().any(is_east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
+                let hint = c.east_asian_hint == Some(true);
+                let east_asian = |ch| is_east_asian(ch) || hint && is_shared_sign(ch);
+                let ea_st = para.text[r.clone()].chars().any(east_asian).then(|| self.east_asian_style(doc, &c, &st)).flatten();
                 let ea_st = if doc.settings.balance_double_byte && st.letter_spacing != 0.0 {
                     let mut east = ea_st.unwrap_or_else(|| st.clone());
                     east.letter_spacing *= 2.0;
@@ -793,7 +797,7 @@ impl Shaper {
                         current
                     } else if let ('\u{2060}', Some(joiner)) = (ch, joiner) {
                         (joiner, size)
-                    } else if is_east_asian(ch) {
+                    } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
@@ -1196,6 +1200,7 @@ impl Shaper {
                             // To half the average width of the font's characters.
                             squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
                             level: 0,
+                            hangs: false,
                             rtl_run: Some(false),
                             order: Order::Level,
                         });
@@ -1360,6 +1365,19 @@ impl Shaper {
                 &langs,
                 doc.settings.do_not_hyphenate_caps,
             );
+        }
+        for i in 0..para.runs.len() {
+            let range = para.run_range(i);
+            if !text.get(range.clone()).is_some_and(|t| t.contains(|c| hanging_mark(c, "zh-CN"))) {
+                continue;
+            }
+            let c = doc.styles.resolve_char(style_at(range.start), &para.runs[i].props);
+            let Some(lang) = c.east_asian_lang.as_deref() else { continue };
+            for c in clusters.iter_mut().filter(|c| range.contains(&(c.start as usize)) && c.kind == Kind::Text) {
+                // (Not the full-width ones of a proportional font, narrower than that.)
+                let wide = c.adv >= styles[c.style as usize].size * styles[c.style as usize].scale_x * 0.9;
+                c.hangs = text[c.start as usize..].chars().next().is_some_and(|m| hanging_mark(m, lang) && (m.is_ascii() || wide));
+            }
         }
         // A field's result breaks across lines like text (Word): it shapes as one object per word,
         // each keeping its trailing spaces, with a break allowed before all but the first. Its East
@@ -2574,6 +2592,27 @@ fn script_of(ch: char) -> Script {
 /// full-width forms.
 pub(crate) fn is_east_asian(ch: char) -> bool {
     matches!(ch as u32, 0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// Whether Word has the mark `ch` hang past the end of a line of text whose East Asian language is
+/// `lang` (measured).
+fn hanging_mark(ch: char, lang: &str) -> bool {
+    let full_width = matches!(ch, '、' | '。' | '，' | '．');
+    match lang.get(..2) {
+        Some("ja") => full_width || matches!(ch, ',' | '.'),
+        Some("zh" | "ko") => full_width || matches!(ch, ',' | '.' | ';' | ':' | ')' | '!' | '?' | ']' | '}') || ch == '%' && lang != "zh-TW",
+        _ => false,
+    }
+}
+
+/// Whether `ch` is in East Asian fonts and others alike, so that text hinted to be East Asian has it in
+/// that font (measured in Word with SimSun).
+fn is_shared_sign(ch: char) -> bool {
+    matches!(ch as u32, 0xA1 | 0xA4 | 0xA7 | 0xA8 | 0xAA | 0xAF..=0xB4 | 0xB6..=0xBA | 0xBC..=0xBF | 0xD7 | 0xF7 | 0x2C6 | 0x2C7 | 0x2C9..=0x2CB | 0x2D9 | 0x2DC
+        | 0x391..=0x3A9 | 0x3B1..=0x3C1 | 0x3C3..=0x3C9 | 0x401 | 0x410..=0x44F | 0x451 | 0x2010 | 0x2013..=0x2016 | 0x2018..=0x201A | 0x201C..=0x201E
+        | 0x2020..=0x2022 | 0x2025 | 0x2026 | 0x2030 | 0x2032 | 0x2033 | 0x2035 | 0x2039..=0x203B | 0x20AC | 0x2103 | 0x2105 | 0x2109 | 0x2116 | 0x2121 | 0x2122
+        | 0x2150..=0x2193 | 0x2196..=0x2199 | 0x2208..=0x22BF | 0x2312 | 0x2460..=0x2573 | 0x2581..=0x258F | 0x2593..=0x2595 | 0x25A0 | 0x25A1 | 0x25B2 | 0x25B3
+        | 0x25BC | 0x25BD | 0x25C6 | 0x25C7 | 0x25CB | 0x25CE | 0x25CF | 0x25E2..=0x25E5 | 0x2605 | 0x2606 | 0x2609 | 0x2640 | 0x2642)
 }
 
 /// `props`, which resolve to `c`, with the complex script font, size, weight and slant for all text.
