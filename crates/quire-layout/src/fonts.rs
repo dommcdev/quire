@@ -248,7 +248,7 @@ impl FontSystem {
     }
 
     /// Whether the letters of `family` are as wide as Arial's.
-    fn like_arial(&mut self, family: &'static str) -> bool {
+    pub(crate) fn like_arial(&mut self, family: &'static str) -> bool {
         if let Some((_, like)) = self.arial.filter(|a| a.0 == family) {
             return like;
         }

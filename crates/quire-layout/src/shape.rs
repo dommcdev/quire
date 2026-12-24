@@ -531,7 +531,7 @@ impl Shaper {
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
         match doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, alt)) if missing && (self.fonts.word_has(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
+            Some((_, alt)) if missing && (self.fonts.word_has(alt) || quire_model::fonts::downloaded(alt) || self.fonts.is_installed(alt)) => alt.to_string(),
             _ if missing && (name.is_ascii() || listed.is_some()) && !quire_model::fonts::word_font(&name) => {
                 let signature = doc.font_signatures.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, s)| *s).unwrap_or_default();
                 quire_model::fonts::signed_stand_in(&name, listed, signature).to_string()
@@ -766,6 +766,10 @@ impl Shaper {
                     let size = style.size;
                     (intern(style), size)
                 });
+                // Arial and Calibri have no word joiner: Word takes Segoe UI Symbol's, whose lines are higher.
+                let joiner = (para.text[r.clone()].contains('\u{2060}') && (self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito"))).then(|| {
+                    intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
+                });
                 let latin = intern(st);
                 if keeps_quarter && c.fonts.east_asia.as_ref().is_some_and(|f| self.is_east_asian_font(doc, f)) {
                     quarter.push(latin);
@@ -791,6 +795,8 @@ impl Shaper {
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
                         current
+                    } else if let ('\u{2060}', Some(joiner)) = (ch, joiner) {
+                        (joiner, size)
                     } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
@@ -1096,12 +1102,13 @@ impl Shaper {
             b.push_default(StyleProperty::FontSize(11.0));
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
-                b.push(StyleProperty::FontFeatures(word_features(st.kern, uses_ligatures(st))), r.clone());
+                b.push(StyleProperty::FontFeatures(style_features(st)), r.clone());
                 complex_ligatures(&mut b, &shape_text, r.clone(), st);
                 b.push(
-                    StyleProperty::FontFamily(family_stack(st.family)),
+                    StyleProperty::FontFamily(family_stack(st.family, st.metrics)),
                     r.clone(),
                 );
+                east_asian_symbols(&mut b, &shape_text, r.clone(), st);
                 b.push(StyleProperty::FontSize(rr.size), r.clone());
                 if st.bold {
                     b.push(StyleProperty::FontWeight(FontWeight::BOLD), r.clone());
@@ -1332,7 +1339,7 @@ impl Shaper {
             }
         }
         let whole = doc.styles.resolve_para(&para.props, &doc.numbering).word_wrap != Some(false);
-        mark_breaks(&para.text, &mut clusters, whole, |i| matches!(objects.get(i), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. })));
+        mark_breaks(&para.text, &mut clusters, whole, &objects);
         if text.contains(SOFT_HYPHEN) || doc.settings.auto_hyphenation {
             let auto = doc.settings.auto_hyphenation
                 && !doc
@@ -1496,6 +1503,7 @@ impl Shaper {
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
         complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
+        east_asian_symbols(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         for line in self.layout.lines() {
@@ -1514,7 +1522,9 @@ impl Shaper {
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
                         let adv = over.map_or(g.advance, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
-                        glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
+                        // (In the middle of the width the requested font has for it.)
+                        let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
+                        glyphs.push((g.id, x + g.x + middle, g.y, adv, r.clone()));
                         x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
@@ -1553,6 +1563,7 @@ impl Shaper {
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
         push_style(&mut b, st);
         complex_ligatures(&mut b, &shape_text, 0..shape_text.len(), st);
+        east_asian_symbols(&mut b, &shape_text, 0..shape_text.len(), st);
         b.build_into(&mut self.layout, &shape_text);
         self.layout.break_all_lines(None);
         self.layout
@@ -2107,6 +2118,14 @@ fn word_features(kern: bool, ligatures: bool) -> parley::FontFeatures<'static> {
     )
 }
 
+/// The features of text in `st`: a stand-in for a proportional Japanese font has its own such widths.
+fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
+    if st.metrics.is_some_and(crate::metric_override::is_proportional) {
+        return parley::FontFeatures::Source("\"palt\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into());
+    }
+    word_features(st.kern, uses_ligatures(st))
+}
+
 /// Arabic isn't written without its ligatures (lam and alef).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
@@ -2114,14 +2133,22 @@ fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: 
     }
 }
 
+/// An East Asian font has its own symbols, wider than those of a Western stand-in.
+fn east_asian_symbols(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    let Some(face) = st.metrics.and_then(crate::metric_override::east_asian_face) else { return };
+    for (at, part) in text[range.clone()].match_indices(|c| matches!(c, '\u{2100}'..='\u{2BFF}')) {
+        b.push(StyleProperty::FontFamily(family_stack(face, None)), range.start + at..range.start + at + part.len());
+    }
+}
+
 fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     let features = match (st.upright, st.kern) {
         (false, _) if matches!(st.script, 1 | 2) => parley::FontFeatures::Source(format!("\"ssty\" {}, \"liga\" 0, \"clig\" 0", st.script).into()),
-        (false, kern) => word_features(kern, uses_ligatures(st)),
+        (false, _) => style_features(st),
         (true, _) => parley::FontFeatures::Source("\"vert\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into()),
     };
     b.push_default(StyleProperty::FontFeatures(features));
-    b.push_default(StyleProperty::FontFamily(family_stack(st.family)));
+    b.push_default(StyleProperty::FontFamily(family_stack(st.family, st.metrics)));
     b.push_default(StyleProperty::FontSize(st.size));
     if st.bold {
         b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
@@ -2260,12 +2287,36 @@ fn uppercase_in_place(s: &mut String, range: std::ops::Range<usize>) {
 }
 
 /// Line-break opportunities (UAX #14) at cluster starts, and unless words stay `whole` between any
-/// two letters but before closing punctuation and after opening punctuation. Objects that are `nothing` in the line
-/// don't come between letters.
-fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl Fn(usize) -> bool) {
+/// two letters but before closing punctuation and after opening punctuation. Fields and note marks
+/// are the text they show, and objects that are nothing in the line don't come between letters
+/// (measured in Word).
+fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[ObjBox]) {
     if clusters.is_empty() {
         return;
     }
+    // The text with that of its fields in it, where each of the text's characters is in that, and the
+    // objects left.
+    let mut shown = String::with_capacity(text.len());
+    let (mut places, mut left) = (Vec::new(), Vec::new());
+    if objects.iter().any(|o| matches!(o, ObjBox::Text { .. })) {
+        let mut n = 0;
+        for (i, c) in text.char_indices() {
+            places.push((i, shown.len()));
+            match objects.get(n).filter(|_| c == OBJ) {
+                Some(ObjBox::Text { text, .. }) => shown.push_str(text),
+                _ => {
+                    left.extend((c == OBJ).then_some(n));
+                    shown.push(c);
+                }
+            }
+            n += (c == OBJ) as usize;
+        }
+    } else {
+        shown.push_str(text);
+        left.extend(0..objects.len());
+    }
+    let text = &*shown;
+    let nothing = |n: usize| matches!(left.get(n).and_then(|&k| objects.get(k)), Some(ObjBox::Empty | ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. }));
     // Between Latin letters Word breaks only after spaces and hyphens/dashes (even before digits,
     // which UAX #14 forbids), never after '/', '?', '!', '…', closing brackets and the like that
     // UAX #14 allows (measured in Word); around CJK text UAX #14's opportunities stand, but Hangul
@@ -2337,10 +2388,12 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, nothing: impl 
     opps.dedup();
     let mut k = 0;
     for c in clusters.iter_mut() {
-        while k < opps.len() && opps[k] < c.start as usize {
+        let start = c.start as usize;
+        let start = places.binary_search_by_key(&start, |p| p.0).map_or(start, |i| places[i].1);
+        while k < opps.len() && opps[k] < start {
             k += 1;
         }
-        c.break_before = k < opps.len() && opps[k] == c.start as usize;
+        c.break_before = k < opps.len() && opps[k] == start;
     }
 }
 
@@ -2489,9 +2542,11 @@ const FALLBACK: &[&str] = &[
     "Carlito",
 ];
 
-fn family_stack(primary: &'static str) -> FontFamily<'static> {
+fn family_stack(primary: &'static str, metrics: Option<&str>) -> FontFamily<'static> {
     let mut v = Vec::with_capacity(FALLBACK.len() + 2);
     v.push(FontFamilyName::named(primary));
+    // (Before the others, whose symbols are narrower.)
+    v.extend(metrics.and_then(crate::metric_override::east_asian_face).map(FontFamilyName::named));
     // Older versions of these lack letters that Word's have (Romanian's with a comma below).
     let twin = match primary {
         "Arial" => Some("Liberation Sans"),

@@ -1039,14 +1039,17 @@ impl ParaProps {
 }
 
 /// Merges tab stops: later stops override earlier ones at the same position; `Clear` removes.
+/// Word takes both lists for sorted, and merges them so; one that isn't keeps its order, in which
+/// a tab goes to the first stop past it (measured in Word).
 pub fn merge_tabs(base: &[TabStop], over: &[TabStop]) -> Arc<[TabStop]> {
-    let mut out: Vec<TabStop> = base.to_vec();
-    for t in over {
-        out.retain(|b| b.pos != t.pos);
-        if t.align != TabAlign::Clear {
+    let mut out: Vec<TabStop> = Vec::with_capacity(base.len() + over.len());
+    let mut kept = base.iter().filter(|b| over.iter().all(|t| t.pos != b.pos)).peekable();
+    for (i, t) in over.iter().enumerate() {
+        out.extend(std::iter::from_fn(|| kept.next_if(|b| b.pos < t.pos)));
+        if t.align != TabAlign::Clear && over[i + 1..].iter().all(|o| o.pos != t.pos) {
             out.push(*t);
         }
     }
-    out.sort_by_key(|t| t.pos);
+    out.extend(kept);
     out.into()
 }

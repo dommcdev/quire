@@ -963,8 +963,11 @@ impl Reader<'_> {
                 Some("numbering") => StyleKind::Numbering,
                 _ => StyleKind::Paragraph,
             };
-            let Some(id) = s.attr("w:styleId") else { continue };
-            let name = s.child("w:name").and_then(|n| n.val()).unwrap_or(id);
+            let name = s.child("w:name").and_then(|n| n.val());
+            // One without an id goes by its name, but for the built-in headings (measured in Word).
+            let id = s.attr("w:styleId").filter(|id| !id.is_empty()).or(name.filter(|n| !n.starts_with("heading ")));
+            let Some(id) = id else { continue };
+            let name = name.unwrap_or(id);
             let mut st = Style::para(id, name);
             st.kind = kind;
             st.based_on = s.child("w:basedOn").and_then(|e| e.val()).map(Into::into);
@@ -2085,6 +2088,13 @@ impl Reader<'_> {
         for e in parent.elements() {
             match e.name.as_str() {
                 "w:r" => self.read_run(e, p, fields, link),
+                // Outside a run (PHPWord writes breaks so) Word takes these as if in one of their own; it
+                // ignores a tab, and doesn't open text (measured in Word).
+                "w:br" | "w:sym" => {
+                    let mut r = El::new("w:r");
+                    r.children.push(Node::El(e.clone()));
+                    self.read_run(&r, p, fields, link);
+                }
                 "w:hyperlink" => {
                     let target: Option<Arc<str>> = match e.attr("r:id").and_then(|id| self.rel(id)) {
                         Some(r) if r.ty == REL_HYPERLINK => {
