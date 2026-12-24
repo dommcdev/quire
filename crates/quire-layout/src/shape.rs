@@ -517,6 +517,9 @@ impl Shaper {
 
     /// The font Word sets text in `name` in: that one, or what it has instead.
     fn word_name(&mut self, doc: &Document, name: String) -> String {
+        if let Some(own) = self.missing_east_asian(doc, &name) {
+            return own;
+        }
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
         // (Having a font doesn't count where Word on another computer set the text without it.)
         let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
@@ -1852,6 +1855,22 @@ impl Shaper {
         } else {
             m.ascent * size
         }
+    }
+
+    /// What Word sets text in for the East Asian font `name` when it doesn't have it: the font table's
+    /// alternative if it has that, else by the character set it's listed with.
+    fn missing_east_asian(&mut self, doc: &Document, name: &str) -> Option<String> {
+        use quire_model::fonts;
+        if self.fonts.word_has(name) || fonts::word_font(name) || self.fonts.is_installed(name) {
+            return None;
+        }
+        if let Some(firm) = fonts::firm_east_asian(name) {
+            return Some(firm.into());
+        }
+        let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(name));
+        let own = fonts::east_asian_stand_in(name, listed)?;
+        let alt = doc.font_alts.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, a)| a.to_string());
+        Some(alt.filter(|a| self.fonts.word_has(a) && !matches!(crate::metric_override::english_name(a), "Arial")).unwrap_or_else(|| own.into()))
     }
 
     /// The style of the Chinese, Japanese and Korean text of a run in `st` with the resolved
