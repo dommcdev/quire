@@ -5963,7 +5963,9 @@ impl<'a> Paginator<'a> {
             }
             // A continuation can omit the header to fit a body row or line. Try again on
             // the next continuation; the required space can differ from one row to the next.
-            if inline_header && s.y + header_h + min_body_h + notes_h > s.bottom - s.footnote_h + EPS {
+            // Before Word 2013 it stays over a row that can't split, which runs past the bottom (measured in Word).
+            let runs_over = legacy(doc) && t.rows[ri].props.cant_split;
+            if inline_header && !runs_over && s.y + header_h + min_body_h + notes_h > s.bottom - s.footnote_h + EPS {
                 return true;
             }
             for r in &tl.rows[..header_count] {

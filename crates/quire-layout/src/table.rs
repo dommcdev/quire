@@ -2100,6 +2100,11 @@ fn autofit_columns(
                         }
                     }
                 }
+                // A cell that doesn't wrap (`w:noWrap`) is no narrower than its own width, or than its lines
+                // without one (measured in Word).
+                if cell.props.extra.as_deref().and_then(|x| x.split_once("<w:noWrap")).is_some_and(|x| !x.1.split('>').next().is_some_and(|t| t.contains("\"0\"") || t.contains("\"false\"") || t.contains("\"off\""))) {
+                    cw.min = cw.min.max(if cw.dxa > 0.0 { cw.dxa } else { cw.max });
+                }
                 if span == 1 {
                     cols[col].join(cw);
                 } else {
