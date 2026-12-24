@@ -16,6 +16,7 @@ fn lines(doc: &Document) -> Vec<ParaPlace> {
 fn paragraph(text: &str, align: Align, extra: i32, compress: bool, hang: bool) -> Document {
     let mut doc = Document::default();
     Arc::make_mut(&mut doc.settings).compress_punctuation = compress;
+    Arc::make_mut(&mut doc.styles).default_chars.fonts.east_asia = Fonts::all("MS Mincho").east_asia;
     let s = Arc::make_mut(&mut doc.final_section);
     let room = s.page_w - s.margin_left - s.margin_right;
     let props = ParaProps {

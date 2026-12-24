@@ -3,6 +3,7 @@
 //! uses for carets and hit testing. Paragraph layouts are cached by revision, so an edit
 //! reshapes only the paragraph it touched.
 
+mod east_asian_fonts;
 mod eq;
 pub mod fields;
 pub mod fonts;
@@ -1107,6 +1108,11 @@ impl Engine {
         }
         let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        geom.east_asian = match &doc.styles.default_chars.fonts.east_asia {
+            Some(FontRef::Name(f)) => metric_override::chinese_or_japanese(f),
+            Some(FontRef::Theme(t)) => Some(doc.theme.font(*t)).filter(|f| !f.is_empty()).is_none_or(metric_override::chinese_or_japanese),
+            None => true,
+        };
         if props.snap_to_grid != Some(false) {
             geom.grid = grid.line;
         }

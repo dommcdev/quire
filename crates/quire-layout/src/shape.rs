@@ -195,6 +195,8 @@ pub struct Cluster {
     /// `w:autoSpaceDN` gives it (one of them is a digit) rather than `w:autoSpaceDE`.
     pub gap: f32,
     pub digit_gap: bool,
+    /// How much narrower a space can get for another word on its line.
+    pub squeeze: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -1124,6 +1126,8 @@ impl Shaper {
                                 Script::Other => 0.0,
                             },
                             digit_gap: false,
+                            // To half the average width of the font's characters.
+                            squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
                             level: 0,
                             rtl_run: Some(false),
                             order: Order::Level,
@@ -1398,7 +1402,8 @@ impl Shaper {
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
                     for g in cl.glyphs() {
                         let adv = over.map_or(g.advance, |em| em * run.font_size() + st.letter_spacing);
-                        glyphs.push((g.id, x + g.x, g.y, adv, r.clone()));
+                        let within = if over.is_some() { place_within(text[r.clone()].chars().next(), g.advance - adv) } else { 0.0 };
+                        glyphs.push((g.id, x + g.x - within, g.y, adv, r.clone()));
                         x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
@@ -2428,4 +2433,16 @@ fn vml_bounds_room(d: &Drawing) -> [f32; 4] {
         }
     }
     if d.source_xml.contains("<v:group") { room } else { [0.0, 0.0, room[0] + room[2], room[1] + room[3]] }
+}
+
+/// How far left a stand-in's East Asian letter goes that is `spare` wider than the font's own: a full
+/// em has an opening bracket at its right, a closing one or a comma at its left, others in its middle.
+fn place_within(ch: Option<char>, spare: f32) -> f32 {
+    match ch {
+        _ if spare <= 0.0 => 0.0,
+        Some('（' | '「' | '『' | '【' | '〔' | '〈' | '《' | '［' | '｛' | '〖' | '〘' | '〝') => spare,
+        Some('）' | '」' | '』' | '】' | '〕' | '〉' | '》' | '］' | '｝' | '〗' | '〙' | '〟' | '、' | '。' | '，' | '．') => 0.0,
+        Some('\u{3000}'..='\u{30FF}' | '\u{FF00}'..='\u{FFEF}') => spare / 2.0,
+        _ => 0.0,
+    }
 }

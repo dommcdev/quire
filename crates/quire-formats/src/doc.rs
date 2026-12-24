@@ -911,12 +911,13 @@ fn style_toggle(styles: &[Option<StyleDef>], istd: u16, op: u16, on: bool, depth
     sprms(&d.chpx).iter().filter(|s| s.op == op).fold(on, |on, s| toggled(s.arg.first().copied().unwrap_or(0), on))
 }
 
-fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, u16) {
+fn read_stsh(table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<StyleDef>>, [u16; 2]) {
     let b = table.get(fc as usize..(fc + lcb) as usize).unwrap_or(&[]);
     let cb_stshi = u16_at(b, 0) as usize;
     let cstd = u16_at(b, 2) as usize;
     let cb_base = u16_at(b, 4) as usize;
-    let default_ftc = u16_at(b, 14);
+    // Of Latin and East Asian text.
+    let default_ftc = [u16_at(b, 14), u16_at(b, 16)];
     let mut out = Vec::with_capacity(cstd);
     let mut o = 2 + cb_stshi;
     for _ in 0..cstd {
@@ -2368,6 +2369,7 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         let mut v_align = 0u8;
         let mut grid = None;
         let mut pitch = 360;
+        let mut char_space = 0;
         let mut pgb = PageBorders::default();
         let mut lnn = LineNumbers { count_by: 0, restart: LineNumberRestart::NewPage, ..Default::default() };
         if fc_sepx != 0xFFFF_FFFF {
@@ -2454,6 +2456,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
                         _ => None,
                     },
                     0x9031 => pitch = w as i16, // sprmSDyaLinePitch
+                    // sprmSDxtCharSpace
+                    0x7030 => char_space = sp.arg.first_chunk().map_or(0, |b| i32::from_le_bytes(*b)),
                     _ => {}
                 }
             }
@@ -2461,7 +2465,8 @@ fn read_sections(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> Vec<(usize, Se
         s.extra = v_align_extra(v_align);
         if let Some(kind) = grid.filter(|_| pitch > 0) {
             let extra = s.extra.as_deref().unwrap_or_default();
-            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"/>").into());
+            let space = if char_space == 0 { String::new() } else { format!(" w:charSpace=\"{char_space}\"") };
+            s.extra = Some(format!("{extra}<w:docGrid w:type=\"{kind}\" w:linePitch=\"{pitch}\"{space}/>").into());
         }
         s.page_borders = (!pgb.borders.is_empty()).then_some(pgb);
         s.page_num_chapter = (1..=9).contains(&chapter.0).then_some(chapter);
@@ -2623,7 +2628,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let text = read_text(&word, &table, fc_clx, lcb_clx, total_ccp, fc_min);
     let font_table = read_fonts(&table, fc_ffn, lcb_ffn);
     let fonts: Vec<String> = font_table.iter().map(|f| f.name.clone()).collect();
-    let (std_defs, default_ftc) = read_stsh(&table, fc_stsh, lcb_stsh);
+    let (std_defs, [default_ftc, east_asian_ftc]) = read_stsh(&table, fc_stsh, lcb_stsh);
     // DOC references styles by index. Distinct names like "header" and "Header" can
     // normalize to the same id. The '_' in the suffix never occurs in style_id's output.
     let mut style_ids: Vec<Option<String>> = std_defs.iter().map(|d| d.as_ref().map(style_id)).collect();
@@ -2645,6 +2650,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let mut default_chars = CharProps { size: Some(20), ..Default::default() };
     if let Some(f) = fonts.get(default_ftc as usize) {
         default_chars.fonts = Fonts::all(f);
+        if let Some(f) = fonts.get(east_asian_ftc as usize) {
+            default_chars.fonts.east_asia = Fonts::all(f).east_asia;
+        }
     }
     let mut styles = Vec::new();
     let mut levels = HashMap::new();
