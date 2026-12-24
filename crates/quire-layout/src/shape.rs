@@ -1937,6 +1937,8 @@ impl Shaper {
             family,
             metrics,
             scale_x: run_width_scale(c.scale) * font_scale,
+            // (Not with a stand-in's pairs of kana.)
+            kern: st.kern && !metrics.is_some_and(crate::metric_override::is_east_asian_font),
             ..st.clone()
         })
     }
