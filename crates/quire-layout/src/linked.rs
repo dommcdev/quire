@@ -62,7 +62,7 @@ impl Chains {
                             if let Some(link) = &part.effects.link
                                 && !self.0.contains_key(&link.id)
                             {
-                                let (_, _, w, h) = text_box(part, 0.0, 0.0, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
+                                let (_, _, w, h) = text_box(part, d.is_vml(), 0.0, 0.0, units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
                                 let room = if turned(part) { [h.max(4.0), w] } else { [w.max(4.0), h] };
                                 self.0.insert(link.id.clone(), LinkedBox { part: part.clone(), room, next: Some(link.next.clone()), prev: None });
                                 order.push(link.id.clone());
@@ -244,10 +244,10 @@ pub(crate) fn unwrapped_width(eng: &mut Engine, doc: &Document, blocks: &[Block]
 }
 
 /// Where a part's text goes in it, in a drawing at `(x, y)` of `w` by `h`: left, top, width, height.
-pub(crate) fn text_box(part: &ShapePart, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn text_box(part: &ShapePart, vml: bool, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
     let [rx, ry, rw, rh] = part.rect;
     let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
-    if let Some([l, t, r, b]) = crate::geom::text_rect(part, pw, ph) {
+    if let Some([l, t, r, b]) = crate::geom::text_rect(part, vml, pw, ph) {
         px += l * pw;
         py += t * ph;
         pw *= r - l;

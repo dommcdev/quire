@@ -1024,12 +1024,11 @@ fn no_wrap_width(eng: &mut Engine, doc: &Document, d: &Drawing, room: f32) -> Op
         || part.follows_path()
         || part.text_rot != 0.0
         || part.rect != [0.0, 0.0, 1.0, 1.0]
-        || d.is_vml() && !part.geom.is_box()
     {
         return None;
     }
     let (w, h) = (units::emu_to_pt(d.cx), units::emu_to_pt(d.cy));
-    let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
+    let ins = part.insets[0] + part.insets[2] + crate::geom::text_rect(part, d.is_vml(), w, h).map_or(0.0, |r| (1.0 - (r[2] - r[0])) * w);
     let max = (room - ins).max(4.0);
     let mut probe = Vec::new();
     layout_unpaged(eng, doc, &part.text, Story::Comment(u32::MAX), &Path::new(), max, &mut Counter::default(), None, None, &mut probe);
@@ -1895,7 +1894,7 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         }
         let [rx, ry, rw, rh] = part.rect;
         let (mut px, mut py, mut pw, mut ph) = (x + rx * w, y + ry * h, rw * w, rh * h);
-        if let Some([l, t, r, b]) = crate::geom::text_rect(part, pw, ph) {
+        if let Some([l, t, r, b]) = crate::geom::text_rect(part, d.is_vml(), pw, ph) {
             // It's mirrored with the shape (measured in Word).
             let mirrors = part.effects.upright == Upright::No || part.fit_text;
             px += if mirrors && part.flip_h { 1.0 - r } else { l } * pw;
@@ -3157,6 +3156,43 @@ struct Checkpoint {
 }
 
 impl<'a> Paginator<'a> {
+    /// Whether the page's footnotes keep a continuous section off it, as before Word 2013 (measured in
+    /// Word).
+    fn notes_end_page(&self) -> bool {
+        legacy(self.doc) && self.pageless_w.is_none() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty())
+    }
+
+    /// The section of the page's first footnote, whose text width and columns its notes take, and
+    /// where on the page they start (measured in Word).
+    fn note_section(&self) -> (Arc<Section>, f32) {
+        let doc = self.doc;
+        let page = self.out.pages.last().unwrap();
+        fn noted(id: u32, b: &Block) -> bool {
+            match b {
+                Block::Para(p) => p.objects.iter().any(|o| matches!(o, Inline::FootnoteRef(i) if *i == id)),
+                Block::Table(t) => t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks).any(|b| noted(id, b)),
+            }
+        }
+        let sections = doc.sections();
+        let on_page = sections.get(page.section as usize..=self.section_index as usize).unwrap_or_default();
+        let first = self.footnotes.first().filter(|_| on_page.len() > 1 && self.footnote_cont.is_empty());
+        let own = first.and_then(|&id| on_page.iter().find(|(r, _)| doc.body[r.clone()].iter().any(|b| noted(id, b))));
+        let sect = own.or(on_page.first()).map_or_else(|| self.sect.clone(), |s| s.1.clone());
+        let left = if legacy(doc) { self.margins_of(&sect).0 } else { page.margin_left };
+        (sect, left)
+    }
+
+    /// The current section's left and right margins on the current page, in points.
+    fn side_margins(&self) -> (f32, f32) {
+        self.margins_of(&self.sect)
+    }
+
+    fn margins_of(&self, sect: &Section) -> (f32, f32) {
+        let even = self.out.pages.last().is_some_and(|p| p.number % 2 == 0);
+        let (ml, mr, _, _) = sect.effective_margins(even, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
+        (units::twips_to_pt(ml), units::twips_to_pt(mr))
+    }
+
     fn set_columns(&mut self) {
         let pt = units::twips_to_pt;
         self.column_sep = self.sect.column_sep;
@@ -3173,7 +3209,9 @@ impl<'a> Paginator<'a> {
             if p.vertical {
                 (p.margin_top, ((p.h - p.margin_top - p.margin_bottom) * 20.0).round() as i32)
             } else {
-                (p.margin_left, ((p.w - p.margin_left - p.margin_right) * 20.0).round() as i32)
+                // One going on on a page has its own margins there (measured in Word).
+                let (ml, mr) = self.side_margins();
+                (ml, ((p.w - ml - mr) * 20.0).round() as i32)
             }
         } else {
             let (ml, mr, _, _) = self.sect.effective_margins(false, self.doc.settings.mirror_margins, self.doc.settings.gutter_at_top);
@@ -3679,7 +3717,7 @@ impl<'a> Paginator<'a> {
         self.balancing = true;
         self.place_range(eng, range.clone(), counter);
         let page = self.out.pages.len();
-        if self.cols.len() < 2 || self.stopped_early {
+        if self.cols.len() < 2 || self.stopped_early || self.next_continuous && self.notes_end_page() {
             return;
         }
         if page == start.at.pages {
@@ -4070,7 +4108,10 @@ impl<'a> Paginator<'a> {
     fn frame(&self) -> Frame {
         let p = self.out.pages.last();
         let grid = crate::DocGrid { line: 0.0, char_pitch: 0.0, ..self.grid };
-        p.map(|p| Frame { w: p.w, h: p.h, ml: p.margin_left, mr: p.margin_right, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
+        // What's placed by the margins goes by the page's own, or before Word 2013 by those of a section
+        // going on on it (measured in Word).
+        let own = |p: &Page| if legacy(self.doc) && !p.vertical && self.pageless_w.is_none() { self.side_margins() } else { (p.margin_left, p.margin_right) };
+        p.map(|p| Frame { w: p.w, h: p.h, ml: own(p).0, mr: own(p).1, mt: p.margin_top, mb: p.margin_bottom, body: p.body, ox: 0.0, oy: 0.0, grid, text_frame: None, column: Some((self.col_x, self.col_x + self.col_w)), even: p.number % 2 == 0 }).unwrap_or_default()
     }
 
     /// The areas text `span` tall from the current y down, and `up` above it, keeps clear of, `down`
@@ -4157,7 +4198,7 @@ impl<'a> Paginator<'a> {
             && self.after_pg_brk
             && self.out.pages.len() > 1
             && self.out.pages.last().is_some_and(|p| p.items.iter().all(|it| matches!(it, Item::Para(pp) if pp.layout.shaped.text.is_empty())));
-        let continuous = (runs_on(&self.sect, sect) && !fresh || self.pageless_w.is_some()) && !self.out.pages.is_empty();
+        let continuous = (runs_on(&self.sect, sect) && !fresh && !self.notes_end_page() || self.pageless_w.is_some()) && !self.out.pages.is_empty();
         // A next-column break between sections of the same column count moves to the next column;
         // after the last one (or when the count changes, which Word breaks to a new page) it starts
         // a new page.
@@ -4432,10 +4473,9 @@ impl<'a> Paginator<'a> {
         {
             return false;
         }
-        let page = self.out.pages.last().unwrap();
-        let section = &self.doc.sections()[page.section as usize].1;
-        let left = page.margin_left;
-        let cols = section.column_boxes_for(((page.w - left - page.margin_right) * 20.0).round() as i32);
+        let (section, left) = self.note_section();
+        let (ml, mr) = self.margins_of(&section);
+        let cols = section.column_boxes_for(((self.page().w - ml - mr) * 20.0).round() as i32);
         if cols.len() < 2 || cols.iter().any(|c| c.1 != cols[0].1) {
             return false;
         }
@@ -4568,6 +4608,7 @@ impl<'a> Paginator<'a> {
         if self.column_footnotes(eng) {
             return;
         }
+        let (section, left) = self.note_section();
         let ids = std::mem::take(&mut self.footnotes);
         let defer = std::mem::take(&mut self.footnote_defer);
         let cont = std::mem::take(&mut self.footnote_cont);
@@ -4576,11 +4617,8 @@ impl<'a> Paginator<'a> {
         let (x, fn_w) = if self.doc.settings.footnote_layout_like_ww8 {
             (self.col_x, self.col_w)
         } else {
-            self.out
-                .pages
-                .last()
-                .map(|p| (p.margin_left, (p.w - p.margin_left - p.margin_right).max(1.0)))
-                .unwrap_or((self.col_x, self.col_w))
+            let (ml, mr) = self.margins_of(&section);
+            (left, (self.page().w - ml - mr).max(1.0))
         };
         let (sep_h, sep) = self.footnote_separator(eng, fn_w, is_cont);
         let base = if self.footnotes_beneath_text {
@@ -5243,6 +5281,10 @@ impl<'a> Paginator<'a> {
                     if rewrapped {
                         pl = Arc::new(if self.no_room(para, &plain, start) { bare } else { plain });
                     }
+                } else if std::mem::take(&mut rewrapped) {
+                    // It was wrapped around an object that goes in a later column.
+                    let ends: Vec<usize> = pl.lines[..start].iter().map(|l| l.clusters.end as usize).collect();
+                    pl = Arc::new(crate::para::break_lines_from(pl.shaped.clone(), g.clone(), self.col_w, label.clone(), &ends));
                 }
             }
             retry = false;
@@ -5675,7 +5717,7 @@ impl<'a> Paginator<'a> {
         let floats = tl.float.clone();
         let width = tl.edges.last().copied().unwrap_or(0.0);
         let own_x = |s: &Self| match (&floats, s.out.pages.last()) {
-            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, p.margin_left, p.margin_right, s.col_x, s.col_w) - s.col_x,
+            (Some(f), Some(p)) => float_table_x(f, s.frame().even, width, tl.float_shift, p.w, s.side_margins().0, s.side_margins().1, s.col_x, s.col_w) - s.col_x,
             _ => tl.x,
         };
         // The text after a floating table goes on where this is: at the top of its last page.
@@ -6405,7 +6447,8 @@ impl<'a> Paginator<'a> {
             (y0, chunk_rows)
         };
         let Some(page) = self.out.pages.last() else { return };
-        let (mut pw, mut ph, mut ml, mut mr, mut mt, mut mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
+        let (mut pw, mut ph, mut mt, mut mb) = (page.w, page.h, page.margin_top, page.margin_bottom);
+        let (mut ml, mut mr) = self.side_margins();
         let (mut y0, mut chunk_rows) = compute_y0(self, mt, mb, ph);
         let heights: Vec<[f32; 2]> = tl.rows.iter().map(|r| [r.height, r.closing()]).collect();
         let no_overlap = no_overlap && self.pageless_w.is_none();
@@ -6425,7 +6468,8 @@ impl<'a> Paginator<'a> {
         if !legacy && !moves && self.pageless_w.is_none() && f.v_anchor != AnchorRel::Paragraph && !self.at_top && y0 + first_h > self.bottom + EPS {
             self.advance(eng, false);
             let Some(page) = self.out.pages.last() else { return };
-            (pw, ph, ml, mr, mt, mb) = (page.w, page.h, page.margin_left, page.margin_right, page.margin_top, page.margin_bottom);
+            (pw, ph, mt, mb) = (page.w, page.h, page.margin_top, page.margin_bottom);
+            (ml, mr) = self.side_margins();
             (y0, chunk_rows) = compute_y0(self, mt, mb, ph);
             x = float_table_x(f, self.frame().even, width, tl.float_shift, pw, ml, mr, self.col_x, self.col_w);
         }
