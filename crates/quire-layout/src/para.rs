@@ -998,7 +998,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         let kept = (after_tab..word_start).rev().find(|&k| cl[k].kind != Kind::Space).map_or(after_tab, |k| k + 1);
                         let spaces = |to: usize| (after_tab..to).filter(|&k| cl[k].kind == Kind::Space).count() as f32;
                         let stretched = (right_edge - xs[kept.min(j - 1)]) / spaces(kept);
-                        if wend > j && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow / spaces(j) <= stretched / 2.0 + EPS {
+                        if wend > j && overflow > 0.0 && overflow <= space_w * 0.25 + EPS && overflow / spaces(j) <= stretched / 2.0 {
                             for k in j..wend {
                                 if k > j {
                                     x += room_before(k, seg_start);
