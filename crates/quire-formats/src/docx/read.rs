@@ -963,8 +963,11 @@ impl Reader<'_> {
                 Some("numbering") => StyleKind::Numbering,
                 _ => StyleKind::Paragraph,
             };
-            let Some(id) = s.attr("w:styleId") else { continue };
-            let name = s.child("w:name").and_then(|n| n.val()).unwrap_or(id);
+            let name = s.child("w:name").and_then(|n| n.val());
+            // One without an id goes by its name, but for the built-in headings (measured in Word).
+            let id = s.attr("w:styleId").filter(|id| !id.is_empty()).or(name.filter(|n| !n.starts_with("heading ")));
+            let Some(id) = id else { continue };
+            let name = name.unwrap_or(id);
             let mut st = Style::para(id, name);
             st.kind = kind;
             st.based_on = s.child("w:basedOn").and_then(|e| e.val()).map(Into::into);
@@ -1507,7 +1510,7 @@ impl Reader<'_> {
         let mut sect = None;
         const KNOWN: &[&str] = &[
             "w:pStyle", "w:jc", "w:textAlignment", "w:ind", "w:spacing", "w:contextualSpacing", "w:keepNext", "w:keepLines", "w:pageBreakBefore",
-            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
+            "w:widowControl", "w:suppressLineNumbers", "w:numPr", "w:tabs", "w:pBdr", "w:shd", "w:outlineLvl", "w:wordWrap", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:rPr", "w:sectPr", "w:pPrChange",
         ];
         for e in ppr.elements() {
             match e.name.as_str() {
@@ -1567,6 +1570,7 @@ impl Reader<'_> {
                         _ => TextAlignment::Auto,
                     })
                 }
+                "w:wordWrap" => p.word_wrap = Some(e.on()),
                 "w:autoSpaceDE" => p.auto_space_de = Some(e.on()),
                 "w:autoSpaceDN" => p.auto_space_dn = Some(e.on()),
                 "w:numPr" => {

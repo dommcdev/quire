@@ -614,6 +614,7 @@ impl Ctx<'_> {
                                 }
                                 Piece::Ink(c) => ink = *c,
                                 Piece::Rule(w, h) => fill_rect(s, x, y, *w, *h, ink),
+                                Piece::Fill(pts) => draw_poly(s, [x, y], pts, true, Some(ink.0 << 8 | 0xFF), None),
                                 Piece::Line(pts, w) => {
                                     let mut pb = PathBuilder::new();
                                     for (i, p) in pts.iter().enumerate() {

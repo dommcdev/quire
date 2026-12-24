@@ -6,6 +6,7 @@
 mod east_asian_fonts;
 mod eq;
 pub mod fields;
+mod font_kerns;
 pub mod fonts;
 mod bidi;
 mod flow;
@@ -18,6 +19,7 @@ pub use soft::{SoftEffects, gradient_box, soft_copies};
 pub mod math;
 mod metric_override;
 mod math_accents;
+mod math_fences;
 mod math_heights;
 mod math_metrics;
 mod math_scripts;

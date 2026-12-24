@@ -27,6 +27,7 @@ fn windows_fonts_have_their_own_widths() {
 }
 
 #[test]
-fn bold_aptos_is_the_regular_face_emboldened() {
-    assert_eq!(measure("Aptos", false, false, "Testers").0, measure("Aptos", true, false, "Testers").0);
+fn bold_aptos_has_its_own_widths() {
+    let (w, _) = measure("Aptos", true, false, "Testers");
+    assert!((w - 67.47).abs() < 0.1, "{w}");
 }

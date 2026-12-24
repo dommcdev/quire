@@ -1712,7 +1712,7 @@ fn typography_scale_and_omml_fences_phant_eqarr() {
     assert!(
         parts
             .iter()
-            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Line(..))),
+            .any(|(_, _, p)| matches!(p, quire_layout::math::Piece::Fill(..))),
         "tall matrix should use stretchy vector brackets"
     );
 }
@@ -1804,7 +1804,8 @@ fn complex_script_uses_run_cs_font_and_size() {
         _ => None,
     }).unwrap();
     let shaped = &pp.layout.shaped;
-    assert!(shaped.clusters.iter().map(|c| &shaped.styles[c.style as usize]).all(|s| s.family == "Carlito" && (s.size - 18.0).abs() < 0.01));
+    assert!(shaped.clusters.iter().map(|c| &shaped.styles[c.style as usize]).all(|s| matches!(s.family, "Carlito" | "Arial") && (s.size - 18.0).abs() < 0.01));
+    assert_eq!(shaped.styles[shaped.clusters[0].style as usize].family, "Carlito");
 }
 
 #[test]

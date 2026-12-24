@@ -1464,9 +1464,10 @@ fn floating_images(
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
         let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
         let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+            let line = eng.para_layout(doc, para, col.1, None, None).lines.first().map_or(0.0, |l| l.height);
             let mut left = rx0;
             loop {
-                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 <= top + 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
                 if next <= left + 0.01 {
                     break left;
                 }
@@ -3850,19 +3851,25 @@ impl<'a> Paginator<'a> {
             && !self.footnotes.is_empty() && (from.block..end).all(|i| matches!(self.doc.body[i], Block::Para(_)));
         let (notes, notes_h) = if apart { (self.footnotes.clone(), self.footnote_h) } else { (Vec::new(), 0.0) };
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - top).max(1.0));
+        let most = hi;
         // Before Word 2013 the columns are at least as high as if all spacing were spread over them
         // evenly, and what follows starts there, whatever the last space after, unless there are
         // column breaks (measured in Word).
         let breaks = |b: &Block| matches!(b, Block::Para(p) if p.text.contains(COLUMN_BREAK));
-        let even = (legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[from.block..end].iter().any(breaks)).then(|| {
-            self.fill_column();
+        let ours = |it: &Item| matches!(it, Item::Para(p) if p.path.first().is_some_and(|&b| (from.block..end).contains(&(b as usize))));
+        let spread = |s: &mut Self| {
+            s.fill_column();
             let lines = |it: &Item| match it {
-                Item::Para(p) if p.path.first().is_some_and(|&b| (from.block..end).contains(&(b as usize))) && (p.path[0] as usize + 1 < end || !p.layout.shaped.text.is_empty()) => p.lines.len(),
+                Item::Para(p) if ours(it) && (p.path[0] as usize + 1 < end || !p.layout.shaped.text.is_empty()) => p.lines.len(),
                 _ => 0,
             };
-            let lines: usize = self.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
-            self.filled.0 / lines.clamp(1, self.cols.len()) as f32
-        });
+            let lines: usize = s.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
+            s.filled.0 / lines.clamp(1, s.cols.len()) as f32
+        };
+        let old = legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[from.block..end].iter().any(breaks);
+        // The height of the last line.
+        let line = self.out.pages.last().and_then(|p| p.items.iter().rev().filter(|it| ours(it)).find_map(|it| if let Item::Para(p) = it { p.layout.lines[p.lines.start as usize..p.lines.end as usize].last() } else { None })).map_or(0.0, |l| l.height);
+        let even = old.then(|| spread(self));
         let mut even = even.filter(|&h| h < hi);
         let mut place = |s: &mut Self, height: f32| {
             s.balanced = Some(Balance { page, height, notes: notes.clone(), notes_h });
@@ -3870,20 +3877,31 @@ impl<'a> Paginator<'a> {
             s.place_range(eng, from.block..end, counter);
             s.out.pages.len() == page && !s.overflowed && !s.runs_over()
         };
-        for i in 0..11 {
-            let mid = match even {
-                Some(h) if i == 0 => h,
-                _ => (lo + hi) / 2.0,
-            };
-            if place(self, mid) {
-                hi = mid;
-                if i == 0 && even.is_some() {
-                    break;
-                }
-            } else {
-                lo = mid;
-                even = None;
+        // Columns of other widths are filled by what goes in each at the least height.
+        if even.is_some() && self.cols.iter().any(|c| (c.1 - self.cols[0].1).abs() > 1.0) {
+            let (mut low, mut high) = (0.0, hi);
+            for _ in 0..10 {
+                let mid = (low + high) / 2.0;
+                if place(self, mid) { high = mid } else { low = mid }
             }
+            place(self, high + 0.5);
+            even = Some(spread(self)).filter(|&h| h < hi);
+        }
+        even = even.filter(|&h| place(self, h));
+        if let Some(h) = even {
+            (lo, hi) = (h, h);
+        }
+        for _ in 0..11 {
+            if lo == hi {
+                break;
+            }
+            let mid = (lo + hi) / 2.0;
+            if place(self, mid) { hi = mid } else { lo = mid }
+        }
+        // When the text doesn't fit so, Word doesn't look for the least height that will do: it stops up to
+        // some lines above it, by steps that aren't known. This tells most of what was measured.
+        if old && even.is_none() {
+            hi = (hi + line * 0.2).min(most);
         }
         place(self, hi + 0.5);
         self.balanced = None;
@@ -4239,7 +4257,14 @@ impl<'a> Paginator<'a> {
             self.last_float = Some(f);
         } else {
             let marks = (self.excl.len(), floats.len(), self.placed_floats.len());
-            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
+            // Before Word 2013 they go down with a first line that earlier tight or through objects
+            // push below them (measured in Word).
+            let mut down = 0.0;
+            if legacy(self.doc) && self.excl.iter().any(|e| e.poly) && para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
+                let bands: Vec<Band> = self.bands(before_up, 1000.0, 0.0).into_iter().filter(|b| b.poly).collect();
+                down = eng.para_layout_bands(self.doc, para, self.col_w, label.clone(), None, &bands, self.grid, [before_up, wrap_after]).lines.first().map_or(0.0, |l| l.gap);
+            }
+            floating_images(eng, self.doc, para, Story::Body, path, 0..late, (self.col_x, self.col_w), self.y + down, before_up + join.above(), &fr, None, floats, &mut self.excl, &mut self.placed_floats);
             if self.excl.len() > marks.0 {
                 self.last_float = Some(Raised {
                     block: path[0] as usize,
@@ -5068,6 +5093,22 @@ impl<'a> Paginator<'a> {
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             y += nl.geom.before.max(g.after);
+            // Its own objects may leave its first line no room above the page's end.
+            if let (Some(i), Some(line)) = (index, nl.lines.first()) {
+                let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
+                floating_images(eng, doc, np, Story::Body, &Path::from_slice(&[i as u32]), 0..usize::MAX, (self.col_x, self.col_w), y, 0.0, &self.frame(), None, &mut Vec::new(), &mut excl, &mut placed);
+                // (Word sets no text beside one in less than an inch.)
+                let across = |e: &&Excl| e.full || e.x0 - self.col_x < 72.0 && self.col_x + self.col_w - e.x1 < 72.0;
+                let mut top = y;
+                for e in excl.iter().filter(across) {
+                    if e.y0 < top + line.height && e.y1 > top {
+                        top = e.y1;
+                    }
+                }
+                if top > y && top + self.fit_height(line) > self.bottom + EPS {
+                    return fails(splits);
+                }
+            }
             current = nl;
             text = np;
             block = index.and_then(|i| doc.body.get(i + 1));
@@ -5164,10 +5205,9 @@ impl<'a> Paginator<'a> {
             if lead > 0 {
                 if s.at_top { 0.0 } else { gap_with(s.prev.as_ref(), &pl, 0.0) }
             } else if s.at_top {
-                // Space before is dropped at the top of a page the text flowed onto, under
-                // `suppressTopSpacing`, or after an explicit page break under `suppressSpBfAfterPgBrk`.
+                // Space before is dropped at the top of a page the text flowed onto, or after an
+                // explicit page break under `suppressSpBfAfterPgBrk`.
                 let drop = !s.explicit_top
-                    || doc.settings.suppress_top_spacing
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
                 if drop || (pl.geom.before_auto && path.as_slice() == [0]) {
                     0.0
@@ -5235,9 +5275,19 @@ impl<'a> Paginator<'a> {
         }
         let above_gap = self.y;
         self.y += before;
+        // `suppressTopSpacing` leaves the first line of a page 9.6 pt of a line height set in points,
+        // or of the part of an exact one above the baseline (measured in Word).
+        if doc.settings.suppress_top_spacing && self.at_top && self.pageless_w.is_none() {
+            let above = match pl.geom.line {
+                LineSpacing::AtLeast(l) => l as f32 / 20.0,
+                LineSpacing::Exact(l) => l as f32 / 20.0 * 0.8,
+                _ => 0.0,
+            };
+            self.y -= (above - 9.6).max(0.0);
+        }
         // Before Word 2013, or in a column starting below the page's top, text after an opening break
         // keeps the paragraph's space before, less the previous paragraph's space after.
-        let lead_before = if lead > 0 && !doc.settings.suppress_top_spacing {
+        let lead_before = if lead > 0 {
             let after = gap_with(self.prev.as_ref(), &pl, 0.0);
             (gap_with(self.prev.as_ref(), &pl, g.before) - after).max(0.0)
         } else {
@@ -5913,7 +5963,9 @@ impl<'a> Paginator<'a> {
             }
             // A continuation can omit the header to fit a body row or line. Try again on
             // the next continuation; the required space can differ from one row to the next.
-            if inline_header && s.y + header_h + min_body_h + notes_h > s.bottom - s.footnote_h + EPS {
+            // Before Word 2013 it stays over a row that can't split, which runs past the bottom (measured in Word).
+            let runs_over = legacy(doc) && t.rows[ri].props.cant_split;
+            if inline_header && !runs_over && s.y + header_h + min_body_h + notes_h > s.bottom - s.footnote_h + EPS {
                 return true;
             }
             for r in &tl.rows[..header_count] {

@@ -384,6 +384,7 @@ fn ppr_xml(ctx: &mut Ctx, p: &ParaProps, mark: Option<&CharProps>, sect: Option<
         }
     }
     onoff("w:suppressAutoHyphens", p.suppress_auto_hyphens, &mut k);
+    onoff("w:wordWrap", p.word_wrap, &mut k);
     onoff("w:bidi", p.bidi, &mut k);
     onoff("w:snapToGrid", p.snap_to_grid, &mut k);
     onoff("w:autoSpaceDE", p.auto_space_de, &mut k);
@@ -1734,7 +1735,32 @@ fn level_xml(l: &Level) -> String {
     out
 }
 
-fn numbering_xml(n: &Numbering) -> String {
+/// The picture bullets of lists that have none kept from the file.
+fn picture_bullets_xml(ctx: &mut Ctx, n: &Numbering) -> String {
+    let own = n.abstracts.iter().flat_map(|a| &a.levels);
+    let changed = n.nums.iter().flat_map(|n| &n.overrides).filter_map(|o| o.level.as_ref());
+    let mut bullets: Vec<&PictureBullet> = own.chain(changed).filter(|l| l.source_xml.is_none()).filter_map(|l| l.picture.as_ref()).collect();
+    bullets.sort_by_key(|b| b.id);
+    bullets.dedup_by_key(|b| b.id);
+    let mut out = String::new();
+    for b in bullets {
+        if n.extra_xml.as_ref().is_some_and(|x| x.contains(&format!("w:numPicBulletId=\"{}\"", b.id))) {
+            continue;
+        }
+        write!(out, "<w:numPicBullet w:numPicBulletId=\"{}\"><w:pict>", b.id).ok();
+        let size = b.media.as_ref().and_then(|name| ctx.doc.media.iter().find(|m| m.name == *name)).map(|m| crate::metafile::natural_size(&m.data).map_or(10.0, |s| s.1));
+        if let (Some(name), Some(size)) = (&b.media, size) {
+            let rid = ctx.media_rid(name, "");
+            write!(out, "<v:shape style=\"width:{}pt;height:{}pt\" o:bullet=\"t\"><v:imagedata r:id=\"{rid}\" o:title=\"\"/></v:shape>", b.scale[0] * size, b.scale[1] * size).ok();
+        } else {
+            out.push_str("<v:shape style=\"width:9pt;height:9pt\" o:bullet=\"t\"/>");
+        }
+        out.push_str("</w:pict></w:numPicBullet>");
+    }
+    out
+}
+
+fn numbering_xml(n: &Numbering, bullets: &str) -> String {
     let mut out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:numbering xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>", extra_decls(&["w", "r"]));
     // ECMA-376 CT_Numbering sequence: numPicBullet*, abstractNum*, num*, numIdMacAtCleanup?.
     let mut leading_extra = String::new();
@@ -1757,6 +1783,7 @@ fn numbering_xml(n: &Numbering) -> String {
         }
     }
     out.push_str(&leading_extra);
+    out.push_str(bullets);
     for a in &n.abstracts {
         if let Some(x) = &a.source_xml {
             out.push_str(x);
@@ -3152,7 +3179,13 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         let p = format!("{word_dir}/numbering.xml");
-        files.insert(p.clone(), numbering_xml(&doc.numbering).into_bytes());
+        let mut sub = Ctx { doc, rels: src.as_ref().map(|s| s.rels_of(&p)).unwrap_or_default(), next_rel: 0, media_rids: BTreeMap::new(), used_media: HashSet::new(), hf_rids: Vec::new(), drawing_id: 900_000, in_note: false };
+        let bullets = picture_bullets_xml(&mut sub, &doc.numbering);
+        files.insert(p.clone(), numbering_xml(&doc.numbering, &bullets).into_bytes());
+        if !bullets.is_empty() {
+            files.insert(Package::rels_path(&p), rels_xml(&sub.rels).into_bytes());
+            ctx.used_media.extend(sub.used_media);
+        }
         ctx.add_rel(REL_NUMBERING, "numbering.xml", false);
         content_overrides.insert(format!("/{p}"), CT_NUMBERING.into());
     }
