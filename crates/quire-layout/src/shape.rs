@@ -776,7 +776,7 @@ impl Shaper {
                     let family = self.fonts.for_arabic(style.family);
                     // Tahoma and Segoe UI have their own, which leans in for those without in
                     // italics too: DejaVu's are about as wide.
-                    if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui")) {
+                    if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui" | "segoe ui light" | "segoe ui semibold" | "segoe ui semilight")) {
                         (style.family, style.metrics) = (family, self.fonts.metrics_key(family, family));
                     }
                     (style.italic, style.leans) = (false, style.italic);
@@ -1174,6 +1174,8 @@ impl Shaper {
                             }
                             outlines.insert(r.start as u32, paths);
                         }
+                        // (The height of a stand-in for a letter Word's font has doesn't count.)
+                        let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
                         let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics });
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
@@ -1187,7 +1189,7 @@ impl Shaper {
                             0.0
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
-                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten() {
+                        } else if let Some(em) = (r.len() == ch.len_utf8()).then(|| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)).flatten().or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
                             // A stand-in font drawn at the requested font's widths.
                             (em * size + st.letter_spacing) * st.scale_x
                         } else {
@@ -1536,6 +1538,8 @@ impl Shaper {
             for run in line.runs() {
                 let synth = run.synthesis();
                 let mut glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)> = Vec::new();
+                // Where glyphs go on at another width: the first, and what they're squeezed to.
+                let mut widths: Vec<(usize, f32)> = vec![(0, 1.0)];
                 for cl in run.visual_clusters() {
                     let r = cl.text_range();
                     // (The filler inside a non-breaking hyphen draws nothing.)
@@ -1545,11 +1549,22 @@ impl Shaper {
                     let r = char_range(text, r);
                     let before = glyphs.len();
                     let over = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len()).and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c));
+                    let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
+                    let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
+                    // (Not to a room that has a tail the stand-in's letter draws below the ones before,
+                    // as yeh barree's: it's at the end that joins them.)
+                    if squeeze > 1.3 {
+                        x += cl.advance() * (squeeze - 1.0);
+                        squeeze = 1.0;
+                    }
+                    if widths.last().is_some_and(|w| w.1 != squeeze) {
+                        widths.push((glyphs.len(), squeeze));
+                    }
                     for g in cl.glyphs() {
-                        let adv = over.map_or(g.advance, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
+                        let adv = over.map_or(g.advance * squeeze, |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing);
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
-                        glyphs.push((g.id, x + g.x + middle, g.y, adv, r.clone()));
+                        glyphs.push((g.id, x + g.x * squeeze + middle, g.y, adv, r.clone()));
                         x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
@@ -1562,14 +1577,18 @@ impl Shaper {
                         lr.end = lr.end.max(r.end);
                     }
                 }
-                out.push(GlyphRunOut {
+                let runs = widths.into_iter().rev().map(|(from, squeeze)| GlyphRunOut {
                     font: run.font().clone(),
                     size: run.font_size(),
                     embolden: synth.embolden(),
                     // (By a third, measured in Word.)
                     skew: if st.leans { (1.0f32 / 3.0).atan().to_degrees() } else { synth.skew().unwrap_or(0.0) },
-                    glyphs,
+                    squeeze,
+                    glyphs: glyphs.split_off(from),
                 });
+                let at = out.len();
+                out.extend(runs.filter(|r| !r.glyphs.is_empty()));
+                out[at..].reverse();
             }
         }
         out
@@ -1605,6 +1624,7 @@ impl Shaper {
                             .next()
                             .filter(|c| c.len_utf8() == r.len())
                             .and_then(|c| crate::metric_override::advance_override(st.metrics, st.bold, st.italic, c))
+                            .or_else(|| self.fonts.lacked_advance(st.family, st.bold, text, r.start))
                             .map_or(cl.advance(), |em| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
@@ -2504,6 +2524,8 @@ pub struct GlyphRunOut {
     pub size: f32,
     pub embolden: bool,
     pub skew: f32,
+    /// What its glyphs' widths are scaled by, for a stand-in's letters in the room of Word's.
+    pub squeeze: f32,
     /// (glyph id, x from the run start of the text, y offset, advance, cluster byte range)
     pub glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)>,
 }
@@ -2519,7 +2541,7 @@ impl GlyphRunOut {
             if let Some(g) = font.outline_glyphs().get(GlyphId::new(id)) {
                 g.draw(DrawSettings::unhinted(Size::new(self.size), LocationRef::default()), &mut pen).ok()?;
             }
-            pen.done.iter_mut().flatten().for_each(|p| *p = [x + p[0] + p[1] * slant, -y - p[1]]);
+            pen.done.iter_mut().flatten().for_each(|p| *p = [x + (p[0] + p[1] * slant) * self.squeeze, -y - p[1]]);
             Some(pen.done)
         });
         glyphs.collect()
