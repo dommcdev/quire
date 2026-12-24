@@ -1,26 +1,32 @@
-//! Fonts of Windows and ones Word downloads that aren't installed have their own letter widths and
-//! line heights. Measured in Word.
+//! Text in fonts Word has and Linux rarely does has their own widths, whatever stands in for them.
 use quire_layout::{Engine, Item};
 use quire_model::*;
 use std::sync::Arc;
 
-/// The width of `text` at 100 points, and its line's height.
-fn size(font: &str, text: &str, bold: bool, italic: bool) -> (f32, f32) {
-    let run = CharProps { fonts: Fonts::all(font), size: Some(200), bold: Some(bold), italic: Some(italic), ..Default::default() };
-    let mut p = Paragraph::new(text, Arc::new(run));
+/// The width and line height of `text` at 20 points.
+fn measure(font: &str, bold: bool, italic: bool, text: &str) -> (f32, f32) {
+    let props = CharProps { fonts: Fonts::all(font), size: Some(40), bold: Some(bold), italic: Some(italic), ..Default::default() };
+    let mut d = Document::default();
+    let mut p = Paragraph::new(text, Arc::new(props));
     p.props.line = Some(LineSpacing::Multiple(1.0));
-    let l = Engine::new().layout(&Document { body: vec![Block::para(p)], ..Default::default() });
-    let line = l.pages[0].items.iter().find_map(|i| if let Item::Para(p) = i { Some(p.layout.lines[0].clone()) } else { None }).unwrap();
-    (line.right - line.left, line.height)
+    d.body = vec![Block::para(p)];
+    let l = Engine::new().layout(&d);
+    l.pages[0].items.iter().find_map(|i| match i {
+        Item::Para(p) => Some((p.layout.lines[0].right - p.layout.lines[0].left, p.layout.lines[0].height)),
+        _ => None,
+    }).unwrap()
 }
 
 #[test]
-fn windows_fonts_have_their_own_metrics() {
-    // (Microsoft PhagsPa has no italics: slanted letters keep their widths.)
-    for (font, bold, italic, width, height) in
-        [("Microsoft PhagsPa", false, false, 107.5, 127.9), ("Microsoft PhagsPa", false, true, 107.5, 127.9), ("Microsoft PhagsPa", true, false, 114.3, 127.9), ("Impact", false, false, 102.7, 122.0)]
-    {
-        let (w, h) = size(font, "an", bold, italic);
-        assert!((w - width).abs() < 0.3 && (h - height).abs() < 0.3, "{font} {bold} {italic}: {w} {h}");
+fn windows_fonts_have_their_own_widths() {
+    // Five digits at 20 points, with the widths of the fonts Word puts in its PDFs.
+    for (font, bold, want) in [("Corbel", true, 48.78), ("Candara", false, 48.58), ("Constantia", false, 45.65)] {
+        let (w, _) = measure(font, bold, false, "33333");
+        assert!((w - want).abs() < 0.1, "{font}: {w} {want}");
     }
+}
+
+#[test]
+fn bold_aptos_is_the_regular_face_emboldened() {
+    assert_eq!(measure("Aptos", false, false, "Testers").0, measure("Aptos", true, false, "Testers").0);
 }
