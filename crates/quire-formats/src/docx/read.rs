@@ -3989,6 +3989,12 @@ fn color_mods(rgb: u32, e: &El) -> u32 {
 }
 
 impl Reader<'_> {
+    fn chart_look(&self) -> super::chart::Look<'_> {
+        // (Word would have Aptos in files without a theme, whose stand-in is as wide as Calibri.)
+        let fonts = if self.chart_line.is_some() { [&*self.theme.minor_latin, &*self.theme.major_latin] } else { ["Calibri"; 2] };
+        super::chart::Look { line: self.chart_line, fonts: Some(fonts), old: self.word_2007 }
+    }
+
     /// A colour element's value (`a:srgbClr`, `a:schemeClr`, …) inside `parent`, as RGBA.
     fn dml_color(&self, parent: &El, placeholder: Option<u32>) -> Option<u32> {
         for c in parent.elements() {
@@ -4392,7 +4398,7 @@ impl Reader<'_> {
                         units::emu_to_pt(ey as i64),
                         &color,
                         accents,
-                        self.chart_line, self.word_2007,
+                        self.chart_look(),
                     )
                     .into_iter()
                     .map(|mut part| {
@@ -4479,7 +4485,7 @@ impl Reader<'_> {
                     if let Some(cs) = path.as_deref().and_then(|p| self.pkg.xml(p)) {
                         let accents: [u32; 6] = std::array::from_fn(|i| self.theme.colors[4 + i].0 << 8 | 0xFF);
                         let color = |e: &El| self.dml_color(e, None);
-                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, self.chart_line, self.word_2007));
+                        parts.extend(super::chart::themed_chart_parts(&cs, units::emu_to_pt(cx), units::emu_to_pt(cy), &color, accents, self.chart_look()));
                         if let Some(sp) = cs.child("c:spPr").filter(|p| p.child("a:pattFill").is_some())
                             && let Some(tile) = self.dml_image_fill(Some(sp))
                             && let Some(ground) = parts.first_mut()
