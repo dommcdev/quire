@@ -2,6 +2,7 @@
 //! its PDFs; metrics only).
 use std::ops::Range;
 
+use crate::arabic_widths::{is_mark, joins, joins_next};
 use crate::office_fonts::digit;
 
 /// A font a line: `name|regular|bold`. A face holds two digits, as those of `office_fonts`, for the
@@ -11,15 +12,6 @@ const TABLE: &str = include_str!("arabic_fonts.txt");
 const LETTERS: &str = "ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيٱپچژکگی";
 const ALEFS: &str = "اأإآ";
 const OTHERS: &str = "٠١٢٣٤٥٦٧٨٩،؛؟ـ";
-
-/// Whether the letter joins the next one, not just the one before.
-fn joins_next(c: char) -> bool {
-    c == 'ـ' || LETTERS.contains(c) && !"ءآأؤإاةدذرزوٱژ".contains(c)
-}
-
-pub(crate) fn is_mark(c: char) -> bool {
-    matches!(c, '\u{64B}'..='\u{65F}' | '\u{670}' | '\u{6D6}'..='\u{6DC}' | '\u{6DF}'..='\u{6E4}' | '\u{6E7}' | '\u{6E8}' | '\u{6EA}'..='\u{6ED}')
-}
 
 /// The advance (em) in the Arabic font `key` of the letter at `at` in `text` with its marks, as it
 /// joins the ones around it. Lam and alef, one glyph, have half its width each; the flag tells.
@@ -39,6 +31,7 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
     };
     let mut before = text[..at.start].chars().rev().filter(|&c| !is_mark(c));
     let last = before.next();
+    // (A tatweel joins on both sides.)
     let joined = |c: Option<char>| c.is_some_and(joins_next);
     let next = text[at.end..].chars().find(|&c| !is_mark(c));
     if let (Some(alef), true) = (next.and_then(|n| place(ALEFS, n)), c == 'ل') {
@@ -47,7 +40,7 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
     if let (Some(alef), Some('ل')) = (place(ALEFS, c), last) {
         return Some((width(forms + 2 * alef + joined(before.next()) as usize)? / 2.0, true));
     }
-    let after = joins_next(c) && next.is_some_and(|n| n == 'ـ' || n != 'ء' && LETTERS.contains(n));
-    let form = (joined(last) && c != 'ء') as usize + 2 * after as usize;
+    let after = joins_next(c) && next.is_some_and(joins);
+    let form = (joined(last) && joins(c)) as usize + 2 * after as usize;
     Some((width(4 * letter + form)?, false))
 }

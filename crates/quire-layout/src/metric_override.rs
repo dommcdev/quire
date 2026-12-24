@@ -9,9 +9,17 @@
 /// standing in for it, if we have them.
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
-    let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested))?;
+    let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "mingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested))?;
     // (Linux has another version of Noto Sans, with other digits and punctuation, than Word.)
     (!resolved.eq_ignore_ascii_case(key) || key == "noto sans").then_some(key)
+}
+
+/// Whether `font` is a Chinese or Japanese one.
+pub(crate) fn chinese_or_japanese(font: &str) -> bool {
+    let name = english_name(font.trim()).to_ascii_lowercase();
+    let known = ["simsun", "nsimsun", "simhei", "kaiti", "fangsong", "dengxian", "microsoft yahei", "microsoft jhenghei", "mingliu", "pmingliu", "dfkai-sb", "ms gothic", "ms pgothic", "ms ui gothic", "ms mincho", "ms pmincho", "meiryo", "yu gothic", "yu mincho", "hg"];
+    // (Those named in Chinese or Japanese that aren't known are too.)
+    known.iter().any(|k| name.starts_with(k)) || name.chars().any(|c| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}'))
 }
 
 /// How wide the letters of Arial are drawn for Arial Narrow.
@@ -20,6 +28,7 @@ pub(crate) const NARROW: f32 = 0.82;
 /// The line heights (ascent and descent, in 2048ths) of fonts, mostly East Asian, of which only that
 /// is known (measured in Word). Those it doesn't have take the ascent of its stand-in.
 const EAST_ASIAN: &[(&str, (u16, u16))] = &[
+    ("hgpsoeikakugothicub", (2067, 595)),
     ("simhei", (2067, 595)),
     ("kaiti", (2067, 595)),
     ("batang", (2067, 595)),
@@ -63,7 +72,8 @@ pub(crate) fn is_proportional(key: &str) -> bool {
 pub(crate) fn english_name(name: &str) -> &str {
     match name {
         "宋体" | "新宋体" | "NSimSun" => "SimSun",
-        "新細明體" | "細明體" | "MingLiU" => "PMingLiU",
+        "新細明體" => "PMingLiU",
+        "細明體" => "MingLiU",
         "微软雅黑" => "Microsoft YaHei",
         "微軟正黑體" => "Microsoft JhengHei",
         "맑은 고딕" => "Malgun Gothic",
@@ -71,6 +81,7 @@ pub(crate) fn english_name(name: &str) -> &str {
         "ＭＳ Ｐゴシック" => "MS PGothic",
         "ＭＳ 明朝" => "MS Mincho",
         "ＭＳ Ｐ明朝" => "MS PMincho",
+        "HGP創英角ｺﾞｼｯｸUB" | "hgp創英角ｺﾞｼｯｸub" => "HGPSoeiKakugothicUB",
         "游ゴシック" => "Yu Gothic",
         "游ゴシック Light" => "Yu Gothic Light",
         "游明朝" => "Yu Mincho",
@@ -142,7 +153,8 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
         // Word has no other faces of Century: they have the regular one's widths.
         ("century", _, _) | ("century schoolbook", false, false) => &century::REGULAR,
         // (Stand-ins with their own widths.)
-        ("arial" | "pmingliu" | "bookman old style" | "century schoolbook", _, _) => return None,
+        ("arial" | "bookman old style" | "century schoolbook", _, _) => return None,
+        (k, _, _) if let Some(widths) = crate::east_asian_fonts::lookup(k) => widths,
         (k, b, i) => crate::metric_tables::lookup(k).or_else(|| crate::windows_tables::lookup(k)).or_else(|| crate::office_fonts::lookup(k))?.1[b as usize + 2 * i as usize],
     };
     // A symbol font's glyph may be given as the Unicode character it draws.
@@ -153,7 +165,9 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     let find = |table: &[(u16, u16)]| table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em);
     // (Those tables have only the regular face of some fonts.)
     let own = || find(crate::office_fonts::lookup(key?)?.1[bold as usize + 2 * italic as usize]);
-    (bold || italic).then(own).flatten().or_else(|| find(table))
+    let known = (bold || italic).then(own).flatten().or_else(|| find(table));
+    // (Stand-ins kern kana and punctuation, which are an em wide in all others.)
+    known.or(matches!(ch, '\u{3001}'..='\u{30FF}').then_some(1.0))
 }
 
 /// The box a font of Word's draws for a letter it lacks: its advance, where its sides, top and bottom
@@ -193,7 +207,7 @@ pub(crate) fn vertical(key: Option<&str>) -> Option<(f32, f32)> {
         "consolas" => consolas::VERTICAL,
         "tahoma" => tahoma::VERTICAL,
         // As high as SimSun's and MS Mincho's lines, with less of it above (measured in Word).
-        "pmingliu" => (1948, 714),
+        "pmingliu" | "mingliu" => (1948, 714),
         // (Measured in Word.)
         "bookman old style" => (1932, 471),
         "century" | "century schoolbook" => (2021, 442),
@@ -215,6 +229,7 @@ pub(crate) fn apply_vertical(mut m: crate::fonts::LineMetrics, key: Option<&str>
         Some("cambria") => 0.624,
         Some("tahoma") => 0.44,
         Some("segoe ui") => 0.54,
+        Some("simsun" | "ms gothic" | "ms mincho" | "simhei" | "kaiti" | "fangsong") => 0.5,
         _ => m.avg_width,
     };
     m

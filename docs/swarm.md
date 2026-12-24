@@ -41,6 +41,21 @@ script (its `x2t` converter, offline) is in the corpus state folder under `onlyo
 Five `cjklist*` references were printed when Word stood in Microsoft JhengHei for a missing font. The same Word
 now picks PMingLiU, and Quire matches that within 0.2%: don't spend time on those files.
 
+24 December 2026, on 499 `web/` documents (334 `.docx`, 165 `.doc`, one per site, from Common Crawl), each
+against a Word PDF printed in a fresh Word. The first three Quire rows had never seen these documents:
+
+| | OK | .docx | .doc | pages right |
+|---|---|---|---|---|
+| Quire v0.6.0 | 233 (47%) | 178 | 55 | 424 |
+| Quire v0.7.0 | 293 (59%) | 212 | 81 | 451 |
+| Quire 0069a66a3 | 367 (74%) | 271 | 96 | 462 |
+| Quire a1471d778, after half a day of fixes from them | 417 (84%) | 292 | 125 | 486 |
+| ONLYOFFICE 10.0.0 | 221 (44%) | 153 | 68 | 427 |
+| LibreOffice | 122 (24%) | 80 | 42 | 393 |
+
+Of the 98 hidden ones Quire went from 72 to 76. Print references one document per Word process: Word keeps the
+stand-in it chose for a missing font for the rest of its session, which spoiled about 30 `lo/` references.
+
 ## How it works
 
 **Corpus.** About 2,400 `.docx`/`.doc`/`.odt` files, each with a PDF that real Word printed (`NAME.word.pdf`).

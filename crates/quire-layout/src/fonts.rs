@@ -7,9 +7,9 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use parley::fontique::{Blob, FamilyId};
+use parley::fontique::{Blob, Collection, FamilyId};
 use parley::{FontContext, FontData};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::raw::TableProvider;
 use std::hash::{Hash, Hasher};
 
@@ -85,7 +85,10 @@ pub struct FontSystem {
     pub fcx: FontContext,
     resolved: FxHashMap<String, &'static str>,
     metrics: FxHashMap<(u64, u32), LineMetrics>,
-    embedded: FxHashSet<u64>,
+    /// The document's embedded fonts, by their content.
+    embedded: Vec<u64>,
+    /// The fonts without any embedded ones, once there are some.
+    own: Option<Collection>,
     /// The families checked for having Arabic letters, and whether they do.
     arabic: FxHashMap<&'static str, bool>,
     /// The family last checked for having Arial's letters, and whether it does.
@@ -114,7 +117,8 @@ impl FontSystem {
             fcx,
             resolved: FxHashMap::default(),
             metrics: FxHashMap::default(),
-            embedded: FxHashSet::default(),
+            embedded: Vec::new(),
+            own: None,
             arabic: FxHashMap::default(),
             arial: None,
             lacking: Vec::new(),
@@ -306,6 +310,25 @@ impl FontSystem {
         v
     }
 
+    /// Whether `family` is an older Arial or Times New Roman without the Arabic letter `ch`: Word's have
+    /// them all, those of Pashto and Urdu too.
+    pub(crate) fn lacks_arabic(&mut self, family: &'static str, ch: char) -> bool {
+        matches!(ch, '\u{600}'..='\u{6ff}') && matches!(family, "Arial" | "Times New Roman") && self.lacks(family, ch)
+    }
+
+    /// The width (em) Word's font has for the letter at `at` in `text` when `family` lacks it.
+    pub(crate) fn lacked_advance(&mut self, family: &'static str, bold: bool, text: &str, at: usize) -> Option<f32> {
+        let ch = text[at..].chars().next()?;
+        self.lacks_arabic(family, ch).then(|| crate::arabic_widths::advance(family != "Arial", bold, text, at)).flatten()
+    }
+
+    /// Those of an installed family's regular face.
+    pub(crate) fn family_metrics(&mut self, family: &'static str) -> Option<LineMetrics> {
+        let font = self.fcx.collection.family_by_name(family)?.default_font()?.clone();
+        let data = font.load(Some(&mut self.fcx.source_cache))?;
+        Some(self.metrics(&FontData::new(data, font.index())))
+    }
+
     /// Word-compatible metrics for a shaped run's font.
     pub fn metrics(&mut self, font: &FontData) -> LineMetrics {
         let key = (font.data.id(), font.index);
@@ -317,18 +340,23 @@ impl FontSystem {
         m
     }
 
-    /// Registers an embedded document font once per unique content hash. Returns `true` if newly
-    /// registered (callers should clear layout caches so substituted names re-resolve).
-    pub fn register_embedded(&mut self, data: &[u8]) -> bool {
-        let mut h = FxHasher::default();
-        data.hash(&mut h);
-        let id = h.finish();
-        if !self.embedded.insert(id) {
+    /// Has the fonts embedded in the document laid out, and no longer those of the one before.
+    /// Returns `true` if they changed (callers should clear layout caches so names re-resolve).
+    pub fn set_embedded<'a>(&mut self, fonts: impl Iterator<Item = &'a [u8]> + Clone) -> bool {
+        let ids: Vec<u64> = fonts.clone().map(|data| {
+            let mut h = FxHasher::default();
+            data.hash(&mut h);
+            h.finish()
+        }).collect();
+        if ids == self.embedded {
             return false;
         }
-        self.fcx
-            .collection
-            .register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        self.embedded = ids;
+        let own = self.own.get_or_insert_with(|| self.fcx.collection.clone());
+        self.fcx.collection = own.clone();
+        for data in fonts {
+            self.fcx.collection.register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        }
         self.resolved.clear();
         self.arabic.clear();
         self.arial = None;
