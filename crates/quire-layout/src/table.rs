@@ -9,6 +9,7 @@ use crate::flow::{Frame, Outside, first_style, last_style, label_for, layout_cel
 use crate::para::{Label, ParaGeom, after_label, content_widths};
 use crate::{Engine, Item};
 
+#[derive(Clone)]
 pub struct RowOut {
     pub height: f32,
     pub header: bool,

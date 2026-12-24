@@ -660,6 +660,7 @@ pub(crate) struct Excl {
 
 /// A floating object anchored in a table cell but placed on the page (`layoutInCell="0"` before
 /// Word 2013).
+#[derive(Clone)]
 pub(crate) struct Outside {
     items: Vec<Item>,
     excl: Vec<Excl>,
@@ -2991,7 +2992,7 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
         let ends_cell = paras.get(i + 1).is_none_or(|next| next.0 != cell);
         for (k, line) in p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().enumerate() {
             let top = p.oy + line.top;
-            let mut bottom = top + line.height;
+            let mut bottom = top + line.height + line.late;
             // A paragraph's last line needs the room for the space after it (measured in Word).
             if k + 1 == n && !(ends_cell && g.after_auto) {
                 let next = paras.get(i + 1).filter(|_| !ends_cell).map_or(row.height, |(_, p)| p.layout.lines.get(p.lines.start as usize).map_or(row.height, |l| p.oy + l.top + l.gap));
@@ -3036,6 +3037,49 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
     // The end of a cell after a table takes no room.
     if !row.inner.is_empty() {
         out.retain(|b| b.1 < row.height - row.margins.1 - EPS);
+    }
+    out
+}
+
+/// `row` without the room for other names' letters that the lines above a page break at `cut` have
+/// taken there: what's after them in their cells goes up by it.
+fn without_late_room(row: &RowOut, cell_depth: usize, cut: f32) -> RowOut {
+    let mut out = row.clone();
+    let mut up: Vec<(u32, f32)> = Vec::new();
+    let (mut lowest, mut now) = (0.0f32, 0.0f32);
+    for it in &mut out.items {
+        let Item::Para(p) = it else { continue };
+        let Some(&cell) = p.path.get(cell_depth) else { continue };
+        let bottom = |p: &ParaPlace| p.layout.lines[p.lines.start as usize..p.lines.end as usize].last().map_or(0.0, |l| p.oy + l.top + l.height) + p.layout.geom.after;
+        lowest = lowest.max(bottom(p));
+        let lines = p.lines.start as usize..p.lines.end as usize;
+        let above = p.layout.lines[lines.clone()].iter().filter(|l| p.oy + l.top < cut - EPS).count();
+        if let Some(moved) = up.iter().find(|u| u.0 == cell) {
+            p.oy -= moved.1;
+        } else if above > 0 && above < lines.len() {
+            let used = p.layout.lines[lines.start + above - 1].late;
+            let layout = Arc::make_mut(&mut p.layout);
+            for l in &mut layout.lines[lines.start + above..] {
+                l.late = (l.late - used).max(0.0);
+            }
+            if let Some(l) = layout.lines.last_mut() {
+                l.height -= used;
+            }
+            layout.height -= used;
+            up.push((cell, used));
+        }
+        now = now.max(bottom(p));
+    }
+    // The row is as much lower, if it was as high as its text.
+    let less = if lowest + row.margins.1 > row.height - 1.0 { lowest - now } else { 0.0 };
+    out.height -= less;
+    for it in &mut out.items {
+        match it {
+            Item::Rect { y, h, .. } | Item::Pattern { y, h, .. } | Item::Line { y, h, .. } if *y + *h > row.height - 1.0 => {
+                if *h > less + 1.0 { *h -= less } else { *y -= less }
+            }
+            _ => {}
+        }
     }
     out
 }
@@ -6138,9 +6182,10 @@ impl<'a> Paginator<'a> {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
                     let raised = row.raised(doc);
-                    let row = raised.as_ref().unwrap_or(row);
-                    let blocks = row_blocks(true, doc, row, cell_depth);
-                    let loose = row_blocks(false, doc, row, cell_depth);
+                    let mut row = raised.as_ref().unwrap_or(row);
+                    let mut rest;
+                    let mut blocks = row_blocks(true, doc, row, cell_depth);
+                    let mut loose = row_blocks(false, doc, row, cell_depth);
                     let mut notes = if ids.is_empty() { Vec::new() } else { self.row_notes(&row.items, &blocks) };
                     // Where the row's side borders start, over a page's opening border.
                     let mut opened_h = 0.0f32;
@@ -6198,7 +6243,13 @@ impl<'a> Paginator<'a> {
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
-                        let tail = if slice_h < remaining_h - EPS { margin_b + inner_tail } else { 0.0 };
+                        // (With the room its lines have below them.)
+                        let late = row.items.iter().filter_map(|it| match it {
+                            Item::Para(p) => p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().rfind(|l| p.oy + l.top < y_hi - EPS).filter(|l| p.oy + l.top > y_lo - EPS),
+                            _ => None,
+                        }).map(|l| l.late).fold(0.0, f32::max);
+                        let late = if slice_h < remaining_h - EPS { late } else { 0.0 };
+                        let tail = if slice_h < remaining_h - EPS { margin_b + inner_tail + late } else { 0.0 };
                         // How far what goes on over the part's top and bottom reaches into its margins.
                         let reach = |x: f32, y: f32, h: f32| {
                             let (goes_up, goes_on) = (y < y_lo - EPS, y + h > y_hi + EPS);
@@ -6228,7 +6279,7 @@ impl<'a> Paginator<'a> {
                         // (measured in Word).
                         let lowered = |i: usize| {
                             let l = row.lowered.iter().find(|l| cut_y < EPS && l.items.contains(&i) && l.bottom <= y_hi + EPS)?;
-                            let free = y_hi - l.bottom;
+                            let free = y_hi + late - l.bottom;
                             Some(if l.v_align == VAlign::Center { free / 2.0 } else { free })
                         };
                         let own = |i: usize| row.held.iter().find(|h| h.items.contains(&i) && (h.rows > 1 || matches!(h.fit, Fit::Turned(_))));
@@ -6317,6 +6368,14 @@ impl<'a> Paginator<'a> {
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
+                        if remaining_h > EPS && late > EPS {
+                            let less = without_late_room(row, cell_depth, cut_y);
+                            remaining_h -= row.height - less.height;
+                            rest = less;
+                            row = &rest;
+                            blocks = row_blocks(true, doc, row, cell_depth);
+                            loose = row_blocks(false, doc, row, cell_depth);
+                        }
                         if remaining_h > EPS {
                             if let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.close);
