@@ -23,6 +23,8 @@ pub enum Piece {
     Rule(f32, f32),
     /// A stroked polyline (radical signs), points relative to the piece's offset, and width.
     Line(Vec<[f32; 2]>, f32),
+    /// The colour of the rules and lines from here on; before the first it's that of the first text.
+    Ink(Rgb),
 }
 
 /// An equation (or part of one): width, height above and below the baseline, and pieces.
@@ -56,6 +58,23 @@ impl MathBox {
     /// Counts the room from `y` down as ink, though nothing is drawn there (see [`layout`]).
     fn keep(&mut self, y: f32, h: f32) {
         self.parts.push((0.0, y, Piece::Rule(0.0, h)));
+    }
+
+    /// Has the rules and lines whose colour isn't set drawn in `color`: those of a construct, not
+    /// those of what's in it.
+    fn inked(mut self, color: Rgb) -> MathBox {
+        let is_line = |p: &Piece| matches!(p, Piece::Rule(w, _) if *w > 0.0) || matches!(p, Piece::Line(..));
+        if self.parts.iter().any(|p| is_line(&p.2)) {
+            let mut set = false;
+            for part in std::mem::take(&mut self.parts) {
+                if !set && is_line(&part.2) {
+                    self.parts.push((0.0, 0.0, Piece::Ink(color)));
+                }
+                set = matches!(part.2, Piece::Ink(_));
+                self.parts.push(part);
+            }
+        }
+        self
     }
 
     /// Appends `b` to the right, on the same baseline.
@@ -321,6 +340,17 @@ fn structure(n: &Node) -> Class {
     }
 }
 
+/// The class of what comes last in `nodes`.
+fn last_class(nodes: &[Node]) -> Class {
+    let shown = |n: &&Node| n.is_content() && (n.name != "m:r" || !n.run_text().trim().is_empty());
+    match nodes.iter().rfind(shown) {
+        Some(n) if n.name != "m:r" => structure(n),
+        Some(n) if !n.is_normal() => n.run_text().trim_end().chars().next_back().map_or(Class::Edge, class),
+        Some(_) => Class::Ord,
+        None => Class::Edge,
+    }
+}
+
 /// The class of what comes first in `nodes`.
 fn first_class(nodes: &[Node]) -> Class {
     for n in nodes.iter().filter(|n| n.is_content()) {
@@ -342,6 +372,8 @@ pub(crate) struct MathCx<'a> {
     /// Paragraph font size before `explicit_run_size` overrides `base.size` (used by OMML
     /// constructs like `m:groupChr` / `m:limUpp` / `m:limLow` when `m:ctrlPr` omits `w:sz`).
     pub para_size: f32,
+    /// The colour of what doesn't have its own.
+    ink: Rgb,
     /// An equation in a line of text (not `m:oMathPara`): its fractions are set smaller.
     pub inline: bool,
     /// Whether the run being set is in a script (1) or a script of a script (2).
@@ -476,6 +508,7 @@ impl MathCx<'_> {
                         desc = desc.max(y - ink.y_min);
                     }
                 }
+                Piece::Ink(_) => {}
                 Piece::Rule(_, h) => {
                     asc = asc.max(-y);
                     desc = desc.max(y + h);
@@ -664,6 +697,7 @@ impl MathCx<'_> {
         let mut accent = None;
         let mut sum = false;
         let around = (std::mem::take(&mut self.prev), self.next);
+        let color = std::mem::replace(&mut self.base.color, self.ink);
         for (i, c) in n.children.iter().enumerate().filter(|(_, c)| c.is_content()) {
             let alone = out.parts.is_empty();
             self.next = first_class(&n.children[i + 1..]);
@@ -683,6 +717,7 @@ impl MathCx<'_> {
             sum = c.name == "m:nary" && c.child("m:e").is_some_and(|e| !e.children.is_empty());
         }
         (self.prev, self.next) = around;
+        self.base.color = color;
         out.accent = accent;
         out.after = if sum { size / 6.0 } else { 0.0 };
         out
@@ -871,7 +906,20 @@ impl MathCx<'_> {
         b
     }
 
+    /// Lays out `n`, whose signs and lines have the colour of its `m:ctrlPr` (measured in Word).
     fn node(&mut self, n: &Node, size: f32) -> MathBox {
+        if n.name == "m:r" || !n.is_content() {
+            return self.construct(n, size);
+        }
+        let pr = n.children.iter().find(|c| c.name.strip_prefix(&*n.name) == Some("Pr"));
+        let color = pr.and_then(|p| p.child("m:ctrlPr")?.child("w:rPr")?.wval("w:color")).and_then(Rgb::from_hex).unwrap_or(self.ink);
+        let around = std::mem::replace(&mut self.base.color, color);
+        let b = self.construct(n, size).inked(color);
+        self.base.color = around;
+        b
+    }
+
+    fn construct(&mut self, n: &Node, size: f32) -> MathBox {
         let axis = size * 0.286;
         // The second script level is about 60% of the full-size equation (80% of the first).
         let script = size * if size < self.base.size { 0.6 / 0.73 } else { 0.73 };
@@ -1054,11 +1102,22 @@ impl MathCx<'_> {
                 let end = pr.and_then(|p| p.val("m:endChr")).unwrap_or(")").to_owned();
                 let sep = pr.and_then(|p| p.val("m:sepChr")).unwrap_or("|").to_owned();
                 let mut inner = MathBox { asc: size * 0.7, desc: size * 0.2, ..Default::default() };
-                for (i, e) in n.children.iter().filter(|c| c.name == "m:e").enumerate() {
+                let args: Vec<&Node> = n.children.iter().filter(|c| c.name == "m:e").collect();
+                let kind = sep.chars().next().map_or(Class::Edge, class);
+                let mut seps = Vec::new();
+                // Several arguments have their fractions as compact as within another, and are as
+                // far from the signs between them as in a row (measured in Word).
+                let nested = self.nested;
+                self.nested |= args.len() > 1;
+                for (i, e) in args.iter().enumerate() {
                     if i > 0 {
-                        let s = self.text(&sep, size, false, false);
-                        inner.push_right(s, size * 0.05);
-                        inner.w += size * 0.05;
+                        inner.w += std::mem::take(&mut inner.corr) + space(last_class(&args[i - 1].children), kind) * size;
+                        seps.push(inner.w);
+                        inner.w += match fence_width(&sep, 0) {
+                            Some(w) => w * size,
+                            None if sep.is_empty() => 0.0,
+                            None => self.text(&sep, size, false, false).w,
+                        } + space(kind, first_class(&e.children)) * size;
                     }
                     let mut b = self.row(e, size);
                     if e.children.is_empty() {
@@ -1067,6 +1126,7 @@ impl MathCx<'_> {
                     }
                     inner.push_right(b, 0.0);
                 }
+                self.nested = nested;
                 // Fence height follows the enclosed ink around the math axis, independently
                 // of the extra ascent and descent the equation reserves on the paragraph line.
                 let (ink_asc, ink_desc) = self.ink(&inner);
@@ -1096,14 +1156,15 @@ impl MathCx<'_> {
                         b.add(d, x, 0.0);
                         return;
                     }
-                    let fsize = if grow && half > size * 0.55 { half * 1.84 } else { size };
+                    let grown = grow && half > size * 0.55;
+                    let fsize = if grown { half * 1.84 } else { size };
                     let d = cx.text(c, fsize, false, false);
                     let dy = match &d.parts[0].2 {
                         Piece::Text(text, style) => cx.text_ink(text, style)
                             .map_or(0.0, |ink| (ink.y_min + ink.y_max) / 2.0 - axis),
                         _ => 0.0,
                     };
-                    let (asc, desc) = (d.asc - dy, d.desc + dy);
+                    let (asc, desc) = if grown { (d.asc - dy, d.desc + dy) } else { (size * LINE.0, size * LINE.1) };
                     let w = fence_width(c, if grow { step } else { 0 }).map_or(d.w, |w| w * size);
                     let x = b.w + (w - d.w) / 2.0;
                     b.w += w;
@@ -1112,6 +1173,16 @@ impl MathCx<'_> {
                     b.add(d, x, dy);
                 };
                 delim(self, &beg, &mut b);
+                for x in seps {
+                    let mut s = MathBox::default();
+                    if fence_width(&sep, 0).is_some() {
+                        delim(self, &sep, &mut s);
+                    } else if !sep.is_empty() {
+                        s = self.text(&sep, size, false, false);
+                    }
+                    (inner.asc, inner.desc) = (inner.asc.max(s.asc), inner.desc.max(s.desc));
+                    inner.add(s, x, 0.0);
+                }
                 let corr = inner.corr;
                 b.push_right(inner, 0.0);
                 (b.w, b.corr) = (b.w + corr, 0.0);
@@ -1124,7 +1195,10 @@ impl MathCx<'_> {
                 if let Some(f) = n.child("m:fName") {
                     // Function names are upright.
                     let name = f.all_text();
+                    let color = f.children.iter().find_map(|r| Rgb::from_hex(r.child("w:rPr")?.wval("w:color")?)).unwrap_or(self.ink);
+                    let around = std::mem::replace(&mut self.base.color, color);
                     let fb = if f.children.iter().all(|c| c.name == "m:r") { self.text(&name, size, false, false) } else { self.row(f, size) };
+                    self.base.color = around;
                     b.push_right(fb, 0.0);
                 }
                 let e = self.inside(n, "m:e", size);
@@ -1206,34 +1280,26 @@ impl MathCx<'_> {
                 let pr = n.child("m:borderBoxPr");
                 let flag = |k: &str| pr.and_then(|p| p.val(k)).is_some_and(|v| v == "1" || v == "on" || v == "true");
                 let e = self.inside(n, "m:e", size);
-                let lw = (size * 0.05).max(0.5);
-                // (A side without a line has no room for one.)
+                let lw = (size * BAR.1).max(0.5);
+                // (A side without a line has no room for one. The lines are inside the box, whose
+                // upright ones go as far as the others; measured in Word.)
                 let pad = |hidden: &str| if flag(hidden) { 0.0 } else { size * 0.235 };
                 let (left, right) = (pad("m:hideLeft"), pad("m:hideRight"));
                 let (asc, desc) = self.ink(&e);
-                let (asc, desc) = (asc + size * BAR.0 + lw / 2.0, desc + size * BAR.0 + lw / 2.0);
+                let room = |hidden: &str| if flag(hidden) { 0.0 } else { size * (BAR.0 - 0.015) + lw };
+                let (asc, desc) = (asc + room("m:hideTop"), desc + room("m:hideBot"));
                 let w = e.w + left + right;
-                let mut b = MathBox { w, asc: e.asc.max(asc), desc: e.desc.max(desc), ..Default::default() };
+                let mut b = MathBox { w, asc: e.asc.max(asc + size * INK_TOP), desc: e.desc.max(desc), ..Default::default() };
                 b.add(e, left, 0.0);
-                if !flag("m:hideTop") {
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [w, -asc]], lw)));
-                }
-                if !flag("m:hideBot") {
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, desc], [w, desc]], lw)));
-                }
-                if !flag("m:hideLeft") {
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, -asc], [0.0, desc]], lw)));
-                }
-                if !flag("m:hideRight") {
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[w, -asc], [w, desc]], lw)));
-                }
-                if flag("m:strikeH") {
-                    let mid = (desc - asc) * 0.5;
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, mid], [w, mid]], lw)));
-                }
-                if flag("m:strikeV") {
-                    b.parts.push((0.0, 0.0, Piece::Line(vec![[w * 0.5, -asc], [w * 0.5, desc]], lw)));
-                }
+                let mut rule = |hidden: bool, x: f32, y: f32, w: f32, h: f32| if !hidden {
+                    b.parts.push((x, y, Piece::Rule(w, h)));
+                };
+                rule(flag("m:hideTop"), 0.0, -asc, w, lw);
+                rule(flag("m:hideBot"), 0.0, desc - lw, w, lw);
+                rule(flag("m:hideLeft"), 0.0, -asc, lw, asc + desc);
+                rule(flag("m:hideRight"), w - lw, -asc, lw, asc + desc);
+                rule(!flag("m:strikeH"), 0.0, (desc - asc - lw) / 2.0, w, lw);
+                rule(!flag("m:strikeV"), (w - lw) / 2.0, -asc, lw, asc + desc);
                 if flag("m:strikeBLTR") {
                     b.parts.push((0.0, 0.0, Piece::Line(vec![[0.0, desc], [w, -asc]], lw)));
                 }
@@ -1519,6 +1585,7 @@ impl MathCx<'_> {
     fn eq_arr_row(&mut self, e: &Node, size: f32) -> Vec<MathBox> {
         let mut cols = vec![MathBox::default()];
         let around = (std::mem::take(&mut self.prev), self.next);
+        let color = std::mem::replace(&mut self.base.color, self.ink);
         for (k, c) in e.children.iter().enumerate().filter(|(_, c)| c.is_content()) {
             let after = first_class(&e.children[k + 1..]);
             if c.name == "m:r" {
@@ -1542,6 +1609,7 @@ impl MathCx<'_> {
             }
         }
         (self.prev, self.next) = around;
+        self.base.color = color;
         for b in &mut cols {
             b.w += std::mem::take(&mut b.corr);
         }
@@ -1805,12 +1873,14 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
         base.line_size = size;
     }
     let size = base.size;
-    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false, script: 0 };
+    let mut cx = MathCx { shaper, family, base: base.clone(), para_size, ink: base.color, inline: !displayed, cramped: false, prev: Class::Edge, next: Class::Edge, nested: false, script: 0 };
     let mut b = cx.node(&root, size);
     if displayed && let Some(extent) = cx.extent(&root, &b) {
         (b.asc, b.desc) = extent;
     }
     b.parts.retain(|(_, _, p)| !matches!(p, Piece::Rule(w, _) if *w == 0.0));
+    let mut ink = b.parts.iter().find_map(|(_, _, p)| if let Piece::Text(_, st) = p { Some(st.color) } else { None }).unwrap_or(Rgb::BLACK);
+    b.parts.retain(|(_, _, p)| !matches!(p, Piece::Ink(c) if std::mem::replace(&mut ink, *c) == *c));
     b.after += b.corr;
     if !displayed {
         b.w += b.corr;

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use super::chart_fonts::Face;
 use quire_model::*;
 
 use crate::xml::El;
@@ -54,6 +55,9 @@ struct Series<'a> {
     /// Points with outlines of their own.
     point_outlines: Vec<(usize, Option<Outline>)>,
     labels: Vec<(usize, String)>,
+    /// How far its slices are pulled out, in radiuses, and those of its points with their own.
+    explosion: f32,
+    explosions: Vec<(usize, f32)>,
     num_fmt: Option<String>,
     markers: bool,
     /// The marker's symbol (`circle`, `square`, `x`, ...) and size in points, and its fill.
@@ -131,22 +135,34 @@ fn overlays(title: &El, auto: bool) -> bool {
     val(title, "c:overlay").map_or(auto, |v| v != "0")
 }
 
-/// The size of a title that doesn't have one.
-fn title_size(title: &El, auto: f32) -> f32 {
-    title.child("c:tx").filter(|t| t.find("a:defRPr").is_none()).map_or(auto, |_| 18.0)
+/// The face of a title that doesn't have one, and whether it's bold: rich text whose paragraph has
+/// no text properties of its own is out of touch with the chart's (measured in Word).
+fn title_face<'a>(title: &El, auto: Face<'a>) -> (Face<'a>, bool) {
+    match title.child("c:tx") {
+        Some(t) if t.find("a:defRPr").is_none() => (Face::new("Arial", 18.0), false),
+        // (Unless it says so.)
+        t => (auto, t.or(title.child("c:txPr")).is_none_or(|t| ["a:rPr", "a:defRPr"].iter().all(|n| t.find(n).is_none_or(|p| p.attr("b").is_none())))),
+    }
 }
 
-/// First text run size (points), colour, bold and italic in rich text or text properties under `e`.
-fn text_style(e: Option<&El>, color: ColorFn, size: f32) -> (f32, Option<u32>, bool, bool) {
-    let Some(e) = e else { return (size, None, false, false) };
+/// The face, colour, bold and italic of the first text run in rich text or text properties under `e`,
+/// on top of `auto`. `fonts` are the theme's for body text and headings.
+fn text_style<'a>(e: Option<&'a El>, color: ColorFn, auto: Face<'a>, fonts: [&'a str; 2]) -> (Face<'a>, Option<u32>, bool, bool) {
+    let Some(e) = e else { return (auto, None, false, false) };
     let mut rprs = Vec::new();
     e.find_all("a:rPr", &mut rprs);
     e.find_all("a:defRPr", &mut rprs);
-    let sz = rprs.iter().find_map(|r| r.int("sz")).map_or(size, |v| v as f32 / 100.0);
+    let sz = rprs.iter().find_map(|r| r.int("sz")).map_or(auto.size, |v| v as f32 / 100.0);
+    let face = match rprs.iter().find_map(|r| r.child("a:latin")).and_then(|l| l.attr("typeface")) {
+        Some("+mn-lt") => Face::new(fonts[0], sz),
+        Some("+mj-lt") => Face::new(fonts[1], sz),
+        Some(name) if !name.is_empty() => Face::new(name, sz),
+        _ => auto.sized(sz),
+    };
     let bold = rprs.iter().find_map(|r| r.attr("b")).is_some_and(|v| v == "1");
     let italic = rprs.iter().find_map(|r| r.attr("i")).is_some_and(|v| v == "1");
     let c = rprs.iter().find_map(|r| r.child("a:solidFill")).and_then(color);
-    (sz, c, bold, italic)
+    (face, c, bold, italic)
 }
 
 fn parse_prst_dash(v: Option<&str>) -> LineDash {
@@ -267,20 +283,20 @@ impl Canvas {
         self.parts.push(sp);
     }
 
-    fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: u32, bold: bool, align: Align) {
-        self.styled_text(s, [x, y, w, h], size, color, (bold, false), align);
+    fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, face: Face, color: u32, bold: bool, align: Align) {
+        self.styled_text(s, [x, y, w, h], face, color, (bold, false), align);
     }
 
-    fn styled_text(&mut self, s: &str, [x, y, w, h]: [f32; 4], size: f32, color: u32, (bold, italic): (bool, bool), align: Align) {
+    fn styled_text(&mut self, s: &str, [x, y, w, h]: [f32; 4], face: Face, color: u32, (bold, italic): (bool, bool), align: Align) {
         if s.is_empty() {
             return;
         }
         let props = CharProps {
-            size: Some((size * 2.0).round().clamp(2.0, 400.0) as u16),
+            size: Some((face.size * 2.0).round().clamp(2.0, 400.0) as u16),
             color: Some(Color::Rgb(Rgb(color >> 8))),
             bold: Some(bold),
             italic: Some(italic),
-            fonts: Fonts::all("Calibri"),
+            fonts: Fonts::all(face.name),
             ..Default::default()
         };
         let mut p = Paragraph::new(s, Arc::new(props.clone()));
@@ -696,6 +712,24 @@ impl Disc {
     }
 }
 
+/// The automatic colour of the `i`th of `n` series or points: past six accents, they come in as many
+/// shades as it takes, from dark to light (measured in Word).
+fn auto_color(accents: &[u32; 6], i: usize, n: usize) -> u32 {
+    let c = accents[i % 6];
+    let by = (i / 6 + 1) as f32 / (n.saturating_sub(1) / 6 + 2) as f32 * 1.4 - 0.7;
+    if n <= 6 {
+        return c;
+    }
+    let part = |shift: u32| {
+        let v = ((c >> shift) & 0xFF) as f32 / 255.0;
+        let v = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let v = if by < 0.0 { v * (1.0 + by) } else { 1.0 - (1.0 - v) * (1.0 - by) };
+        let v = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        ((v * 255.0).round() as u32) << shift
+    };
+    part(24) | part(16) | part(8) | c & 0xFF
+}
+
 /// `c` with the light on it.
 fn lit(c: u32, light: f32) -> u32 {
     [24, 16, 8].iter().fold(c & 0xFF, |out, &k| out | ((((c >> k) & 0xFF) as f32 * light).min(255.0) as u32) << k)
@@ -711,26 +745,20 @@ const REACH: f32 = 4.5;
 /// How far a box seen by an eye keeps from the edges of a flat plot, of the chart's width and height.
 const EYED: [f32; 2] = [0.0133, 0.012];
 
-/// Widths of Calibri's characters from space to tilde, in thousandths of the font size.
-#[rustfmt::skip]
-const WIDTHS: [u16; 95] = [226, 326, 401, 498, 507, 715, 682, 221, 303, 303, 498, 498, 250, 306, 252, 386, 507, 507, 507, 507, 507, 507, 507, 507, 507, 507, 268, 268, 498, 498, 498, 463, 894, 579, 544, 533, 615, 488, 459, 631, 623, 252, 319, 520, 420, 855, 646, 662, 517, 673, 543, 459, 487, 642, 567, 890, 519, 487, 468, 307, 386, 307, 498, 498, 291, 479, 525, 423, 525, 498, 305, 471, 525, 229, 239, 455, 229, 799, 525, 527, 525, 525, 349, 391, 335, 525, 452, 715, 433, 453, 395, 314, 460, 314, 498];
-
-fn text_w(s: &str, size: f32) -> f32 {
-    let w = |c: char| (c as usize).checked_sub(32).and_then(|i| WIDTHS.get(i)).map_or(if c > '\u{2E80}' { 1000 } else { 500 }, |w| *w as u32);
-    s.chars().map(w).sum::<u32>() as f32 * size / 1000.0
+fn text_w(s: &str, face: Face) -> f32 {
+    face.width(s)
 }
 
-/// A line's height in Calibri.
-fn line_h(size: f32) -> f32 {
-    size * 1.2207
+fn line_h(face: Face) -> f32 {
+    face.line()
 }
 
 /// The widths of the lines `s` takes in `room`.
-fn wrapped(s: &str, size: f32, room: f32) -> Vec<f32> {
+fn wrapped(s: &str, face: Face, room: f32) -> Vec<f32> {
     let mut lines = vec![0.0f32];
     for word in s.split_whitespace() {
-        let (w, last) = (text_w(word, size), lines.last_mut().unwrap());
-        let with = *last + text_w(" ", size) + w;
+        let (w, last) = (text_w(word, face), lines.last_mut().unwrap());
+        let with = *last + text_w(" ", face) + w;
         if *last == 0.0 {
             *last = w;
         } else if with <= room {
@@ -743,12 +771,12 @@ fn wrapped(s: &str, size: f32, room: f32) -> Vec<f32> {
 }
 
 /// `s` cut to `room` with dots after it: between words, or in a word that's too long itself.
-fn cut(s: &str, size: f32, room: f32) -> String {
-    if text_w(s, size) <= room {
+fn cut(s: &str, face: Face, room: f32) -> String {
+    if text_w(s, face) <= room {
         return s.into();
     }
     let ends = |word: bool| s.char_indices().map(|(i, _)| i).filter(move |i| !word || s[*i..].starts_with(' '));
-    let fits = |i: &usize| text_w(&s[..*i], size) <= room;
+    let fits = |i: &usize| text_w(&s[..*i], face) <= room;
     let end = ends(true).filter(fits).last().filter(|i| *i > 0).or_else(|| ends(false).filter(fits).last());
     format!("{}{DOTS}", &s[..end.unwrap_or(0)])
 }
@@ -756,9 +784,9 @@ fn cut(s: &str, size: f32, room: f32) -> String {
 const DOTS: &str = "...";
 
 /// An axis' title.
-struct AxisTitle {
+struct AxisTitle<'a> {
     text: String,
-    size: f32,
+    face: Face<'a>,
     color: u32,
     style: (bool, bool),
     /// Degrees clockwise.
@@ -772,13 +800,14 @@ struct AxisTitle {
     h: f32,
 }
 
-impl AxisTitle {
+impl<'a> AxisTitle<'a> {
     /// The title of an axis up a chart's side or along its bottom, in a chart of `w` by `h`.
-    fn of(ax: Option<&El>, side: bool, [w, h]: [f32; 2], color: ColorFn, (auto_ink, auto_overlay): (u32, bool)) -> Option<AxisTitle> {
+    fn of(ax: Option<&'a El>, side: bool, [w, h]: [f32; 2], color: ColorFn, (auto, fonts): (Face<'a>, [&'a str; 2]), (auto_ink, auto_overlay): (u32, bool)) -> Option<AxisTitle<'a>> {
         let t = ax?.child("c:title")?;
         let props = t.child("c:tx").or(t.child("c:txPr"));
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| "Axis Title".into());
-        let (size, ink, bold, italic) = text_style(props, color, title_size(t, 10.0));
+        let (auto, auto_bold) = title_face(t, auto.sized(10.0));
+        let (face, ink, bold, italic) = text_style(props, color, auto, fonts);
         let rot = props.and_then(|p| p.find("a:bodyPr")).and_then(|b| b.int("rot")).map(|r| r as f32 / 60_000.0).filter(|r| r.abs() <= 90.0);
         let rot = rot.unwrap_or(if side { -90.0 } else { 0.0 });
         // Its lines get most of the chart's length, or little across it.
@@ -789,18 +818,18 @@ impl AxisTitle {
             (false, true) => w * 0.8,
             (false, false) => h * 0.2,
         } - 6.0;
-        let lines = wrapped(&text, size, room);
+        let lines = wrapped(&text, face, room);
         let overlay = overlays(t, auto_overlay);
         Some(AxisTitle {
-            size,
+            face,
             color: ink.unwrap_or(auto_ink),
-            style: (bold, italic),
+            style: (bold || auto_bold, italic),
             rot,
             at: manual_at(t),
             overlay,
             room,
             w: lines.iter().fold(0.0, |a, b| a.max(*b)),
-            h: lines.len() as f32 * line_h(size),
+            h: lines.len() as f32 * face.title_line(),
             text,
         })
         .filter(|t| !t.text.is_empty())
@@ -817,7 +846,7 @@ impl AxisTitle {
     fn draw(&self, cv: &mut Canvas, [cx, cy]: [f32; 2]) {
         let [w, h] = self.extent();
         let [cx, cy] = self.at.map_or([cx, cy], |[x, y]| [x * cv.w + w / 2.0, y * cv.h + h / 2.0]);
-        cv.styled_text(&self.text, [cx - self.room / 2.0, cy - self.h / 2.0, self.room, self.h], self.size, self.color, self.style, Align::Center);
+        cv.styled_text(&self.text, [cx - self.room / 2.0, cy - self.h / 2.0, self.room, self.h], self.face, self.color, self.style, Align::Center);
         if let Some(p) = cv.parts.last_mut() {
             p.rot = self.rot.rem_euclid(360.0);
         }
@@ -1324,7 +1353,7 @@ fn line_path(pts: &[(f32, f32)], smooth: bool) -> String {
 }
 
 /// Office 2016+ ChartEx (`cx:chartSpace`) renderer: currently supports `waterfall` charts.
-fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
+fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6], fonts: [&str; 2]) -> Vec<ShapePart> {
     let mut cv = Canvas { w, h, parts: Vec::new() };
     let Some(chart) = cs.child("cx:chart") else { return cv.parts };
     let Some(plot) = chart.child("cx:plotArea").and_then(|p| p.child("cx:plotAreaRegion")) else { return cv.parts };
@@ -1366,9 +1395,9 @@ fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> 
     if let Some(t) = chart.child("cx:title") {
         let title_txt = t.child("cx:tx").map(rich_text).unwrap_or_default();
         if !title_txt.is_empty() {
-            let (sz, c, bold, italic) = text_style(t.child("cx:tx").or(t.child("cx:txPr")), color, 14.0);
-            let th = sz * 1.4;
-            cv.styled_text(&title_txt, [w * 0.025, h * 0.03, w * 0.95, th], sz, c.unwrap_or(INK), (bold || t.child("cx:tx").is_none(), italic), Align::Center);
+            let (face, c, bold, italic) = text_style(t.child("cx:tx").or(t.child("cx:txPr")), color, Face::new(fonts[0], 14.0), fonts);
+            let th = face.size * 1.4;
+            cv.styled_text(&title_txt, [w * 0.025, h * 0.03, w * 0.95, th], face, c.unwrap_or(INK), (bold || t.child("cx:tx").is_none(), italic), Align::Center);
             top = h * 0.03 + th + h * 0.02;
         }
     }
@@ -1393,6 +1422,7 @@ fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> 
     }
     let (vmin, vmax, step) = nice_axis(lo, if hi <= lo { lo + 1.0 } else { hi });
     let asize = 9.0;
+    let aface = Face::new(fonts[0], asize);
     let label_w = [vmin, vmax].iter().map(|v| fmt_num(*v, step).len()).max().unwrap_or(1) as f32 * asize * 0.6 + asize * 1.2;
     let cat_h = asize * 1.8;
     let px = w * 0.05 + label_w;
@@ -1405,7 +1435,7 @@ fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> 
     while v <= vmax + step * 0.5 && guard < 40 {
         let y = vpos(v);
         cv.line(px, y, px + pw, y, GRID, 0.75);
-        cv.text(&fmt_num(v, step), px - label_w, y - asize * 0.75, label_w - asize * 0.4, asize * 1.5, asize, INK, false, Align::Right);
+        cv.text(&fmt_num(v, step), px - label_w, y - asize * 0.75, label_w - asize * 0.4, asize * 1.5, aface, INK, false, Align::Right);
         v += step;
         guard += 1;
     }
@@ -1431,7 +1461,7 @@ fn chartex_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> 
         }
         prev_end_y = Some((x + bw, y1));
         let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
-        cv.text(&name, px + slot * i as f32, py + ph + asize * 0.3, slot, asize * 1.4, asize, INK, false, Align::Center);
+        cv.text(&name, px + slot * i as f32, py + ph + asize * 0.3, slot, asize * 1.4, aface, INK, false, Align::Center);
     }
     cv.parts
 }
@@ -1508,23 +1538,35 @@ pub(super) fn extract_chart_data(cs: &El, part_path: Option<String>) -> Option<C
     })
 }
 
-/// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
-pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
-    themed_chart_parts(cs, w, h, color, accents, None, false)
+/// What a chart gets from its document.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Look<'a> {
+    /// The theme's thinnest line, for what has no line of its own.
+    pub line: Option<(u32, f32)>,
+    /// The theme's fonts for body text and headings; `None` for a new chart.
+    pub fonts: Option<[&'a str; 2]>,
+    /// It's a file of Word 2007, whose titles and legends take room unless they say otherwise.
+    pub old: bool,
 }
 
-/// As `chart_parts`, with the theme's thinnest line for what has no line of its own. In a file of
-/// Word 2007 (`old`), titles and legends take room unless they say otherwise.
-pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn, accents: [u32; 6], theme_line: Option<(u32, f32)>, old: bool) -> Vec<ShapePart> {
+/// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
+pub(super) fn chart_parts(cs: &El, w: f32, h: f32, color: ColorFn, accents: [u32; 6]) -> Vec<ShapePart> {
+    themed_chart_parts(cs, w, h, color, accents, Look::default())
+}
+
+/// The chart as drawing parts, in a `w`×`h` point box. `accents` are the theme's accent colours.
+pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn, accents: [u32; 6], look: Look<'a>) -> Vec<ShapePart> {
+    let (theme_line, old) = (look.line, look.old);
+    let fonts = look.fonts.unwrap_or(["Calibri"; 2]);
     if cs.name == "cx:chartSpace" || cs.child("cx:chart").is_some() {
-        return chartex_parts(cs, w, h, color, accents);
+        return chartex_parts(cs, w, h, color, accents, fonts);
     }
     let mut cv = Canvas { w, h, parts: Vec::new() };
     let Some(chart) = cs.child("c:chart") else { return cv.parts };
     let Some(plot) = chart.child("c:plotArea") else { return cv.parts };
     // Chart background.
     // Text without a colour is black, in charts read from a document.
-    let ink = if theme_line.is_some() { 0x000000FF } else { INK };
+    let ink = if look.fonts.is_some() { 0x000000FF } else { INK };
     let (bg_fill, bg_line) = sp_pr_style(cs.child("c:spPr"), color);
     let bg_line = if bg_line.is_none() { line_of(Some(cs), color, theme_line).map(|(c, w)| (c, w, LineDash::Solid)) } else { bg_line };
     let filled = |sp: Option<&El>| sp.is_some_and(|p| p.child("a:gradFill").is_some() || p.child("a:pattFill").is_some());
@@ -1553,7 +1595,9 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         _ => Kind::Pie,
     };
     let grouping = val(group, "c:grouping").unwrap_or_else(|| "clustered".into());
-    let vary = val(group, "c:varyColors").is_some_and(|v| v == "1") && matches!(kind, Kind::Pie | Kind::Doughnut);
+    let total: usize = groups.iter().map(|g| g.children_named("c:ser").count()).sum();
+    // The bars of a single series vary too, also if that isn't said (measured in Word).
+    let vary = val(group, "c:varyColors").map_or(look.fonts.is_some(), |v| v == "1" || v == "true") && (matches!(kind, Kind::Pie | Kind::Doughnut) || look.fonts.is_some() && matches!(kind, Kind::Col | Kind::Bar) && total == 1);
     // A group's series, coloured from accent `first` on.
     let read_series = |group: &'a El, kind: Kind, first: usize| -> Vec<Series<'a>> {
     let mut series: Vec<Series> = Vec::new();
@@ -1611,7 +1655,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 ser.markers = false;
             }
         }
-        let accent = accents[si % 6];
+        let accent = auto_color(&accents, si, total);
         let sp = s.child("c:spPr");
         ser.color = sp.and_then(|p| p.child("a:solidFill")).and_then(color).or(Some(accent));
         ser.line = sp.and_then(|p| p.child("a:ln")).and_then(|l| l.child("a:solidFill")).and_then(color);
@@ -1624,8 +1668,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         if sp.and_then(|p| p.child("a:ln")).is_some_and(|l| l.child("a:noFill").is_some()) && kind == Kind::Line {
             ser.color = None;
         }
+        let explosion = |e: &El| Some(val(e, "c:explosion")?.parse::<f32>().ok()?.clamp(0.0, 400.0) / 100.0);
+        ser.explosion = explosion(s).unwrap_or(0.0);
         for d in s.children_named("c:dPt") {
             let idx = d.int("c:idx").or_else(|| d.child("c:idx").and_then(|i| i.int("val"))).unwrap_or(0).max(0) as usize;
+            ser.explosions.extend(explosion(d).map(|e| (idx, e)));
             if let Some(p) = d.child("c:spPr") {
                 ser.point_sp.push((idx, p));
             }
@@ -1700,6 +1747,16 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     if series.is_empty() {
         return cv.parts;
     }
+    if vary {
+        let s = &mut series[0];
+        let n = s.vals.len().max(s.cats.len());
+        let own = s.sp.and_then(|p| p.child("a:solidFill")).and_then(color);
+        for i in 0..n {
+            if !s.points.iter().any(|p| p.0 == i) {
+                s.points.push((i, own.unwrap_or_else(|| auto_color(&accents, i, n))));
+            }
+        }
+    }
     let first_ser = group.children_named("c:ser").next();
     let group_dlbls = group.child("c:dLbls");
     let ser_dlbls = first_ser.and_then(|s| s.child("c:dLbls"));
@@ -1708,10 +1765,15 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             .and_then(|d| val(d, tag))
             .or_else(|| group_dlbls.and_then(|d| val(d, tag)))
     };
-    let show_val = dlbl_val("c:showVal").is_some_and(|v| v == "1");
-    let show_pct = dlbl_val("c:showPercent").is_some_and(|v| v == "1");
-    let show_cat = dlbl_val("c:showCatName").is_some_and(|v| v == "1");
-    let show_ser = dlbl_val("c:showSerName").is_some_and(|v| v == "1");
+    // What the labels of a document don't mention they show, but for those of Word 2007 (measured in
+    // Word). (We only leave room for it in files without a theme, which rarely mean it.)
+    let labels = ser_dlbls.or(group_dlbls).filter(|_| look.fonts.is_some() && !old);
+    let unsaid = labels.is_some_and(|d| val(d, "c:delete").is_none_or(|v| v == "0"));
+    let shows = |tag: &str| dlbl_val(tag).map_or(unsaid && (theme_line.is_some() || tag == "c:showBubbleSize"), |v| v == "1" || v == "true");
+    let show_val = shows("c:showVal");
+    let show_pct = shows("c:showPercent") && matches!(kind, Kind::Pie | Kind::Doughnut);
+    let show_cat = shows("c:showCatName");
+    let show_ser = shows("c:showSerName");
     let show_leaders = dlbl_val("c:showLeaderLines").is_some_and(|v| v == "1");
     let dlbl_pos = dlbl_val("c:dLblPos").unwrap_or_else(|| "bestFit".into());
     let dlbl_sep = ser_dlbls
@@ -1730,15 +1792,19 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     let mut room_h = h;
     let mut title_h = 0.0;
     // Text takes the chart's size if it has none of its own.
-    let (base_size, base_color, ..) = text_style(cs.child("c:txPr"), color, 10.0);
+    let (base_face, base_color, ..) = text_style(cs.child("c:txPr"), color, Face::new(fonts[0], 10.0), fonts);
     let ink = base_color.unwrap_or(ink);
     if let Some(t) = chart.child("c:title") {
+        // A fifth larger than the chart's text, if that has a size (measured in Word).
+        let sized = cs.child("c:txPr").and_then(|t| t.find("a:defRPr")).is_some_and(|p| p.attr("sz").is_some());
+        let title_size = if sized { base_face.size * 1.2 } else { 10.0 };
         // A title without text shows its series' name for a single series, else Word's placeholder.
         let text = t.child("c:tx").map(rich_text).unwrap_or_else(|| if series.len() == 1 && series[0].named { series[0].name.clone() } else { "Chart Title".into() });
-        let (size, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, title_size(t, if t.child("c:tx").is_some() { 10.0 } else { 14.0 }));
+        let (auto, auto_bold) = title_face(t, base_face.sized(title_size));
+        let (face, c, bold, italic) = text_style(t.child("c:tx").or(t.child("c:txPr")), color, auto, fonts);
         let room = w * 0.8 - 6.0;
-        let lines = wrapped(&text, size, room);
-        let th = lines.len() as f32 * line_h(size);
+        let lines = wrapped(&text, face, room);
+        let th = lines.len() as f32 * face.title_line();
         // A manual layout places its box's top left corner, but inside the chart; otherwise it's
         // centred at the top. Its lines are centred and it leaves the plot the same room either way
         // (measured in Word).
@@ -1752,8 +1818,8 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         };
         // Only an unformatted default title is bold; one with text properties follows them.
         let bold = bold || (t.child("c:tx").is_none() && t.child("c:txPr").is_none());
-        cv.styled_text(&text, [x, y, room, th], size, c.unwrap_or(ink), (bold, italic), Align::Center);
-        title_h = th + 8.13;
+        cv.styled_text(&text, [x, y, room, th], face, c.unwrap_or(ink), (bold || auto_bold, italic), Align::Center);
+        title_h = th + 9.0;
         if !overlays(t, !old) {
             top += th + 9.0;
         }
@@ -1765,7 +1831,9 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     let deleted: Vec<usize> = legend.map(|l| l.children_named("c:legendEntry").filter(|e| e.child("c:delete").and_then(|d| d.attr("val")).is_some_and(|v| v == "1")).filter_map(|e| e.child("c:idx").and_then(|i| i.int("val"))).map(|v| v as usize).collect()).unwrap_or_default();
     let mut entries: Vec<(String, u32, LegendKey)> = if vary || series.len() == 1 && matches!(kind, Kind::Pie | Kind::Doughnut) {
         let s = &series[0];
-        s.cats.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| {
+        // Points without categories are numbered.
+        let names: Vec<String> = if s.cats.is_empty() && look.fonts.is_some() { (1..=s.vals.len()).map(|n| n.to_string()).collect() } else { s.cats.clone() };
+        names.iter().enumerate().filter(|(i, c)| !deleted.contains(i) && !c.is_empty()).map(|(i, c)| {
             let outline = s.point_outlines.iter().find(|p| p.0 == i).map_or(s.outline, |p| p.1);
             (c.clone(), s.points.iter().find(|p| p.0 == i).map(|p| p.1).unwrap_or(accents[i % 6]), LegendKey::Swatch { hollow: s.hollow, outline, sp: s.point_sp.iter().find(|p| p.0 == i).map(|p| p.1) })
         }).collect()
@@ -1784,18 +1852,19 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
     };
     // Names go the way the bars do: up from the bottom.
     let side_legend = matches!(pos.as_str(), "r" | "l" | "tr");
-    if kind == Kind::Bar && grouping == "clustered" || kind == Kind::Col && grouping != "clustered" && grouping != "standard" && side_legend {
+    if kind == Kind::Bar && grouping == "clustered" && !vary || kind == Kind::Col && grouping != "clustered" && grouping != "standard" && side_legend {
         entries.reverse();
     }
-    let (lsize, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, base_size);
+    let (lface, lcolor, ..) = text_style(legend.and_then(|l| l.child("c:txPr")), color, base_face, fonts);
+    let lsize = lface.size;
     let mut plot_box = [MARGIN, top, w - 2.0 * MARGIN, h - top - MARGIN];
     if legend.is_some() && !entries.is_empty() {
         let ml = manual(legend);
-        let entry_h = if ml.is_some() { lsize * 1.5 } else { line_h(lsize) };
+        let entry_h = if ml.is_some() { lsize * 1.5 } else { line_h(lface) };
         let key_w = entries[0].2.advance(lsize);
         // Names wrap when they'd take more than a third of the chart.
         let name_room = (w * 0.3).max(lsize * 4.0);
-        let names: Vec<Vec<f32>> = entries.iter().map(|e| wrapped(&e.0, lsize, name_room)).collect();
+        let names: Vec<Vec<f32>> = entries.iter().map(|e| wrapped(&e.0, lface, name_room)).collect();
         let name_w = names.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
         let row_h = if ml.is_some() { entry_h } else { entry_h + 5.86 };
         let rows: Vec<f32> = names.iter().map(|l| if ml.is_some() { row_h } else { row_h + (l.len() - 1) as f32 * entry_h }).collect();
@@ -1824,11 +1893,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         // be; what would take more than about half the height isn't shown (measured in Word).
         let cell = if key_w == 21.3 { 24.0 } else { lsize * 1.1 };
         let pad = cell - key_w + 0.4;
-        let all_w: f32 = entries.iter().map(|e| text_w(&e.0, lsize) + cell).sum();
+        let all_w: f32 = entries.iter().map(|e| text_w(&e.0, lface) + cell).sum();
         let gap = (all_w * 0.2).min(w * 0.9 - all_w).max(0.0) / (entries.len() + 1) as f32;
         let grid = (all_w > w * 0.9 + 1.0 && !vertical && ml.is_none()).then(|| {
             let room = w * 0.9 - cell;
-            let names: Vec<Vec<f32>> = entries.iter().map(|e| wrapped(&e.0, lsize, room)).collect();
+            let names: Vec<Vec<f32>> = entries.iter().map(|e| wrapped(&e.0, lface, room)).collect();
             let pitch = names.iter().flatten().fold(0.0f32, |a, b| a.max(*b)) + cell;
             let fit = (((w * 0.9 - 1.2) / pitch) as usize).clamp(1, entries.len());
             let rows = entries.len().div_ceil(fit);
@@ -1852,7 +1921,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let top = if ml.is_some() { y + (slot_h - text_h) / 2.0 } else { y };
                 let adv = legend_key(&mut cv, lx, top + entry_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
                 let room = if ml.is_some() { (lw - adv).max(lsize * 4.0) } else { name_w + 1.0 };
-                cv.text(name, lx + adv, top, room, text_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                cv.text(name, lx + adv, top, room, text_h, lface, lcolor.unwrap_or(ink), false, Align::Left);
                 y += slot_h;
             }
         } else {
@@ -1864,14 +1933,14 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             if ml.is_some_and(|m| m[2] > 0.0) {
                 let cwidths: Vec<f32> = entries
                     .iter()
-                    .map(|(name, _, key)| text_w(name, lsize) + key.advance(lsize))
+                    .map(|(name, _, key)| text_w(name, lface) + key.advance(lsize))
                     .collect();
                 let sum_cw: f32 = cwidths.iter().sum();
                 let gap = ((lw - sum_cw) / (entries.len() as f32 + 1.0)).max(lsize * 0.8);
                 let mut x = lx + if lw > sum_cw { gap } else { ((lw - sum_cw) / 2.0).max(0.0) };
                 for ((name, c, key), cw) in entries.iter().zip(cwidths) {
                     let adv = legend_key(&mut cv, x, ly + row_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
-                    cv.text(name, x + adv, ly, (cw - adv + lsize).max(lsize * 2.0), row_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                    cv.text(name, x + adv, ly, (cw - adv + lsize).max(lsize * 2.0), row_h, lface, lcolor.unwrap_or(ink), false, Align::Left);
                     x += cw + gap;
                 }
             } else if let Some(g) = &grid {
@@ -1883,22 +1952,22 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 for (i, (name, c, key)) in entries.iter().take(g.shown).enumerate() {
                     let (x, y) = (left + (i % g.cols) as f32 * g.pitch, ly + (i / g.cols) as f32 * g.row_h);
                     let adv = legend_key(&mut cv, x, y + entry_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
-                    let lines = wrapped(name, lsize, g.room).len() as f32;
-                    cv.text(name, x + adv, y, if lines > 1.0 { g.room } else { text_w(name, lsize) + 1.0 }, lines * entry_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                    let lines = wrapped(name, lface, g.room).len() as f32;
+                    cv.text(name, x + adv, y, if lines > 1.0 { g.room } else { text_w(name, lface) + 1.0 }, lines * entry_h, lface, lcolor.unwrap_or(ink), false, Align::Left);
                 }
             } else {
                 let mut x = (lw - all_w - gap * (entries.len() - 1) as f32) / 2.0 + pad;
                 for (name, c, key) in &entries {
                     let adv = legend_key(&mut cv, x, ly + entry_h * 0.5 + lsize * 0.05, lsize, *c, key, color);
-                    let name_w = text_w(name, lsize);
-                    cv.text(name, x + adv, ly, name_w + 1.0, entry_h, lsize, lcolor.unwrap_or(ink), false, Align::Left);
+                    let name_w = text_w(name, lface);
+                    cv.text(name, x + adv, ly, name_w + 1.0, entry_h, lface, lcolor.unwrap_or(ink), false, Align::Left);
                     x += name_w + cell + gap;
                 }
             }
         }
         let across = match &grid {
             Some(g) => g.above + row_h + 4.5,
-            None => line_h(lsize) + 11.85,
+            None => line_h(lface) + 11.85,
         };
         if matches!(pos.as_str(), "b" | "t") {
             room_h -= across;
@@ -1928,13 +1997,15 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
         plot_box = [m[0] * w, m[1] * h, m[2] * w, m[3] * h];
     }
     let [px, py, pw, ph] = plot_box;
-    let (dsize, dcolor, ..) = text_style(
+    let (dface, dcolor, ..) = text_style(
         ser_dlbls
             .and_then(|d| d.child("c:txPr"))
             .or_else(|| group_dlbls.and_then(|d| d.child("c:txPr"))),
         color,
-        base_size,
+        base_face,
+        fonts,
     );
+    let dsize = dface.size;
 
     match kind {
         Kind::Pie | Kind::Doughnut => {
@@ -1946,7 +2017,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             if total <= 0.0 {
                 return cv.parts;
             }
-            let has_labels = show_val || show_pct || show_cat || show_ser || !s.labels.is_empty();
+            // (The size of bubbles is a label too, if an empty one.)
+            let has = |l: &El| l.child("c:delete").is_none() && ["c:showVal", "c:showPercent", "c:showCatName", "c:showSerName", "c:showBubbleSize"].iter().any(|t| val(l, t).is_none_or(|v| v == "1"));
+            let some = unsaid && ser_dlbls.is_some_and(|d| d.children_named("c:dLbl").any(has));
+            let has_labels = show_val || show_pct || show_cat || show_ser || shows("c:showBubbleSize") || some || !s.labels.is_empty();
             let manual_plot = manual(Some(plot)).filter(|m| m[2] > 0.0 && m[3] > 0.0).is_some();
             let has_chrome = chart.child("c:title").is_some() || (legend.is_some() && !entries.is_empty());
             let (cx, cy) = if !manual_plot && !has_chrome {
@@ -1955,23 +2029,28 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 (px + pw / 2.0, py + ph / 2.0)
             };
             let hole = if kind == Kind::Doughnut { val(group, "c:holeSize").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v >= 10.0).unwrap_or(50.0) / 100.0 } else { 0.0 };
-            // Word insets unlabelled pie charts by 11 pt from the chart frame and shrinks the
-            // radius by an eighth when outside or bestFit data labels are enabled.
+            // Word insets unlabelled pie charts by 11 pt from the chart frame and leaves outside or
+            // bestFit labels a sixteenth of the chart's height at each side.
             let base_r = if manual_plot {
                 pw.min(ph) / 2.0
             } else {
                 (pw.min(ph) / 2.0).min((w.min(h) - 22.0).max(16.0) / 2.0)
             };
             let r = if !manual_plot && hole == 0.0 && has_labels && matches!(dlbl_pos.as_str(), "outEnd" | "bestFit") {
-                (base_r * 0.875 - 1.0).max(8.0)
+                (base_r * 0.875 - 1.375).max(8.0)
             } else {
                 base_r
             };
             let less = if manual_plot { 0.0 } else { base_r - r };
+            // Slices pulled out leave room for it if the whole series is; one that's further out than
+            // that goes no further than the chart's edge (measured in Word).
+            let r = r / (1.0 + s.explosion);
             let disc = (group.name == "c:pie3DChart").then(|| Disc::of(chart, [px + less, py + less, pw - 2.0 * less, ph - 2.0 * less]));
             let first = disc.as_ref().map_or_else(|| val(group, "c:firstSliceAng").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0), |d| d.first);
             let mut a0 = (first - 90.0).to_radians();
-            let mut slice_labels: Vec<(f32, f32, String)> = Vec::new();
+            let own_line = |sp: Option<&'a El>| sp.and_then(|p| p.child("a:ln"));
+            let pale_lines = cs.children_named("c:style").chain(cs.child("mc:AlternateContent").and_then(|a| a.find("c:style"))).filter_map(|e| e.int("val")).any(|n| (9..=16).contains(&n));
+            let mut slice_labels: Vec<(f32, f32, String, [f32; 2])> = Vec::new();
             for (i, v) in s.vals.iter().enumerate() {
                 let v = v.unwrap_or(0.0).max(0.0);
                 if v <= 0.0 {
@@ -1980,6 +2059,17 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let sweep = (v / total) as f32 * std::f32::consts::TAU;
                 let a1 = a0 + sweep;
                 let n = ((sweep / 0.05).ceil() as usize).max(2);
+                let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy + rr * a.sin());
+                let out = s.explosions.iter().find(|p| p.0 == i).map_or(s.explosion, |p| p.1) * r;
+                let (dx, dy) = ((a0 + sweep / 2.0).cos(), (a0 + sweep / 2.0).sin());
+                let (cx, cy) = if out > 0.0 && disc.is_none() {
+                    let rim = (0..=n).map(|k| pt(a0 + sweep * k as f32 / n as f32, r)).chain([(cx, cy)]);
+                    let room = |at: f32, by: f32, to: f32| if by > 0.001 { (to - at) / by } else if by < -0.001 { at / -by } else { f32::MAX };
+                    let out = rim.fold(out, |o, (x, y)| o.min(room(x, dx, w - 0.4)).min(room(y, dy, h - 0.4))).max(0.0);
+                    (cx + dx * out, cy + dy * out)
+                } else {
+                    (cx, cy)
+                };
                 let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy + rr * a.sin());
                 let mut d = String::new();
                 for k in 0..=n {
@@ -2016,9 +2106,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     top.push(disc.at(a0, 0.0, true));
                     cv.path(outline_of(&top), Some(fill), line.0, line.1);
                 } else {
-                    let (lc, lw, dash) = outline.unwrap_or((0xFFFFFFFF, 0.75, LineDash::Solid));
-                    cv.path(d, Some(fill), Some(lc), lw);
-                    cv.last().line_dash = dash;
+                    // Only some chart styles have lines around slices by themselves (measured in Word).
+                    let auto = pale_lines.then_some((0xFFFFFFFF, 0.75, LineDash::Solid));
+                    let line = outline.or(auto.filter(|_| own_line(paint).is_none()));
+                    cv.path(d, Some(fill), line.map(|l| l.0), line.map_or(0.0, |l| l.1));
+                    cv.last().line_dash = line.map_or(LineDash::Solid, |l| l.2);
                 }
                 cv.gradient(paint, color);
                 let custom = s.labels.iter().find(|l| l.0 == i).map(|l| l.1.clone());
@@ -2041,11 +2133,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     (!parts_txt.is_empty()).then(|| parts_txt.join(&dlbl_sep))
                 });
                 if let Some(t) = text {
-                    slice_labels.push((a0 + sweep / 2.0, sweep, t));
+                    slice_labels.push((a0 + sweep / 2.0, sweep, t, [cx, cy]));
                 }
                 a0 = a1;
             }
-            for (mid, sweep, t) in slice_labels {
+            for (mid, sweep, t, [cx, cy]) in slice_labels {
                 let single_w = t.chars().count() as f32 * dsize * 0.52 + dsize * 0.8;
                 let outside = if hole > 0.0 {
                     false
@@ -2093,7 +2185,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     let ly = (cy_lbl - lh / 2.0).clamp(2.0, (h - 2.0 - lh).max(2.0));
                     let align = if wrapped { Align::Center } else { base_align };
                     let ink = dcolor.unwrap_or(0x404040FF);
-                    cv.text(&t, lx, ly, lw, lh, dsize, ink, false, align);
+                    cv.text(&t, lx, ly, lw, lh, dface, ink, false, align);
                     if show_leaders {
                         let (rim_x, rim_y) = (cx + r * ux, cy + r * uy);
                         let near_x = rim_x.clamp(lx, lx + lw);
@@ -2117,7 +2209,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     let (lx, ly) = disc.as_ref().map_or((cx + lr * mid.cos(), cy + lr * mid.sin()), |d| d.at(mid, lr / r, true).into());
                     let lw = t.chars().count() as f32 * dsize * 0.6 + dsize;
                     let ink = dcolor.unwrap_or(if hole > 0.0 { 0x404040FF } else { 0xFFFFFFFF });
-                    cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75, lw, dsize * 1.5, dsize, ink, false, Align::Center);
+                    cv.text(&t, lx - lw / 2.0, ly - dsize * 0.75, lw, dsize * 1.5, dface, ink, false, Align::Center);
                 }
             }
         }
@@ -2216,20 +2308,21 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             let auto_plot = manual(Some(plot)).is_none();
             // The axes up the side and along the bottom, and their titles.
             let [side_ax, foot_ax] = if horizontal { [cat_ax, val_ax] } else { [val_ax, if kind == Kind::Scatter { x_ax } else { cat_ax }] };
-            let side_title = AxisTitle::of(side_ax, true, [w, h], color, (ink, !old));
-            let foot_title = AxisTitle::of(foot_ax, false, [w, h], color, (ink, !old));
-            let side_title2 = AxisTitle::of(val_ax2.filter(|_| has_secondary), true, [w, h], color, (ink, !old));
+            let side_title = AxisTitle::of(side_ax, true, [w, h], color, (base_face, fonts), (ink, !old));
+            let foot_title = AxisTitle::of(foot_ax, false, [w, h], color, (base_face, fonts), (ink, !old));
+            let side_title2 = AxisTitle::of(val_ax2.filter(|_| has_secondary), true, [w, h], color, (base_face, fonts), (ink, !old));
             // The room labels and a title take beyond the plot, `labels` with the gap before them.
             let beyond = |title: &Option<AxisTitle>, side: bool, labels: Option<f32>| {
                 let title = title.as_ref().filter(|t| !t.overlay).map(|t| t.extent()[!side as usize]);
                 title.unwrap_or(0.0) + labels.map_or(0.0, |l| l + if title.is_some() { 1.5 } else { -REACH })
             };
-            let label_style = |a: Option<&El>| {
-                let (size, c, ..) = text_style(a.and_then(|a| a.child("c:txPr")), color, base_size);
-                (size, c.unwrap_or(ink))
+            let label_style = |a: Option<&'a El>| {
+                let (face, c, ..) = text_style(a.and_then(|a| a.child("c:txPr")), color, base_face, fonts);
+                (face, c.unwrap_or(ink))
             };
-            let (asize, a_ink) = label_style(val_ax);
-            let (csize, c_ink) = label_style(if kind == Kind::Scatter { x_ax } else { cat_ax });
+            let (aface, a_ink) = label_style(val_ax);
+            let (cface, c_ink) = label_style(if kind == Kind::Scatter { x_ax } else { cat_ax });
+            let (asize, csize) = (aface.size, cface.size);
             // A vertical axis has a line of text for each interval, and a horizontal one 4 em or 1.25
             // times its widest label.
             let deep = group.name.contains("3D");
@@ -2253,7 +2346,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             });
             // (Of a chart that leans back, only the front counts.)
             let front = tilt.as_ref().filter(|_| !horizontal).map(|t| t.fit([0.0, 0.0, pw - asize * 1.9, room_h - 36.0], pw - asize * 1.9, ncat, false).0[3]);
-            let fit_v = if gone(val_ax) { 10 } else if let Some(front) = front { interval_fit(front + 22.0, line_h(asize) * 1.11, 0.0) } else if deep { interval_fit(room_h, line_h(asize) * 1.18, 4.3) } else { interval_fit(room_h, line_h(asize), 2.0) };
+            let fit_v = if gone(val_ax) { 10 } else if let Some(front) = front { interval_fit(front + 22.0, line_h(aface) * 1.11, 0.0) } else if deep { interval_fit(room_h, line_h(aface) * 1.18, 4.3) } else { interval_fit(room_h, line_h(aface), 2.0) };
             let fit_h = |lo: f64, hi: f64, ax: Option<&El>, code: Option<&str>| {
                 let fit = |each: f32| interval_fit(w, each, 0.0);
                 let (min, max, step) = axis_scale(lo, hi, ax, fit(asize * 4.0), head);
@@ -2342,7 +2435,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 0.0
             };
             let cats: Vec<String> = series.iter().map(|s| s.cats.clone()).max_by_key(|c| c.len()).unwrap_or_default();
-            let widest = |ticks: &mut dyn Iterator<Item = String>| ticks.map(|t| text_w(&t, asize)).fold(0.0f32, f32::max);
+            let widest = |ticks: &mut dyn Iterator<Item = String>| ticks.map(|t| text_w(&t, aface)).fold(0.0f32, f32::max);
             let label_w = if show_vals { widest(&mut ticks.iter().map(|v| fmt_val(*v))) } else { 0.0 };
             let label_w2 = if show_vals2 { widest(&mut (0..50).map(|i| vmin2 + i as f64 * step2).take_while(|v| *v <= vmax2 + step2 * 0.5).map(|v| fmt_num(v, step2))) } else { 0.0 };
             // How far labels are from an axis up the side, and one along the bottom.
@@ -2354,12 +2447,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 .step_by(tick_lbl_skip)
                 .filter_map(|i| cats.get(i))
                 .flat_map(|c| c.split_whitespace())
-                .map(|word| text_w(word, csize))
+                .map(|word| text_w(word, cface))
                 .fold(0.0f32, f32::max);
             let max_cat_w = (0..ncat)
                 .step_by(tick_lbl_skip)
                 .filter_map(|i| cats.get(i))
-                .map(|c| text_w(c, csize))
+                .map(|c| text_w(c, cface))
                 .fold(0.0f32, f32::max);
             let auto_rot = !horizontal
                 && kind != Kind::Scatter
@@ -2370,10 +2463,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             let s45 = std::f32::consts::FRAC_1_SQRT_2;
             // Names that don't fit are slanted, or stand upright if even those would touch and none
             // is too long for that.
-            let upright = est_slot * (tick_lbl_skip as f32) < line_h(csize) / s45 && max_cat_w <= h * 0.5 - 23.0;
+            let upright = est_slot * (tick_lbl_skip as f32) < line_h(cface) / s45 && max_cat_w <= h * 0.5 - 23.0;
             // Slanted ones are cut where they'd reach half way up the chart; the dots don't count.
-            let cats: Vec<String> = if auto_rot && !upright { cats.iter().map(|c| cut(c, csize, (h * 0.5 - 23.0) / s45)).collect() } else { cats };
-            let max_cat_w = if auto_rot && !upright { cats.iter().step_by(tick_lbl_skip).map(|c| text_w(c.trim_end_matches(DOTS), csize)).fold(0.0f32, f32::max) } else { max_cat_w };
+            let cats: Vec<String> = if auto_rot && !upright { cats.iter().map(|c| cut(c, cface, (h * 0.5 - 23.0) / s45)).collect() } else { cats };
+            let max_cat_w = if auto_rot && !upright { cats.iter().step_by(tick_lbl_skip).map(|c| text_w(c.trim_end_matches(DOTS), cface)).fold(0.0f32, f32::max) } else { max_cat_w };
             let turned_h = if upright { max_cat_w + csize * 0.64 } else { max_cat_w * s45 + csize * 1.5 };
             // The groups of categories with several levels, and how many lines each level takes.
             let cat_levels: Vec<(Vec<(usize, String)>, usize)> = cat_groups(group)
@@ -2381,7 +2474,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 .map(|l| {
                     let across = if horizontal { ph / ncat as f32 } else { est_slot };
                     let ends = l.iter().skip(1).map(|g| g.0).chain([ncat]);
-                    let lines = l.iter().zip(ends).map(|(g, e)| wrapped(&g.1, csize, across * e.saturating_sub(g.0) as f32).len()).max();
+                    let lines = l.iter().zip(ends).map(|(g, e)| wrapped(&g.1, cface, across * e.saturating_sub(g.0) as f32).len()).max();
                     (l, lines.unwrap_or(1))
                 })
                 .filter(|_| kind != Kind::Scatter)
@@ -2391,19 +2484,20 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             let cat_lines = if horizontal || kind == Kind::Scatter {
                 1
             } else {
-                cats.iter().step_by(tick_lbl_skip).map(|c| wrapped(c, csize, est_slot * tick_lbl_skip as f32).len()).max().unwrap_or(1)
+                cats.iter().step_by(tick_lbl_skip).map(|c| wrapped(c, cface, est_slot * tick_lbl_skip as f32).len()).max().unwrap_or(1)
             };
-            let foot_size = if horizontal { asize } else { csize };
+            let foot_face = if horizontal { aface } else { cface };
+            let foot_size = foot_face.size;
             let foot_labels = if horizontal { show_vals } else { show_cats };
             // A bar chart's category names run down its left side, so they set the left inset. Word
             // wraps single-level names that would take more than a fifth of the chart's width.
             let name_cap = if multi_level { f32::MAX } else { w * 0.2 };
-            let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| text_w(c, csize)).fold(0.0f32, f32::max)).min(name_cap);
+            let name_w = (series.iter().flat_map(|s| s.cats.iter()).map(|c| text_w(c, cface)).fold(0.0f32, f32::max)).min(name_cap);
             // What a level of categories takes, with its gap to the next: the names, or a level of groups.
             let level_box = |groups: Option<usize>| match groups {
                 None if horizontal => name_w + csize * 0.925 + 0.8,
-                Some(n) if horizontal => n as f32 * line_h(csize) + csize * 0.925 + 0.8,
-                n => n.unwrap_or(cat_lines) as f32 * line_h(csize) + csize * 0.64 + 0.7,
+                Some(n) if horizontal => n as f32 * line_h(cface) + csize * 0.925 + 0.8,
+                n => n.unwrap_or(cat_lines) as f32 * line_h(cface) + csize * 0.64 + 0.7,
             };
             let all_levels = level_box(None) + cat_levels.iter().map(|l| level_box(Some(l.1))).sum::<f32>();
             let cat_h = if dtable.is_some() {
@@ -2413,11 +2507,11 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             } else if auto_rot {
                 beyond(&foot_title, false, Some(turned_h))
             } else {
-                beyond(&foot_title, false, foot_labels.then_some(foot_size * 0.64 + cat_lines as f32 * line_h(foot_size)))
+                beyond(&foot_title, false, foot_labels.then_some(foot_size * 0.64 + cat_lines as f32 * line_h(foot_face)))
             };
             // The first slanted name ends at its slot's middle.
             let rot_left_overhang = if auto_rot && !upright {
-                (cats.first().map_or(0.0, |c| text_w(c.trim_end_matches(DOTS), csize)) * s45 - (pw + 12.0) / (2 * ncat) as f32).max(0.0)
+                (cats.first().map_or(0.0, |c| text_w(c.trim_end_matches(DOTS), cface)) * s45 - (pw + 12.0) / (2 * ncat) as f32).max(0.0)
             } else {
                 0.0
             };
@@ -2432,7 +2526,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 (px, py, pw, ph)
             } else if horizontal {
                 // The first and last values' labels stay inside the margins.
-                let half = |v: Option<&f64>| v.filter(|_| show_vals).map_or(0.0, |v| text_w(&fmt_val(*v), asize) / 2.0);
+                let half = |v: Option<&f64>| v.filter(|_| show_vals).map_or(0.0, |v| text_w(&fmt_val(*v), aface) / 2.0);
                 let (first, last) = (half(ticks.first()), half(ticks.last()));
                 let title = beyond(&side_title, true, None);
                 let names = beyond(&side_title, true, show_cats.then_some(if multi_level { all_levels - 1.5 } else { name_w + csize * 0.925 }));
@@ -2443,13 +2537,13 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let (mut left, mut right) = (left.max(rot_left_overhang), if kind == Kind::Scatter { right.max(csize * 0.4) } else { right });
                 // The names of the first and last categories on the plot's edges stay inside too.
                 if on_ticks && show_cats && !auto_rot && !multi_level && dtable.is_none() {
-                    let half = |i: usize| cats.get(i).map_or(0.0, |c| wrapped(c, csize, est_slot * tick_lbl_skip as f32).into_iter().fold(0.0, f32::max) / 2.0);
+                    let half = |i: usize| cats.get(i).map_or(0.0, |c| wrapped(c, cface, est_slot * tick_lbl_skip as f32).into_iter().fold(0.0, f32::max) / 2.0);
                     let ends = [half(0), if (ncat - 1) % tick_lbl_skip == 0 { half(ncat - 1) } else { 0.0 }];
                     let [first, last] = if flip { [ends[1], ends[0]] } else { ends };
                     (left, right) = (left.max(first), right.max(last));
                 }
                 // The top value's label may reach into the margin.
-                let up = if show_vals { (line_h(asize) / 2.0 - 6.0).max(0.0) } else { 0.0 };
+                let up = if show_vals { (line_h(aface) / 2.0 - 6.0).max(0.0) } else { 0.0 };
                 let title = beyond(&foot_title, false, None);
                 let tall = (ph - up - title).min((ph - up - cat_h) / (1.0 - crossing).max(1e-3)).max(10.0);
                 // The depth of 3-D columns, about 0.7 of their width, lowers the plot and moves it
@@ -2503,7 +2597,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     t.draw(&mut cv, [px + pw + past(if show_vals2 { label_w2 + gap } else { 0.0 }) + t.extent()[0] / 2.0, mid[1]]);
                 }
                 if let Some(t) = &foot_title {
-                    let labels = if auto_rot { turned_h } else if foot_labels && multi_level && !horizontal { all_levels - 1.5 } else if foot_labels { foot_size * 0.64 + cat_lines as f32 * line_h(foot_size) - if horizontal { 0.0 } else { crossing * ph } } else { 0.0 };
+                    let labels = if auto_rot { turned_h } else if foot_labels && multi_level && !horizontal { all_levels - 1.5 } else if foot_labels { foot_size * 0.64 + cat_lines as f32 * line_h(foot_face) - if horizontal { 0.0 } else { crossing * ph } } else { 0.0 };
                     t.draw(&mut cv, [mid[0], py + ph + past(labels) + t.extent()[1] / 2.0]);
                 }
             }
@@ -2515,7 +2609,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let mut v = vmin2;
                 let mut guard = 0;
                 while v <= vmax2 + step2 * 0.5 && guard < 50 {
-                    cv.text(&fmt_num(v, step2), px + pw + gap, vpos2(v) - asize * 0.81, label_w2 + 1.0, asize * 1.5, asize, a_ink, false, Align::Left);
+                    cv.text(&fmt_num(v, step2), px + pw + gap, vpos2(v) - asize * 0.81, label_w2 + 1.0, asize * 1.5, aface, a_ink, false, Align::Left);
                     v += step2;
                     guard += 1;
                 }
@@ -2585,7 +2679,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     if show_vals {
                         let [x, y] = edge(y);
                         let (x, align) = if out < 0.0 { (x - gap - label_w - 1.0, Align::Right) } else { (x + gap, Align::Left) };
-                        cv.text(&fmt_val(v), x, y - 0.7 - asize * 0.81, label_w + 1.0, asize * 1.5, asize, a_ink, false, align);
+                        cv.text(&fmt_val(v), x, y - 0.7 - asize * 0.81, label_w + 1.0, asize * 1.5, aface, a_ink, false, align);
                     }
                 }
                 let mut axis = |ax: Option<&El>, (c, lw): (u32, f32), size: f32, on: &dyn Fn(f32) -> [f32; 2], out: [f32; 2], majors: &[f32], minors: &[f32]| {
@@ -2630,12 +2724,12 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     for i in (0..ncat).step_by(tick_lbl_skip) {
                         let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                         let [x, y] = foot((if flip { ncat - 1 - i } else { i } as f32 + 0.5) / slots);
-                        let (wide, tall) = (text_w(&name, csize), line_h(csize));
+                        let (wide, tall) = (text_w(&name, cface), line_h(cface));
                         if beside {
                             let (x, align) = if out < 0.0 { (x - csize * 0.925 - wide - 1.0, Align::Right) } else { (x + csize * 0.925, Align::Left) };
-                            cv.text(&name, x, y - csize * 0.81, wide + 1.0, tall, csize, c_ink, false, align);
+                            cv.text(&name, x, y - csize * 0.81, wide + 1.0, tall, cface, c_ink, false, align);
                         } else {
-                            cv.text(&name, x - wide / 2.0 - 1.0, y - 0.7 + cat_gap + slope * wide / 2.0, wide + 2.0, tall, csize, c_ink, false, Align::Center);
+                            cv.text(&name, x - wide / 2.0 - 1.0, y - 0.7 + cat_gap + slope * wide / 2.0, wide + 2.0, tall, cface, c_ink, false, Align::Center);
                         }
                     }
                 }
@@ -2654,7 +2748,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     }
                     if show_vals {
                         let half = label_w / 2.0 + 1.0;
-                        cv.text(&label, p - half, py + ph + asize * 0.64, half * 2.0, line_h(asize), asize, a_ink, false, Align::Center);
+                        cv.text(&label, p - half, py + ph + asize * 0.64, half * 2.0, line_h(aface), aface, a_ink, false, Align::Center);
                     }
                 } else {
                     if let Some((c, lw)) = grid {
@@ -2665,7 +2759,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         }
                     }
                     if show_vals {
-                        cv.text(&label, px + side[0] - gap - label_w - 1.0, p + side[1] + lower - asize * 0.81, label_w + 1.0, asize * 1.5, asize, a_ink, false, Align::Right);
+                        cv.text(&label, px + side[0] - gap - label_w - 1.0, p + side[1] + lower - asize * 0.81, label_w + 1.0, asize * 1.5, aface, a_ink, false, Align::Right);
                     }
                 }
             }
@@ -2727,17 +2821,17 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     if horizontal {
                         let y = py + slot * at(i);
                         let x = if at_zero { zero } else { px };
-                        cv.text(&name, x + side[0] - name_w - csize * 0.925 - 1.0, y + side[1] + lower + slot / 2.0 - csize * 0.81, name_w + 1.0, csize * 1.5, csize, c_ink, false, Align::Right);
+                        cv.text(&name, x + side[0] - name_w - csize * 0.925 - 1.0, y + side[1] + lower + slot / 2.0 - csize * 0.81, name_w + 1.0, csize * 1.5, cface, c_ink, false, Align::Right);
                     } else if auto_rot && upright {
-                        let (lw, lh) = (text_w(&name, csize) + 2.0, line_h(csize));
-                        cv.text(&name, cat_x(i) - lw / 2.0, py + ph + cat_gap + (lw - 2.0 - lh) / 2.0, lw, lh, csize, c_ink, false, Align::Center);
+                        let (lw, lh) = (text_w(&name, cface) + 2.0, line_h(cface));
+                        cv.text(&name, cat_x(i) - lw / 2.0, py + ph + cat_gap + (lw - 2.0 - lh) / 2.0, lw, lh, cface, c_ink, false, Align::Center);
                         if let Some(p) = cv.parts.last_mut() {
                             p.rot = 270.0;
                             p.no_wrap = true;
                         }
                     } else if auto_rot {
-                        let lw = text_w(&name, csize) + 2.0;
-                        let dots = lw - 2.0 - text_w(name.trim_end_matches(DOTS), csize);
+                        let lw = text_w(&name, cface) + 2.0;
+                        let dots = lw - 2.0 - text_w(name.trim_end_matches(DOTS), cface);
                         let lh = csize * 1.3;
                         let tx = cat_x(i);
                         let ty = py + ph + csize * 1.07;
@@ -2745,7 +2839,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         let cx_b = tx - (lw * 0.5 - dots) * s45;
                         let cy_b = ty + (lw * 0.5 - dots) * s45;
                         let before = cv.parts.len();
-                        cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, csize, c_ink, false, Align::Right);
+                        cv.text(&name, cx_b - lw * 0.5, cy_b - lh * 0.5, lw, lh, cface, c_ink, false, Align::Right);
                         if let Some(p) = cv.parts.get_mut(before) {
                             p.rot = 315.0;
                             p.no_wrap = true;
@@ -2753,7 +2847,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     } else {
                         let lw = slot * tick_lbl_skip as f32;
                         let y = if at_zero { zero } else { py + ph };
-                        cv.text(&name, cat_x(i) - lw / 2.0, y + cat_gap, lw, wrapped(&name, csize, lw).len() as f32 * line_h(csize), csize, c_ink, false, Align::Center);
+                        cv.text(&name, cat_x(i) - lw / 2.0, y + cat_gap, lw, wrapped(&name, cface, lw).len() as f32 * line_h(cface), cface, c_ink, false, Align::Center);
                     }
                 }
             }
@@ -2775,15 +2869,15 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                     for ((i, name), end) in level.iter().zip(ends) {
                         let (a, b) = (edge(*i).min(edge(end)), edge(*i).max(edge(end)));
                         let len = b - a;
-                        let tall = wrapped(name, csize, len).len() as f32 * line_h(csize);
+                        let tall = wrapped(name, cface, len).len() as f32 * line_h(cface);
                         if horizontal {
                             let cx = px - from - csize * 0.89 - 0.45 - tall / 2.0;
-                            cv.text(name, cx - len / 2.0, py + (a + b) / 2.0 - tall / 2.0, len, tall, csize, c_ink, false, Align::Center);
+                            cv.text(name, cx - len / 2.0, py + (a + b) / 2.0 - tall / 2.0, len, tall, cface, c_ink, false, Align::Center);
                             if let Some(p) = cv.parts.last_mut() {
                                 p.rot = 270.0;
                             }
                         } else {
-                            cv.text(name, px + a, py + ph + from + cat_gap, len, tall, csize, c_ink, false, Align::Center);
+                            cv.text(name, px + a, py + ph + from + cat_gap, len, tall, cface, c_ink, false, Align::Center);
                         }
                     }
                     from = to;
@@ -2867,7 +2961,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                             if show_val {
                                 let t = fmt_num_fmt(v, 0.1, s.num_fmt.as_deref());
                                 if horizontal {
-                                    cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dsize, dcolor.unwrap_or(INK), false, Align::Left);
+                                    cv.text(&t, p0.max(p1) + 2.0, py + off, dsize * 4.0, bw, dface, dcolor.unwrap_or(INK), false, Align::Left);
                                 } else {
                                     let (x, y) = match &eye {
                                         Some(eye) => {
@@ -2877,7 +2971,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                         }
                                         None => (px + off, p0.min(p1)),
                                     };
-                                    cv.text(&t, x - dsize, y - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dsize, dcolor.unwrap_or(INK), false, Align::Center);
+                                    cv.text(&t, x - dsize, y - dsize * 1.5, bw + dsize * 2.0, dsize * 1.4, dface, dcolor.unwrap_or(INK), false, Align::Center);
                                 }
                             }
                         }
@@ -2955,7 +3049,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         (0.0, 1.0, Vec::new(), 1.0)
                     };
                     let x_num_fmt = chart_num_format(x_ax.and_then(|a| a.child("c:numFmt")), None);
-                    let x_label_w = xticks.iter().map(|&x| text_w(&fmt_num_fmt(x, xstep, x_num_fmt.as_deref()), csize)).fold(0.0f32, f32::max) + 2.0;
+                    let x_label_w = xticks.iter().map(|&x| text_w(&fmt_num_fmt(x, xstep, x_num_fmt.as_deref()), cface)).fold(0.0f32, f32::max) + 2.0;
                     let x_pos = |x: f64| -> f32 {
                         let t = if let Some(base) = x_log_base {
                             ((x.max(xmin).ln() / base.ln() - xmin.ln() / base.ln())
@@ -2974,7 +3068,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                             }
                             let label = fmt_num_fmt(x, xstep, x_num_fmt.as_deref());
                             if show_cats {
-                                cv.text(&label, p - x_label_w / 2.0, py + ph + cat_gap, x_label_w, line_h(csize), csize, c_ink, false, Align::Center);
+                                cv.text(&label, p - x_label_w / 2.0, py + ph + cat_gap, x_label_w, line_h(cface), cface, c_ink, false, Align::Center);
                             }
                         }
                     }
@@ -3066,13 +3160,13 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                                 let wide = dsize * 4.0;
                                 let (dx, dy, align) = match dlbl_pos.as_str() {
                                     _ if kind == Kind::Area => (-wide / 2.0, (foot - y) / 2.0, Align::Center),
-                                    "t" => (-wide / 2.0, -clear - line_h(dsize) / 2.0, Align::Center),
-                                    "b" => (-wide / 2.0, clear + line_h(dsize) / 2.0, Align::Center),
+                                    "t" => (-wide / 2.0, -clear - line_h(dface) / 2.0, Align::Center),
+                                    "b" => (-wide / 2.0, clear + line_h(dface) / 2.0, Align::Center),
                                     "ctr" => (-wide / 2.0, 0.0, Align::Center),
                                     "l" => (-wide - clear - 1.5, 0.0, Align::Right),
                                     _ => (clear + 1.5, 0.0, Align::Left),
                                 };
-                                cv.text(&t, x + dx, y + dy - dsize * 0.755, wide, dsize * 1.5, dsize, dcolor.unwrap_or(INK), false, align);
+                                cv.text(&t, x + dx, y + dy - dsize * 0.755, wide, dsize * 1.5, dface, dcolor.unwrap_or(INK), false, align);
                             }
                         }
                         if let Some(eb) = &s.err_bars {
@@ -3162,7 +3256,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 // Category header row.
                 for i in 0..ncat {
                     let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
-                    cv.text(&name, px + slot * at(i), y0, slot, dt_row_h, asize * 0.9, INK, true, Align::Center);
+                    cv.text(&name, px + slot * at(i), y0, slot, dt_row_h, aface.sized(asize * 0.9), INK, true, Align::Center);
                 }
                 // Series rows.
                 for (ri, s) in series.iter().chain(overlay.iter()).enumerate() {
@@ -3173,10 +3267,10 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                         cv.rect(tx, ry + dt_row_h * 0.3, asize * 0.65, asize * 0.65, Some(sc), None);
                         tx += asize * 0.95;
                     }
-                    cv.text(&s.name, tx, ry, (px - tx - 2.0).max(4.0), dt_row_h, asize * 0.9, INK, false, Align::Left);
+                    cv.text(&s.name, tx, ry, (px - tx - 2.0).max(4.0), dt_row_h, aface.sized(asize * 0.9), INK, false, Align::Left);
                     for i in 0..ncat {
                         if let Some(v) = s.vals.get(i).copied().flatten() {
-                            cv.text(&fmt_val(v), px + slot * at(i), ry, slot, dt_row_h, asize * 0.9, INK, false, Align::Center);
+                            cv.text(&fmt_val(v), px + slot * at(i), ry, slot, dt_row_h, aface.sized(asize * 0.9), INK, false, Align::Center);
                         }
                     }
                 }
@@ -3208,6 +3302,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
             let hi = series.iter().flat_map(|s| s.vals.iter().flatten()).fold(0.0f64, |a, v| a.max(*v));
             let (_, vmax, step) = nice_axis(0.0, hi.max(1e-9));
             let asize = 9.0;
+            let aface = Face::new(fonts[0], asize);
             let r = (pw.min(ph) / 2.0 - asize * 2.0).max(4.0);
             let (cx, cy) = (px + pw / 2.0, py + ph / 2.0);
             let at = |i: usize, v: f64| {
@@ -3221,7 +3316,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let d: String = (0..=ncat).map(|i| { let (x, y) = at(i % ncat, v); format!("{}{x} {y} ", if i == 0 { "M" } else { "L" }) }).collect();
                 cv.path(d, None, Some(GRID), 0.75);
                 let (_, y) = at(0, v);
-                cv.text(&fmt_num(v, step), cx + 2.0, y - asize * 0.75, asize * 4.0, asize * 1.5, asize, INK, false, Align::Left);
+                cv.text(&fmt_num(v, step), cx + 2.0, y - asize * 0.75, asize * 4.0, asize * 1.5, aface, INK, false, Align::Left);
                 v += step;
                 guard += 1;
             }
@@ -3232,7 +3327,7 @@ pub(super) fn themed_chart_parts<'a>(cs: &'a El, w: f32, h: f32, color: ColorFn,
                 let name = cats.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
                 let lw = name.chars().count() as f32 * asize * 0.55 + asize;
                 let (lx, ly) = (cx + (x - cx) * 1.12, cy + (y - cy) * 1.12);
-                cv.text(&name, lx - lw / 2.0, ly - asize * 0.75, lw, asize * 1.5, asize, INK, false, Align::Center);
+                cv.text(&name, lx - lw / 2.0, ly - asize * 0.75, lw, asize * 1.5, aface, INK, false, Align::Center);
             }
             let filled = val(group, "c:radarStyle").as_deref() == Some("filled");
             for (si, s) in series.iter().enumerate() {

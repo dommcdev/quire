@@ -8,6 +8,7 @@
 mod background;
 mod pattern;
 mod chart;
+mod chart_fonts;
 mod databind;
 mod read;
 pub mod validate;

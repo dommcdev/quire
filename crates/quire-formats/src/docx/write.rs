@@ -698,6 +698,8 @@ fn tblpr_xml(t: &TableProps) -> String {
     }
     if let Some(i) = t.indent {
         k.push(("w:tblInd", format!("<w:tblInd w:w=\"{i}\" w:type=\"dxa\"/>")));
+    } else if t.no_indent {
+        k.push(("w:tblInd", "<w:tblInd w:w=\"0\" w:type=\"auto\"/>".to_owned()));
     }
     if let Some(b) = &t.borders {
         k.push(("w:tblBorders", borders_xml("w:tblBorders", b, "w:insideH")));
@@ -2023,7 +2025,7 @@ pub fn chart_space_xml(kind: &str, title: &str, categories: &[String], series: &
     let title_xml = if title.is_empty() {
         String::new()
     } else {
-        format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"1300\" b=\"1\"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", escape(title))
+        format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr sz=\"1300\" b=\"1\"/><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", escape(title))
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
