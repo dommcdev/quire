@@ -2715,9 +2715,16 @@ fn read_dop(dop: &[u8]) -> Settings {
         st.default_tab = tab;
     }
     // Copts60 (DopBase), its Word 97 extension (Copts80) and Word 2000+'s Copts.
-    let copts60 = u16_at(dop, 8);
+    // Dop2000 repeats the first two, and Word goes by those.
+    let (copts60, copts80) = match dop.len() {
+        512.. => (u16_at(dop, 508), u16_at(dop, 510)),
+        88.. => (u16_at(dop, 8), u16_at(dop, 86)),
+        _ => (u16_at(dop, 8), 0),
+    };
     st.suppress_sp_bf_after_pg_brk = copts60 & 1 << 2 != 0;
-    st.suppress_top_spacing = copts60 & 1 << 7 != 0;
+    // (Not with Word 5 for Mac's own way, fSuppressTopSpacingMac5.)
+    st.suppress_top_spacing = copts60 & 1 << 7 != 0 && copts80 & 1 == 0;
+    st.no_leading = copts80 & 1 << 3 != 0;
     // fExpShRtn, fDntULTrlSpc and fDntBlnSbDbWid.
     st.do_not_expand_shift_return = copts60 & 1 << 13 == 0;
     st.ul_trail_space = copts60 & 1 << 14 == 0;
@@ -2726,11 +2733,7 @@ fn read_dop(dop: &[u8]) -> Settings {
     st.compress_punctuation = dop.len() >= 90 && u16_at(dop, 88) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.
     st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;
-    if dop.len() >= 88 {
-        let copts80 = u16_at(dop, 86);
-        st.no_leading = copts80 & 1 << 3 != 0;
-        st.suppress_top_spacing_wp = copts80 & 1 << 6 != 0;
-    }
+    st.suppress_top_spacing_wp = copts80 & 1 << 6 != 0;
     st.grid_in_tables = true;
     if dop.len() >= 516 {
         let copts = u32_at(dop, 512);
@@ -3380,6 +3383,8 @@ mod tests {
         dop[8..10].copy_from_slice(&(1u16 << 2 | 1 << 7).to_le_bytes());
         dop[10..12].copy_from_slice(&567u16.to_le_bytes());
         dop[86..88].copy_from_slice(&(1u16 << 6).to_le_bytes()); // f2ptExtLeadingOnly
+        // Dop2000's own copy of both, which counts (measured in Word), with fNoExtLeading.
+        dop[508..512].copy_from_slice(&(1u32 << 2 | 1 << 7 | 1 << 19 | 1 << 22).to_le_bytes());
         dop[2..4].copy_from_slice(&((5u16 << 2) | 2).to_le_bytes()); // nFtn, restart each page
         dop[44..46].copy_from_slice(&((3u16 << 2) | 1).to_le_bytes()); // nEdn, restart each section
         dop[492..494].copy_from_slice(&9u16.to_le_bytes()); // Chicago symbols
@@ -3394,8 +3399,11 @@ mod tests {
         assert_eq!((st.endnote_start, st.endnote_restart), (3, NoteRestart::EachSect));
         assert!(st.suppress_sp_bf_after_pg_brk && st.suppress_top_spacing && st.suppress_top_spacing_wp);
         assert!(st.footnote_layout_like_ww8 && st.do_not_use_html_auto_spacing && st.dont_break_wrapped_tables && st.split_pg_break_and_para_mark);
+        assert!(st.no_leading);
+        dop[510] |= 1; // fSuppressTopSpacingMac5
+        assert!(!read_dop(&dop).suppress_top_spacing);
         let st = read_dop(&dop[..88]);
-        assert!(st.suppress_top_spacing_wp && !st.footnote_layout_like_ww8);
+        assert!(!st.no_leading && st.suppress_top_spacing_wp && !st.footnote_layout_like_ww8);
     }
 
     #[test]
