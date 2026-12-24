@@ -47,6 +47,9 @@ const STAND_INS: &[(&str, &str)] = &[
     ("proxima nova", "Tahoma"),
     ("avenir book", "Tw Cen MT"),
     ("ms sans serif", "Microsoft Sans Serif"),
+    ("andalus", "Arial"),
+    ("pt bold", "Arial"),
+    ("pt simple bold", "Arial"),
 ];
 
 /// Other names Windows has for the Cyrillic of a font. Word makes room for Calibri in lines with
@@ -118,7 +121,7 @@ const DOWNLOADED: &[&str] = &[
 ];
 
 /// How the names begin whose [`STAND_INS`] come before what the font has letters for.
-const FIRM: [&str; 4] = ["arial", "courier", "skia", "ms sans serif"];
+const FIRM: [&str; 5] = ["arial", "courier", "skia", "ms sans serif", "andalus"];
 
 /// The stand-ins for fonts with letters of a Unicode range (OpenType's bit), roman ones and others.
 const BY_RANGE: &[(u8, &str, &str)] = &[
@@ -295,6 +298,8 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("verdana", &["DejaVu Sans", "Liberation Sans"]),
     ("georgia", &["Gelasio", "Liberation Serif"]),
     ("mongolian baiti", &["Liberation Serif"]),
+    // (Both draw Zapf Chancery's letters.)
+    ("monotype corsiva", &["Z003", "URW Chancery L", "Liberation Serif"]),
     ("sylfaen", &["Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
     (

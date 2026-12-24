@@ -731,6 +731,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         Kind::PageBreak => geom.split_pg_break_and_para_mark,
         _ => false,
     });
+    // Before Word 2013 what follows an embedded object wider than its line goes on the next one: a space,
+    // and in a cell the paragraph's mark alone (measured in Word). (Columns fitted to one are as wide.)
+    let mark_after_object = geom.legacy && shaped.embedded && (geom.in_cell || n > 1) && label.is_none() && cl[0].adv > width - geom.right - geom.left - geom.first + EPS;
     // Floating objects between a page break and the paragraph's end stay on the break's line with the
     // mark (measured in Word).
     let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);
@@ -777,7 +780,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     // What the line before kept clear with, a first guess for the next.
     let mut clear = Clear { line: mark_h, above: 0.0, text: mark_h, step: mark_h };
     // Width of the hyphen drawn when breaking before cluster `k`.
-    let hyph_w = |k: usize| shaped.styles[cl[k.saturating_sub(1)].style as usize].leader_adv[1];
+    let hyph_w = |k: usize| hyphen_width(&shaped, k.saturating_sub(1));
     // Successive lines ended by an automatic hyphen (`w:consecutiveHyphenLimit`).
     let mut consec_hyph = 0u16;
     let mut retry_spans: Option<(f32, Vec<(f32, f32)>)> = None;
@@ -1402,6 +1405,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 Kind::Tab => continue,
                 // Floating (anchored) objects sit outside the line.
                 _ if is_floating(&shaped, c) || shows_nothing(&shaped, c) => continue,
+                // A soft hyphen makes no line higher, not even one it ends (measured in Word).
+                Kind::Text if shaped.text[c.start as usize..].starts_with('\u{AD}') => {
+                    ws_asc = ws_asc.max(c.ascent);
+                    ws_desc = ws_desc.max(c.descent);
+                    continue;
+                }
                 _ => has_content = true,
             }
             if let Kind::Object(o) = c.kind {
@@ -1481,7 +1490,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             // text, or else whitespace before the object or what ends the line (measured in Word).
             if !geom.legacy {
                 text_nat = text_nat.max(obj_text);
-            } else if text_nat == 0.0 {
+            } else if text_nat == 0.0 && !mark_after_object {
                 text_nat = if blanks_before_obj > 0.0 {
                     blanks_before_obj
                 } else if is_last && !shaped.styles[shaped.mark_style as usize].hidden && !matches!(cl[n - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
@@ -1589,7 +1598,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         i = range.end.max(line_start + usize::from(range.is_empty() && line_start < n));
         if i >= n {
             // One more trailing empty line for the paragraph mark.
-            if mandatory && i == n && mark_after_break {
+            if mandatory && i == n && mark_after_break || mark_after_object && lines.len() == 1 {
                 // (A hidden mark has no line.)
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
@@ -2033,6 +2042,16 @@ pub(crate) fn content_widths(shaped: &Shaped, geom: &ParaGeom, first: f32, rest:
     (best_word.max(word_at + word_w), best_line.max(line_at + line_w - spaces))
 }
 
+/// The width of the hyphen a line shows after cluster `k`: none at a soft hyphen of a left-to-right
+/// run after a letter read from the right (measured in Word).
+fn hyphen_width(shaped: &Shaped, k: usize) -> f32 {
+    let c = &shaped.clusters[k];
+    if c.rtl_run == Some(false) && !c.is_rtl() && k > 0 && shaped.clusters[k - 1].is_rtl() && shaped.text[c.start as usize..].starts_with('\u{AD}') {
+        return 0.0;
+    }
+    shaped.styles[c.style as usize].leader_adv[1]
+}
+
 /// `spaced`: characters may sit apart (distributed lines), so any gap starts a new fragment.
 #[allow(clippy::too_many_arguments)]
 fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool, spaced: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
@@ -2053,15 +2072,18 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
         if l.hyphen && l.clusters.end > l.clusters.start {
             let k = l.clusters.end as usize - 1;
             let style = cl[k].style;
-            leaders.push(TabLeaderPlace {
+            let w = hyphen_width(shaped, k);
+            // (Left of what's read from the right.)
+            let rtl = cl[..=k].iter().rfind(|c| !shaped.text[c.start as usize..].starts_with('\u{AD}')).is_some_and(|c| c.is_rtl());
+            leaders.extend((w > 0.0).then(|| TabLeaderPlace {
                 line: li as u32,
-                x: xs[k] + advs[k],
-                w: shaped.styles[style as usize].leader_adv[1],
+                x: if rtl { xs[k] - w } else { xs[k] + advs[k] },
+                w,
                 style,
                 leader: TabLeader::Hyphen,
                 text: Arc::from("-"),
                 gap: None,
-            });
+            }));
         }
         let mut cur: Option<Frag> = None;
         for k in l.clusters.clone() {

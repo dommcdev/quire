@@ -229,6 +229,8 @@ pub struct Parted {
     pub open_w: f32,
     /// The width of the row's own top border.
     top_w: f32,
+    /// How much more room the border above takes under the table's headers on a new page.
+    under: f32,
     /// Where the border lines start in the row's items, and the lines besides its top ones.
     lines_at: usize,
     others: Vec<Item>,
@@ -243,6 +245,15 @@ fn sticks_out(it: &Item, x0: f32, x1: f32, dy: f32) -> bool {
     })
 }
 
+/// An item of a row `by` lower. What reaches the row's top still does.
+fn sunk(doc: &Document, it: &Item, by: f32) -> Item {
+    match it {
+        Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if *y < 0.01 => it.reshaped(*x, *y, *w, h + by),
+        Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
+        it => table_offset(doc, it, 0.0, by),
+    }
+}
+
 impl RowOut {
     /// Room to keep below the row, for the border closing the page if the table goes on.
     pub fn closing(&self) -> f32 {
@@ -253,15 +264,23 @@ impl RowOut {
     pub fn opening(&self, doc: &Document) -> Option<RowOut> {
         let p = self.parted.as_ref()?;
         let by = p.open_w - p.top_w;
-        // What reaches the row's top still does.
-        let moved = |it: &Item| match it {
-            Item::Rect { x, y, w, h, .. } | Item::Pattern { x, y, w, h, .. } if *y < 0.01 => it.reshaped(*x, *y, *w, h + by),
-            Item::Line { x, y, w, h, color, style } if *y < 0.01 && h > w => Item::Line { x: *x, y: *y, w: *w, h: h + by, color: *color, style: *style },
-            it => table_offset(doc, it, 0.0, by),
-        };
+        let items = self.items[..p.lines_at].iter().chain(&p.others).map(|it| sunk(doc, it, by)).chain(p.open.iter().cloned()).collect();
+        Some(self.sunk(items, by))
+    }
+
+    /// The row as it follows the headers on a new page: below their bottom border, not that of the
+    /// row before it (measured in Word).
+    pub fn under_header(&self, doc: &Document) -> Option<RowOut> {
+        let p = self.parted.as_ref().filter(|p| p.under.abs() > 0.01)?;
+        let top = |it: &Item| matches!(it, Item::Line { y, w, h, .. } if w > h && *y < p.top_w.max(0.01));
+        let items = self.items.iter().map(|it| if top(it) { it.clone() } else { sunk(doc, it, p.under) }).collect();
+        Some(RowOut { parted: self.parted.clone(), ..self.sunk(items, p.under) })
+    }
+
+    /// The row with `items`, which are `by` lower.
+    fn sunk(&self, items: Vec<Item>, by: f32) -> RowOut {
         let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
-        let items = self.items[..p.lines_at].iter().chain(&p.others).map(moved).chain(p.open.iter().cloned()).collect();
-        Some(RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() })
+        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() }
     }
 
     /// The row `by` taller.
@@ -922,6 +941,8 @@ fn layout_table_inner(
     let mut row_margins = Vec::new();
     // What the rows of a least height have above their text besides margins.
     let mut borders_above: Vec<f32> = Vec::with_capacity(t.rows.len());
+    let headers = t.rows.iter().take_while(|r| r.props.header).count();
+    let mut under = vec![0.0f32; t.rows.len()];
     // Each row's exceptions replace the table's borders side by side (measured in Word).
     let tables: Vec<Borders> = t.rows.iter().map(|r| over(r.props.borders, &borders)).collect();
     let ink = eng.shaper.ink;
@@ -1090,10 +1111,18 @@ fn layout_table_inner(
             (top_gap + ct, cb + bot_gap)
         } else {
             let above = rows.last().map_or(&[][..], |(prev, _)| &prev[..]);
-            let tw = cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
-                let (own, over) = top_widths(c, above, ri, &tables);
-                top.max(own + cell.props.margins.top.map_or(margins.0, pt)).max(over)
-            }) - mt;
+            // Below the cells `above`, of the row `up`.
+            let below = |above: &[CellOut], up: usize| {
+                cells.iter().zip(&row.cells).fold(mt, |top, (c, cell)| {
+                    let (own, over) = top_widths(c, above, ri, &tables[ri], &tables[up]);
+                    top.max(own + cell.props.margins.top.map_or(margins.0, pt)).max(over)
+                }) - mt
+            };
+            let tw = below(above, ri.saturating_sub(1));
+            // (Up to Word 2010: measured in Word.)
+            if old && headers > 0 && ri > headers && !matches!(row.props.height, Some((_, HeightRule::Exact))) {
+                under[ri] = below(&rows[headers - 1].0, headers - 1) - tw;
+            }
             let bw = if ri + 1 == t.rows.len() { cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.bottom))).fold(0.0f32, f32::max) } else { 0.0 };
             (tw, bw)
         };
@@ -1163,7 +1192,6 @@ fn layout_table_inner(
         .collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
-    let headers = t.rows.iter().take_while(|r| r.props.header).count();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let borders = tables[ri];
         let mut items = Vec::new();
@@ -1496,6 +1524,7 @@ fn layout_table_inner(
                 close,
                 close_w: widest(&|c| c.borders.bottom.or(borders.bottom)),
                 top_w: tops[ri].iter().map(|(_, b)| edge_w(*b)).fold(0.0, f32::max),
+                under: under[ri],
                 lines_at: items.len(),
                 others,
                 last: ri + 1 == nrows,
@@ -1623,13 +1652,13 @@ fn shared_edge(a: (Option<Border>, Option<Border>), b: (Option<Border>, Option<B
 }
 
 /// The widths of a cell's own top border and of the bottom ones of the cells above it.
-fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, tables: &[Borders]) -> (f32, f32) {
+fn top_widths(c: &CellOut, above: &[CellOut], ri: usize, table: &Borders, table_above: &Borders) -> (f32, f32) {
     let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
     let ups = || above.iter().filter(|u| u.col < c.col + c.span && u.col + u.span > c.col);
     let part = ups().all(|u| u.borders.between.is_some());
-    let table = if ri == 0 { tables[ri].top } else { tables[ri].between };
+    let table = if ri == 0 { table.top } else { table.between };
     let own = c.borders.top.or(c.borders.between.filter(|_| part && ri > 0)).or(table);
-    let over = ups().map(|u| width(u.borders.bottom.or(u.borders.between.filter(|_| c.borders.between.is_some())).or(tables[ri - 1].between)));
+    let over = ups().map(|u| width(u.borders.bottom.or(u.borders.between.filter(|_| c.borders.between.is_some())).or(table_above.between)));
     (width(own), over.fold(0.0, f32::max))
 }
 
@@ -2126,15 +2155,21 @@ fn autofit_columns(
     }
     spans.sort_by_key(|(r, _)| r.len());
     // Where cells with widths end at every column, they alone say how wide it is, the same way as a
-    // fixed table's do (measured in Word).
-    let sized: Vec<(usize, usize, f32)> = cols.iter().enumerate().map(|(i, c)| (i..i + 1, c)).chain(spans.iter().map(|(r, c)| (r.clone(), c))).filter(|(_, c)| c.dxa > 0.0).map(|(r, c)| (r.start, r.end, c.dxa)).collect();
-    let (said, all) = pushed(&sized, ncols);
-    if all && cols.iter().chain(spans.iter().map(|s| &s.1)).all(|c| c.pct == 0.0) {
-        for (c, w) in cols.iter_mut().zip(said) {
-            c.dxa = w.max(0.01);
+    // fixed table's do, all in points or all in percent (measured in Word).
+    let sized = |width: fn(&mut ColWidth) -> &mut f32| -> Vec<(usize, usize, f32)> {
+        let own = cols.iter().enumerate().map(|(i, c)| (i..i + 1, *c));
+        own.chain(spans.iter().cloned()).map(|(r, mut c)| (r.start, r.end, *width(&mut c))).filter(|c| c.2 > 0.0).collect()
+    };
+    let (in_points, in_percent) = (sized(|c| &mut c.dxa), sized(|c| &mut c.pct));
+    for (said, others, width) in [(&in_points, &in_percent, (|c| &mut c.dxa) as fn(&mut ColWidth) -> &mut f32), (&in_percent, &in_points, |c| &mut c.pct)] {
+        if let (said, true) = pushed(said, ncols)
+            && others.is_empty()
+        {
+            cols.iter_mut().zip(said).for_each(|(c, w)| *width(c) = w.max(if in_points.is_empty() { 0.0001 } else { 0.01 }));
+            spans.iter_mut().for_each(|(_, c)| *width(c) = 0.0);
         }
-        spans.iter_mut().for_each(|(_, c)| c.dxa = 0.0);
     }
+    let sized = in_points;
     // Spanned columns with no width of their own get what the others leave of their cells'.
     let own: Vec<bool> = cols.iter().map(|c| c.dxa == 0.0 && c.pct == 0.0 && c.max == 0.0).collect();
     loop {
@@ -2196,7 +2231,11 @@ fn autofit_columns(
         share(cols, cell.pct, |c| c.pct == 0.0, |c| &mut c.pct);
         // Words that need more than the columns would take spread over them by what each needs and
         // would take together (measured in Word).
-        if cell.min > cols.iter().map(ColWidth::pref).sum() {
+        if cols.iter().all(|c| c.pct > 0.0) {
+            // (Over columns in percent, by those.)
+            let of: f32 = cols.iter().map(|c| c.pct).sum();
+            cols.iter_mut().for_each(|c| c.min = c.min.max(cell.min * c.pct / of));
+        } else if cell.min > cols.iter().map(ColWidth::pref).sum() {
             let of: f32 = cols.iter().map(|c| c.min + c.pref()).sum();
             for c in cols.iter_mut() {
                 c.min = c.min.max(cell.min * (c.min + c.pref()) / of.max(0.01));

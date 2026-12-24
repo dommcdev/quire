@@ -406,6 +406,8 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
+    /// Nothing but an embedded (OLE) object, and spaces after it.
+    pub(crate) embedded: bool,
     /// The outlines of letters with soft effects, by where they start in the text, from their left
     /// edge on the baseline.
     pub(crate) outlines: rustc_hash::FxHashMap<u32, Vec<Vec<[f32; 2]>>>,
@@ -794,8 +796,12 @@ impl Shaper {
                     let size = style.size;
                     (intern(style), size)
                 });
-                // Arial and Calibri have no word joiner: Word takes Segoe UI Symbol's, whose lines are higher.
-                let joiner = (para.text[r.clone()].contains('\u{2060}') && (self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito"))).then(|| {
+                // Word takes many symbols from Segoe UI Symbol, whose lines are higher, for any other
+                // font but East Asian ones, Aptos and symbol fonts, and for Arial and Calibri the word joiner.
+                let joins = self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito");
+                let own = st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)));
+                let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
+                let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
                 let latin = intern(st);
@@ -820,10 +826,10 @@ impl Shaper {
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
                         current
-                    } else if let ('\u{2060}', Some(joiner)) = (ch, joiner) {
-                        (joiner, size)
                     } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
+                    } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
+                        (symbols, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
@@ -1113,7 +1119,7 @@ impl Shaper {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
                 for (i, c) in text[r.clone()].char_indices() {
-                    if private_box(st.metrics, st.family, c).is_some() {
+                    if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) {
                         shape_text.replace_range(r.start + i..r.start + i + c.len_utf8(), "■");
                     }
                 }
@@ -1187,8 +1193,9 @@ impl Shaper {
                             outlines.insert(r.start as u32, paths);
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
-                        let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
+                        let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
+                        let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) && !boxed { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -1263,7 +1270,7 @@ impl Shaper {
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
             let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
-            let missing = private_box(st.metrics, st.family, ch);
+            let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
             let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
@@ -1500,10 +1507,13 @@ impl Shaper {
         }
         let mark = &styles[mark_style as usize];
         let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
+        let object = |o: &Inline| matches!(o, Inline::Image(i) if i.anchor.is_none() && i.source_xml.as_deref().is_some_and(|x| x.contains("OLEObject")));
+        let embedded = para.objects.first().is_some_and(object) && text.strip_prefix(OBJ).is_some_and(|t| t.trim_matches(' ').is_empty());
         Shaped {
             mark_width,
             upright: self.upright,
             joins,
+            embedded,
             join_spacing,
             text,
             clusters,
@@ -1560,8 +1570,8 @@ impl Shaper {
             return out;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1584,12 +1594,18 @@ impl Shaper {
                         continue;
                     }
                     let r = char_range(text, r);
-                    // (Nor does what joins letters to those beside the text.)
-                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" {
+                    // (Nor does what joins letters to those beside the text, or a soft hyphen.)
+                    if (r.start == 0 || r.end == text.len()) && &text[r.clone()] == "\u{200D}" || text[r.clone()].starts_with(SOFT_HYPHEN) {
                         continue;
                     }
                     let before = glyphs.len();
                     let over = own_advance(st, text, &r);
+                    // (A blank separator has no glyph, but its room.)
+                    let blank = private_box(st.metrics, st.family, '\u{2028}');
+                    if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(is_separator) && blank.as_ref().is_none_or(|m| m.line == 0.0)) {
+                        x += blank.map_or(em, |m| m.adv) * run.font_size() + st.letter_spacing;
+                        continue;
+                    }
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
@@ -1646,8 +1662,8 @@ impl Shaper {
             return 0.0;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -2188,10 +2204,16 @@ fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
     word_features(st.kern, uses_ligatures(st))
 }
 
-/// Arabic isn't written without its ligatures (lam and alef).
+/// Arabic isn't written without its ligatures (lam and alef: older versions of Courier New have more
+/// than Word's, measured in Word).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
+    let few = st.metrics.unwrap_or(st.family).eq_ignore_ascii_case("courier new");
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
-        b.push(StyleProperty::FontFeatures(word_features(st.kern, true)), range.start + at..range.start + at + part.len());
+        let at = range.start + at;
+        let alef = |c| matches!(c, 'ا' | 'أ' | 'إ' | 'آ');
+        let allah = || [0, 2, 4].iter().any(|k| at.checked_sub(*k).and_then(|at| text.get(at..)).is_some_and(|t| t.starts_with("لله")));
+        let joins = !few || part.starts_with(alef) || part == "ل" && text[at + part.len()..].starts_with(alef) || allah();
+        b.push(StyleProperty::FontFeatures(word_features(st.kern, joins)), at..at + part.len());
     }
 }
 
@@ -2243,6 +2265,10 @@ fn nb_hyphens(s: &mut String) {
     if s.contains('\u{2011}') {
         *s = s.replace('\u{2011}', "-\u{AD}");
     }
+    // Arabic letters don't join across a soft hyphen (measured in Word), as they'd not across a space.
+    if s.contains(SOFT_HYPHEN) && s.contains(is_arabic) {
+        *s = s.replace(SOFT_HYPHEN, "\u{A0}");
+    }
     if s.contains(is_separator) {
         *s = s.replace(is_separator, "\u{200B}");
     }
@@ -2282,13 +2308,13 @@ impl DrawStyle {
 }
 
 fn is_private(c: char) -> bool {
-    ('\u{E000}'..='\u{F8FF}').contains(&c)
+    ('\u{E000}'..='\u{F8FF}').contains(&c) || is_separator(c)
 }
 
 /// Private-use characters that are drawn as a box are one of the same bytes, with an outline.
 fn private_boxes(s: &mut String, st: &DrawStyle) {
     if s.contains(is_private) {
-        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some() { '■' } else { c }).collect();
+        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) { '■' } else { c }).collect();
     }
 }
 
@@ -2678,6 +2704,16 @@ fn script_of(ch: char) -> Script {
         '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
         _ => Script::Other,
     }
+}
+
+/// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
+/// of which have it (measured in Word).
+fn is_segoe_symbol(ch: char) -> bool {
+    matches!(ch, '\u{232B}'..='\u{232F}' | '\u{23D0}'..='\u{23DB}' | '\u{23E1}'..='\u{244A}' | '\u{24B6}'..='\u{24CF}' | '\u{24F5}'..='\u{24FE}'
+        | '\u{254C}'..='\u{254F}' | '\u{256D}'..='\u{257F}' | '\u{2582}' | '\u{2583}' | '\u{2585}'..='\u{2587}' | '\u{2589}'..='\u{258B}' | '\u{258D}'..='\u{258F}' | '\u{2594}'..='\u{259F}'
+        | '\u{2600}'..='\u{2639}' | '\u{263D}'..='\u{263F}' | '\u{2641}' | '\u{2643}'..='\u{265F}' | '\u{2661}' | '\u{2662}' | '\u{2664}' | '\u{2667}'..='\u{2669}' | '\u{266C}'..='\u{266E}' | '\u{2670}'..='\u{26FF}'
+        | '\u{2701}'..='\u{2775}' | '\u{2780}'..='\u{27BE}'
+        | '\u{2B00}'..='\u{2B03}' | '\u{2B05}' | '\u{2B08}'..='\u{2B0B}' | '\u{2B0E}'..='\u{2B19}' | '\u{2B1D}'..='\u{2B73}' | '\u{2B76}'..='\u{2B95}' | '\u{2B97}'..='\u{2BFF}')
 }
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and

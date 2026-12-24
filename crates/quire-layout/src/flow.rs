@@ -5854,6 +5854,17 @@ impl<'a> Paginator<'a> {
         self.y += join.bottom_pad;
         self.prev = Some(Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, boxed: Some(ParaBox::of(&g)), list: pl.label.as_ref().map(|l| l.0.list), after_auto: g.after_auto });
         self.pending_after = g.after;
+        // Before Word 2013 the mark of a section's end after a line break takes no room, as an empty
+        // paragraph's doesn't: the next section starts at the break's end (measured in Word).
+        if para.section.is_some()
+            && self.next_continuous
+            && legacy(doc)
+            && para.text.ends_with('\n')
+            && let Some(l) = pl.lines.last().filter(|l| l.clusters.is_empty())
+        {
+            self.y -= l.height;
+            self.pending_after = 0.0;
+        }
     }
 
     fn place_table(&mut self, eng: &mut Engine, t: &Table, path: Path, counter: &mut Counter) {
@@ -5970,15 +5981,16 @@ impl<'a> Paginator<'a> {
         let first_body = tl.rows.get(header_count);
         let cell_depth = path.len() + 1;
         // At the start of an inline table Word keeps the headers with the first placeable
-        // part of the body, if they can fit together in a fresh column.
-        let mut start_h = header_h;
+        // part of the body, if they can fit together in a fresh column. Before Word 2013 they
+        // part as other rows do (measured in Word).
+        let mut start_h = if inline_header && legacy(doc) { 0.0 } else { header_h };
         if inline_header && let Some(row) = first_body {
             let first_h = table_row_min_height(doc, row, &t.rows[header_count].props, cell_depth);
             // Rows kept together move on however tall they are, from Word 2013 on with the
             // headers over them (measured in Word).
             if path.len() == 1 && !long_chain && (tl.rows[0].kept || !legacy(doc) && row.kept) {
                 start_h = self.rows_need(eng, t, &tl, 0, path[0] as usize);
-            } else if header_h + first_h <= page_h + EPS {
+            } else if !legacy(doc) && header_h + first_h <= page_h + EPS {
                 start_h += first_h;
             }
         }
@@ -6117,7 +6129,7 @@ impl<'a> Paginator<'a> {
                     extra = notes_h(self, eng);
                     header_omitted = repeat_header(self, ri, min_h, extra);
                     self.go_on_held(&mut held, self.col_x + tx.get(), self.y);
-                    if ri > 0 && self.y == seg_top && let Some(r) = row.opening(doc) {
+                    if ri > 0 && let Some(r) = if self.y == seg_top { row.opening(doc) } else { row.under_header(doc) } {
                         opened = r;
                         row = &opened;
                     }
