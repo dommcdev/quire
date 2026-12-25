@@ -5474,15 +5474,18 @@ impl<'a> Paginator<'a> {
             ids.extend((0..n).flat_map(|i| Self::line_footnotes(&current, text, i)));
             if let (Some(Block::Table(t)), Some(i)) = (block, index) {
                 // The start of a table is kept too (measured in Word).
-                let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), None);
+                let tl = crate::table::layout_table(eng, doc, t, Story::Body, &Path::from_slice(&[i as u32]), self.col_w, &mut counter.clone(), None, Some(&self.frame()), g.style.clone());
+                let after = if g.contextual && g.style == first_style(doc, block) { 0.0 } else { g.after };
                 let need = self.rows_need(eng, t, &tl, 0, i);
-                return if y + g.after + need > self.bottom - self.notes_need(eng, &ids) + EPS && (need <= self.bottom - self.top + EPS || t.props.float.is_none() && tl.rows.first().is_some_and(|r| r.kept)) { fails(splits) } else { Kept::Stays };
+                return if y + after + need > self.bottom - self.notes_need(eng, &ids) + EPS && (need <= self.bottom - self.top + EPS || t.props.float.is_none() && tl.rows.first().is_some_and(|r| r.kept)) { fails(splits) } else { Kept::Stays };
             }
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
             // (The space before a line that is only a break needs no room: measured in Word.)
             let bare = !nl.lines.is_empty() && only_break(&nl, 0);
-            y += if bare { g.after } else { nl.geom.before.max(g.after) };
+            // Fit the same contextual gap that placement will leave between the paragraphs.
+            let prev = Prev { style: g.style.clone(), contextual: g.contextual, after: g.after, ..Default::default() };
+            y += if bare { g.after } else { gap_before(Some(&prev), &nl) };
             // Its own objects may leave its first line no room above the page's end.
             if let (Some(i), Some(line)) = (index, nl.lines.first()) {
                 let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
