@@ -341,6 +341,8 @@ pub struct TableOut {
     pub rtl: bool,
     pub rows: Vec<RowOut>,
     pub align: Option<Align>,
+    /// Whether its columns fit what's in them, with no width set for the whole.
+    pub fits: bool,
     /// How far its outer borders stand out at the left and right.
     pub around: [f32; 2],
     /// How far the table may stand out of the room for it at either side: before Word 2013 it's
@@ -1577,7 +1579,7 @@ fn layout_table_inner(
             _ => Some(Align::Right),
         };
     }
-    TableOut { x, rtl, float, float_shift, align, around, over, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
+    TableOut { x, rtl, float, float_shift, align, around, over, fits: !t.props.fixed_layout && !matches!(t.props.width.kind, WidthType::Dxa | WidthType::Pct if t.props.width.w > 0), rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split
