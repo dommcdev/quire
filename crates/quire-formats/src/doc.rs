@@ -151,6 +151,7 @@ fn decode_brc_type(ty: u8) -> BorderStyle {
         26 => BorderStyle::Outset,
         27 => BorderStyle::Inset,
         0x44 => BorderStyle::Balloons3Colors,
+        0x70 => BorderStyle::CrossStitch,
         0xC8 => BorderStyle::StarsShadowed,
         6 => BorderStyle::Dotted,
         7 | 8 | 9 | 22 | 23 => BorderStyle::Dashed,
