@@ -1997,9 +1997,10 @@ impl Reader<'_> {
                 let known = ["w:trHeight", "w:cantSplit", "w:ins", "w:del", "w:tblHeader"];
                 rp.extra = trpr.extra_children(&known[..if rp.header { 5 } else { 4 }]);
             }
-            let mut cells = Vec::new();
+            let mut cells: Vec<Cell> = Vec::new();
             let mut tc_els = Vec::new();
             collect_wrapped(self.pkg, &tr, "w:tc", &mut tc_els);
+            let mut merging = false;
             for (tc, cell_sdt) in tc_els {
                 let mut cp = CellProps { grid_span: 1, sdt: cell_sdt, ..Default::default() };
                 if let Some(tcpr) = tc.child("w:tcPr") {
@@ -2034,8 +2035,27 @@ impl Reader<'_> {
                             _ => {}
                         }
                     }
-                    cp.extra = self.with_shading(tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]), tcpr);
+                    cp.extra = self.with_shading(tcpr.extra_children(&["w:tcW", "w:gridSpan", "w:hMerge", "w:vMerge", "w:tcBorders", "w:shd", "w:vAlign", "w:textDirection", "w:tcMar"]), tcpr);
                 }
+                // `w:hMerge`: a restart spans the "continue" cells right after it. It keeps its own width,
+                // margins and shading, and gets the last one's right border; the rest of theirs, contents
+                // too, is dropped. With no restart before it, "continue" does nothing (measured in Word,
+                // modes 11 to 15).
+                let h_merge = tc.child("w:tcPr").and_then(|p| p.child("w:hMerge")).map(|m| m.val() == Some("restart"));
+                if merging
+                    && h_merge == Some(false)
+                    && let Some(start) = cells.last_mut()
+                {
+                    start.props.grid_span = (start.props.grid_span + cp.grid_span).min(63);
+                    start.props.borders.right = cp.borders.right;
+                    if let Some(w) = cp.sdt {
+                        let own = Arc::make_mut(start.props.sdt.get_or_insert_with(Default::default));
+                        own.open.extend(w.open.iter().cloned());
+                        own.close = own.close.saturating_add(w.close);
+                    }
+                    continue;
+                }
+                merging = h_merge == Some(true);
                 let mut blocks = Vec::new();
                 self.read_blocks(&tc, &mut blocks, fields, false);
                 if !matches!(blocks.last(), Some(Block::Para(_))) {
