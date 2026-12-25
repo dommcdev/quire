@@ -1050,7 +1050,37 @@ pub fn export_pages(doc: &Doc, layout: &DocLayout, engine: &mut Engine, pages: O
         if let Some(bg) = doc.settings.print_page_color() {
             fill_rect(&mut s, 0.0, 0.0, page.w, page.h, bg);
         }
-        ctx.items(&mut s, &page.hf_items);
+        // Word prints the page tiles as one upright PDF pattern, one unit per
+        // pixel. Drawing images separately rounds every edge independently.
+        let mut header = page.hf_items.as_slice();
+        if let Some(Item::Image { media, w, h, src: None, .. }) = header.first()
+            && doc.settings.background_tile.as_ref().is_some_and(|(name, _, _)| name == media)
+            && let Some(img) = ctx.image(media)
+            && let Some(rect) = Rect::from_xywh(0.0, 0.0, page.w, page.h)
+        {
+            let (cols, rows) = img.size();
+            let (width, height) = (cols as f32, rows as f32);
+            if let Some(size) = Size::from_wh(width, height) {
+                let mut builder = s.stream_builder();
+                let mut one = builder.surface();
+                one.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, height));
+                one.draw_image(img, size);
+                one.pop();
+                one.finish();
+                let transform = Transform::from_row(w / width, 0.0, 0.0, -h / height, 0.0, 0.0);
+                let pattern = krilla::paint::Pattern { stream: builder.finish(), transform, width, height };
+                let mut pb = PathBuilder::new();
+                pb.push_rect(rect);
+                if let Some(path) = pb.finish() {
+                    s.set_fill(Some(Fill { paint: pattern.into(), ..Default::default() }));
+                    s.set_stroke(None);
+                    s.draw_path(&path);
+                    let n = header.iter().take_while(|it| matches!(it, Item::Image { media: m, src: None, .. } if m == media)).count();
+                    header = &header[n..];
+                }
+            }
+        }
+        ctx.items(&mut s, header);
         if page.vertical {
             s.push_transform(&Transform::from_translate(page.w, 0.0));
             s.push_transform(&Transform::from_rotate(90.0));
