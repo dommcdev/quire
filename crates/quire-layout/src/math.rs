@@ -388,7 +388,7 @@ pub(crate) struct MathCx<'a> {
     /// The upright math font and the size of the paragraph's text.
     pub family: &'static str,
     pub base: DrawStyle,
-    /// Paragraph font size before `explicit_run_size` overrides `base.size` (used by OMML
+    /// Paragraph font size before the first run overrides `base.size` (used by OMML
     /// constructs like `m:groupChr` / `m:limUpp` / `m:limLow` when `m:ctrlPr` omits `w:sz`).
     pub para_size: f32,
     /// The colour of what doesn't have its own.
@@ -628,7 +628,7 @@ impl MathCx<'_> {
             if text.trim().is_empty() {
                 return self.text(text, size, false, bold);
             }
-            let gap = if reduced { 0.0 } else { space(self.prev, Class::Ord) * size };
+            let gap = if reduced { 0.0 } else { space(self.prev, Class::Ord) * self.base.size };
             self.prev = Class::Ord;
             let mut out = MathBox::default();
             let b = self.text(text, size, false, bold);
@@ -679,7 +679,7 @@ impl MathCx<'_> {
                 kind = Class::Ord;
             }
             let kind = resolve(self.prev, kind, next());
-            let gap = if reduced { 0.0 } else { space(self.prev, kind) * size };
+            let gap = if reduced { 0.0 } else { space(self.prev, kind) * self.base.size };
             let c = match c {
                 '-' | '–' | '—' => '−',
                 '*' => '∗',
@@ -714,7 +714,7 @@ impl MathCx<'_> {
         let b = self.node(n, size);
         let kind = if b.tall { Class::Inner } else { structure(n) };
         (self.prev, self.next) = around;
-        let gap = if size < self.base.size { 0.0 } else { space(self.prev, kind) * size };
+        let gap = if size < self.base.size { 0.0 } else { space(self.prev, kind) * self.base.size };
         self.prev = if b.after_root { Class::Inner } else { kind };
         out.push_right(b, gap);
     }
@@ -1859,14 +1859,9 @@ fn fence(ch: &str, need: f32) -> (f32, Option<f32>) {
     (need.max(least), Some(width))
 }
 
-/// The size (pt) of the first run in `n` whose `w:rPr` sets one.
-fn explicit_run_size(n: &Node) -> Option<f32> {
-    if n.name == "m:r"
-        && let Some(size) = run_size(n)
-    {
-        return Some(size);
-    }
-    n.children.iter().find_map(explicit_run_size)
+/// The first math run, including one that inherits its size.
+fn first_run(n: &Node) -> Option<&Node> {
+    if n.name == "m:r" { Some(n) } else { n.children.iter().find_map(first_run) }
 }
 
 fn run_size(run: &Node) -> Option<f32> {
@@ -1893,11 +1888,11 @@ pub(crate) fn layout(shaper: &mut Shaper, xml: &str, base: &DrawStyle, displayed
     });
     let ends = (before, after.map_or(Class::Edge, |n| first_class(&n.children)));
     let family = shaper.fonts.resolve("Cambria Math");
-    // An equation's structure is set at the size of its runs (Word: the first run's `w:sz`), not
-    // the paragraph's, when they say so.
+    // Operator gaps throughout the equation use the first run’s size, even when it
+    // inherits the paragraph size and later runs set their own (measured in Word).
     let para_size = base.size;
     let mut base = base.clone();
-    if let Some(size) = explicit_run_size(&root) {
+    if let Some(size) = first_run(&root).and_then(run_size) {
         base.size = size;
         base.line_size = size;
     }
