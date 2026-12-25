@@ -1,8 +1,10 @@
 //! The space after that contextual spacing leaves out still takes from the next paragraph's space
-//! before. Measured in Word.
+//! before; and what lines and table rows keep clear of around tight objects. Measured in Word.
 use quire_layout::{DocLayout, Engine, Item};
 use quire_model::*;
 use std::sync::Arc;
+
+const RECT: [(i32, i32); 5] = [(0, 0), (0, 21600), (21600, 21600), (21600, 0), (0, 0)];
 
 fn layout(mode: u8, body: Vec<Block>) -> DocLayout {
     let mut d = Document { body, ..Default::default() };
@@ -26,6 +28,13 @@ fn para(text: &str, before: i32, after: i32, contextual: bool) -> Paragraph {
     p
 }
 
+/// A 100pt high object with a tight or square wrap `y` points below its paragraph.
+fn object(p: &mut Paragraph, wrap: Wrap, y: i64, width: i64) {
+    let anchor = Anchor { wrap, y: y * 12_700, dist: [0; 4], layout_in_cell: false, wrap_polygon: (wrap == Wrap::Tight).then(|| RECT.to_vec()), ..Default::default() };
+    let image = Image { media: "x.png".into(), cx: width * 12_700, cy: 1_270_000, alt: None, crop: [0.0; 4], adjust: Default::default(), anchor: Some(anchor), source_xml: None };
+    p.insert_object(0, Inline::Image(image), &Arc::default());
+}
+
 #[test]
 fn space_left_out_takes_from_the_space_before() {
     for mode in [11, 15] {
@@ -33,6 +42,77 @@ fn space_left_out_takes_from_the_space_before() {
             let l = layout(mode, vec![Block::para(para("r1", 0, after, first)), Block::para(para("r2", before, 0, second))]);
             assert_eq!(tops(&l), [0.0, 12.0 + gap], "{mode} {first} {second} {before} {after}");
         }
+    }
+}
+
+#[test]
+fn space_after_may_run_into_a_tight_object() {
+    for (wrap, second) in [(Wrap::Tight, 18.0), (Wrap::Square, 132.0)] {
+        // The object is 2pt below the second line, which has 6pt of space after.
+        let mut first = para("r1", 0, 6, false);
+        object(&mut first, wrap, 32, 468);
+        let l = layout(11, vec![Block::para(first), Block::para(para("r2", 0, 6, false))]);
+        assert_eq!(tops(&l)[1], second, "{wrap:?}");
+    }
+}
+
+#[test]
+fn rows_go_below_tight_objects_of_their_own() {
+    // Three rows of 20pt, the second with the object `y` points down.
+    let at = |y, width| {
+        let mut t = Table::new(3, 1, width, Arc::default());
+        t.props.fixed_layout = true;
+        for (i, row) in t.rows.iter_mut().enumerate() {
+            row.props.height = Some((400, HeightRule::Exact));
+            row.cells[0].props.width = TblWidth { w: width, kind: WidthType::Dxa };
+            let mut p = para(&format!("r{i}"), 0, 0, false);
+            if i == 1 {
+                object(&mut p, Wrap::Tight, y, 90);
+            }
+            row.cells[0].blocks = vec![Block::para(p)];
+        }
+        tops(&layout(11, vec![Block::Table(Arc::new(t))]))
+    };
+    // Only one that starts above its row pushes that on.
+    assert_eq!(at(3, 9000), [0.0, 20.0, 123.0]);
+    assert_eq!(at(-3, 9000), [0.0, 117.0, 137.0]);
+    // It's the other way round in a table wider than its column.
+    assert_eq!(at(3, 9600), [0.0, 123.0, 143.0]);
+}
+
+#[test]
+fn text_and_tables_go_on_the_sides_that_are_open() {
+    // How far right the text after a 100pt wide object at `x` is, beside it.
+    let at = |mode, wrap, side, x: i64, table: bool| {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, wrap, 0, 100);
+        let Inline::Image(i) = &mut p.objects[0] else { unreachable!() };
+        let a = i.anchor.as_mut().unwrap();
+        (a.x, a.wrap_side) = (x * 12_700, side);
+        let after = if table {
+            let mut t = Table::new(1, 1, 2000, Arc::default());
+            t.props.fixed_layout = true;
+            t.rows[0].cells[0].props.width = TblWidth { w: 2000, kind: WidthType::Dxa };
+            t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+            Block::Table(Arc::new(t))
+        } else {
+            Block::para(para("r1", 0, 0, false))
+        };
+        let l = layout(mode, vec![Block::para(p), after]);
+        let item = l.pages[0].items.iter().filter_map(|it| if let Item::Para(p) = it { Some(p) } else { None }).last().unwrap();
+        (item.x + item.layout.lines[0].left - 72.0 > (x + 99) as f32, item.oy + item.layout.lines[0].top + item.layout.lines[0].gap > 150.0)
+    };
+    let (beside, right, below) = ((false, false), (true, false), (false, true));
+    // No room on the left: before Word 2013 it's on the right of square ones.
+    assert_eq!(at(11, Wrap::Square, WrapSide::Left, 0, false), right);
+    assert_eq!(at(11, Wrap::Tight, WrapSide::Left, 0, false), below);
+    assert_eq!(at(15, Wrap::Square, WrapSide::Left, 0, false), below);
+    // Tables have a side too.
+    for mode in [11, 15] {
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Left, 200, true), beside);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Right, 200, true), right);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Left, 60, true), below);
+        assert_eq!(at(mode, Wrap::Square, WrapSide::Largest, 150, true), right);
     }
 }
 
@@ -45,6 +125,18 @@ fn a_setting_keeps_contextual_spacing_out_of_tables() {
         let st = Arc::make_mut(&mut d.settings);
         (st.compat_mode, st.space_same_style_in_table, st.do_not_use_html_auto_spacing) = (mode, allow, false);
         assert_eq!(tops(&Engine::new().layout(&d)), [0.0, second], "{mode} {allow}");
+    }
+}
+
+#[test]
+fn tight_objects_below_the_top_of_a_table_do_not_move_it() {
+    for (mode, y, moved) in [(11, 16, false), (15, 16, true)] {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, Wrap::Tight, y, 468);
+        let mut t = Table::new(1, 1, 5000, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+        let l = layout(mode, vec![Block::para(p), Block::Table(Arc::new(t))]);
+        assert_eq!(tops(&l)[1] > 50.0, moved, "{mode} {y}");
     }
 }
 
