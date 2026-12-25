@@ -2591,7 +2591,11 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[Obj
     };
     let letters = text.contains(is_separator).then(|| text.replace(is_separator, "\u{1E8B}"));
     let text = letters.as_deref().unwrap_or(text);
-    let mut opps: Vec<usize> = unicode_linebreak::linebreaks(text)
+    // Beside CJK text Word breaks before opening and after closing curly quotes,
+    // like corner brackets. Keep byte offsets and the original word_break filter.
+    let brackets = (text.contains(['“', '‘', '”', '’']) && text.contains(cjk))
+        .then(|| text.replace(['“', '‘'], "「").replace(['”', '’'], "」"));
+    let mut opps: Vec<usize> = unicode_linebreak::linebreaks(brackets.as_deref().unwrap_or(text))
         .filter(|(i, o)| *o == unicode_linebreak::BreakOpportunity::Allowed && word_break(*i))
         .map(|(i, _)| i)
         .collect();
