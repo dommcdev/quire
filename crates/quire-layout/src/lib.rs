@@ -7,6 +7,7 @@ mod east_asian_fonts;
 mod eq;
 pub mod fields;
 mod arabic_widths;
+mod art_border;
 mod font_kerns;
 pub mod fonts;
 mod bidi;
@@ -348,6 +349,7 @@ fn border_boxes(pl: &ParaLayout, li: usize) -> Vec<((f32, f32, f32, f32, Border)
 pub fn char_border_edges(pl: &ParaLayout, li: usize) -> Vec<(f32, f32, f32, f32, Rgb, BorderStyle)> {
     let mut out = Vec::new();
     for ((x, w, top, bottom, b), shadow) in border_boxes(pl, li) {
+        let b = b.off_page();
         let c = match b.color {
             Color::Rgb(c) => c,
             _ => Rgb::BLACK,

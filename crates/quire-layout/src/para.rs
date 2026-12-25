@@ -2011,7 +2011,8 @@ fn right_tab_segment(shaped: &Shaped, geom: &ParaGeom, from: usize, room: f32) -
     best.unwrap_or(full)
 }
 
-/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs). At a
+/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs). Spaces
+/// at its end don't count at a right or center tab, as at a line's end (measured in Word). At a
 /// decimal tab that's up to a point, or what follows a number: anything but digits and commas after
 /// its first digit, whatever the document's decimal symbol (measured in Word).
 fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign) -> f32 {
@@ -2019,6 +2020,7 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
         return 0.0;
     }
     let mut w = 0.0;
+    let mut trailing = 0.0;
     let mut number = false;
     for (k, c) in shaped.clusters.iter().enumerate().skip(from) {
         match c.kind {
@@ -2035,8 +2037,9 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
             number |= ch.is_ascii_digit();
         }
         w += c.adv;
+        trailing = if c.kind == Kind::Space && align != TabAlign::Decimal { trailing + c.adv } else { 0.0 };
     }
-    w
+    w - trailing
 }
 
 /// The widths a column needs for the widest word of a paragraph and for its text without wrapping,
