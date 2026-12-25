@@ -143,6 +143,7 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     if let Some(w) = u16::try_from(ch as u32).ok().and_then(|c| crate::greek_cyrillic::width(key?, bold, italic, c)) {
         return Some(w as f32 / em);
     }
+    let key = key.map(|k| if crate::greek_cyrillic::takes_from_cambria(k, ch) { "cambria" } else { k });
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
         ("cambria", true, false) => &cambria::BOLD,
