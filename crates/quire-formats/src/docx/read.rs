@@ -632,7 +632,7 @@ struct NestedField {
 /// Whether Word sets a new result of this field like its instruction: it works the field out again
 /// when it prints, and nothing (`\* MERGEFORMAT`) says to keep the formatting of the last result
 /// (measured in Word). A `REF` has the formatting of what it refers to.
-fn formats_by_instr(instr: &str) -> bool {
+pub(crate) fn formats_by_instr(instr: &str) -> bool {
     let instr = instr.trim().to_ascii_uppercase();
     let cmd = instr.split_whitespace().next().unwrap_or("");
     matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF") && !instr.contains("MERGEFORMAT")

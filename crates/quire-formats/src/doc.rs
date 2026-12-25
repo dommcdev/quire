@@ -1249,21 +1249,22 @@ fn read_lists(table: &[u8], fc_lst: u32, lcb_lst: u32, fc_lfo: u32, lcb_lfo: u32
     num
 }
 
-/// The CPs of the text the bookmark `name` is around.
-fn bookmark(table: &[u8], names: (u32, u32), starts: (u32, u32), ends: (u32, u32), name: &str) -> Option<std::ops::Range<usize>> {
+/// The bookmarks: their names and the CPs of the text they're around.
+fn bookmarks(table: &[u8], names: (u32, u32), starts: (u32, u32), ends: (u32, u32)) -> Vec<(String, std::ops::Range<usize>)> {
     let part = |(fc, lcb): (u32, u32)| table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
     let (b, starts, ends) = (part(names), part(starts), part(ends));
     let n = u16_at(b, 2) as usize;
     let mut o = 6;
+    let mut out = Vec::new();
     for k in 0..n {
         let len = u16_at(b, o) as usize;
-        if len == name.len() && name.bytes().enumerate().all(|(i, c)| u16_at(b, o + 2 + 2 * i) == c as u16) {
-            let end = u16_at(starts, 4 * (n + 1) + 4 * k) as usize;
-            return Some(u32_at(starts, 4 * k) as usize..u32_at(ends, 4 * end) as usize);
-        }
+        let Some(name) = b.get(o + 2..o + 2 + 2 * len) else { break };
+        let name = char::decode_utf16(name.chunks_exact(2).map(|c| u16_at(c, 0))).map(|c| c.unwrap_or('\u{FFFD}')).collect();
+        let end = u16_at(starts, 4 * (n + 1) + 4 * k) as usize;
+        out.push((name, u32_at(starts, 4 * k) as usize..u32_at(ends, 4 * end) as usize));
         o += 2 + 2 * len;
     }
-    None
+    out
 }
 
 /// Gives the picture bullets of lists their pictures, characters in the bookmark `_PictureBullets`.
@@ -1338,6 +1339,8 @@ struct Ctx<'a> {
     fonts: Vec<String>,
     styles: Vec<Option<StyleDef>>,
     style_ids: Vec<Option<String>>,
+    /// Where bookmarks start and end, by CP and number.
+    marks: std::collections::BTreeMap<(usize, usize), MarkerKind>,
     footnote_refs: HashMap<u32, u32>,
     /// The marks of footnotes that have their own instead of a number.
     footnote_marks: std::cell::RefCell<HashMap<u32, Arc<str>>>,
@@ -1966,6 +1969,10 @@ impl Ctx<'_> {
         let mut form: Option<Arc<str>> = None;
         // A PAGE/NUMPAGES or form field: its result is skipped and a live field inserted at the end.
         let mut live_field: Option<(FieldKind, Arc<CharProps>)> = None;
+        // The instruction of each open field, with its look, and of a PAGEREF, also one in a table of
+        // contents, the result, which Word works out again when it prints.
+        let mut codes: Vec<(String, Option<CharProps>)> = Vec::new();
+        let mut page_ref: Option<(usize, String, Option<CharProps>)> = None;
         let mut buf = String::new();
         let mut cur: Option<CharProps> = None;
         let flush = |p: &mut Paragraph, buf: &mut String, cur: &Option<CharProps>| {
@@ -1975,10 +1982,24 @@ impl Ctx<'_> {
                 buf.clear();
             }
         };
-        for cp in a..b {
+        for cp in a..=b {
+            let marks = self.marks.range((cp, 0)..(cp + 1, 0));
+            for (_, kind) in marks {
+                flush(&mut p, &mut buf, &cur);
+                p.markers.push(Marker { at: p.len() as u32, kind: kind.clone() });
+            }
+            if cp == b {
+                // (A field that ends in another paragraph keeps its text.)
+                if let Some((_, result, props)) = page_ref.take() {
+                    flush(&mut p, &mut buf, &cur);
+                    p.insert_str(p.len(), &result, &Arc::new(props.unwrap_or_default()));
+                }
+                break;
+            }
             let Some(&(ch, fc)) = self.text.chars.get(cp) else { break };
             match ch {
                 0x13 => {
+                    codes.push(Default::default());
                     field_depth += 1;
                     in_instr.push(true);
                     if field_depth == 1 {
@@ -1991,6 +2012,10 @@ impl Ctx<'_> {
                 0x14 => {
                     if let Some(last) = in_instr.last_mut() {
                         *last = false;
+                    }
+                    let refers = codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF")));
+                    if refers && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
+                        page_ref = Some((codes.len(), String::new(), None));
                     }
                     if field_depth == 1 {
                         let mut it = instr.split_whitespace();
@@ -2014,6 +2039,25 @@ impl Ctx<'_> {
                 0x15 => {
                     field_depth = field_depth.saturating_sub(1);
                     let in_instr_only = in_instr.pop() == Some(true);
+                    let code = codes.pop();
+                    if let Some((_, result, props)) = page_ref.take_if(|r| r.0 == codes.len() + 1)
+                        && let Some((code, own)) = code
+                    {
+                        flush(&mut p, &mut buf, &cur);
+                        let own = own.filter(|_| crate::docx::formats_by_instr(&code));
+                        let mut props = own.or(props).unwrap_or_default();
+                        if let Some(l) = &link {
+                            props.link = Some(l.clone());
+                            props.style = Some("Hyperlink".into());
+                        }
+                        if props.rev.is_some() {
+                            // Tracked changes keep their text, as in DOCX.
+                            p.insert_str(p.len(), &result, &Arc::new(props));
+                        } else {
+                            let field = Field { kind: FieldKind::Other, instr: code.trim().into(), result: result.into(), form: None };
+                            p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));
+                        }
+                    }
                     if field_depth == 0 {
                         link = None;
                         if let Some(code) = eq.take().filter(|_| EqField::is_one(&instr)) {
@@ -2041,6 +2085,12 @@ impl Ctx<'_> {
                 _ => {}
             }
             if in_instr.iter().any(|&x| x) {
+                if let Some((code, look)) = codes.last_mut() {
+                    code.push(char::from_u32(ch as u32).unwrap_or(' '));
+                    if ch != 0x20 && look.is_none() {
+                        *look = Some(self.chp_at(fc, pap.istd));
+                    }
+                }
                 if field_depth == 1 {
                     if ch != 0x20 {
                         instr_props = Arc::new(self.chp_at(fc, pap.istd));
@@ -2059,6 +2109,11 @@ impl Ctx<'_> {
                 continue;
             }
             if live_field.is_some() {
+                continue;
+            }
+            if let Some((_, result, look)) = &mut page_ref {
+                result.extend(char::from_u32(ch as u32).filter(|c| !c.is_control()));
+                look.get_or_insert_with(|| self.chp_at(fc, pap.istd));
                 continue;
             }
             let mut props = self.chp_at(fc, pap.istd);
@@ -3026,8 +3081,20 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     xml_doc.settings = doc.settings.clone();
     xml_doc.styles = doc.styles.clone();
     xml_doc.numbering = doc.numbering.clone();
-    let ctx = Ctx { word97: u16_at(&word, fclcb_at - 2) <= 93, footnote_marks: Default::default(), text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, xml_doc };
-    if let Some(at) = bookmark(&table, fc(21), fc(22), fc(23), "_PictureBullets") {
+    let mut marks = std::collections::BTreeMap::new();
+    let mut bullets = None;
+    for (id, (name, at)) in bookmarks(&table, fc(21), fc(22), fc(23)).into_iter().enumerate() {
+        if name == "_PictureBullets" {
+            bullets = Some(at);
+        } else if at.start <= at.end && at.end < text.chars.len() {
+            let id = id as u32;
+            // (Each starts before it ends, also where that's the same place.)
+            marks.insert((at.start, 2 * id as usize), MarkerKind::BookmarkStart { id, name: name.into() });
+            marks.insert((at.end, 2 * id as usize + 1), MarkerKind::BookmarkEnd { id });
+        }
+    }
+    let ctx = Ctx { word97: u16_at(&word, fclcb_at - 2) <= 93, footnote_marks: Default::default(), text: &text, chpx: read_fkps(&word, &table, fc_chpx, lcb_chpx, false), papx: read_fkps(&word, &table, fc_papx, lcb_papx, true), fonts, styles: std_defs, style_ids, footnote_refs, endnote_refs, pics, authors: read_authors(&table, fc(51).0, fc(51).1), last_rev: RefCell::default(), txbx, marks, xml_doc };
+    if let Some(at) = bullets {
         picture_bullets(Arc::make_mut(&mut doc.numbering), &ctx, at);
     }
     // Headers and footers: after six document-wide separator stories come six per section (even
