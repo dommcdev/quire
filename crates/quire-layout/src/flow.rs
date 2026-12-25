@@ -3441,6 +3441,14 @@ impl<'a> Paginator<'a> {
         if self.balance.is_some() { line.height } else { line.fit_height() }
     }
 
+    /// Whether text wraps around something in the column from `y0` to `y1`, like a page number's frame
+    /// reaching up from the footer. Before Word 2013 there's no widow or orphan control when that's
+    /// where the lines before and after a page break are or would be (measured in Word).
+    fn blocked(&self, y0: f32, y1: f32) -> bool {
+        let (x0, x1) = (self.col_x, self.col_x + self.col_w);
+        legacy(self.doc) && self.excl.iter().any(|e| e.y0 < y1.min(self.bottom) && e.y1 > y0 && e.x0 < x1 && e.x1 > x0)
+    }
+
     /// Whether what's placed in the column so far passes its bottom.
     fn runs_over(&self) -> bool {
         self.y > self.bottom - self.footnote_h + EPS
@@ -5344,7 +5352,8 @@ impl<'a> Paginator<'a> {
                     // Orphan control keeps two lines together, unless the first ends in a
                     // page or column break and the second goes on anyway.
                     let first_breaks = pl.lines.first().is_some_and(|l| l.page_break_after || l.column_break_after);
-                    let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
+                    let blocked = pl.lines.len() > 1 && self.blocked(self.y + before, self.y + before + pl.lines[0].height + pl.lines[1].height);
+                    let k = if g.widow_control && !first_breaks && !blocked { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
             let page_h = self.bottom - self.top;
@@ -5656,7 +5665,8 @@ impl<'a> Paginator<'a> {
             }
             // Widow and orphan control.
             let broke_on_char = end > start && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after);
-            if end < n && g.widow_control && !broke_on_char && n >= 2 {
+            let blocked = end < n && end > start && self.blocked(yy - pl.lines[end - 1].height, yy + pl.lines[end].height);
+            if end < n && g.widow_control && !broke_on_char && n >= 2 && !blocked {
                 // A first line that sent a note on to the next page keeps the second line with it
                 // when that one's text fits (and it has no notes of its own) rather than moving
                 // the paragraph (Word).
