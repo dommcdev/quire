@@ -2128,6 +2128,27 @@ pub struct EmbeddedFont {
     pub data: Arc<[u8]>,
 }
 
+impl EmbeddedFont {
+    /// The font file with `family` as its only name, for font systems that go by the name in the file.
+    pub fn renamed(&self) -> Vec<u8> {
+        let mut out = self.data.to_vec();
+        let Some(entry) = out.get(12..).and_then(|t| t.chunks_exact(16).position(|e| e.starts_with(b"name"))) else { return out };
+        out.resize(out.len().next_multiple_of(4), 0);
+        let at = out.len();
+        let name: Vec<u8> = self.family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        // One record: Windows, Unicode, US English, family.
+        let head = [0, 1, 18, 3, 1, 0x409, 1, name.len() as u16, 0].map(u16::to_be_bytes);
+        out.extend(head.concat());
+        out.extend(name);
+        let len = out.len() - at;
+        for (i, v) in [at, len].into_iter().enumerate() {
+            let to = 12 + 16 * entry + 8 + 4 * i;
+            out[to..to + 4].copy_from_slice(&(v as u32).to_be_bytes());
+        }
+        out
+    }
+}
+
 /// What a font has letters for (`w:sig`): OpenType's bits for Unicode ranges and code pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FontSignature {

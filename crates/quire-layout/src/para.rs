@@ -1436,7 +1436,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 continue;
             }
             // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
-            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
+            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}'])
+                || matches!(c.kind, Kind::Object(o) if shaped.blank_fields.contains(&o));
             line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
             blanks = blanks.max(line_end);
             match c.kind {

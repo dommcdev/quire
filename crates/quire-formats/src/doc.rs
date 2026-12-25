@@ -15,7 +15,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use crate::Error;
+use crate::{Error, eot};
 use crate::officeart::{self, Blip};
 
 fn u8_at(b: &[u8], o: usize) -> u8 {
@@ -1114,6 +1114,13 @@ fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<FontName> {
     out
 }
 
+/// The fonts kept in the document (`SttbTtmbd`): where each one's data is, and which font it is.
+fn read_embedded_fonts(word: &[u8], table: &[u8], (fc, lcb): (u32, u32), fonts: &[FontName]) -> Vec<EmbeddedFont> {
+    let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let read = |e: &[u8]| Some(EmbeddedFont { family: fonts.get(u16_at(e, 4) as usize)?.name.as_str().into(), data: eot::font(word.get(u32_at(e, 0) as usize..)?)?.into() });
+    b.get(10..).unwrap_or(&[]).chunks_exact(12).take(u16_at(b, 2) as usize).filter_map(read).collect()
+}
+
 fn style_id(def: &StyleDef) -> String {
     match def.sti {
         0 => "Normal".into(),
@@ -2062,7 +2069,17 @@ impl Ctx<'_> {
                         *last = false;
                     }
                     let refers = codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF")));
-                    if refers && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
+                    // An unfilled text form field: its en spaces size their line, unlike the text's (measured in Word).
+                    let unfilled = || {
+                        let result = self.text.chars.get(cp + 1..b).unwrap_or_default();
+                        let blank = result.iter().take_while(|c| c.0 == 0x2002).count();
+                        let look = |c: &(u16, u32)| self.chp_at(c.1, pap.istd);
+                        codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("FORMTEXT")))
+                            && blank > 0
+                            && result.get(blank).is_some_and(|c| c.0 == 0x15)
+                            && result[1..blank].iter().all(|c| look(c) == look(&result[0]))
+                    };
+                    if (refers || unfilled()) && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
                         page_ref = Some((codes.len(), String::new(), None));
                     }
                     if field_depth == 1 {
@@ -2102,7 +2119,7 @@ impl Ctx<'_> {
                             // Tracked changes keep their text, as in DOCX.
                             p.insert_str(p.len(), &result, &Arc::new(props));
                         } else {
-                            let field = Field { kind: FieldKind::Other, instr: code.trim().into(), result: result.into(), form: None };
+                            let field = Field { kind: FieldKind::Other, instr: code.replace('\u{1}', "").trim().into(), result: result.into(), form: None };
                             p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));
                         }
                     }
@@ -3037,6 +3054,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.font_alts = Arc::new(font_table.iter().filter_map(|f| Some((f.name.as_str().into(), f.alt.as_deref()?.into()))).collect());
     doc.listed_fonts = Arc::new(font_table.iter().map(|f| ListedFont { name: f.name.as_str().into(), roman: f.roman, charset: f.charset }).collect());
     doc.font_signatures = Arc::new(font_table.iter().map(|f| (f.name.as_str().into(), f.signature)).collect());
+    doc.embedded_fonts = Arc::new(read_embedded_fonts(&word, &table, fc(61), &font_table));
     let mut settings = read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[]));
     // (Word 2002 and later have them.)
     if u16_at(&word, fclcb_at - 2) > 109 {
