@@ -807,11 +807,13 @@ impl Shaper {
                 // Word takes many symbols from Segoe UI Symbol, whose lines are higher, for any other
                 // font but East Asian ones, Aptos and symbol fonts, and for Arial and Calibri the word joiner.
                 let joins = self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito");
-                let own = st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)));
+                let own = has_own_symbols(&st);
                 let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
+                let lacked: Vec<char> = para.text[r.clone()].chars().filter(|&ch| self.takes_from_times(&st, ch)).collect();
+                let times = (!lacked.is_empty()).then(|| intern(self.times_style(&st)));
                 // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
                 if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
                     emoji.retain(|e| !r.contains(&e.start));
@@ -861,7 +863,9 @@ impl Shaper {
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
-                        complex.unwrap_or((latin, size))
+                        complex.unwrap_or_else(|| (times.filter(|_| lacked.contains(&ch)).unwrap_or(latin), size))
+                    } else if let Some(times) = times.filter(|_| lacked.contains(&ch)) {
+                        (times, size)
                     } else {
                         (latin, size)
                     };
@@ -2149,6 +2153,26 @@ impl Shaper {
         })
     }
 
+    /// Whether `ch` in `st` is one of the letters and signs Word takes from Times New Roman, line height
+    /// and all, for a font without it (measured in Word).
+    pub(crate) fn takes_from_times(&mut self, st: &DrawStyle, ch: char) -> bool {
+        if !is_times_symbol(ch) || has_own_symbols(st) || is_sans(st) && matches!(ch, '\u{2010}'..='\u{20CF}') {
+            return false;
+        }
+        let family = self.times_family(st);
+        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).is_none() && self.fonts.lacks(st.family, ch) && !self.fonts.lacks(family, ch)
+    }
+
+    fn times_family(&mut self, st: &DrawStyle) -> &'static str {
+        self.fonts.resolve(if is_sans(st) { "Arial" } else { "Times New Roman" })
+    }
+
+    /// `st` for the characters its font takes from Times New Roman.
+    pub(crate) fn times_style(&mut self, st: &DrawStyle) -> DrawStyle {
+        let family = self.times_family(st);
+        DrawStyle { family, metrics: self.fonts.metrics_key(family, family), ..st.clone() }
+    }
+
     /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
     /// font's ascent with its external leading and never its descent (measured).
     pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
@@ -2887,6 +2911,26 @@ fn is_segoe_symbol(ch: char) -> bool {
         | '\u{2600}'..='\u{2639}' | '\u{263D}'..='\u{263F}' | '\u{2641}' | '\u{2643}'..='\u{265F}' | '\u{2661}' | '\u{2662}' | '\u{2664}' | '\u{2667}'..='\u{2669}' | '\u{266C}'..='\u{266E}' | '\u{2670}'..='\u{26FF}'
         | '\u{2701}'..='\u{2775}' | '\u{2780}'..='\u{27BE}'
         | '\u{2B00}'..='\u{2B03}' | '\u{2B05}' | '\u{2B08}'..='\u{2B0B}' | '\u{2B0E}'..='\u{2B19}' | '\u{2B1D}'..='\u{2B73}' | '\u{2B76}'..='\u{2B95}' | '\u{2B97}'..='\u{2BFF}')
+}
+
+/// Whether `st`'s font has symbols of its own: East Asian ones, Aptos and symbol fonts.
+fn has_own_symbols(st: &DrawStyle) -> bool {
+    st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)))
+}
+
+/// Whether `st` is in Calibri or Verdana, which have their own punctuation and currency signs, and take
+/// the signs they lack from Arial instead of Times New Roman (measured in Word).
+fn is_sans(st: &DrawStyle) -> bool {
+    matches!(st.family, "Calibri" | "Carlito" | "Verdana") || matches!(st.metrics, Some("calibri" | "verdana"))
+}
+
+/// Whether Word draws `ch` from Times New Roman in fonts without it: Georgia and embedded ones
+/// (measured in Word). Greek, Cyrillic and most mathematical signs are Cambria's instead.
+fn is_times_symbol(ch: char) -> bool {
+    matches!(ch, '\u{5D0}'..='\u{5EA}' | '\u{2015}' | '\u{2017}' | '\u{201B}' | '\u{2020}' | '\u{2021}' | '\u{2030}' | '\u{2032}' | '\u{2033}' | '\u{203C}' | '\u{203E}' | '\u{2044}'
+        | '\u{20A3}' | '\u{20A4}' | '\u{20A7}' | '\u{20AA}' | '\u{20AB}' | '\u{2190}'..='\u{2195}' | '\u{21A8}' | '\u{2500}' | '\u{2550}'..='\u{256C}'
+        | '\u{2580}' | '\u{2584}' | '\u{2588}' | '\u{258C}' | '\u{2590}'..='\u{2593}' | '\u{25A0}' | '\u{25A1}' | '\u{25AA}'..='\u{25AC}' | '\u{25B2}' | '\u{25BA}' | '\u{25BC}' | '\u{25C4}'
+        | '\u{25CA}' | '\u{25CB}' | '\u{25CF}' | '\u{25D8}' | '\u{25D9}' | '\u{25E6}' | '\u{FB01}' | '\u{FB02}')
 }
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and
