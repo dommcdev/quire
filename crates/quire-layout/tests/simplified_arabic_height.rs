@@ -37,4 +37,40 @@ fn simplified_arabic_bold_has_a_deeper_descent() {
             assert!((height - step * 13.0 / 400.0).abs() < 0.01, "{height}");
         }
     }
+    // An RTL PAGE field in the footer uses the Latin font at the complex-script size.
+    // Word measures a single digit at 12.17 pt (Calibri 24), not 13.35 pt (Arial 24).
+    let props = Arc::new(CharProps {
+        fonts: Fonts {
+            cs: Some(FontRef::Name("Arial".into())),
+            ..Fonts::all("Calibri")
+        },
+        size: Some(24),
+        cs_size: Some(48),
+        rtl: Some(true),
+        ..Default::default()
+    });
+    let mut para = Paragraph::new("", Arc::default());
+    para.props.bidi = Some(true);
+    para.insert_object(
+        0,
+        Inline::Field(Field {
+            kind: FieldKind::Page,
+            instr: "PAGE".into(),
+            result: "1".into(),
+            form: None,
+        }),
+        &props,
+    );
+    let mut doc = Document::default();
+    Arc::make_mut(&mut doc.header_footers).push(HeaderFooter {
+        kind: HfKind::Footer,
+        blocks: vec![Block::para(para)],
+    });
+    Arc::make_mut(&mut doc.final_section).footers.default = Some(0);
+    let out = eng.layout(&doc);
+    let Item::Para(p) = &out.pages[0].hf_items[0] else {
+        panic!()
+    };
+    let digit = p.layout.shaped.clusters[0].adv;
+    assert!((digit - 12.17).abs() < 0.05, "{digit}");
 }
