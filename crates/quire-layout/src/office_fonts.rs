@@ -6,7 +6,7 @@ use std::sync::{LazyLock, OnceLock};
 /// A font a line: `name|ascent|descent|regular|bold|italic|bold italic`, heights in 2048ths (as
 /// measured in Word). A face holds two digits for each of `CHARS`, one more than its width in
 /// 2048ths or 0 where the font hasn't the character. An empty face has the widths of the regular
-/// one, and an empty bold italic those of the bold one.
+/// one, and an empty bold italic those of the bold one, or of the italic one if that's empty too.
 const TABLE: &str = include_str!("office_fonts.txt");
 
 const CHARS: [RangeInclusive<u16>; 26] = [
@@ -65,7 +65,8 @@ fn decode(line: &str) -> Metrics {
     let vertical = (height(), height());
     let face = |s: &str| widths(&CHARS, s);
     let mut faces: [Vec<(u16, u16)>; 4] = std::array::from_fn(|_| parts.next().map(face).unwrap_or_default());
-    for (i, like) in [(1, 0), (2, 0), (3, 1)] {
+    let slanted = if faces[1].is_empty() { 2 } else { 1 };
+    for (i, like) in [(3, slanted), (1, 0), (2, 0), (3, 1)] {
         if faces[i].is_empty() {
             faces[i] = faces[like].clone();
         }
