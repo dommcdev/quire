@@ -1374,6 +1374,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut math_asc = 0.0f32;
         let mut math_desc = 0.0f32;
         let mut obj_h = 0.0f32;
+        let mut obj_desc = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
         // of only whitespace takes its largest space or break (tabs never count), except a
         // paragraph's last line, which takes the paragraph mark's size.
@@ -1429,7 +1430,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             if let Kind::Object(o) = c.kind {
                 match shaped.objects.get(o as usize) {
                     Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
-                        obj_h = obj_h.max(*h);
+                        // w:position shifts the box about the text baseline. A lowered
+                        // picture shares descent with the text (measured in Word).
+                        let raise = shaped.styles[c.style as usize].raise;
+                        obj_h = obj_h.max(*h + raise);
+                        obj_desc = obj_desc.max(-raise);
                         stand(true, *h, 0.0);
                         obj_text = obj_text.max(c.ascent + c.descent);
                         blanks_before_obj = blanks;
@@ -1478,7 +1483,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         text_asc = text_asc.max(lbl_asc).max(math_asc);
         text_desc = text_desc.max(lbl_desc).max(math_desc);
         let mut asc = text_asc.max(obj_h);
-        let mut desc = text_desc;
+        let mut desc = text_desc.max(obj_desc);
         if asc == 0.0 && desc == 0.0 {
             asc = shaped.mark_ascent;
             desc = shaped.mark_descent;
@@ -2157,7 +2162,11 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if let Kind::Object(o) = c.kind
                 && !(style_hidden && matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { .. } | ObjBox::Shape { .. })))
             {
-                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise: 0.0 });
+                let rise = match shaped.objects.get(o as usize) {
+                    Some(ObjBox::Image { .. } | ObjBox::Shape { .. }) => shaped.styles[c.style as usize].raise,
+                    _ => 0.0,
+                };
+                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
             // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
