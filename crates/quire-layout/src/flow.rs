@@ -2782,10 +2782,11 @@ fn layout_unpaged_pass(
                     None => lo + pt(f.x),
                 };
                 let x = if tl.rtl { x + tl.float_shift } else { x.min(cw - ml - tw).max(-ml) };
-                let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
+                // It never starts above the cell's text area, whatever its anchor (measured in Word).
+                let y0 = (if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
                     None => pt(f.y),
-                };
+                }).max(0.0);
                 let dst: &mut Vec<Item> = if f.v_anchor != AnchorRel::Paragraph
                     && let Some(out) = fixed_items.as_deref_mut()
                 {
