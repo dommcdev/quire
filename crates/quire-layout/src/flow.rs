@@ -5482,6 +5482,15 @@ impl<'a> Paginator<'a> {
         let mut base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
         let mut pl = base.clone();
         let g = pl.geom.clone();
+        // A displayed equation keeps the part of its space before not already supplied
+        // by the preceding paragraph, even when it moves to the next page (Word 11–15).
+        let equation_gap = if g.before > 0.0 && matches!(pl.shaped.objects.first(), Some(crate::ObjBox::Math { display: Some(_), .. }))
+            && para.text.starts_with(quire_model::OBJ)
+        {
+            gap_before(self.prev.as_ref(), &pl) - gap_with(self.prev.as_ref(), &pl, 0.0)
+        } else {
+            0.0
+        };
         if g.page_break_before && !self.at_top && self.pageless_w.is_none() {
             self.new_page(eng, true);
             self.after_pg_brk = true;
@@ -5516,7 +5525,9 @@ impl<'a> Paginator<'a> {
                 // explicit page break under `suppressSpBfAfterPgBrk`.
                 let drop = !s.explicit_top
                     || (s.after_pg_brk && doc.settings.suppress_sp_bf_after_pg_brk);
-                if drop || (pl.geom.before_auto && path.as_slice() == [0]) {
+                if drop {
+                    equation_gap
+                } else if pl.geom.before_auto && path.as_slice() == [0] {
                     0.0
                 } else if let Some(c) = &s.carry {
                     // Consolidated with the space after left before the break, unless they add up.
