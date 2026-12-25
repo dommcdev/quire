@@ -1,17 +1,20 @@
 //! Rows go below tight and through objects of their own cells that are placed outside them, going by
 //! the object's box and not its outline, but stay where they are if they'd leave the page. Measured
 //! in Word: row 2 of a table starts at the object's bottom, and row 1 too if the object touches it.
+//! Only tables that reach past the column's right edge do so.
 use quire_layout::{Engine, Item};
 use quire_model::*;
 use std::sync::Arc;
 
-/// Where the text of a table's two 20pt rows starts from the top margin, with an object 100pt high
+/// Where the text of a `width` twips wide table's two 20pt rows starts from the top margin, with an object 100pt high
 /// `y` points down in the second, whose outline starts at `outline`, on a page with `room` for text.
-fn rows(mode: u8, wrap: Wrap, y: f32, outline: i32, room: i32) -> Vec<f32> {
-    let mut t = Table::new(2, 2, 9000, Arc::default());
+fn rows(mode: u8, wrap: Wrap, width: i32, y: f32, outline: i32, room: i32) -> Vec<f32> {
+    let mut t = Table::new(2, 2, width, Arc::default());
     t.props.fixed_layout = true;
+    t.props.cell_margins = Margins { left: Some(0), right: Some(0), ..Default::default() };
     for (i, row) in t.rows.iter_mut().enumerate() {
         row.props.height = Some((400, HeightRule::Exact));
+        row.cells.iter_mut().for_each(|c| c.props.width = TblWidth { w: width / 2, kind: WidthType::Dxa });
         row.cells[0].blocks = vec![Block::para(Paragraph::new(&format!("r{i}"), Arc::default()))];
     }
     let anchor = Anchor {
@@ -45,15 +48,16 @@ fn rows(mode: u8, wrap: Wrap, y: f32, outline: i32, room: i32) -> Vec<f32> {
 fn rows_go_below_their_tight_objects() {
     for mode in [11, 14] {
         for wrap in [Wrap::Tight, Wrap::Through] {
-            for (y, outline, room, want) in [
-                (4.0, 0, 600, [0.0, 124.0]),
-                (4.0, 3000, 600, [0.0, 124.0]),
-                (0.0, 3000, 600, [120.0, 140.0]),
-                (4.0, -1500, 600, [124.0, 144.0]),
-                (4.0, 0, 140, [0.0, 20.0]),
+            for (width, y, outline, room, want) in [
+                (9400, 4.0, 0, 600, [0.0, 124.0]),
+                (9360, 4.0, 0, 600, [0.0, 20.0]),
+                (9400, 4.0, 3000, 600, [0.0, 124.0]),
+                (9400, 0.0, 3000, 600, [120.0, 140.0]),
+                (9400, 4.0, -1500, 600, [124.0, 144.0]),
+                (9400, 4.0, 0, 140, [0.0, 20.0]),
             ] {
-                let at = rows(mode, wrap, y, outline, room);
-                assert!(at.len() == 2 && at.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.0), "mode {mode} {wrap:?} {y} {outline} {room}: {at:?} instead of {want:?}");
+                let at = rows(mode, wrap, width, y, outline, room);
+                assert!(at.len() == 2 && at.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.0), "mode {mode} {wrap:?} {width} {y} {outline} {room}: {at:?} instead of {want:?}");
             }
         }
     }

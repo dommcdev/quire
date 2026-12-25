@@ -6759,6 +6759,9 @@ impl<'a> Paginator<'a> {
         }
         let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
         let page_h = self.out.pages.last().map_or(f32::MAX, |p| p.h);
+        // Only a table whose text reaches past the column's right edge (by 0.1pt, not by 0) goes out
+        // of the way of its own rows' tight and through objects (measured in Word).
+        let wide = x + tl.edges.last().copied().unwrap_or(0.0) - tl.over[1] > self.col_w + 0.05;
         for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
             // They go to the next page with their row.
             if top + tl.rows[k].height > self.bottom + EPS && !(k == ri && self.at_top) {
@@ -6774,15 +6777,18 @@ impl<'a> Paginator<'a> {
                 let dy = by(o);
                 // Rows keep clear of the whole box of a tight or through object, and of its outline
                 // where that's larger, but only where they still fit on the page then (measured in Word).
-                let touches = |e: &Excl| e.y0 + dy < below + 0.5;
+                let touches = |e: &Excl| e.y0 + dy < below + if e.poly && !wide { -EPS } else { 0.5 };
                 let room = o.room.map(|e| Excl { y0: e.y0 + dy - 0.5, y1: e.y1 + dy, ..e });
-                let fits = room.is_none_or(|e| {
+                let clears = room.is_none_or(|e| {
+                    if !wide {
+                        return false;
+                    }
                     self.rooms.push(e);
                     let y = self.beside(tl, x, self.y, need).map_or(self.y, |at| at.1);
                     self.rooms.pop();
                     y + need <= self.bottom + EPS
                 });
-                if k > ri && !(fits && o.excl.iter().chain(&o.room).any(touches)) {
+                if k > ri && !((clears || !wide) && o.excl.iter().chain(o.room.iter().filter(|_| wide)).any(touches)) {
                     i += 1;
                     continue;
                 }
@@ -6793,13 +6799,13 @@ impl<'a> Paginator<'a> {
                 } else {
                     over.extend(moved);
                 }
-                if fits {
+                if clears {
                     self.rooms.extend(room);
                 }
                 for e in o.excl {
                     // (A row that touches a square one goes beside or below it too.)
                     let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
-                    if !fits { self.own_excl.push(e) } else { self.excl.push(e) }
+                    if !clears && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
             }
             top += tl.rows[k].height;

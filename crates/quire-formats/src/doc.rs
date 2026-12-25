@@ -1568,6 +1568,12 @@ impl Pictures<'_> {
         // Text runs close to a tight or through shape's own outline (measured in Word).
         if let (wr @ 4..=5, Some(pts)) = (spa.flags >> 5 & 0xF, shape.wrap_polygon.as_ref().filter(|p| p.len() >= 3)) {
             a.wrap = if wr == 4 { Wrap::Tight } else { Wrap::Through };
+            a.wrap_side = match spa.flags >> 9 & 0xF {
+                1 => WrapSide::Left,
+                2 => WrapSide::Right,
+                3 => WrapSide::Largest,
+                _ => WrapSide::BothSides,
+            };
             a.wrap_polygon = Some(pts.clone());
         }
         // OfficeArt can specify the origin of an absolute FSPA offset even without alignment.
@@ -1642,12 +1648,6 @@ impl Pictures<'_> {
                 1 => Wrap::TopBottom,
                 3 => Wrap::None,
                 _ => Wrap::Square,
-            },
-            wrap_side: match spa.flags >> 9 & 0xF {
-                1 => WrapSide::Left,
-                2 => WrapSide::Right,
-                3 => WrapSide::Largest,
-                _ => WrapSide::BothSides,
             },
             behind: spa.flags & 0x4000 != 0,
             x: units::twips_to_emu(spa.left),
