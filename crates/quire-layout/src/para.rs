@@ -480,7 +480,9 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, nee
                 .filter(|(a, c)| c > a)
                 .collect();
         }
-        segs.retain(|&(a, c)| c - a >= min_w);
+        // A negative indent lets text extend into the margin, but only the room inside
+        // the column counts towards the minimum span (17 pt fails, 19 pt fits in Word).
+        segs.retain(|&(a, c)| c - a >= min_w && c - a.max(0.0) >= min_w.min(18.0));
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
                 if let Some(&best) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0))) {
