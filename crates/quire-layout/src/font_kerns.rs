@@ -1,5 +1,5 @@
 //! The kerning of fonts Word kerns by itself (new documents are in Aptos, kerned, and titles were in
-//! Calibri Light), for text in them set in a stand-in.
+//! Calibri Light), and of Constantia, for text in them set in a stand-in.
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -30,7 +30,7 @@ static FACES: LazyLock<HashMap<&'static str, Face>> = LazyLock::new(|| {
 /// How much further `b` is from an `a` before it (em) in the font of this key.
 pub(crate) fn pair(key: Option<&str>, bold: bool, italic: bool, a: char, b: char) -> f32 {
     let name = match key {
-        Some(k @ ("aptos" | "aptos display" | "calibri light")) => k,
+        Some(k @ ("aptos" | "aptos display" | "calibri light" | "constantia")) => k,
         _ => return 0.0,
     };
     // (A face that isn't here is kerned as the regular one, or the italic one.)
