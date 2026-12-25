@@ -15,7 +15,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use crate::Error;
+use crate::{Error, eot};
 use crate::officeart::{self, Blip};
 
 fn u8_at(b: &[u8], o: usize) -> u8 {
@@ -150,6 +150,8 @@ fn decode_brc_type(ty: u8) -> BorderStyle {
         25 => BorderStyle::ThreeDEngrave,
         26 => BorderStyle::Outset,
         27 => BorderStyle::Inset,
+        0x44 => BorderStyle::Balloons3Colors,
+        0xC8 => BorderStyle::StarsShadowed,
         6 => BorderStyle::Dotted,
         7 | 8 | 9 | 22 | 23 => BorderStyle::Dashed,
         _ => BorderStyle::Single,
@@ -183,6 +185,37 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
     let color = decode_colorref(&b[0..4]).map(Color::Rgb).unwrap_or(Color::Auto);
     let space = (b[6] & 0x1F) as u16;
     Some(Border { style, size, space, color })
+}
+
+/// The HTML blocks paragraphs came from (`PGPArray`).
+fn read_divs(b: &[u8]) -> Vec<Div> {
+    let mut divs = Vec::new();
+    let mut at = 2;
+    for _ in 0..u16_at(b, 0) {
+        let Some(info) = b.get(at..at + 14) else { break };
+        let has = u16_at(info, 12);
+        at += 14;
+        let mut d = Div { id: u32_at(info, 0) as i64, parent: Some(u32_at(info, 4) as i64).filter(|p| *p != 0), ..Default::default() };
+        if has != 0 {
+            let len = u16_at(b, at) as usize;
+            let Some(mut options) = b.get(at + 2..at + 2 + len) else { break };
+            at += 2 + len;
+            let mut next = |bit: u16, n: usize| {
+                let (value, rest) = options.split_at_checked(n).filter(|_| has & 1 << bit != 0)?;
+                options = rest;
+                Some(value)
+            };
+            for (i, m) in d.margins.iter_mut().enumerate() {
+                *m = next(i as u16, 4).map_or(0, |v| i32_at(v, 0));
+            }
+            let [left, right, top, bottom] = [4, 5, 6, 7].map(|i| next(i, 8).and_then(decode_brc));
+            d.borders = Borders { top, left, bottom, right, ..Default::default() };
+            let kind = next(8, 2).map_or(0, |v| u16_at(v, 0));
+            (d.quote, d.body) = (kind == 1, kind == 2);
+        }
+        divs.push(d);
+    }
+    divs
 }
 
 /// A paragraph's border: one of no line takes the place of its style's, and keeps its space.
@@ -350,6 +383,8 @@ struct Pap {
     /// Cell background colours (sprmTDefTableShd*).
     shd: Vec<Option<Rgb>>,
     row_props: RowProps,
+    /// The HTML block it's in (sprmPIpgp).
+    div: u32,
     ilfo: u16,
     ilvl: u8,
     /// Per-cell properties (sprmTDefTable's TC80s, adjusted by later table sprms).
@@ -629,6 +664,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
             0x242A => p.props.suppress_auto_hyphens = Some(b != 0),
             // sprmPFOverflowPunct (on unless turned off), kept as DOCX has it.
             0x2435 => p.props.extra = (b == 0).then(|| "<w:overflowPunct w:val=\"0\"/>".into()),
+            0x6465 => p.div = u32_at(s.arg, 0),
             0x2437 => p.props.auto_space_de = Some(b != 0),
             0x2438 => p.props.auto_space_dn = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
@@ -1078,6 +1114,13 @@ fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<FontName> {
         o += 1 + len;
     }
     out
+}
+
+/// The fonts kept in the document (`SttbTtmbd`): where each one's data is, and which font it is.
+fn read_embedded_fonts(word: &[u8], table: &[u8], (fc, lcb): (u32, u32), fonts: &[FontName]) -> Vec<EmbeddedFont> {
+    let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let read = |e: &[u8]| Some(EmbeddedFont { family: fonts.get(u16_at(e, 4) as usize)?.name.as_str().into(), data: eot::font(word.get(u32_at(e, 0) as usize..)?)?.into() });
+    b.get(10..).unwrap_or(&[]).chunks_exact(12).take(u16_at(b, 2) as usize).filter_map(read).collect()
 }
 
 fn style_id(def: &StyleDef) -> String {
@@ -1889,6 +1932,10 @@ impl Ctx<'_> {
                 p.props.extra = Some(format!("{frame}{}", p.props.extra.as_deref().unwrap_or_default()).into());
             }
         }
+        if self.xml_doc.settings.divs.iter().any(|d| d.id == p.div as i64) {
+            let extra = if p.ttp || p.inner_ttp { &mut p.row_props.extra } else { &mut p.props.extra };
+            *extra = Some(format!("{}<w:divId w:val=\"{}\"/>", extra.as_deref().unwrap_or_default(), p.div).into());
+        }
         if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
             && id != "Normal"
         {
@@ -2024,7 +2071,17 @@ impl Ctx<'_> {
                         *last = false;
                     }
                     let refers = codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF")));
-                    if refers && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
+                    // An unfilled text form field: its en spaces size their line, unlike the text's (measured in Word).
+                    let unfilled = || {
+                        let result = self.text.chars.get(cp + 1..b).unwrap_or_default();
+                        let blank = result.iter().take_while(|c| c.0 == 0x2002).count();
+                        let look = |c: &(u16, u32)| self.chp_at(c.1, pap.istd);
+                        codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("FORMTEXT")))
+                            && blank > 0
+                            && result.get(blank).is_some_and(|c| c.0 == 0x15)
+                            && result[1..blank].iter().all(|c| look(c) == look(&result[0]))
+                    };
+                    if (refers || unfilled()) && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
                         page_ref = Some((codes.len(), String::new(), None));
                     }
                     if field_depth == 1 {
@@ -2064,7 +2121,7 @@ impl Ctx<'_> {
                             // Tracked changes keep their text, as in DOCX.
                             p.insert_str(p.len(), &result, &Arc::new(props));
                         } else {
-                            let field = Field { kind: FieldKind::Other, instr: code.trim().into(), result: result.into(), form: None };
+                            let field = Field { kind: FieldKind::Other, instr: code.replace('\u{1}', "").trim().into(), result: result.into(), form: None };
                             p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));
                         }
                     }
@@ -2999,7 +3056,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.font_alts = Arc::new(font_table.iter().filter_map(|f| Some((f.name.as_str().into(), f.alt.as_deref()?.into()))).collect());
     doc.listed_fonts = Arc::new(font_table.iter().map(|f| ListedFont { name: f.name.as_str().into(), roman: f.roman, charset: f.charset }).collect());
     doc.font_signatures = Arc::new(font_table.iter().map(|f| (f.name.as_str().into(), f.signature)).collect());
-    doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
+    doc.embedded_fonts = Arc::new(read_embedded_fonts(&word, &table, fc(61), &font_table));
+    let mut settings = read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[]));
+    // (Word 2002 and later have them.)
+    if u16_at(&word, fclcb_at - 2) > 109 {
+        let (at, len) = fc(109);
+        settings.divs = read_divs(table.get(at as usize..(at as usize).saturating_add(len as usize)).unwrap_or(&[])).into();
+    }
+    doc.settings = Arc::new(settings);
     // Styles.
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
     let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|i| fonts.get(i as usize).map(|f| FontRef::Name(f.as_str().into())));
