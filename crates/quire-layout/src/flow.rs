@@ -6799,9 +6799,11 @@ impl<'a> Paginator<'a> {
             gaps.push((from, if open { col1 } else { from }));
             let indent = if matches!(tl.align, Some(Align::Center | Align::Right)) { 0.0 } else { (tl.x - tl.around[0]).max(0.0) };
             let need = indent + width + tl.around[0] + tl.around[1] - tl.over[0].max(tl.over[1]);
-            // Before Word 2013 that's the first gap with room for text, or none (measured in Word).
+            // Before Word 2013 that's the first gap with room for text (half as much beside tight and
+            // through objects), or none (measured in Word).
             if legacy(self.doc) {
-                gaps.retain(|(a, b)| b - a >= 18.0);
+                let least = if near.iter().all(|e| e.poly) { 9.0 } else { 18.0 };
+                gaps.retain(|(a, b)| b - a >= least);
                 gaps.truncate(1);
             }
             let fits = gaps.into_iter().find(|(a, b)| b - a > 0.0 && need <= b - a + 0.1);

@@ -179,3 +179,17 @@ fn tight_objects_in_the_margins_move_nothing() {
         assert_eq!(item.x + item.layout.lines[0].left > 73.0, aside, "{mode} {x}");
     }
 }
+
+#[test]
+fn little_room_left_of_a_tight_object_sends_rows_below_it() {
+    for (wrap, x, below) in [(Wrap::Tight, 7, false), (Wrap::Tight, 11, true), (Wrap::Square, 11, false), (Wrap::Square, 20, true)] {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, wrap, 0, 60);
+        let Inline::Image(i) = &mut p.objects[0] else { unreachable!() };
+        i.anchor.as_mut().unwrap().x = x * 12_700;
+        let mut t = Table::new(1, 1, 3000, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+        let l = layout(11, vec![Block::para(p), Block::Table(Arc::new(t))]);
+        assert_eq!(*tops(&l).last().unwrap() > 50.0, below, "{wrap:?} {x}");
+    }
+}
