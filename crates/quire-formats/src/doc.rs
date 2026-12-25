@@ -237,6 +237,13 @@ fn apply_styled_chp(c: &mut CharProps, g: &[u8], fonts: &[String], styled: &dyn 
             0x083A => c.small_caps = Some(toggle(b)),
             0x083B => c.caps = Some(toggle(b)),
             0x083C => c.hidden = Some(toggle(b)),
+            // sprmCBrcl: which sides of a manual line break clear floating objects.
+            0x2879 => c.clear = match b {
+                1 => Some([true, false]),
+                2 => Some([false, true]),
+                3 => Some([true, true]),
+                _ => None,
+            },
             0x085A => c.rtl = Some(toggle(b)),
             // sprmCFComplexScripts, sprmCFBoldBi, sprmCFItalicBi, sprmCHpsBi and sprmCLidBi (and
             // sprmCFtcBi below): of right-to-left and complex script text.
