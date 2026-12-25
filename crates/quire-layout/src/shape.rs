@@ -953,6 +953,9 @@ impl Shaper {
                 Inline::Image(img) => {
                     let (w, h) = (units::emu_to_pt(img.cx), units::emu_to_pt(img.cy));
                     let pad = img.adjust.room(w, h);
+                    // For a paragraph containing only an inline picture Word drops partial twips:
+                    // 634 extra EMUs leave the following line on the page, 635 move it.
+                    let h = if img.anchor.is_none() && para.text.len() == OBJ.len_utf8() { units::twips_to_pt(units::emu_to_twips(img.cy)) } else { h };
                     ObjBox::Image {
                         w: w + pad[0] + pad[2],
                         h: h + pad[1] + pad[3],
