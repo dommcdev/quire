@@ -1150,7 +1150,7 @@ impl Engine {
     }
 
     fn layout_with(&mut self, doc: &Document, pageless_w: Option<f32>, max_pages: Option<usize>) -> DocLayout {
-        if self.shaper.fonts.set_embedded(doc.embedded_fonts.iter().map(|f| &f.data[..])) {
+        if self.shaper.fonts.set_embedded(&doc.embedded_fonts) {
             self.shaper.clear_metric_cache();
             self.clear_cache();
         }

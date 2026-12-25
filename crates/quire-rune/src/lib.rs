@@ -94,8 +94,8 @@ fn rgba(c: u32) -> Color {
 
 // ---- fonts ----------------------------------------------------------------------------------
 
-/// Registers the bundled fonts (once) and `doc`'s embedded fonts (each once) with Rune's text.
-pub fn register_fonts(doc: &Document) {
+/// Registers the bundled fonts (once) and the embedded fonts `doc` is laid out with (each once) with Rune's text.
+pub fn register_fonts(doc: &Document, fonts: &mut quire_layout::FontSystem) {
     use std::collections::HashSet;
     use std::hash::{Hash, Hasher};
     use std::sync::{Mutex, Once, OnceLock};
@@ -110,7 +110,7 @@ pub fn register_fonts(doc: &Document) {
     }
     static REGISTERED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
     let mut set = REGISTERED.get_or_init(Default::default).lock().unwrap();
-    for f in doc.embedded_fonts.iter() {
+    for f in doc.embedded_fonts.iter().filter(|f| fonts.uses_embedded(&f.family)) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         f.data.hash(&mut h);
         if set.insert(h.finish()) {
