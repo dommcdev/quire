@@ -13,6 +13,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::raw::TableProvider;
 use std::hash::{Hash, Hasher};
 
+use quire_model::EmbeddedFont;
 pub use quire_model::fonts::BUNDLED;
 use quire_model::fonts::SUBSTITUTES;
 
@@ -340,12 +341,20 @@ impl FontSystem {
         m
     }
 
+    /// Whether text in `name` is set in the document's embedded font of that name. Word only does so
+    /// when it doesn't have the font itself, however different the embedded one is (measured in Word).
+    /// When this machine doesn't have it either, the embedded font is nearer than a stand-in.
+    pub fn uses_embedded(&mut self, name: &str) -> bool {
+        !self.word_has(name) || self.own.as_mut().unwrap_or(&mut self.fcx.collection).family_id(name.trim()).is_none()
+    }
+
     /// Has the fonts embedded in the document laid out, and no longer those of the one before.
     /// Returns `true` if they changed (callers should clear layout caches so names re-resolve).
-    pub fn set_embedded<'a>(&mut self, fonts: impl Iterator<Item = &'a [u8]> + Clone) -> bool {
-        let ids: Vec<u64> = fonts.clone().map(|data| {
+    pub fn set_embedded(&mut self, fonts: &[EmbeddedFont]) -> bool {
+        let fonts: Vec<&EmbeddedFont> = fonts.iter().filter(|f| self.uses_embedded(&f.family)).collect();
+        let ids: Vec<u64> = fonts.iter().map(|f| {
             let mut h = FxHasher::default();
-            data.hash(&mut h);
+            f.data[..].hash(&mut h);
             h.finish()
         }).collect();
         if ids == self.embedded {
@@ -354,8 +363,8 @@ impl FontSystem {
         self.embedded = ids;
         let own = self.own.get_or_insert_with(|| self.fcx.collection.clone());
         self.fcx.collection = own.clone();
-        for data in fonts {
-            self.fcx.collection.register_fonts(Blob::new(Arc::new(data.to_vec())), None);
+        for f in fonts {
+            self.fcx.collection.register_fonts(Blob::new(Arc::new(f.data.to_vec())), None);
         }
         self.resolved.clear();
         self.arabic.clear();
