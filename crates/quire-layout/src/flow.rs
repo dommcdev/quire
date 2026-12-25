@@ -2161,9 +2161,21 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         // there (measured in Word).
         let past = text_turn == 0.0 && th > avail + 0.5 && !part.effects.auto_fit_height;
         let bottom = (past && !turned).then_some(oy + avail);
-        let sides = (past && turned).then(|| {
-            if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] }
-        });
+        let sides = if past && turned {
+            Some(if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] })
+        } else if rot == 0.0 && !part.no_wrap && !d.is_vml() && tmp.iter().any(|it| {
+            let Item::Para(p) = it else { return false };
+            p.layout.objs.iter().any(|o| {
+                matches!(p.layout.shaped.objects.get(o.index as usize), Some(crate::ObjBox::Image { w, floating: false, .. })
+                    if p.x + o.x < 0.0 || p.x + o.x + w > iw)
+            })
+        }) {
+            // Word clips oversized inline pictures at DrawingML box insets. In legacy VML
+            // groups the picture can extend past the outline.
+            Some([ox, ox + iw])
+        } else {
+            None
+        };
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
     }
     eng.shaper.ink = ink;
