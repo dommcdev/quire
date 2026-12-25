@@ -985,7 +985,8 @@ impl MathCx<'_> {
                 let display = display && !nested;
                 if kind == "lin" {
                     let mut b = MathBox { corr: 0.0, ..num };
-                    let slash = self.text("⁄", csz, false, false);
+                    // (A fraction slash, drawn as the like one of the font in its place.)
+                    let slash = self.text("/", csz, false, false);
                     let room = csz * 0.56 - slash.w;
                     b.push_right(slash, room / 2.0);
                     b.push_right(den, room / 2.0);

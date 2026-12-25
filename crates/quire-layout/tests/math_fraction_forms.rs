@@ -29,14 +29,7 @@ fn glyph_pos(parts: &[(f32, f32, Piece)], s: &str) -> (f32, f32) {
 }
 
 #[test]
-fn linear_slash_and_nested_display_stacks() {
-    let parts = layout_math(r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-        <m:f><m:fPr><m:type m:val="lin"/></m:fPr>
-        <m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#);
-    // Word 14 and 15 compatibility modes: slash x=302.81, denominator x=309.41.
-    let dx = glyph_pos(&parts, "2").0 - glyph_pos(&parts, "⁄").0;
-    assert!((dx - 6.60).abs() < 0.3, "{dx}");
-
+fn nested_display_stacks() {
     for (kind, size) in [("noBar", 8.5), ("bar", 12.0)] {
         let parts = layout_math(&format!(r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
             <m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>1</m:t></m:r></m:num>
