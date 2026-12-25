@@ -231,6 +231,8 @@ pub struct LineBox {
     pub right: f32,
     pub page_break_after: bool,
     pub column_break_after: bool,
+    /// Exact line spacing must fit in full above the bottom margin (measured in Word).
+    pub exact: bool,
     /// The line ends inside a hyphenated word: a hyphen is drawn after its last cluster.
     pub hyphen: bool,
     /// Space above the line (included in `height` and `baseline`) that pushes it below floating
@@ -249,7 +251,7 @@ impl LineBox {
     /// below-line proportional (`Multiple(m > 1)`) leading, which Word does not require to fit
     /// inside the bottom margin.
     pub fn fit_height(&self) -> f32 {
-        (self.baseline + self.descent).min(self.height)
+        if self.exact { self.height } else { (self.baseline + self.descent).min(self.height) }
     }
 }
 
@@ -1595,6 +1597,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             height,
             baseline,
             ascent: asc,
+            exact,
             descent: desc,
             left,
             right,
@@ -1627,6 +1630,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     height: h + tgap,
                     baseline: b + tgap,
                     ascent: shaped.mark_ascent,
+                    exact,
                     descent: shaped.mark_descent,
                     left: x,
                     right: x,
@@ -1676,6 +1680,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             height: h,
             baseline: b,
             ascent: a,
+            exact: matches!(geom.line, LineSpacing::Exact(_)),
             descent: d,
             left: lx,
             right: lx,
