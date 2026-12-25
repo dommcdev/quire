@@ -44,7 +44,52 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
     }
     let after = joins_next(c) && next.is_some_and(joins);
     let form = (joined(last) && joins(c)) as usize + 2 * after as usize;
-    Some((width(4 * letter + form)?, false))
+    let mut em = width(4 * letter + form)?;
+    // Traditional Arabic combines some initial pairs into a narrower ligature.
+    // Share the reduction across the two letters the stand-in draws separately.
+    if key == "traditional arabic" {
+        let pair = if form == 2 {
+            next.map(|n| {
+                let tail = text[at.end..].chars().filter(|&c| !is_mark(c)).nth(1);
+                (c, n, joins_next(n) && tail.is_some_and(joins))
+            })
+        } else if form & 1 != 0 && !joined(before.next()) {
+            last.map(|l| (l, c, after))
+        } else {
+            None
+        };
+        if let Some((a, b, medial)) = pair {
+            em -= traditional_ligature(a, b, medial, bold) / 2.0;
+        }
+    }
+    Some((em, false))
+}
+
+/// Reduction from the two individual forms, in 2048ths of an em (measured in Word
+/// with and without a following tatweel). The second letter is medial if it joins on.
+fn traditional_ligature(a: char, b: char, medial: bool, bold: bool) -> f32 {
+    let (regular, heavy) = match (a, b, medial) {
+        ('ب' | 'ت' | 'ث' | 'ن' | 'ي', 'م', false) => (185, 246),
+        ('ب' | 'ن', 'ى' | 'ي', false) | ('ت', 'ي', false) | ('ي', 'ى', false) => (267, 303),
+        ('ف', 'ى' | 'ي', false) => (343, 442),
+        ('ل', 'ج' | 'ح' | 'خ', false) => (304, 309),
+        ('ل', 'م', false) => (384, 510),
+        ('ل', 'ى' | 'ي', false) => (230, 303),
+        ('ب' | 'ت' | 'ن' | 'ي', 'ج' | 'ح' | 'خ', true) => (535, 574),
+        ('ب', 'م', true) => (512, 462),
+        ('ت' | 'ث' | 'ن' | 'ي', 'م', true) => (512, 493),
+        ('ب' | 'ت' | 'ن', 'ه', true) => (287, 297),
+        ('ج' | 'ح' | 'خ', 'م', true) => (614, 531),
+        ('س' | 'ش', 'م', true) => (660, 680),
+        ('ل', 'ج' | 'ح' | 'خ', true) => (444, 470),
+        ('ل', 'م', true) => (590, 541),
+        ('ل', 'ه', true) => (345, 382),
+        ('م', 'ج' | 'ح' | 'خ', true) => (762, 734),
+        ('م', 'م', true) => (663, 650),
+        ('ه', 'م', true) => (563, 412),
+        _ => (0, 0),
+    };
+    (if bold { heavy } else { regular }) as f32 / 2048.0
 }
 
 /// The kerning of these fonts between letters that don't join, a line for first letters kerned
