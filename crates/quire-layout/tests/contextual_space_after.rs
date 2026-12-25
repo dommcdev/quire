@@ -150,3 +150,18 @@ fn auto_spacing_turned_off_leaves_the_lengths_given() {
         assert_eq!(tops(&Engine::new().layout(&d)), [0.0, 12.0 + gap], "{off}");
     }
 }
+
+#[test]
+fn a_table_beside_an_object_stays_there_on_its_next_page() {
+    for mode in [11, 15] {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, Wrap::Square, 0, 200);
+        let mut t = Table::new(60, 1, 3000, Arc::default());
+        for row in &mut t.rows {
+            row.cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+        }
+        let l = layout(mode, vec![Block::para(p), Block::Table(Arc::new(t))]);
+        let x = |page: usize| l.pages[page].items.iter().filter_map(|it| if let Item::Para(p) = it { Some(p.x) } else { None }).last();
+        assert!(x(0) > Some(250.0) && x(0) == x(1), "{mode}");
+    }
+}

@@ -6065,6 +6065,7 @@ impl<'a> Paginator<'a> {
         outside.truncate(outside.iter().rposition(|o| !o.is_empty()).map_or(0, |i| i + 1));
         // Where the table is now: beside a wrapped object, it's moved to its right.
         let tx = std::cell::Cell::new(own_x(self));
+        let first_x = std::cell::Cell::new(tx.get());
         // Before Word 2013 each row goes beside the wrapped objects in its way, or below those that
         // leave it no room, and the ones after it stay under it; from then on, the table does as a
         // whole (measured in Word).
@@ -6074,6 +6075,9 @@ impl<'a> Paginator<'a> {
             let rest = rows.iter().map(|r| r.height).sum::<f32>().min(s.bottom - s.y);
             if let Some((x, y)) = s.beside(&tl, tx.get(), s.y, rest) {
                 tx.set(x);
+                if ri == 0 {
+                    first_x.set(x);
+                }
                 if y > s.y {
                     s.y = y;
                     s.at_top = false;
@@ -6231,7 +6235,8 @@ impl<'a> Paginator<'a> {
                     }
                     self.fit_held(eng, &mut held, ri, self.y, below);
                     go_on(self, eng, seg_top);
-                    tx.set(own_x(self));
+                    // Its next pages have it where its first row is, beside an object too (measured in Word).
+                    tx.set(if floats.is_some() { own_x(self) } else { first_x.get() });
                     over.append(&mut self.place_outside(&tl, &mut outside, ri));
                     if t.props.float.is_none() {
                         clear(self, ri);
