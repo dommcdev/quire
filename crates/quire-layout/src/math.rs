@@ -976,7 +976,8 @@ impl MathCx<'_> {
                 // Display fractions use full-size arguments. Inline fractions step down
                 // to script size, as do fractions that are already in a script.
                 let display = !self.inline && size >= self.base.size;
-                let fs = if display || matches!(kind, "lin" | "skw") { size } else { script };
+                // A nested stack steps down to script size even in a display; a barred fraction keeps full-size arguments.
+                let fs = if (display && !(self.nested && kind == "noBar")) || matches!(kind, "lin" | "skw") { size } else { script };
                 let nested = std::mem::replace(&mut self.nested, true);
                 let num = self.sub(n, "m:num", fs);
                 let den = self.cramped_sub(n, "m:den", fs);
