@@ -1295,13 +1295,16 @@ impl Reader<'_> {
                         }
                         e.attr(name).map(|n| FontRef::Name(n.into()))
                     };
+                    // LibreOffice writes some twice: a second one only changes what it names
+                    // (measured in Word).
+                    let before = std::mem::take(&mut c.fonts);
                     c.fonts = Fonts {
-                        ascii: f("w:ascii", "w:asciiTheme"),
-                        h_ansi: f("w:hAnsi", "w:hAnsiTheme"),
-                        east_asia: f("w:eastAsia", "w:eastAsiaTheme"),
-                        cs: f("w:cs", "w:cstheme"),
+                        ascii: f("w:ascii", "w:asciiTheme").or(before.ascii),
+                        h_ansi: f("w:hAnsi", "w:hAnsiTheme").or(before.h_ansi),
+                        east_asia: f("w:eastAsia", "w:eastAsiaTheme").or(before.east_asia),
+                        cs: f("w:cs", "w:cstheme").or(before.cs),
                     };
-                    c.east_asian_hint = e.attr("w:hint").map(|h| h == "eastAsia");
+                    c.east_asian_hint = e.attr("w:hint").map(|h| h == "eastAsia").or(c.east_asian_hint);
                 }
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
@@ -1563,24 +1566,25 @@ impl Reader<'_> {
             match e.name.as_str() {
                 "w:pStyle" => p.style = e.val().map(Into::into),
                 "w:jc" => p.align = e.val().map(Align::parse_ooxml),
+                // A second `w:ind` or `w:spacing` only changes what it names (measured in Word).
                 "w:ind" => {
                     let g = |a: &str, b: &str| e.int(a).or_else(|| e.int(b)).map(|v| v as i32);
-                    p.indent_left = g("w:left", "w:start");
-                    p.indent_right = g("w:right", "w:end");
+                    p.indent_left = g("w:left", "w:start").or(p.indent_left);
+                    p.indent_right = g("w:right", "w:end").or(p.indent_right);
                     if let Some(h) = e.int("w:hanging") {
                         p.indent_first = Some(-(h as i32));
                     } else if let Some(f) = e.int("w:firstLine") {
                         p.indent_first = Some(f as i32);
                     }
-                    p.indent_left_chars = g("w:leftChars", "w:startChars");
-                    p.indent_right_chars = g("w:rightChars", "w:endChars");
-                    p.indent_first_chars = e.int("w:hangingChars").map(|h| -h as i32).or_else(|| e.int("w:firstLineChars").map(|f| f as i32));
+                    p.indent_left_chars = g("w:leftChars", "w:startChars").or(p.indent_left_chars);
+                    p.indent_right_chars = g("w:rightChars", "w:endChars").or(p.indent_right_chars);
+                    p.indent_first_chars = e.int("w:hangingChars").map(|h| -h as i32).or_else(|| e.int("w:firstLineChars").map(|f| f as i32)).or(p.indent_first_chars);
                 }
                 "w:spacing" => {
-                    p.space_before = e.int("w:before").map(|v| v as i32);
-                    p.space_after = e.int("w:after").map(|v| v as i32);
-                    p.before_lines = e.int("w:beforeLines").map(|v| v as i32);
-                    p.after_lines = e.int("w:afterLines").map(|v| v as i32);
+                    p.space_before = e.int("w:before").map(|v| v as i32).or(p.space_before);
+                    p.space_after = e.int("w:after").map(|v| v as i32).or(p.space_after);
+                    p.before_lines = e.int("w:beforeLines").map(|v| v as i32).or(p.before_lines);
+                    p.after_lines = e.int("w:afterLines").map(|v| v as i32).or(p.after_lines);
                     if e.attr("w:beforeAutospacing").is_some() {
                         p.before_auto = Some(e.attr("w:beforeAutospacing").is_some_and(|v| v == "1" || v == "true"));
                     }
