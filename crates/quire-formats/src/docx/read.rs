@@ -206,7 +206,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         p.markers.extend(r.pending_markers.drain(..).map(|kind| Marker { at, kind }));
     }
     if !r.split_refs.is_empty() {
-        let joined: Vec<_> = r.split_refs.iter().map(|i| i.split_whitespace().nth(1).is_some_and(|b| !bookmark_spans(&blocks, b.trim_matches('"'))).then(|| i.clone())).collect();
+        let whole = |i: &str| {
+            let mut words = i.split_whitespace();
+            words.next().is_some_and(|c| c.eq_ignore_ascii_case("PAGEREF")) || words.next().is_some_and(|b| !bookmark_spans(&blocks, b.trim_matches('"')))
+        };
+        let joined: Vec<_> = r.split_refs.iter().map(|f| whole(&f.0).then(|| f.clone())).collect();
         join_split_refs(&mut blocks, &joined);
     }
     resolve_rel_sizes(&mut blocks, &mut r.hf, &doc.final_section, &doc.settings);
@@ -596,7 +600,7 @@ struct FieldState {
     depth: u32,
     /// The field began in an earlier paragraph: its result flows as plain text.
     spans_paragraphs: bool,
-    /// A `REF` whose result runs over paragraphs: its number in [`SPLIT_REF`] markers.
+    /// A `REF` or `PAGEREF` whose result runs over paragraphs: its number in [`SPLIT_REF`] markers.
     split_ref: Option<u32>,
     link: Option<Arc<str>>,
     /// The top-level block the paragraph being read will occupy.
@@ -628,6 +632,9 @@ struct NestedField {
     result_props: Option<Arc<CharProps>>,
     instr_props: Option<Arc<CharProps>>,
     para: u32,
+    locked: bool,
+    /// As [`FieldState::split_ref`].
+    split_ref: Option<u32>,
 }
 
 /// Whether Word sets a new result of this field like its instruction: it works the field out again
@@ -642,8 +649,13 @@ pub(crate) fn formats_by_instr(instr: &str) -> bool {
 impl NestedField {
     /// Whether it's one that Word refreshes, all in paragraph `para`.
     fn refreshed(&self, para: u32) -> bool {
-        self.para == para && self.instr.split_whitespace().next().is_some_and(|c| ["PAGEREF", "REF"].iter().any(|r| c.eq_ignore_ascii_case(r)))
+        self.para == para && is_reference(&self.instr)
     }
+}
+
+/// Whether `instr` is a `PAGEREF` or `REF`.
+fn is_reference(instr: &str) -> bool {
+    instr.split_whitespace().next().is_some_and(|c| ["PAGEREF", "REF"].iter().any(|r| c.eq_ignore_ascii_case(r)))
 }
 
 /// A body field the story never closes: Word shows its instruction as text, then its result, where
@@ -661,7 +673,7 @@ fn flush_unclosed_field(fields: &mut FieldState, blocks: &mut [Block]) {
     *fields = FieldState::default();
 }
 
-/// Starts the raw markers around a `REF` result that runs over paragraphs, until all is read.
+/// Starts the raw markers around a `REF` or `PAGEREF` result that runs over paragraphs, until all is read.
 const SPLIT_REF: &str = "split-ref:";
 
 /// Whether the paragraphs of `blocks` say that bookmark `name` runs over paragraphs.
@@ -673,10 +685,14 @@ fn bookmark_spans(blocks: &[Block], name: &str) -> bool {
     })
 }
 
-/// Word refreshes a `REF` when it prints, and a bookmark within one paragraph gives a result
-/// without paragraph marks: the text around a saved result that has them is one paragraph, the
-/// last one (measured in Word). `joined` has the instructions of those fields, by number.
-fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<Arc<str>>]) {
+/// The instruction of a field whose result runs over paragraphs, and the formatting its new result
+/// has, if not the saved one's.
+type SplitRef = (Arc<str>, Option<Arc<CharProps>>);
+
+/// Word refreshes a `REF` or `PAGEREF` when it prints, and a page number, or a bookmark within one
+/// paragraph, gives a result without paragraph marks: the text around a saved result that has them
+/// is one paragraph, the last one (measured in Word). `joined` has those fields, by number.
+fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<SplitRef>]) {
     let mark = |b: &Block, last: bool| {
         let Block::Para(p) = b else { return None };
         let mut found = p.markers.iter().filter_map(|m| match &m.kind {
@@ -688,22 +704,28 @@ fn join_split_refs(blocks: &mut Vec<Block>, joined: &[Option<Arc<str>>]) {
     let mut i = 0;
     while i < blocks.len() {
         if let Some((n, at)) = mark(&blocks[i], true)
-            && let Some(instr) = joined.get(n).cloned().flatten()
+            && let Some((instr, instr_props)) = joined.get(n).cloned().flatten()
             && let Some(len) = blocks[i + 1..].iter().position(|b| mark(b, false).is_some_and(|m| m.0 == n))
             && let end = i + 1 + len
-            && blocks[i..end].iter().all(|b| b.as_para().is_some_and(|p| p.section.is_none() && p.sdt.is_none()))
+            && blocks[i..end].iter().all(|b| match b {
+                Block::Para(p) => p.section.is_none() && p.sdt.as_ref().is_none_or(|s| s.close == 0),
+                Block::Table(t) => t.props.sdt.is_none(),
+            })
             && let Some((_, to)) = mark(&blocks[end], false)
             && let (Some(first), Some(last)) = (blocks[i].as_para().cloned(), blocks[end].as_para().cloned())
         {
             let mut p = first;
-            let props = p.props_at(at + 1);
+            let props = instr_props.unwrap_or_else(|| p.props_at(at + 1));
             let result = std::iter::once(&p.text[at..]).chain(blocks[i + 1..end].iter().filter_map(|b| b.as_para().map(|p| &*p.text))).chain([&last.text[..to]]).collect::<Vec<_>>().join(" ").replace(OBJ, "");
             p.remove_range(at, p.len());
             p.insert_object(at, Inline::Field(Field { kind: FieldKind::Other, instr, result: result.trim().into(), form: None }), &props);
             let mut rest = last;
             rest.remove_range(0, to);
             (p.props, p.mark) = (rest.props.clone(), rest.mark.clone());
-            p.sdt = rest.sdt.clone();
+            // The wrappers that opened on the way go on around it.
+            let open: Vec<_> = blocks[i..=end].iter().filter_map(|b| b.as_para()?.sdt.as_ref()).flat_map(|s| s.open.iter().cloned()).collect();
+            let close = rest.sdt.as_ref().map_or(0, |s| s.close);
+            p.sdt = (!open.is_empty() || close > 0).then(|| Arc::new(SdtWrap { open, close }));
             p.append(&rest);
             blocks.splice(i..=end, [Block::para(p)]);
             // The rest may have another.
@@ -760,7 +782,7 @@ struct Reader<'a> {
     /// first paragraph), waiting for the next paragraph to carry them.
     pending_markers: Vec<MarkerKind>,
     /// The instructions of the `REF`s whose results run over paragraphs.
-    split_refs: Vec<Arc<str>>,
+    split_refs: Vec<SplitRef>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -1815,19 +1837,11 @@ impl Reader<'_> {
                 // carries on the one before, which keeps its own formatting (measured in Word).
                 let joins = fields.in_instruction() && matches!(out.last(), Some(Block::Para(p)) if p.section.is_none());
                 fields.block = top.then_some(out.len());
-                if fields.depth == 1
-                    && fields.in_result
-                    && !fields.spans_paragraphs
-                    && !fields.locked
-                    && fields.body
-                    && fields.instr.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("REF"))
+                if fields.depth > 0
+                    && !fields.in_instruction()
                     && let Some(Block::Para(previous)) = out.last_mut()
                 {
-                    let previous = Arc::make_mut(previous);
-                    let n = self.split_refs.len() as u32;
-                    self.split_refs.push(fields.instr.trim().into());
-                    previous.markers.push(Marker { at: previous.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
-                    fields.split_ref = Some(n);
+                    self.split_reference(Arc::make_mut(previous), fields);
                 }
                 if fields.depth > 0 && !fields.result.is_empty() {
                     if let Some(Block::Para(previous)) = out.last_mut() {
@@ -2066,6 +2080,32 @@ impl Reader<'_> {
         Some(Table { props, grid, rows, rev: next_rev() })
     }
 
+    /// Marks where the outermost open `REF` or `PAGEREF` began in `previous`, when its result goes on
+    /// in the next paragraph. What a nested one collected of its result stays there as text.
+    fn split_reference(&mut self, previous: &mut Paragraph, fields: &mut FieldState) {
+        let at = previous.len() as u32;
+        let para = fields.para;
+        let mut split = |instr: &str, props: Option<Arc<CharProps>>| {
+            let n = self.split_refs.len() as u32;
+            self.split_refs.push((instr.trim().into(), props.filter(|_| formats_by_instr(instr))));
+            previous.markers.push(Marker { at, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+            Some(n)
+        };
+        if !fields.body || fields.split_ref.is_some() || fields.nested.iter().any(|n| n.split_ref.is_some()) {
+        } else if is_reference(&fields.instr) {
+            if !fields.spans_paragraphs && !fields.locked {
+                fields.split_ref = split(&fields.instr, fields.instr_props.clone());
+            }
+        } else if let Some(n) = fields.nested.iter_mut().find(|n| n.collect && !n.locked && n.refreshed(para)) {
+            n.split_ref = split(&n.instr, n.instr_props.clone());
+        }
+        for n in fields.nested.iter_mut().filter(|n| n.collect) {
+            n.collect = false;
+            let props = n.result_props.take().unwrap_or_default();
+            previous.insert_str(previous.len(), &std::mem::take(&mut n.result), &props);
+        }
+    }
+
     fn read_para(&mut self, e: &El, fields: &mut FieldState, top: bool) -> Paragraph {
         let mut p = Paragraph::default();
         if let Some(ppr) = e.child("w:pPr") {
@@ -2301,7 +2341,8 @@ impl Reader<'_> {
                                 fields.locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
                             } else {
                                 let para = fields.para;
-                                fields.nested.push(NestedField { in_instr: true, para, ..Default::default() });
+                                let locked = c.attr("w:fldLock").is_some_and(|v| matches!(v, "1" | "true" | "on"));
+                                fields.nested.push(NestedField { in_instr: true, para, locked, ..Default::default() });
                             }
                         }
                         Some("separate") if fields.depth == 1 => {
@@ -2366,7 +2407,11 @@ impl Reader<'_> {
                                 fields.depth = fields.depth.saturating_sub(1);
                                 let kept = fields.in_result && (fields.link.is_some() || fields.spans_paragraphs || is_container_field(&fields.instr));
                                 let only = fields.nested.len() == 1;
-                                if let Some(n) = fields.nested.pop()
+                                let n = fields.nested.pop();
+                                if let Some(n) = n.as_ref().and_then(|n| n.split_ref) {
+                                    p.markers.push(Marker { at: p.len() as u32, kind: MarkerKind::Raw(format!("{SPLIT_REF}{n}").into()) });
+                                }
+                                if let Some(n) = n
                                     // (Without a separator it never had a result.)
                                     && (n.collect || n.in_instr && kept && only && n.refreshed(fields.para))
                                 {

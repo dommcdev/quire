@@ -661,8 +661,8 @@ impl App {
     }
 
     /// Registers the bundled fonts and the active document's embedded fonts with Rune's text renderer (each once).
-    pub fn register_embedded_fonts(&self) {
-        quire_rune::register_fonts(&self.ed.doc);
+    pub fn register_embedded_fonts(&mut self) {
+        quire_rune::register_fonts(&self.ed.doc, &mut self.engine.shaper.fonts);
     }
 
     /// Replaces the open document (keeping the window's state and warm font engine), as `path`
