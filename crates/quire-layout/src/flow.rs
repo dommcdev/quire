@@ -6725,11 +6725,11 @@ impl<'a> Paginator<'a> {
                 Some([y0, y1]) => top.min(page_h - y1).max(-y0),
                 None => if o.by_row { top } else { 0.0 },
             };
-            // Before Word 2013 tight and through objects push on only the rows after their own, and
-            // it too if they reach above it. In a table that ends right of its column they push it on always,
-            // and the row above if they reach up to it (measured in Word).
-            let late = legacy(self.doc) && tl.edges.last().is_none_or(|w| tl.x + w <= self.col_w + EPS);
-            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| !(late && e.poly) && e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
+            // Before Word 2013 tight and through objects push on only the rows whose top they start
+            // above. In a table that ends right of its column they push on their own row always, and
+            // the one above if they reach up to it (measured in Word).
+            let late = legacy(self.doc) && (tl.align == Some(Align::Right) || tl.edges.last().is_none_or(|w| tl.x + w <= self.col_w + EPS));
+            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < if late && e.poly { top - EPS } else { below + if e.poly { -EPS } else { 0.5 } })) {
                 let dy = by(&o);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
                 if o.behind {
@@ -6765,7 +6765,7 @@ impl<'a> Paginator<'a> {
         };
         // Before Word 2013 a tight or through object that starts below a row's top doesn't move it,
         // but in a table that ends right of its column (measured in Word).
-        let late = legacy(self.doc) && x + width <= self.col_w + EPS;
+        let late = legacy(self.doc) && (tl.align == Some(Align::Right) || x + width <= self.col_w + EPS);
         let mut at = (x, y);
         loop {
             let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
