@@ -2008,6 +2008,8 @@ pub struct Settings {
     pub compress_punctuation: bool,
     /// `w:compat/w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
+    /// `w:compat/w:allowSpaceOfSameStyleInTable`: contextual spacing does nothing in tables.
+    pub space_same_style_in_table: bool,
     /// `w:compat/w:dontBreakWrappedTables`: keep floating/wrapped tables from splitting across pages.
     pub dont_break_wrapped_tables: bool,
     /// `w:compat/w:balanceSingleByteDoubleByteWidth`: letter spacing counts twice for full-width

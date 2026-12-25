@@ -115,3 +115,15 @@ fn text_and_tables_go_on_the_sides_that_are_open() {
         assert_eq!(at(mode, Wrap::Square, WrapSide::Largest, 150, true), right);
     }
 }
+
+#[test]
+fn a_setting_keeps_contextual_spacing_out_of_tables() {
+    for (mode, allow, second) in [(11, false, 12.0), (11, true, 18.0), (15, true, 12.0)] {
+        let mut t = Table::new(1, 1, 5000, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 6, true)), Block::para(para("r2", 6, 0, true))];
+        let mut d = Document { body: vec![Block::Table(Arc::new(t))], ..Default::default() };
+        let st = Arc::make_mut(&mut d.settings);
+        (st.compat_mode, st.space_same_style_in_table, st.do_not_use_html_auto_spacing) = (mode, allow, false);
+        assert_eq!(tops(&Engine::new().layout(&d)), [0.0, second], "{mode} {allow}");
+    }
+}

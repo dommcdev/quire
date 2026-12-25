@@ -1114,6 +1114,8 @@ impl Engine {
         let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
         geom.in_cell = self.in_cell;
+        // Before Word 2013 a setting keeps contextual spacing out of tables (measured in Word).
+        geom.contextual &= !(geom.in_cell && geom.legacy && doc.settings.space_same_style_in_table);
         geom.east_asian = match &doc.styles.default_chars.fonts.east_asia {
             Some(FontRef::Name(f)) => metric_override::chinese_or_japanese(f),
             Some(FontRef::Theme(t)) => Some(doc.theme.font(*t)).filter(|f| !f.is_empty()).is_none_or(metric_override::chinese_or_japanese),
