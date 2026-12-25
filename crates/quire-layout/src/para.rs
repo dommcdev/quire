@@ -771,8 +771,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         _ => false,
     });
     // Before Word 2013 what follows an embedded object wider than its line goes on the next one: a space,
-    // and in a cell the paragraph's mark alone (measured in Word). (Columns fitted to one are as wide.)
-    let mark_after_object = geom.legacy && shaped.embedded && (geom.in_cell || n > 1) && label.is_none() && cl[0].adv > width - geom.right - geom.left - geom.first + EPS;
+    // or even just the paragraph mark for a working OLE object or in a cell (measured in Word).
+    let room = width - geom.right - geom.left - geom.first;
+    let mark_after_object = geom.legacy && shaped.embedded && label.is_none()
+        && (shaped.ole_payload && cl[0].adv >= room - EPS || (geom.in_cell || n > 1) && cl[0].adv > room + EPS);
     // Floating objects between a page break and the paragraph's end stay on the break's line with the
     // mark (measured in Word).
     let floats_from = cl.iter().rposition(|c| !is_floating(&shaped, c)).map_or(0, |k| k + 1);

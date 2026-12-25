@@ -413,6 +413,8 @@ pub struct Shaped {
     pub(crate) blank_fields: Vec<u16>,
     /// Nothing but an embedded (OLE) object, and spaces after it.
     pub(crate) embedded: bool,
+    /// Word recognizes the OLE payload rather than just its preview image.
+    pub(crate) ole_payload: bool,
     /// The outlines of letters with soft effects, by where they start in the text, from their left
     /// edge on the baseline.
     pub(crate) outlines: rustc_hash::FxHashMap<u32, Vec<Vec<[f32; 2]>>>,
@@ -1617,13 +1619,19 @@ impl Shaper {
         }
         let mark = &styles[mark_style as usize];
         let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
-        let object = |o: &Inline| matches!(o, Inline::Image(i) if i.anchor.is_none() && i.source_xml.as_deref().is_some_and(|x| x.contains("OLEObject")));
-        let embedded = para.objects.first().is_some_and(object) && text.strip_prefix(OBJ).is_some_and(|t| t.trim_matches(' ').is_empty());
+        let ole = match para.objects.first() {
+            Some(Inline::Image(i)) if i.anchor.is_none() && text.strip_prefix(OBJ).is_some_and(|t| t.trim_matches(' ').is_empty()) => {
+                i.source_xml.as_deref().and_then(|x| x.split_once("OLEObject")).and_then(|(_, tail)| tail.split_once('>')).map(|(tag, _)| tag)
+            }
+            _ => None,
+        };
         Shaped {
             mark_width,
             upright: self.upright,
             joins,
-            embedded,
+            embedded: ole.is_some(),
+            // Omitting any of these leaves just the preview in Word.
+            ole_payload: ole.is_some_and(|tag| [" r:id=", " ProgID=", " ShapeID=", " ObjectID="].iter().all(|attr| tag.contains(attr))),
             join_spacing,
             text,
             clusters,
