@@ -635,6 +635,8 @@ fn squeeze_punctuation(shaped: &Shaped, geom: &ParaGeom, punct: &[Punct], advs: 
     // What its spaces can give up, which they do first.
     let give = |k: usize| match cl[k].kind {
         Kind::Space if !geom.legacy => cl[k].adv / 4.0,
+        // In older documents only isolated spaces can shrink, even between Latin words.
+        Kind::Space if cl[k - 1].kind == Kind::Space || cl[k + 1].kind == Kind::Space => 0.0,
         // (Not those beside East Asian letters, measured in Word.)
         Kind::Space if shaped.text[..cl[k].start as usize].ends_with(crate::shape::is_east_asian) || shaped.text[cl[k].end as usize..].starts_with(crate::shape::is_east_asian) => 0.0,
         Kind::Space if geom.balance && shaped.text.as_bytes()[cl[k].start as usize] == b' ' => (cl[k].adv - style(k).size * style(k).scale_x / 4.0).max(0.0),
