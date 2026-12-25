@@ -183,8 +183,8 @@ Next time: a review pass by a strong model before each release, looking for exac
   - The gate runs tests with this machine's fonts (real Times New Roman, Noto CJK, Libertinus Math), and
     GitHub's runner has different ones. The v0.6.0 release build failed on five new tests that measure
     with those fonts. CI now installs Noto CJK and Libertinus Math, and tests that need a font CI can't
-    have skip when it's missing. Before releasing, run the tests with only CI's fonts
-    (a `FONTCONFIG_FILE` listing just Liberation, Noto CJK and Libertinus), or add that to the gate.
+    have skip when it's missing. The gate now runs the tests a second time with only CI's fonts
+    (`FONTCONFIG_FILE=$PWD/tools/ci-fonts.conf cargo test ...`).
 
 ## Models
 

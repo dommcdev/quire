@@ -185,6 +185,17 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
     Some(Border { style, size, space, color })
 }
 
+/// A paragraph's border: one of no line takes the place of its style's, and keeps its space.
+fn para_brc(b: &[u8], old: bool) -> Option<Border> {
+    let (ty, space) = if old { (b.get(1)?, b.get(3)?) } else { (b.get(5)?, b.get(6)?) };
+    match ty {
+        0 => Some(Border { space: (space & 0x1F) as u16, ..Border::NONE }),
+        255 => Some(Border::NIL),
+        _ if old => decode_brc80(b),
+        _ => decode_brc(b),
+    }
+}
+
 /// The right-to-left language of an LCID, as far as text is set by it.
 fn complex_lang(lcid: u16) -> Option<&'static str> {
     match lcid & 0x3FF {
@@ -615,23 +626,23 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
             0x2434 => p.props.word_wrap = Some(b != 0),
             // Paragraph borders (legacy BRC80 and modern 8-byte BRC).
             0x6424 | 0xC64E => {
-                let br = if s.op == 0x6424 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                let br = para_brc(s.arg, s.op == 0x6424);
                 p.props.borders.get_or_insert_with(Default::default).top = br;
             }
             0x6425 | 0xC64F => {
-                let br = if s.op == 0x6425 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                let br = para_brc(s.arg, s.op == 0x6425);
                 p.props.borders.get_or_insert_with(Default::default).left = br;
             }
             0x6426 | 0xC650 => {
-                let br = if s.op == 0x6426 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                let br = para_brc(s.arg, s.op == 0x6426);
                 p.props.borders.get_or_insert_with(Default::default).bottom = br;
             }
             0x6427 | 0xC651 => {
-                let br = if s.op == 0x6427 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                let br = para_brc(s.arg, s.op == 0x6427);
                 p.props.borders.get_or_insert_with(Default::default).right = br;
             }
             0x6428 | 0xC652 => {
-                let br = if s.op == 0x6428 { decode_brc80(s.arg) } else { decode_brc(s.arg) };
+                let br = para_brc(s.arg, s.op == 0x6428);
                 p.props.borders.get_or_insert_with(Default::default).between = br;
             }
             // Paragraph shading (Shd80 / 10-byte SHDOperand).

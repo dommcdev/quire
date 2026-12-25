@@ -206,6 +206,8 @@ pub struct Cluster {
     pub digit_gap: bool,
     /// How much narrower a space can get for another word on its line.
     pub squeeze: f32,
+    /// How much wider it is to line breaking than drawn.
+    pub reach: f32,
     /// Its bidirectional level in its run's direction (odd: right to left), and whether that's
     /// right to left (`w:rtl`), or `None` if it's in an embedding, with a level of its own.
     pub level: u8,
@@ -695,6 +697,7 @@ impl Shaper {
         let mut balanced: Vec<(std::ops::Range<usize>, bool, bool)> = Vec::new();
         // The average letter of the fonts of its spaces.
         let mut average: Vec<(u32, f32)> = Vec::new();
+        let mut emoji = emoji(&para.text);
         let mut rtl_runs = Vec::with_capacity(para.runs.len());
         // The languages of right-to-left runs, by where they start.
         let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
@@ -804,6 +807,13 @@ impl Shaper {
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
+                // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
+                if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
+                    emoji.retain(|e| !r.contains(&e.start));
+                }
+                let emojis = emoji.iter().any(|e| e.start < r.end && e.end > r.start).then(|| {
+                    intern(DrawStyle { family: self.fonts.resolve("DejaVu Sans"), metrics: Some("segoe ui emoji"), ..st.clone() })
+                });
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -821,7 +831,9 @@ impl Shaper {
                     while remaining.first().is_some_and(|n| n.end <= ci) {
                         remaining = &remaining[1..];
                     }
-                    let resolved = if is_arabic(ch) {
+                    let resolved = if let Some(emojis) = emojis.filter(|_| emoji.iter().any(|e| e.contains(&(r.start + ci)))) {
+                        (emojis, size)
+                    } else if is_arabic(ch) {
                         arabic.unwrap_or((latin, size))
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
@@ -927,8 +939,13 @@ impl Shaper {
                         floating: d.anchor.is_some(),
                     }
                 }
+                // One without its form's data isn't there (measured in Word).
+                Inline::Field(f) if crate::fields::is_checkbox(f) && f.form.is_none() => ObjBox::Math { w: 0.0, asc: 0.0, desc: 0.0, parts: Arc::default(), display: None },
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
-                    let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
+                    let mut st = styles[style_at as usize].clone();
+                    let (size, w, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), st.size);
+                    (st.size, st.line_size) = (size, st.line_size * size / st.size);
+                    let (asc, desc) = self.mark_metrics(&st);
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
@@ -1119,7 +1136,7 @@ impl Shaper {
             for (r, rr) in &segs {
                 let st = &styles[rr.style as usize];
                 for (i, c) in text[r.clone()].char_indices() {
-                    if private_box(st.metrics, st.family, c).is_some() {
+                    if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) {
                         shape_text.replace_range(r.start + i..r.start + i + c.len_utf8(), "■");
                     }
                 }
@@ -1193,8 +1210,9 @@ impl Shaper {
                             outlines.insert(r.start as u32, paths);
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
-                        let wm = if self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
+                        let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
+                        let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) && !boxed { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
@@ -1209,6 +1227,10 @@ impl Shaper {
                         }
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
+                        } else if let Some(e) = emoji.iter().find(|e| e.contains(&r.start)) {
+                            // One letter, but for flags, which are two.
+                            let em = if is_flag_letter(ch) { 0.96 } else { 1.373 };
+                            if r.start == e.start { (em * size + st.letter_spacing) * st.scale_x } else { 0.0 }
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
                         } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em).or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
@@ -1239,6 +1261,7 @@ impl Shaper {
                             digit_gap: false,
                             // To half the average width of the font's characters.
                             squeeze: if ch == ' ' { (adv - (metrics.avg_width / 2.0 * size + st.letter_spacing) * st.scale_x).max(0.0) } else { 0.0 },
+                            reach: 0.0,
                             level: 0,
                             hangs: false,
                             rtl_run: Some(false),
@@ -1269,7 +1292,7 @@ impl Shaper {
             let st = &styles[c.style as usize];
             let plain = st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike && st.border.is_none() && !st.hidden && !st.upright && !st.fx.soft.any();
             let Some(ch) = letter.chars().next().filter(|_| plain) else { continue };
-            let missing = private_box(st.metrics, st.family, ch);
+            let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
             let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
@@ -1342,25 +1365,58 @@ impl Shaper {
                 c.adv = 0.0;
             }
         }
+        // Lines of a Cyrillic name's font are broken as if its letters other than Western ones were
+        // Calibri's, though they're drawn in Times New Roman or the like (measured in Word).
+        if styles.iter().any(|s| s.cyrillic_name) {
+            let mut wide: Vec<(u16, &str, f32)> = Vec::new();
+            for c in &mut clusters {
+                let letter = &text[c.start as usize..c.end as usize];
+                let st = &styles[c.style as usize];
+                if !st.cyrillic_name || st.hidden || c.kind != Kind::Text || !letter.starts_with(is_far_letter) {
+                    continue;
+                }
+                let w = wide.iter().find(|w| (w.0, w.1) == (c.style, letter)).map(|w| w.2).unwrap_or_else(|| {
+                    let own = self.measure(letter, st);
+                    let calibri = DrawStyle { family: self.fonts.resolve("Calibri"), metrics: Some("calibri"), ..st.clone() };
+                    let w = self.measure(letter, &calibri) - own;
+                    wide.push((c.style, letter, w));
+                    w
+                });
+                c.reach = w;
+            }
+        }
         // Spaces are as wide as half an East Asian letter, or the average letter of their font where
-        // the run's East Asian font is a Western one: two or more, or one beside an equation or
-        // a letter in an East Asian font (measured in Word).
+        // the run's East Asian font is a Western one: two or more, or one beside an in-line object, a
+        // tab or a letter in an East Asian font, or starting a paragraph or the line after a break. A
+        // single no-break space only is before an object or such a letter (measured in Word).
         if balances {
             let run = |c: &Cluster| balanced.iter().find(|b| b.0.contains(&(c.start as usize)));
+            let object = |c: &Cluster| if let Kind::Object(k) = c.kind { objects.get(k as usize) } else { None };
             let east = |c: Option<&Cluster>| {
                 c.is_some_and(|c| match c.kind {
-                    Kind::Object(k) => para.objects.get(k as usize).is_some_and(is_math),
+                    Kind::Object(_) => matches!(object(c), Some(ObjBox::Image { .. } | ObjBox::Shape { .. } | ObjBox::Math { .. } | ObjBox::Ruby { .. })),
                     _ => text[c.start as usize..].starts_with(is_east_asian) && run(c).is_none_or(|b| b.2),
                 })
             };
+            // Neither floating objects nor hidden text are beside a space.
+            let hidden: Vec<bool> = styles.iter().map(|s| s.hidden).collect();
+            let shows = |c: &&Cluster| {
+                !hidden[c.style as usize] && !matches!(object(c), Some(ObjBox::Image { floating: true, .. } | ObjBox::Shape { floating: true, .. } | ObjBox::Empty))
+            };
+            let space = |c: &Cluster| matches!(&text[c.start as usize..c.end as usize], " " | "\u{a0}");
             let mut wide: Vec<(u16, u16)> = Vec::new();
             let mut k = 0;
             while k < clusters.len() {
                 let from = k;
-                while k < clusters.len() && &text[clusters[k].start as usize..clusters[k].end as usize] == " " {
+                while k < clusters.len() && space(&clusters[k]) {
                     k += 1;
                 }
-                let beside = k > from && (east(clusters.get(k)) || from > 0 && east(clusters.get(from - 1)));
+                let beside = k > from && {
+                    let (before, after) = (clusters[..from].iter().rev().find(shows), clusters[k..].iter().find(shows));
+                    let plain = text[clusters[from].start as usize..].starts_with(' ');
+                    let opens = before.is_none_or(|c| matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak));
+                    east(after) || plain && (opens || east(before) || after.is_some_and(|c| c.kind == Kind::Tab))
+                };
                 if beside || k > from + 1 {
                     for c in &mut clusters[from..k] {
                         let st = &styles[c.style as usize];
@@ -1569,8 +1625,8 @@ impl Shaper {
             return out;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -1599,6 +1655,12 @@ impl Shaper {
                     }
                     let before = glyphs.len();
                     let over = own_advance(st, text, &r);
+                    // (A blank separator has no glyph, but its room.)
+                    let blank = private_box(st.metrics, st.family, '\u{2028}');
+                    if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(is_separator) && blank.as_ref().is_none_or(|m| m.line == 0.0)) {
+                        x += blank.map_or(em, |m| m.adv) * run.font_size() + st.letter_spacing;
+                        continue;
+                    }
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
@@ -1655,8 +1717,8 @@ impl Shaper {
             return 0.0;
         }
         let mut shape_text = st.drawn(text).into_owned();
-        nb_hyphens(&mut shape_text);
         private_boxes(&mut shape_text, st);
+        nb_hyphens(&mut shape_text);
         let mut b = self
             .lcx
             .ranged_builder(&mut self.fonts.fcx, &shape_text, 1.0, false);
@@ -2301,13 +2363,13 @@ impl DrawStyle {
 }
 
 fn is_private(c: char) -> bool {
-    ('\u{E000}'..='\u{F8FF}').contains(&c)
+    ('\u{E000}'..='\u{F8FF}').contains(&c) || is_separator(c)
 }
 
 /// Private-use characters that are drawn as a box are one of the same bytes, with an outline.
 fn private_boxes(s: &mut String, st: &DrawStyle) {
     if s.contains(is_private) {
-        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some() { '■' } else { c }).collect();
+        *s = s.chars().map(|c| if private_box(st.metrics, st.family, c).is_some_and(|m| m.line > 0.0) { '■' } else { c }).collect();
     }
 }
 
@@ -2697,6 +2759,63 @@ fn script_of(ch: char) -> Script {
         '\0'..='\u{52F}' if ch.is_alphabetic() => Script::Letter,
         _ => Script::Other,
     }
+}
+
+/// Whether the fonts Windows only has as other names for Cyrillic ones take it for one of theirs.
+pub(crate) fn is_far_letter(ch: char) -> bool {
+    matches!(ch, '\u{100}'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}')
+}
+
+fn is_flag_letter(ch: char) -> bool {
+    matches!(ch, '\u{1F1E6}'..='\u{1F1FF}')
+}
+
+/// Where the emoji in `text` are, each with what it's made of: a colour emoji, a symbol or key made
+/// one by a variation selector, or a flag's two letters; skin tones, and those joined to it.
+fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
+    const VARIANT: char = '\u{FE0F}';
+    if !text.contains(|c| c == VARIANT || is_colour_emoji(c) || is_flag_letter(c)) {
+        return Vec::new();
+    }
+    let cs: Vec<(usize, char)> = text.char_indices().collect();
+    let at = |k: usize| cs.get(k).map_or('\0', |c| c.1);
+    // The end of the one that starts at `k`, if one does.
+    let one = |k: usize| {
+        let mut end = match at(k) {
+            '0'..='9' | '#' | '*' if at(k + 1) == VARIANT && at(k + 2) == '\u{20E3}' => return Some(k + 3),
+            c if is_flag_letter(c) && is_flag_letter(at(k + 1)) => return Some(k + 2),
+            c if is_colour_emoji(c) => k + 1,
+            c if at(k + 1) == VARIANT && (is_segoe_symbol(c) || matches!(c, '\u{25B6}' | '\u{25C0}' | '\u{2934}' | '\u{2935}' | '\u{2B06}' | '\u{2B07}')) => k + 2,
+            _ => return None,
+        };
+        while at(end) == VARIANT || matches!(at(end), '\u{1F3FB}'..='\u{1F3FF}') {
+            end += 1;
+        }
+        Some(end)
+    };
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < cs.len() {
+        let Some(mut end) = one(k) else {
+            k += 1;
+            continue;
+        };
+        while at(end) == '\u{200D}' && let Some(next) = one(end + 1) {
+            end = next;
+        }
+        out.push(cs[k].0..cs.get(end).map_or(text.len(), |c| c.0));
+        k = end;
+    }
+    out
+}
+
+/// Whether `ch` is an emoji without a variation selector.
+fn is_colour_emoji(ch: char) -> bool {
+    matches!(ch, '\u{231A}' | '\u{231B}' | '\u{23E9}'..='\u{23EC}' | '\u{23F0}' | '\u{23F3}' | '\u{25FD}' | '\u{25FE}'
+        | '\u{2614}' | '\u{2615}' | '\u{2648}'..='\u{2653}' | '\u{267F}' | '\u{2693}' | '\u{26A1}' | '\u{26AA}' | '\u{26AB}' | '\u{26BD}' | '\u{26BE}' | '\u{26C4}' | '\u{26C5}' | '\u{26CE}' | '\u{26D4}' | '\u{26EA}' | '\u{26F2}' | '\u{26F3}' | '\u{26F5}' | '\u{26FA}' | '\u{26FD}'
+        | '\u{2705}' | '\u{270A}' | '\u{270B}' | '\u{2728}' | '\u{274C}' | '\u{274E}' | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}' | '\u{27B0}' | '\u{27BF}'
+        | '\u{2B1B}' | '\u{2B1C}' | '\u{2B50}' | '\u{2B55}'
+        | '\u{1F300}'..='\u{1F64F}' | '\u{1F680}'..='\u{1F6FF}' | '\u{1F7E0}'..='\u{1F7EB}' | '\u{1F900}'..='\u{1F9FF}' | '\u{1FA70}'..='\u{1FAFF}')
 }
 
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none

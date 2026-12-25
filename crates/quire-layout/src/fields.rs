@@ -850,12 +850,12 @@ fn checkbox_side(s: f32) -> f32 {
     y0 + (s - x0) * (y1 - y0) / (x1 - x0)
 }
 
-/// A legacy checkbox's inline box at a font size of `font_size` points: its advance, the box's
-/// height above and depth below the baseline, and its pieces. Measured in Word: the box is
+/// A legacy checkbox's inline box at a font size of `font_size` points: the size it's drawn at, as
+/// text of which it makes room in its line (measured in Word), its advance and its pieces. The box is
 /// [`checkbox_side`] square (`font_size`, or `w:size` in half-points when fixed), its stroke centred
 /// 1.16pt into the field and with its bottom `0.28 * size - 1.24` below the baseline, and the field
 /// advances the box plus 2.3pt. A checked box has a cross drawn corner to corner.
-pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, f32, Vec<(f32, f32, Piece)>) {
+pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, Vec<(f32, f32, Piece)>) {
     let size = ff_tag(form, "<w:size").and_then(|t| ff_attr(t, "w:val")).and_then(|v| v.parse::<f32>().ok()).map_or(font_size, |h| h / 2.0);
     let b = checkbox_side(size);
     let t = 0.72;
@@ -878,7 +878,7 @@ pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, f32, Vec<(f32, f32
         parts.push((0.0, 0.0, Piece::Line(vec![[left - e, top - e], [right + e, bottom + e]], lw)));
         parts.push((0.0, 0.0, Piece::Line(vec![[right + e, top - e], [left - e, bottom + e]], lw)));
     }
-    (b + 2.3, -top + t / 2.0, bottom + t / 2.0, parts)
+    (size, b + 2.3, parts)
 }
 
 fn field_cmd(instr: &str) -> String {

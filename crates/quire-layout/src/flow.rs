@@ -47,7 +47,11 @@ impl ParaBox {
         // (A hanging first line is inside it.)
         let hang = g.first.min(0.0);
         let sides = if g.bidi { [g.left, g.right + hang] } else { [g.left + hang, g.right] };
-        ParaBox { borders: g.borders, sides, shaded: g.shading.is_some() }
+        // A side that isn't given is the same as one of `none` with no size, space or colour (measured in Word).
+        let b = g.borders;
+        let given = |b: Option<Border>| b.or(Some(Border::NONE));
+        let borders = Borders { top: given(b.top), left: given(b.left), bottom: given(b.bottom), right: given(b.right), between: given(b.between), ..b };
+        ParaBox { borders, sides, shaded: g.shading.is_some() }
     }
 
     fn goes_on(&self, o: &ParaBox) -> bool {
@@ -117,12 +121,13 @@ impl BorderJoin {
     }
 }
 
-fn visible(b: Option<Border>) -> Option<Border> {
-    b.filter(|b| b.style != BorderStyle::None)
+/// A side that takes room: one of no line keeps its space (`none`; `nil` has none, measured in Word).
+fn takes_room(b: Option<Border>) -> Option<Border> {
+    b.filter(|b| b.style != BorderStyle::None || b.space > 0)
 }
 
 fn has_borders(b: &Borders) -> bool {
-    [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| visible(x).is_some())
+    [b.top, b.bottom, b.left, b.right, b.between].into_iter().any(|x| takes_room(x).is_some())
 }
 
 /// `gap` is what's left of the space above when the paragraph before has had its space after.
@@ -137,12 +142,12 @@ fn border_join(doc: &Document, pl: &ParaLayout, prev: Option<&ParaBox>, next: Op
     let joined_next = after.is_some();
     let gap_above = if joined_prev { gap.max(0.0) } else { 0.0 };
     // (With the room above a line between them.)
-    let gap_below = after.map_or(0.0, |a| a + visible(own.between).map_or(0.0, |b| b.space as f32));
+    let gap_below = after.map_or(0.0, |a| a + takes_room(own.between).map_or(0.0, |b| b.space as f32));
     if !has_borders(own) {
         return BorderJoin { gap_above, gap_below, ..Default::default() };
     }
-    let top = if joined_prev { visible(own.between) } else { visible(own.top) };
-    let bottom = if joined_next { None } else { visible(own.bottom) };
+    let top = if joined_prev { takes_room(own.between) } else { takes_room(own.top) };
+    let bottom = if joined_next { None } else { takes_room(own.bottom) };
     let pad = |b: Option<Border>| b.map_or(0.0, |b| b.space as f32 + edge_width(b));
     // A between line keeps its padding both above and below it (measured in Word).
     let top_pad = match (joined_prev, top) {
@@ -356,7 +361,7 @@ const SIDE_ROOM: f32 = 1.5;
 /// How far a paragraph's box reaches past its text to its side borders' outer edges (left,
 /// right). In a text frame a side with no border has no room to spare.
 fn side_reach(b: &Borders, framed: bool) -> (f32, f32) {
-    let side = |b: Option<Border>| match visible(b) {
+    let side = |b: Option<Border>| match takes_room(b) {
         Some(b) => SIDE_ROOM + b.space as f32 + edge_width(b),
         None if framed => 0.0,
         None => SIDE_ROOM,
@@ -469,7 +474,7 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
     let (left, b) = (x + left, &b);
     let y0 = if first { top - join.top_pad - join.gap_above + join.shadow[0] } else { top };
     let y1 = if last { bottom + join.bottom_pad - join.shadow[1] + join.gap_below } else { bottom };
-    let (l, r) = (visible(b.left), visible(b.right));
+    let (l, r) = (takes_room(b.left), takes_room(b.right));
     // Top, between and bottom lines run across the side borders to their outer edges.
     let (reach_l, reach_r) = side_reach(b, framed);
     let (hx, hw) = (left - reach_l, w + reach_l + reach_r);
@@ -489,15 +494,16 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
         let to = y1 - bottom_line.map_or(0.0, edge_width);
         let from = mid.unwrap_or(y0 + top_line.map_or(0.0, edge_width));
         // (The room above a line between it and the next one apart.)
-        let room = if last && join.gap_below > 0.0 { visible(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
+        let room = if last && join.gap_below > 0.0 { takes_room(b.between).map_or(0.0, |b| b.space as f32) } else { 0.0 };
         rect(from, to - room);
         rect(to - room, to);
     }
-    let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line];
+    let drawn = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None);
+    let sides = [l, top_line.filter(|_| !join.joined), r, bottom_line].map(drawn);
     if b.shadow {
-        box_shadow([hx, y0, hx + hw, y1], [l, sides[1].filter(|_| join.shadow[0] > 0.0), r, bottom_line], out);
+        box_shadow([hx, y0, hx + hw, y1], [sides[0], sides[1].filter(|_| join.shadow[0] > 0.0), sides[2], sides[3]], out);
     }
-    box_lines([hx, y0, hx + hw, y1], sides, between.map(|t| (line_y, t)), out);
+    box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), out);
 }
 
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
@@ -660,6 +666,7 @@ pub(crate) struct Excl {
 
 /// A floating object anchored in a table cell but placed on the page (`layoutInCell="0"` before
 /// Word 2013).
+#[derive(Clone)]
 pub(crate) struct Outside {
     items: Vec<Item>,
     excl: Vec<Excl>,
@@ -2365,7 +2372,7 @@ fn run_in_border(eng: &Engine, doc: &Document, para: &Paragraph, pl: &ParaLayout
     }
     let own = doc.styles.resolve_para(&end.props, &doc.numbering);
     let borders = own.borders.unwrap_or_default();
-    let Some(line) = visible(borders.bottom) else { return };
+    let Some(line) = borders.bottom.filter(|b| b.style != BorderStyle::None) else { return };
     let indent = |t: Option<i32>| t.map_or(0.0, units::twips_to_pt);
     let (reach_l, reach_r) = side_reach(&borders, false);
     let left = x + indent(own.indent_left) + indent(own.indent_first).min(0.0) - reach_l;
@@ -2991,7 +2998,7 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
         let ends_cell = paras.get(i + 1).is_none_or(|next| next.0 != cell);
         for (k, line) in p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().enumerate() {
             let top = p.oy + line.top;
-            let mut bottom = top + line.height;
+            let mut bottom = top + line.height + line.late;
             // A paragraph's last line needs the room for the space after it (measured in Word).
             if k + 1 == n && !(ends_cell && g.after_auto) {
                 let next = paras.get(i + 1).filter(|_| !ends_cell).map_or(row.height, |(_, p)| p.layout.lines.get(p.lines.start as usize).map_or(row.height, |l| p.oy + l.top + l.gap));
@@ -3036,6 +3043,49 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
     // The end of a cell after a table takes no room.
     if !row.inner.is_empty() {
         out.retain(|b| b.1 < row.height - row.margins.1 - EPS);
+    }
+    out
+}
+
+/// `row` without the room for other names' letters that the lines above a page break at `cut` have
+/// taken there: what's after them in their cells goes up by it.
+fn without_late_room(row: &RowOut, cell_depth: usize, cut: f32) -> RowOut {
+    let mut out = row.clone();
+    let mut up: Vec<(u32, f32)> = Vec::new();
+    let (mut lowest, mut now) = (0.0f32, 0.0f32);
+    for it in &mut out.items {
+        let Item::Para(p) = it else { continue };
+        let Some(&cell) = p.path.get(cell_depth) else { continue };
+        let bottom = |p: &ParaPlace| p.layout.lines[p.lines.start as usize..p.lines.end as usize].last().map_or(0.0, |l| p.oy + l.top + l.height) + p.layout.geom.after;
+        lowest = lowest.max(bottom(p));
+        let lines = p.lines.start as usize..p.lines.end as usize;
+        let above = p.layout.lines[lines.clone()].iter().filter(|l| p.oy + l.top < cut - EPS).count();
+        if let Some(moved) = up.iter().find(|u| u.0 == cell) {
+            p.oy -= moved.1;
+        } else if above > 0 && above < lines.len() {
+            let used = p.layout.lines[lines.start + above - 1].late;
+            let layout = Arc::make_mut(&mut p.layout);
+            for l in &mut layout.lines[lines.start + above..] {
+                l.late = (l.late - used).max(0.0);
+            }
+            if let Some(l) = layout.lines.last_mut() {
+                l.height -= used;
+            }
+            layout.height -= used;
+            up.push((cell, used));
+        }
+        now = now.max(bottom(p));
+    }
+    // The row is as much lower, if it was as high as its text.
+    let less = if lowest + row.margins.1 > row.height - 1.0 { lowest - now } else { 0.0 };
+    out.height -= less;
+    for it in &mut out.items {
+        match it {
+            Item::Rect { y, h, .. } | Item::Pattern { y, h, .. } | Item::Line { y, h, .. } if *y + *h > row.height - 1.0 => {
+                if *h > less + 1.0 { *h -= less } else { *y -= less }
+            }
+            _ => {}
+        }
     }
     out
 }
@@ -3123,6 +3173,8 @@ struct Paginator<'a> {
     /// Page number for the next page.
     next_number: u32,
     page_in_section: u32,
+    /// Where a continuous section starts: the pages and the last one's items by then.
+    section_from: (usize, usize),
     col_x: f32,
     col_w: f32,
     top: f32,
@@ -3242,6 +3294,8 @@ struct Checkpoint {
     noted_splits: bool,
     next_number: u32,
     page_in_section: u32,
+    /// Where a continuous section starts: the pages and the last one's items by then.
+    section_from: (usize, usize),
     region_top: f32,
     max_y: f32,
     filled: (f32, f32),
@@ -3348,7 +3402,10 @@ impl<'a> Paginator<'a> {
         self.overflowed |= self.runs_over();
         // The box of a paragraph's borders and shading goes on on the next page (measured in Word).
         self.open_box = self.prev.as_ref().filter(|_| !explicit).and_then(|p| Some((p.boxed.clone()?, p.after)));
-        if self.col + 1 < self.cols.len() {
+        // What doesn't fit in an empty column that starts below other text doesn't in the ones beside
+        // it either: it goes on the next page (measured in Word).
+        let no_room = !explicit && self.balance.is_none() && self.region_top > self.top + EPS && self.y <= self.region_top + EPS;
+        if self.col + 1 < self.cols.len() && !no_room {
             if self.notes_by_column() && !(self.footnotes.is_empty() && self.footnote_cont.is_empty() && self.footnote_defer.is_empty()) {
                 if !self.notes_done {
                     self.finish_footnotes(eng);
@@ -3432,6 +3489,7 @@ impl<'a> Paginator<'a> {
             noted_splits: self.noted_splits,
             next_number: self.next_number,
             page_in_section: self.page_in_section,
+            section_from: self.section_from,
             region_top: self.region_top,
             max_y: self.max_y,
             filled: self.filled,
@@ -3473,6 +3531,7 @@ impl<'a> Paginator<'a> {
         self.noted_splits = c.noted_splits;
         self.next_number = c.next_number;
         self.page_in_section = c.page_in_section;
+        self.section_from = c.section_from;
         self.region_top = c.region_top;
         self.max_y = c.max_y;
         self.filled = c.filled;
@@ -4016,7 +4075,18 @@ impl<'a> Paginator<'a> {
         page.items = page.items.iter().map(|it| offset(it, 0.0, dy)).collect();
     }
 
+    /// The pages so far and the items on the last one.
+    fn placed(&self) -> (usize, usize) {
+        (self.out.pages.len(), self.out.pages.last().map_or(0, |p| p.items.len()))
+    }
+
     fn new_page(&mut self, eng: &mut Engine, explicit: bool) {
+        // A continuous section none of which fit on the page it was to go on on starts on this one:
+        // it's its first page and has its number (measured in Word).
+        if self.section_from == self.placed() && self.pageless_w.is_none() {
+            self.page_in_section = 0;
+            self.next_number = self.sect.page_num_start.unwrap_or(self.next_number);
+        }
         self.start_page(eng, explicit, None);
     }
 
@@ -4420,6 +4490,7 @@ impl<'a> Paginator<'a> {
             self.pending_after = self.prev.as_ref().filter(|_| !dropped).map_or(0.0, |p| p.after);
             self.y = self.region_top - self.pending_after;
             self.explicit_top |= self.at_top;
+            self.section_from = self.placed();
             self.set_columns();
             return;
         }
@@ -5271,9 +5342,12 @@ impl<'a> Paginator<'a> {
                     None => 0.0,
                 }
             };
+            // (The mark of a section's end after a line break needs no room: measured in Word.)
+            let marks = para.section.is_some() && n0 > 1 && pl.lines[n0 - 1].clusters.is_empty();
+            let n0 = n0 - usize::from(marks);
             let need = before
                 + if g.keep_lines {
-                    lines_need(&pl.lines)
+                    lines_need(&pl.lines[..n0])
                 } else {
                     // Orphan control keeps two lines together, unless the first ends in a
                     // page or column break and the second goes on anyway.
@@ -6149,9 +6223,10 @@ impl<'a> Paginator<'a> {
                     let mut cut_y = 0.0f32;
                     let mut remaining_h = row.height;
                     let raised = row.raised(doc);
-                    let row = raised.as_ref().unwrap_or(row);
-                    let blocks = row_blocks(true, doc, row, cell_depth);
-                    let loose = row_blocks(false, doc, row, cell_depth);
+                    let mut row = raised.as_ref().unwrap_or(row);
+                    let mut rest;
+                    let mut blocks = row_blocks(true, doc, row, cell_depth);
+                    let mut loose = row_blocks(false, doc, row, cell_depth);
                     let mut notes = if ids.is_empty() { Vec::new() } else { self.row_notes(&row.items, &blocks) };
                     // Where the row's side borders start, over a page's opening border.
                     let mut opened_h = 0.0f32;
@@ -6209,7 +6284,13 @@ impl<'a> Paginator<'a> {
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
                         let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
-                        let tail = if slice_h < remaining_h - EPS { margin_b + inner_tail } else { 0.0 };
+                        // (With the room its lines have below them.)
+                        let late = row.items.iter().filter_map(|it| match it {
+                            Item::Para(p) => p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().rfind(|l| p.oy + l.top < y_hi - EPS).filter(|l| p.oy + l.top > y_lo - EPS),
+                            _ => None,
+                        }).map(|l| l.late).fold(0.0, f32::max);
+                        let late = if slice_h < remaining_h - EPS { late } else { 0.0 };
+                        let tail = if slice_h < remaining_h - EPS { margin_b + inner_tail + late } else { 0.0 };
                         // How far what goes on over the part's top and bottom reaches into its margins.
                         let reach = |x: f32, y: f32, h: f32| {
                             let (goes_up, goes_on) = (y < y_lo - EPS, y + h > y_hi + EPS);
@@ -6239,7 +6320,7 @@ impl<'a> Paginator<'a> {
                         // (measured in Word).
                         let lowered = |i: usize| {
                             let l = row.lowered.iter().find(|l| cut_y < EPS && l.items.contains(&i) && l.bottom <= y_hi + EPS)?;
-                            let free = y_hi - l.bottom;
+                            let free = y_hi + late - l.bottom;
                             Some(if l.v_align == VAlign::Center { free / 2.0 } else { free })
                         };
                         let own = |i: usize| row.held.iter().find(|h| h.items.contains(&i) && (h.rows > 1 || matches!(h.fit, Fit::Turned(_))));
@@ -6328,6 +6409,14 @@ impl<'a> Paginator<'a> {
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
+                        if remaining_h > EPS && late > EPS {
+                            let less = without_late_room(row, cell_depth, cut_y);
+                            remaining_h -= row.height - less.height;
+                            rest = less;
+                            row = &rest;
+                            blocks = row_blocks(true, doc, row, cell_depth);
+                            loose = row_blocks(false, doc, row, cell_depth);
+                        }
                         if remaining_h > EPS {
                             if let Some(p) = &tl.rows[ri].parted {
                                 edge(self, &p.close);
@@ -7089,6 +7178,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         footers: HfRefs::default(),
         next_number: 1,
         page_in_section: 0,
+        section_from: (0, 0),
         col_x: 0.0,
         col_w: 0.0,
         top: 0.0,

@@ -1471,7 +1471,11 @@ impl Reader<'_> {
     }
 
     fn border(&self, e: &El) -> Option<Border> {
-        let style = BorderStyle::parse(e.val().unwrap_or("nil"));
+        let val = e.val().unwrap_or("nil");
+        if val == "nil" {
+            return Some(Border::NIL);
+        }
+        let style = BorderStyle::parse(val);
         Some(Border {
             style,
             size: e.int("w:sz").unwrap_or(0).clamp(0, 96) as u16,
