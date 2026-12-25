@@ -52,6 +52,7 @@ pub struct ParaGeom {
     /// skips the hanging indent.
     pub no_indent_number_tab: bool,
     pub ul_trail_space: bool,
+    pub word_wrap: bool,
     pub suppress_line_numbers: bool,
     /// Room between East Asian letters and Western ones, digits.
     pub auto_space: [bool; 2],
@@ -155,6 +156,7 @@ impl ParaGeom {
             legacy: (settings.compat_mode != 0 && settings.compat_mode < 15) || settings.no_compat_mode,
             no_indent_number_tab: settings.no_indent_number_tab && (settings.no_compat_mode || settings.compat_mode < 15),
             ul_trail_space: settings.ul_trail_space,
+            word_wrap: p.word_wrap != Some(false),
             text_alignment: p.text_alignment.filter(|a| matches!(a, TextAlignment::Top | TextAlignment::Center | TextAlignment::Bottom)),
             auto_space: [p.auto_space_de, p.auto_space_dn].map(|s| s != Some(false)),
             suppress_line_numbers: p.suppress_line_numbers.unwrap_or(false),
@@ -1228,9 +1230,13 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut right = first_start_x;
         let last_nonempty = seg_ranges.iter().rposition(|&(a, b, _, _)| b > a);
         for (idx, &(s_start, s_end, s_x0, s_right_edge)) in seg_ranges.iter().enumerate() {
+            // With word wrapping off, trailing spaces count towards right and center
+            // alignment too (measured in Word, including in cells).
+            let trim = geom.word_wrap || !matches!(geom.align, Align::Right | Align::Center);
             let mut content_end = s_end;
             while content_end > s_start
-                && matches!(cl[content_end - 1].kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)
+                && (matches!(cl[content_end - 1].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak)
+                    || trim && cl[content_end - 1].kind == Kind::Space)
             {
                 content_end -= 1;
             }
