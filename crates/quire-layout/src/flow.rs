@@ -1668,6 +1668,12 @@ fn floating_images(
                 }
                 let from = excl.len();
                 polygon_excls(x, y, w, h, turn, d, pts, a.wrap == Wrap::Through, a.wrap_side, excl);
+                // Before Word 2013 nothing makes room for one all of whose polygon is in the page's side
+                // margins, however far it keeps text away (measured in Word).
+                let (x0, x1) = excl[from..].iter().fold((f32::MAX, f32::MIN), |(a, b), e| (a.min(e.x0 + d[2]), b.max(e.x1 - d[3])));
+                if legacy && in_cell_box.is_none() && (x1 < fr.ml - 0.1 || x0 > fr.w - fr.mr - 0.1) {
+                    excl.truncate(from);
+                }
                 // Before Word 2013 rows go below the object's effects too, where they're below its
                 // wrap polygon (measured in Word).
                 let last = excl[from..].iter().map(|e| e.y1).fold(f32::MIN, f32::max);

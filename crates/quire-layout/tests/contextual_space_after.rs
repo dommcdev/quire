@@ -165,3 +165,17 @@ fn a_table_beside_an_object_stays_there_on_its_next_page() {
         assert!(x(0) > Some(250.0) && x(0) == x(1), "{mode}");
     }
 }
+
+#[test]
+fn tight_objects_in_the_margins_move_nothing() {
+    for (mode, x, aside) in [(11, -60, false), (11, -50, true), (15, -60, true)] {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, Wrap::Tight, 0, 50);
+        let Inline::Image(i) = &mut p.objects[0] else { unreachable!() };
+        let a = i.anchor.as_mut().unwrap();
+        (a.x, a.dist) = (x * 12_700, [0, 0, 254_000, 254_000]);
+        let l = layout(mode, vec![Block::para(p)]);
+        let item = l.pages[0].items.iter().find_map(|it| if let Item::Para(p) = it { Some(p) } else { None }).unwrap();
+        assert_eq!(item.x + item.layout.lines[0].left > 73.0, aside, "{mode} {x}");
+    }
+}
