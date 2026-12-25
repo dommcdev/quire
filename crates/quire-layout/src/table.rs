@@ -861,6 +861,7 @@ fn layout_table_inner(
     let sp = cell_sp.unwrap_or(0.0);
     let between = sp * (2 * ncols + 2) as f32;
     let target = table_target.map(|w| (w - between).max(1.0));
+    let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
         let cols = match &marked {
@@ -868,6 +869,30 @@ fn layout_table_inner(
             _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, sp),
         };
         autofit(&cols, target, room)
+    } else if sp == 0.0 && t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.span() == 1)) {
+        // With one cell per column, Word shares the table width just like autofit,
+        // but reserves the side margins plus one point instead of the longest word.
+        // An unsized cell requests its grid width (18 pt beyond the grid).
+        let mut cols = vec![ColWidth::default(); ncols];
+        for (row, pads) in t.rows.iter().zip(&pads) {
+            for (i, (cell, &(left, right))) in row.cells.iter().zip(pads).enumerate() {
+                let w = cell.props.width;
+                let mut c = ColWidth { min: left + right + 1.0, ..Default::default() };
+                match w.kind {
+                    WidthType::Pct if w.w > 0 => c.pct = w.w as f32 / 5000.0,
+                    WidthType::Dxa if w.w > 0 => c.dxa = pt(w.w),
+                    _ => c.dxa = t.grid.get(i).map_or(18.0, |&g| pt(g)),
+                }
+                cols[i].join(c);
+            }
+        }
+        // Only percentages tie an auto-width fixed table to the page.
+        if target.is_none() && cols.iter().all(|c| c.pct == 0.0) {
+            cols.iter().map(ColWidth::pref).collect()
+        } else {
+            let room = whole().max(cols.iter().map(|c| c.min).sum());
+            autofit(&(cols, 0.0), target, room)
+        }
     } else {
         let mut grid = fixed_columns(t, ncols, target, avail, sp);
         if let Some(target) = target {
@@ -894,7 +919,6 @@ fn layout_table_inner(
         let (first, last) = (if from == 0 { 2.0 * sp } else { sp }, if to >= ncols { 2.0 * sp } else { sp });
         if rtl { (last, first) } else { (first, last) }
     };
-    let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
     let first_ml = pads.first().and_then(|r| r.first()).map_or(margins.1, |p| p.0);
     let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
     let first_sep_shift = cell_sp.map_or(0.0, |sp| {
