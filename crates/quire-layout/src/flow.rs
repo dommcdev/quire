@@ -205,14 +205,19 @@ fn next_box(doc: &Document, pl: &ParaLayout, next: Option<&Block>) -> Option<(Pa
     }
 }
 
-/// Whether line `i` holds nothing but a page or column break: Word leaves such a line on a full
-/// page rather than move it on and leave a blank page behind.
+/// Whether line `i` holds nothing but a page or column break.
 fn only_break(pl: &ParaLayout, i: usize) -> bool {
     let l = &pl.lines[i];
     (l.page_break_after || l.column_break_after)
         && pl.shaped.clusters[l.clusters.start as usize..l.clusters.end as usize]
             .iter()
             .all(|c| matches!(c.kind, crate::shape::Kind::PageBreak | crate::shape::Kind::ColumnBreak | crate::shape::Kind::Space) || crate::para::is_floating(&pl.shaped, c))
+}
+
+/// Whether line `i` stays on a full page: one that is only a break does, but not a page break ending
+/// its paragraph, whose mark needs room too (measured in Word, modes 11, 14 and 15).
+fn break_stays(pl: &ParaLayout, i: usize) -> bool {
+    only_break(pl, i) && (pl.lines[i].column_break_after || i + 1 < pl.lines.len())
 }
 
 /// Whether section `next` goes on the page `sect` ends on. One with pages of another size doesn't
@@ -5333,7 +5338,7 @@ impl<'a> Paginator<'a> {
                 y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&current.lines[k - 1]) > self.bottom - self.notes_need(eng, &ids) + EPS
             };
             // What follows a page break is on the next page anyway.
-            if step > 0 && (g.page_break_before || n > 0 && only_break(&current, 0)) {
+            if step > 0 && (g.page_break_before || n > 0 && break_stays(&current, 0) && (y <= self.bottom + EPS || !legacy(doc))) {
                 return Kept::Stays;
             }
             if let Some(k) = current.lines.iter().position(|l| l.page_break_after || l.column_break_after) {
@@ -5359,7 +5364,9 @@ impl<'a> Paginator<'a> {
             }
             let Some(Block::Para(np)) = block else { return Kept::Stays };
             let nl = eng.para_layout_grid(doc, np, self.col_w, None, None, &[], self.grid);
-            y += nl.geom.before.max(g.after);
+            // (The space before a line that is only a break needs no room: measured in Word.)
+            let bare = !nl.lines.is_empty() && only_break(&nl, 0);
+            y += if bare { g.after } else { nl.geom.before.max(g.after) };
             // Its own objects may leave its first line no room above the page's end.
             if let (Some(i), Some(line)) = (index, nl.lines.first()) {
                 let (mut excl, mut placed) = (Vec::new(), self.placed_floats.clone());
@@ -5506,8 +5513,17 @@ impl<'a> Paginator<'a> {
             // (The mark of a section's end after a line break needs no room: measured in Word.)
             let marks = para.section.is_some() && n0 > 1 && pl.lines[n0 - 1].clusters.is_empty();
             let n0 = n0 - usize::from(marks);
-            let need = before
-                + if g.keep_lines {
+            // A line that is only a break with more after it needs no room below the ones above, but
+            // before Word 2013 has to start on the page (measured in Word).
+            let above_break = |ls: &[crate::LineBox]| {
+                let k = (1..ls.len()).find(|&i| break_stays(&pl, i))?;
+                Some(if legacy(doc) { ls[..k].iter().map(|l| l.height).sum() } else { lines_need(&ls[..k]) })
+            };
+            // (The space before a line that is only a break needs no room: measured in Word.)
+            let need = if !pl.lines.is_empty() && only_break(&pl, 0) { 0.0 } else { before }
+                + if let Some(h) = above_break(&pl.lines[..if g.keep_lines { n0 } else if g.widow_control { n0.min(2) } else { 1 }]) {
+                    h
+                } else if g.keep_lines {
                     lines_need(&pl.lines[..n0])
                 } else {
                     // Orphan control keeps two lines together, unless the first ends in a
@@ -5518,14 +5534,16 @@ impl<'a> Paginator<'a> {
                     lines_need(&pl.lines[..k])
                 };
             let page_h = self.bottom - self.top;
-            let only_break = (!pl.lines.is_empty() && only_break(&pl, 0)) || (para.section.is_some() && para.text.is_empty() && para.objects.is_empty());
+            let on_page = self.y <= self.bottom + EPS;
+            let stays = !pl.lines.is_empty() && break_stays(&pl, 0) && (on_page || !legacy(doc))
+                || on_page && para.section.is_some() && para.text.is_empty() && para.objects.is_empty();
             let over = if g.keep_next && need <= page_h + EPS {
                 !self.long_chain && self.keep_with_next(eng, para, &pl, &path, next, self.y + before, counter) == Kept::Moves
             } else {
                 let ids: Vec<u32> = if g.keep_lines { (0..n0).flat_map(|i| Self::line_footnotes(&pl, para, i)).collect() } else { Vec::new() };
                 self.y + need > self.bottom - self.notes_need(eng, &ids) + EPS && need <= page_h + EPS
             };
-            if over && !(only_break && self.y <= self.bottom + EPS) {
+            if over && !stays {
                 self.advance(eng, false);
             }
         }
@@ -5776,22 +5794,20 @@ impl<'a> Paginator<'a> {
                         break;
                     }
                 }
-                // A line holding nothing but a page or column break stays on a full page (Word):
-                // moving it would only leave a blank page behind it. Not one that starts below the
-                // bottom margin (after a line whose spacing hangs past it): that one moves on, and
-                // its break then starts another page (measured in Word).
+                // A line that is only a break with more after it stays on a full page, before Word 2013
+                // unless it starts below the bottom margin (after a line whose spacing hangs past
+                // it): then it moves on, and starts another page there (measured in Word).
                 // A section mark alone stays on a full page, including the empty final line
                 // after a manual line break. The preceding break itself must still fit.
                 let section_mark = para.section.is_some() && end + 1 == n && pl.lines[end].clusters.is_empty();
                 let room = self.bottom - self.footnote_h - notes_h - extra;
-                // (A break opening a paragraph with more to come doesn't count its space before; a
-                // paragraph that is only a break does.)
-                let line_top = if end == 0 && n > 1 { yy - before } else { yy };
+                // (The space before a line that is only a break needs no room: measured in Word.)
+                let line_top = if end == 0 && only_break(&pl, 0) { yy - before } else { yy };
                 // From Word 2013 on a paragraph's last line has to fit above notes with its spacing and
                 // the space after it (measured in Word).
                 let above_notes = doc.settings.compat_mode >= 15 && end + 1 == n && self.footnote_h + notes_h + extra > 0.0;
                 let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
-                let fits = (only_break(&pl, end) && line_top <= room + EPS) || section_mark || yy + fit_h <= room + EPS && (self.footnote_defer.is_empty() || self.at_top);
+                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + EPS && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first

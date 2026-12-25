@@ -5315,15 +5315,15 @@ fn wrapping_narrow_gaps_legacy_column_offsets_and_effect_extents() {
     assert!((beside(10.0) - beside(0.0) - 10.0).abs() < 0.5, "{} {}", beside(0.0), beside(10.0));
 }
 
-/// A paragraph that is only a page break counts its space before when deciding whether it still
-/// starts on the page: pushed past the bottom margin by it, it moves on and breaks again.
+/// A paragraph that is only a page break stays on the page when its line fits, with or without room
+/// for its space before (measured in Word, modes 11, 14 and 15).
 #[test]
-fn break_only_paragraph_counts_its_space_before() {
-    let pages = |before: u32| {
+fn break_only_paragraph_fits_without_its_space_before() {
+    let pages = |lines: u32, before: u32| {
         let mut d = doc(&[]);
         single(&mut d, "Times New Roman", 24);
         d.body.clear();
-        for i in 0..46 {
+        for i in 0..lines {
             d.body.push(Block::para(Paragraph::new(&format!("Line {i}"), Arc::default())));
         }
         let mut brk = Paragraph::new("\u{000C}", Arc::default());
@@ -5332,8 +5332,8 @@ fn break_only_paragraph_counts_its_space_before() {
         d.body.push(Block::para(Paragraph::new("After", Arc::default())));
         Engine::new().layout(&d).pages.len()
     };
-    assert_eq!(pages(0), 2);
-    assert_eq!(pages(280), 3);
+    assert_eq!([pages(45, 0), pages(45, 280)], [2, 2]);
+    assert_eq!([pages(46, 0), pages(46, 280)], [3, 3]);
 }
 
 /// A section's vertical alignment (`w:vAlign`) moves its pages' text: centred, to the bottom (the
