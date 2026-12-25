@@ -1,5 +1,5 @@
-//! A floating table in a cell starts no further left than the cell's text, and an empty last
-//! paragraph after it takes no room below it (measured in Word).
+//! A floating table in a cell has its edges by the cell's text, or for the page by the cell's edges, and
+//! ends within the cell; an empty last paragraph after it takes no room below it (measured in Word).
 
 use std::sync::Arc;
 
@@ -40,5 +40,33 @@ fn cell(x: i32, last: &str) -> (i32, i32) {
 fn a_floating_table_stays_within_its_cell() {
     assert_eq!(cell(-108, ""), (0, 55));
     assert_eq!(cell(200, ""), (10, 55));
-    assert_eq!(cell(0, "after"), (0, 70));
+    assert_eq!(cell(0, "after"), (5, 70));
+}
+
+/// How far a floating table 100pt wide starts right of the edge of its 250pt wide cell, with margins of 20pt.
+fn left(h_anchor: AnchorRel, x: i32, x_align: Option<PosAlign>) -> i32 {
+    let mut inner = Table::new(1, 1, 2000, Arc::default());
+    inner.props.float = Some(TableFloat { x, y: 0, x_align, y_align: None, h_anchor, v_anchor: AnchorRel::Paragraph, dist: [180, 180, 0, 0] });
+    inner.rows[0].cells[0].blocks = vec![para("in")];
+    let mut outer = Table::new(1, 1, 5000, Arc::default());
+    outer.rows[0].cells[0].blocks = vec![para("cell"), Block::Table(Arc::new(inner)), para("")];
+    let margin = |t: &mut Table| (t.props.cell_margins.left, t.props.cell_margins.right) = (Some(400), Some(400));
+    margin(&mut outer);
+    let doc = Document { body: vec![Block::Table(Arc::new(outer))], ..Default::default() };
+    let layout = Engine::new().layout(&doc);
+    let x = |text: &str| layout.pages[0].items.iter().find_map(|it| match it {
+        Item::Para(p) if p.layout.shaped.text == *text => Some(p.x + p.layout.xs[0]),
+        _ => None,
+    });
+    // (The inner table's own margin is 5.4pt.)
+    (x("in").unwrap() - 5.4 - x("cell").unwrap() + 20.0).round() as i32
+}
+
+#[test]
+fn a_floating_table_goes_by_the_text_or_the_edges_of_its_cell() {
+    use AnchorRel::{Margin, Page};
+    assert_eq!([left(Margin, 500, None), left(Page, 500, None)], [45, 25]);
+    assert_eq!([left(Margin, 7000, None), left(Margin, -7000, None)], [150, 0]);
+    assert_eq!([left(Margin, 0, Some(PosAlign::End)), left(Page, 0, Some(PosAlign::End))], [130, 150]);
+    assert_eq!(left(Margin, 0, Some(PosAlign::Center)), 75);
 }
