@@ -13,7 +13,8 @@ use crate::fonts::{FontSystem, LineMetrics};
 use crate::metric_override::is_separator;
 
 /// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
-const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
+const NOT_WORDS: [&str; 8] =
+    ["dejavu ", "liberation ", "noto sans symbols", "noto sans mono", "noto color emoji", "noto emoji", "palatino", "helvetica neue"];
 
 /// Whether text or a paragraph mark outside WordArt is in `font`, as bold and italic as `like`, or
 /// the document brings the font.
