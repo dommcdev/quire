@@ -6100,7 +6100,9 @@ impl<'a> Paginator<'a> {
             }
         };
         let repeat_header = |s: &mut Self, ri: usize, min_body_h: f32, notes_h: f32| {
-            if header_count == 0 || ri < header_count {
+            // Before Word 2013 a later row marked as a header starts a page without
+            // repeating the leading headers above it, even after ordinary rows (measured in Word).
+            if header_count == 0 || ri < header_count || legacy(doc) && tl.rows[ri].header {
                 return false;
             }
             // A continuation can omit the header to fit a body row or line. Try again on
