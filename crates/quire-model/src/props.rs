@@ -786,6 +786,7 @@ pub enum BorderStyle {
     Inset,
     ThreeDEmboss,
     ThreeDEngrave,
+    StarsShadowed,
 }
 
 impl BorderStyle {
@@ -805,6 +806,7 @@ impl BorderStyle {
             "outset" => BorderStyle::Outset,
             "inset" => BorderStyle::Inset,
             "threeDEmboss" => BorderStyle::ThreeDEmboss,
+            "starsShadowed" => BorderStyle::StarsShadowed,
             "threeDEngrave" => BorderStyle::ThreeDEngrave,
             _ => BorderStyle::Single,
         }
@@ -827,6 +829,7 @@ impl BorderStyle {
             BorderStyle::Outset => "outset",
             BorderStyle::Inset => "inset",
             BorderStyle::ThreeDEmboss => "threeDEmboss",
+            BorderStyle::StarsShadowed => "starsShadowed",
             BorderStyle::ThreeDEngrave => "threeDEngrave",
         }
     }
@@ -848,7 +851,10 @@ impl Border {
     pub const NIL: Border = Border { color: Color::Rgb(Rgb::BLACK), ..Border::NONE };
 
     pub fn width_pt(&self) -> f32 {
-        if self.style == BorderStyle::None {
+        if self.style == BorderStyle::StarsShadowed {
+            // Art borders are sized in points, not eighths of a point.
+            self.size as f32
+        } else if self.style == BorderStyle::None {
             0.0
         } else {
             (self.size as f32 / 8.0).max(0.125)
