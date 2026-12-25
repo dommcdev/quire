@@ -231,6 +231,8 @@ pub struct LineBox {
     pub right: f32,
     pub page_break_after: bool,
     pub column_break_after: bool,
+    /// Exact line spacing must fit in full above the bottom margin (measured in Word).
+    pub exact: bool,
     /// The line ends inside a hyphenated word: a hyphen is drawn after its last cluster.
     pub hyphen: bool,
     /// Space above the line (included in `height` and `baseline`) that pushes it below floating
@@ -249,7 +251,7 @@ impl LineBox {
     /// below-line proportional (`Multiple(m > 1)`) leading, which Word does not require to fit
     /// inside the bottom margin.
     pub fn fit_height(&self) -> f32 {
-        (self.baseline + self.descent).min(self.height)
+        if self.exact { self.height } else { (self.baseline + self.descent).min(self.height) }
     }
 }
 
@@ -1372,6 +1374,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut math_asc = 0.0f32;
         let mut math_desc = 0.0f32;
         let mut obj_h = 0.0f32;
+        let mut obj_desc = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
         // of only whitespace takes its largest space or break (tabs never count), except a
         // paragraph's last line, which takes the paragraph mark's size.
@@ -1427,7 +1430,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             if let Kind::Object(o) = c.kind {
                 match shaped.objects.get(o as usize) {
                     Some(ObjBox::Image { h, floating: false, .. } | ObjBox::Shape { h, floating: false, .. }) => {
-                        obj_h = obj_h.max(*h);
+                        // w:position shifts the box about the text baseline. A lowered
+                        // picture shares descent with the text (measured in Word).
+                        let raise = shaped.styles[c.style as usize].raise;
+                        obj_h = obj_h.max(*h + raise);
+                        obj_desc = obj_desc.max(-raise);
                         stand(true, *h, 0.0);
                         obj_text = obj_text.max(c.ascent + c.descent);
                         blanks_before_obj = blanks;
@@ -1476,7 +1483,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         text_asc = text_asc.max(lbl_asc).max(math_asc);
         text_desc = text_desc.max(lbl_desc).max(math_desc);
         let mut asc = text_asc.max(obj_h);
-        let mut desc = text_desc;
+        let mut desc = text_desc.max(obj_desc);
         if asc == 0.0 && desc == 0.0 {
             asc = shaped.mark_ascent;
             desc = shaped.mark_descent;
@@ -1595,6 +1602,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             height,
             baseline,
             ascent: asc,
+            exact,
             descent: desc,
             left,
             right,
@@ -1627,6 +1635,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     height: h + tgap,
                     baseline: b + tgap,
                     ascent: shaped.mark_ascent,
+                    exact,
                     descent: shaped.mark_descent,
                     left: x,
                     right: x,
@@ -1676,6 +1685,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             height: h,
             baseline: b,
             ascent: a,
+            exact: matches!(geom.line, LineSpacing::Exact(_)),
             descent: d,
             left: lx,
             right: lx,
@@ -2152,7 +2162,11 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if let Kind::Object(o) = c.kind
                 && !(style_hidden && matches!(shaped.objects.get(o as usize), Some(ObjBox::Image { .. } | ObjBox::Shape { .. })))
             {
-                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise: 0.0 });
+                let rise = match shaped.objects.get(o as usize) {
+                    Some(ObjBox::Image { .. } | ObjBox::Shape { .. }) => shaped.styles[c.style as usize].raise,
+                    _ => 0.0,
+                };
+                objs.push(ObjPlace { line: li as u32, index: o, x: xs[k], w: advs[k], rise });
             }
             // Soft hyphens are never drawn in place (some fonts render U+00AD as a visible hyphen).
             // Ignored cell breaks are zero-width text clusters; keep their bytes out of glyph runs.
@@ -2160,6 +2174,13 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             if style_hidden || skip_trail_ul || invisible || matches!(c.kind, Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak | Kind::Object(_)) {
                 if let Some(f) = cur.take() {
                     frags.push(f);
+                }
+                // Word underlines the entire tab advance, even at line end or under a leader.
+                // An empty text range paints the decoration without shaping a tab glyph.
+                if c.kind == Kind::Tab && !style_hidden && advs[k] > 0.0
+                    && !matches!(shaped.styles[c.style as usize].underline, Underline::None | Underline::Words)
+                {
+                    frags.push(Frag { line: li as u32, bytes: c.start..c.start, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
                 }
                 continue;
             }

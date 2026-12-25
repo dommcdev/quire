@@ -647,14 +647,18 @@ pub fn take_compound_fill(part: &ShapePart, contours: &mut [Contour]) -> Option<
 
 /// Samples a `LinearGradient` at `t` in `0.0..=1.0`, returning `0xRRGGBBAA`.
 pub fn sample_gradient(grad: &LinearGradient, t: f32) -> u32 {
-    if grad.stops.is_empty() {
+    sample_stops(&grad.stops, t)
+}
+
+fn sample_stops(stops: &[(f32, u32)], t: f32) -> u32 {
+    if stops.is_empty() {
         return 0;
     }
     let t = t.clamp(0.0, 1.0);
-    if t <= grad.stops[0].0 {
-        return grad.stops[0].1;
+    if t <= stops[0].0 {
+        return stops[0].1;
     }
-    for w in grad.stops.windows(2) {
+    for w in stops.windows(2) {
         let ((p0, c0), (p1, c1)) = (w[0], w[1]);
         if t <= p1 {
             let u = if (p1 - p0).abs() < 1e-6 {
@@ -670,7 +674,7 @@ pub fn sample_gradient(grad: &LinearGradient, t: f32) -> u32 {
             return lerp(24) | lerp(16) | lerp(8) | lerp(0);
         }
     }
-    grad.stops.last().unwrap().1
+    stops.last().unwrap().1
 }
 
 /// A part's gradient with stops wherever its colours turn, for painting in straight steps.
@@ -1050,7 +1054,24 @@ pub fn picture_shadow(adjust: &ImageAdjust, w: f32, h: f32) -> Option<ShapePart>
 
 /// The `w` by `h` RGBA pixels of a picture cut to its shape, or of the layer of its effects that
 /// `adjust` is.
-pub fn picture_pixels(adjust: &ImageAdjust, w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+pub fn picture_pixels(adjust: &ImageAdjust, w: u32, h: u32, mut px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    if let Some(fill) = &adjust.background {
+        let [dx, dy, start] = fill.direction;
+        for (i, pixel) in px.chunks_exact_mut(4).enumerate() {
+            if pixel[3] == 255 { continue; }
+            let x = (i as u32 % w) as f32 + 0.5;
+            let y = (i as u32 / w) as f32 + 0.5;
+            let back = sample_stops(fill.stops(), start + dx * x / w as f32 + dy * y / h as f32).to_be_bytes();
+            let front = pixel[3] as f32;
+            let under = (255.0 - front) * back[3] as f32 / 255.0;
+            if under > 0.0 {
+                for c in 0..3 {
+                    pixel[c] = ((front * pixel[c] as f32 + under * back[c] as f32) / (front + under)).round() as u8;
+                }
+                pixel[3] = (front + under).round() as u8;
+            }
+        }
+    }
     let (w, h, px) = cut_picture(adjust, w, h, px);
     crate::picture::layer_pixels(adjust, w, h, px)
 }

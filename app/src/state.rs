@@ -827,9 +827,9 @@ impl App {
                 } else {
                     quire_formats::metafile::decode_raster(&data)
                 };
-                // Transparency is drawn as opacity, so only the colours change here.
+                // With a background the blip becomes transparent before compositing.
                 let px = raw.map(|(w, h, mut px)| {
-                    adjust.apply(&mut px, false);
+                    adjust.apply(&mut px, adjust.background.is_some());
                     quire_layout::geom::picture_pixels(&adjust, w, h, px)
                 });
                 let _ = tx.send((key, px));
