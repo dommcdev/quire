@@ -376,7 +376,10 @@ fn by_signature(signature: crate::FontSignature, roman: bool) -> Option<&'static
     }
     match pages.iter().find(|(bit, _)| page(*bit)) {
         Some((_, charset)) => by_charset(*charset, roman),
-        None => BY_RANGE.iter().find(|(bit, ..)| signature.ranges & (1 << bit) != 0).map(|(_, serif, sans)| if roman { *serif } else { *sans }),
+        None => BY_RANGE
+            .iter()
+            .find(|(bit, ..)| signature.ranges & (1 << bit) != 0)
+            .map(|(_, serif, sans)| if roman { *serif } else { *sans }),
     }
 }
 
@@ -398,20 +401,26 @@ fn by_charset(charset: u8, roman: bool) -> Option<&'static str> {
 
 /// Whether Word downloads `name` when text in a document is in it, and otherwise doesn't have it.
 pub fn downloaded(name: &str) -> bool {
-    DOWNLOADED.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
+    DOWNLOADED
+        .binary_search(&name.trim().to_ascii_lowercase().as_str())
+        .is_ok()
 }
 
 /// Whether Word has `name`, so sets text in it.
 pub fn word_font(name: &str) -> bool {
-    WORD_FONTS.binary_search(&name.trim().to_ascii_lowercase().as_str()).is_ok()
+    WORD_FONTS
+        .binary_search(&name.trim().to_ascii_lowercase().as_str())
+        .is_ok()
 }
 
 /// The font Word sets text in for an East Asian font it doesn't have whatever the font table says of it,
 /// even an alternative (measured in Word).
 pub fn firm_east_asian(name: &str) -> Option<&'static str> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
-        "华文仿宋" | "华文细黑" | "华文行楷" | "华文新魏" | "华文彩云" | "华文琥珀" | "华文楷体" | "华文中宋" => "Microsoft YaHei",
-        "stfangsong" | "stxihei" | "stxingkai" | "stxinwei" | "stcaiyun" | "sthupo" | "stkaiti" | "stzhongsong" => "Microsoft YaHei",
+        "华文仿宋" | "华文细黑" | "华文行楷" | "华文新魏" | "华文彩云" | "华文琥珀"
+        | "华文楷体" | "华文中宋" => "Microsoft YaHei",
+        "stfangsong" | "stxihei" | "stxingkai" | "stxinwei" | "stcaiyun" | "sthupo" | "stkaiti"
+        | "stzhongsong" => "Microsoft YaHei",
         "나눔고딕" => "Malgun Gothic",
         // (It has this one.)
         "hgp創英角ｺﾞｼｯｸub" | "hgpsoeikakugothicub" => return None,
@@ -423,9 +432,14 @@ pub fn firm_east_asian(name: &str) -> Option<&'static str> {
 /// The font Word sets text in for the East Asian font `name` when it doesn't have it (measured in Word): by
 /// the character set the font table lists it with. None if neither that nor the name is East Asian.
 pub fn east_asian_stand_in(name: &str, listed: Option<&crate::ListedFont>) -> Option<&'static str> {
-    let own = !name.is_ascii() && name.chars().any(|c| matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7FF | 0xFF00..=0xFFEF));
+    let own = !name.is_ascii()
+        && name
+            .chars()
+            .any(|c| matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7FF | 0xFF00..=0xFFEF));
     match listed.map(|f| f.charset) {
-        None | Some(0x88) if matches!(name.trim(), "標楷體" | "DFKai-SB") => Some("Microsoft YaHei"),
+        None | Some(0x88) if matches!(name.trim(), "標楷體" | "DFKai-SB") => {
+            Some("Microsoft YaHei")
+        }
         Some(charset @ 0x80..=0x88) => by_charset(charset, listed.is_some_and(|f| f.roman)),
         None if own && (name.ends_with("_GB2312") || name == "隶书") => Some("SimSun"),
         None if own => Some("Yu Gothic"),
@@ -442,16 +456,42 @@ pub fn stand_in(name: &str, listed: Option<&crate::ListedFont>) -> &'static str 
 
 /// [`stand_in`] for a font with letters for what `signature` says, which tells its stand-in rather
 /// than most names do.
-pub fn signed_stand_in(name: &str, listed: Option<&crate::ListedFont>, signature: crate::FontSignature) -> &'static str {
+pub fn signed_stand_in(
+    name: &str,
+    listed: Option<&crate::ListedFont>,
+    signature: crate::FontSignature,
+) -> &'static str {
     let roman = listed.is_none_or(|f| f.roman);
     let charset = listed.map_or(0, |f| f.charset);
     let lower = name.trim().to_ascii_lowercase();
-    let by_name = || STAND_INS.iter().find(|(n, _)| lower.starts_with(n)).map(|(_, s)| *s);
-    let firm = || FIRM.iter().any(|n| lower.starts_with(n)).then(by_name).flatten();
-    // (Greek, Turkish, Baltic, Cyrillic and Central European ones have no stand-ins of their own.)
-    let signed = || if matches!(charset, 0xA1 | 0xA2 | 0xBA | 0xCC | 0xEE) { None } else { by_signature(signature, roman) };
+    let by_name = || {
+        STAND_INS
+            .iter()
+            .find(|(n, _)| lower.starts_with(n))
+            .map(|(_, s)| *s)
+    };
+    let firm = || {
+        FIRM.iter()
+            .any(|n| lower.starts_with(n))
+            .then(by_name)
+            .flatten()
+    };
+    // Greek and Cyrillic use the family's default even for names like Times… (Word).
+    // The Windows Cyrillic aliases and Helvetica keep their own substitutes.
+    let signed = || match charset {
+        0xCC if lower.starts_with("helvetica") || lower == "times new roman cyr" => by_name(),
+        0xA1 | 0xCC => Some(if roman { "Cambria" } else { "Calibri" }),
+        0xA2 | 0xBA | 0xEE => None,
+        _ => by_signature(signature, roman),
+    };
     let listed = by_charset(charset, roman);
-    listed.filter(|_| matches!(charset, 0x80..=0x88)).or_else(firm).or(listed).or_else(signed).or_else(by_name).unwrap_or(if roman { "Cambria" } else { "Calibri" })
+    listed
+        .filter(|_| matches!(charset, 0x80..=0x88))
+        .or_else(firm)
+        .or(listed)
+        .or_else(signed)
+        .or_else(by_name)
+        .unwrap_or(if roman { "Cambria" } else { "Calibri" })
 }
 
 /// Metric-compatible (or closest) substitutes for common document fonts, tried in order.
@@ -496,7 +536,10 @@ pub const SUBSTITUTES: &[(&str, &[&str])] = &[
     ("georgia", &["Gelasio", "Liberation Serif"]),
     ("mongolian baiti", &["Liberation Serif"]),
     // (Both draw Zapf Chancery's letters.)
-    ("monotype corsiva", &["Z003", "URW Chancery L", "Liberation Serif"]),
+    (
+        "monotype corsiva",
+        &["Z003", "URW Chancery L", "Liberation Serif"],
+    ),
     ("sylfaen", &["Liberation Serif"]),
     ("garamond", &["EB Garamond", "Liberation Serif"]),
     (
