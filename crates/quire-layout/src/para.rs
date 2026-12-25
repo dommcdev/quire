@@ -117,9 +117,10 @@ impl ParaGeom {
     pub fn from_props_settings(p: &ParaProps, settings: &Settings) -> ParaGeom {
         use units::twips_to_pt as pt;
         let bidi = p.bidi.unwrap_or(false);
-        // Auto spacing is HTML's 14pt; with `doNotUseHTMLParagraphAutoSpacing` it's nothing at
-        // all (measured in modes 11, 14 and 15).
-        let auto_sp = if settings.do_not_use_html_auto_spacing { 0.0 } else { 14.0 };
+        // Auto spacing is HTML's 14pt; with `doNotUseHTMLParagraphAutoSpacing` the lengths given
+        // count instead (measured in modes 11, 12, 14 and 15).
+        let auto_sp = 14.0;
+        let auto = |on: Option<bool>| on == Some(true) && !settings.do_not_use_html_auto_spacing;
         let legacy = settings.no_compat_mode || (1..15).contains(&settings.compat_mode);
         let align = p.align.unwrap_or_default();
         let mut geom = ParaGeom {
@@ -129,10 +130,10 @@ impl ParaGeom {
             left: pt(p.indent_left.unwrap_or(0)),
             right: pt(p.indent_right.unwrap_or(0)),
             first: pt(p.indent_first.unwrap_or(0)),
-            before: if p.before_auto == Some(true) { auto_sp } else { pt(p.space_before.unwrap_or(0)) },
-            after: if p.after_auto == Some(true) { auto_sp } else { pt(p.space_after.unwrap_or(0)) },
-            before_auto: p.before_auto == Some(true),
-            after_auto: p.after_auto == Some(true),
+            before: if auto(p.before_auto) { auto_sp } else { pt(p.space_before.unwrap_or(0)) },
+            after: if auto(p.after_auto) { auto_sp } else { pt(p.space_after.unwrap_or(0)) },
+            before_auto: auto(p.before_auto),
+            after_auto: auto(p.after_auto),
             line: p.line.unwrap_or(LineSpacing::Multiple(1.0)),
             contextual: p.contextual_spacing.unwrap_or(false),
             keep_next: p.keep_next.unwrap_or(false),

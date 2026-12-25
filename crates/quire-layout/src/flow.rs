@@ -268,7 +268,12 @@ fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
     if list && g.before_auto {
         before = 0.0;
     }
-    let after = if (prev.contextual && same) || (list && prev.after_auto) { 0.0 } else { prev.after };
+    // The space after that contextual spacing leaves out still takes from the space before (measured
+    // in Word).
+    if prev.contextual && same && !(list && prev.after_auto) {
+        return if g.cumulative_spacing { before } else { (before - prev.after).max(0.0) };
+    }
+    let after = if list && prev.after_auto { 0.0 } else { prev.after };
     if g.cumulative_spacing { after + before } else { after.max(before) }
 }
 
@@ -5337,7 +5342,7 @@ impl<'a> Paginator<'a> {
                     if pl.geom.contextual && same {
                         0.0
                     } else {
-                        let after = if c.contextual && same || pl.geom.cumulative_spacing { 0.0 } else { c.after };
+                        let after = if pl.geom.cumulative_spacing { 0.0 } else { c.after };
                         (pl.geom.before - after).max(0.0)
                     }
                 } else {

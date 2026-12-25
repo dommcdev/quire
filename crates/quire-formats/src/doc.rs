@@ -2895,6 +2895,8 @@ fn read_dop(dop: &[u8]) -> Settings {
     // Before Word 2007 (Dop2007 is 674 bytes) there were no such settings: the mark was always split
     // off, and cells with floating objects never aligned.
     st.no_indent_number_tab |= dop.len() < 674;
+    // On in every file, whatever its own setting (measured in Word).
+    st.space_same_style_in_table = true;
     st.split_pg_break_and_para_mark |= dop.len() < 674;
     st.dont_align_cell_with_float |= dop.len() < 674;
     st
