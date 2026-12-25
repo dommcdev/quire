@@ -979,6 +979,7 @@ impl Shaper {
                     }
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
+                Inline::Field(_) if styles[style_at as usize].hidden => ObjBox::Empty,
                 Inline::Field(f) => {
                     // Where a paragraph run into another has its own fields numbered.
                     let (mut rev, mut own) = (para.rev, k);

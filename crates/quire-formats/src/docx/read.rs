@@ -601,6 +601,8 @@ struct FieldState {
     result_props: Option<Arc<CharProps>>,
     /// The formatting of the instruction's first character that isn't a space.
     instr_props: Option<Arc<CharProps>>,
+    /// A button's display text can have its own formatting, including vanish.
+    button_props: Option<Arc<CharProps>>,
     /// The formatting of the `separate` mark.
     separate_props: Option<Arc<CharProps>>,
     depth: u32,
@@ -2470,7 +2472,9 @@ impl Reader<'_> {
                                     p.insert_object(p.len(), Inline::Eq(Arc::new(EqField { code })), &props);
                                 } else if !keep_text && !fields.instr.trim().is_empty() {
                                     // An error message is set like the mark before the result.
-                                    let new = if self.no_style_to_refer_to(&fields.instr) {
+                                    let new = if fields.button_props.is_some() {
+                                        fields.button_props.take()
+                                    } else if self.no_style_to_refer_to(&fields.instr) {
                                         fields.separate_props.take()
                                     } else {
                                         fields.instr_props.take().filter(|_| !fields.locked && formats_by_instr(&fields.instr))
@@ -2519,6 +2523,19 @@ impl Reader<'_> {
                         fields.instr.push_str(&text);
                         if !text.trim().is_empty() {
                             fields.instr_props.get_or_insert_with(|| props.clone());
+                            // The model has one style per field. Use the label's when
+                            // it is uniform, even if the command was split.
+                            let mut words = fields.instr.split_whitespace();
+                            if words.next().is_some_and(|w| w.eq_ignore_ascii_case("MACROBUTTON") || w.eq_ignore_ascii_case("GOTOBUTTON"))
+                                && words.nth(1).is_some()
+                            {
+                                let prefix = &fields.instr[..fields.instr.len() - text.len()];
+                                if prefix.split_whitespace().nth(2).is_none() {
+                                    fields.button_props = Some(props.clone());
+                                } else if fields.button_props.as_ref() != Some(&props) {
+                                    fields.button_props = None;
+                                }
+                            }
                         }
                         // (Its name comes in one piece, or `E` first.)
                         if fields.eq.is_some() || "eq".starts_with(&fields.instr.trim().to_ascii_lowercase()) || EqField::is_one(&fields.instr) {
