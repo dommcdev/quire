@@ -256,8 +256,6 @@ pub struct Shape {
     /// Distances text keeps (`dxWrapDistLeft`, `dyWrapDistTop`, `dxWrapDistRight`,
     /// `dyWrapDistBottom`) in EMUs, where set.
     pub wrap_dist: [Option<i32>; 4],
-    /// The outline text wraps tightly around (`pWrapPolygonVertices`), in 21600ths of its box.
-    pub wrap_polygon: Option<Vec<(i32, i32)>>,
 }
 
 impl Shape {
@@ -347,18 +345,6 @@ fn complex<'a>(r: &Rec<'a>) -> Vec<(u16, &'a [u8])> {
     out
 }
 
-/// The points of an `IMsoArray`: count, allocated count, element size (0xFFF0: two 16-bit numbers).
-fn points(b: &[u8]) -> Vec<(i32, i32)> {
-    let point = |i: usize| {
-        if u16_at(b, 4) == 8 {
-            (u32_at(b, 6 + i * 8) as i32, u32_at(b, 10 + i * 8) as i32)
-        } else {
-            (u16_at(b, 6 + i * 4) as i16 as i32, u16_at(b, 8 + i * 4) as i16 as i32)
-        }
-    };
-    (0..u16_at(b, 0) as usize).map(point).collect()
-}
-
 /// A freeform's outline from its `pVertices` and `pSegmentInfo` arrays, within its
 /// `geoLeft`/`geoTop`/`geoRight`/`geoBottom` box.
 fn freeform(r: &Rec) -> Option<(f32, f32, String)> {
@@ -369,7 +355,15 @@ fn freeform(r: &Rec) -> Option<(f32, f32, String)> {
     let geo = |id: u16, dflt: i32| props.iter().find(|p| p.0 == id).map_or(dflt, |p| p.1 as i32) as f32;
     let (l, t) = (geo(0x0140, 0), geo(0x0141, 0));
     let (w, h) = (geo(0x0142, 21600) - l, geo(0x0143, 21600) - t);
-    let mut pts = points(verts).into_iter().map(|(x, y)| (x as f32 - l, y as f32 - t));
+    // An `IMsoArray`: count, allocated count, element size (0xFFF0: points of two 16-bit numbers).
+    let wide = u16_at(verts, 4) == 8;
+    let mut pts = (0..u16_at(verts, 0) as usize).map(|i| {
+        if wide {
+            (u32_at(verts, 6 + i * 8) as i32 as f32 - l, u32_at(verts, 10 + i * 8) as i32 as f32 - t)
+        } else {
+            (u16_at(verts, 6 + i * 4) as i16 as f32 - l, u16_at(verts, 8 + i * 4) as i16 as f32 - t)
+        }
+    });
     let mut d = String::new();
     for i in 0..u16_at(segs, 0) as usize {
         let s = u16_at(segs, 6 + i * 2);
@@ -576,11 +570,6 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                 match id {
                                     0x00C0 => s.art.text = text(),
                                     0x00C5 => s.art.font = text(),
-                                    // (A shape without a height or width has none to speak of.)
-                                    0x0383 => {
-                                        let pts = points(data);
-                                        s.wrap_polygon = pts.iter().all(|p| p.0.unsigned_abs().max(p.1.unsigned_abs()) < 1 << 24).then_some(pts);
-                                    }
                                     _ => {}
                                 }
                             }

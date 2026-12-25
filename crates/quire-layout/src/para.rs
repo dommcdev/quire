@@ -1559,9 +1559,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let step = if exact { height } else { height.min(baseline + desc) };
         let used = std::mem::replace(&mut clear, if geom.legacy && !exact { Clear { line, above: baseline - asc, text: asc + desc, step } } else { Clear { line, above: 0.0, text: line, step } });
         // Before Word 2013 (`compatMode < 15`), the last line's float clearance includes the
-        // paragraph's space after, but not of wrap polygons (measured in Word).
+        // paragraph's space after (measured in Word).
         let after = if is_last && !has_trailing { wrap_after } else { 0.0 };
-        let full = Clear { line: height + after, ..clear };
+        let full = Clear { line: height + after, text: clear.text + after, ..clear };
         let full = if after > 0.0 { full } else { clear };
         if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
             let (gap2, spans2) = spans_below(bands, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo, full_right, need);

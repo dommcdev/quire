@@ -21,7 +21,6 @@ use quire_model::{Blob, Document, PreservedPart};
 
 pub(crate) use read::{formats_by_instr, outline_pad, text_path_drawing};
 pub(crate) use wordart::type_xml;
-pub(crate) use write::grouped_picture;
 pub use read::{is_watermark, read, watermark};
 pub use validate::{audit_package, validate, PackageAudit, Severity, ValidationIssue};
 pub use write::{

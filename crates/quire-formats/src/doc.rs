@@ -1516,15 +1516,6 @@ impl Pictures<'_> {
     /// The floating picture anchored at `cp` (main document or header stories).
     fn floating(&self, cp: u32) -> Option<Image> {
         let (spa, shape) = self.spa(cp)?;
-        self.image(&spa, shape)
-    }
-
-    /// The picture that a shape of a group is, `spa` being its box.
-    fn grouped(&self, spa: &Fspa, shape: &officeart::Shape) -> Option<Image> {
-        (shape.kind == 75 && !shape.hidden).then(|| self.image(spa, shape)).flatten()
-    }
-
-    fn image(&self, spa: &Fspa, shape: &officeart::Shape) -> Option<Image> {
         let pib = shape.pib? as usize;
         let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
         let media = self.add(format!("pib:{pib}"), blip);
@@ -1534,7 +1525,7 @@ impl Pictures<'_> {
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
             alt: None,
             crop: shape.crop.map(officeart_crop),
-            adjust: ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
+            adjust: ImageAdjust { shape: Self::cut(&spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
                 // It stands on the picture's edges and takes room there (measured in Word).
                 Some(c) if shape.kind == 75 => {
                     let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
@@ -1543,7 +1534,7 @@ impl Pictures<'_> {
                 }
                 _ => shape.adjust,
             } },
-            anchor: (!shape.inline).then(|| Self::anchor(spa, shape)),
+            anchor: (!shape.inline).then(|| Self::anchor(&spa, shape)),
             source_xml: None,
         })
     }
@@ -2265,19 +2256,13 @@ impl Ctx<'_> {
             let [left, top, right, bottom] = rect.map(|v| v.round() as i32);
             let (Some(width), Some(height)) = (right.checked_sub(left), bottom.checked_sub(top)) else { continue };
             let local = Fspa { spid: child.spid, left: 0, top: 0, right: width, bottom: height, flags: spa.flags };
-            let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
-            if let Some(img) = self.pics.grouped(&local, child).filter(|_| false) {
-                let (part, pic) = crate::docx::grouped_picture(&img, child.spid, &off);
-                parts.push(ShapePart { rect: [left as f32 / w as f32, top as f32 / h as f32, img.cx as f32 / cx as f32, img.cy as f32 / cy as f32], ..part });
-                xml.push_str(&pic);
-                continue;
-            }
             let Some(mut d) = self.single_shape(local, child, boxes) else { continue };
             let mut part = d.parts.pop()?;
             part.rect = [left as f32 / w as f32, top as f32 / h as f32, d.cx as f32 / cx as f32, d.cy as f32 / cy as f32];
             parts.push(part);
             // Keep the same rich story and shape properties when saving as a DrawingML group.
             let wsp = &d.source_xml[d.source_xml.find("<wps:wsp")?..d.source_xml.rfind("</wps:wsp>")? + "</wps:wsp>".len()];
+            let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
             xml.push_str(&wsp.replacen("<a:off x=\"0\" y=\"0\"/>", &off, 1));
         }
         if parts.is_empty() {
