@@ -2077,8 +2077,8 @@ pub(crate) fn content_widths(shaped: &Shaped, geom: &ParaGeom, first: f32, rest:
                     (word_at, word_w) = (rest, 0.0);
                 }
                 let gap = if line_w > 0.0 { c.gap } else { 0.0 };
-                line_w += c.adv + gap;
-                word_w += c.adv + if word_w > 0.0 { gap } else { 0.0 };
+                line_w += c.adv + c.reach + gap;
+                word_w += c.adv + c.reach + if word_w > 0.0 { gap } else { 0.0 };
                 spaces = 0.0;
             }
         }
