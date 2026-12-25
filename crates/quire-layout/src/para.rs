@@ -34,6 +34,8 @@ pub struct ParaGeom {
     pub shading: Option<Rgb>,
     pub shade_pattern: Option<ShadePattern>,
     pub style: Option<Arc<str>>,
+    /// The HTML block it's in.
+    pub div: Option<i64>,
     pub outline_level: Option<u8>,
     pub bidi: bool,
     pub expand_shift_return: bool,
@@ -147,6 +149,7 @@ impl ParaGeom {
             shading: p.shading.flatten(),
             shade_pattern: p.shade_pattern,
             style: p.style.clone(),
+            div: None,
             outline_level: p.outline_level,
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
@@ -178,6 +181,12 @@ impl ParaGeom {
         // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
         if bidi {
             geom.mirror();
+        }
+        // The margins of the HTML blocks around it add to its indents (measured in Word).
+        for d in settings.divs_of(&p.extra) {
+            geom.div = geom.div.or(Some(d.id));
+            geom.left += pt(d.margins[0]);
+            geom.right += pt(d.margins[1]);
         }
         geom
     }

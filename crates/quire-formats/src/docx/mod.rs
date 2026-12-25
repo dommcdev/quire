@@ -46,6 +46,7 @@ pub(crate) const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocu
 pub(crate) const REL_CORE: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 pub(crate) const REL_APP: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
 pub(crate) const REL_FONT_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
+pub(crate) const REL_WEB_SETTINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/webSettings";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rel {
