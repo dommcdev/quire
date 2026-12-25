@@ -759,14 +759,14 @@ pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f3
         let (fx, fy, fw, fh) = Image::uncropped(crop, x, y, w, h);
         el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).clip_rounded(0.0).child(image_el(host, media, Some(adjust), fx - x, fy - y, fw, fh, k))
     };
-    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+    if adjust.background.is_none() && adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
 }
 
 /// A layer of a picture's effects, once it's made.
 #[allow(clippy::too_many_arguments)]
 fn layer_el(host: &dyn Host, media: &Arc<str>, adjust: &ImageAdjust, x: f32, y: f32, w: f32, h: f32, k: f32) -> El {
     let e = image_el(host, media, Some(adjust), x, y, w, h, k);
-    if adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
+    if adjust.background.is_none() && adjust.transparency > 1e-4 { e.opacity(1.0 - adjust.transparency.clamp(0.0, 1.0)) } else { e }
 }
 
 /// A picture as [`cropped_image_el`], turned and mirrored about its centre.
