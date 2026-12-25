@@ -830,6 +830,11 @@ fn list_entries(form: &str) -> Vec<String> {
     out
 }
 
+/// Whether a field is a legacy text form field (`FORMTEXT`).
+pub(crate) fn is_text_input(field: &Field) -> bool {
+    field_cmd(&field.instr) == "FORMTEXT"
+}
+
 /// Whether a field is a legacy checkbox (`FORMCHECKBOX`).
 pub fn is_checkbox(field: &Field) -> bool {
     field_cmd(&field.instr) == "FORMCHECKBOX"

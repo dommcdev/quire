@@ -2024,7 +2024,17 @@ impl Ctx<'_> {
                         *last = false;
                     }
                     let refers = codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGEREF")));
-                    if refers && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
+                    // An unfilled text form field: its en spaces size their line, unlike the text's (measured in Word).
+                    let unfilled = || {
+                        let result = self.text.chars.get(cp + 1..b).unwrap_or_default();
+                        let blank = result.iter().take_while(|c| c.0 == 0x2002).count();
+                        let look = |c: &(u16, u32)| self.chp_at(c.1, pap.istd);
+                        codes.last().is_some_and(|c| c.0.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("FORMTEXT")))
+                            && blank > 0
+                            && result.get(blank).is_some_and(|c| c.0 == 0x15)
+                            && result[1..blank].iter().all(|c| look(c) == look(&result[0]))
+                    };
+                    if (refers || unfilled()) && page_ref.is_none() && live_field.is_none() && !in_instr.contains(&true) {
                         page_ref = Some((codes.len(), String::new(), None));
                     }
                     if field_depth == 1 {
@@ -2064,7 +2074,7 @@ impl Ctx<'_> {
                             // Tracked changes keep their text, as in DOCX.
                             p.insert_str(p.len(), &result, &Arc::new(props));
                         } else {
-                            let field = Field { kind: FieldKind::Other, instr: code.trim().into(), result: result.into(), form: None };
+                            let field = Field { kind: FieldKind::Other, instr: code.replace('\u{1}', "").trim().into(), result: result.into(), form: None };
                             p.insert_object(p.len(), Inline::Field(field), &Arc::new(props));
                         }
                     }
