@@ -1469,9 +1469,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_asc = text_asc.max(ws_asc);
             text_desc = text_desc.max(ws_desc);
         }
-        // The mark of an empty numbered paragraph sizes the line along with the label, and
-        // proportional spacing scales both (measured in Word).
-        if n == 0 {
+        // The mark of a numbered paragraph without text in its last line, only tabs and spaces, sizes the
+        // line along with the label, and proportional spacing scales both (measured in Word).
+        if n == 0 || !has_content && is_last && !has_trailing && lbl_asc > 0.0 {
             (text_asc, text_desc) = (shaped.mark_ascent, shaped.mark_descent);
             stand(false, text_asc, text_desc);
         }
@@ -1480,7 +1480,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let own = (text_asc, text_desc);
         let ordinary_h = if own.0 + own.1 > 0.0 { own.0 + own.1 } else { shaped.mark_ascent + shaped.mark_descent };
         let proportional_leading = geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0);
-        let tall_label = lbl_asc > text_asc + EPS && proportional_leading && n > 0 && own.0 + own.1 > 0.0;
+        let tall_label = lbl_asc > text_asc + EPS && proportional_leading && has_content && own.0 + own.1 > 0.0;
         // Built-up math reserves space above and below the baseline. Word applies the
         // proportional leading to the text line rather than multiplying those extents.
         let tall_math = proportional_leading
