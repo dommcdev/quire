@@ -776,7 +776,8 @@ fn layout_table_inner(
         let first = if look.first_row { of(CondKind::FirstRow) } else { None };
         first.or_else(|| of(CondKind::WholeTable)).or(style.as_ref().and_then(|s| s.align))
     };
-    let align = t.rows.first().and_then(|r| r.props.align).or(t.props.align).or_else(style_align);
+    let table_align = t.props.align.or_else(style_align);
+    let align = t.rows.first().and_then(|r| r.props.align).or(table_align);
     // Aligned to the center or right, a floating table is so against its anchor, whatever its own
     // position there (measured in Word).
     let float = t.props.float.clone().map(|f| match align {
@@ -912,7 +913,7 @@ fn layout_table_inner(
     } else {
         0.0
     };
-    let x = match align {
+    let aligned_x = |align| match align {
         Some(Align::Right) if rtl => if legacy { -pads.first().and_then(|r| r.last()).map_or(margins.1, |p| p.0) } else { 0.0 },
         // From Word 2013 on that's halfway between where it'd be at the left and at the right
         // (measured in Word).
@@ -933,6 +934,15 @@ fn layout_table_inner(
             let start = indent.map_or(0.0, |i| pt(i as i16 as i32) - if legacy { first_ml + first_sep_shift } else { 0.0 }) + edge_s;
             if rtl { avail - width - start } else { start }
         }
+    };
+
+    let x = aligned_x(align);
+    // Legacy Word aligns each row's entire grid independently, including skipped columns.
+    // From mode 15 the first row places all rows (measured in Word).
+    let span_x = |ri: usize, from, to| {
+        let (a, b) = span_x(from, to);
+        let dx = if legacy && float.is_none() { aligned_x(t.rows[ri].props.align.or(table_align)) - x } else { 0.0 };
+        (a + dx, b + dx)
     };
 
     let mut last_bottom_w = 0.0;
@@ -966,7 +976,7 @@ fn layout_table_inner(
         for (ci, cell) in row.cells.iter().enumerate() {
             let span = cell.span().min(ncols.saturating_sub(col)).max(1);
             let cw = col_x[(col + span).min(ncols)] - col_x[col.min(ncols)];
-            let left = span_x(col, col + span).0;
+            let left = span_x(ri, col, col + span).0;
             let (ml, mr) = pads[ri][ci];
             let mut items = Vec::new();
             let mut fixed_items = Vec::new();
@@ -1223,7 +1233,7 @@ fn layout_table_inner(
                     k += 1;
                 }
             }
-            let (x0, x1) = span_x(c.col, c.col + c.span);
+            let (x0, x1) = span_x(ri, c.col, c.col + c.span);
             let mut hold = |items, fit: Fit| {
                 if paged && (k > ri + 1 || matches!(fit, Fit::Turned(_))) {
                     held.push(Held { items, rows: k - ri, fit });
@@ -1424,7 +1434,7 @@ fn layout_table_inner(
             };
             let tops = tops[ri].iter().filter(|(cols, _)| c.v_merge != VMerge::Continue && cols.start < end && cols.end > c.col);
             let tops = tops.map(|(cols, b)| {
-                let (from, to) = span_x(cols.start, cols.end);
+                let (from, to) = span_x(ri, cols.start, cols.end);
                 (*b, true, 0.0, from, to)
             });
             let mut edges: Vec<_> = tops.collect();
@@ -1433,7 +1443,7 @@ fn layout_table_inner(
                 let b = c.borders.bottom.or(borders.between);
                 for (from, to) in [(c.col, end.min(below.start)), (c.col.max(below.end), end)] {
                     if from < to {
-                        let (from, to) = span_x(from, to);
+                        let (from, to) = span_x(ri, from, to);
                         edges.push((b, true, row_h, from, to));
                     }
                 }

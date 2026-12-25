@@ -280,6 +280,7 @@ enum Class {
     Close,
     Slash,
     Punct,
+    Comma,
     Relation,
     Binary,
     /// A plus or minus, which is binary or unary.
@@ -296,7 +297,8 @@ fn class(c: char) -> Class {
         '×' | '÷' | '·' | '⋅' | '∙' | '*' | '∗' | '⋆' | '∘' | '∪' | '∩' | '∧' | '∨' | '∔' | '∖' | '≀' | '⊌'..='⊎' | '⊓' | '⊔' | '⊕'..='⊝' => Class::Binary,
         '=' | '<' | '>' | '†' | '‡' | '∝' | '∶' | '∷' | '⋮' | '⋰' | '⋱' => Class::Relation,
         '\u{2190}'..='\u{21FF}' | '\u{27F0}'..='\u{27FF}' | '\u{2900}'..='\u{297F}' | '∈'..='∍' | '∣'..='∦' | '∴' | '∵' | '∻'..='⊋' | '⊏'..='⊒' | '⊢'..='⊩' | '⊲'..='⊵' => Class::Relation,
-        ',' | ';' | ':' | '.' => Class::Punct,
+        ',' => Class::Comma,
+        ';' | ':' | '.' => Class::Punct,
         '(' | '[' | '{' | '⟨' | '⌈' | '⌊' | '√' => Class::Open,
         ')' | ']' | '}' | '⟩' | '⌉' | '⌋' => Class::Close,
         '/' | '\\' => Class::Slash,
@@ -311,9 +313,9 @@ fn space(left: Class, right: Class) -> f32 {
     const THIN: f32 = 1.0 / 6.0;
     match (left, right) {
         (Edge, _) | (_, Edge) => 0.0,
-        (Punct, _) | (Dots, Close) => THIN,
-        (Dots, Punct) => THIN,
-        (Open | Slash, _) | (_, Close | Punct) => 0.0,
+        (Comma | Punct, _) | (Dots, Close) => THIN,
+        (Dots, Comma | Punct) => THIN,
+        (Open | Slash, _) | (_, Close | Comma | Punct) => 0.0,
         (Relation | Binary, Relation | Binary) | (Unary, Relation) => 0.0,
         (Relation, _) | (_, Relation) => 5.0 / 18.0,
         (Dots, Binary) => THIN,
@@ -329,7 +331,7 @@ fn space(left: Class, right: Class) -> f32 {
 fn resolve(prev: Class, c: Class, next: Class) -> Class {
     use Class::*;
     match c {
-        Sign if matches!(prev, Edge | Open | Slash | Punct | Relation | Binary) || matches!(next, Relation | Close | Punct) => Unary,
+        Sign if matches!(prev, Edge | Open | Slash | Comma | Punct | Relation | Binary) || matches!(next, Relation | Close | Comma | Punct) => Unary,
         Sign => Binary,
         c => c,
     }
@@ -650,12 +652,20 @@ impl MathCx<'_> {
         // A colon between spaces is a ratio.
         let text = text.replace(" : ", "∶");
         let chars: Vec<char> = text.chars().collect();
+        let mut skip_space = false;
         for (i, &c) in chars.iter().enumerate() {
+            if std::mem::take(&mut skip_space) { continue; }
             let next = || chars[i + 1..].iter().find(|c| !c.is_whitespace()).map_or(self.next, |&c| class(c));
             if c.is_whitespace() {
-                // (A single one after a comma is the comma's own.)
-                let own = self.prev == Class::Punct && i > 0 && class(chars[i - 1]) == Class::Punct && chars.get(i + 1).is_none_or(|c| !c.is_whitespace()) && next() != Class::Edge;
-                if !own {
+                // Word treats exactly two spaces after a comma as a 2em gap,
+                // even across math runs. A single space is the comma's own.
+                let follows_comma = self.prev == Class::Comma && (i == 0 || chars[i - 1] == ',') && next() != Class::Edge;
+                if follows_comma && chars[i..].starts_with(&[' ', ' ']) && chars.get(i + 2) != Some(&' ') {
+                    flush(self, &mut buf, &mut lead, &mut out);
+                    out.w += 2.0 * size;
+                    self.prev = Class::Edge;
+                    skip_space = true;
+                } else if !follows_comma || chars.get(i + 1).is_some_and(|c| c.is_whitespace()) {
                     flush(self, &mut buf, &mut lead, &mut out);
                     let b = self.text(&c.to_string(), size, false, bold);
                     out.push_right(b, 0.0);

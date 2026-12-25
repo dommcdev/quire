@@ -636,7 +636,7 @@ struct NestedField {
 pub(crate) fn formats_by_instr(instr: &str) -> bool {
     let instr = instr.trim().to_ascii_uppercase();
     let cmd = instr.split_whitespace().next().unwrap_or("");
-    matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF") && !instr.contains("MERGEFORMAT")
+    matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF" | "FORMCHECKBOX") && !instr.contains("MERGEFORMAT")
 }
 
 impl NestedField {
@@ -1964,6 +1964,7 @@ impl Reader<'_> {
         collect_wrapped(self.pkg, e, "w:tr", &mut row_els);
         for (tr, row_sdt) in row_els {
             let mut rp = RowProps { sdt: row_sdt, ..Default::default() };
+            rp.align = tr.child("w:tblPrEx").and_then(|x| x.child("w:jc")).and_then(El::val).map(Align::parse_ooxml);
             rp.borders = tr.child("w:tblPrEx").and_then(|x| x.child("w:tblBorders")).map(|b| self.borders(b));
             if let Some(trpr) = tr.child("w:trPr") {
                 for c in trpr.elements() {
