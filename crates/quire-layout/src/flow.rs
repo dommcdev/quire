@@ -2517,9 +2517,17 @@ fn layout_unpaged_pass(
     let own = Frame::of_box(width);
     let fr = frame.unwrap_or(&own);
     let in_cell = prefix.len() >= 3;
-    // (A list number shows the end of a cell all the same.)
-    let numbered = |b: &Block| matches!(b, Block::Para(p) if doc.styles.resolve_para(&p.props, &doc.numbering).numbering.flatten().is_some());
-    let hide_mark = std::mem::take(&mut eng.hide_mark) && !blocks.last().is_some_and(numbered);
+    // A list number keeps the cell end visible. So does a paragraph border on an empty
+    // paragraph, even a single `nil` side (but not `none`), measured in Word 11/14/15 modes.
+    let needs_mark = |block: &Block| {
+        let Block::Para(p) = block else { return false };
+        let props = doc.styles.resolve_para(&p.props, &doc.numbering);
+        props.numbering.flatten().is_some()
+            || p.text.is_empty() && props.borders.is_some_and(|b| {
+                [b.top, b.left, b.right, b.bottom, b.between].into_iter().flatten().any(|edge| edge == Border::NIL || edge.style != BorderStyle::None)
+            })
+    };
+    let hide_mark = std::mem::take(&mut eng.hide_mark) && !blocks.last().is_some_and(needs_mark);
     if prefix.is_empty() && matches!(story, Story::HeaderFooter(_) | Story::Footnote(_)) {
         eng.column = width;
     }
