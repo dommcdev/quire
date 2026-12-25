@@ -1306,6 +1306,12 @@ impl Shaper {
                     let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
                     clusters[i - 1].adv += kern * st.size * st.scale_x;
                 }
+                // Word's Arabic fonts are always kerned, also where only the color changes (measured in Word).
+                let (a, b) = (&clusters[i - 1], &clusters[i]);
+                let next = &styles[b.style as usize];
+                if arabic_font(next).is_some_and(|k| arabic_font(st) == Some(k)) && (st.bold, st.size) == (next.bold, next.size) && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space) && c.adv > 0.0) {
+                    clusters[i].adv += arabic_kern(next, &text, b.start as usize) * next.size * next.scale_x;
+                }
             }
         }
         // A symbol font's stand-ins are where it has its glyphs, and as large.
@@ -1721,7 +1727,7 @@ impl Shaper {
                         let adv = match over {
                             // (Marks on a letter take no room. Lam and alef are one glyph.)
                             Some(_) if g.advance == 0.0 && r.len() > 2 => 0.0,
-                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
                             None => g.advance * squeeze,
                         };
                         // (In the middle of the width the requested font has for it.)
@@ -1783,7 +1789,7 @@ impl Shaper {
                         let r = char_range(text, cl.text_range());
                         own_advance(st, text, &r)
                             .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
-                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
+                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2281,6 +2287,16 @@ fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
     }
 }
 
+/// The key of Word's Arabic font that `st`'s stands in for.
+fn arabic_font(st: &DrawStyle) -> Option<&'static str> {
+    st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+}
+
+/// The kerning between the letter at `at` in `text` and the one before it (em), if that's in the same Arabic font.
+fn arabic_kern(st: &DrawStyle, text: &str, at: usize) -> f32 {
+    arabic_font(st).map_or(0.0, |key| crate::arabic_fonts::kern(key, st.bold, text, at))
+}
+
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
 /// ligatures unless asked (`w14:ligatures`), but for complex scripts, unlike shaping engines'
 /// defaults.
@@ -2422,7 +2438,7 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
 /// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
 /// and whether it's half of an Arabic pair drawn as one glyph.
 fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
-    if let Some(key) = st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+    if let Some(key) = arabic_font(st)
         && let Some(own) = crate::arabic_fonts::advance(key, st.bold, text, r.clone())
     {
         return Some(own);
