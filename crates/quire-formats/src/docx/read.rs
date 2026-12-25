@@ -12,6 +12,21 @@ use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_COMMENTS_EXTENSIBL
 use crate::Error;
 use crate::xml::{self, El, Node};
 
+fn ole_print_emf(bytes: &[u8]) -> Option<Arc<[u8]>> {
+    use std::io::{Cursor, Read};
+
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes)).ok()?;
+    let stream = file.open_stream("/\u{3}EPRINT").ok()?;
+    let mut emf = Vec::new();
+    stream.take(bytes.len() as u64).read_to_end(&mut emf).ok()?;
+    if emf.len() < 88 || emf.get(40..44)? != b" EMF" || !crate::metafile::is_metafile(&emf)
+        || u32::from_le_bytes(emf[48..52].try_into().ok()?) as usize != emf.len()
+    {
+        return None;
+    }
+    Some(emf.into())
+}
+
 pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let parts = crate::lazy_zip_parts(bytes)?;
     let pkg = Package::new(parts);
@@ -964,6 +979,25 @@ impl Reader<'_> {
                 _ => "application/octet-stream",
             };
             self.media.push(Media { name: name.clone(), mime: mime.into(), data });
+        }
+        Some(name)
+    }
+
+    // Word prints the OLE server's cached EPRINT metafile when available.
+    // Keep the VML image separately: it may be shared, and is still the image to save.
+    fn ole_print_media(&mut self, object: &El, preview: &str) -> Option<Arc<str>> {
+        let ole = object.child("o:OLEObject")?;
+        let rel = self.rel(ole.attr("r:id")?)?;
+        if rel.external || !rel.ty.ends_with("/oleObject") || ole.attr("Type") != Some("Embed") {
+            return None;
+        }
+        let path = self.pkg.resolve(&self.part, &rel.target);
+        let name: Arc<str> = format!("{}{path}/{preview}", super::OLE_PRINT_PREFIX).into();
+        if !self.media.iter().any(|m| m.name == name) {
+            let embedded = self.pkg.raw(&path)?.clone();
+            let fallback = self.media.iter().find(|m| &*m.name == preview)?.clone();
+            let data = Blob::lazy(move || ole_print_emf(&embedded).unwrap_or_else(|| fallback.data.as_arc()));
+            self.media.push(Media { name: name.clone(), mime: fallback.mime, data });
         }
         Some(name)
     }
@@ -2877,6 +2911,7 @@ impl Reader<'_> {
         let data = shape.child("v:imagedata")?;
         let rid = data.attr("r:id").or_else(|| data.attr("o:relid")).or_else(|| data.attr("r:pict"))?;
         let media = self.media_for(rid)?;
+        let media = self.ole_print_media(c, &media).unwrap_or(media);
         let style: Vec<(String, String)> = shape
             .attr("style")
             .unwrap_or("")

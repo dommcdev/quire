@@ -1588,7 +1588,9 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                     }
                 }
                 Inline::Image(img) => {
-                    let rid = ctx.media_rid(&img.media, media_prefix);
+                    // OLE print previews are display-only; retain the original VML relationship.
+                    let media = img.media.strip_prefix(OLE_PRINT_PREFIX).and_then(|s| s.rsplit('/').next()).unwrap_or(&img.media);
+                    let rid = ctx.media_rid(media, media_prefix);
                     ctx.drawing_id += 1;
                     let xml = match &img.source_xml {
                         Some(src) => patched_drawing(src, img, &rid),
@@ -3349,7 +3351,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
     // Media.
-    for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX)) {
+    for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
     files.insert(Package::rels_path(&main), rels_xml(&ctx.rels).into_bytes());
