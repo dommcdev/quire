@@ -14,6 +14,7 @@ mod flow;
 mod kashida;
 mod linked;
 pub mod geom;
+mod greek_cyrillic;
 pub mod halo;
 mod hyphens;
 mod soft;
