@@ -1237,9 +1237,24 @@ fn floating_images(
     if !para.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some())) {
         return;
     }
-    // Areas from earlier paragraphs' floats (not this paragraph's own).
+    let legacy = legacy(doc);
+    // Before Word 2013, non-wrapping objects take their column origin from the line
+    // after this paragraph's wrapped objects have been placed, in either anchor order.
     let earlier = excl.len();
-    for ((off, _), obj) in para.text.match_indices(OBJ).zip(para.objects.iter()) {
+    let objects = para.text.match_indices(OBJ).zip(para.objects.iter());
+    fn anchor(obj: &Inline) -> Option<&Anchor> {
+        match obj {
+            Inline::Image(i) => i.anchor.as_ref(),
+            Inline::Shape(d) => d.anchor.as_ref(),
+            _ => None,
+        }
+    }
+    let defer = |obj: &Inline| anchor(obj).is_some_and(|a| a.wrap == Wrap::None);
+    let split = legacy && cell.is_none() && para.objects.len() > 1
+        && para.objects.iter().filter_map(anchor).any(|a| a.wrap == Wrap::None && a.rel_x == AnchorRel::Column && a.align_x.is_none());
+    let first = objects.clone().filter(|(_, o)| !split || !defer(o));
+    let last = split.then_some(objects).into_iter().flatten().filter(|(_, o)| defer(o));
+    for ((off, _), obj) in first.chain(last) {
         if !anchors.contains(&off) {
             continue;
         }
@@ -1485,7 +1500,7 @@ fn floating_images(
             let pl = eng.para_layout(doc, para, col.1, None, None);
             let at = pl.line_of(off);
             let (lo, hi) = pl.lines.get(at).map_or((top, top), |l| (top + l.top, top + l.top + l.height));
-            if a.align_y.is_none() || in_cell_box.is_some() || legacy(doc) {
+            if a.align_y.is_none() || in_cell_box.is_some() || legacy {
                 (lo, lo)
             } else {
                 // From Word 2013 on an object is aligned to the whole line, with the paragraph's
@@ -1507,12 +1522,12 @@ fn floating_images(
         };
         // Before Word 2013 an offset from the column counts from where the anchor paragraph's
         // line starts: right of earlier floats the text wraps around at its top (measured in Word).
-        let legacy = (doc.settings.compat_mode != 0 && doc.settings.compat_mode < 15) || doc.settings.no_compat_mode;
         let mut rx0 = if legacy && in_cell_box.is_none() && a.align_x.is_none() && a.rel_x == AnchorRel::Column {
+            let areas = if a.wrap == Wrap::None { &excl[..] } else { &excl[..earlier] };
             let line = eng.para_layout(doc, para, col.1, None, None).lines.first().map_or(0.0, |l| l.height);
             let mut left = rx0;
             loop {
-                let next = excl[..earlier].iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
+                let next = areas.iter().filter(|e| !e.full && e.y0 < top + line - 0.5 && e.y1 > top + 0.5 && e.x0 < left + 18.0 && e.x1 > left).map(|e| e.x1).fold(left, f32::max);
                 if next <= left + 0.01 {
                     break left;
                 }

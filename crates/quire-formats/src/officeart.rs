@@ -198,6 +198,8 @@ pub fn fopt(r: &Rec) -> Vec<(u16, u32)> {
 #[derive(Clone, Debug, Default)]
 pub struct Shape {
     pub spid: u32,
+    /// Stacking order in the binary Word drawing, independent of anchor order.
+    pub drawing_order: u32,
     /// FSPGR defines the coordinate system used by the members' ChildAnchor records.
     pub group_bounds: Option<[i32; 4]>,
     pub child_anchor: Option<[i32; 4]>,
