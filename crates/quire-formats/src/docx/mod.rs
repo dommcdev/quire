@@ -44,6 +44,8 @@ pub(crate) const REL_COMMENTS_IDS: &str = "http://schemas.microsoft.com/office/2
 pub(crate) const REL_COMMENTS_EXTENSIBLE: &str = "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible";
 pub(crate) const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 pub(crate) const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+// Derived media names end in the original VML image's basename.
+const OLE_PRINT_PREFIX: &str = "ole-print/";
 pub(crate) const REL_CORE: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 pub(crate) const REL_APP: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
 pub(crate) const REL_FONT_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
