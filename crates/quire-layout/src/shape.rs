@@ -502,6 +502,29 @@ struct ResolvedRun {
 /// per em (measured in Word: 1/32 em in all, whatever the font and size).
 pub(crate) const VERTICAL_LEADING: f32 = 1.0 / 64.0;
 
+/// Word rounds the reduced size to half points before shaping. The usual OS/2
+/// script height is just under 65% (15pt becomes 9.5pt). The rise and drop
+/// approximate Word's font-dependent half-point steps, measured at 8–36pt.
+fn script_metrics(name: &str, full: f32, vert: VertAlign) -> (f32, f32) {
+    if vert == VertAlign::Baseline {
+        return (full, 0.0);
+    }
+    const SCALE: f32 = 1331.0 / 2048.0;
+    let (scale, up, down) = match name.to_ascii_lowercase().as_str() {
+        "aptos" | "aptos display" => (0.6, 0.35, 0.075),
+        "palatino linotype" => (0.6, 0.275, 0.0),
+        "cambria" | "cambria math" => (SCALE, 0.25, 0.075),
+        "georgia" => (SCALE, 0.265, 0.075),
+        "arial narrow" | "century gothic" => (SCALE, 0.26, 0.07),
+        "calibri" | "calibri light" | "constantia" | "corbel" | "candara" => (SCALE, 0.33, 0.092),
+        "courier new" => (SCALE, 0.28, 0.10),
+        "consolas" => (SCALE, 0.32, 0.087),
+        _ => (SCALE, 0.35, 0.075),
+    };
+    let size = (full * scale * 2.0).round() / 2.0;
+    (size, full * if vert == VertAlign::Super { up } else { -down })
+}
+
 fn run_width_scale(scale: Option<u16>) -> f32 {
     // Word honors 1% through 600% and uses normal width outside that range.
     match scale {
@@ -580,11 +603,7 @@ impl Shaper {
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
-        let (size, shift) = match vert {
-            VertAlign::Baseline => (full, 0.0),
-            VertAlign::Super => (full * 0.65, full * 0.33),
-            VertAlign::Sub => (full * 0.65, -full * 0.14),
-        };
+        let (size, shift) = script_metrics(&name, full, vert);
         let raise = c.position.map_or(0.0, |p| p as f32 / 2.0);
         let shift = shift + raise;
         let color = match c.color {
