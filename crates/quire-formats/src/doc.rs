@@ -2092,7 +2092,8 @@ impl Ctx<'_> {
                     }
                 }
                 if field_depth == 1 {
-                    if ch != 0x20 {
+                    // A checkbox takes its size from the instruction, not the following FFData marker (Word).
+                    if ch != 0x20 && ch != 0x01 {
                         instr_props = Arc::new(self.chp_at(fc, pap.istd));
                     }
                     if ch == 0x01 {
