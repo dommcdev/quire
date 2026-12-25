@@ -812,8 +812,8 @@ impl Shaper {
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
-                let lacked: Vec<char> = para.text[r.clone()].chars().filter(|&ch| self.lacks_shape(doc, &st, ch)).collect();
-                let shapes = (!lacked.is_empty()).then(|| intern(self.times(&st)));
+                let lacked: Vec<char> = para.text[r.clone()].chars().filter(|&ch| self.takes_from_times(&st, ch)).collect();
+                let times = (!lacked.is_empty()).then(|| intern(self.times_style(&st)));
                 // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
                 if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
                     emoji.retain(|e| !r.contains(&e.start));
@@ -862,10 +862,10 @@ impl Shaper {
                         (ansi, size)
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
-                    } else if let Some(shapes) = shapes.filter(|_| lacked.contains(&ch)) {
-                        (shapes, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
-                        complex.unwrap_or((latin, size))
+                        complex.unwrap_or_else(|| (times.filter(|_| lacked.contains(&ch)).unwrap_or(latin), size))
+                    } else if let Some(times) = times.filter(|_| lacked.contains(&ch)) {
+                        (times, size)
                     } else {
                         (latin, size)
                     };
@@ -1310,6 +1310,12 @@ impl Shaper {
                     let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
                     clusters[i - 1].adv += kern * st.size * st.scale_x;
                 }
+                // Word's Arabic fonts are always kerned, also where only the color changes (measured in Word).
+                let (a, b) = (&clusters[i - 1], &clusters[i]);
+                let next = &styles[b.style as usize];
+                if arabic_font(next).is_some_and(|k| arabic_font(st) == Some(k)) && (st.bold, st.size) == (next.bold, next.size) && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space) && c.adv > 0.0) {
+                    clusters[i].adv += arabic_kern(next, &text, b.start as usize) * next.size * next.scale_x;
+                }
             }
         }
         // A symbol font's stand-ins are where it has its glyphs, and as large.
@@ -1725,7 +1731,7 @@ impl Shaper {
                         let adv = match over {
                             // (Marks on a letter take no room. Lam and alef are one glyph.)
                             Some(_) if g.advance == 0.0 && r.len() > 2 => 0.0,
-                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..])) * run.font_size() + st.letter_spacing,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
                             None => g.advance * squeeze,
                         };
                         // (In the middle of the width the requested font has for it.)
@@ -1787,7 +1793,7 @@ impl Shaper {
                         let r = char_range(text, cl.text_range());
                         own_advance(st, text, &r)
                             .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
-                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..])) * size + st.letter_spacing)
+                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing)
                     })
                     .collect::<Vec<_>>()
             })
@@ -2147,20 +2153,24 @@ impl Shaper {
         })
     }
 
-    /// Whether `st` is in a font only the document brings, without the shape `ch`: Word takes it
-    /// from Times New Roman (measured).
-    pub(crate) fn lacks_shape(&mut self, doc: &Document, st: &DrawStyle, ch: char) -> bool {
-        matches!(ch, '■' | '□' | '▪' | '▫' | '▬' | '▲' | '►' | '▼' | '◄' | '◊' | '○' | '●' | '◘' | '◙' | '◦')
-            && doc.embedded_fonts.iter().any(|f| f.family.eq_ignore_ascii_case(st.family))
-            && !self.fonts.word_has(st.family)
-            && self.fonts.lacks(st.family, ch)
+    /// Whether `ch` in `st` is one of the letters and signs Word takes from Times New Roman, line height
+    /// and all, for a font without it (measured in Word).
+    pub(crate) fn takes_from_times(&mut self, st: &DrawStyle, ch: char) -> bool {
+        if !is_times_symbol(ch) || has_own_symbols(st) || is_sans(st) && matches!(ch, '\u{2010}'..='\u{20CF}') {
+            return false;
+        }
+        let family = self.times_family(st);
+        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).is_none() && self.fonts.lacks(st.family, ch) && !self.fonts.lacks(family, ch)
     }
 
-    /// `st` in Times New Roman.
-    pub(crate) fn times(&mut self, st: &DrawStyle) -> DrawStyle {
-        let name = "Times New Roman";
-        let (family, _) = self.fonts.resolve_for_shaping(name);
-        DrawStyle { family, metrics: self.fonts.metrics_key(name, family), ..st.clone() }
+    fn times_family(&mut self, st: &DrawStyle) -> &'static str {
+        self.fonts.resolve(if is_sans(st) { "Arial" } else { "Times New Roman" })
+    }
+
+    /// `st` for the characters its font takes from Times New Roman.
+    pub(crate) fn times_style(&mut self, st: &DrawStyle) -> DrawStyle {
+        let family = self.times_family(st);
+        DrawStyle { family, metrics: self.fonts.metrics_key(family, family), ..st.clone() }
     }
 
     /// What a list label `text` in `st` adds to its line (ascent, descent in points): Word counts the
@@ -2304,6 +2314,16 @@ fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
     }
 }
 
+/// The key of Word's Arabic font that `st`'s stands in for.
+fn arabic_font(st: &DrawStyle) -> Option<&'static str> {
+    st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+}
+
+/// The kerning between the letter at `at` in `text` and the one before it (em), if that's in the same Arabic font.
+fn arabic_kern(st: &DrawStyle, text: &str, at: usize) -> f32 {
+    arabic_font(st).map_or(0.0, |key| crate::arabic_fonts::kern(key, st.bold, text, at))
+}
+
 /// Word kerns only text whose `w:kern` threshold its size reaches, and uses no standard
 /// ligatures unless asked (`w14:ligatures`), but for complex scripts, unlike shaping engines'
 /// defaults.
@@ -2445,7 +2465,7 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
 /// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
 /// and whether it's half of an Arabic pair drawn as one glyph.
 fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
-    if let Some(key) = st.metrics.filter(|k| crate::metric_override::is_arabic_font(k))
+    if let Some(key) = arabic_font(st)
         && let Some(own) = crate::arabic_fonts::advance(key, st.bold, text, r.clone())
     {
         return Some(own);
@@ -2886,11 +2906,6 @@ fn is_colour_emoji(ch: char) -> bool {
         | '\u{1F300}'..='\u{1F64F}' | '\u{1F680}'..='\u{1F6FF}' | '\u{1F7E0}'..='\u{1F7EB}' | '\u{1F900}'..='\u{1F9FF}' | '\u{1FA70}'..='\u{1FAFF}')
 }
 
-/// Whether the font of `st` keeps the signs others take from Segoe UI Symbol.
-fn has_own_symbols(st: &DrawStyle) -> bool {
-    st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)))
-}
-
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
 /// of which have it (measured in Word).
 fn is_segoe_symbol(ch: char) -> bool {
@@ -2899,6 +2914,26 @@ fn is_segoe_symbol(ch: char) -> bool {
         | '\u{2600}'..='\u{2639}' | '\u{263D}'..='\u{263F}' | '\u{2641}' | '\u{2643}'..='\u{265F}' | '\u{2661}' | '\u{2662}' | '\u{2664}' | '\u{2667}'..='\u{2669}' | '\u{266C}'..='\u{266E}' | '\u{2670}'..='\u{26FF}'
         | '\u{2701}'..='\u{2775}' | '\u{2780}'..='\u{27BE}'
         | '\u{2B00}'..='\u{2B03}' | '\u{2B05}' | '\u{2B08}'..='\u{2B0B}' | '\u{2B0E}'..='\u{2B19}' | '\u{2B1D}'..='\u{2B73}' | '\u{2B76}'..='\u{2B95}' | '\u{2B97}'..='\u{2BFF}')
+}
+
+/// Whether `st`'s font has symbols of its own: East Asian ones, Aptos and symbol fonts.
+fn has_own_symbols(st: &DrawStyle) -> bool {
+    st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)))
+}
+
+/// Whether `st` is in Calibri or Verdana, which have their own punctuation and currency signs, and take
+/// the signs they lack from Arial instead of Times New Roman (measured in Word).
+fn is_sans(st: &DrawStyle) -> bool {
+    matches!(st.family, "Calibri" | "Carlito" | "Verdana") || matches!(st.metrics, Some("calibri" | "verdana"))
+}
+
+/// Whether Word draws `ch` from Times New Roman in fonts without it: Georgia and embedded ones
+/// (measured in Word). Greek, Cyrillic and most mathematical signs are Cambria's instead.
+fn is_times_symbol(ch: char) -> bool {
+    matches!(ch, '\u{5D0}'..='\u{5EA}' | '\u{2015}' | '\u{2017}' | '\u{201B}' | '\u{2020}' | '\u{2021}' | '\u{2030}' | '\u{2032}' | '\u{2033}' | '\u{203C}' | '\u{203E}' | '\u{2044}'
+        | '\u{20A3}' | '\u{20A4}' | '\u{20A7}' | '\u{20AA}' | '\u{20AB}' | '\u{2190}'..='\u{2195}' | '\u{21A8}' | '\u{2500}' | '\u{2550}'..='\u{256C}'
+        | '\u{2580}' | '\u{2584}' | '\u{2588}' | '\u{258C}' | '\u{2590}'..='\u{2593}' | '\u{25A0}' | '\u{25A1}' | '\u{25AA}'..='\u{25AC}' | '\u{25B2}' | '\u{25BA}' | '\u{25BC}' | '\u{25C4}'
+        | '\u{25CA}' | '\u{25CB}' | '\u{25CF}' | '\u{25D8}' | '\u{25D9}' | '\u{25E6}' | '\u{FB01}' | '\u{FB02}')
 }
 
 /// Whether Word sets `ch` in a run's East Asian font: Han, kana, Hangul, CJK punctuation and

@@ -17,7 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -784,6 +784,8 @@ struct Reader<'a> {
     /// A `w:br` found between blocks (invalid, but Word reads it as the first thing in the next
     /// paragraph), waiting for that paragraph.
     pending_break: Option<char>,
+    /// What a paragraph around the next one gives it.
+    enclosing: Option<Box<Enclosing>>,
     /// Bookmark starts and ends found between blocks (Word writes them before a content control's
     /// first paragraph), waiting for the next paragraph to carry them.
     pending_markers: Vec<MarkerKind>,
@@ -1849,6 +1851,7 @@ impl Reader<'_> {
 
     fn read_block_el(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
         match e.name.as_str() {
+            "w:p" if holds_strays(e) => self.read_split_para(e, out, fields, top),
             "w:p" => {
                 // A paragraph mark inside a field's instruction is hidden with it: this paragraph
                 // carries on the one before, which keeps its own formatting (measured in Word).
@@ -2143,8 +2146,38 @@ impl Reader<'_> {
         }
     }
 
+    /// Reads a paragraph with others (or tables) inside its text, as templates filled with whole
+    /// paragraphs write. Word carries on with the inner one: what stood before it becomes its start,
+    /// and it takes the outer one's direct formatting under its own, but not its style. Later inner
+    /// ones stand alone, and the outer one ends as a paragraph of its own (measured in Word).
+    fn read_split_para(&mut self, e: &El, out: &mut Vec<Block>, fields: &mut FieldState, top: bool) {
+        let mut end = El::new(&e.name);
+        end.attrs = e.attrs.clone();
+        let around = self.enclosing.take().unwrap_or_default();
+        let mut props = around.props.clone();
+        if let Some(ppr) = e.child("w:pPr") {
+            let mut own = self.read_ppr(ppr).0;
+            own.style = None;
+            props.merge_from(&own);
+            end.children.push(Node::El(ppr.clone()));
+        }
+        self.enclosing = Some(Box::new(Enclosing { props, content: around.content }));
+        let mut parts = Vec::new();
+        split_strays(e, &mut parts);
+        for part in parts {
+            if matches!(part.name.as_str(), "w:p" | "w:tbl") {
+                self.read_block_el(&part, out, fields, top);
+            } else {
+                self.enclosing.get_or_insert_default().content.children.push(Node::El(part));
+            }
+        }
+        self.enclosing.get_or_insert_default().props = around.props;
+        self.read_block_el(&end, out, fields, top);
+    }
+
     fn read_para(&mut self, e: &El, fields: &mut FieldState, top: bool) -> Paragraph {
         let mut p = Paragraph::default();
+        let enclosing = self.enclosing.take();
         if let Some(ppr) = e.child("w:pPr") {
             let (props, mark, _) = self.read_ppr(ppr);
             p.props = props;
@@ -2155,10 +2188,17 @@ impl Reader<'_> {
                 p.section = Some(Arc::new(self.read_section(sp)));
             }
         }
+        if let Some(o) = &enclosing {
+            let own = std::mem::replace(&mut p.props, o.props.clone());
+            p.props.merge_from(&own);
+        }
         if fields.in_result {
             fields.spans_paragraphs = true;
         }
         fields.para = fields.para.wrapping_add(1);
+        if let Some(o) = &enclosing {
+            self.read_inline(&o.content, &mut p, fields, None, &Arc::new(CharProps::default()));
+        }
         self.read_inline(e, &mut p, fields, None, &Arc::new(CharProps::default()));
         // Flush a field still open at the paragraph end: its result so far stays as text.
         p.normalize_runs();
@@ -5514,6 +5554,88 @@ fn vml_insets(inset: &str) -> [f32; 4] {
         }
     }
     out
+}
+
+/// What a paragraph gives the first one inside it: its direct formatting and the text before it.
+#[derive(Default)]
+struct Enclosing {
+    props: ParaProps,
+    content: El,
+}
+
+/// Whether a paragraph (or a link or run in it) has paragraphs, tables or runs where only text belongs.
+fn holds_strays(e: &El) -> bool {
+    e.elements().any(|c| match c.name.as_str() {
+        "w:p" | "w:tbl" => true,
+        "w:r" => e.name == "w:r" || holds_strays(c),
+        "w:hyperlink" => holds_strays(c),
+        "w:t" => c.elements().next().is_some(),
+        _ => false,
+    })
+}
+
+/// The content of a paragraph, link or run that `holds_strays`, in order: paragraphs and tables as they
+/// are, the rest as proper runs and links. A run inside another keeps only its own formatting, a break
+/// inside `w:t` breaks and a tab there is ignored (measured in Word).
+fn split_strays(e: &El, out: &mut Vec<El>) {
+    let run = |c: El| {
+        let mut r = El::new("w:r");
+        r.children.extend(e.child("w:rPr").cloned().map(Node::El));
+        r.children.push(Node::El(c));
+        r
+    };
+    for c in e.elements() {
+        match c.name.as_str() {
+            "w:pPr" | "w:rPr" => {}
+            "w:hyperlink" if holds_strays(c) => {
+                let mut parts = Vec::new();
+                split_strays(c, &mut parts);
+                out.extend(parts.into_iter().map(|part| {
+                    if matches!(part.name.as_str(), "w:p" | "w:tbl") {
+                        return part;
+                    }
+                    let mut link = El::new(&c.name);
+                    link.attrs = c.attrs.clone();
+                    link.children.push(Node::El(part));
+                    link
+                }));
+            }
+            "w:r" if holds_strays(c) => split_strays(c, out),
+            "w:t" if e.name == "w:r" && c.elements().next().is_some() => split_text(c, &run, out),
+            _ if e.name != "w:r" || matches!(c.name.as_str(), "w:p" | "w:tbl" | "w:r") => out.push(c.clone()),
+            _ => out.push(run(c.clone())),
+        }
+    }
+}
+
+/// `split_strays` for a `w:t`, whose own text `run` makes a run of.
+fn split_text(t: &El, run: &impl Fn(El) -> El, out: &mut Vec<El>) {
+    let keep = t.attr("xml:space") == Some("preserve");
+    for (i, n) in t.children.iter().enumerate() {
+        match n {
+            Node::Text(s) => {
+                // Spaces after a break stay, those at the ends don't (measured in Word).
+                let mut s = s.replace(['\r', '\n'], " ");
+                if !keep {
+                    s = s.trim_end_matches([' ', '\t']).replace('\t', " ");
+                    if i == 0 {
+                        s = s.trim_start().to_owned();
+                    }
+                }
+                let mut own = El::new("w:t");
+                own.attrs.push(("xml:space".into(), "preserve".into()));
+                own.children.push(Node::Text(s));
+                out.push(run(own));
+            }
+            Node::El(c) => match c.name.as_str() {
+                "w:tab" => {}
+                "w:t" => split_text(c, run, out),
+                "w:r" if holds_strays(c) => split_strays(c, out),
+                "w:p" | "w:tbl" | "w:r" => out.push(c.clone()),
+                _ => out.push(run(c.clone())),
+            },
+        }
+    }
 }
 
 /// Without an explicit or inherited `xml:space="preserve"`, edge spaces go and tabs become spaces.

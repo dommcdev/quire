@@ -318,11 +318,11 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     // (A paragraph hidden down to its mark shows nothing.)
     let hidden = |c: &CharProps| doc.styles.resolve_char(para_style.as_deref(), c).hidden == Some(true);
     style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
+    if level.symbol.is_none() && !text.is_empty() && text.chars().all(|ch| eng.shaper.takes_from_times(&style, ch)) {
+        style = eng.shaper.times_style(&style);
+    }
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let symbol = level.symbol.as_ref();
-    if symbol.is_none() && !text.is_empty() && text.chars().all(|ch| eng.shaper.lacks_shape(doc, &style, ch)) {
-        style = eng.shaper.times(&style);
-    }
     let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
@@ -691,6 +691,8 @@ pub(crate) struct Outside {
     by_row: bool,
     /// Its place counts from the left of the text column.
     by_column: bool,
+    /// The box table rows keep clear of too where text goes by its outline.
+    room: Option<Excl>,
     /// How far up and down it and its effects reach, if that has to stay on the page.
     stays: Option<[f32; 2]>,
     behind: bool,
@@ -1681,6 +1683,10 @@ fn floating_images(
                 excl: excl.drain(marks.1..).collect(),
                 by_row: !matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin),
                 by_column: a.rel_x == AnchorRel::Column,
+                room: (matches!(a.wrap, Wrap::Tight | Wrap::Through) && a.wrap_polygon.is_some()).then(|| {
+                    let [left, right] = [a.dist[2], a.dist[3]].map(units::emu_to_pt);
+                    Excl { x0: x - pad[0] - left, y0: y - pad[1], x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true }
+                }),
                 stays: (a.wrap != Wrap::None && a.align_y.is_none() && a.rel_y == AnchorRel::Paragraph).then_some([y - pad[1], y + h + pad[3]]),
                 behind: a.behind,
             });
@@ -3013,6 +3019,8 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
         Item::Para(p) => Some((*p.path.get(cell_depth)?, p)),
         _ => None,
     }).collect();
+    // The first line of each block, by the path of its paragraph.
+    let mut starts: Vec<&Path> = Vec::new();
     let mut keep = false;
     for (i, &(cell, p)) in paras.iter().enumerate() {
         let g = &p.layout.geom;
@@ -3029,42 +3037,155 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
             let kept = k > 0 && !legacy(doc) && (whole && g.keep_lines || g.widow_control && (k == 1 || k + 1 == n));
             match out.last_mut() {
                 Some(last) if last.0 == cell && (kept || k == 0 && keep) => last.2 = last.2.max(bottom),
-                _ => out.push((cell, top, bottom)),
+                _ => {
+                    out.push((cell, top, bottom));
+                    starts.push(&p.path);
+                }
             }
         }
         keep = whole && g.keep_next && !legacy(doc);
     }
-    // In a table in a cell, a row's borders and margins go with its first and last lines, and its
-    // least height is one part.
+    // In a table in a cell, a row's borders and margins go with its first and last lines.
+    // Its least height is one part, though lines that only start in it can go to the next page.
+    // Before Word 2013 a page break parts that of the first row in a cell anywhere (measured in Word).
     for r in row.inner.iter().rev() {
         let (top, bottom) = (r.y, r.y + r.h);
         let within = |b: &(u32, f32, f32)| b.0 == r.cell && b.1 > top - EPS && b.2 < bottom + EPS;
         let Some(at) = out.iter().position(within) else { continue };
         let lowest = out.iter().filter(|b| within(b)).map(|b| b.2).fold(top, f32::max);
-        let mut whole = (r.cell, top, top + r.whole);
+        let loose = legacy(doc) && r.first && r.least.is_some() && starts[at].get(cell_depth + 3 * r.depth + 1) == Some(&0);
+        let mut whole = (r.cell, top, top + match r.whole {
+            _ if loose => 0.0,
+            // (The margins below the part, those of rows in it too, come with the page break.)
+            h if h < r.h - EPS => (h - r.margins.1 - inner_around(row, top + h - r.margins.1, r.depth + 1).0).max(0.0),
+            h => h,
+        });
+        let blank = loose && r.least.is_some_and(|h| r.h <= h + EPS);
         for b in out.iter_mut().filter(|b| within(b)) {
-            if b.2 > lowest - EPS {
+            if b.2 > lowest - EPS && !blank {
                 b.2 = bottom;
             }
         }
-        // What starts in the first part is in it.
-        let mut first = true;
-        out.retain(|b| {
-            let in_it = within(b) && (std::mem::take(&mut first) || b.1 < whole.2 - EPS);
-            if in_it {
+        // The first line of each of its cells is in the first part.
+        let inner_cell = |p: &Path| p.get(cell_depth + 3 * (r.depth + 1)).copied();
+        let mut seen: Vec<Option<u32>> = Vec::new();
+        let mut in_it = Vec::with_capacity(out.len());
+        for (b, p) in out.iter().zip(&starts) {
+            let first = within(b) && !seen.contains(&inner_cell(p));
+            if first {
+                seen.push(inner_cell(p));
                 whole.2 = whole.2.max(b.2);
             }
-            !in_it
-        });
+            in_it.push(first);
+        }
+        for (b, is) in out.iter().zip(&mut in_it) {
+            *is |= within(b) && b.2 <= whole.2 + EPS;
+        }
+        let start = starts[at];
+        let mut keep = in_it.iter().map(|is| !is);
+        out.retain(|_| keep.next() == Some(true));
+        let mut keep = in_it.iter().map(|is| !is);
+        starts.retain(|_| keep.next() == Some(true));
         // From Word 2013 on, header rows stay with the first part of the row after them.
         if r.header && !legacy(doc) && let Some(next) = out.iter().position(|b| b.0 == r.cell && (b.1 - bottom).abs() <= EPS) {
             whole.2 = out.remove(next).2;
+            starts.remove(next);
         }
         out.insert(at, whole);
+        starts.insert(at, start);
     }
     // The end of a cell after a table takes no room.
     if !row.inner.is_empty() {
         out.retain(|b| b.1 < row.height - row.margins.1 - EPS);
+    }
+    out
+}
+
+/// `row` with the rows of tables in its cells that a page break at `cut` parts as high as what's left
+/// of them: their least height again, or nothing if none of their text is left (measured in Word).
+fn with_inner_rests(doc: &Document, row: &RowOut, cell_depth: usize, cut: f32) -> RowOut {
+    let mut out = row.clone();
+    let beside = |r: &InnerRow, x: f32| x > r.x - 3.0 && x < r.x + r.w + 3.0;
+    let lines = |p: &ParaPlace| (p.lines.start as usize, p.lines.end as usize);
+    // Where an item is, as (left, top, bottom).
+    let place = |it: &Item| match it {
+        Item::Para(p) => {
+            let (a, b) = lines(p);
+            let (first, last) = (p.layout.lines.get(a)?, p.layout.lines.get(b.checked_sub(1)?)?);
+            Some((p.x, p.oy + first.top, p.oy + last.top + last.height + p.layout.geom.after))
+        }
+        Item::Rect { x, y, h, .. } | Item::Pattern { x, y, h, .. } | Item::Line { x, y, h, .. } | Item::Image { x, y, h, .. } | Item::Shape { x, y, h, .. } => Some((*x, *y, y + h)),
+        _ => None,
+    };
+    // (The end of a cell after a table takes no room.)
+    let takes_room = |it: &Item| match it {
+        Item::Para(p) => {
+            let Some(top) = place(it).map(|at| at.1) else { return false };
+            let depth = p.path.len().saturating_sub(cell_depth + 2) / 3;
+            !(p.layout.shaped.text.is_empty() && row.inner.iter().any(|r| r.depth == depth && (r.y + r.h - top).abs() <= EPS))
+        }
+        Item::Image { .. } | Item::Shape { .. } => true,
+        _ => false,
+    };
+    let places: Vec<_> = row.items.iter().map(place).collect();
+    let room: Vec<bool> = row.items.iter().map(takes_room).collect();
+    let mut parted: Vec<usize> = (0..row.inner.len()).filter(|&i| row.inner[i].parts_at(cut) && row.inner[i].least.is_some()).collect();
+    parted.sort_by_key(|&i| std::cmp::Reverse(row.inner[i].depth));
+    for i in parted {
+        let r = &row.inner[i];
+        let bottom = r.y + r.h;
+        let within = |x: f32, y: f32| beside(r, x) && y > r.y - EPS && y < bottom - EPS;
+        let deeper = |o: &InnerRow| o.depth > r.depth && o.cell == r.cell && within(o.x, o.y);
+        // How far down what's in it goes, and whether some of that is below the page break.
+        let ends = |from: &RowOut| {
+            let items = from.items.iter().zip(&places).zip(&room).filter(|((_, at), room)| **room && at.is_some_and(|(x, y, _)| within(x, y))).filter_map(|((it, _), _)| place(it).map(|at| at.2));
+            let rows = from.inner.iter().zip(&row.inner).filter(|(_, was)| deeper(was)).map(|(now, _)| now.y + now.h);
+            items.chain(rows).fold(r.y, f32::max)
+        };
+        let (was, now) = (ends(row), ends(&out));
+        let least = r.least.unwrap_or(0.0);
+        let text = if r.h > least + EPS { bottom + now - was } else { now + r.margins.1 };
+        let new = if now > cut + EPS { text.max(cut + least - r.margins.0 - inner_around(&out, cut, r.depth + 1).1) } else { cut };
+        let by = new - bottom;
+        if by.abs() <= EPS {
+            continue;
+        }
+        // What's below it in the same cell moves along.
+        let around = row.inner.iter().filter(|o| o.depth + 1 == r.depth && o.cell == r.cell && o.parts_at(cut) && beside(o, r.x)).map(|o| o.y + o.h).next().unwrap_or(row.height);
+        let below = |x: f32, y: f32| beside(r, x) && y > bottom - EPS && y < around - EPS;
+        for (it, at) in out.items.iter_mut().zip(&places) {
+            let Some((x, y, end)) = *at else { continue };
+            if below(x, y) {
+                *it = table_offset(doc, it, 0.0, by);
+            } else if within(x, y) && (end - bottom).abs() < 1.0
+                && let Item::Rect { h, .. } | Item::Pattern { h, .. } | Item::Line { h, .. } = it
+            {
+                *h = (*h + by).max(0.0);
+            }
+        }
+        for (o, was) in out.inner.iter_mut().zip(&row.inner) {
+            if o.cell == r.cell && was.depth >= r.depth && below(was.x, was.y) {
+                o.y += by;
+            }
+        }
+        out.inner[i].h += by;
+    }
+    // The row is as much higher or lower, if it was as high as what's in it.
+    let ends = |from: &RowOut| {
+        let items = from.items.iter().zip(&room).filter(|(_, room)| **room).filter_map(|(it, _)| place(it).map(|at| at.2));
+        items.chain(from.inner.iter().map(|r| r.y + r.h)).fold(0.0, f32::max)
+    };
+    let (was, now) = (ends(row), ends(&out));
+    let by = if was + row.margins.1 > row.height - 1.0 { now - was } else { (now + row.margins.1 - row.height).max(0.0) };
+    out.height += by;
+    for (it, at) in out.items.iter_mut().zip(&places) {
+        let Some((_, y, end)) = *at else { continue };
+        if end > row.height - 1.0
+            && let Item::Rect { y: top, h, .. } | Item::Pattern { y: top, h, .. } | Item::Line { y: top, h, .. } = it
+            && (*top + *h - end).abs() <= EPS
+        {
+            if y < row.height - 1.0 { *h = (*h + by).max(0.0) } else { *top += by }
+        }
     }
     out
 }
@@ -3271,6 +3392,8 @@ struct Paginator<'a> {
     /// The page's floating tables, and what floats in its header and footer.
     /// Areas of the table row being placed that it doesn't keep clear of itself.
     own_excl: Vec<Excl>,
+    /// The boxes of tight and through objects placed outside their cells, which only rows go by.
+    rooms: Vec<Excl>,
     placed_others: Vec<PlacedFloat>,
     /// Floats the text above their anchor wraps around too, placed before their page's text.
     raised: Vec<(Raised, Restart)>,
@@ -4154,6 +4277,7 @@ impl<'a> Paginator<'a> {
             self.prev = None;
             self.footnote_h = 0.0;
             self.excl.clear();
+            self.rooms.clear();
             self.placed_floats.clear();
             if let Some(ln) = self.sect.line_numbers {
                 self.line_num = ln.start.max(1);
@@ -4335,6 +4459,7 @@ impl<'a> Paginator<'a> {
         // Notes carried over from the previous page sit at the bottom of this one.
         self.footnote_h = self.carried_notes_h(eng);
         self.excl.clear();
+        self.rooms.clear();
         self.excl.extend(hf_excl.0);
         self.placed_others = hf_excl.1;
         self.placed_floats.clear();
@@ -6149,7 +6274,7 @@ impl<'a> Paginator<'a> {
                 float_props = float_row(doc, props);
                 props = &float_props;
             }
-            let mut over = self.place_outside(&tl, &mut outside, ri);
+            let mut over = self.place_outside(&tl, &mut outside, ri, tx.get());
             let (opened, aside, longer);
             let mut row = row;
             if row_by_row && t.props.float.is_none() {
@@ -6233,7 +6358,7 @@ impl<'a> Paginator<'a> {
                     self.fit_held(eng, &mut held, ri, self.y, below);
                     go_on(self, eng, seg_top);
                     tx.set(own_x(self));
-                    over.append(&mut self.place_outside(&tl, &mut outside, ri));
+                    over.append(&mut self.place_outside(&tl, &mut outside, ri, tx.get()));
                     if t.props.float.is_none() {
                         clear(self, ri);
                     }
@@ -6277,7 +6402,7 @@ impl<'a> Paginator<'a> {
                             let available = self.bottom - self.y - self.footnote_h;
                             if available > EPS { available } else { remaining_h }
                         } else {
-                            (self.bottom - self.y - self.footnote_h).max(24.0)
+                            (self.bottom - self.y - self.footnote_h).max(if self.at_top { 24.0 } else { EPS })
                         };
                         let inner_lead = if cut_y > EPS { inner_around(row, cut_y, 0).1 } else { 0.0 };
                         let space = (space - lead - inner_lead).max(EPS);
@@ -6294,7 +6419,7 @@ impl<'a> Paginator<'a> {
                             let up = |cut: f32| {
                                 let crosses = |b: &&(u32, f32, f32)| b.1 < cut - EPS && b.2 > cut + EPS;
                                 let over = blocks.iter().filter(crosses).flat_map(|b| {
-                                    let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && o.2 <= b.1 + EPS);
+                                    let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && (o.0 == b.0 || o.2 <= b.1 + EPS));
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
                                 });
@@ -6321,7 +6446,7 @@ impl<'a> Paginator<'a> {
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
-                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
+                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)
                         let late = row.items.iter().filter_map(|it| match it {
@@ -6448,13 +6573,21 @@ impl<'a> Paginator<'a> {
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
-                        if remaining_h > EPS && late > EPS {
-                            let less = without_late_room(row, cell_depth, cut_y);
+                        let in_inner = row.inner.iter().any(|r| r.parts_at(cut_y));
+                        if remaining_h > EPS && (late > EPS || in_inner) {
+                            let mut less = if late > EPS { without_late_room(row, cell_depth, cut_y) } else { row.clone() };
+                            if in_inner {
+                                less = with_inner_rests(doc, &less, cell_depth, cut_y);
+                            }
                             remaining_h -= row.height - less.height;
                             rest = less;
                             row = &rest;
                             blocks = row_blocks(true, doc, row, cell_depth);
                             loose = row_blocks(false, doc, row, cell_depth);
+                            if in_inner && !notes.is_empty() {
+                                notes = self.row_notes(&row.items, &blocks);
+                                notes.retain(|n| n.0 > cut_y - EPS);
+                            }
                         }
                         if remaining_h > EPS {
                             if let Some(p) = &tl.rows[ri].parted {
@@ -6709,14 +6842,17 @@ impl<'a> Paginator<'a> {
     }
 
     /// Places the objects on the page that are anchored in row `ri`, and those of the rows after it
-    /// that reach up to it. Returns what goes over the row's text.
-    fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize) -> Vec<Item> {
+    /// that reach up to it. `x` is where the table is from the column. Returns what goes over the row's text.
+    fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize, x: f32) -> Vec<Item> {
         let mut over = Vec::new();
         if ri >= outside.len() {
             return over;
         }
         let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
         let page_h = self.out.pages.last().map_or(f32::MAX, |p| p.h);
+        // Only a table whose text reaches past the column's right edge (by 0.1pt, not by 0) goes out
+        // of the way of its own rows' tight and through objects (measured in Word).
+        let wide = x + tl.edges.last().copied().unwrap_or(0.0) - tl.over[1] > self.col_w + 0.05;
         for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
             // They go to the next page with their row.
             if top + tl.rows[k].height > self.bottom + EPS && !(k == ri && self.at_top) {
@@ -6726,19 +6862,41 @@ impl<'a> Paginator<'a> {
                 Some([y0, y1]) => top.min(page_h - y1).max(-y0),
                 None => if o.by_row { top } else { 0.0 },
             };
-            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
-                let dy = by(&o);
+            let need = tl.rows[ri..=k].iter().map(|r| r.height).sum::<f32>();
+            let mut i = 0;
+            while let Some(o) = objects.get(i) {
+                let dy = by(o);
+                // Rows keep clear of the whole box of a tight or through object, and of its outline
+                // where that's larger, but only where they still fit on the page then (measured in Word).
+                let touches = |e: &Excl| e.y0 + dy < below + if e.poly && !wide { -EPS } else { 0.5 };
+                let room = o.room.map(|e| Excl { y0: e.y0 + dy - 0.5, y1: e.y1 + dy, ..e });
+                let clears = room.is_none_or(|e| {
+                    if !wide {
+                        return false;
+                    }
+                    self.rooms.push(e);
+                    let y = self.beside(tl, x, self.y, need).map_or(self.y, |at| at.1);
+                    self.rooms.pop();
+                    y + need <= self.bottom + EPS
+                });
+                if k > ri && !((clears || !wide) && o.excl.iter().chain(o.room.iter().filter(|_| wide)).any(touches)) {
+                    i += 1;
+                    continue;
+                }
+                let o = objects.remove(i);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
                 if o.behind {
                     moved.for_each(|it| self.push(it));
                 } else {
                     over.extend(moved);
                 }
+                if clears {
+                    self.rooms.extend(room);
+                }
                 for e in o.excl {
-                    // A row that touches a square one goes beside or below it too, but none makes
-                    // room for tight or through objects of its own (measured in Word).
+                    // (A row that touches a square one goes beside or below it too.)
                     let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
-                    if e.poly && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
+                    if !clears && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
             }
             top += tl.rows[k].height;
@@ -6755,7 +6913,7 @@ impl<'a> Paginator<'a> {
         let mut at = (x, y);
         loop {
             let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
-            let mut near: Vec<&Excl> = self.excl.iter().filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 > at.1 + EPS).collect();
+            let mut near: Vec<&Excl> = self.excl.iter().chain(&self.rooms).filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 > at.1 + EPS).collect();
             // (A centered one always is in the middle of its gap.)
             let moves = tl.align == Some(Align::Center) && !near.is_empty();
             if !moves && !near.iter().any(|e| e.full || e.x0 < right - 0.1 && e.x1 > left + 0.1) {
@@ -7256,6 +7414,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         page_start: None,
         filled: (0.0, 0.0),
         own_excl: Vec::new(),
+        rooms: Vec::new(),
         excl: Vec::new(),
         frames_bottom: 0.0,
         placed_floats: Vec::new(),
