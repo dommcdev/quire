@@ -1101,11 +1101,23 @@ fn layout_table_inner(
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
             row_h = cells.iter().filter_map(|c| Some(c.turned.as_ref()?.2 + c.mt + c.mb)).fold(row_h, f32::max);
         }
-        // A row of only merged cells, some with `w:hideMark`, is as high as an empty paragraph of the
-        // default style with the space after it (measured in Word).
+        // A row of only merged cells, some with `w:hideMark`, is as high as an empty paragraph with the
+        // default style's font but only the document defaults' spacing, none where
+        // that's automatic (measured in Word).
         if row.cells.iter().any(|c| c.props.hide_mark) && row.cells.iter().all(|c| c.props.v_merge != VMerge::None) {
-            let empty = eng.para_layout(doc, &Arc::new(Paragraph::default()), avail, None, page_info);
-            row_h = row_h.max(empty.height + empty.geom.after + mt + mb);
+            let d = &doc.styles.default_para;
+            let props = ParaProps {
+                space_before: d.space_before.filter(|_| d.before_auto != Some(true)).or(Some(0)),
+                space_after: d.space_after.filter(|_| d.after_auto != Some(true)).or(Some(0)),
+                before_lines: d.before_lines.or(Some(0)),
+                after_lines: d.after_lines.or(Some(0)),
+                before_auto: Some(false),
+                after_auto: Some(false),
+                line: d.line.or(Some(LineSpacing::Multiple(1.0))),
+                ..Default::default()
+            };
+            let empty = eng.para_layout(doc, &Arc::new(Paragraph { props, ..Default::default() }), avail, None, page_info);
+            row_h = row_h.max(empty.geom.before + empty.height + empty.geom.after + mt + mb);
         }
         // Word lays horizontal borders out as space of their own: a row's text starts below its
         // cells' top borders (else the table's top or inside one) with their margins, and below the
