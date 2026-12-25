@@ -3060,8 +3060,9 @@ fn default_settings(doc: &Document) -> String {
         compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
     }
     let spacing = if st.compress_punctuation { "compressPunctuation" } else { "doNotCompress" };
+    let no_kerning = if st.no_punctuation_kerning { "<w:noPunctuationKerning/>" } else { "" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/>{no_kerning}<w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
     )
 }
 
