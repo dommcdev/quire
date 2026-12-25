@@ -697,6 +697,7 @@ impl Shaper {
         let mut balanced: Vec<(std::ops::Range<usize>, bool, bool)> = Vec::new();
         // The average letter of the fonts of its spaces.
         let mut average: Vec<(u32, f32)> = Vec::new();
+        let mut emoji = emoji(&para.text);
         let mut rtl_runs = Vec::with_capacity(para.runs.len());
         // The languages of right-to-left runs, by where they start.
         let mut langs: Vec<(usize, Option<Arc<str>>)> = Vec::new();
@@ -806,6 +807,13 @@ impl Shaper {
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
+                // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
+                if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
+                    emoji.retain(|e| !r.contains(&e.start));
+                }
+                let emojis = emoji.iter().any(|e| e.start < r.end && e.end > r.start).then(|| {
+                    intern(DrawStyle { family: self.fonts.resolve("DejaVu Sans"), metrics: Some("segoe ui emoji"), ..st.clone() })
+                });
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -823,7 +831,9 @@ impl Shaper {
                     while remaining.first().is_some_and(|n| n.end <= ci) {
                         remaining = &remaining[1..];
                     }
-                    let resolved = if is_arabic(ch) {
+                    let resolved = if let Some(emojis) = emojis.filter(|_| emoji.iter().any(|e| e.contains(&(r.start + ci)))) {
+                        (emojis, size)
+                    } else if is_arabic(ch) {
                         arabic.unwrap_or((latin, size))
                     } else if let ('\u{200C}' | '\u{200D}', Some(current)) = (ch, current) {
                         // (These join or part the letters beside them.)
@@ -929,8 +939,13 @@ impl Shaper {
                         floating: d.anchor.is_some(),
                     }
                 }
+                // One without its form's data isn't there (measured in Word).
+                Inline::Field(f) if crate::fields::is_checkbox(f) && f.form.is_none() => ObjBox::Math { w: 0.0, asc: 0.0, desc: 0.0, parts: Arc::default(), display: None },
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
-                    let (w, asc, desc, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), styles[style_at as usize].size);
+                    let mut st = styles[style_at as usize].clone();
+                    let (size, w, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), st.size);
+                    (st.size, st.line_size) = (size, st.line_size * size / st.size);
+                    let (asc, desc) = self.mark_metrics(&st);
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
@@ -1212,6 +1227,10 @@ impl Shaper {
                         }
                         let adv = if hidden || ch == SOFT_HYPHEN || crate::bidi::MARKS.contains(&ch) {
                             0.0
+                        } else if let Some(e) = emoji.iter().find(|e| e.contains(&r.start)) {
+                            // One letter, but for flags, which are two.
+                            let em = if is_flag_letter(ch) { 0.96 } else { 1.373 };
+                            if r.start == e.start { (em * size + st.letter_spacing) * st.scale_x } else { 0.0 }
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
                         } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em).or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
@@ -2745,6 +2764,58 @@ fn script_of(ch: char) -> Script {
 /// Whether the fonts Windows only has as other names for Cyrillic ones take it for one of theirs.
 pub(crate) fn is_far_letter(ch: char) -> bool {
     matches!(ch, '\u{100}'..='\u{24F}' | '\u{370}'..='\u{52F}' | '\u{1E00}'..='\u{1FFF}')
+}
+
+fn is_flag_letter(ch: char) -> bool {
+    matches!(ch, '\u{1F1E6}'..='\u{1F1FF}')
+}
+
+/// Where the emoji in `text` are, each with what it's made of: a colour emoji, a symbol or key made
+/// one by a variation selector, or a flag's two letters; skin tones, and those joined to it.
+fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
+    const VARIANT: char = '\u{FE0F}';
+    if !text.contains(|c| c == VARIANT || is_colour_emoji(c) || is_flag_letter(c)) {
+        return Vec::new();
+    }
+    let cs: Vec<(usize, char)> = text.char_indices().collect();
+    let at = |k: usize| cs.get(k).map_or('\0', |c| c.1);
+    // The end of the one that starts at `k`, if one does.
+    let one = |k: usize| {
+        let mut end = match at(k) {
+            '0'..='9' | '#' | '*' if at(k + 1) == VARIANT && at(k + 2) == '\u{20E3}' => return Some(k + 3),
+            c if is_flag_letter(c) && is_flag_letter(at(k + 1)) => return Some(k + 2),
+            c if is_colour_emoji(c) => k + 1,
+            c if at(k + 1) == VARIANT && (is_segoe_symbol(c) || matches!(c, '\u{25B6}' | '\u{25C0}' | '\u{2934}' | '\u{2935}' | '\u{2B06}' | '\u{2B07}')) => k + 2,
+            _ => return None,
+        };
+        while at(end) == VARIANT || matches!(at(end), '\u{1F3FB}'..='\u{1F3FF}') {
+            end += 1;
+        }
+        Some(end)
+    };
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < cs.len() {
+        let Some(mut end) = one(k) else {
+            k += 1;
+            continue;
+        };
+        while at(end) == '\u{200D}' && let Some(next) = one(end + 1) {
+            end = next;
+        }
+        out.push(cs[k].0..cs.get(end).map_or(text.len(), |c| c.0));
+        k = end;
+    }
+    out
+}
+
+/// Whether `ch` is an emoji without a variation selector.
+fn is_colour_emoji(ch: char) -> bool {
+    matches!(ch, '\u{231A}' | '\u{231B}' | '\u{23E9}'..='\u{23EC}' | '\u{23F0}' | '\u{23F3}' | '\u{25FD}' | '\u{25FE}'
+        | '\u{2614}' | '\u{2615}' | '\u{2648}'..='\u{2653}' | '\u{267F}' | '\u{2693}' | '\u{26A1}' | '\u{26AA}' | '\u{26AB}' | '\u{26BD}' | '\u{26BE}' | '\u{26C4}' | '\u{26C5}' | '\u{26CE}' | '\u{26D4}' | '\u{26EA}' | '\u{26F2}' | '\u{26F3}' | '\u{26F5}' | '\u{26FA}' | '\u{26FD}'
+        | '\u{2705}' | '\u{270A}' | '\u{270B}' | '\u{2728}' | '\u{274C}' | '\u{274E}' | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}' | '\u{27B0}' | '\u{27BF}'
+        | '\u{2B1B}' | '\u{2B1C}' | '\u{2B50}' | '\u{2B55}'
+        | '\u{1F300}'..='\u{1F64F}' | '\u{1F680}'..='\u{1F6FF}' | '\u{1F7E0}'..='\u{1F7EB}' | '\u{1F900}'..='\u{1F9FF}' | '\u{1FA70}'..='\u{1FAFF}')
 }
 
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
