@@ -1755,7 +1755,7 @@ fn strokes(b: Border, color: Rgb) -> Vec<(f32, f32, Rgb)> {
     match (compound(b), relief(b)) {
         (Some([first, gap, second]), Some([c0, c1, c2])) => vec![(0.0, first, c0), (first, gap, c1), (first + gap, second, c2)],
         (Some([first, gap, second]), None) => vec![(0.0, first, color), (first + gap, second, color)],
-        (None, _) => vec![(0.0, b.width_pt(), color)],
+        (None, _) => vec![(0.0, b.off_page().width_pt(), color)],
     }
 }
 
