@@ -689,7 +689,8 @@ pub(crate) struct Outside {
     by_row: bool,
     /// Its place counts from the left of the text column.
     by_column: bool,
-    /// The box table rows keep clear of too where text goes by its outline.
+    /// The box table rows keep clear of too where text goes by its outline, with its effects but
+    /// for those above it (measured in Word).
     room: Option<Excl>,
     /// How far up and down it and its effects reach, if that has to stay on the page.
     stays: Option<[f32; 2]>,
@@ -1706,7 +1707,7 @@ fn floating_images(
                 by_column: a.rel_x == AnchorRel::Column,
                 room: (matches!(a.wrap, Wrap::Tight | Wrap::Through) && a.wrap_polygon.is_some()).then(|| {
                     let [left, right] = [a.dist[2], a.dist[3]].map(units::emu_to_pt);
-                    Excl { x0: x - pad[0] - left, y0: y - pad[1], x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true, out: 0.0 }
+                    Excl { x0: x - pad[0] - left, y0: y, x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true, out: 0.0 }
                 }),
                 stays: (a.wrap != Wrap::None && a.align_y.is_none() && a.rel_y == AnchorRel::Paragraph).then_some([y - pad[1], y + h + pad[3]]),
                 opens: path.ends_with(&[0, 0]),
@@ -6956,7 +6957,7 @@ impl<'a> Paginator<'a> {
             let after = top + tl.rows[k].height - y;
             let bottom = self.bottom + EPS;
             let room = |o: &Outside| o.excl.iter().chain(&boxed(o)).all(|e| e.y1 + e.out + by(o) + after <= bottom);
-            let reaches = |o: &Outside| o.excl.iter().chain(&boxed(o)).any(|e| e.y0 + by(o) < if e.poly && late { y + EPS } else { below + 0.5 });
+            let reaches = |o: &Outside| o.excl.iter().chain(&boxed(o)).any(|e| e.y0 + by(o) < if !e.poly { below + 0.5 } else { EPS + if late { y } else { below } });
             for o in objects.extract_if(.., |o| {
                 let up = k > ri && reaches(o);
                 o.crowds |= up && !room(o);
@@ -6970,7 +6971,7 @@ impl<'a> Paginator<'a> {
                     over.extend(moved);
                 }
                 let above = o.excl.iter().any(|e| e.y0 + dy < top - EPS);
-                self.rooms.extend(boxed(&o).map(|e| Excl { y0: e.y0 + dy - 0.5, y1: e.y1 + dy, ..e }));
+                self.rooms.extend(boxed(&o).map(|e| Excl { y0: e.y0 + dy - 2.0 * EPS, y1: e.y1 + dy, ..e }));
                 // (One of a further row right at the top of this counts as above it.)
                 let up = if late && k > ri { 2.0 * EPS } else { 0.0 };
                 for e in o.excl {
