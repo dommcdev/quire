@@ -511,6 +511,49 @@ fn decor_box(pl: &ParaLayout, beside: (f32, f32), x: f32, [top, bottom]: [f32; 2
     box_lines([hx, y0, hx + hw, y1], sides, drawn(between).map(|t| (line_y, t)), out);
 }
 
+/// Word repeats upright stars, sharing the corner tiles between adjacent edges.
+fn star_border([x0, y0, x1, y1]: [f32; 4], sides: &mut [Option<Border>; 4], out: &mut Vec<Item>) {
+    // Corner numbers in reading order, for the left, top, right and bottom edges.
+    let mut corners = [false; 4];
+    let endpoints = [[0, 2], [0, 1], [1, 3], [2, 3]];
+    for (side, border) in sides.iter_mut().enumerate() {
+        let Some(b) = border.filter(|b| b.style == BorderStyle::StarsShadowed) else { continue };
+        *border = None;
+        let size = b.width_pt();
+        let horizontal = side % 2 == 1;
+        let length = if horizontal { x1 - x0 } else { y1 - y0 };
+        // Word spaces the tiles on a 600 dpi grid, allowing a dot between motifs.
+        // At 12 pt on Letter with 24 pt inset: 46 across and 61 down (modes 14 and 15).
+        let dot = 72.0 / 600.0;
+        let count = (length / (size + dot)).floor() as usize;
+        if count < 2 { continue; }
+        let star = |rect, fill, line| ShapePart {
+            rect, rot: 0.0, flip_h: false, flip_v: false,
+            geom: Geom::Preset("star5".into(), Vec::new()),
+            fill: Some(fill), line: Some(line), line_w: size * 0.012,
+            image: None, text: Vec::new(), insets: [0.0; 4], v_align: VAlign::Top,
+            fit_text: false, no_wrap: false, text_rot: 0.0, warp: None, effects: ShapeEffects::default(),
+        };
+        // Measured in a 12 pt tile: 8.9 by 7.9 pt, shadow 0.3 pt right and 0.96 pt down.
+        let drawing = Arc::new(Drawing {
+            cx: units::pt_to_emu(size), cy: units::pt_to_emu(size), anchor: None,
+            parts: vec![star([0.16, 0.19, 0.74, 0.66], 0xC0C0C0FF, 0xC0C0C0FF), star([0.135, 0.11, 0.74, 0.66], 0xFFFF40FF, 0x808000FF)],
+            chart_data: None, pad: [0.0; 4], source_xml: "".into(),
+        });
+        for i in 0..count {
+            if i == 0 || i + 1 == count {
+                let corner = endpoints[side][usize::from(i > 0)];
+                if std::mem::replace(&mut corners[corner], true) { continue; }
+            }
+            let at = (length - size) * i as f32 / (count - 1) as f32;
+            let x = if horizontal { x0 + at } else if side == 0 { x0 } else { x1 - size };
+            let y = if !horizontal { y0 + at } else if side == 1 { y0 } else { y1 - size };
+            out.push(Item::Shape { x, y, w: size, h: size, drawing: drawing.clone(), text: Vec::new(), src: None, front: false, height: 0 });
+        }
+    }
+}
+
+
 /// The lines of a box with outer edges `[x0, y0, x1, y1]` and these sides (left, top, right,
 /// bottom), and one across it with its top at `between`. Lines of two strokes make a box inside
 /// another; top and bottom lines go over the corners, where dotted and dashed ones are solid, and a
@@ -4262,7 +4305,9 @@ impl<'a> Paginator<'a> {
             let vis = |x: Option<Border>| x.filter(|b| b.style != BorderStyle::None && b.size > 0);
             let (l, r, t, bt) = (vis(b.left), vis(b.right), vis(b.top), vis(b.bottom));
             // Measured from the page, a shadowed box moves in by the shadow on every side.
-            let from_page = |e: Option<Border>| e.map_or(24.0, |e| e.space as f32 + if b.shadow { edge_width(e) } else { 0.0 });
+            // An art border extends to the page edge where an adjoining side is absent.
+            let art = [l, t, r, bt].iter().flatten().any(|b| b.style == BorderStyle::StarsShadowed);
+            let from_page = |e: Option<Border>| e.map_or(if art { 0.0 } else { 24.0 }, |e| e.space as f32 + if b.shadow { edge_width(e) } else { 0.0 });
             let (x0, x1, y0, y1) = match pb.offset_from {
                 PageBorderOffset::Page => (from_page(l), w - from_page(r), from_page(t), h - from_page(bt)),
                 // The spacing lies between the text area and the line, so the line is outside it.
@@ -4276,7 +4321,12 @@ impl<'a> Paginator<'a> {
             if b.shadow {
                 box_shadow([x0, y0, x1, y1], [l, t, r, bt], &mut page.items);
             }
-            box_lines([x0, y0, x1.max(x0), y1.max(y0)], [l, t, r, bt], None, &mut page.items);
+            let mut sides = [l, t, r, bt];
+            let rect = [x0, y0, x1.max(x0), y1.max(y0)];
+            if art {
+                star_border(rect, &mut sides, &mut page.items);
+            }
+            box_lines(rect, sides, None, &mut page.items);
         }
         // Word's strict "rl" and transitional "tbRl" use the same clockwise body
         // axes. Borders and running heads stay in physical page coordinates.
