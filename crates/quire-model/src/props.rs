@@ -32,34 +32,145 @@ impl ShadePattern {
 
 /// The colour names Word knows (measured): CSS's, but `lightgrey` is the only one spelt so, and `lightgray` isn't one.
 static COLOR_NAMES: [(&str, u32); 140] = [
-    ("aliceblue", 0xF0F8FF), ("antiquewhite", 0xFAEBD7), ("aqua", 0x00FFFF), ("aquamarine", 0x7FFFD4), ("azure", 0xF0FFFF),
-    ("beige", 0xF5F5DC), ("bisque", 0xFFE4C4), ("black", 0x000000), ("blanchedalmond", 0xFFEBCD), ("blue", 0x0000FF),
-    ("blueviolet", 0x8A2BE2), ("brown", 0xA52A2A), ("burlywood", 0xDEB887), ("cadetblue", 0x5F9EA0), ("chartreuse", 0x7FFF00),
-    ("chocolate", 0xD2691E), ("coral", 0xFF7F50), ("cornflowerblue", 0x6495ED), ("cornsilk", 0xFFF8DC), ("crimson", 0xDC143C),
-    ("cyan", 0x00FFFF), ("darkblue", 0x00008B), ("darkcyan", 0x008B8B), ("darkgoldenrod", 0xB8860B), ("darkgray", 0xA9A9A9),
-    ("darkgreen", 0x006400), ("darkkhaki", 0xBDB76B), ("darkmagenta", 0x8B008B), ("darkolivegreen", 0x556B2F), ("darkorange", 0xFF8C00),
-    ("darkorchid", 0x9932CC), ("darkred", 0x8B0000), ("darksalmon", 0xE9967A), ("darkseagreen", 0x8FBC8F), ("darkslateblue", 0x483D8B),
-    ("darkslategray", 0x2F4F4F), ("darkturquoise", 0x00CED1), ("darkviolet", 0x9400D3), ("deeppink", 0xFF1493), ("deepskyblue", 0x00BFFF),
-    ("dimgray", 0x696969), ("dodgerblue", 0x1E90FF), ("firebrick", 0xB22222), ("floralwhite", 0xFFFAF0), ("forestgreen", 0x228B22),
-    ("fuchsia", 0xFF00FF), ("gainsboro", 0xDCDCDC), ("ghostwhite", 0xF8F8FF), ("gold", 0xFFD700), ("goldenrod", 0xDAA520),
-    ("gray", 0x808080), ("green", 0x008000), ("greenyellow", 0xADFF2F), ("honeydew", 0xF0FFF0), ("hotpink", 0xFF69B4),
-    ("indianred", 0xCD5C5C), ("indigo", 0x4B0082), ("ivory", 0xFFFFF0), ("khaki", 0xF0E68C), ("lavender", 0xE6E6FA),
-    ("lavenderblush", 0xFFF0F5), ("lawngreen", 0x7CFC00), ("lemonchiffon", 0xFFFACD), ("lightblue", 0xADD8E6), ("lightcoral", 0xF08080),
-    ("lightcyan", 0xE0FFFF), ("lightgoldenrodyellow", 0xFAFAD2), ("lightgreen", 0x90EE90), ("lightgrey", 0xD3D3D3), ("lightpink", 0xFFB6C1),
-    ("lightsalmon", 0xFFA07A), ("lightseagreen", 0x20B2AA), ("lightskyblue", 0x87CEFA), ("lightslategray", 0x778899),
-    ("lightsteelblue", 0xB0C4DE), ("lightyellow", 0xFFFFE0), ("lime", 0x00FF00), ("limegreen", 0x32CD32), ("linen", 0xFAF0E6),
-    ("magenta", 0xFF00FF), ("maroon", 0x800000), ("mediumaquamarine", 0x66CDAA), ("mediumblue", 0x0000CD), ("mediumorchid", 0xBA55D3),
-    ("mediumpurple", 0x9370DB), ("mediumseagreen", 0x3CB371), ("mediumslateblue", 0x7B68EE), ("mediumspringgreen", 0x00FA9A),
-    ("mediumturquoise", 0x48D1CC), ("mediumvioletred", 0xC71585), ("midnightblue", 0x191970), ("mintcream", 0xF5FFFA),
-    ("mistyrose", 0xFFE4E1), ("moccasin", 0xFFE4B5), ("navajowhite", 0xFFDEAD), ("navy", 0x000080), ("oldlace", 0xFDF5E6),
-    ("olive", 0x808000), ("olivedrab", 0x6B8E23), ("orange", 0xFFA500), ("orangered", 0xFF4500), ("orchid", 0xDA70D6),
-    ("palegoldenrod", 0xEEE8AA), ("palegreen", 0x98FB98), ("paleturquoise", 0xAFEEEE), ("palevioletred", 0xDB7093),
-    ("papayawhip", 0xFFEFD5), ("peachpuff", 0xFFDAB9), ("peru", 0xCD853F), ("pink", 0xFFC0CB), ("plum", 0xDDA0DD), ("powderblue", 0xB0E0E6),
-    ("purple", 0x800080), ("red", 0xFF0000), ("rosybrown", 0xBC8F8F), ("royalblue", 0x4169E1), ("saddlebrown", 0x8B4513),
-    ("salmon", 0xFA8072), ("sandybrown", 0xF4A460), ("seagreen", 0x2E8B57), ("seashell", 0xFFF5EE), ("sienna", 0xA0522D),
-    ("silver", 0xC0C0C0), ("skyblue", 0x87CEEB), ("slateblue", 0x6A5ACD), ("slategray", 0x708090), ("snow", 0xFFFAFA),
-    ("springgreen", 0x00FF7F), ("steelblue", 0x4682B4), ("tan", 0xD2B48C), ("teal", 0x008080), ("thistle", 0xD8BFD8), ("tomato", 0xFF6347),
-    ("turquoise", 0x40E0D0), ("violet", 0xEE82EE), ("wheat", 0xF5DEB3), ("white", 0xFFFFFF), ("whitesmoke", 0xF5F5F5), ("yellow", 0xFFFF00),
+    ("aliceblue", 0xF0F8FF),
+    ("antiquewhite", 0xFAEBD7),
+    ("aqua", 0x00FFFF),
+    ("aquamarine", 0x7FFFD4),
+    ("azure", 0xF0FFFF),
+    ("beige", 0xF5F5DC),
+    ("bisque", 0xFFE4C4),
+    ("black", 0x000000),
+    ("blanchedalmond", 0xFFEBCD),
+    ("blue", 0x0000FF),
+    ("blueviolet", 0x8A2BE2),
+    ("brown", 0xA52A2A),
+    ("burlywood", 0xDEB887),
+    ("cadetblue", 0x5F9EA0),
+    ("chartreuse", 0x7FFF00),
+    ("chocolate", 0xD2691E),
+    ("coral", 0xFF7F50),
+    ("cornflowerblue", 0x6495ED),
+    ("cornsilk", 0xFFF8DC),
+    ("crimson", 0xDC143C),
+    ("cyan", 0x00FFFF),
+    ("darkblue", 0x00008B),
+    ("darkcyan", 0x008B8B),
+    ("darkgoldenrod", 0xB8860B),
+    ("darkgray", 0xA9A9A9),
+    ("darkgreen", 0x006400),
+    ("darkkhaki", 0xBDB76B),
+    ("darkmagenta", 0x8B008B),
+    ("darkolivegreen", 0x556B2F),
+    ("darkorange", 0xFF8C00),
+    ("darkorchid", 0x9932CC),
+    ("darkred", 0x8B0000),
+    ("darksalmon", 0xE9967A),
+    ("darkseagreen", 0x8FBC8F),
+    ("darkslateblue", 0x483D8B),
+    ("darkslategray", 0x2F4F4F),
+    ("darkturquoise", 0x00CED1),
+    ("darkviolet", 0x9400D3),
+    ("deeppink", 0xFF1493),
+    ("deepskyblue", 0x00BFFF),
+    ("dimgray", 0x696969),
+    ("dodgerblue", 0x1E90FF),
+    ("firebrick", 0xB22222),
+    ("floralwhite", 0xFFFAF0),
+    ("forestgreen", 0x228B22),
+    ("fuchsia", 0xFF00FF),
+    ("gainsboro", 0xDCDCDC),
+    ("ghostwhite", 0xF8F8FF),
+    ("gold", 0xFFD700),
+    ("goldenrod", 0xDAA520),
+    ("gray", 0x808080),
+    ("green", 0x008000),
+    ("greenyellow", 0xADFF2F),
+    ("honeydew", 0xF0FFF0),
+    ("hotpink", 0xFF69B4),
+    ("indianred", 0xCD5C5C),
+    ("indigo", 0x4B0082),
+    ("ivory", 0xFFFFF0),
+    ("khaki", 0xF0E68C),
+    ("lavender", 0xE6E6FA),
+    ("lavenderblush", 0xFFF0F5),
+    ("lawngreen", 0x7CFC00),
+    ("lemonchiffon", 0xFFFACD),
+    ("lightblue", 0xADD8E6),
+    ("lightcoral", 0xF08080),
+    ("lightcyan", 0xE0FFFF),
+    ("lightgoldenrodyellow", 0xFAFAD2),
+    ("lightgreen", 0x90EE90),
+    ("lightgrey", 0xD3D3D3),
+    ("lightpink", 0xFFB6C1),
+    ("lightsalmon", 0xFFA07A),
+    ("lightseagreen", 0x20B2AA),
+    ("lightskyblue", 0x87CEFA),
+    ("lightslategray", 0x778899),
+    ("lightsteelblue", 0xB0C4DE),
+    ("lightyellow", 0xFFFFE0),
+    ("lime", 0x00FF00),
+    ("limegreen", 0x32CD32),
+    ("linen", 0xFAF0E6),
+    ("magenta", 0xFF00FF),
+    ("maroon", 0x800000),
+    ("mediumaquamarine", 0x66CDAA),
+    ("mediumblue", 0x0000CD),
+    ("mediumorchid", 0xBA55D3),
+    ("mediumpurple", 0x9370DB),
+    ("mediumseagreen", 0x3CB371),
+    ("mediumslateblue", 0x7B68EE),
+    ("mediumspringgreen", 0x00FA9A),
+    ("mediumturquoise", 0x48D1CC),
+    ("mediumvioletred", 0xC71585),
+    ("midnightblue", 0x191970),
+    ("mintcream", 0xF5FFFA),
+    ("mistyrose", 0xFFE4E1),
+    ("moccasin", 0xFFE4B5),
+    ("navajowhite", 0xFFDEAD),
+    ("navy", 0x000080),
+    ("oldlace", 0xFDF5E6),
+    ("olive", 0x808000),
+    ("olivedrab", 0x6B8E23),
+    ("orange", 0xFFA500),
+    ("orangered", 0xFF4500),
+    ("orchid", 0xDA70D6),
+    ("palegoldenrod", 0xEEE8AA),
+    ("palegreen", 0x98FB98),
+    ("paleturquoise", 0xAFEEEE),
+    ("palevioletred", 0xDB7093),
+    ("papayawhip", 0xFFEFD5),
+    ("peachpuff", 0xFFDAB9),
+    ("peru", 0xCD853F),
+    ("pink", 0xFFC0CB),
+    ("plum", 0xDDA0DD),
+    ("powderblue", 0xB0E0E6),
+    ("purple", 0x800080),
+    ("red", 0xFF0000),
+    ("rosybrown", 0xBC8F8F),
+    ("royalblue", 0x4169E1),
+    ("saddlebrown", 0x8B4513),
+    ("salmon", 0xFA8072),
+    ("sandybrown", 0xF4A460),
+    ("seagreen", 0x2E8B57),
+    ("seashell", 0xFFF5EE),
+    ("sienna", 0xA0522D),
+    ("silver", 0xC0C0C0),
+    ("skyblue", 0x87CEEB),
+    ("slateblue", 0x6A5ACD),
+    ("slategray", 0x708090),
+    ("snow", 0xFFFAFA),
+    ("springgreen", 0x00FF7F),
+    ("steelblue", 0x4682B4),
+    ("tan", 0xD2B48C),
+    ("teal", 0x008080),
+    ("thistle", 0xD8BFD8),
+    ("tomato", 0xFF6347),
+    ("turquoise", 0x40E0D0),
+    ("violet", 0xEE82EE),
+    ("wheat", 0xF5DEB3),
+    ("white", 0xFFFFFF),
+    ("whitesmoke", 0xF5F5F5),
+    ("yellow", 0xFFFF00),
     ("yellowgreen", 0x9ACD32),
 ];
 
@@ -88,7 +199,10 @@ impl Rgb {
     /// A colour by its name in CSS, in any case, as Word takes them for hex ones.
     pub fn from_name(s: &str) -> Option<Rgb> {
         let name = s.trim().to_ascii_lowercase();
-        COLOR_NAMES.binary_search_by_key(&&*name, |c| c.0).ok().map(|i| Rgb(COLOR_NAMES[i].1))
+        COLOR_NAMES
+            .binary_search_by_key(&&*name, |c| c.0)
+            .ok()
+            .map(|i| Rgb(COLOR_NAMES[i].1))
     }
 
     pub fn hex(self) -> String {
@@ -350,7 +464,11 @@ impl LineCompound {
             LineCompound::Double => &[[-0.5, -0.5 + 1.0 / 3.0], [0.5 - 1.0 / 3.0, 0.5]],
             LineCompound::ThickThin => &[[-0.5, -0.3], [-0.1, 0.5]],
             LineCompound::ThinThick => &[[-0.5, 0.1], [0.3, 0.5]],
-            LineCompound::Triple => &[[-0.5, -0.5 + 1.0 / 6.0], [-1.0 / 6.0, 1.0 / 6.0], [0.5 - 1.0 / 6.0, 0.5]],
+            LineCompound::Triple => &[
+                [-0.5, -0.5 + 1.0 / 6.0],
+                [-1.0 / 6.0, 1.0 / 6.0],
+                [0.5 - 1.0 / 6.0, 0.5],
+            ],
         }
     }
 }
@@ -788,12 +906,16 @@ pub enum BorderStyle {
     ThreeDEngrave,
     StarsShadowed,
     Balloons3Colors,
+    CrossStitch,
 }
 
 impl BorderStyle {
     /// Whether it's a row of pictures, which only pages have.
     pub fn is_art(self) -> bool {
-        matches!(self, BorderStyle::StarsShadowed | BorderStyle::Balloons3Colors)
+        matches!(
+            self,
+            BorderStyle::StarsShadowed | BorderStyle::Balloons3Colors | BorderStyle::CrossStitch
+        )
     }
 
     pub fn parse(s: &str) -> BorderStyle {
@@ -814,6 +936,7 @@ impl BorderStyle {
             "threeDEmboss" => BorderStyle::ThreeDEmboss,
             "starsShadowed" => BorderStyle::StarsShadowed,
             "balloons3Colors" => BorderStyle::Balloons3Colors,
+            "crossStitch" => BorderStyle::CrossStitch,
             "threeDEngrave" => BorderStyle::ThreeDEngrave,
             _ => BorderStyle::Single,
         }
@@ -838,6 +961,7 @@ impl BorderStyle {
             BorderStyle::ThreeDEmboss => "threeDEmboss",
             BorderStyle::StarsShadowed => "starsShadowed",
             BorderStyle::Balloons3Colors => "balloons3Colors",
+            BorderStyle::CrossStitch => "crossStitch",
             BorderStyle::ThreeDEngrave => "threeDEngrave",
         }
     }
@@ -854,9 +978,17 @@ pub struct Border {
 
 impl Border {
     /// No line and no room for one, as a side that isn't given.
-    pub const NONE: Border = Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto };
+    pub const NONE: Border = Border {
+        style: BorderStyle::None,
+        size: 0,
+        space: 0,
+        color: Color::Auto,
+    };
     /// `nil`, which differs from `none` where borders are compared.
-    pub const NIL: Border = Border { color: Color::Rgb(Rgb::BLACK), ..Border::NONE };
+    pub const NIL: Border = Border {
+        color: Color::Rgb(Rgb::BLACK),
+        ..Border::NONE
+    };
 
     /// The room it takes.
     pub fn width_pt(&self) -> f32 {
@@ -873,7 +1005,14 @@ impl Border {
     /// The same border as it's drawn around anything but a page: art is a plain line there, of
     /// eighths of a point, at the left or top of its room (measured in Word).
     pub fn off_page(self) -> Border {
-        if self.style.is_art() { Border { style: BorderStyle::Single, ..self } } else { self }
+        if self.style.is_art() {
+            Border {
+                style: BorderStyle::Single,
+                ..self
+            }
+        } else {
+            self
+        }
     }
 
     pub fn single(eighths: u16, color: Rgb) -> Border {
@@ -903,7 +1042,9 @@ pub struct Borders {
 impl Borders {
     /// These with `o`'s sides over them.
     pub fn over(self, o: Borders) -> Borders {
-        let lines = [o.top, o.left, o.bottom, o.right].iter().any(Option::is_some);
+        let lines = [o.top, o.left, o.bottom, o.right]
+            .iter()
+            .any(Option::is_some);
         Borders {
             top: o.top.or(self.top),
             left: o.left.or(self.left),
@@ -1055,14 +1196,24 @@ impl ParaProps {
 
     /// Sets the space before and after to that in lines `line` twips high.
     pub fn space_from_lines(&mut self, line: f32) {
-        let of = |lines: Option<i32>| lines.filter(|&l| l != 0).map(|l| (l as f32 / 100.0 * line).round() as Twips);
+        let of = |lines: Option<i32>| {
+            lines
+                .filter(|&l| l != 0)
+                .map(|l| (l as f32 / 100.0 * line).round() as Twips)
+        };
         self.space_before = of(self.before_lines).or(self.space_before);
         self.space_after = of(self.after_lines).or(self.space_after);
     }
 
     /// Whether any indent is given in characters.
     pub fn has_char_indents(&self) -> bool {
-        [self.indent_left_chars, self.indent_right_chars, self.indent_first_chars].iter().any(|c| c.is_some_and(|c| c != 0))
+        [
+            self.indent_left_chars,
+            self.indent_right_chars,
+            self.indent_first_chars,
+        ]
+        .iter()
+        .any(|c| c.is_some_and(|c| c != 0))
     }
 
     /// Turns indents in characters into twips. One is as wide as the default paragraph style's text
@@ -1070,7 +1221,10 @@ impl ParaProps {
     /// goes on top of a left indent in characters, and one that hangs by characters is all there is
     /// of any other (measured in Word).
     pub fn resolve_char_indents(&mut self, normal: f32, own: f32) {
-        let set = |c: Option<i32>, of: f32| c.filter(|&c| c != 0).map(|c| (c as f32 * of / 100.0).round() as Twips);
+        let set = |c: Option<i32>, of: f32| {
+            c.filter(|&c| c != 0)
+                .map(|c| (c as f32 * of / 100.0).round() as Twips)
+        };
         let first = set(self.indent_first_chars, own);
         self.indent_first = first.or(self.indent_first);
         let hangs = -self.indent_first.unwrap_or(0).min(0);
@@ -1080,7 +1234,11 @@ impl ParaProps {
             self.indent_left = Some(hangs);
         }
         self.indent_right = set(self.indent_right_chars, normal).or(self.indent_right);
-        (self.indent_left_chars, self.indent_right_chars, self.indent_first_chars) = (None, None, None);
+        (
+            self.indent_left_chars,
+            self.indent_right_chars,
+            self.indent_first_chars,
+        ) = (None, None, None);
     }
 }
 
@@ -1089,7 +1247,10 @@ impl ParaProps {
 /// a tab goes to the first stop past it (measured in Word).
 pub fn merge_tabs(base: &[TabStop], over: &[TabStop]) -> Arc<[TabStop]> {
     let mut out: Vec<TabStop> = Vec::with_capacity(base.len() + over.len());
-    let mut kept = base.iter().filter(|b| over.iter().all(|t| t.pos != b.pos)).peekable();
+    let mut kept = base
+        .iter()
+        .filter(|b| over.iter().all(|t| t.pos != b.pos))
+        .peekable();
     for (i, t) in over.iter().enumerate() {
         out.extend(std::iter::from_fn(|| kept.next_if(|b| b.pos < t.pos)));
         if t.align != TabAlign::Clear && over[i + 1..].iter().all(|o| o.pos != t.pos) {
