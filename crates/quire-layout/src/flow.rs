@@ -3136,6 +3136,48 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
     out
 }
 
+/// When different paragraphs don't fit in adjacent cells, Word closes the row at
+/// the deepest break and starts each of those paragraphs at the next page's top.
+/// Pad the shorter parts before slicing so the row still has a single cut.
+fn align_cell_breaks(row: &RowOut, blocks: &[(u32, f32, f32)], depth: usize, from: f32, limit: f32) -> Option<RowOut> {
+    if !row.inner.is_empty() || !row.outside.is_empty() || !row.held.is_empty() || row.exact {
+        return None;
+    }
+    let breaks: Vec<_> = blocks.iter().filter(|b| b.1 < limit - EPS && b.2 > limit + EPS).collect();
+    let cut = breaks.iter().map(|b| b.1).reduce(f32::max)?;
+    if !breaks.iter().any(|b| b.1 < cut - EPS) || breaks.iter().any(|b| b.1 <= from + EPS) {
+        return None;
+    }
+    let mut out = row.clone();
+    let mut end = 0.0f32;
+    for it in &mut out.items {
+        let Item::Para(p) = it else { continue };
+        let cell = *p.path.get(depth)?;
+        let lines = &p.layout.lines[p.lines.start as usize..p.lines.end as usize];
+        let Some(last) = lines.last() else { continue };
+        if let Some(b) = breaks.iter().find(|b| b.0 == cell && b.1 < cut - EPS)
+            && p.oy + last.top >= b.1 - EPS
+        {
+            // A break within a paragraph needs separate placement of its lines.
+            if p.oy + lines[0].top < b.1 - EPS {
+                return None;
+            }
+            p.oy += cut - b.1;
+        }
+        end = end.max(p.oy + last.top + last.height + p.layout.geom.after);
+    }
+    let extra = (end + row.margins.1 - row.height).max(0.0);
+    out.height += extra;
+    for it in &mut out.items {
+        if let Item::Rect { y, h, .. } | Item::Pattern { y, h, .. } | Item::Line { y, h, .. } = it
+            && *y + *h > row.height - 1.0
+        {
+            if *y < row.height - 1.0 { *h += extra } else { *y += extra }
+        }
+    }
+    Some(out)
+}
+
 /// `row` with the rows of tables in its cells that a page break at `cut` parts as high as what's left
 /// of them: their least height again, or nothing if none of their text is left (measured in Word).
 fn with_inner_rests(doc: &Document, row: &RowOut, cell_depth: usize, cut: f32) -> RowOut {
@@ -6547,6 +6589,13 @@ impl<'a> Paginator<'a> {
                         // the cut would cross moves to the next page, unless it starts this one.
                         let mut inner_tail = 0.0;
                         if slice_h < remaining_h - EPS {
+                            if notes.is_empty() && let Some(aligned) = align_cell_breaks(row, &blocks, cell_depth, cut_y, cut_y + slice_h) {
+                                remaining_h += aligned.height - row.height;
+                                rest = aligned;
+                                row = &rest;
+                                blocks = row_blocks(true, doc, row, cell_depth);
+                                loose = row_blocks(false, doc, row, cell_depth);
+                            }
                             // What's kept together and is taller than a page fills it, though.
                             let up = |cut: f32| {
                                 let crosses = |b: &&(u32, f32, f32)| b.1 < cut - EPS && b.2 > cut + EPS;
