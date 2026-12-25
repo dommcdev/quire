@@ -95,6 +95,13 @@ fn onoff(name: &'static str, v: Option<bool>, out: &mut Vec<(&'static str, Strin
     }
 }
 
+/// 0 for a regular font file, plus 1 if it's bold and 2 if it's italic (`head`'s macStyle).
+fn font_style(data: &[u8]) -> usize {
+    let head = data.get(12..).unwrap_or(&[]).chunks_exact(16).find(|e| e.starts_with(b"head"));
+    let at = head.map_or(usize::MAX, |e| u32::from_be_bytes([e[8], e[9], e[10], e[11]]) as usize);
+    data.get(at.saturating_add(45)).map_or(0, |b| (b & 3) as usize)
+}
+
 fn font_attr(f: &Option<FontRef>, name: &str, theme: &str, s: &mut String) {
     match f {
         Some(FontRef::Name(n)) => {
@@ -262,6 +269,25 @@ fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
         color_val(b.color),
         if shadow { " w:shadow=\"1\"" } else { "" }
     )
+}
+
+/// The HTML blocks in `parent`, and those in them.
+fn divs_xml(tag: &str, divs: &[Div], parent: Option<i64>) -> String {
+    let mut s = String::new();
+    for d in divs.iter().filter(|d| d.parent == parent) {
+        write!(s, "<w:div w:id=\"{}\">", d.id).ok();
+        s.push_str(if d.quote { "<w:blockQuote w:val=\"1\"/>" } else { "" });
+        s.push_str(if d.body { "<w:bodyDiv w:val=\"1\"/>" } else { "" });
+        for (n, v) in ["marLeft", "marRight", "marTop", "marBottom"].iter().zip(d.margins) {
+            write!(s, "<w:{n} w:val=\"{v}\"/>").ok();
+        }
+        let b = &d.borders;
+        let side = |b: Option<Border>| b.or(Some(Border::NONE));
+        s.push_str(&borders_xml("w:divBdr", &Borders { top: side(b.top), left: side(b.left), bottom: side(b.bottom), right: side(b.right), ..*b }, "w:between"));
+        s.push_str(&divs_xml("w:divsChild", divs, Some(d.id)));
+        s.push_str("</w:div>");
+    }
+    if s.is_empty() { s } else { format!("<{tag}>{s}</{tag}>") }
 }
 
 fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
@@ -2741,6 +2767,7 @@ fn rels_xml(rels: &[Rel]) -> String {
 
 const CT_DOCUMENT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const CT_WEB_SETTINGS: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml";
 const CT_FONT_TABLE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
 const CT_NUMBERING: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
 const CT_HEADER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
@@ -3033,8 +3060,9 @@ fn default_settings(doc: &Document) -> String {
         compat.push_str(r#"<w:compatSetting w:name="useWord2013TrackBottomHyphenation" w:uri="http://schemas.microsoft.com/office/word" w:val="0"/>"#);
     }
     let spacing = if st.compress_punctuation { "compressPunctuation" } else { "doNotCompress" };
+    let no_kerning = if st.no_punctuation_kerning { "<w:noPunctuationKerning/>" } else { "" };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/><w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings xmlns:w=\"{W_NS}\"><w:defaultTabStop w:val=\"{tab}\"/>{no_kerning}<w:characterSpacingControl w:val=\"{spacing}\"/><w:compat>{compat}</w:compat></w:settings>"
     )
 }
 
@@ -3170,11 +3198,30 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Preserve existing font tables verbatim, including embedded font relationships.
     if !(doc.font_alts.is_empty() && doc.listed_fonts.is_empty()) && !ctx.rels.iter().any(|r| r.ty == REL_FONT_TABLE) {
         let path = format!("{word_dir}/fontTable.xml");
-        let mut xml = format!("<w:fonts xmlns:w=\"{W_NS}\">");
+        let mut xml = format!("<w:fonts xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
         let alt = |name: &str| doc.font_alts.iter().find(|(n, _)| **n == *name).map(|(_, a)| format!("<w:altName w:val=\"{}\"/>", escape(a))).unwrap_or_default();
+        let mut font_rels = Vec::new();
         for f in doc.listed_fonts.iter() {
             let family = if f.roman { "roman" } else { "swiss" };
-            write!(xml, "<w:font w:name=\"{}\">{}<w:charset w:val=\"{:02X}\"/><w:family w:val=\"{family}\"/></w:font>", escape(&f.name), alt(&f.name), f.charset).ok();
+            write!(xml, "<w:font w:name=\"{}\">{}<w:charset w:val=\"{:02X}\"/><w:family w:val=\"{family}\"/>", escape(&f.name), alt(&f.name), f.charset).ok();
+            let mut own: Vec<_> = doc.embedded_fonts.iter().filter(|e| e.family == f.name).map(|e| (font_style(&e.data), &e.data)).collect();
+            own.sort_by_key(|e| e.0);
+            own.dedup_by_key(|e| e.0);
+            for (style, data) in own {
+                let n = font_rels.len() + 1;
+                let tag = ["Regular", "Bold", "Italic", "BoldItalic"][style];
+                write!(xml, "<w:embed{tag} r:id=\"rId{n}\" w:fontKey=\"{{51554952-4546-4F4E-8453-51554952452E}}\"/>").ok();
+                // §17.8.1: the first 32 bytes are XORed with the key's bytes from the last to the first.
+                let key = 0x51554952_4546_4F4E_8453_51554952452E_u128.to_le_bytes();
+                let mut data = data.to_vec();
+                data.iter_mut().take(32).zip(key.iter().cycle()).for_each(|(b, k)| *b ^= k);
+                files.insert(format!("{word_dir}/fonts/font{n}.odttf"), data);
+                font_rels.push(Rel { id: format!("rId{n}"), ty: REL_FONT.into(), target: format!("fonts/font{n}.odttf"), external: false });
+            }
+            xml.push_str("</w:font>");
+        }
+        if !font_rels.is_empty() {
+            files.insert(Package::rels_path(&path), rels_xml(&font_rels).into_bytes());
         }
         for (name, _) in doc.font_alts.iter().filter(|(n, _)| !doc.listed_fonts.iter().any(|f| f.name == *n)) {
             write!(xml, "<w:font w:name=\"{}\">{}</w:font>", escape(name), alt(name)).ok();
@@ -3183,6 +3230,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         files.insert(path.clone(), xml.into_bytes());
         ctx.add_rel(REL_FONT_TABLE, "fontTable.xml", false);
         content_overrides.insert(format!("/{path}"), CT_FONT_TABLE.into());
+    }
+    // (A DOCX keeps its own.)
+    if !doc.settings.divs.is_empty() && !ctx.rels.iter().any(|r| r.ty == REL_WEB_SETTINGS) {
+        let path = format!("{word_dir}/webSettings.xml");
+        let xml = format!("<w:webSettings xmlns:w=\"{W_NS}\">{}</w:webSettings>", divs_xml("w:divs", &doc.settings.divs, None));
+        files.insert(path.clone(), xml.into_bytes());
+        ctx.add_rel(REL_WEB_SETTINGS, "webSettings.xml", false);
+        content_overrides.insert(format!("/{path}"), CT_WEB_SETTINGS.into());
     }
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         let p = format!("{word_dir}/numbering.xml");
@@ -3364,6 +3419,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         ("tiff", "image/tiff"),
         ("emf", "image/x-emf"),
         ("wmf", "image/x-wmf"),
+        ("odttf", "application/vnd.openxmlformats-officedocument.obfuscatedFont"),
     ] {
         defaults.entry(ext.into()).or_insert_with(|| ct.into());
     }

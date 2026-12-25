@@ -13,7 +13,8 @@ use crate::fonts::{FontSystem, LineMetrics};
 use crate::metric_override::is_separator;
 
 /// How the names of fonts begin that Word doesn't have, but whose looks we do or have a stand-in for.
-const NOT_WORDS: [&str; 4] = ["dejavu ", "liberation ", "palatino", "helvetica neue"];
+/// (Of Noto's it has Sans, Serif, Sans Math and Traditional Nushu, measured.)
+const NOT_WORDS: [&str; 10] = ["dejavu ", "liberation ", "palatino", "helvetica neue", "noto ", "freemono", "freesans", "freeserif", "nimbus ", "adwaita "];
 
 /// Whether text or a paragraph mark outside WordArt is in `font`, as bold and italic as `like`, or
 /// the document brings the font.
@@ -538,8 +539,10 @@ impl Shaper {
             return own;
         }
         let listed = doc.listed_fonts.iter().find(|f| f.name.eq_ignore_ascii_case(&name));
-        // (Having a font doesn't count where Word on another computer set the text without it.)
-        let ours = listed.is_some() && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
+        // (Having a font doesn't count where Word on another computer set the text without it, unless
+        // the document brings it.)
+        let brought = doc.embedded_fonts.iter().any(|f| f.family.eq_ignore_ascii_case(&name));
+        let ours = listed.is_some() && !brought && NOT_WORDS.iter().any(|f| name.to_ascii_lowercase().starts_with(f));
         let missing = !self.fonts.word_has(&name) && !quire_model::fonts::downloaded(&name) && (ours || !self.fonts.is_installed(&name));
         // A font Word doesn't have gives way to the font table's alternative for it, when that's
         // one Word has (Word).
