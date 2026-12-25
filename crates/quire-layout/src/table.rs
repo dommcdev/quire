@@ -713,7 +713,6 @@ fn layout_table_inner(
 ) -> TableOut {
     let pt = units::twips_to_pt;
     let tbl_style_id = style_id(doc, t);
-    let has_tbl_style = tbl_style_id.and_then(|id| doc.styles.get(id)).is_some();
     let (conds, style) = tbl_style_id.map(|s| doc.styles.table_style(s)).unwrap_or_default();
     let look = Look::of(t);
     let repeated = with_style_headers(t, &conds, &look);
@@ -776,7 +775,7 @@ fn layout_table_inner(
     // one whose own is no length; measured in Word).
     // From Word 2013 on the left border is centred half its width inside the indent, and the cell
     // text starts at least that far past the border's centre (measured in Word).
-    let indent = t.props.indent.or(style.as_ref().and_then(|s| s.indent)).or(has_tbl_style.then_some(0)).filter(|_| t.props.indent.is_some() || !t.props.no_indent);
+    let indent = t.props.indent.or_else(|| style.as_ref().filter(|_| !t.props.no_indent)?.indent);
     let style_align = || {
         let of = |kind| conds.iter().rev().filter(|c| c.kind == Some(kind)).find_map(|c| c.row_align);
         let first = if look.first_row { of(CondKind::FirstRow) } else { None };
