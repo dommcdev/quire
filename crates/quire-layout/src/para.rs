@@ -2161,6 +2161,13 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                 if let Some(f) = cur.take() {
                     frags.push(f);
                 }
+                // Word underlines the entire tab advance, even at line end or under a leader.
+                // An empty text range paints the decoration without shaping a tab glyph.
+                if c.kind == Kind::Tab && !style_hidden && advs[k] > 0.0
+                    && !matches!(shaped.styles[c.style as usize].underline, Underline::None | Underline::Words)
+                {
+                    frags.push(Frag { line: li as u32, bytes: c.start..c.start, x: xs[k], w: advs[k], style: c.style, rtl: c.is_rtl(), rise: 0.0 });
+                }
                 continue;
             }
             match &mut cur {
