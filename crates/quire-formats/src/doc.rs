@@ -2266,7 +2266,7 @@ impl Ctx<'_> {
             let (Some(width), Some(height)) = (right.checked_sub(left), bottom.checked_sub(top)) else { continue };
             let local = Fspa { spid: child.spid, left: 0, top: 0, right: width, bottom: height, flags: spa.flags };
             let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
-            if let Some(img) = self.pics.grouped(&local, child) {
+            if let Some(img) = self.pics.grouped(&local, child).filter(|_| false) {
                 let (part, pic) = crate::docx::grouped_picture(&img, child.spid, &off);
                 parts.push(ShapePart { rect: [left as f32 / w as f32, top as f32 / h as f32, img.cx as f32 / cx as f32, img.cy as f32 / cy as f32], ..part });
                 xml.push_str(&pic);
