@@ -1582,6 +1582,15 @@ impl Pictures<'_> {
     /// The floating picture anchored at `cp` (main document or header stories).
     fn floating(&self, cp: u32) -> Option<Image> {
         let (spa, shape) = self.spa(cp)?;
+        self.image(&spa, shape)
+    }
+
+    /// The picture that a shape of a group is, `spa` being its box.
+    fn grouped(&self, spa: &Fspa, shape: &officeart::Shape) -> Option<Image> {
+        (shape.kind == 75 && !shape.hidden).then(|| self.image(spa, shape)).flatten()
+    }
+
+    fn image(&self, spa: &Fspa, shape: &officeart::Shape) -> Option<Image> {
         let pib = shape.pib? as usize;
         let blip = self.bstore.get(pib.checked_sub(1)?)?.as_ref()?;
         let media = self.add(format!("pib:{pib}"), blip);
@@ -1591,7 +1600,7 @@ impl Pictures<'_> {
             cy: units::twips_to_emu((spa.bottom - spa.top).max(1)),
             alt: None,
             crop: shape.crop.map(officeart_crop),
-            adjust: ImageAdjust { shape: Self::cut(&spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
+            adjust: ImageAdjust { shape: Self::cut(spa, shape), rot: shape.turn(), flip_h: shape.flip_h, flip_v: shape.flip_v, ..match shape.line {
                 // It stands on the picture's edges and takes room there (measured in Word).
                 Some(c) if shape.kind == 75 => {
                     let rgb = if c >> 24 != 0 { 0 } else { ((c & 0xFF) << 24) | ((c >> 8 & 0xFF) << 16) | ((c >> 16 & 0xFF) << 8) };
@@ -1600,7 +1609,7 @@ impl Pictures<'_> {
                 }
                 _ => shape.adjust,
             } },
-            anchor: (!shape.inline).then(|| Self::anchor(&spa, shape)),
+            anchor: (!shape.inline).then(|| Self::anchor(spa, shape)),
             source_xml: None,
         })
     }
@@ -1617,16 +1626,17 @@ impl Pictures<'_> {
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
-        // Text runs close to a tight or through shape's own outline (measured in Word).
-        if let (wr @ 4..=5, Some(pts)) = (spa.flags >> 5 & 0xF, shape.wrap_polygon.as_ref().filter(|p| p.len() >= 3)) {
-            a.wrap = if wr == 4 { Wrap::Tight } else { Wrap::Through };
-            a.wrap_side = match spa.flags >> 9 & 0xF {
-                1 => WrapSide::Left,
-                2 => WrapSide::Right,
-                3 => WrapSide::Largest,
-                _ => WrapSide::BothSides,
+        if matches!(a.wrap, Wrap::Tight | Wrap::Through) {
+            // One without a polygon of its own keeps text clear of the outline too, of half as much below
+            // (measured in Word).
+            let whole = || {
+                let out = if shape.line.is_some() && shape.group_bounds.is_none() { units::emu_to_pt(shape.line_w as i64) / if shape.kind == 75 { 1.0 } else { 2.0 } } else { 0.0 };
+                let of = |out: f32, len: i32| (out * 20.0 * 21600.0 / len.max(1) as f32) as i32;
+                let h = spa.bottom - spa.top;
+                let (x, y, down) = (of(out, spa.right - spa.left), of(out, h), of(out / 2.0, h));
+                vec![(-x, -y), (-x, 21600 + down), (21600 + x, 21600 + down), (21600 + x, -y), (-x, -y)]
             };
-            a.wrap_polygon = Some(pts.clone());
+            a.wrap_polygon = Some(shape.wrap_polygon.clone().filter(|p| p.len() >= 3).unwrap_or_else(whole));
         }
         // OfficeArt can specify the origin of an absolute FSPA offset even without alignment.
         if shape.posrelh == Some(1) {
@@ -1699,7 +1709,15 @@ impl Pictures<'_> {
             wrap: match wr {
                 1 => Wrap::TopBottom,
                 3 => Wrap::None,
+                4 => Wrap::Tight,
+                5 => Wrap::Through,
                 _ => Wrap::Square,
+            },
+            wrap_side: match spa.flags >> 9 & 0xF {
+                1 => WrapSide::Left,
+                2 => WrapSide::Right,
+                3 => WrapSide::Largest,
+                _ => WrapSide::BothSides,
             },
             behind: spa.flags & 0x4000 != 0,
             x: units::twips_to_emu(spa.left),
@@ -2361,13 +2379,19 @@ impl Ctx<'_> {
             let [left, top, right, bottom] = rect.map(|v| v.round() as i32);
             let (Some(width), Some(height)) = (right.checked_sub(left), bottom.checked_sub(top)) else { continue };
             let local = Fspa { spid: child.spid, left: 0, top: 0, right: width, bottom: height, flags: spa.flags };
+            let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
+            if let Some(img) = self.pics.grouped(&local, child) {
+                let (part, pic) = crate::docx::grouped_picture(&img, child.spid, &off);
+                parts.push(ShapePart { rect: [left as f32 / w as f32, top as f32 / h as f32, img.cx as f32 / cx as f32, img.cy as f32 / cy as f32], ..part });
+                xml.push_str(&pic);
+                continue;
+            }
             let Some(mut d) = self.single_shape(local, child, boxes) else { continue };
             let mut part = d.parts.pop()?;
             part.rect = [left as f32 / w as f32, top as f32 / h as f32, d.cx as f32 / cx as f32, d.cy as f32 / cy as f32];
             parts.push(part);
             // Keep the same rich story and shape properties when saving as a DrawingML group.
             let wsp = &d.source_xml[d.source_xml.find("<wps:wsp")?..d.source_xml.rfind("</wps:wsp>")? + "</wps:wsp>".len()];
-            let off = format!("<a:off x=\"{}\" y=\"{}\"/>", units::twips_to_emu(left), units::twips_to_emu(top));
             xml.push_str(&wsp.replacen("<a:off x=\"0\" y=\"0\"/>", &off, 1));
         }
         if parts.is_empty() {
