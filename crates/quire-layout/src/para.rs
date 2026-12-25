@@ -1425,9 +1425,16 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut obj_text = 0.0f32;
         // How far what's lined up reaches above and below, and the largest letters or picture.
         let mut stood = [[0.0f32; 3]; 2];
-        let mut stand = |object: bool, up: f32, down: f32| {
+        let mut spare = f32::INFINITY;
+        let mut stand = |object: bool, up: f32, down: f32, style: u16| {
             let Some(align) = text_alignment else { return };
-            let (base, s) = (aligned_base(align, up, down), &mut stood[object as usize]);
+            let st = &shaped.styles[style as usize];
+            let raise = if object { 0.0 } else { st.raise };
+            // Lowering a whole top-aligned line first uses up its external leading.
+            spare = spare.min((-raise).min(st.leading).max(0.0));
+            // Word aligns the unshifted font, then moves the ink by w:position.
+            // The shifted extents still determine the space around the alignment point.
+            let (base, s) = (aligned_base(align, up - raise, down + raise), &mut stood[object as usize]);
             if up + down > s[0] + s[1] || s[0] + s[1] == 0.0 {
                 s[2] = base;
             }
@@ -1477,7 +1484,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         let raise = shaped.styles[c.style as usize].raise;
                         obj_h = obj_h.max(*h + raise);
                         obj_desc = obj_desc.max(-raise);
-                        stand(true, *h, 0.0);
+                        stand(true, *h, 0.0, c.style);
                         obj_text = obj_text.max(c.ascent + c.descent);
                         blanks_before_obj = blanks;
                         continue;
@@ -1496,7 +1503,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 Emphasis::UnderDot => marks[1] = true,
                 _ => marks[0] = true,
             }
-            stand(false, c.ascent, c.descent);
+            stand(false, c.ascent, c.descent, c.style);
             text_asc = text_asc.max(c.ascent + box_room);
             text_desc = text_desc.max(c.descent + box_room);
         }
@@ -1510,7 +1517,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // line along with the label, and proportional spacing scales both (measured in Word).
         if n == 0 || !has_content && is_last && !has_trailing && lbl_asc > 0.0 {
             (text_asc, text_desc) = (shaped.mark_ascent, shaped.mark_descent);
-            stand(false, text_asc, text_desc);
+            stand(false, text_asc, text_desc, shaped.mark_style);
         }
         // A label taller than its line's text adds its extra height unscaled by proportional
         // spacing, as an inline object does (measured in Word).
@@ -1542,6 +1549,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let up = text[0].max(aligned_base(align, lbl_up, lbl_down) + lbl_up);
             (text_asc, text_desc) = (up - base, text[1] + base);
             (asc, desc) = (up.max(object[0]) - base, text[1].max(object[1]) + base);
+            if align == TextAlignment::Top && lbl_asc == 0.0 {
+                asc -= spare;
+                text_asc -= spare;
+            }
         }
         let mut text_nat = text_asc + text_desc;
         if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
@@ -1757,7 +1768,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         for f in &mut frags {
             let k = shaped.clusters.partition_point(|c| c.start < f.bytes.start);
             if let Some(c) = shaped.clusters.get(k) {
-                f.rise = rise(f.line as usize, c.ascent, c.descent);
+                let raise = shaped.styles[c.style as usize].raise;
+                f.rise = rise(f.line as usize, c.ascent - raise, c.descent + raise);
             }
         }
         for o in objs.iter_mut() {
