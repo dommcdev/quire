@@ -1687,6 +1687,13 @@ impl Pictures<'_> {
                 _ => AnchorRel::Margin,
             };
         }
+        // Word leaves half a pixel (0.375 pt) beyond the picture and its outline
+        // when offset below the paragraph. At +7 twips the line above wraps, at +8 it doesn't.
+        if shape.kind == 75 && matches!(a.wrap, Wrap::Square | Wrap::TopBottom) && a.rel_y == AnchorRel::Paragraph && a.y > 0 {
+            for d in &mut a.dist {
+                *d += units::pt_to_emu(0.375);
+            }
+        }
         // Wrapped column anchors can escape the cell. Other binary anchor
         // types still use the cell-local coordinates from the FSPA.
         if a.rel_x == AnchorRel::Column && a.rel_y == AnchorRel::Paragraph && a.wrap != Wrap::None
