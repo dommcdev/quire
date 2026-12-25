@@ -192,6 +192,8 @@ pub(crate) fn rpr_xml(c: &CharProps) -> String {
         } else {
             k.push(("w:u", format!("<w:u w:val=\"{}\"/>", u.as_ooxml())));
         }
+    } else if let Some(col) = c.underline_color {
+        k.push(("w:u", format!("<w:u w:color=\"{}\"/>", color_val(col))));
     }
     if let Some(b) = &c.border {
         k.push(("w:bdr", border_xml("w:bdr", b, c.border_shadow == Some(true))));

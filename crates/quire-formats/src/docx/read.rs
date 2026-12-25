@@ -1303,7 +1303,8 @@ impl Reader<'_> {
                 "w:b" => c.bold = Some(e.on()),
                 "w:i" => c.italic = Some(e.on()),
                 "w:u" => {
-                    c.underline = Some(e.val().map_or(Underline::Single, Underline::parse));
+                    // One of only a color leaves whether there's a line to the styles (measured in Word).
+                    c.underline = e.val().map(Underline::parse);
                     c.underline_color = self.color(e, "w:color");
                 }
                 "w:strike" => c.strike = Some(e.on()),
