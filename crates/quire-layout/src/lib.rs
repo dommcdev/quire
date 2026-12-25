@@ -4,6 +4,7 @@
 //! reshapes only the paragraph it touched.
 
 mod east_asian_fonts;
+mod divs;
 mod eq;
 pub mod fields;
 mod arabic_widths;
@@ -881,6 +882,7 @@ struct BreakKey {
     label: u64,
     bands: u64,
     grid: [u32; 4],
+    div_edges: Option<divs::Edges>,
 }
 
 /// The layout engine. Keep one per document window; it caches across edits.
@@ -913,6 +915,7 @@ pub struct Engine {
     /// Width of the page's column around what is being laid out, whatever cell or box it's in.
     pub(crate) column: f32,
     pub(crate) chains: Arc<linked::Chains>,
+    div_edges: FxHashMap<u64, divs::Edges>,
     /// The page whose header or footer is being laid out, for the fields in its text boxes: its
     /// number, the number of pages and its chapter as text, and the rest.
     pub(crate) printed: Option<([String; 3], fields::PageInfo<'static>)>,
@@ -928,6 +931,7 @@ impl Engine {
     pub fn new() -> Engine {
         Engine {
             chains: Default::default(),
+            div_edges: FxHashMap::default(),
             printed: None,
             joined: None,
             shaper: Shaper::new(),
@@ -1102,12 +1106,14 @@ impl Engine {
             wrap_room.map(f32::to_bits).hash(&mut h);
             h.finish() | 1
         };
+        let div_edges = self.div_edges.get(&para.rev).copied();
         let bkey = BreakKey {
             shape: skey,
             width: width.to_bits(),
             label: label_hash,
             bands: bands_hash,
             grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch.to_bits()],
+            div_edges,
         };
         if let Some((l, g)) = self.broken.get_mut(&bkey) {
             *g = generation;
@@ -1115,6 +1121,9 @@ impl Engine {
         }
         let props = para_props(doc, para, grid.char_space, grid.pitch);
         let mut geom = ParaGeom::from_props_settings(&props, &doc.settings);
+        if let Some(e) = div_edges {
+            e.apply(&props, &mut geom);
+        }
         geom.in_cell = self.in_cell;
         // Before Word 2013 a setting keeps contextual spacing out of tables (measured in Word).
         geom.contextual &= !(geom.in_cell && geom.legacy && doc.settings.space_same_style_in_table);
@@ -1169,6 +1178,7 @@ impl Engine {
         let has_each_page = self.prepare_note_labels(doc);
         self.field_state.prepare(doc);
         self.chains = Arc::new(linked::Chains::of(doc));
+        self.div_edges = divs::edges(doc);
         let mut out = flow::layout_document(self, doc, pageless_w, max_pages);
         let need_pageref_pass = self.field_state.has_pageref && pageless_w.is_none();
         let need_fn_pass = has_each_page && !doc.footnotes.is_empty() && pageless_w.is_none() && self.apply_each_page_footnotes(doc, &out);

@@ -1958,6 +1958,14 @@ pub enum SourceFormat {
 }
 
 impl Settings {
+    /// The HTML blocks around a paragraph or row with this `extra`, innermost first.
+    pub fn divs_of(&self, extra: &Extra) -> impl Iterator<Item = &Div> {
+        let find = |id| self.divs.iter().find(|d| d.id == id);
+        let inner = if self.divs.is_empty() { None } else { div_id(extra).and_then(find) };
+        // (Damaged files can have blocks in each other.)
+        std::iter::successors(inner, move |d| d.parent.and_then(find)).take(self.divs.len())
+    }
+
     /// The page colour as displayed (none when the document doesn't show it).
     pub fn page_color(&self) -> Option<Rgb> {
         self.background.filter(|_| !self.hide_background)
@@ -1969,8 +1977,31 @@ impl Settings {
     }
 }
 
+/// An HTML block that paragraphs came from (`w:div` of `webSettings.xml`): they name it in
+/// `w:divId`, kept verbatim in their `extra`, and have its margins on the page too (measured in Word).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Div {
+    pub id: i64,
+    /// The block it's in.
+    pub parent: Option<i64>,
+    /// Left, right, top and bottom.
+    pub margins: [Twips; 4],
+    pub borders: Borders,
+    /// It's a `<blockquote>` or the `<body>`.
+    pub quote: bool,
+    pub body: bool,
+}
+
+/// The `w:divId` in a paragraph's or row's `extra`.
+fn div_id(extra: &Extra) -> Option<i64> {
+    let (_, tail) = extra.as_deref()?.split_once("<w:divId ")?;
+    tail.split_once("w:val=\"")?.1.split('"').next()?.parse().ok()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
+    /// The HTML blocks paragraphs came from.
+    pub divs: Arc<[Div]>,
     /// `w:defaultTabStop` (twips).
     pub default_tab: Twips,
     pub even_and_odd_headers: bool,

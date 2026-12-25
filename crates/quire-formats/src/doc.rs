@@ -187,6 +187,37 @@ fn decode_brc(b: &[u8]) -> Option<Border> {
     Some(Border { style, size, space, color })
 }
 
+/// The HTML blocks paragraphs came from (`PGPArray`).
+fn read_divs(b: &[u8]) -> Vec<Div> {
+    let mut divs = Vec::new();
+    let mut at = 2;
+    for _ in 0..u16_at(b, 0) {
+        let Some(info) = b.get(at..at + 14) else { break };
+        let has = u16_at(info, 12);
+        at += 14;
+        let mut d = Div { id: u32_at(info, 0) as i64, parent: Some(u32_at(info, 4) as i64).filter(|p| *p != 0), ..Default::default() };
+        if has != 0 {
+            let len = u16_at(b, at) as usize;
+            let Some(mut options) = b.get(at + 2..at + 2 + len) else { break };
+            at += 2 + len;
+            let mut next = |bit: u16, n: usize| {
+                let (value, rest) = options.split_at_checked(n).filter(|_| has & 1 << bit != 0)?;
+                options = rest;
+                Some(value)
+            };
+            for (i, m) in d.margins.iter_mut().enumerate() {
+                *m = next(i as u16, 4).map_or(0, |v| i32_at(v, 0));
+            }
+            let [left, right, top, bottom] = [4, 5, 6, 7].map(|i| next(i, 8).and_then(decode_brc));
+            d.borders = Borders { top, left, bottom, right, ..Default::default() };
+            let kind = next(8, 2).map_or(0, |v| u16_at(v, 0));
+            (d.quote, d.body) = (kind == 1, kind == 2);
+        }
+        divs.push(d);
+    }
+    divs
+}
+
 /// A paragraph's border: one of no line takes the place of its style's, and keeps its space.
 fn para_brc(b: &[u8], old: bool) -> Option<Border> {
     let (ty, space) = if old { (b.get(1)?, b.get(3)?) } else { (b.get(5)?, b.get(6)?) };
@@ -352,6 +383,8 @@ struct Pap {
     /// Cell background colours (sprmTDefTableShd*).
     shd: Vec<Option<Rgb>>,
     row_props: RowProps,
+    /// The HTML block it's in (sprmPIpgp).
+    div: u32,
     ilfo: u16,
     ilvl: u8,
     /// Per-cell properties (sprmTDefTable's TC80s, adjusted by later table sprms).
@@ -631,6 +664,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
             0x242A => p.props.suppress_auto_hyphens = Some(b != 0),
             // sprmPFOverflowPunct (on unless turned off), kept as DOCX has it.
             0x2435 => p.props.extra = (b == 0).then(|| "<w:overflowPunct w:val=\"0\"/>".into()),
+            0x6465 => p.div = u32_at(s.arg, 0),
             0x2437 => p.props.auto_space_de = Some(b != 0),
             0x2438 => p.props.auto_space_dn = Some(b != 0),
             0x2431 => p.props.widow_control = Some(b != 0),
@@ -1898,6 +1932,10 @@ impl Ctx<'_> {
                 p.props.extra = Some(format!("{frame}{}", p.props.extra.as_deref().unwrap_or_default()).into());
             }
         }
+        if self.xml_doc.settings.divs.iter().any(|d| d.id == p.div as i64) {
+            let extra = if p.ttp || p.inner_ttp { &mut p.row_props.extra } else { &mut p.props.extra };
+            *extra = Some(format!("{}<w:divId w:val=\"{}\"/>", extra.as_deref().unwrap_or_default(), p.div).into());
+        }
         if let Some(Some(id)) = self.style_ids.get(p.istd as usize)
             && id != "Normal"
         {
@@ -3019,7 +3057,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.listed_fonts = Arc::new(font_table.iter().map(|f| ListedFont { name: f.name.as_str().into(), roman: f.roman, charset: f.charset }).collect());
     doc.font_signatures = Arc::new(font_table.iter().map(|f| (f.name.as_str().into(), f.signature)).collect());
     doc.embedded_fonts = Arc::new(read_embedded_fonts(&word, &table, fc(61), &font_table));
-    doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
+    let mut settings = read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[]));
+    // (Word 2002 and later have them.)
+    if u16_at(&word, fclcb_at - 2) > 109 {
+        let (at, len) = fc(109);
+        settings.divs = read_divs(table.get(at as usize..(at as usize).saturating_add(len as usize)).unwrap_or(&[])).into();
+    }
+    doc.settings = Arc::new(settings);
     // Styles.
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
     let [ascii, east_asia, h_ansi, cs] = default_ftc.map(|i| fonts.get(i as usize).map(|f| FontRef::Name(f.as_str().into())));

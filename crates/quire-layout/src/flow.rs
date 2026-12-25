@@ -41,6 +41,7 @@ struct ParaBox {
     /// Its sides' indents.
     sides: [f32; 2],
     shaded: bool,
+    div: Option<i64>,
 }
 
 impl ParaBox {
@@ -52,7 +53,7 @@ impl ParaBox {
         let b = g.borders;
         let given = |b: Option<Border>| b.or(Some(Border::NONE));
         let borders = Borders { top: given(b.top), left: given(b.left), bottom: given(b.bottom), right: given(b.right), between: given(b.between), ..b };
-        ParaBox { borders, sides, shaded: g.shading.is_some() }
+        ParaBox { borders, sides, shaded: g.shading.is_some(), div: g.div }
     }
 
     fn goes_on(&self, o: &ParaBox) -> bool {
@@ -60,7 +61,8 @@ impl ParaBox {
             (false, false) => self.shaded && o.shaded,
             _ => self.borders == o.borders,
         };
-        same && self.sides.iter().zip(o.sides).all(|(a, b)| (a - b).abs() < EPS)
+        // (Nor does one go on into another HTML block.)
+        same && self.div == o.div && self.sides.iter().zip(o.sides).all(|(a, b)| (a - b).abs() < EPS)
     }
 }
 

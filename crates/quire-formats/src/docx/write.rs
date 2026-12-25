@@ -271,6 +271,25 @@ fn border_xml(name: &str, b: &Border, shadow: bool) -> String {
     )
 }
 
+/// The HTML blocks in `parent`, and those in them.
+fn divs_xml(tag: &str, divs: &[Div], parent: Option<i64>) -> String {
+    let mut s = String::new();
+    for d in divs.iter().filter(|d| d.parent == parent) {
+        write!(s, "<w:div w:id=\"{}\">", d.id).ok();
+        s.push_str(if d.quote { "<w:blockQuote w:val=\"1\"/>" } else { "" });
+        s.push_str(if d.body { "<w:bodyDiv w:val=\"1\"/>" } else { "" });
+        for (n, v) in ["marLeft", "marRight", "marTop", "marBottom"].iter().zip(d.margins) {
+            write!(s, "<w:{n} w:val=\"{v}\"/>").ok();
+        }
+        let b = &d.borders;
+        let side = |b: Option<Border>| b.or(Some(Border::NONE));
+        s.push_str(&borders_xml("w:divBdr", &Borders { top: side(b.top), left: side(b.left), bottom: side(b.bottom), right: side(b.right), ..*b }, "w:between"));
+        s.push_str(&divs_xml("w:divsChild", divs, Some(d.id)));
+        s.push_str("</w:div>");
+    }
+    if s.is_empty() { s } else { format!("<{tag}>{s}</{tag}>") }
+}
+
 fn borders_xml(tag: &str, b: &Borders, inside_h: &str) -> String {
     let mut s = format!("<{tag}>");
     for (n, v) in [("w:top", b.top), ("w:left", b.left), ("w:bottom", b.bottom), ("w:right", b.right), (inside_h, b.between), ("w:insideV", b.inside_v)] {
@@ -2748,6 +2767,7 @@ fn rels_xml(rels: &[Rel]) -> String {
 
 const CT_DOCUMENT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const CT_WEB_SETTINGS: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml";
 const CT_FONT_TABLE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
 const CT_NUMBERING: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
 const CT_HEADER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
@@ -3209,6 +3229,14 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         files.insert(path.clone(), xml.into_bytes());
         ctx.add_rel(REL_FONT_TABLE, "fontTable.xml", false);
         content_overrides.insert(format!("/{path}"), CT_FONT_TABLE.into());
+    }
+    // (A DOCX keeps its own.)
+    if !doc.settings.divs.is_empty() && !ctx.rels.iter().any(|r| r.ty == REL_WEB_SETTINGS) {
+        let path = format!("{word_dir}/webSettings.xml");
+        let xml = format!("<w:webSettings xmlns:w=\"{W_NS}\">{}</w:webSettings>", divs_xml("w:divs", &doc.settings.divs, None));
+        files.insert(path.clone(), xml.into_bytes());
+        ctx.add_rel(REL_WEB_SETTINGS, "webSettings.xml", false);
+        content_overrides.insert(format!("/{path}"), CT_WEB_SETTINGS.into());
     }
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         let p = format!("{word_dir}/numbering.xml");
