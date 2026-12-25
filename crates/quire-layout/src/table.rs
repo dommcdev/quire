@@ -1201,7 +1201,9 @@ fn layout_table_inner(
                 last += 1;
             }
             let c = &rows[ri].0[ci];
-            let need = c.content_h + c.mt + c.mb;
+            // (With the spacing below it: measured in Word.)
+            let below = if cell_sp.is_some() { sep_meta[last].1 + sep_meta[last].2 } else { 0.0 };
+            let need = c.content_h + c.mt + c.mb + below;
             let have: f32 = rows[ri..=last].iter().map(|r| r.1).sum();
             if need > have && !matches!(t.rows[last].props.height, Some((_, HeightRule::Exact))) {
                 rows[last].1 += need - have;

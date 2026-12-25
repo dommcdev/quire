@@ -473,9 +473,12 @@ fn cell_brc(b: &[u8]) -> Option<Border> {
     Some(decode_brc(b).unwrap_or(Border { style: BorderStyle::None, size: 0, space: 0, color: Color::Auto }))
 }
 
+/// `ftsDxaSys`: twips that Word itself set. They're worth the same as others (measured in Word).
+const FTS_DXA_SYS: u8 = 0x13;
+
 /// Applies a CSSA cell-spacing/padding operand (`itcFirst, itcLim, grfbrc, ftsWidth, wWidth`).
 fn apply_cssa(a: &[u8], mut set: impl FnMut(usize, &mut dyn FnMut(&mut Margins))) {
-    if a.len() < 6 || !matches!(a[3], 0 | 3) {
+    if a.len() < 6 || !matches!(a[3], 0 | 3 | FTS_DXA_SYS) {
         return;
     }
     let (first, lim, grf, w) = (a[0] as usize, a[1] as usize, a[2], u16_at(a, 4) as i32);
@@ -867,7 +870,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
                     _ => f.dist[3] = w,
                 }
             }
-            0xD633 if s.arg.len() >= 6 && s.arg[3] == 3 => p.cell_spacing = Some(u16_at(s.arg, 4) as i32).filter(|&w| w > 0),
+            0xD633 if s.arg.len() >= 6 && matches!(s.arg[3], 3 | FTS_DXA_SYS) => p.cell_spacing = Some(u16_at(s.arg, 4) as i32).filter(|&w| w > 0),
             // sprmTCellFHideMark: cells itcFirst..itcLim.
             0xD642 if s.arg.len() >= 3 => {
                 for tc in p.tcs.iter_mut().take(s.arg[1] as usize).skip(s.arg[0] as usize) {
@@ -2613,18 +2616,22 @@ impl Ctx<'_> {
                 for (k, mut c) in cells.into_iter().enumerate() {
                     let tc = pap.tcs.get(k).cloned().unwrap_or_default();
                     let (a, b) = (cb.get(k).copied(), cb.get(k + 1).copied());
+                    // The edges hold the room around the cells too: twice the spacing between two of them
+                    // and beside the outer ones. A cell's own width doesn't (measured in Word).
+                    let sides = (k == 0) as i32 + (k + 2 == cb.len()) as i32 + if tc.h_merged { 0 } else { 2 };
+                    let width = a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32 - sides * pap.cell_spacing.unwrap_or(0)).max(0));
                     let span = a.zip(b).map_or(1, |(a, b)| col(b).saturating_sub(col(a)).max(1)) as u16;
                     if tc.h_merged
                         && let Some(prev) = row.cells.last_mut()
                     {
                         prev.props.grid_span += span;
-                        prev.props.width.w += a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0));
+                        prev.props.width.w += width;
                         continue;
                     }
                     c.props.width = if tc.auto_width && !t.props.fixed_layout {
                         TblWidth::default()
                     } else {
-                        TblWidth { w: a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0)), kind: WidthType::Dxa }
+                        TblWidth { w: width, kind: WidthType::Dxa }
                     };
                     c.props.grid_span = span;
                     c.props.shading = pap.shd.get(k).copied().flatten().map(Some);
