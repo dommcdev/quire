@@ -6786,7 +6786,7 @@ impl<'a> Paginator<'a> {
                 open = side != WrapSide::Left;
             }
             gaps.push((from, if open { col1 } else { from }));
-            let indent = if matches!(tl.align, Some(Align::Center | Align::Right)) { 0.0 } else { (tl.x - tl.around[0]).max(if legacy(self.doc) { f32::MIN } else { 0.0 }) };
+            let indent = if matches!(tl.align, Some(Align::Center | Align::Right)) { 0.0 } else { (tl.x - tl.around[0]).max(0.0) };
             let need = indent + width + tl.around[0] + tl.around[1] - tl.over[0].max(tl.over[1]);
             // Before Word 2013 that's the first gap with room for text, or none (measured in Word).
             if legacy(self.doc) {
