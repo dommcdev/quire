@@ -1904,6 +1904,9 @@ fn pushed(cells: &[(usize, usize, f32)], ncols: usize) -> (Vec<f32>, bool) {
     (ends.windows(2).map(|e| e[1].0 - e[0].0).collect(), ends.iter().all(|e| e.1))
 }
 
+/// Word's widest page: 22 inches.
+const WIDEST: f32 = 1584.0;
+
 /// What Word's autofit layout sizes a column, or the cells across several, by.
 #[derive(Clone, Copy, Debug, Default)]
 struct ColWidth {
@@ -1963,9 +1966,10 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
         sum.max(of_share).max(rest).min(room)
     });
     if words >= table {
-        // The words of a table never break before it fills the page; then they all shrink alike,
-        // unless it is to be wider than that.
-        if words > room && table < room + 0.01 {
+        // The words of a table never break before it fills the page, or Word's widest page if it is
+        // to be wider than that; then they all shrink alike (measured in Word).
+        let room = if table < room + 0.01 { room } else { table.max(WIDEST) };
+        if words > room {
             let pads = pad * cols.len() as f32;
             let share = ((room - pads) / (words - pads).max(1.0)).max(0.0);
             w.iter_mut().for_each(|w| *w = pad + (*w - pad).max(0.0) * share);
@@ -2099,7 +2103,8 @@ fn autofit_columns(
                             prev_after = pl.geom.after;
                         }
                     }
-                    h += prev_after;
+                    // Word rounds that up to a twip and adds 6 more, whatever the text (measured in Word).
+                    h = ((h + prev_after) * 20.0 - 0.01).ceil() / 20.0 + 0.3;
                     eng.shaper.vertical = false;
                     cw.min = cw.min.max(h + pad);
                     cw.max = cw.max.max(h + pad);
@@ -2135,8 +2140,9 @@ fn autofit_columns(
                         let (first, rest, right) = text_indents(doc, &pl.geom, label.as_ref());
                         let (best_word, best_line) = content_widths(&pl.shaped, &pl.geom, first, rest);
                         // Side borders within the margins add nothing: a column holds its text exactly (measured in Word).
-                        // Word measures the unwrapped line up to its 22-inch page limit (measured in Word).
-                        cw.max = cw.max.max((best_line + right).min(1584.0) + pad);
+                        // Word measures the unwrapped line up to its 22-inch page limit, with the
+                        // cell's margins (measured in Word).
+                        cw.max = cw.max.max((best_line + right + pad).min(WIDEST));
                         cw.min = cw.min.max(best_word + right + pad);
                         }
                     }
