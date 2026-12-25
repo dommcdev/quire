@@ -341,8 +341,8 @@ pub struct TableOut {
     pub rtl: bool,
     pub rows: Vec<RowOut>,
     pub align: Option<Align>,
-    /// Whether its columns fit what's in them, with no width set for the whole.
-    pub fits: bool,
+    /// Where the text area of each row's last cell ends, from the table's left edge.
+    pub text_ends: Vec<f32>,
     /// How far its outer borders stand out at the left and right.
     pub around: [f32; 2],
     /// How far the table may stand out of the room for it at either side: before Word 2013 it's
@@ -1205,6 +1205,8 @@ fn layout_table_inner(
         .collect();
     // The grid columns each row's cells take.
     let taken: Vec<_> = rows.iter().map(|(cells, _)| cells.first().map_or(0, |c| c.col)..cells.last().map_or(0, |c| c.col + c.span)).collect();
+    // (Its margin is at least as wide as the inner half of the border.)
+    let text_ends = rows.iter().map(|(cells, _)| width - cells.last().map_or(0.0, |c| c.mr).max(bwidth(last_right) / 2.0)).collect();
     for (ri, (cells, row_h)) in rows.into_iter().enumerate() {
         let borders = tables[ri];
         let mut items = Vec::new();
@@ -1579,7 +1581,7 @@ fn layout_table_inner(
             _ => Some(Align::Right),
         };
     }
-    TableOut { x, rtl, float, float_shift, align, around, over, fits: !t.props.fixed_layout && !matches!(t.props.width.kind, WidthType::Dxa | WidthType::Pct if t.props.width.w > 0), rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
+    TableOut { x, rtl, float, float_shift, align, around, over, text_ends, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split

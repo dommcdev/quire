@@ -79,7 +79,7 @@ fn rows_go_below_tight_objects_of_their_own() {
     assert_eq!(at(-3, 9000, false), [0.0, 117.0, 137.0]);
     // It's the other way round in a table that ends right of its column.
     assert_eq!(at(3, 9600, false), [0.0, 123.0, 143.0]);
-    // But not where only its contents set the width.
+    // But not where its width fits the column: only the margin of its cells ends right of that.
     assert_eq!(at(3, 9600, true), [0.0, 20.0, 123.0]);
 }
 
