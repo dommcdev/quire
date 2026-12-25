@@ -560,8 +560,8 @@ impl Punct {
             return Punct::None;
         }
         match shaped.text[c.start as usize..].chars().next().unwrap_or(' ') {
-            '「' | '『' | '（' | '［' | '｛' | '【' | '〔' | '〈' | '《' | '〖' | '〘' | '〝' => Punct::Opening,
-            '、' | '。' | '，' | '．' | '」' | '』' | '）' | '］' | '｝' | '】' | '〕' | '〉' | '》' | '〗' | '〙' | '〟' => Punct::Closing,
+            '「' | '『' | '（' | '［' | '｛' | '【' | '〔' | '〈' | '《' | '〖' | '〘' | '〝' | '“' | '‘' => Punct::Opening,
+            '、' | '。' | '，' | '．' | '」' | '』' | '）' | '］' | '｝' | '】' | '〕' | '〉' | '》' | '〗' | '〙' | '〟' | '”' | '’' => Punct::Closing,
             '・' | '：' | '；' => Punct::Middle,
             _ => Punct::None,
         }
@@ -1377,7 +1377,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut obj_h = 0.0f32;
         let mut obj_desc = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
-        // of only whitespace takes its largest space or break (tabs never count), except a
+        // of only whitespace takes its manual break’s size (tabs never count), except a
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
@@ -1412,7 +1412,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
             blanks = blanks.max(line_end);
             match c.kind {
-                _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
+                // Even larger spaces before the break contribute no height (measured in Word).
+                Kind::LineBreak => {
+                    (ws_asc, ws_desc) = (c.ascent, c.descent);
+                    continue;
+                }
+                _ if space || matches!(c.kind, Kind::Space | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;
@@ -1465,9 +1470,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             text_asc = text_asc.max(ws_asc);
             text_desc = text_desc.max(ws_desc);
         }
-        // The mark of an empty numbered paragraph sizes the line along with the label, and
-        // proportional spacing scales both (measured in Word).
-        if n == 0 {
+        // The mark of a numbered paragraph without text in its last line, only tabs and spaces, sizes the
+        // line along with the label, and proportional spacing scales both (measured in Word).
+        if n == 0 || !has_content && is_last && !has_trailing && lbl_asc > 0.0 {
             (text_asc, text_desc) = (shaped.mark_ascent, shaped.mark_descent);
             stand(false, text_asc, text_desc);
         }
@@ -1476,7 +1481,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let own = (text_asc, text_desc);
         let ordinary_h = if own.0 + own.1 > 0.0 { own.0 + own.1 } else { shaped.mark_ascent + shaped.mark_descent };
         let proportional_leading = geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(m) if m >= 1.0);
-        let tall_label = lbl_asc > text_asc + EPS && proportional_leading && n > 0 && own.0 + own.1 > 0.0;
+        let tall_label = lbl_asc > text_asc + EPS && proportional_leading && has_content && own.0 + own.1 > 0.0;
         // Built-up math reserves space above and below the baseline. Word applies the
         // proportional leading to the text line rather than multiplying those extents.
         let tall_math = proportional_leading

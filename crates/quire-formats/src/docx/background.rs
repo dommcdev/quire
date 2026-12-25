@@ -43,19 +43,25 @@ pub(super) fn gradient_tile(vml: &El, page: u32) -> Option<(Vec<u8>, f32, f32)> 
         _ => 4,
     };
     let (tw, th) = (w * repeat as f32, h * repeat as f32);
-    let scale = if radial { 4.0 / 3.0 } else { SCALE };
-    let (pw, ph) = ((tw * scale + 0.2) as u32, (th * scale + 0.2) as u32);
+    // Word's radial tiles are 81 by 61 pixels from a corner, 164 by 123
+    // from the centre. It samples at each pixel's leading edge.
+    let (pw, ph) = if radial {
+        if large { (164, 123) } else { (81, 61) }
+    } else {
+        ((tw * SCALE + 0.2) as u32, (th * SCALE + 0.2) as u32)
+    };
     // Where the gradient comes from in the tile: the focus box shrunk to a point.
     let from = [0, 1].map(|i| {
         let (before, after) = (at[i].clamp(0.0, 1.0), (1.0 - at[i] - size[i]).clamp(0.0, 1.0));
         if before + after > 0.0 { before / (before + after) } else { 0.5 }
     });
     let img = image::RgbImage::from_fn(pw, ph, |px, py| {
-        let (x, y) = ((px as f32 + 0.5) / (w * scale), (py as f32 + 0.5) / (h * scale));
         let t = if radial {
+            let (x, y) = (px as f32 / pw as f32, py as f32 / ph as f32);
             let out = |v: f32, c: f32| if v < c { (c - v) / c } else { (v - c) / (1.0 - c).max(f32::EPSILON) };
             1.0 - out(x, from[0]).max(out(y, from[1]))
         } else {
+            let (x, y) = ((px as f32 + 0.5) / (w * SCALE), (py as f32 + 0.5) / (h * SCALE));
             // From the start colour's corner: zero runs up, 90 to the left.
             let v = 0.5 - ((x - 0.5) * sin + (y - 0.5) * cos) / reach;
             let v = v.rem_euclid(2.0);

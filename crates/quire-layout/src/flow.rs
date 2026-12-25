@@ -2340,7 +2340,7 @@ pub(crate) fn vanishes(para: &Paragraph) -> bool {
 pub(crate) fn run_in(doc: &Document, blocks: &[Block], i: usize, styles_have_frames: bool) -> Option<(Paragraph, usize)> {
     let Block::Para(first) = &blocks[i] else { return None };
     let floats = |p: &Paragraph| p.objects.iter().any(|o| matches!(o, Inline::Image(Image { anchor: Some(_), .. })) || matches!(o, Inline::Shape(d) if d.anchor.is_some()));
-    let hidden = |p: &Paragraph| p.mark.hidden == Some(true) && p.section.is_none() && !floats(p);
+    let hidden = |p: &Paragraph| p.mark.hidden == Some(true) && p.section.is_none();
     // A completely hidden paragraph is not a run-in heading.
     if !hidden(first) || first.runs.iter().all(|r| r.props.hidden == Some(true)) {
         return None;
