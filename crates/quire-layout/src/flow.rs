@@ -2163,6 +2163,13 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let bottom = (past && !turned).then_some(oy + avail);
         let sides = if past && turned {
             Some(if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] })
+        } else if rot == 0.0 && !turned && blocks.iter().any(|b| {
+            matches!(b, Block::Table(t) if t.props.width.kind == WidthType::Dxa && units::twips_to_pt(t.props.width.w) > pw)
+        }) {
+            // Word clips a wide table at the outer box even with text insets. Before
+            // mode 15 it allows one extra pixel on each side (measured in Word).
+            let extra = if legacy(doc) { 0.75 } else { 0.0 };
+            Some([px - extra, px + pw + extra])
         } else if rot == 0.0 && !part.no_wrap && !d.is_vml() && tmp.iter().any(|it| {
             let Item::Para(p) = it else { return false };
             p.layout.objs.iter().any(|o| {

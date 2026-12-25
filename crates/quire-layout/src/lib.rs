@@ -250,7 +250,7 @@ pub struct ShapeText {
     pub clip: bool,
     /// Where on the page it's cut off at the bottom: the text box's inset (measured in Word).
     pub bottom: Option<f32>,
-    /// Where on the page turned text or oversized inline pictures are cut off at the sides.
+    /// Where turned text, oversized inline pictures or wide tables are cut off at the sides.
     pub sides: Option<[f32; 2]>,
 }
 
