@@ -59,9 +59,10 @@ fn space_after_may_run_into_a_tight_object() {
 #[test]
 fn rows_go_below_tight_objects_of_their_own() {
     // Three rows of 20pt, the second with the object `y` points down.
-    let at = |y, width| {
+    let at = |y, width, fits: bool| {
         let mut t = Table::new(3, 1, width, Arc::default());
-        t.props.fixed_layout = true;
+        t.props.fixed_layout = !fits;
+        t.props.width = if fits { TblWidth::default() } else { TblWidth { w: width, kind: WidthType::Dxa } };
         for (i, row) in t.rows.iter_mut().enumerate() {
             row.props.height = Some((400, HeightRule::Exact));
             row.cells[0].props.width = TblWidth { w: width, kind: WidthType::Dxa };
@@ -74,10 +75,12 @@ fn rows_go_below_tight_objects_of_their_own() {
         tops(&layout(11, vec![Block::Table(Arc::new(t))]))
     };
     // Only one that starts above its row pushes that on.
-    assert_eq!(at(3, 9000), [0.0, 20.0, 123.0]);
-    assert_eq!(at(-3, 9000), [0.0, 117.0, 137.0]);
+    assert_eq!(at(3, 9000, false), [0.0, 20.0, 123.0]);
+    assert_eq!(at(-3, 9000, false), [0.0, 117.0, 137.0]);
     // It's the other way round in a table that ends right of its column.
-    assert_eq!(at(3, 9600), [0.0, 123.0, 143.0]);
+    assert_eq!(at(3, 9600, false), [0.0, 123.0, 143.0]);
+    // But not where only its contents set the width.
+    assert_eq!(at(3, 9600, true), [0.0, 20.0, 123.0]);
 }
 
 #[test]

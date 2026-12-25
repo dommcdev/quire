@@ -6725,7 +6725,7 @@ impl<'a> Paginator<'a> {
         if ri >= outside.len() {
             return over;
         }
-        let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
+        let (mut top, y, below) = (self.y, self.y, self.y + tl.rows[ri].height);
         let page_h = self.out.pages.last().map_or(f32::MAX, |p| p.h);
         for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
             // They go to the next page with their row.
@@ -6737,10 +6737,10 @@ impl<'a> Paginator<'a> {
                 None => if o.by_row { top } else { 0.0 },
             };
             // Before Word 2013 tight and through objects push on only the rows whose top they start
-            // above. In a table that ends right of its column they push on their own row always, and
-            // the one above if they reach up to it (measured in Word).
-            let late = legacy(self.doc) && (tl.align == Some(Align::Right) || tl.edges.last().is_none_or(|w| tl.x + w <= self.col_w + EPS));
-            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < if late && e.poly { top - EPS } else { below + if e.poly { -EPS } else { 0.5 } })) {
+            // above. In a table that ends right of its column, but if it just fits its contents, they
+            // push on their own row always, and the one above if they reach up to it (measured in Word).
+            let late = legacy(self.doc) && (tl.fits || tl.align == Some(Align::Right) || tl.edges.last().is_none_or(|w| tl.x + w <= self.col_w + EPS));
+            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < if !e.poly { below + 0.5 } else if !legacy(self.doc) { below - EPS } else { EPS + if late { y } else { below } })) {
                 let dy = by(&o);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
                 if o.behind {
@@ -6749,10 +6749,12 @@ impl<'a> Paginator<'a> {
                     over.extend(moved);
                 }
                 let above = o.excl.iter().any(|e| e.y0 + dy < top - EPS);
+                // (One of a further row right at the top of this counts as above it.)
+                let up = if late && k > ri { 2.0 * EPS } else { 0.0 };
                 for e in o.excl {
                     // A row that touches a square one goes beside or below it too, but from Word 2013
                     // on none makes room for tight or through objects of its own (measured in Word).
-                    let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
+                    let e = Excl { y0: e.y0 + dy - if e.poly { up } else { 0.5 }, y1: e.y1 + dy, ..e };
                     let own = e.poly && k == ri && if legacy(self.doc) { late && !above } else { true };
                     if own { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
@@ -6775,8 +6777,8 @@ impl<'a> Paginator<'a> {
             side => side,
         };
         // Before Word 2013 a tight or through object that starts below a row's top doesn't move it,
-        // but in a table that ends right of its column (measured in Word).
-        let late = legacy(self.doc) && (tl.align == Some(Align::Right) || x + width <= self.col_w + EPS);
+        // but in a table that ends right of its column and has a width set (measured in Word).
+        let late = legacy(self.doc) && (tl.fits || tl.align == Some(Align::Right) || x + width <= self.col_w + EPS);
         let mut at = (x, y);
         loop {
             let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
