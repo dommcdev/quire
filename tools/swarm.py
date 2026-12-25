@@ -66,25 +66,32 @@ def alive(pid):
         return False
 
 
+def tickets():
+    l = [t for t in os.listdir(STATE + "/queue") if t[0] != "."]
+    return sorted(l, key=lambda t: float(t.rsplit("-", 1)[0]))
+
+
 @contextlib.contextmanager
-def queue(check):
-    """The gate, first come first served. `check` runs while waiting and may exit early."""
+def queue(check, request=None):
+    """The gate, first come first served. `check` runs while waiting and may exit early. Gives the ticket's name."""
     d = STATE + "/queue"
     os.makedirs(d, exist_ok=True)
     me = f"{time.time():.3f}-{os.getpid()}"
-    open(f"{d}/{me}", "w").close()
+    with open(f"{d}/.{me}", "w") as f:
+        json.dump(request, f)
+    os.replace(f"{d}/.{me}", f"{d}/{me}")
     try:
         while True:
-            for t in os.listdir(d):
+            for t in tickets():
                 if not alive(int(t.rsplit("-", 1)[1])):
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(f"{d}/{t}")
-            if min(os.listdir(d), key=lambda t: float(t.rsplit("-", 1)[0])) == me:
+            if tickets()[0] == me:
                 break
-            check()
+            check(me)
             time.sleep(1)
         with lock("gate"):
-            yield
+            yield me
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(f"{d}/{me}")
@@ -847,20 +854,14 @@ def cmd_submit(a):
         if r.returncode:
             sys.exit(r.stdout + r.stderr)
     head = run("git", "rev-parse", "HEAD").stdout.strip()
-    t0 = time.time()
-    rec = dict(t=t0, wait=0, agent=os.path.basename(wt), commit=head[:9], msg=a.m)
+    req = dict(agent=os.path.basename(wt), commit=head, m=a.m, worse=a.worse, left=a.left, safe=a.safe, t=time.time())
 
-    def done(ok, why):
-        rec.update(ok=ok, why=why.splitlines()[0], secs=round(time.time() - rec["t"], 1))
-        with open(STATE + "/gate.jsonl", "a") as f:
-            f.write(json.dumps(rec) + "\n")
+    def done(ok, why, log=True):
+        if log:
+            record(dict(t=req["t"], wait=0, agent=req["agent"], commit=head[:9], msg=a.m, ok=ok, why=why.splitlines()[0], secs=0))
         print(("MERGED: " if ok else "REJECTED: ") + why)
-        if ok:
-            r = close(rec["agent"], "merged", a.left, commit=rec["commit"], gain=rec["gain"])
-            print(f"Now run `swarm.py task {rec['agent']}`." if r else "")
         sys.exit(0 if ok else 1)
 
-    conflict = f"run `git merge {BRANCH}`, resolve, submit again (conflicts don't count as rejections)"
     seen = set()
 
     def conflicts():
@@ -870,8 +871,19 @@ def cmd_submit(a):
             seen.add(tip)
             r = run("git", "merge-tree", "--write-tree", "--name-only", "--no-messages", tip, head)
             if r.returncode == 1:
-                rec["early"] = True
-                done(False, f"merge conflict in {' '.join(r.stdout.split()[1:])}: {conflict}")
+                done(False, f"merge conflict in {' '.join(r.stdout.split()[1:])}: {CONFLICT}")
+
+    def answered(me):
+        p = f"{STATE}/results/{me}"
+        if os.path.exists(p):
+            with open(p) as f:
+                r = json.load(f)
+            os.unlink(p)
+            done(r["ok"], r["why"], False)
+
+    def check(me):
+        answered(me)
+        conflicts()
 
     files = run("git", "diff", "--name-only", f"{BRANCH}...{head}").stdout.split()
     if any(
@@ -890,52 +902,162 @@ def cmd_submit(a):
         done(False, "no regression test (add a NEW file in crates/<crate>/tests/)")
     conflicts()
     build(wt)  # fail before queueing
+    # Whoever comes first gates everything that is waiting; the others just read their answer.
+    with queue(check, req) as me:
+        while True:
+            check(me)
+            gate(waiting, answer)
+
+
+CONFLICT = f"run `git merge {BRANCH}`, resolve, submit again (conflicts don't count as rejections)"
+
+
+class Verdict(Exception):
+    pass
+
+
+def record(rec):
+    with open(STATE + "/gate.jsonl", "a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def waiting():
+    """Tickets of the fixes that wait for the gate, with their requests."""
+    r = []
+    for t in tickets():
+        with contextlib.suppress(FileNotFoundError, ValueError), open(f"{STATE}/queue/{t}") as f:
+            q = json.load(f)
+            if q and alive(int(t.rsplit("-", 1)[1])) and not os.path.exists(f"{STATE}/results/{t}"):
+                r.append((t, q))
+    return r
+
+
+def answer(ticket, ok, why):
+    os.makedirs(STATE + "/results", exist_ok=True)
+    with open(f"{STATE}/results/.{ticket}", "w") as f:
+        json.dump(dict(ok=ok, why=why), f)
+    os.replace(f"{STATE}/results/.{ticket}", f"{STATE}/results/{ticket}")
+
+
+def gate(waiting, answer, most=8):
+    """Scores each waiting fix on top of the ones before it, then tests them all at once, and merges.
+
+    A fix that only conflicts with another of its group, or comes after one whose tests fail, stays in the queue."""
     ensure_gate()
-    with queue(conflicts):
-        rec.update(t=time.time(), wait=round(time.time() - t0, 1))
-        git = lambda *x: run("git", *x, cwd=GATE_WT)
-        trim(GATE_WT)
+    git = lambda *x: run("git", *x, cwd=GATE_WT)
+
+    def at(rev):
         git("merge", "--abort")
-        git("checkout", "-q", "-f", "--detach", BRANCH)
+        git("checkout", "-q", "-f", "--detach", rev)
         git("clean", "-fdq", "-e", "target")
-        old = git("rev-parse", "HEAD").stdout.strip()
-        b = base()
-        if b["commit"] != old:
-            done(False, "the baseline is stale; tell the coordinator")
-        if git("merge", "-q", "--no-ff", "-m", a.m, head).returncode:
-            c = git("diff", "--name-only", "--diff-filter=U").stdout.split()
-            git("merge", "--abort")
-            done(False, f"merge conflict in {' '.join(c)}: {conflict}")
-        r = run("cargo", "build", "-q", "--profile", "fast", "-p", "quire-cli", cwd=GATE_WT)
-        if r.returncode:
-            done(False, "doesn't build after merging\n" + r.stderr[-3000:])
-        cli = GATE_WT + "/target/fast/quire-cli"
-        # The tests run beside the scoring, then again with only the fonts GitHub's runner has.
-        log = tempfile.TemporaryFile("w+")
-        tests = subprocess.Popen(
-            [
-                "sh", "-c",
-                "cargo test --workspace -q && echo WITH THE FONTS OF CI: && "
-                "FONTCONFIG_FILE=$PWD/tools/ci-fonts.conf cargo test -q -p quire-model -p quire-layout -p quire-formats",
-            ],
-            cwd=GATE_WT, stdout=log, stderr=log, start_new_session=True,
-        )
-        try:
-            rep, h, new = judge(a, rec, b, cli, done)
-            if tests.wait():
-                log.seek(0)
-                done(False, "cargo test fails after merging\n" + log.read()[-4000:])
-        finally:
-            if tests.poll() is None:
-                os.killpg(tests.pid, signal.SIGKILL)
-                tests.wait()
-        rev = git("rev-parse", "HEAD").stdout.strip()
-        # update-ref, not `branch -f`: that refuses while another worktree has the branch checked out.
-        if git("update-ref", f"refs/heads/{BRANCH}", rev, old).returncode:
-            done(False, f"could not move {BRANCH}; tell the coordinator")
-        b["hashes"].update(h), b["scores"].update({n: list(v) for n, v in new.items()})
-        save_base(rev, b["hashes"], b["scores"], cli)
-        done(True, rep)
+
+    trim(GATE_WT)
+    at(BRANCH)
+    start = git("rev-parse", "HEAD").stdout.strip()
+    b, kept, tried, before = base(), [], set(), STATE + "/base-cli"
+    if b["commit"] != start:
+        sys.exit("REJECTED: the baseline is stale; tell the coordinator")
+
+    def tell(k, ok, why):
+        rec, q = k["rec"], k["q"]
+        record(rec | dict(ok=ok, why=why.splitlines()[0], secs=round(time.time() - rec["t"], 1)))
+        if ok:
+            close(rec["agent"], "merged", q.get("left"), commit=rec["commit"], gain=rec["gain"])
+        answer(k["ticket"], ok, why)
+
+    with tempfile.TemporaryDirectory(dir=STATE) as d:
+        while len(kept) < most:
+            ticket, q = next(((t, q) for t, q in waiting() if t not in tried), (None, None))
+            if not ticket:
+                break
+            tried.add(ticket)
+            rec = dict(t=time.time(), wait=round(time.time() - q["t"], 1), agent=q["agent"], commit=q["commit"][:9], msg=q["m"])
+            k = dict(ticket=ticket, q=q, rec=rec)
+
+            def done(_, why):
+                raise Verdict(why)
+
+            try:
+                at(kept[-1]["rev"] if kept else start)
+                if git("merge", "-q", "--no-ff", "-m", q["m"], q["commit"]).returncode:
+                    c = git("diff", "--name-only", "--diff-filter=U").stdout.split()
+                    if kept:
+                        continue
+                    done(False, f"merge conflict in {' '.join(c)}: {CONFLICT}")
+                r = run("cargo", "build", "-q", "--profile", "fast", "-p", "quire-cli", cwd=GATE_WT)
+                if r.returncode:
+                    done(False, "doesn't build after merging\n" + r.stderr[-3000:])
+                k["cli"] = shutil.copy2(GATE_WT + "/target/fast/quire-cli", f"{d}/{len(tried)}")
+                k["rep"], h, new = judge(q, rec, b, k["cli"], done, before)
+            except Verdict as v:
+                tell(k, False, str(v))
+                continue
+            b = dict(hashes=b["hashes"] | h, scores=b["scores"] | {n: list(v) for n, v in new.items()})
+            k["rev"], k["b"], before = git("rev-parse", "HEAD").stdout.strip(), b, k["cli"]
+            rec["scored"] = round(time.time() - rec["t"], 1)
+            kept.append(k)
+
+        def fails(k):
+            at(k["rev"])
+            combine_tests(GATE_WT)
+            t0 = time.time()
+            log = test(GATE_WT)
+            k["rec"]["tested"] = round(time.time() - t0, 1)
+            return log
+
+        if kept and (log := fails(kept[-1])):
+            for i, k in enumerate(kept):  # the first version whose tests fail
+                if i == len(kept) - 1 or (log := fails(k)):
+                    tell(k, False, "cargo test fails after merging\n" + log)
+                    kept = kept[:i]
+                    break
+        if kept:
+            k = kept[-1]
+            # update-ref, not `branch -f`: that refuses while another worktree has the branch checked out.
+            if git("update-ref", f"refs/heads/{BRANCH}", k["rev"], start).returncode:
+                sys.exit(f"REJECTED: could not move {BRANCH}; tell the coordinator")
+            save_base(k["rev"], k["b"]["hashes"], k["b"]["scores"], k["cli"])
+            for k in kept:
+                tell(k, True, k["rep"])
+
+
+def combine_tests(wt):
+    """Makes each crate's test files one program (in the gate's checkout only): linking hundreds takes most of the time."""
+    for c in glob.glob(wt + "/crates/*/tests"):
+        files = sorted(glob.glob(c + "/*.rs"))
+        if len(files) < 20:
+            continue
+        os.makedirs(c + "/all", exist_ok=True)
+        with open(c + "/all/main.rs", "w") as f:
+            f.writelines(f'#[path = "../{os.path.basename(x)}"]\nmod t_{os.path.basename(x)[:-3]};\n' for x in files)
+        toml = os.path.dirname(c) + "/Cargo.toml"
+        with open(toml) as f:
+            t = f.read()
+        with open(toml, "w") as f:
+            f.write(t.replace("[package]\n", "[package]\nautotests = false\n", 1) + '\n[[test]]\nname = "all"\npath = "tests/all/main.rs"\n')
+
+
+def test(wt):
+    """All tests, then again with only the fonts GitHub's runner has. Returns what failed.
+
+    Runs on the machine named in STATE/test-host (`user@host:folder`, with a run-tests.sh), or here when that can't be reached."""
+    with contextlib.suppress(FileNotFoundError, subprocess.TimeoutExpired):
+        with open(STATE + "/test-host") as f:
+            host, folder = f.read().strip().split(":")
+        ssh = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15")
+        if run("rsync", "-a", "--delete", "--exclude=/target", "--exclude=.git", "-e", " ".join(("ssh", *ssh)), wt + "/", f"{host}:{folder}/src/").returncode == 0:
+            r = run("ssh", *ssh, host, f"bash {folder}/run-tests.sh", timeout=1500)
+            if r.stdout.rstrip().endswith("ALL PASSED"):
+                return ""
+            if r.returncode == 1:
+                return r.stdout[-4000:]
+    r = run(
+        "sh", "-c",
+        "exec 2>&1; cargo test --workspace -q && echo WITH THE FONTS OF CI: && "
+        "FONTCONFIG_FILE=$PWD/tools/ci-fonts.conf cargo test -q -p quire-model -p quire-layout -p quire-formats",
+        cwd=wt,
+    )
+    return r.stdout[-4000:] if r.returncode else ""
 
 
 def hint(name, old, new, word):
@@ -955,7 +1077,7 @@ def hint(name, old, new, word):
         return f"no details ({type(e).__name__})"
 
 
-def judge(a, rec, b, cli, done):
+def judge(a, rec, b, cli, done, before):
     """Scores the whole corpus; returns (report, changed hashes, their scores) or rejects."""
     h = {n: x for n, x in render(cli, list(b["hashes"])).items() if x != b["hashes"][n]}
     new = score_all(h)
@@ -984,7 +1106,7 @@ def judge(a, rec, b, cli, done):
         if x < -0.3:
             rep.append(f"  worse {was(n):.1f}% -> {new[n][0]:.1f}%  " + (f"(a hidden document: {hint(n, b['hashes'][n], h[n], new[n][2])})" if hidden(n) else n))
     rep = "\n".join(rep[:16])
-    if gain < 1:
+    if gain < 1 and (not a.get("safe") or loss):
         done(False, "no measurable improvement; " + rep)
     if loss > gain / 4:
         done(False, "too many regressions; " + rep)
@@ -993,17 +1115,17 @@ def judge(a, rec, b, cli, done):
     if any(map(hidden, hurt)) and down(hidden) > up(hidden):
         done(False, "hidden documents get worse: the rule is probably narrower than your fix; " + rep)
     stem = lambda n: os.path.splitext(os.path.basename(n))[0]
-    ask = [n for n in hurt if not hidden(n) and stem(n) not in (a.worse or "")]
+    ask = [n for n in hurt if not hidden(n) and stem(n) not in (a["worse"] or "")]
     if ask:
         done(
             False,
             f"these break or lose over 5 points: {' '.join(ask)}\n`look` at each. If your fix is wrong for them, narrow it. Only if they were already wrong for another reason, submit again with --worse 'NAME: that reason' for each.\n{rep}",
         )
-    rec["excuse"] = a.worse
+    rec["excuse"] = a["worse"]
     some = sorted(h)[:: max(1, len(h) // 80)]
     with ThreadPoolExecutor(WORKERS) as e:
         bad = [n for n, ok in zip(some, e.map(lambda n: roundtrip_ok(cli, n), some)) if not ok]
-    bad = [n for n in bad if roundtrip_ok(STATE + "/base-cli", n)]
+    bad = [n for n in bad if roundtrip_ok(before, n)]
     if bad:
         done(False, "saving and reopening now changes: " + " ".join("(hidden)" if hidden(n) else n for n in bad[:5]))
     return rep, h, new
@@ -1032,6 +1154,7 @@ x.add_argument("files", nargs="+")
 x = sp.add_parser("submit")
 x.add_argument("-m", required=True)
 x.add_argument("--worse", help="'NAME: why' for each document that breaks or loses over 5 points")
+x.add_argument("--safe", help="why this is worth having though it improves no document; nothing may get worse")
 x.add_argument("--left", help="what Word does that this fix doesn't cover yet: goes back on the list")
 x = sp.add_parser("next")
 x.add_argument("agent")
