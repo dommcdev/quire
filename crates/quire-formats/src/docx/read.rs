@@ -442,7 +442,7 @@ fn read_embedded_fonts(pkg: &Package, ft_path: &str, ft: &El) -> Vec<EmbeddedFon
             let Some(rel) = rels.iter().find(|r| r.id == rid && !r.external) else { continue };
             let path = pkg.resolve(ft_path, &rel.target);
             let Some(raw) = pkg.raw(&path) else { continue };
-            if let Some(bytes) = deobfuscate_font(raw, em.attr("w:fontKey")) {
+            if let Some(bytes) = deobfuscate_font(raw, em.attr("w:fontKey")).and_then(crate::sfnt::usable) {
                 out.push(EmbeddedFont { family: name.into(), data: Arc::from(bytes) });
             }
         }

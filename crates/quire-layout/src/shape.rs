@@ -1695,6 +1695,7 @@ impl Shaper {
             for run in line.runs() {
                 let synth = run.synthesis();
                 let mut glyphs: Vec<(u32, f32, f32, f32, std::ops::Range<usize>)> = Vec::new();
+                let count = skrifa::FontRef::from_index(run.font().data.data(), run.font().index).and_then(|f| skrifa::raw::TableProvider::maxp(&f)).map_or(u32::MAX, |m| m.num_glyphs() as u32);
                 // Where glyphs go on at another width: the first, and what they're squeezed to.
                 let mut widths: Vec<(usize, f32)> = vec![(0, 1.0)];
                 for cl in run.visual_clusters() {
@@ -1736,7 +1737,10 @@ impl Shaper {
                         };
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
-                        glyphs.push((g.id, x + g.x * squeeze + middle, g.y, adv, r.clone()));
+                        // (A damaged font can ask for a glyph it doesn't have, which is nothing to draw.)
+                        if g.id < count {
+                            glyphs.push((g.id, x + g.x * squeeze + middle, g.y, adv, r.clone()));
+                        }
                         x += adv;
                     }
                     // A ligature continuation (the "t" of an "ft" ligature) has no glyph of its own:
