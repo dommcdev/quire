@@ -976,7 +976,8 @@ impl MathCx<'_> {
                 // Display fractions use full-size arguments. Inline fractions step down
                 // to script size, as do fractions that are already in a script.
                 let display = !self.inline && size >= self.base.size;
-                let fs = if display || matches!(kind, "lin" | "skw") { size } else { script };
+                // A nested stack steps down to script size even in a display; a barred fraction keeps full-size arguments.
+                let fs = if (display && !(self.nested && kind == "noBar")) || matches!(kind, "lin" | "skw") { size } else { script };
                 let nested = std::mem::replace(&mut self.nested, true);
                 let num = self.sub(n, "m:num", fs);
                 let den = self.cramped_sub(n, "m:den", fs);
@@ -984,8 +985,7 @@ impl MathCx<'_> {
                 let display = display && !nested;
                 if kind == "lin" {
                     let mut b = MathBox { corr: 0.0, ..num };
-                    // (A fraction slash, drawn as the like one of the font in its place.)
-                    let slash = self.text("/", csz, false, false);
+                    let slash = self.text("⁄", csz, false, false);
                     let room = csz * 0.56 - slash.w;
                     b.push_right(slash, room / 2.0);
                     b.push_right(den, room / 2.0);
