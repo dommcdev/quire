@@ -526,7 +526,8 @@ fn with_style_headers(t: &Table, conds: &[TableCond], look: &Look) -> Option<Tab
 /// The table style's paragraph formatting for a paragraph, less what the paragraph's style chain
 /// sets: the table style sits above the document defaults and below the paragraph's style (ECMA-376
 /// §17.7.2; measured in Word). Numbering and the style id stay with the paragraph.
-fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps, override_table: bool) -> ParaProps {
+fn table_under_style(doc: &Document, direct: &ParaProps, table: &ParaProps, override_table: bool) -> ParaProps {
+    let styles = &doc.styles;
     let mut style = ParaProps::default();
     if let Some(id) = styles.para_style_id(direct) {
         for s in styles.chain(id) {
@@ -538,17 +539,33 @@ fn table_under_style(styles: &StyleSheet, direct: &ParaProps, table: &ParaProps,
     }
     let mut out = table.clone();
     macro_rules! clear_if_styled {
-        ($($f:ident),*) => {
-            $(if style.$f.is_some() {
+        ($source:ident, $($f:ident),*) => {
+            $(if $source.$f.is_some() {
                 out.$f = None;
             })*
         };
     }
     clear_if_styled!(
+        style,
         align, indent_left, indent_right, indent_first, indent_left_chars, indent_right_chars, indent_first_chars, space_before, space_after, before_lines, after_lines, text_alignment, before_auto, after_auto, line, contextual_spacing,
         keep_next, keep_lines, page_break_before, widow_control, suppress_line_numbers, suppress_auto_hyphens, snap_to_grid, word_wrap, auto_space_de, auto_space_dn, tabs,
         borders, shading, outline_level, bidi, drop_cap
     );
+    // A list from the paragraph or its style also sits above the table. Only the
+    // indents supplied by the level win; removing numbering resets left and first.
+    match direct.numbering.or(style.numbering) {
+        Some(Some(n)) => {
+            if let Some(level) = doc.numbering.level(n.num_id, n.level) {
+                let ind = &level.para;
+                clear_if_styled!(ind, indent_left, indent_right, indent_first, indent_left_chars, indent_right_chars, indent_first_chars);
+            }
+        }
+        Some(None) => {
+            (out.indent_left, out.indent_first) = (None, None);
+            (out.indent_left_chars, out.indent_first_chars) = (None, None);
+        }
+        None => {}
+    }
     out
 }
 
@@ -630,7 +647,7 @@ fn styled_blocks(doc: &Document, blocks: &[Block], c: &TableCond, key: u64) -> O
                     let mut q = (**p).clone();
                     // The table style sits above the document defaults and below the paragraph's
                     // style and direct formatting (ECMA-376 §17.7.2; measured in Word).
-                    let mut pp = table_under_style(styles, &q.props, &c.para, override_table);
+                    let mut pp = table_under_style(doc, &q.props, &c.para, override_table);
                     pp.merge_from(&q.props);
                     q.props = pp;
                     let para_id = styles.para_style_id(&q.props).map(str::to_owned);
