@@ -56,6 +56,18 @@ against a Word PDF printed in a fresh Word. The first three Quire rows had never
 Of the 98 hidden ones Quire went from 72 to 76. Print references one document per Word process: Word keeps the
 stand-in it chose for a missing font for the rest of its session, which spoiled about 30 `lo/` references.
 
+25 December 2026, a second batch of 405 `web/` documents, scored before any fixer had seen them:
+
+| | OK |
+|---|---|
+| Quire v0.7.0 | 275 (68%) |
+| Quire 0069a66a3 | 317 (78%) |
+| Quire b5b88f1c7 | 346 (85%) |
+
+Both batches then went to the fixers. At 258b486a6, 875 of all 904 are OK: 729 of the 733 visible ones, but 146 of
+the 171 hidden ones (85%). Expect about the hidden figure for a new document. Late fixes mostly solve one document;
+the visible score no longer says much, only fresh documents do.
+
 ## How it works
 
 **Corpus.** About 2,400 `.docx`/`.doc`/`.odt` files, each with a PDF that real Word printed (`NAME.word.pdf`).
@@ -213,12 +225,27 @@ and the gate was much slower in round 1. Numbers are over both rounds.
   Rules from both held up when fixed (8 of 8, 22 of 24), but see above on what that means.
   Luna low explained about as much as medium on easy documents.
 
+25 December, one fresh agent per document: 29 Opus 5.6 sessions took a median of 44 minutes (much of it waiting for
+the old gate), 28 Astra sessions 11 minutes and well under half the tokens. Astra got the smaller problems, but also
+solved an 11% document Opus had left. Send documents to Astra first, and to Opus what it gives up on.
+
 To actually settle which model fixes best, give the same few rules to each model separately and compare
 the code and the results.
 
 **Usage:** in round 2, 12 Astra agents used up the ChatGPT allowance in about 20–30 minutes, and 4 Neon
 agents a five-hour Antigravity window in about 20 minutes (check `agy usage` before starting).
 Run fewer agents for longer rather than many at once.
+
+## What made the last round efficient
+
+- **The gate takes waiting fixes together:** each is scored on top of the ones before (about 25 s), then all are tested
+  once. A crate's tests are linked into one program there. Before, fixes waited up to 43 minutes; now about one.
+- **Tests run on another machine** when `STATE/test-host` names one, with the same fonts (setup in `STATE/srv2/`).
+- **One fresh agent per document**, with a short brief (`STATE/ONE.md`): re-reading long conversations was most of the cost.
+- **Agents claim a cause** (`STATE/claim.py`) before fixing it: three had fixed the same missing-font signs.
+- **About 4 agents at a time.** Fourteen overloaded this machine and slowed everyone.
+- **No interim reports:** each one wakes the coordinator, which re-reads its whole conversation.
+- **Look at page counts too:** a document can score OK with a page missing.
 
 ## Recipe for the next round
 
