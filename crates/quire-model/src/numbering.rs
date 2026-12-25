@@ -285,7 +285,7 @@ pub struct Level {
     pub p_style: Option<Arc<str>>,
     pub para: ParaProps,
     pub chars: CharProps,
-    /// A bullet drawn from a symbol font (Symbol, Wingdings), shown with a Unicode stand-in in
+    /// A bullet drawn from a symbol font (Symbol, Wingdings), or a private character of any other, shown with a Unicode stand-in in
     /// `text`: the font and the original `lvlText`. Layout gives the label the original glyphs'
     /// width and the font's line metrics; saving writes them back.
     pub symbol: Option<(Arc<str>, Arc<str>)>,

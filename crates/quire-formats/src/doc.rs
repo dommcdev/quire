@@ -1240,7 +1240,7 @@ fn read_level(lvl: &[u8], ilvl: u8, fonts: &[String], settings: &Settings) -> (L
     if format == NumFormat::Bullet && (font.as_deref().is_some_and(quire_model::symbols::is_symbol_font) || raw.iter().any(|&u| (0xF000..=0xF0FF).contains(&u))) {
         lv.chars.fonts = Fonts::all("Arial");
         let raw: String = raw.iter().filter_map(|&u| char::from_u32(u as u32)).collect();
-        lv.symbol = font.filter(|f| quire_model::symbols::is_symbol_font(f)).map(|f| (f.into(), raw.into()));
+        lv.symbol = font.map(|f| (f.into(), raw.into()));
     }
     (lv, xo + 2 + cch * 2)
 }

@@ -320,6 +320,9 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
     style.hidden = level.chars.hidden == Some(true) || hidden(&para.mark) && para.runs.iter().all(|r| hidden(&r.props));
     // A symbol-font bullet shown with a Unicode stand-in takes the original glyph's room.
     let symbol = level.symbol.as_ref();
+    if symbol.is_none() && !text.is_empty() && text.chars().all(|ch| eng.shaper.lacks_shape(doc, &style, ch)) {
+        style = eng.shaper.times(&style);
+    }
     let width = match symbol.and_then(|(f, raw)| symbols::symbol_text_width(f, raw)) {
         Some(em) => em * style.size,
         None => eng.shaper.measure(&text, &style),
@@ -333,11 +336,12 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         Some(a) => (a * style.size, 0.0),
         _ => {
             // Its Chinese, Japanese and Korean characters count in their own font (measured in Word).
-            let (mut asc, mut desc) = eng.shaper.label_metrics(&style);
+            // (A stand-in's own font doesn't.)
+            let (mut asc, mut desc) = if symbol.is_some() { (eng.shaper.mark_metrics(&style).0, 0.0) } else { eng.shaper.label_metrics(&text, &style) };
             if text.chars().any(crate::shape::is_east_asian) {
                 let c = doc.styles.resolve_char(para_style.as_deref(), &chars);
                 if let Some(east) = eng.shaper.east_asian_style(doc, &c, &style) {
-                    let (a, d) = eng.shaper.label_metrics(&east);
+                    let (a, d) = eng.shaper.label_metrics(&text, &east);
                     (asc, desc) = (asc.max(a), desc.max(d));
                 }
             }

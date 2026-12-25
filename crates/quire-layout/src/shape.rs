@@ -807,11 +807,13 @@ impl Shaper {
                 // Word takes many symbols from Segoe UI Symbol, whose lines are higher, for any other
                 // font but East Asian ones, Aptos and symbol fonts, and for Arial and Calibri the word joiner.
                 let joins = self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito");
-                let own = st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)));
+                let own = has_own_symbols(&st);
                 let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
+                let lacked: Vec<char> = para.text[r.clone()].chars().filter(|&ch| self.lacks_shape(doc, &st, ch)).collect();
+                let shapes = (!lacked.is_empty()).then(|| intern(self.times(&st)));
                 // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
                 if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
                     emoji.retain(|e| !r.contains(&e.start));
@@ -860,6 +862,8 @@ impl Shaper {
                         (ansi, size)
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
+                    } else if let Some(shapes) = shapes.filter(|_| lacked.contains(&ch)) {
+                        (shapes, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or((latin, size))
                     } else {
@@ -2143,10 +2147,29 @@ impl Shaper {
         })
     }
 
-    /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
-    /// font's ascent with its external leading and never its descent (measured).
-    pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
-        (self.mark_metrics(st).0, 0.0)
+    /// Whether `st` is in a font only the document brings, without the shape `ch`: Word takes it
+    /// from Times New Roman (measured).
+    pub(crate) fn lacks_shape(&mut self, doc: &Document, st: &DrawStyle, ch: char) -> bool {
+        matches!(ch, '■' | '□' | '▪' | '▫' | '▬' | '▲' | '►' | '▼' | '◄' | '◊' | '○' | '●' | '◘' | '◙' | '◦')
+            && doc.embedded_fonts.iter().any(|f| f.family.eq_ignore_ascii_case(st.family))
+            && !self.fonts.word_has(st.family)
+            && self.fonts.lacks(st.family, ch)
+    }
+
+    /// `st` in Times New Roman.
+    pub(crate) fn times(&mut self, st: &DrawStyle) -> DrawStyle {
+        let name = "Times New Roman";
+        let (family, _) = self.fonts.resolve_for_shaping(name);
+        DrawStyle { family, metrics: self.fonts.metrics_key(name, family), ..st.clone() }
+    }
+
+    /// What a list label `text` in `st` adds to its line (ascent, descent in points): Word counts the
+    /// ascent with external leading of the font that draws it and never its descent (measured).
+    pub fn label_metrics(&mut self, text: &str, st: &DrawStyle) -> (f32, f32) {
+        let symbol = |ch| is_segoe_symbol(ch) && !has_own_symbols(st);
+        let own = if text.chars().all(symbol) { 0.0 } else { self.mark_metrics(st).0 };
+        let symbols = if text.chars().any(symbol) { self.mark_metrics(&DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() }).0 } else { 0.0 };
+        (own.max(symbols), 0.0)
     }
 
     /// Word metrics (ascent, descent in points) of `st`'s font.
@@ -2861,6 +2884,11 @@ fn is_colour_emoji(ch: char) -> bool {
         | '\u{2705}' | '\u{270A}' | '\u{270B}' | '\u{2728}' | '\u{274C}' | '\u{274E}' | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}' | '\u{27B0}' | '\u{27BF}'
         | '\u{2B1B}' | '\u{2B1C}' | '\u{2B50}' | '\u{2B55}'
         | '\u{1F300}'..='\u{1F64F}' | '\u{1F680}'..='\u{1F6FF}' | '\u{1F7E0}'..='\u{1F7EB}' | '\u{1F900}'..='\u{1F9FF}' | '\u{1FA70}'..='\u{1FAFF}')
+}
+
+/// Whether the font of `st` keeps the signs others take from Segoe UI Symbol.
+fn has_own_symbols(st: &DrawStyle) -> bool {
+    st.metrics.is_some_and(|m| crate::metric_override::is_east_asian_font(m) || ["aptos", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f)))
 }
 
 /// Whether Word draws `ch` from Segoe UI Symbol in Arial, Times New Roman, Calibri and Verdana, none
