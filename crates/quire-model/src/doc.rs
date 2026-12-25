@@ -1808,18 +1808,18 @@ impl Theme {
 
     pub fn color(&self, name: &str) -> Option<Rgb> {
         let i = match name {
-            "dark1" | "text1" | "tx1" => 0,
-            "light1" | "background1" | "bg1" => 1,
-            "dark2" | "text2" | "tx2" => 2,
-            "light2" | "background2" | "bg2" => 3,
+            "dark1" | "dk1" | "text1" | "tx1" => 0,
+            "light1" | "lt1" | "background1" | "bg1" => 1,
+            "dark2" | "dk2" | "text2" | "tx2" => 2,
+            "light2" | "lt2" | "background2" | "bg2" => 3,
             "accent1" => 4,
             "accent2" => 5,
             "accent3" => 6,
             "accent4" => 7,
             "accent5" => 8,
             "accent6" => 9,
-            "hyperlink" => 10,
-            "followedHyperlink" => 11,
+            "hyperlink" | "hlink" => 10,
+            "followedHyperlink" | "folHlink" => 11,
             _ => return None,
         };
         Some(self.colors[i])

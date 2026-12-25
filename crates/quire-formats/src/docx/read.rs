@@ -4212,19 +4212,7 @@ impl Reader<'_> {
                     if v == "phClr" {
                         placeholder.map(|p| p >> 8)
                     } else {
-                        let name = match v {
-                            "tx1" => "dark1",
-                            "bg1" => "light1",
-                            "tx2" => "dark2",
-                            "bg2" => "light2",
-                            "dk1" => "dark1",
-                            "lt1" => "light1",
-                            "dk2" => "dark2",
-                            "lt2" => "light2",
-                            "hlink" => "hyperlink",
-                            o => o,
-                        };
-                        self.theme.color(name).map(|r| r.0)
+                        self.theme.color(v).map(|r| r.0)
                     }
                 }
                 _ => continue,
