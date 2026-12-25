@@ -128,6 +128,8 @@ pub struct DrawStyle {
     pub line_size: f32,
     /// The explicit `w:position` part of `shift`.
     pub raise: f32,
+    /// External leading above the letters, in points.
+    pub leading: f32,
     pub letter_spacing: f32,
     /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
     pub scale_x: f32,
@@ -481,7 +483,7 @@ pub struct Shaper {
     lcx: LayoutContext<u16>,
     layout: Layout<u16>,
     metric_cache:
-        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4])>,
+        rustc_hash::FxHashMap<(&'static str, u32, bool, bool, bool, u32, Option<&'static str>), (f32, f32, f32, f32, [f32; 4], f32)>,
 }
 
 impl Default for Shaper {
@@ -641,6 +643,7 @@ impl Shaper {
             shift,
             line_size: full,
             raise,
+            leading: 0.0,
             letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
             scale_x: run_width_scale(c.scale) * font_scale,
             fitted: None,
@@ -975,7 +978,7 @@ impl Shaper {
                     let w = asc + desc;
                     let mut parts = crate::fields::checkbox_parts(form, w, desc);
                     parts.insert(0, (0.0, 0.0, crate::math::Piece::Ink(st.color)));
-                    if let Some((_, _, pos, thickness, _)) = underline {
+                    if let Some((_, _, pos, thickness, ..)) = underline {
                         parts.push((0.0, 0.0, crate::math::Piece::Ink(st.underline_color.unwrap_or(st.color))));
                         parts.push((0.0, -pos, crate::math::Piece::Rule(w, thickness)));
                     }
@@ -1616,6 +1619,9 @@ impl Shaper {
             st.underline_pos = m.2;
             st.underline_thickness = m.3;
             st.leader_adv = m.4.map(|advance| advance * st.scale_x);
+            if !self.no_leading && !self.wp_line_height {
+                st.leading = m.5 * st.line_size;
+            }
         }
         let mark = &styles[mark_style as usize];
         let mark_width = if mark.fx.gradients().iter().any(Option::is_some) && !mark.hidden { self.measure("\u{b6}", mark) } else { 0.0 };
@@ -2234,10 +2240,11 @@ impl Shaper {
     }
 
     pub(crate) fn style_metrics_pub(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
-        self.style_metrics(st)
+        let (a, d, pos, thickness, adv, _) = self.style_metrics(st);
+        (a, d, pos, thickness, adv)
     }
 
-    fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4]) {
+    fn style_metrics(&mut self, st: &DrawStyle) -> (f32, f32, f32, f32, [f32; 4], f32) {
         let key = (st.family, st.size.to_bits(), st.bold, st.italic, st.kern, st.letter_spacing.to_bits(), st.metrics);
         if let Some(m) = self.metric_cache.get(&key) {
             return *m;
@@ -2261,6 +2268,7 @@ impl Shaper {
             -st.size * 0.1,
             st.size * 0.06,
             leader_adv,
+            0.0,
         );
         if let Some(line) = self.layout.lines().next() {
             let mut got_fm = false;
@@ -2270,6 +2278,12 @@ impl Shaper {
                     let size = run.font_size();
                     let font = run.font().clone();
                     let wm = self.fonts.metrics(&font);
+                    let metrics = crate::metric_override::apply_vertical(wm, st.metrics, st.bold, st.italic);
+                    m.5 = match st.metrics {
+                        // Word at 72 pt: lowering 6 pt adds 4.9 pt regular, 5.6 pt bold.
+                        Some("arial narrow") => (if st.bold { 11.0 } else { 31.0 }) / 2048.0,
+                        _ => metrics.ascent - metrics.bare_ascent,
+                    };
                     m.0 = fm.ascent;
                     m.1 = fm.descent;
                     m.2 = wm.underline_pos * size;
