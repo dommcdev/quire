@@ -76,7 +76,7 @@ fn rows_go_below_tight_objects_of_their_own() {
     // Only one that starts above its row pushes that on.
     assert_eq!(at(3, 9000), [0.0, 20.0, 123.0]);
     assert_eq!(at(-3, 9000), [0.0, 117.0, 137.0]);
-    // It's the other way round in a table wider than its column.
+    // It's the other way round in a table that ends right of its column.
     assert_eq!(at(3, 9600), [0.0, 123.0, 143.0]);
 }
 
