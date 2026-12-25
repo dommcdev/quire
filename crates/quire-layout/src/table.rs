@@ -2137,7 +2137,8 @@ fn autofit_columns(
                         let (first, rest, right) = text_indents(doc, &pl.geom, label.as_ref());
                         let (best_word, best_line) = content_widths(&pl.shaped, &pl.geom, first, rest);
                         // Side borders within the margins add nothing: a column holds its text exactly (measured in Word).
-                        cw.max = cw.max.max(best_line + right + pad);
+                        // Word measures the unwrapped line up to its 22-inch page limit (measured in Word).
+                        cw.max = cw.max.max((best_line + right).min(1584.0) + pad);
                         cw.min = cw.min.max(best_word + right + pad);
                         }
                     }

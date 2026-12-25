@@ -379,6 +379,8 @@ struct OpenTable {
 /// One cell of a table row definition.
 #[derive(Clone, Default)]
 struct Tc {
+    /// ftsWidth = 1: the edges record the result of autofit, not a requested width.
+    auto_width: bool,
     /// Top, left, bottom, right; `None` = unspecified (the table's border applies).
     borders: [Option<Border>; 4],
     v_merge: VMerge,
@@ -726,6 +728,7 @@ fn apply_styled_pap(p: &mut Pap, g: &[u8], settings: &Settings, bidi: bool) {
                         let Some(tc) = s.arg.get(tc_at + k * 20..tc_at + k * 20 + 20) else { return Tc::default() };
                         let grf = u16_at(tc, 0);
                         Tc {
+                            auto_width: (grf >> 9) & 7 == 1,
                             borders: [cell_brc80(&tc[4..8]), cell_brc80(&tc[8..12]), cell_brc80(&tc[12..16]), cell_brc80(&tc[16..20])],
                             h_merged: grf & 3 >= 2,
                             v_merge: match (grf >> 5) & 3 {
@@ -2555,7 +2558,11 @@ impl Ctx<'_> {
                         prev.props.width.w += a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0));
                         continue;
                     }
-                    c.props.width = TblWidth { w: a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0)), kind: WidthType::Dxa };
+                    c.props.width = if tc.auto_width && !t.props.fixed_layout {
+                        TblWidth::default()
+                    } else {
+                        TblWidth { w: a.zip(b).map_or(0, |(a, b)| (b as i32 - a as i32).max(0)), kind: WidthType::Dxa }
+                    };
                     c.props.grid_span = span;
                     c.props.shading = pap.shd.get(k).copied().flatten().map(Some);
                     c.props.v_merge = tc.v_merge;
