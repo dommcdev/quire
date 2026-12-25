@@ -938,6 +938,23 @@ def cmd_submit(a):
         done(True, rep)
 
 
+def hint(name, old, new, word):
+    """What got worse in a hidden document, without saying which one it is."""
+    try:
+        a, b = words(f"{STATE}/cas/{old}"), words(f"{STATE}/cas/{new}")
+        s = f"a {name.rsplit('.', 1)[1]} file; pages {len(a)} -> {len(b)} (Word {word})"
+        for i, (x, y) in enumerate(zip(a, b), 1):
+            both, gone, come = align(x, y)
+            m = [(q[0] - w[0], q[3] - w[3]) for w, q in both if max(abs(q[0] - w[0]), abs(q[3] - w[3])) > 0.5]
+            if m or gone or come:
+                dx, dy = (sorted(v)[len(v) // 2] for v in zip(*(m or [(0, 0)])))
+                y0 = min((w[3] for w, q in both if max(abs(q[0] - w[0]), abs(q[3] - w[3])) > 0.5), default=0)
+                return s + f"; first change on page {i}: {len(m)} of {len(both)} words move (median dx {dx:+.1f} dy {dy:+.1f} pt), from y {y0:.0f} pt down; {len(gone)} words leave the page, {len(come)} come"
+        return s + "; no words move: lines, fills or pictures change"
+    except Exception as e:
+        return f"no details ({type(e).__name__})"
+
+
 def judge(a, rec, b, cli, done):
     """Scores the whole corpus; returns (report, changed hashes, their scores) or rejects."""
     h = {n: x for n, x in render(cli, list(b["hashes"])).items() if x != b["hashes"][n]}
@@ -965,7 +982,7 @@ def judge(a, rec, b, cli, done):
     ]
     for n, x in sorted(d.items(), key=lambda x: x[1]):
         if x < -0.3:
-            rep.append(f"  worse {was(n):.1f}% -> {new[n][0]:.1f}%  " + ("(a hidden document)" if hidden(n) else n))
+            rep.append(f"  worse {was(n):.1f}% -> {new[n][0]:.1f}%  " + (f"(a hidden document: {hint(n, b['hashes'][n], h[n], new[n][2])})" if hidden(n) else n))
     rep = "\n".join(rep[:16])
     if gain < 1:
         done(False, "no measurable improvement; " + rep)
