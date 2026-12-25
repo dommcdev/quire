@@ -643,6 +643,7 @@ impl Shaper {
                 c.strike.unwrap_or(false),
             ),
         };
+        let width = run_width_scale(c.scale);
         let style = DrawStyle {
             family,
             metrics: self.fonts.metrics_key(&name, family),
@@ -663,8 +664,9 @@ impl Shaper {
             line_size: full,
             raise,
             leading: 0.0,
-            letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt),
-            scale_x: run_width_scale(c.scale) * font_scale,
+            // Word adds w:spacing after scaling the glyph. Shaping adds it before scaling.
+            letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt) / width,
+            scale_x: width * font_scale,
             fitted: None,
             cedillas: false,
             plain_marks: false,
