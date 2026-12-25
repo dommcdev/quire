@@ -19,6 +19,24 @@ type Faces = [Vec<(u16, u16)>; 4];
 static FONTS: LazyLock<HashMap<&'static str, (&'static str, OnceLock<Faces>)>> =
     LazyLock::new(|| TABLE.lines().filter_map(|l| l.split_once('|')).map(|(name, faces)| (name, (faces, OnceLock::new()))).collect());
 
+/// Word's PDFs for all four faces: `name|G` (Greek) or `name|GC` (also Cyrillic),
+/// followed by Greek letters the family itself draws in at least one face.
+/// Some families lack just one script; a missing width alone doesn't imply Cambria.
+static CAMBRIA: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    include_str!("cambria_fallback.txt")
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .collect()
+});
+
+pub(crate) fn takes_from_cambria(key: &str, ch: char) -> bool {
+    match ch {
+        'Ά'..='ώ' if ch.is_alphabetic() => CAMBRIA.get(key).is_some_and(|s| !s.contains(ch)),
+        'Ѐ'..='џ' => CAMBRIA.get(key).is_some_and(|s| s.starts_with("GC")),
+        _ => false,
+    }
+}
+
 /// The width (2048ths of an em) of `c` in the given face of the font of this key.
 pub(crate) fn width(key: &str, bold: bool, italic: bool, c: u16) -> Option<u16> {
     if !CHARS.iter().any(|r| r.contains(&c)) {
