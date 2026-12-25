@@ -28,6 +28,7 @@ mod math_accents;
 mod math_fences;
 mod math_heights;
 mod math_metrics;
+mod text_math;
 mod math_scripts;
 mod metric_tables;
 mod office_fonts;
