@@ -1,6 +1,8 @@
 //! Letter widths of Word's Arabic fonts, for text in them set in Arial (from the fonts Word puts in
 //! its PDFs; metrics only).
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use crate::arabic_widths::{is_mark, joins, joins_next};
 use crate::office_fonts::digit;
@@ -43,4 +45,61 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
     let after = joins_next(c) && next.is_some_and(joins);
     let form = (joined(last) && joins(c)) as usize + 2 * after as usize;
     Some((width(4 * letter + form)?, false))
+}
+
+/// The kerning of these fonts between letters that don't join, a line for first letters kerned
+/// alike: `name|faces|letters|amount and the second letters|...` (faces 0 regular, 1 bold; amounts
+/// in 2048ths of an em). A tatweel is on the side where a letter is joined, `ﻻ` is any lam and alef
+/// (measured in Word, which kerns them whatever `w:kern` and the compatibility mode are).
+const KERNS: &str = include_str!("arabic_kerns.txt");
+
+/// A letter, and whether it's joined on the side away from the pair.
+type Form = (char, bool);
+
+static PAIRS: LazyLock<HashMap<&str, HashMap<(bool, Form, Form), f32>>> = LazyLock::new(|| {
+    let mut out: HashMap<_, HashMap<_, _>> = HashMap::new();
+    for line in KERNS.lines() {
+        let mut parts = line.split('|');
+        let (Some(name), Some(faces), Some(first)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let firsts = || first.char_indices().filter(|c| c.1 != 'ـ').map(|(i, c)| (c, first[..i].ends_with('ـ')));
+        for part in parts {
+            let (amount, second) = part.split_at(part.find(|c: char| c != '-' && !c.is_ascii_digit()).unwrap_or(part.len()));
+            let em = amount.parse::<f32>().unwrap_or(0.0) / 2048.0;
+            for (i, b) in second.char_indices().filter(|c| c.1 != 'ـ') {
+                let b = (b, second[i + b.len_utf8()..].starts_with('ـ'));
+                for (a, face) in firsts().flat_map(|a| faces.chars().map(move |f| (a, f == '1'))) {
+                    out.entry(name).or_default().insert((face, a, b), em);
+                }
+            }
+        }
+    }
+    out
+});
+
+/// How much further the letter at `at` in `text` is from the one before it (em) in the Arabic font
+/// `key`. Lam and alef's is lam's.
+pub(crate) fn kern(key: &str, bold: bool, text: &str, at: usize) -> f32 {
+    let Some(pairs) = PAIRS.get(key) else { return 0.0 };
+    let mut before = text[..at].chars().rev().filter(|&c| !is_mark(c));
+    let mut after = text[at..].chars();
+    let (Some(mut c), Some(next)) = (before.next(), after.next()) else { return 0.0 };
+    if is_mark(next) || joins_next(c) && joins(next) {
+        return 0.0;
+    }
+    let mut after = after.filter(|&c| !is_mark(c));
+    let mut last = before.next();
+    // (After a pair of these the second isn't kerned again.)
+    let hooked = |c: char| matches!(c, 'ر' | 'ز' | 'ژ' | 'و' | 'ؤ');
+    if hooked(c) && last.is_some_and(hooked) && matches!(key, "sakkal majalla" | "arabic typesetting") {
+        return 0.0;
+    }
+    if ALEFS.contains(c) && last == Some('ل') {
+        (c, last) = ('ﻻ', before.next());
+    }
+    let first = (c, c != ' ' && c != 'ء' && last.is_some_and(joins_next));
+    let second = match after.next() {
+        Some(alef) if next == 'ل' && ALEFS.contains(alef) => ('ﻻ', false),
+        then => (next, joins_next(next) && then.is_some_and(joins)),
+    };
+    pairs.get(&(bold, first, second)).copied().unwrap_or(0.0)
 }
