@@ -287,6 +287,9 @@ pub struct WordArt {
     pub fill_angle: i32,
     pub fill_focus: i32,
     pub fill_picture: bool,
+    /// How a perspective shadow is stretched and slanted (x to x, y to x, x to y, y to y) and the
+    /// point that stays put, from the middle in shares of the size (16.16 fixed).
+    pub shadow: Option<([i32; 4], [i32; 2])>,
 }
 
 /// A horizontal rule's options.
@@ -542,6 +545,7 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 let (mut filled, mut lined) = (true, true);
                 let (mut rule, mut is_rule) = (Rule { share: 1000, align: 0, height: 0, width: 0, standard: false, no_shade: false }, false);
                 let (mut shadow, mut shadowed, mut shadow_kind) = ((0x0080_8080, 0x10000, 25400, 25400), false, 0);
+                let (mut cast, mut cast_from) = ([0x10000, 0, 0, 0x10000], [0; 2]);
                 for c in records(r.body) {
                     match c.ty {
                         0xF009 | 0xF00F if c.body.len() >= 16 => {
@@ -633,6 +637,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     }
                                     // pictureBrightness is a signed offset from mid-grey, ±0.5.
                                     0x0109 => s.adjust.bright = (v as i32 as f32 / 32768.0).clamp(-1.0, 1.0),
+                                    // Recoloured in greys: fPictureGray, where its "use" bit is set.
+                                    0x013F if v & 0x0004_0000 != 0 => s.adjust.gray = v & 0x04 != 0,
                                     0x0100 => s.crop[1] = v as i32,
                                     0x0101 => s.crop[3] = v as i32,
                                     0x0102 => s.crop[0] = v as i32,
@@ -647,6 +653,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                                     0x0204 => shadow.1 = v,
                                     0x0205 => shadow.2 = v as i32,
                                     0x0206 => shadow.3 = v as i32,
+                                    0x0209..=0x020C => cast[(id - 0x0209) as usize] = v as i32,
+                                    0x0210 | 0x0211 => cast_from[(id - 0x0210) as usize] = v as i32,
                                     0x023F if v & 0x0002_0000 != 0 => shadowed = v & 0x02 != 0,
                                     0x0384..=0x0387 => s.wrap_dist[(id - 0x0384) as usize] = Some(v as i32),
                                     0x038F => s.posh = Some(v),
@@ -665,7 +673,8 @@ pub fn shapes(b: &[u8], out: &mut Vec<Shape>) {
                 }
                 s.fill = filled.then_some(fill);
                 s.line = lined.then_some(line);
-                s.shadow = (shadowed && shadow_kind == 0).then_some(shadow);
+                s.art.shadow = (shadow_kind == 2 && !s.art.text.is_empty()).then_some((cast, cast_from));
+                s.shadow = (shadowed && (shadow_kind == 0 || s.art.shadow.is_some())).then_some(shadow);
                 s.rule = is_rule.then_some(rule);
                 out.push(s);
             }

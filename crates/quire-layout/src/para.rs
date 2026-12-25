@@ -34,6 +34,8 @@ pub struct ParaGeom {
     pub shading: Option<Rgb>,
     pub shade_pattern: Option<ShadePattern>,
     pub style: Option<Arc<str>>,
+    /// The HTML block it's in.
+    pub div: Option<i64>,
     pub outline_level: Option<u8>,
     pub bidi: bool,
     pub expand_shift_return: bool,
@@ -68,6 +70,8 @@ pub struct ParaGeom {
     pub tab_over_margin: bool,
     /// Punctuation of justified lines can be squeezed (`w:characterSpacingControl`).
     pub compress_punctuation: bool,
+    /// Neighbouring full-width punctuation closes up in kerned text (no `w:noPunctuationKerning`).
+    pub kern_punctuation: bool,
     /// `w:balanceSingleByteDoubleByteWidth`: spaces are squeezed to a quarter of an em whatever the font.
     pub balance: bool,
     /// Whether the document's own font for East Asian text is a Chinese or Japanese one: its lines
@@ -147,6 +151,7 @@ impl ParaGeom {
             shading: p.shading.flatten(),
             shade_pattern: p.shade_pattern,
             style: p.style.clone(),
+            div: None,
             outline_level: p.outline_level,
             bidi,
             expand_shift_return: !settings.do_not_expand_shift_return,
@@ -165,6 +170,7 @@ impl ParaGeom {
             tab_over_margin: settings.tab_over_margin || legacy,
             tabs_run_on: legacy,
             compress_punctuation: settings.compress_punctuation,
+            kern_punctuation: !settings.no_punctuation_kerning,
             balance: settings.balance_double_byte,
             east_asian: true,
             in_cell: false,
@@ -178,6 +184,12 @@ impl ParaGeom {
         // `w:jc` and the indents count from the paragraph's start: its right edge when `w:bidi`.
         if bidi {
             geom.mirror();
+        }
+        // The margins of the HTML blocks around it add to its indents (measured in Word).
+        for d in settings.divs_of(&p.extra) {
+            geom.div = geom.div.or(Some(d.id));
+            geom.left += pt(d.margins[0]);
+            geom.right += pt(d.margins[1]);
         }
         geom
     }
@@ -743,9 +755,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     };
     let mut advs: Vec<f32> = (0..n).map(advance).collect();
     let punct: Vec<Punct> = (0..n).map(|k| Punct::of(&shaped, k)).collect();
-    // Neighbouring full-width punctuation closes up where both have room (measured in Word).
-    for k in 1..n {
-        if punct[k - 1].closes_up(punct[k]) {
+    // Neighbouring full-width punctuation closes up where both have room, if both are kerned and the
+    // document's own font for East Asian text is one (measured in Word).
+    let kerned = |k: usize| shaped.styles[cl[k].style as usize].kern;
+    for k in 1..if geom.kern_punctuation && geom.east_asian { n } else { 0 } {
+        if punct[k - 1].closes_up(punct[k]) && kerned(k - 1) && kerned(k) {
             advs[k - 1] -= advance(k - 1) / 2.0;
         }
     }
@@ -963,8 +977,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     // A tab with no stop left before the right edge goes on to the next line,
                     // whatever is after it. Before Word 2013 one starting at the edge or past it
-                    // runs on (measured in Word).
-                    Kind::Tab if forced.is_none() && j > seg_start && (!geom.tab_over_margin || x < right_edge - EPS) && out_of_stops(&geom, x, right_edge.max(eff_right)) => {
+                    // does so even with a stop left, unless the line runs on (measured in Word).
+                    Kind::Tab if forced.is_none() && j > seg_start && (geom.tabs_run_on && x >= right_edge - EPS && eff_right.is_finite() || (!geom.tab_over_margin || x < right_edge - EPS) && out_of_stops(&geom, x, right_edge.max(eff_right))) => {
                         seg_end = j;
                         break;
                     }
@@ -1427,7 +1441,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 continue;
             }
             // En, em and four-per-em spaces count as spaces here, the other widths as text (Word).
-            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}']);
+            let space = c.kind == Kind::Text && shaped.text[c.start as usize..].starts_with(['\u{2002}', '\u{2003}', '\u{2005}'])
+                || matches!(c.kind, Kind::Object(o) if shaped.blank_fields.contains(&o));
             line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
             blanks = blanks.max(line_end);
             match c.kind {
@@ -2010,7 +2025,8 @@ fn right_tab_segment(shaped: &Shaped, geom: &ParaGeom, from: usize, room: f32) -
     best.unwrap_or(full)
 }
 
-/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs). At a
+/// Width of the text after a tab up to the next tab or break (for right/center/decimal tabs). Spaces
+/// at its end don't count at a right or center tab, as at a line's end (measured in Word). At a
 /// decimal tab that's up to a point, or what follows a number: anything but digits and commas after
 /// its first digit, whatever the document's decimal symbol (measured in Word).
 fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign) -> f32 {
@@ -2018,6 +2034,7 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
         return 0.0;
     }
     let mut w = 0.0;
+    let mut trailing = 0.0;
     let mut number = false;
     for (k, c) in shaped.clusters.iter().enumerate().skip(from) {
         match c.kind {
@@ -2034,8 +2051,9 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
             number |= ch.is_ascii_digit();
         }
         w += c.adv;
+        trailing = if c.kind == Kind::Space && align != TabAlign::Decimal { trailing + c.adv } else { 0.0 };
     }
-    w
+    w - trailing
 }
 
 /// The widths a column needs for the widest word of a paragraph and for its text without wrapping,

@@ -30,6 +30,8 @@ pub struct RowOut {
     pub(crate) outside: Vec<Outside>,
     /// The height a page break can't part, from its top.
     pub(crate) whole: f32,
+    /// Its least height with its margins, if a page break can part it.
+    pub(crate) least: Option<f32>,
     /// The rows of the tables in its cells.
     pub(crate) inner: Vec<InnerRow>,
     /// What goes by the height of its cells on the page.
@@ -161,6 +163,7 @@ pub(crate) struct InnerRow {
     pub w: f32,
     pub h: f32,
     pub whole: f32,
+    pub least: Option<f32>,
     pub margins: (f32, f32),
     pub first: bool,
     /// It's one of the table's header rows.
@@ -177,7 +180,7 @@ impl InnerRow {
         for (ri, row) in tl.rows.iter().enumerate() {
             header &= row.header;
             if let Some(parted) = &row.parted {
-                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, margins: row.margins, first: ri == 0, header, parted: parted.clone() });
+                out.push(InnerRow { cell: 0, depth: 0, x, y, w, h: row.height, whole: row.whole, least: row.least, margins: row.margins, first: ri == 0, header, parted: parted.clone() });
                 out.extend(row.inner.iter().map(|r| InnerRow { depth: r.depth + 1, x: r.x + x, y: r.y + y, ..r.clone() }));
             }
             y += row.height;
@@ -281,7 +284,7 @@ impl RowOut {
     /// The row with `items`, which are `by` lower.
     fn sunk(&self, items: Vec<Item>, by: f32) -> RowOut {
         let inner = self.inner.iter().map(|r| InnerRow { y: r.y + by, ..r.clone() }).collect();
-        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: None, outside: Vec::new(), whole: self.whole + by, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() }
+        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: None, outside: Vec::new(), whole: self.whole + by, least: self.least, inner, held: self.held.clone(), lowered: self.lowered.iter().map(|l| Lowered { bottom: l.bottom + by, ..l.clone() }).collect() }
     }
 
     /// The row `by` taller.
@@ -293,7 +296,7 @@ impl RowOut {
             Item::Line { y, .. } if ends(*y) => table_offset(doc, it, 0.0, by),
             it => it.clone(),
         }).collect();
-        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: self.parted.clone(), outside: Vec::new(), whole: self.whole, inner: self.inner.clone(), held: self.held.clone(), lowered: self.lowered.clone() }
+        RowOut { height: self.height + by, header: self.header, kept: self.kept, margins: self.margins, spacing: self.spacing, exact: self.exact, items, parted: self.parted.clone(), outside: Vec::new(), whole: self.whole, least: self.least, inner: self.inner.clone(), held: self.held.clone(), lowered: self.lowered.clone() }
     }
 
     /// The row with all its text at the top of the cells, which is how a page break parts it
@@ -319,6 +322,7 @@ impl RowOut {
             parted: self.parted.clone(),
             outside: Vec::new(),
             whole: self.whole,
+            least: self.least,
             inner: self.inner.clone(),
             held: self.held.clone(),
             lowered: self.lowered.clone(),
@@ -1103,11 +1107,23 @@ fn layout_table_inner(
         if cells.iter().all(|c| c.v_merge == VMerge::Continue || c.turned.is_some()) {
             row_h = cells.iter().filter_map(|c| Some(c.turned.as_ref()?.2 + c.mt + c.mb)).fold(row_h, f32::max);
         }
-        // A row of only merged cells, some with `w:hideMark`, is as high as an empty paragraph of the
-        // default style with the space after it (measured in Word).
+        // A row of only merged cells, some with `w:hideMark`, is as high as an empty paragraph with the
+        // default style's font but only the document defaults' spacing, none where
+        // that's automatic (measured in Word).
         if row.cells.iter().any(|c| c.props.hide_mark) && row.cells.iter().all(|c| c.props.v_merge != VMerge::None) {
-            let empty = eng.para_layout(doc, &Arc::new(Paragraph::default()), avail, None, page_info);
-            row_h = row_h.max(empty.height + empty.geom.after + mt + mb);
+            let d = &doc.styles.default_para;
+            let props = ParaProps {
+                space_before: d.space_before.filter(|_| d.before_auto != Some(true)).or(Some(0)),
+                space_after: d.space_after.filter(|_| d.after_auto != Some(true)).or(Some(0)),
+                before_lines: d.before_lines.or(Some(0)),
+                after_lines: d.after_lines.or(Some(0)),
+                before_auto: Some(false),
+                after_auto: Some(false),
+                line: d.line.or(Some(LineSpacing::Multiple(1.0))),
+                ..Default::default()
+            };
+            let empty = eng.para_layout(doc, &Arc::new(Paragraph { props, ..Default::default() }), avail, None, page_info);
+            row_h = row_h.max(empty.geom.before + empty.height + empty.geom.after + mt + mb);
         }
         // Word lays horizontal borders out as space of their own: a row's text starts below its
         // cells' top borders (else the table's top or inside one) with their margins, and below the
@@ -1557,6 +1573,12 @@ fn layout_table_inner(
                 Some((h, _)) => row_h.min(pt(h) + row_margins[ri].0 + row_margins[ri].1 + borders_above[ri]),
                 None => 0.0,
             },
+            least: match t.rows[ri].props.height {
+                _ if t.rows[ri].props.cant_split || ri < headers => None,
+                Some((_, HeightRule::Exact)) => None,
+                Some((h, _)) => Some(pt(h) + row_margins[ri].0 + row_margins[ri].1),
+                None => Some(0.0),
+            },
             inner,
             held,
             lowered,
@@ -1759,7 +1781,7 @@ fn strokes(b: Border, color: Rgb) -> Vec<(f32, f32, Rgb)> {
     match (compound(b), relief(b)) {
         (Some([first, gap, second]), Some([c0, c1, c2])) => vec![(0.0, first, c0), (first, gap, c1), (first + gap, second, c2)],
         (Some([first, gap, second]), None) => vec![(0.0, first, color), (first + gap, second, color)],
-        (None, _) => vec![(0.0, b.width_pt(), color)],
+        (None, _) => vec![(0.0, b.off_page().width_pt(), color)],
     }
 }
 
