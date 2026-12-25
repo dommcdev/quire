@@ -1504,6 +1504,10 @@ impl Pictures<'_> {
         let blip = officeart::first_blip(art)?;
         let mut shapes = Vec::new();
         officeart::shapes(art, &mut shapes);
+        // (WordArt's picture is what its letters are filled with.)
+        if shapes.first().is_some_and(|s| s.pib.is_none() && !s.art.text.is_empty()) {
+            return None;
+        }
         let w = ((goal_w - crop[0] - crop[2]) * mx / 1000).max(1);
         let h = ((goal_h - crop[1] - crop[3]) * my / 1000).max(1);
         let media = self.add(format!("fc:{fc}"), &blip);
@@ -1604,6 +1608,17 @@ impl Pictures<'_> {
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
+        // Text runs close to a tight or through shape's own outline (measured in Word).
+        if let (wr @ 4..=5, Some(pts)) = (spa.flags >> 5 & 0xF, shape.wrap_polygon.as_ref().filter(|p| p.len() >= 3)) {
+            a.wrap = if wr == 4 { Wrap::Tight } else { Wrap::Through };
+            a.wrap_side = match spa.flags >> 9 & 0xF {
+                1 => WrapSide::Left,
+                2 => WrapSide::Right,
+                3 => WrapSide::Largest,
+                _ => WrapSide::BothSides,
+            };
+            a.wrap_polygon = Some(pts.clone());
+        }
         // OfficeArt can specify the origin of an absolute FSPA offset even without alignment.
         if shape.posrelh == Some(1) {
             if a.rel_x == AnchorRel::Column && a.wrap != Wrap::None {
@@ -1732,6 +1747,8 @@ fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Opt
         wrap = match a.wrap {
             Wrap::None => "",
             Wrap::TopBottom => "<w10:wrap type=\"topAndBottom\"/>",
+            Wrap::Tight => "<w10:wrap type=\"tight\"/>",
+            Wrap::Through => "<w10:wrap type=\"through\"/>",
             _ => "<w10:wrap type=\"square\"/>",
         }
         .into();
@@ -1740,6 +1757,10 @@ fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Opt
     if s.adj.iter().any(|a| a.is_some()) {
         let adj: Vec<String> = s.adj.iter().map(|a| a.map_or_else(String::new, |v| v.to_string())).collect();
         attrs.push_str(&format!(" adj=\"{}\"", adj.join(",").trim_end_matches(',')));
+    }
+    if let Some(pts) = anchor.and_then(|a| a.wrap_polygon.as_ref()) {
+        let pts: Vec<String> = pts.iter().map(|(x, y)| format!("{x} {y}")).collect();
+        attrs.push_str(&format!(" wrapcoords=\"{}\"", pts.join(" ")));
     }
     if anchor.is_some_and(|a| !a.layout_in_cell) {
         attrs.push_str(" o:allowincell=\"f\"");
@@ -1761,7 +1782,8 @@ fn wordart(s: &officeart::Shape, w: i32, h: i32, anchor: Option<&Anchor>) -> Opt
         kids = format!("<v:fill opacity=\"{}f\"/>", s.fill_opacity);
     }
     if let Some((c, opacity, dx, dy)) = s.shadow {
-        kids.push_str(&format!("<v:shadow on=\"t\" color=\"#{:06X}\" opacity=\"{opacity}f\" offset=\"{}pt,{}pt\"/>", rgb(c, 0x808080), dx as f32 / 12700.0, dy as f32 / 12700.0));
+        let cast = art.shadow.map_or_else(String::new, |([xx, yx, xy, yy], [x, y])| format!(" type=\"perspective\" matrix=\"{xx}f,{yx}f,{xy}f,{yy}f\" origin=\"{x}f,{y}f\""));
+        kids.push_str(&format!("<v:shadow on=\"t\"{cast} color=\"#{:06X}\" opacity=\"{opacity}f\" offset=\"{}pt,{}pt\"/>", rgb(c, 0x808080), dx as f32 / 12700.0, dy as f32 / 12700.0));
     }
     let mut text = format!("font-family:&quot;{}&quot;;font-size:{}pt", esc(&art.font), art.size.map_or(36.0, fixed));
     let flag = |bit: u32| (art.flags >> (16 + bit) & 1 != 0).then_some(art.flags >> bit & 1 != 0);

@@ -687,6 +687,8 @@ pub(crate) struct Outside {
     by_row: bool,
     /// Its place counts from the left of the text column.
     by_column: bool,
+    /// The box table rows keep clear of too where text goes by its outline.
+    room: Option<Excl>,
     /// How far up and down it and its effects reach, if that has to stay on the page.
     stays: Option<[f32; 2]>,
     behind: bool,
@@ -1677,6 +1679,10 @@ fn floating_images(
                 excl: excl.drain(marks.1..).collect(),
                 by_row: !matches!(a.rel_y, AnchorRel::Page | AnchorRel::Margin | AnchorRel::StartMargin | AnchorRel::EndMargin),
                 by_column: a.rel_x == AnchorRel::Column,
+                room: (matches!(a.wrap, Wrap::Tight | Wrap::Through) && a.wrap_polygon.is_some()).then(|| {
+                    let [left, right] = [a.dist[2], a.dist[3]].map(units::emu_to_pt);
+                    Excl { x0: x - pad[0] - left, y0: y - pad[1], x1: x + w + pad[2] + right, y1: y + h + pad[3], full: false, side: a.wrap_side, poly: true }
+                }),
                 stays: (a.wrap != Wrap::None && a.align_y.is_none() && a.rel_y == AnchorRel::Paragraph).then_some([y - pad[1], y + h + pad[3]]),
                 behind: a.behind,
             });
@@ -3382,6 +3388,8 @@ struct Paginator<'a> {
     /// The page's floating tables, and what floats in its header and footer.
     /// Areas of the table row being placed that it doesn't keep clear of itself.
     own_excl: Vec<Excl>,
+    /// The boxes of tight and through objects placed outside their cells, which only rows go by.
+    rooms: Vec<Excl>,
     placed_others: Vec<PlacedFloat>,
     /// Floats the text above their anchor wraps around too, placed before their page's text.
     raised: Vec<(Raised, Restart)>,
@@ -4265,6 +4273,7 @@ impl<'a> Paginator<'a> {
             self.prev = None;
             self.footnote_h = 0.0;
             self.excl.clear();
+            self.rooms.clear();
             self.placed_floats.clear();
             if let Some(ln) = self.sect.line_numbers {
                 self.line_num = ln.start.max(1);
@@ -4446,6 +4455,7 @@ impl<'a> Paginator<'a> {
         // Notes carried over from the previous page sit at the bottom of this one.
         self.footnote_h = self.carried_notes_h(eng);
         self.excl.clear();
+        self.rooms.clear();
         self.excl.extend(hf_excl.0);
         self.placed_others = hf_excl.1;
         self.placed_floats.clear();
@@ -6260,7 +6270,7 @@ impl<'a> Paginator<'a> {
                 float_props = float_row(doc, props);
                 props = &float_props;
             }
-            let mut over = self.place_outside(&tl, &mut outside, ri);
+            let mut over = self.place_outside(&tl, &mut outside, ri, tx.get());
             let (opened, aside, longer);
             let mut row = row;
             if row_by_row && t.props.float.is_none() {
@@ -6344,7 +6354,7 @@ impl<'a> Paginator<'a> {
                     self.fit_held(eng, &mut held, ri, self.y, below);
                     go_on(self, eng, seg_top);
                     tx.set(own_x(self));
-                    over.append(&mut self.place_outside(&tl, &mut outside, ri));
+                    over.append(&mut self.place_outside(&tl, &mut outside, ri, tx.get()));
                     if t.props.float.is_none() {
                         clear(self, ri);
                     }
@@ -6828,14 +6838,17 @@ impl<'a> Paginator<'a> {
     }
 
     /// Places the objects on the page that are anchored in row `ri`, and those of the rows after it
-    /// that reach up to it. Returns what goes over the row's text.
-    fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize) -> Vec<Item> {
+    /// that reach up to it. `x` is where the table is from the column. Returns what goes over the row's text.
+    fn place_outside(&mut self, tl: &crate::table::TableOut, outside: &mut [Vec<Outside>], ri: usize, x: f32) -> Vec<Item> {
         let mut over = Vec::new();
         if ri >= outside.len() {
             return over;
         }
         let (mut top, below) = (self.y, self.y + tl.rows[ri].height);
         let page_h = self.out.pages.last().map_or(f32::MAX, |p| p.h);
+        // Only a table whose text reaches past the column's right edge (by 0.1pt, not by 0) goes out
+        // of the way of its own rows' tight and through objects (measured in Word).
+        let wide = x + tl.edges.last().copied().unwrap_or(0.0) - tl.over[1] > self.col_w + 0.05;
         for (k, objects) in outside.iter_mut().enumerate().skip(ri) {
             // They go to the next page with their row.
             if top + tl.rows[k].height > self.bottom + EPS && !(k == ri && self.at_top) {
@@ -6845,19 +6858,41 @@ impl<'a> Paginator<'a> {
                 Some([y0, y1]) => top.min(page_h - y1).max(-y0),
                 None => if o.by_row { top } else { 0.0 },
             };
-            for o in objects.extract_if(.., |o| k == ri || o.excl.iter().any(|e| e.y0 + by(o) < below + if e.poly { -EPS } else { 0.5 })) {
-                let dy = by(&o);
+            let need = tl.rows[ri..=k].iter().map(|r| r.height).sum::<f32>();
+            let mut i = 0;
+            while let Some(o) = objects.get(i) {
+                let dy = by(o);
+                // Rows keep clear of the whole box of a tight or through object, and of its outline
+                // where that's larger, but only where they still fit on the page then (measured in Word).
+                let touches = |e: &Excl| e.y0 + dy < below + if e.poly && !wide { -EPS } else { 0.5 };
+                let room = o.room.map(|e| Excl { y0: e.y0 + dy - 0.5, y1: e.y1 + dy, ..e });
+                let clears = room.is_none_or(|e| {
+                    if !wide {
+                        return false;
+                    }
+                    self.rooms.push(e);
+                    let y = self.beside(tl, x, self.y, need).map_or(self.y, |at| at.1);
+                    self.rooms.pop();
+                    y + need <= self.bottom + EPS
+                });
+                if k > ri && !((clears || !wide) && o.excl.iter().chain(o.room.iter().filter(|_| wide)).any(touches)) {
+                    i += 1;
+                    continue;
+                }
+                let o = objects.remove(i);
                 let moved = o.items.iter().map(|it| offset(it, 0.0, dy));
                 if o.behind {
                     moved.for_each(|it| self.push(it));
                 } else {
                     over.extend(moved);
                 }
+                if clears {
+                    self.rooms.extend(room);
+                }
                 for e in o.excl {
-                    // A row that touches a square one goes beside or below it too, but none makes
-                    // room for tight or through objects of its own (measured in Word).
+                    // (A row that touches a square one goes beside or below it too.)
                     let e = Excl { y0: e.y0 + dy - if e.poly { 0.0 } else { 0.5 }, y1: e.y1 + dy, ..e };
-                    if e.poly && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
+                    if !clears && k == ri { self.own_excl.push(e) } else { self.excl.push(e) }
                 }
             }
             top += tl.rows[k].height;
@@ -6874,7 +6909,7 @@ impl<'a> Paginator<'a> {
         let mut at = (x, y);
         loop {
             let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
-            let mut near: Vec<&Excl> = self.excl.iter().filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 > at.1 + EPS).collect();
+            let mut near: Vec<&Excl> = self.excl.iter().chain(&self.rooms).filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 > at.1 + EPS).collect();
             // (A centered one always is in the middle of its gap.)
             let moves = tl.align == Some(Align::Center) && !near.is_empty();
             if !moves && !near.iter().any(|e| e.full || e.x0 < right - 0.1 && e.x1 > left + 0.1) {
@@ -7375,6 +7410,7 @@ pub(crate) fn layout_document(eng: &mut Engine, doc: &Document, pageless_w: Opti
         page_start: None,
         filled: (0.0, 0.0),
         own_excl: Vec::new(),
+        rooms: Vec::new(),
         excl: Vec::new(),
         frames_bottom: 0.0,
         placed_floats: Vec::new(),
