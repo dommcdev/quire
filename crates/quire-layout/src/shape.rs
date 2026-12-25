@@ -2177,10 +2177,13 @@ impl Shaper {
         DrawStyle { family, metrics: self.fonts.metrics_key(family, family), ..st.clone() }
     }
 
-    /// What a list label in `st` adds to its line (ascent, descent in points): Word counts the
-    /// font's ascent with its external leading and never its descent (measured).
-    pub fn label_metrics(&mut self, st: &DrawStyle) -> (f32, f32) {
-        (self.mark_metrics(st).0, 0.0)
+    /// What a list label `text` in `st` adds to its line (ascent, descent in points): Word counts the
+    /// ascent with external leading of the font that draws it and never its descent (measured).
+    pub fn label_metrics(&mut self, text: &str, st: &DrawStyle) -> (f32, f32) {
+        let symbol = |ch| is_segoe_symbol(ch) && !has_own_symbols(st);
+        let own = if text.chars().all(symbol) { 0.0 } else { self.mark_metrics(st).0 };
+        let symbols = if text.chars().any(symbol) { self.mark_metrics(&DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() }).0 } else { 0.0 };
+        (own.max(symbols), 0.0)
     }
 
     /// Word metrics (ascent, descent in points) of `st`'s font.

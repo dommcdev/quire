@@ -341,11 +341,12 @@ pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, coun
         Some(a) => (a * style.size, 0.0),
         _ => {
             // Its Chinese, Japanese and Korean characters count in their own font (measured in Word).
-            let (mut asc, mut desc) = eng.shaper.label_metrics(&style);
+            // (A stand-in's own font doesn't.)
+            let (mut asc, mut desc) = if symbol.is_some() { (eng.shaper.mark_metrics(&style).0, 0.0) } else { eng.shaper.label_metrics(&text, &style) };
             if text.chars().any(crate::shape::is_east_asian) {
                 let c = doc.styles.resolve_char(para_style.as_deref(), &chars);
                 if let Some(east) = eng.shaper.east_asian_style(doc, &c, &style) {
-                    let (a, d) = eng.shaper.label_metrics(&east);
+                    let (a, d) = eng.shaper.label_metrics(&text, &east);
                     (asc, desc) = (asc.max(a), desc.max(d));
                 }
             }

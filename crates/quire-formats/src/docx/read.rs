@@ -1191,7 +1191,7 @@ impl Reader<'_> {
         }
         if symbol_bullet {
             lv.chars.fonts = Fonts::all("Arial");
-            lv.symbol = font.filter(|f| quire_model::symbols::is_symbol_font(f)).map(|f| (f, raw.into()));
+            lv.symbol = font.map(|f| (f, raw.into()));
         }
         lv.source_xml = Some(l.to_xml().into());
         lv
