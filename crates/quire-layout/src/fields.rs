@@ -835,31 +835,24 @@ pub fn is_checkbox(field: &Field) -> bool {
     field_cmd(&field.instr) == "FORMCHECKBOX"
 }
 
-/// The side of a legacy checkbox's box for a font size of `s` points (measured in Word at 8, 9.96,
-/// 12 and 15.96pt; a straight line between them).
-fn checkbox_side(s: f32) -> f32 {
-    const P: [(f32, f32); 4] = [(8.0, 7.46), (9.96, 9.98), (12.0, 12.38), (15.96, 17.30)];
-    let i = if s <= P[1].0 {
-        0
-    } else if s <= P[2].0 {
-        1
-    } else {
-        2
-    };
-    let ((x0, y0), (x1, y1)) = (P[i], P[i + 1]);
-    y0 + (s - x0) * (y1 - y0) / (x1 - x0)
+/// A legacy checkbox in the default Calibri metrics. Layout uses the actual font's metrics.
+pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, Vec<(f32, f32, Piece)>) {
+    let size = checkbox_size(form, font_size);
+    let em = (size * 2.0).round() / 2.0;
+    let w = em * 2500.0 / 2048.0;
+    (size, w, checkbox_parts(form, w, em * 550.0 / 2048.0))
 }
 
-/// A legacy checkbox's inline box at a font size of `font_size` points: the size it's drawn at, as
-/// text of which it makes room in its line (measured in Word), its advance and its pieces. The box is
-/// [`checkbox_side`] square (`font_size`, or `w:size` in half-points when fixed), its stroke centred
-/// 1.16pt into the field and with its bottom `0.28 * size - 1.24` below the baseline, and the field
-/// advances the box plus 2.3pt. A checked box has a cross drawn corner to corner.
-pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, Vec<(f32, f32, Piece)>) {
-    let size = ff_tag(form, "<w:size").and_then(|t| ff_attr(t, "w:val")).and_then(|v| v.parse::<f32>().ok()).map_or(font_size, |h| h / 2.0);
-    let b = checkbox_side(size);
+pub(crate) fn checkbox_size(form: &str, font_size: f32) -> f32 {
+    ff_tag(form, "<w:size").and_then(|t| ff_attr(t, "w:val")).and_then(|v| v.parse::<f32>().ok()).map_or(font_size, |h| h / 2.0)
+}
+
+/// Word draws the square one font line high and wide with the stroke centred about
+/// 1.15pt inside each edge (measured in Arial, Calibri and Times New Roman).
+pub(crate) fn checkbox_parts(form: &str, w: f32, desc: f32) -> Vec<(f32, f32, Piece)> {
+    let b = (w - 2.3).max(0.0);
     let t = 0.72;
-    let bottom = 0.28 * size - 1.24;
+    let bottom = desc - 1.15;
     let top = bottom - b;
     let (left, right) = (1.16, 1.16 + b);
     let mut parts = vec![
@@ -878,7 +871,7 @@ pub fn checkbox_box(form: &str, font_size: f32) -> (f32, f32, Vec<(f32, f32, Pie
         parts.push((0.0, 0.0, Piece::Line(vec![[left - e, top - e], [right + e, bottom + e]], lw)));
         parts.push((0.0, 0.0, Piece::Line(vec![[right + e, top - e], [left - e, bottom + e]], lw)));
     }
-    (size, b + 2.3, parts)
+    parts
 }
 
 fn field_cmd(instr: &str) -> String {
