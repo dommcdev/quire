@@ -3045,6 +3045,8 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
         Item::Para(p) => Some((*p.path.get(cell_depth)?, p)),
         _ => None,
     }).collect();
+    // The first line of each block, by the path of its paragraph.
+    let mut starts: Vec<&Path> = Vec::new();
     let mut keep = false;
     for (i, &(cell, p)) in paras.iter().enumerate() {
         let g = &p.layout.geom;
@@ -3061,42 +3063,155 @@ fn row_blocks(whole: bool, doc: &Document, row: &crate::table::RowOut, cell_dept
             let kept = k > 0 && !legacy(doc) && (whole && g.keep_lines || g.widow_control && (k == 1 || k + 1 == n));
             match out.last_mut() {
                 Some(last) if last.0 == cell && (kept || k == 0 && keep) => last.2 = last.2.max(bottom),
-                _ => out.push((cell, top, bottom)),
+                _ => {
+                    out.push((cell, top, bottom));
+                    starts.push(&p.path);
+                }
             }
         }
         keep = whole && g.keep_next && !legacy(doc);
     }
-    // In a table in a cell, a row's borders and margins go with its first and last lines, and its
-    // least height is one part.
+    // In a table in a cell, a row's borders and margins go with its first and last lines.
+    // Its least height is one part, though lines that only start in it can go to the next page.
+    // Before Word 2013 a page break parts that of the first row in a cell anywhere (measured in Word).
     for r in row.inner.iter().rev() {
         let (top, bottom) = (r.y, r.y + r.h);
         let within = |b: &(u32, f32, f32)| b.0 == r.cell && b.1 > top - EPS && b.2 < bottom + EPS;
         let Some(at) = out.iter().position(within) else { continue };
         let lowest = out.iter().filter(|b| within(b)).map(|b| b.2).fold(top, f32::max);
-        let mut whole = (r.cell, top, top + r.whole);
+        let loose = legacy(doc) && r.first && r.least.is_some() && starts[at].get(cell_depth + 3 * r.depth + 1) == Some(&0);
+        let mut whole = (r.cell, top, top + match r.whole {
+            _ if loose => 0.0,
+            // (The margins below the part, those of rows in it too, come with the page break.)
+            h if h < r.h - EPS => (h - r.margins.1 - inner_around(row, top + h - r.margins.1, r.depth + 1).0).max(0.0),
+            h => h,
+        });
+        let blank = loose && r.least.is_some_and(|h| r.h <= h + EPS);
         for b in out.iter_mut().filter(|b| within(b)) {
-            if b.2 > lowest - EPS {
+            if b.2 > lowest - EPS && !blank {
                 b.2 = bottom;
             }
         }
-        // What starts in the first part is in it.
-        let mut first = true;
-        out.retain(|b| {
-            let in_it = within(b) && (std::mem::take(&mut first) || b.1 < whole.2 - EPS);
-            if in_it {
+        // The first line of each of its cells is in the first part.
+        let inner_cell = |p: &Path| p.get(cell_depth + 3 * (r.depth + 1)).copied();
+        let mut seen: Vec<Option<u32>> = Vec::new();
+        let mut in_it = Vec::with_capacity(out.len());
+        for (b, p) in out.iter().zip(&starts) {
+            let first = within(b) && !seen.contains(&inner_cell(p));
+            if first {
+                seen.push(inner_cell(p));
                 whole.2 = whole.2.max(b.2);
             }
-            !in_it
-        });
+            in_it.push(first);
+        }
+        for (b, is) in out.iter().zip(&mut in_it) {
+            *is |= within(b) && b.2 <= whole.2 + EPS;
+        }
+        let start = starts[at];
+        let mut keep = in_it.iter().map(|is| !is);
+        out.retain(|_| keep.next() == Some(true));
+        let mut keep = in_it.iter().map(|is| !is);
+        starts.retain(|_| keep.next() == Some(true));
         // From Word 2013 on, header rows stay with the first part of the row after them.
         if r.header && !legacy(doc) && let Some(next) = out.iter().position(|b| b.0 == r.cell && (b.1 - bottom).abs() <= EPS) {
             whole.2 = out.remove(next).2;
+            starts.remove(next);
         }
         out.insert(at, whole);
+        starts.insert(at, start);
     }
     // The end of a cell after a table takes no room.
     if !row.inner.is_empty() {
         out.retain(|b| b.1 < row.height - row.margins.1 - EPS);
+    }
+    out
+}
+
+/// `row` with the rows of tables in its cells that a page break at `cut` parts as high as what's left
+/// of them: their least height again, or nothing if none of their text is left (measured in Word).
+fn with_inner_rests(doc: &Document, row: &RowOut, cell_depth: usize, cut: f32) -> RowOut {
+    let mut out = row.clone();
+    let beside = |r: &InnerRow, x: f32| x > r.x - 3.0 && x < r.x + r.w + 3.0;
+    let lines = |p: &ParaPlace| (p.lines.start as usize, p.lines.end as usize);
+    // Where an item is, as (left, top, bottom).
+    let place = |it: &Item| match it {
+        Item::Para(p) => {
+            let (a, b) = lines(p);
+            let (first, last) = (p.layout.lines.get(a)?, p.layout.lines.get(b.checked_sub(1)?)?);
+            Some((p.x, p.oy + first.top, p.oy + last.top + last.height + p.layout.geom.after))
+        }
+        Item::Rect { x, y, h, .. } | Item::Pattern { x, y, h, .. } | Item::Line { x, y, h, .. } | Item::Image { x, y, h, .. } | Item::Shape { x, y, h, .. } => Some((*x, *y, y + h)),
+        _ => None,
+    };
+    // (The end of a cell after a table takes no room.)
+    let takes_room = |it: &Item| match it {
+        Item::Para(p) => {
+            let Some(top) = place(it).map(|at| at.1) else { return false };
+            let depth = p.path.len().saturating_sub(cell_depth + 2) / 3;
+            !(p.layout.shaped.text.is_empty() && row.inner.iter().any(|r| r.depth == depth && (r.y + r.h - top).abs() <= EPS))
+        }
+        Item::Image { .. } | Item::Shape { .. } => true,
+        _ => false,
+    };
+    let places: Vec<_> = row.items.iter().map(place).collect();
+    let room: Vec<bool> = row.items.iter().map(takes_room).collect();
+    let mut parted: Vec<usize> = (0..row.inner.len()).filter(|&i| row.inner[i].parts_at(cut) && row.inner[i].least.is_some()).collect();
+    parted.sort_by_key(|&i| std::cmp::Reverse(row.inner[i].depth));
+    for i in parted {
+        let r = &row.inner[i];
+        let bottom = r.y + r.h;
+        let within = |x: f32, y: f32| beside(r, x) && y > r.y - EPS && y < bottom - EPS;
+        let deeper = |o: &InnerRow| o.depth > r.depth && o.cell == r.cell && within(o.x, o.y);
+        // How far down what's in it goes, and whether some of that is below the page break.
+        let ends = |from: &RowOut| {
+            let items = from.items.iter().zip(&places).zip(&room).filter(|((_, at), room)| **room && at.is_some_and(|(x, y, _)| within(x, y))).filter_map(|((it, _), _)| place(it).map(|at| at.2));
+            let rows = from.inner.iter().zip(&row.inner).filter(|(_, was)| deeper(was)).map(|(now, _)| now.y + now.h);
+            items.chain(rows).fold(r.y, f32::max)
+        };
+        let (was, now) = (ends(row), ends(&out));
+        let least = r.least.unwrap_or(0.0);
+        let text = if r.h > least + EPS { bottom + now - was } else { now + r.margins.1 };
+        let new = if now > cut + EPS { text.max(cut + least - r.margins.0 - inner_around(&out, cut, r.depth + 1).1) } else { cut };
+        let by = new - bottom;
+        if by.abs() <= EPS {
+            continue;
+        }
+        // What's below it in the same cell moves along.
+        let around = row.inner.iter().filter(|o| o.depth + 1 == r.depth && o.cell == r.cell && o.parts_at(cut) && beside(o, r.x)).map(|o| o.y + o.h).next().unwrap_or(row.height);
+        let below = |x: f32, y: f32| beside(r, x) && y > bottom - EPS && y < around - EPS;
+        for (it, at) in out.items.iter_mut().zip(&places) {
+            let Some((x, y, end)) = *at else { continue };
+            if below(x, y) {
+                *it = table_offset(doc, it, 0.0, by);
+            } else if within(x, y) && (end - bottom).abs() < 1.0
+                && let Item::Rect { h, .. } | Item::Pattern { h, .. } | Item::Line { h, .. } = it
+            {
+                *h = (*h + by).max(0.0);
+            }
+        }
+        for (o, was) in out.inner.iter_mut().zip(&row.inner) {
+            if o.cell == r.cell && was.depth >= r.depth && below(was.x, was.y) {
+                o.y += by;
+            }
+        }
+        out.inner[i].h += by;
+    }
+    // The row is as much higher or lower, if it was as high as what's in it.
+    let ends = |from: &RowOut| {
+        let items = from.items.iter().zip(&room).filter(|(_, room)| **room).filter_map(|(it, _)| place(it).map(|at| at.2));
+        items.chain(from.inner.iter().map(|r| r.y + r.h)).fold(0.0, f32::max)
+    };
+    let (was, now) = (ends(row), ends(&out));
+    let by = if was + row.margins.1 > row.height - 1.0 { now - was } else { (now + row.margins.1 - row.height).max(0.0) };
+    out.height += by;
+    for (it, at) in out.items.iter_mut().zip(&places) {
+        let Some((_, y, end)) = *at else { continue };
+        if end > row.height - 1.0
+            && let Item::Rect { y: top, h, .. } | Item::Pattern { y: top, h, .. } | Item::Line { y: top, h, .. } = it
+            && (*top + *h - end).abs() <= EPS
+        {
+            if y < row.height - 1.0 { *h = (*h + by).max(0.0) } else { *top += by }
+        }
     }
     out
 }
@@ -6309,7 +6424,7 @@ impl<'a> Paginator<'a> {
                             let available = self.bottom - self.y - self.footnote_h;
                             if available > EPS { available } else { remaining_h }
                         } else {
-                            (self.bottom - self.y - self.footnote_h).max(24.0)
+                            (self.bottom - self.y - self.footnote_h).max(if self.at_top { 24.0 } else { EPS })
                         };
                         let inner_lead = if cut_y > EPS { inner_around(row, cut_y, 0).1 } else { 0.0 };
                         let space = (space - lead - inner_lead).max(EPS);
@@ -6326,7 +6441,7 @@ impl<'a> Paginator<'a> {
                             let up = |cut: f32| {
                                 let crosses = |b: &&(u32, f32, f32)| b.1 < cut - EPS && b.2 > cut + EPS;
                                 let over = blocks.iter().filter(crosses).flat_map(|b| {
-                                    let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && o.2 <= b.1 + EPS);
+                                    let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && (o.0 == b.0 || o.2 <= b.1 + EPS));
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
                                 });
@@ -6353,7 +6468,7 @@ impl<'a> Paginator<'a> {
                         let y_hi = cut_y + slice_h;
                         // What's left of a row still has the row's least height (measured in Word).
                         let least = props.height.map_or(0.0, |(h, _)| units::twips_to_pt(h)) + if closing > 0.0 { 0.0 } else { close_w };
-                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - slice_h).max(0.0) } else { 0.0 };
+                        let more = if cut_y > EPS && slice_h >= remaining_h - EPS { (least + if least > 0.0 { margin_b } else { 0.0 } - inner_lead - slice_h).max(0.0) } else { 0.0 };
                         let more = if slice_h >= remaining_h - EPS { more.max(self.held_lacks(&held, ri, row.exact, lead + inner_lead + slice_h)) } else { more };
                         // (With the room its lines have below them.)
                         let late = row.items.iter().filter_map(|it| match it {
@@ -6480,13 +6595,21 @@ impl<'a> Paginator<'a> {
                         cut_y += slice_h;
                         remaining_h -= slice_h;
                         opened_h = 0.0;
-                        if remaining_h > EPS && late > EPS {
-                            let less = without_late_room(row, cell_depth, cut_y);
+                        let in_inner = row.inner.iter().any(|r| r.parts_at(cut_y));
+                        if remaining_h > EPS && (late > EPS || in_inner) {
+                            let mut less = if late > EPS { without_late_room(row, cell_depth, cut_y) } else { row.clone() };
+                            if in_inner {
+                                less = with_inner_rests(doc, &less, cell_depth, cut_y);
+                            }
                             remaining_h -= row.height - less.height;
                             rest = less;
                             row = &rest;
                             blocks = row_blocks(true, doc, row, cell_depth);
                             loose = row_blocks(false, doc, row, cell_depth);
+                            if in_inner && !notes.is_empty() {
+                                notes = self.row_notes(&row.items, &blocks);
+                                notes.retain(|n| n.0 > cut_y - EPS);
+                            }
                         }
                         if remaining_h > EPS {
                             if let Some(p) = &tl.rows[ri].parted {
