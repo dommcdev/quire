@@ -836,8 +836,25 @@ impl Shaper {
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
                     intern(DrawStyle { metrics: Some("segoe ui symbol"), ..st.clone() })
                 });
-                let lacked: Vec<char> = para.text[r.clone()].chars().filter(|&ch| self.takes_from_times(&st, ch)).collect();
+                let mut lacked = Vec::new();
+                let mut math_chars = Vec::new();
+                for ch in para.text[r.clone()].chars() {
+                    if self.takes_from_times(&st, ch) {
+                        lacked.push(ch);
+                    } else if crate::text_math::applies(ch) && match st.metrics {
+                        Some(key) => crate::text_math::missing(key, st.bold, st.italic, ch),
+                        None => self.fonts.lacks(st.family, ch),
+                    } {
+                        math_chars.push(ch);
+                    }
+                }
                 let times = (!lacked.is_empty()).then(|| intern(self.times_style(&st)));
+                let math = (!math_chars.is_empty()).then(|| intern(DrawStyle {
+                    family: self.fonts.resolve("Cambria Math"),
+                    metrics: Some("cambria math"),
+                    scale_x: run_width_scale(c.scale),
+                    ..st.clone()
+                }));
                 // Emoji are Segoe UI Emoji's in all but symbol fonts, which have their own signs.
                 if st.metrics.is_some_and(|m| ["segoe ui symbol", "wingdings", "webdings", "symbol"].iter().any(|f| m.starts_with(f))) {
                     emoji.retain(|e| !r.contains(&e.start));
@@ -886,6 +903,8 @@ impl Shaper {
                         (ansi, size)
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
+                    } else if let Some(math) = math.filter(|_| math_chars.contains(&ch)) {
+                        (math, size)
                     } else if rtl && ch == OBJ
                         && let Some(Inline::Field(f)) = para.object_index(r.start + ci).and_then(|i| para.objects.get(i))
                         && matches!(f.kind, FieldKind::Page | FieldKind::NumPages)

@@ -138,6 +138,11 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     if key == Some("traditional arabic") && matches!(ch, '\u{FD3E}' | '\u{FD3F}') {
         return Some(0.5557);
     }
+    if crate::text_math::applies(ch)
+        && let Some(w) = crate::text_math::advance(key?, bold, italic, ch)
+    {
+        return Some(w);
+    }
     // (What Arial Narrow's stand-in is condensed by comes on top.)
     let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
     if let Some(w) = u16::try_from(ch as u32).ok().and_then(|c| crate::greek_cyrillic::width(key?, bold, italic, c)) {
@@ -277,7 +282,7 @@ pub(crate) fn vertical(key: Option<&str>, bold: bool, italic: bool) -> Option<(f
     }
     let (a, d) = match key? {
         "arial" => return None,
-        "cambria" => cambria::VERTICAL,
+        "cambria" | "cambria math" => cambria::VERTICAL,
         "consolas" => consolas::VERTICAL,
         "tahoma" => tahoma::VERTICAL,
         // As high as SimSun's and MS Mincho's lines, with less of it above (measured in Word).
