@@ -972,8 +972,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     // A tab with no stop left before the right edge goes on to the next line,
                     // whatever is after it. Before Word 2013 one starting at the edge or past it
-                    // runs on (measured in Word).
-                    Kind::Tab if forced.is_none() && j > seg_start && (!geom.tab_over_margin || x < right_edge - EPS) && out_of_stops(&geom, x, right_edge.max(eff_right)) => {
+                    // does so even with a stop left, unless the line runs on (measured in Word).
+                    Kind::Tab if forced.is_none() && j > seg_start && (geom.tabs_run_on && x >= right_edge - EPS && eff_right.is_finite() || (!geom.tab_over_margin || x < right_edge - EPS) && out_of_stops(&geom, x, right_edge.max(eff_right))) => {
                         seg_end = j;
                         break;
                     }
