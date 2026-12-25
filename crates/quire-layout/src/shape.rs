@@ -2490,7 +2490,13 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     {
         return Some(own);
     }
-    let ch = text[r.clone()].chars().next().filter(|c| c.len_utf8() == r.len())?;
+    let mut chars = text[r.clone()].chars();
+    let ch = chars.next()?;
+    // Combining diacritics (including IPA tie bars) don't change the base
+    // letter's advance in Word, even when a fallback draws the cluster.
+    if !chars.all(|c| matches!(c, '\u{0300}'..='\u{036f}')) {
+        return None;
+    }
     Some((crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)?, false))
 }
 
