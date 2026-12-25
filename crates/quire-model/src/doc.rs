@@ -524,6 +524,8 @@ pub struct ImageAdjust {
     pub contrast: f32,
     pub gray: bool,
     pub duotone: Option<[Rgb; 2]>,
+    /// DrawingML clrChange: source and replacement RGBA, and whether alpha participates.
+    pub color_change: Option<(u32, u32, bool)>,
     /// The colour behind the picture's transparent parts (a VML picture's fill).
     pub back: Option<Rgb>,
     /// DrawingML fill behind the blip, with its direction in uncropped image coordinates.
@@ -641,7 +643,7 @@ impl ImageAdjust {
 
     /// Whether it changes the pixels (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.background.is_some() || self.cut.is_some() || self.layer.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.color_change.is_some() || self.back.is_some() || self.background.is_some() || self.cut.is_some() || self.layer.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -649,6 +651,17 @@ impl ImageAdjust {
         let (b, c) = (self.bright.clamp(-1.0, 1.0), self.contrast.clamp(-1.0, 1.0));
         let duo = self.duotone.map(|[d, l]| [d.0, l.0].map(|v| [((v >> 16) & 255) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32]));
         for p in px.chunks_exact_mut(4) {
+            if let Some((from, to, use_alpha)) = self.color_change {
+                // Word accepts a one-step difference in each RGBA channel. With useA off
+                // it matches RGB exactly and leaves the pixel's alpha untouched.
+                if use_alpha {
+                    if p.iter().zip(from.to_be_bytes()).all(|(&v, src)| v.abs_diff(src) <= 1) {
+                        p.copy_from_slice(&to.to_be_bytes());
+                    }
+                } else if p[..3] == from.to_be_bytes()[..3] {
+                    p[..3].copy_from_slice(&to.to_be_bytes()[..3]);
+                }
+            }
             let mut rgb = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
             let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
             if let Some([d, l]) = duo {
@@ -696,7 +709,7 @@ impl ImageAdjust {
     pub fn key(&self) -> String {
         let cut = self.cut.map(|c| (c, &self.shape));
         let layer = self.layer.map(|l| (l, self.effects, self.rot, self.flip_h, self.flip_v));
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}/{layer:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0), self.background)
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}/{layer:?}/{:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0), self.background, self.color_change)
     }
 }
 
