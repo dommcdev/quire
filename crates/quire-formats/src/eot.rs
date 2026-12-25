@@ -5,10 +5,19 @@
 const COMPRESSED: u32 = 0x4;
 const XOR_ENCRYPTED: u32 = 0x1000_0000;
 
+/// Data that unpacks to more than this many times its size is damaged: fonts are packed about 2 to 6 times.
+const MOST_PACKED: usize = 256;
+
+/// How much of `b` the EOT data that starts it takes; `None` when it isn't that, or is cut off.
+pub fn size(b: &[u8]) -> Option<usize> {
+    let size = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
+    (16..=b.len()).contains(&size).then_some(size)
+}
+
 /// The TrueType or OpenType font in the EOT data that starts `b` (more may follow it).
 pub fn font(b: &[u8]) -> Option<Vec<u8>> {
     let int = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
-    let (size, data_size, flags) = (int(0)? as usize, int(4)? as usize, int(12)?);
+    let (size, data_size, flags) = (size(b)?, int(4)? as usize, int(12)?);
     // The font is the last thing after a header of names.
     let mut data = b.get(size.checked_sub(data_size)?.max(16)..size)?.to_vec();
     if flags & XOR_ENCRYPTED != 0 {
@@ -121,6 +130,10 @@ fn unpack(b: &[u8], version: u8) -> Option<Vec<u8>> {
     for _ in 0..24 {
         size = size << 1 | bits.bit()?;
     }
+    let most = MOST_PACKED * (b.len() + 16);
+    if size > most {
+        return None;
+    }
     // As many 3-bit digits as the longest distance needs.
     let digits = (1..).find(|d| 1usize << (3 * d) >= size)?;
     let repeat = 256 + 8 * digits;
@@ -167,6 +180,9 @@ fn unpack(b: &[u8], version: u8) -> Option<Vec<u8>> {
     let mark = packed.next()?;
     let mut out = Vec::new();
     while let Some(x) = packed.next() {
+        if out.len() > most {
+            return None;
+        }
         match (x == mark).then(|| packed.next()) {
             None => out.push(x),
             Some(count) => match count? {
@@ -238,9 +254,14 @@ fn sfnt(b: &[u8], pushes: &[u8], code: &[u8]) -> Option<Vec<u8>> {
     let count = Reader(b.get(4..)?).i16()? as u16 as usize;
     let mut tables: Vec<([u8; 4], Vec<u8>)> = Vec::new();
     let mut glyphs_at = None;
+    // Tables don't share data: a damaged directory can't make the font any bigger than what's there.
+    let mut left = b.len();
     for e in b.get(12..12 + 16 * count)?.chunks(16) {
         let int = |at: usize| u32::from_be_bytes([e[at], e[at + 1], e[at + 2], e[at + 3]]) as usize;
         let data = b.get(int(8)..int(8).checked_add(int(12))?)?;
+        if e[..4] != *b"glyf" {
+            left = left.checked_sub(data.len())?;
+        }
         match &e[..4] {
             // Device widths for old screens are packed in a way of their own; nothing here uses them.
             b"loca" | b"hdmx" | b"VDMX" => {}
@@ -354,15 +375,18 @@ fn glyph(streams: &mut [Reader; 3], out: &mut Vec<u8>) -> Option<()> {
     let mut last = 0;
     for _ in 0..contours {
         last += r.count()?;
+        if last > 0xFFFF {
+            return None;
+        }
         put(out, last as i32);
     }
     let kinds = r.take(last + 1)?;
     let (mut flags, mut xs, mut ys) = (Vec::with_capacity(kinds.len()), Vec::new(), Vec::new());
-    let (mut x, mut y) = (0, 0);
+    let (mut x, mut y) = (0i32, 0i32);
     let mut extent = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
     for kind in kinds {
         let (dx, dy) = step(kind & 0x7F, r)?;
-        (x, y) = (x + dx, y + dy);
+        (x, y) = (x.wrapping_add(dx), y.wrapping_add(dy));
         extent = [extent[0].min(x), extent[1].min(y), extent[2].max(x), extent[3].max(y)];
         let mut flag = u8::from(kind & 0x80 == 0);
         for (d, short, same, to) in [(dx, 0x2, 0x10, &mut xs), (dy, 0x4, 0x20, &mut ys)] {

@@ -1132,9 +1132,8 @@ fn embedded_odttf_font_deobfuscation() {
         0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
         0x00,
     ];
-    // Synthetic SFNT header (\x00\x01\x00\x00 ...) obfuscated per OOXML §17.8.1.
-    let mut plain = vec![0u8, 1, 0, 0, 0, 12, 0, 128, 0, 3, 0, 64];
-    plain.extend_from_slice(&[0x5Au8; 52]);
+    // A font obfuscated per OOXML §17.8.1.
+    let plain = include_bytes!("../../../assets/fonts/Caladea-Regular.ttf").to_vec();
     let mut obf = plain.clone();
     for i in 0..32 {
         obf[i] ^= key[15 - (i % 16)];
