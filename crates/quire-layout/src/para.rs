@@ -68,6 +68,8 @@ pub struct ParaGeom {
     pub tab_over_margin: bool,
     /// Punctuation of justified lines can be squeezed (`w:characterSpacingControl`).
     pub compress_punctuation: bool,
+    /// Neighbouring full-width punctuation closes up in kerned text (no `w:noPunctuationKerning`).
+    pub kern_punctuation: bool,
     /// `w:balanceSingleByteDoubleByteWidth`: spaces are squeezed to a quarter of an em whatever the font.
     pub balance: bool,
     /// Whether the document's own font for East Asian text is a Chinese or Japanese one: its lines
@@ -165,6 +167,7 @@ impl ParaGeom {
             tab_over_margin: settings.tab_over_margin || legacy,
             tabs_run_on: legacy,
             compress_punctuation: settings.compress_punctuation,
+            kern_punctuation: !settings.no_punctuation_kerning,
             balance: settings.balance_double_byte,
             east_asian: true,
             in_cell: false,
@@ -743,9 +746,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     };
     let mut advs: Vec<f32> = (0..n).map(advance).collect();
     let punct: Vec<Punct> = (0..n).map(|k| Punct::of(&shaped, k)).collect();
-    // Neighbouring full-width punctuation closes up where both have room (measured in Word).
-    for k in 1..n {
-        if punct[k - 1].closes_up(punct[k]) {
+    // Neighbouring full-width punctuation closes up where both have room, if both are kerned and the
+    // document's own font for East Asian text is one (measured in Word).
+    let kerned = |k: usize| shaped.styles[cl[k].style as usize].kern;
+    for k in 1..if geom.kern_punctuation && geom.east_asian { n } else { 0 } {
+        if punct[k - 1].closes_up(punct[k]) && kerned(k - 1) && kerned(k) {
             advs[k - 1] -= advance(k - 1) / 2.0;
         }
     }

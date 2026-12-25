@@ -25,7 +25,7 @@ fn paragraph(text: &str, align: Align, extra: i32, compress: bool, hang: bool) -
         extra: (!hang).then(|| "<w:overflowPunct w:val=\"0\"/>".into()),
         ..Default::default()
     };
-    let mut p = Paragraph::new(text, Arc::new(font("Yu Mincho")));
+    let mut p = Paragraph::new(text, Arc::new(CharProps { kern: Some(2), ..font("Yu Mincho") }));
     p.props = props.into();
     doc.body = vec![Block::para(p)].into();
     doc

@@ -2238,6 +2238,12 @@ impl Ctx<'_> {
         }
         flush(&mut p, &mut buf, &cur);
         p.normalize_runs();
+        // Full-width marks never hang past the end of a line in a .doc, whatever it says, only Western
+        // ones do (measured in Word).
+        let extra = p.props.extra.as_deref().unwrap_or_default();
+        if p.text.contains(['、', '。', '，', '．', '」', '』', '）', '］', '｝', '】', '〕', '〉', '》', '〗', '〙', '〟']) && !extra.contains("<w:overflowPunct ") {
+            p.props.extra = Some(format!("{extra}<w:overflowPunct w:val=\"0\"/>").into());
+        }
         p
     }
 
@@ -2891,7 +2897,8 @@ fn read_dop(dop: &[u8]) -> Settings {
     st.do_not_expand_shift_return = copts60 & 1 << 13 == 0;
     st.ul_trail_space = copts60 & 1 << 14 == 0;
     st.balance_double_byte = copts60 & 1 << 15 == 0;
-    // iJustification in DOPTYPOGRAPHY.
+    // fKerningPunct and iJustification in DOPTYPOGRAPHY.
+    st.no_punctuation_kerning = dop.len() < 92 || u16_at(dop, 90) & 1 == 0;
     st.compress_punctuation = dop.len() >= 92 && u16_at(dop, 90) >> 1 & 3 != 0;
     // iGutterPos: the gutter is at the top of the page rather than its side.
     st.gutter_at_top = u16_at(dop, 82) & 1 << 15 != 0;

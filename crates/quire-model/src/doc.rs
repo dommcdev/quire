@@ -2028,6 +2028,8 @@ pub struct Settings {
     /// `w:characterSpacingControl` other than `doNotCompress`: East Asian punctuation in justified
     /// text gives up some of its room for another character on the line.
     pub compress_punctuation: bool,
+    /// `w:noPunctuationKerning`: neighbouring East Asian punctuation keeps its room in kerned text too.
+    pub no_punctuation_kerning: bool,
     /// `w:compat/w:doNotUseIndentAsNumberingTabStop`: a list label's tab skips the hanging indent.
     pub no_indent_number_tab: bool,
     /// `w:compat/w:allowSpaceOfSameStyleInTable`: contextual spacing does nothing in tables.

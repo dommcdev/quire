@@ -74,6 +74,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
             settings.default_tab = e.int("w:val").map_or(720, |v| v as u16 as i32);
         }
         settings.compress_punctuation = x.child("w:characterSpacingControl").and_then(|e| e.val()).is_some_and(|v| v.starts_with("compress"));
+        settings.no_punctuation_kerning = x.child("w:noPunctuationKerning").is_some_and(|e| e.on());
         settings.even_and_odd_headers = x.child("w:evenAndOddHeaders").is_some_and(|e| e.on());
         settings.mirror_margins = x.child("w:mirrorMargins").is_some_and(|e| e.on());
         settings.gutter_at_top = x.child("w:gutterAtTop").is_some_and(|e| e.on());
