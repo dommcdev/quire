@@ -22,14 +22,14 @@ fn columns(mode: u8, width: TblWidth, cells: Vec<(CellProps, Paragraph)>) -> Vec
 
 #[test]
 fn lines_and_tables_stop_at_22_inches_with_the_margins_of_cells() {
-    // In percent of the text and its margins a table before Word 2013 may outgrow the text.
-    for (mode, expected) in [(12, 176.18), (14, 176.18), (15, 57.96)] {
+    let (page, wider) = (TblWidth { w: 5000, kind: WidthType::Pct }, TblWidth { w: 12000, kind: WidthType::Dxa });
+    for (mode, width, expected) in [(12, page, 59.16), (14, page, 59.16), (15, page, 57.96), (12, wider, 176.18), (14, wider, 176.18), (15, wider, 176.19)] {
         let text = |n: usize| {
             let run = Arc::new(CharProps { fonts: Fonts::all("Arial"), size: Some(16), ..Default::default() });
             let props = CellProps { extra: Some("<w:noWrap/>".into()), ..Default::default() };
             (props, Paragraph::new(&"wordy ".repeat(n / 6 + 1)[..n], run))
         };
-        let w = columns(mode, TblWidth { w: 5000, kind: WidthType::Pct }, vec![text(47), text(599)]);
+        let w = columns(mode, width, vec![text(47), text(599)]);
         assert!((w[0] - expected).abs() < 0.12, "{mode}: {w:?}");
     }
 }
