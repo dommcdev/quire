@@ -1040,6 +1040,8 @@ struct Restart {
 struct Balance {
     page: usize,
     height: f32,
+    /// How high its columns were together when the text went on to the next page.
+    placed: f32,
     /// The page's footnotes, if they have their room before the text, and that room.
     notes: Vec<u32>,
     notes_h: f32,
@@ -3452,6 +3454,9 @@ impl<'a> Paginator<'a> {
             self.pending_after = 0.0;
         } else {
             self.overflowed = true;
+            if let Some(b) = self.balanced.as_mut().filter(|b| b.page == self.out.pages.len()) {
+                b.placed = self.filled.0;
+            }
             self.new_page(eng, explicit);
         }
     }
@@ -3460,6 +3465,14 @@ impl<'a> Paginator<'a> {
     /// proportional leading too.
     fn fit_height(&self, line: &crate::LineBox) -> f32 {
         if self.balance.is_some() { line.height } else { line.fit_height() }
+    }
+
+    /// Whether text wraps around something in the column from `y0` to `y1`, like a page number's frame
+    /// reaching up from the footer. Before Word 2013 there's no widow or orphan control when that's
+    /// where the lines before and after a page break are or would be (measured in Word).
+    fn blocked(&self, y0: f32, y1: f32) -> bool {
+        let (x0, x1) = (self.col_x, self.col_x + self.col_w);
+        legacy(self.doc) && self.excl.iter().any(|e| e.y0 < y1.min(self.bottom) && e.y1 > y0 && e.x0 < x1 && e.x1 > x0)
     }
 
     /// Whether what's placed in the column so far passes its bottom.
@@ -3956,12 +3969,13 @@ impl<'a> Paginator<'a> {
             && !self.footnotes.is_empty() && (from.block..end).all(|i| matches!(self.doc.body[i], Block::Para(_)));
         let (notes, notes_h) = if apart { (self.footnotes.clone(), self.footnote_h) } else { (Vec::new(), 0.0) };
         let (mut lo, mut hi) = (0.0f32, (full_bottom - self.footnote_h - top).max(1.0));
-        let most = hi;
         // Before Word 2013 the columns are at least as high as if all spacing were spread over them
         // evenly, and what follows starts there, whatever the last space after, unless there are
         // column breaks (measured in Word).
         let breaks = |b: &Block| matches!(b, Block::Para(p) if p.text.contains(COLUMN_BREAK));
         let ours = |it: &Item| matches!(it, Item::Para(p) if p.path.first().is_some_and(|&b| (from.block..end).contains(&(b as usize))));
+        // The room its lines leave for floats, which isn't theirs.
+        let gaps = |p: &Page| -> f32 { p.items.iter().map(|it| if let Item::Para(p) = it && ours(it) { p.layout.lines[p.lines.start as usize..p.lines.end as usize].iter().map(|l| l.gap).sum() } else { 0.0 }).sum() };
         let spread = |s: &mut Self| {
             s.fill_column();
             let lines = |it: &Item| match it {
@@ -3969,15 +3983,13 @@ impl<'a> Paginator<'a> {
                 _ => 0,
             };
             let lines: usize = s.out.pages.last().map_or(0, |p| p.items.iter().map(lines).sum());
-            s.filled.0 / lines.clamp(1, s.cols.len()) as f32
+            (s.filled.0 - s.out.pages.last().map_or(0.0, &gaps)) / lines.clamp(1, s.cols.len()) as f32
         };
         let old = legacy(self.doc) && self.footnotes.is_empty() && !self.doc.body[from.block..end].iter().any(breaks);
-        // The height of the last line.
-        let line = self.out.pages.last().and_then(|p| p.items.iter().rev().filter(|it| ours(it)).find_map(|it| if let Item::Para(p) = it { p.layout.lines[p.lines.start as usize..p.lines.end as usize].last() } else { None })).map_or(0.0, |l| l.height);
         let even = old.then(|| spread(self));
         let mut even = even.filter(|&h| h < hi);
         let mut place = |s: &mut Self, height: f32| {
-            s.balanced = Some(Balance { page, height, notes: notes.clone(), notes_h });
+            s.balanced = Some(Balance { page, height, placed: 0.0, notes: notes.clone(), notes_h });
             restart(s, counter);
             s.place_range(eng, from.block..end, counter);
             s.out.pages.len() == page && !s.overflowed && !s.runs_over()
@@ -3992,9 +4004,18 @@ impl<'a> Paginator<'a> {
             place(self, high + 0.5);
             even = Some(spread(self)).filter(|&h| h < hi);
         }
-        even = even.filter(|&h| place(self, h));
-        if let Some(h) = even {
-            (lo, hi) = (h, h);
+        // Where the text doesn't fit so, the columns grow by the average height of the lines that did until it
+        // does (measured in Word).
+        let (mut tried, mut placed) = (even, false);
+        while let Some(h) = tried {
+            if place(self, h) {
+                even = even.filter(|&e| e == h);
+                (lo, hi, placed) = (h, h, true);
+                break;
+            }
+            let height = self.balanced.as_ref().map_or(0.0, |b| b.placed) - gaps(&self.out.pages[page - 1]);
+            let lines: usize = self.out.pages[page - 1].items.iter().map(|it| if let Item::Para(p) = it && ours(it) { p.lines.len() } else { 0 }).sum();
+            tried = Some(h + (height / lines.max(1) as f32).max(1.0)).filter(|&h| h < hi);
         }
         for _ in 0..11 {
             if lo == hi {
@@ -4003,12 +4024,9 @@ impl<'a> Paginator<'a> {
             let mid = (lo + hi) / 2.0;
             if place(self, mid) { hi = mid } else { lo = mid }
         }
-        // When the text doesn't fit so, Word doesn't look for the least height that will do: it stops up to
-        // some lines above it, by steps that aren't known. This tells most of what was measured.
-        if old && even.is_none() {
-            hi = (hi + line * 0.2).min(most);
+        if !placed {
+            place(self, hi + 0.5);
         }
-        place(self, hi + 0.5);
         self.balanced = None;
         self.balance = None;
         self.bottom = full_bottom;
@@ -5367,7 +5385,8 @@ impl<'a> Paginator<'a> {
                     // Orphan control keeps two lines together, unless the first ends in a
                     // page or column break and the second goes on anyway.
                     let first_breaks = pl.lines.first().is_some_and(|l| l.page_break_after || l.column_break_after);
-                    let k = if g.widow_control && !first_breaks { n0.min(2) } else { 1 };
+                    let blocked = pl.lines.len() > 1 && self.blocked(self.y + before, self.y + before + pl.lines[0].height + pl.lines[1].height);
+                    let k = if g.widow_control && !first_breaks && !blocked { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
             let page_h = self.bottom - self.top;
@@ -5680,7 +5699,8 @@ impl<'a> Paginator<'a> {
             }
             // Widow and orphan control.
             let broke_on_char = end > start && (pl.lines[end - 1].page_break_after || pl.lines[end - 1].column_break_after);
-            if end < n && g.widow_control && !broke_on_char && n >= 2 {
+            let blocked = end < n && end > start && self.blocked(yy - pl.lines[end - 1].height, yy + pl.lines[end].height);
+            if end < n && g.widow_control && !broke_on_char && n >= 2 && !blocked {
                 // A first line that sent a note on to the next page keeps the second line with it
                 // when that one's text fits (and it has no notes of its own) rather than moving
                 // the paragraph (Word).

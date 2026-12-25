@@ -526,6 +526,8 @@ pub struct ImageAdjust {
     pub duotone: Option<[Rgb; 2]>,
     /// The colour behind the picture's transparent parts (a VML picture's fill).
     pub back: Option<Rgb>,
+    /// DrawingML fill behind the blip, with its direction in uncropped image coordinates.
+    pub background: Option<PictureBackground>,
     /// Turned clockwise (degrees) and mirrored about its centre (`a:xfrm` `rot`, `flipH`,
     /// `flipV`); drawn so, not part of the colour adjustments.
     pub rot: f32,
@@ -549,6 +551,26 @@ pub struct ImageAdjust {
     /// Where the pixels themselves are one layer of the picture's effects: which, the size of its
     /// box in points and its crop.
     pub layer: Option<(PictureLayer, [f32; 2], [f32; 4])>,
+}
+
+/// A solid or linear picture fill. Word's gradient editor supports up to ten stops.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureBackground {
+    pub direction: [f32; 3],
+    stops: [(f32, u32); 10],
+    count: usize,
+}
+
+impl PictureBackground {
+    pub fn new(direction: [f32; 3], colors: &[(f32, u32)]) -> Option<Self> {
+        let mut stops = [(0.0, 0); 10];
+        stops.get_mut(..colors.len())?.copy_from_slice(colors);
+        Some(Self { direction, stops, count: colors.len() })
+    }
+
+    pub fn stops(&self) -> &[(f32, u32)] {
+        &self.stops[..self.count]
+    }
 }
 
 /// What `pic:spPr` does to a picture's pixels.
@@ -619,7 +641,7 @@ impl ImageAdjust {
 
     /// Whether it changes the pixels (anything but transparency).
     pub fn recolors(&self) -> bool {
-        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.cut.is_some() || self.layer.is_some()
+        self.bright.abs() > 1e-4 || self.contrast.abs() > 1e-4 || self.gray || self.duotone.is_some() || self.back.is_some() || self.background.is_some() || self.cut.is_some() || self.layer.is_some()
     }
 
     /// Applies the adjustments to RGBA pixels; transparency only when `alpha`.
@@ -674,7 +696,7 @@ impl ImageAdjust {
     pub fn key(&self) -> String {
         let cut = self.cut.map(|c| (c, &self.shape));
         let layer = self.layer.map(|l| (l, self.effects, self.rot, self.flip_h, self.flip_v));
-        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}/{layer:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0))
+        format!("{:.3}/{:.3}/{:.3}/{}/{:?}/{:?}/{cut:?}/{layer:?}/{:?}", self.transparency, self.bright, self.contrast, self.gray, self.duotone.map(|d| [d[0].0, d[1].0]), self.back.map(|b| b.0), self.background)
     }
 }
 

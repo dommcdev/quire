@@ -633,7 +633,7 @@ struct NestedField {
 /// Whether Word sets a new result of this field like its instruction: it works the field out again
 /// when it prints, and nothing (`\* MERGEFORMAT`) says to keep the formatting of the last result
 /// (measured in Word). A `REF` has the formatting of what it refers to.
-fn formats_by_instr(instr: &str) -> bool {
+pub(crate) fn formats_by_instr(instr: &str) -> bool {
     let instr = instr.trim().to_ascii_uppercase();
     let cmd = instr.split_whitespace().next().unwrap_or("");
     matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF") && !instr.contains("MERGEFORMAT")
@@ -3699,6 +3699,27 @@ impl Reader<'_> {
                 adjust.flip_h = xf.attr("flipH").is_some_and(|v| v == "1" || v == "true");
                 adjust.flip_v = xf.attr("flipV").is_some_and(|v| v == "1" || v == "true");
             }
+            // Word paints the picture's own fill under the blip (including for inline pictures).
+            let fill = if let Some(g) = sp_pr.child("a:gradFill") {
+                match dml_gradient(g, &|gs| self.dml_color(gs, None)) {
+                    (gradient, None) => gradient,
+                    _ => None,
+                }
+            } else {
+                sp_pr.child("a:solidFill").and_then(|f| self.dml_color(f, None))
+                    .map(|c| LinearGradient { angle: 0.0, stops: vec![(0.0, c)] })
+            };
+            adjust.background = fill.and_then(|g| {
+                let (sin, cos) = g.angle.to_radians().sin_cos();
+                let scaled = sp_pr.child("a:gradFill").and_then(|g| g.child("a:lin")).is_some_and(|l| matches!(l.attr("scaled"), Some("1" | "true")));
+                let (x, y) = if scaled { (cos, sin) } else { (cos * cx as f32, sin * cy as f32) };
+                let len = (x.abs() + y.abs()).max(f32::EPSILON);
+                let [l, t, r, b] = crop;
+                let dx = x / len / (1.0 - l - r).max(0.001);
+                let dy = y / len / (1.0 - t - b).max(0.001);
+                let start = (-x.min(0.0) - y.min(0.0)) / len - dx * l - dy * t;
+                PictureBackground::new([dx, dy, start], &g.stops)
+            });
             adjust.shape = PictureShape::new(Self::dml_geom(Some(sp_pr)));
             adjust.on_side = self.turns && on_side(adjust.rot);
             adjust.shadow = sp_pr.child("a:effectLst").and_then(|l| self.dml_outer_shadow(l, None));
