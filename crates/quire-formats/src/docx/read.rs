@@ -3906,6 +3906,12 @@ impl Reader<'_> {
             (a.bright, a.contrast) = (pct(l, "bright"), pct(l, "contrast"));
         }
         a.gray = blip.child("a:grayscl").is_some();
+        a.color_change = blip.child("a:clrChange").and_then(|change| {
+            let from = self.dml_color(change.child("a:clrFrom")?, None)?;
+            let to = self.dml_color(change.child("a:clrTo")?, None)?;
+            let use_alpha = !matches!(change.attr("useA"), Some("0" | "false" | "off"));
+            Some((from, to, use_alpha))
+        });
         if let Some(d) = blip.child("a:duotone") {
             let cs: Vec<u32> = d
                 .elements()
