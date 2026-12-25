@@ -2766,13 +2766,17 @@ fn layout_unpaged_pass(
                 let f = tl.float.as_ref().expect("float");
                 let tw = tl.edges.last().copied().unwrap_or(0.0);
                 let th: f32 = tl.rows.iter().map(|r| r.height).sum();
+                // Its edges go by the cell's text, or for the page by the cell's own edges, and it ends within
+                // the cell, or else starts at its left edge (measured in Word).
+                let (ml, cw) = cell.unwrap_or((0.0, width));
+                let (lo, hi) = if f.h_anchor == AnchorRel::Page { (-ml, cw - ml) } else { (0.0, width) };
                 let x = match f.x_align.map(|al| al.on_page(fr.even)) {
-                    Some(PosAlign::Start) => 0.0,
-                    Some(PosAlign::Center) => (width - tw) / 2.0,
-                    Some(_) => width - tw,
-                    // (Not left of the cell's text: measured in Word.)
-                    None => pt(f.x).max(0.0),
-                } + tl.float_shift;
+                    Some(PosAlign::Start) => lo,
+                    Some(PosAlign::Center) => (lo + hi - tw) / 2.0,
+                    Some(_) => hi - tw,
+                    None => lo + pt(f.x),
+                };
+                let x = if tl.rtl { x + tl.float_shift } else { x.min(cw - ml - tw).max(-ml) };
                 let y0 = if f.v_anchor == AnchorRel::Paragraph { y } else { 0.0 } + match f.y_align {
                     Some(_) => 0.0,
                     None => pt(f.y),
