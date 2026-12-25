@@ -1376,7 +1376,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let mut obj_h = 0.0f32;
         let mut obj_desc = 0.0f32;
         // Word: spaces, tabs and breaks don't size a line that has anything else on it; a line
-        // of only whitespace takes its largest space or break (tabs never count), except a
+        // of only whitespace takes its manual break’s size (tabs never count), except a
         // paragraph's last line, which takes the paragraph mark's size.
         let (mut ws_asc, mut ws_desc) = (0.0f32, 0.0f32);
         let mut has_content = false;
@@ -1411,7 +1411,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             line_end = if space || matches!(c.kind, Kind::Space | Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) { c.ascent + c.descent } else { 0.0 };
             blanks = blanks.max(line_end);
             match c.kind {
-                _ if space || matches!(c.kind, Kind::Space | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) => {
+                // Even larger spaces before the break contribute no height (measured in Word).
+                Kind::LineBreak => {
+                    (ws_asc, ws_desc) = (c.ascent, c.descent);
+                    continue;
+                }
+                _ if space || matches!(c.kind, Kind::Space | Kind::PageBreak | Kind::ColumnBreak) => {
                     ws_asc = ws_asc.max(c.ascent);
                     ws_desc = ws_desc.max(c.descent);
                     continue;
