@@ -988,7 +988,9 @@ impl MathCx<'_> {
                 let display = !self.inline && size >= self.base.size;
                 // A nested stack steps down to script size even in a display; a barred fraction keeps full-size arguments.
                 let fs = if (display && !(self.nested && kind == "noBar")) || matches!(kind, "lin" | "skw") { size } else { script };
-                let nested = std::mem::replace(&mut self.nested, true);
+                // (A linear one is no smaller for what's in it.)
+                let nested = self.nested;
+                self.nested |= kind != "lin";
                 let num = self.sub(n, "m:num", fs);
                 let den = self.cramped_sub(n, "m:den", fs);
                 self.nested = nested;
@@ -1053,8 +1055,10 @@ impl MathCx<'_> {
                 let pr = n.child("m:naryPr");
                 let chr = pr.and_then(|p| p.val("m:chr")).unwrap_or("∫").to_owned();
                 let integral = matches!(chr.as_str(), "∫" | "∬" | "∭" | "∮" | "∯" | "∰");
-                // In a line of text Word sets limits beside the operator whatever `m:limLoc` says.
-                let lim_loc = if self.inline { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
+                // In a line of text, a fraction or a script Word sets a small operator with its limits
+                // beside it, whatever `m:limLoc` says.
+                let compact = self.inline || self.nested || size < self.base.size;
+                let lim_loc = if compact { "subSup" } else { pr.and_then(|p| p.val("m:limLoc")).unwrap_or(if integral { "subSup" } else { "undOvr" }) };
                 let hide_sub = pr.and_then(|p| p.val("m:subHide")).is_some_and(|v| v == "1" || v == "on");
                 let hide_sup = pr.and_then(|p| p.val("m:supHide")).is_some_and(|v| v == "1" || v == "on");
                 let grow = pr.and_then(|p| p.val("m:grow")).is_some_and(|v| matches!(v, "1" | "on" | "true"));
@@ -1066,7 +1070,7 @@ impl MathCx<'_> {
                 // sizes its font has that covers it, to a tenth, around the axis (measured in Word).
                 let (e_asc, e_desc) = self.ink(&e);
                 let need = if grow { (e_asc / size - AXIS).max(e_desc / size + AXIS) * 2.0 * 0.901 } else { 0.0 };
-                let least = if self.inline { 0 } else { 2 };
+                let least = if compact { 0 } else { 2 };
                 let last = sizes.len() - 1;
                 let step = (least..last).find(|&i| sizes[i].asc + sizes[i].desc >= need).unwrap_or(last);
                 let OperatorSize { asc: op_asc, desc: op_desc, sub_x, sup_x } = sizes[step];
@@ -1082,7 +1086,7 @@ impl MathCx<'_> {
                 let oy = self.text_ink(&chr, &st).map_or(0.0, |ink| (ink.y_min + ink.y_max) * 0.5 - (op_asc - op_desc) * 0.5);
                 let mut op = MathBox { w: sup_x, asc: op_asc, desc: op_desc, ..Default::default() };
                 op.parts.push((0.0, 0.0, Piece::Text(chr.as_str().into(), st)));
-                let empty_operand = !self.inline && e.w == 0.0 && lim_loc == "undOvr";
+                let empty_operand = !self.inline && e.w == 0.0 && (compact || lim_loc == "undOvr");
                 let mut b = MathBox::default();
                 if lim_loc == "undOvr" {
                     let (sup_asc, sup_desc) = self.ink(&sup);
@@ -1140,7 +1144,7 @@ impl MathCx<'_> {
                 // The sum and empty operand together span 28.94 pt at 12 pt.
                 let e_gap = if empty_operand {
                     size * (28.94 - 15.9) / 12.0
-                } else if !self.inline && lim_loc == "subSup" && !(hide_sup && hide_sub) {
+                } else if !compact && lim_loc == "subSup" && !(hide_sup && hide_sub) {
                     size * 0.01
                 } else {
                     size / 6.0
