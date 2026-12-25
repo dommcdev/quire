@@ -636,7 +636,7 @@ struct NestedField {
 pub(crate) fn formats_by_instr(instr: &str) -> bool {
     let instr = instr.trim().to_ascii_uppercase();
     let cmd = instr.split_whitespace().next().unwrap_or("");
-    matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF") && !instr.contains("MERGEFORMAT")
+    matches!(cmd, "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF" | "NOTEREF" | "STYLEREF" | "SEQ" | "DATE" | "TIME" | "IF" | "FORMCHECKBOX") && !instr.contains("MERGEFORMAT")
 }
 
 impl NestedField {
