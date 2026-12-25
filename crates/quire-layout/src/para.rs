@@ -510,8 +510,19 @@ struct Clear {
 
 /// [`line_spans`] of a line that also goes below `below`. That tries a line's centre against wrap
 /// polygons; Word goes by all of its text (measured), so they're moved and grown for that here.
-fn spans_below(bands: &[Band], top: f32, below: f32, clear: Clear, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
-    let skip = (below - top).max(0.0);
+#[allow(clippy::too_many_arguments)]
+fn spans_below(bands: &[Band], legacy: bool, top: f32, below: f32, clear: Clear, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+    let mut skip = (below - top).max(0.0);
+    // Before Word 2013 a line beside two successive floating tables clears the upper
+    // one when the lower one narrows the gap to their left (measured in Word).
+    if legacy && bands.len() > 1 {
+        let y = top + skip;
+        for a in bands.iter().filter(|a| !a.poly && a.left < hi && a.top <= y && a.bottom > y && a.bottom < y + clear.line) {
+            if bands.iter().any(|b| !b.poly && b.top >= a.bottom && b.top < y + clear.line && b.left > lo && b.left < a.left && a.left < b.right) {
+                skip = skip.max(a.bottom - top);
+            }
+        }
+    }
     let h = clear.line;
     let grown: Vec<Band>;
     let bands = if bands.iter().any(|b| b.poly) {
@@ -831,7 +842,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else if bands.is_empty() {
             (0.0, vec![(lo, full_right)])
         } else {
-            spans_below(bands, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo, full_right, need)
+            spans_below(bands, geom.legacy, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo, full_right, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
@@ -1563,7 +1574,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let full = Clear { line: height + after, text: clear.text + after, ..clear };
         let full = if after > 0.0 { full } else { clear };
         if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
-            let (gap2, spans2) = spans_below(bands, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo, full_right, need);
+            let (gap2, spans2) = spans_below(bands, geom.legacy, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo, full_right, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
                 // Undo justification and tab widths even when only the line height changed.
                 // Recompute just this line instead of copying the remaining paragraph on every line.
@@ -1628,7 +1639,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
                     let h = h + wrap_after;
-                    spans_below(bands, top, below, Clear { line: h, above: 0.0, text: h, step: h }, lo, full_right, 0.0).0
+                    spans_below(bands, geom.legacy, top, below, Clear { line: h, above: 0.0, text: h, step: h }, lo, full_right, 0.0).0
                 } else {
                     (below - top).max(0.0)
                 };
