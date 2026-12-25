@@ -5977,10 +5977,22 @@ impl<'a> Paginator<'a> {
                                 .clone();
                             let text: Arc<str> = num.to_string().into();
                             let w = eng.shaper.measure(&text, &style);
-                            // A line pushed right by a wrapped float takes its number along (Word).
-                            let indent = pl.geom.left + if li == pl.lead { pl.geom.first } else { 0.0 };
-                            let pushed = if li == pl.lead && pl.label.is_some() { 0.0 } else { (pl.lines[li].left - indent).max(0.0) };
-                            let lx = (self.col_x + if pushed > 0.5 { pushed + indent } else { 0.0 } - dist - w).max(0.0);
+                            // A line right of a wrapped float has its number beside the float, others at
+                            // the margin, whatever their alignment and indents, as do all lines of
+                            // right-to-left paragraphs (measured in Word, modes 11, 14 and 15).
+                            let l = &pl.lines[li];
+                            let (from, to) = (oy + l.top + l.gap, oy + l.top + l.height);
+                            // (Also where an indent clears the float.)
+                            let cleared = || {
+                                let on_line = self.excl.iter().filter(|e| !e.poly && e.y0 < to - 0.01 && e.wrap_bottom() > from + 0.01);
+                                on_line.map(|e| e.x1 - self.col_x).filter(|&x| x <= l.left + 0.01).fold(0.0, f32::max)
+                            };
+                            let edge = match l.beside.iter().find(|s| s.1 >= l.left) {
+                                _ if pl.geom.bidi => 0.0,
+                                Some(s) if s.0.is_finite() => s.0,
+                                _ => cleared(),
+                            };
+                            let lx = (self.col_x + edge - dist - w).max(0.0);
                             let baseline = oy + pl.lines[li].top + pl.lines[li].baseline;
                             self.push(Item::Label { x: lx, baseline, text, style });
                         }
