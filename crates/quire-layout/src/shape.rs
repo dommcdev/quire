@@ -956,9 +956,18 @@ impl Shaper {
                 Inline::Field(f) if crate::fields::is_checkbox(f) && f.form.is_none() => ObjBox::Math { w: 0.0, asc: 0.0, desc: 0.0, parts: Arc::default(), display: None },
                 Inline::Field(f) if crate::fields::is_checkbox(f) => {
                     let mut st = styles[style_at as usize].clone();
-                    let (size, w, parts) = crate::fields::checkbox_box(f.form.as_deref().unwrap_or(""), st.size);
+                    let form = f.form.as_deref().unwrap_or("");
+                    let size = crate::fields::checkbox_size(form, st.size);
+                    let underline = (st.underline == Underline::Single).then(|| self.style_metrics(&st));
                     (st.size, st.line_size) = (size, st.line_size * size / st.size);
                     let (asc, desc) = self.mark_metrics(&st);
+                    let w = asc + desc;
+                    let mut parts = crate::fields::checkbox_parts(form, w, desc);
+                    parts.insert(0, (0.0, 0.0, crate::math::Piece::Ink(st.color)));
+                    if let Some((_, _, pos, thickness, _)) = underline {
+                        parts.push((0.0, 0.0, crate::math::Piece::Ink(st.underline_color.unwrap_or(st.color))));
+                        parts.push((0.0, -pos, crate::math::Piece::Rule(w, thickness)));
+                    }
                     ObjBox::Math { w, asc, desc, parts: Arc::new(parts), display: None }
                 }
                 Inline::Field(f) => {
