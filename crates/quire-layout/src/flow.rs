@@ -2164,6 +2164,16 @@ pub(crate) fn drawing_item(eng: &mut Engine, doc: &Document, d: &Arc<Drawing>, x
         let sides = (past && turned).then(|| {
             if down && !part.effects.lines_rightwards { [px + ins[0], px + pw + 2000.0] } else { [px - 2000.0, px + pw - ins[2]] }
         });
+        // A wide table keeps its width and alignment. Word clips it at the outer box,
+        // even with text insets; before mode 15 it allows one extra pixel on each side.
+        let sides = if rot == 0.0 && !turned && blocks.iter().any(|b| {
+            matches!(b, Block::Table(t) if t.props.width.kind == WidthType::Dxa && units::twips_to_pt(t.props.width.w) > pw)
+        }) {
+            let extra = if legacy(doc) { 0.75 } else { 0.0 };
+            Some([px - extra, px + pw + extra])
+        } else {
+            sides
+        };
         text.push(ShapeText { items, cx, cy, rot, scale: [1.0, 1.0], clip: false, bottom, sides });
     }
     eng.shaper.ink = ink;
