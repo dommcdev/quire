@@ -864,6 +864,12 @@ impl Shaper {
                         (ansi, size)
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
+                    } else if rtl && ch == OBJ
+                        && let Some(Inline::Field(f)) = para.object_index(r.start + ci).and_then(|i| para.objects.get(i))
+                        && matches!(f.kind, FieldKind::Page | FieldKind::NumPages)
+                    {
+                        // Page numbers take the Latin face and complex-script size like literal digits.
+                        (latin, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
                         complex.unwrap_or_else(|| (times.filter(|_| lacked.contains(&ch)).unwrap_or(latin), size))
                     } else if let Some(times) = times.filter(|_| lacked.contains(&ch)) {

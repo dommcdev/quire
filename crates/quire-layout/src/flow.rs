@@ -5902,7 +5902,9 @@ impl<'a> Paginator<'a> {
                 // the space after it (measured in Word).
                 let above_notes = doc.settings.compat_mode >= 15 && end + 1 == n && self.footnote_h + notes_h + extra > 0.0;
                 let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
-                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + EPS && (self.footnote_defer.is_empty() || self.at_top);
+                // An exact fit stays, but even a 0.002 pt overrun can move the line to the
+                // next page (measured with a Calibri footer). Allow only float rounding here.
+                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + 0.001 && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first
