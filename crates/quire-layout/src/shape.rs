@@ -814,6 +814,17 @@ impl Shaper {
                 let emojis = emoji.iter().any(|e| e.start < r.end && e.end > r.start).then(|| {
                     intern(DrawStyle { family: self.fonts.resolve("DejaVu Sans"), metrics: Some("segoe ui emoji"), ..st.clone() })
                 });
+                // Non-ASCII letters and signs can have a Japanese or Chinese hAnsi face of
+                // their own, distinct from both ascii and eastAsia (measured in Word).
+                let ansi = if cs_st.is_none() && c.fonts.h_ansi != c.fonts.ascii
+                    && let Some(FontRef::Name(name)) = &c.fonts.h_ansi
+                    && !para.text[r.clone()].is_ascii()
+                    && crate::metric_override::is_east_asian_font(&crate::metric_override::english_name(name).to_ascii_lowercase())
+                {
+                    let mut props = run.props.as_ref().clone();
+                    props.fonts.ascii = c.fonts.h_ansi.clone();
+                    Some(intern(self.draw_style(doc, para_style, &props).0))
+                } else { None };
                 let latin = intern(st);
                 let complex = cs_st.map(|style| {
                     let size = style.size;
@@ -840,6 +851,8 @@ impl Shaper {
                         current
                     } else if east_asian(ch) {
                         east.unwrap_or((latin, size))
+                    } else if let Some(ansi) = ansi.filter(|_| !ch.is_ascii()) {
+                        (ansi, size)
                     } else if let Some(symbols) = symbols.filter(|_| symbol(ch)) {
                         (symbols, size)
                     } else if !remaining.first().is_some_and(|n| n.contains(&ci)) {
