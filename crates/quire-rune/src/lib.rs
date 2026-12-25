@@ -112,9 +112,9 @@ pub fn register_fonts(doc: &Document) {
     let mut set = REGISTERED.get_or_init(Default::default).lock().unwrap();
     for f in doc.embedded_fonts.iter() {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        f.data.hash(&mut h);
+        (&f.family, &f.data).hash(&mut h);
         if set.insert(h.finish()) {
-            let leaked: &'static [u8] = Box::leak(f.data.to_vec().into_boxed_slice());
+            let leaked: &'static [u8] = Box::leak(f.renamed().into_boxed_slice());
             rune::text::add_static_font(leaked);
         }
     }

@@ -15,7 +15,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use crate::Error;
+use crate::{Error, eot};
 use crate::officeart::{self, Blip};
 
 fn u8_at(b: &[u8], o: usize) -> u8 {
@@ -1078,6 +1078,13 @@ fn read_fonts(table: &[u8], fc: u32, lcb: u32) -> Vec<FontName> {
         o += 1 + len;
     }
     out
+}
+
+/// The fonts kept in the document (`SttbTtmbd`): where each one's data is, and which font it is.
+fn read_embedded_fonts(word: &[u8], table: &[u8], (fc, lcb): (u32, u32), fonts: &[FontName]) -> Vec<EmbeddedFont> {
+    let b = table.get(fc as usize..(fc as usize).saturating_add(lcb as usize)).unwrap_or(&[]);
+    let read = |e: &[u8]| Some(EmbeddedFont { family: fonts.get(u16_at(e, 4) as usize)?.name.as_str().into(), data: eot::font(word.get(u32_at(e, 0) as usize..)?)?.into() });
+    b.get(10..).unwrap_or(&[]).chunks_exact(12).take(u16_at(b, 2) as usize).filter_map(read).collect()
 }
 
 fn style_id(def: &StyleDef) -> String {
@@ -2999,6 +3006,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     doc.font_alts = Arc::new(font_table.iter().filter_map(|f| Some((f.name.as_str().into(), f.alt.as_deref()?.into()))).collect());
     doc.listed_fonts = Arc::new(font_table.iter().map(|f| ListedFont { name: f.name.as_str().into(), roman: f.roman, charset: f.charset }).collect());
     doc.font_signatures = Arc::new(font_table.iter().map(|f| (f.name.as_str().into(), f.signature)).collect());
+    doc.embedded_fonts = Arc::new(read_embedded_fonts(&word, &table, fc(61), &font_table));
     doc.settings = Arc::new(read_dop(table.get(fc_dop as usize..(fc_dop + lcb_dop) as usize).unwrap_or(&[])));
     // Styles.
     let mut default_chars = CharProps { size: Some(20), cs_size: Some(20), cs_bold: Some(false), cs_italic: Some(false), ..Default::default() };
