@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use quire_model::{Inline, Wrap, units};
+use quire_model::{units, Inline, Wrap};
 
 fn record(ty: u16, options: u16, body: &[u8]) -> Vec<u8> {
     let mut out = [options, ty].map(u16::to_le_bytes).concat();
@@ -12,7 +12,9 @@ fn record(ty: u16, options: u16, body: &[u8]) -> Vec<u8> {
 #[test]
 fn square_picture_wrap_includes_half_a_pixel() {
     // A picture frame without a stroke, 7 twips below its paragraph's top.
-    let mut table = [0u32, 2, 1, 0, 7, 2850, 2857].map(u32::to_le_bytes).concat();
+    let mut table = [0u32, 2, 1, 0, 7, 2850, 2857]
+        .map(u32::to_le_bytes)
+        .concat();
     table.extend([0x54, 0, 0, 0, 0, 0]);
     let drawings = table.len();
     let mut entry = vec![0; 36];
@@ -55,8 +57,7 @@ fn square_picture_wrap_includes_half_a_pixel() {
     };
     let a = image.anchor.as_ref().unwrap();
     assert_eq!(a.wrap, Wrap::Square);
-    // Word wraps the previous line at +7 twips, but not at +8. Text on the
-    // right starts 9.375 pt beyond the frame, including the default 9 pt gap.
+    // Word wraps the previous line at +7 twips, but not at +8.
     assert!(a.dist[0] > a.y && a.dist[0] < 8 * 635);
-    assert_eq!(a.dist[3], units::pt_to_emu(9.375));
+    assert_eq!(a.dist[0], units::pt_to_emu(0.375));
 }

@@ -1583,7 +1583,19 @@ impl Pictures<'_> {
     /// The floating picture anchored at `cp` (main document or header stories).
     fn floating(&self, cp: u32) -> Option<Image> {
         let (spa, shape) = self.spa(cp)?;
-        self.image(&spa, shape)
+        let mut image = self.image(&spa, shape)?;
+        // A square-wrapped body picture can reach back into the previous paragraph
+        // even with a positive offset. Word wraps at +7 twips but not +8: include
+        // half a pixel above the frame when that crosses the paragraph boundary.
+        if let Some(a) = &mut image.anchor
+            && self.spa_main.contains_key(&cp)
+            && shape.kind == 75 && shape.line.is_none() && shape.wrap_dist[1].is_none()
+            && a.wrap == Wrap::Square && a.rel_y == AnchorRel::Paragraph
+            && a.y > 0 && a.y < units::pt_to_emu(0.375)
+        {
+            a.dist[0] = units::pt_to_emu(0.375);
+        }
+        Some(image)
     }
 
     /// The picture that a shape of a group is, `spa` being its box.
@@ -1686,13 +1698,6 @@ impl Pictures<'_> {
                 Some(3) => AnchorRel::Line,
                 _ => AnchorRel::Margin,
             };
-        }
-        // Word leaves half a pixel (0.375 pt) beyond the picture and its outline
-        // when offset below the paragraph. At +7 twips the line above wraps, at +8 it doesn't.
-        if shape.kind == 75 && a.wrap == Wrap::Square && a.rel_y == AnchorRel::Paragraph && a.y > 0 && shape.wrap_dist == [None; 4] {
-            for d in &mut a.dist {
-                *d += units::pt_to_emu(0.375);
-            }
         }
         // Wrapped column anchors can escape the cell. Other binary anchor
         // types still use the cell-local coordinates from the FSPA.
