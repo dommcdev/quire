@@ -1,5 +1,5 @@
-//! A floating table in a cell starts no further left than the cell's text, and an empty last
-//! paragraph after it takes no room below it (measured in Word).
+//! A floating table in a cell starts by the cell's text and
+//! ends within the cell; an empty last paragraph after it takes no room below it (measured in Word).
 
 use std::sync::Arc;
 
@@ -40,5 +40,5 @@ fn cell(x: i32, last: &str) -> (i32, i32) {
 fn a_floating_table_stays_within_its_cell() {
     assert_eq!(cell(-108, ""), (0, 55));
     assert_eq!(cell(200, ""), (10, 55));
-    assert_eq!(cell(0, "after"), (0, 70));
+    assert_eq!(cell(0, "after"), (5, 70));
 }
