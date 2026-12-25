@@ -6,6 +6,7 @@ pub mod epub;
 pub mod html;
 pub mod odt;
 pub mod doc;
+mod eot;
 mod officeart;
 mod gdi_fonts;
 pub mod metafile;

@@ -8,7 +8,7 @@ use quire_model::numbering::*;
 use quire_model::style::*;
 use quire_model::*;
 
-use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_COMMENTS_EXTENSIBLE, REL_COMMENTS_IDS, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME};
+use super::{Package, Rel, REL_COMMENTS, REL_COMMENTS_EXT, REL_COMMENTS_EXTENSIBLE, REL_COMMENTS_IDS, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME, REL_WEB_SETTINGS};
 use crate::Error;
 use crate::xml::{self, El, Node};
 
@@ -193,6 +193,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         let name: Arc<str> = super::background::TILE.into();
         r.media.push(Media { name: name.clone(), mime: "image/png".into(), data: png.into() });
         settings.background_tile = Some((name, w, h));
+    }
+    if let Some(x) = r.target_of_type(REL_WEB_SETTINGS).and_then(|t| pkg.xml(&t)) {
+        let mut divs = Vec::new();
+        r.read_divs(x.child("w:divs"), None, &mut divs);
+        settings.divs = divs.into();
     }
     doc.settings = Arc::new(settings);
     if let Some(sp) = final_sect {
@@ -1505,6 +1510,17 @@ impl Reader<'_> {
             space: e.int("w:space").unwrap_or(0).clamp(0, 31) as u16,
             color: self.color(e, "w:color").unwrap_or(Color::Auto),
         })
+    }
+
+    fn read_divs(&self, list: Option<&El>, parent: Option<i64>, out: &mut Vec<Div>) {
+        for e in list.into_iter().flat_map(|l| l.children_named("w:div")) {
+            let Some(id) = e.int("w:id") else { continue };
+            let margins = ["w:marLeft", "w:marRight", "w:marTop", "w:marBottom"].map(|n| e.child(n).and_then(|m| m.int("w:val")).unwrap_or(0) as i32);
+            let on = |n: &str| e.child(n).is_some_and(|x| x.on());
+            let borders = e.child("w:divBdr").map(|b| self.borders(b)).unwrap_or_default();
+            out.push(Div { id, parent, margins, borders, quote: on("w:blockQuote"), body: on("w:bodyDiv") });
+            self.read_divs(e.child("w:divsChild"), Some(id), out);
+        }
     }
 
     fn borders(&self, e: &El) -> Borders {

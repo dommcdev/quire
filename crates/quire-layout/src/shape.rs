@@ -409,6 +409,8 @@ pub struct Shaped {
     pub clusters: Vec<Cluster>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
+    /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
+    pub(crate) blank_fields: Vec<u16>,
     /// Nothing but an embedded (OLE) object, and spaces after it.
     pub(crate) embedded: bool,
     /// The outlines of letters with soft effects, by where they start in the text, from their left
@@ -1567,6 +1569,23 @@ impl Shaper {
             }
             clusters = out;
         }
+        // Fields' spaces, which size a line as little as those of the text do. The en spaces of an
+        // unfilled text form field do size it (measured in Word).
+        let mut blank_fields = Vec::new();
+        let mut form = false;
+        for c in &clusters {
+            let Kind::Object(k) = c.kind else { continue };
+            if let Some(o) = para.objects.get(k as usize) {
+                let Inline::Field(f) = o else { continue };
+                form = crate::fields::is_text_input(f);
+            }
+            if let Some(ObjBox::Text { text, .. }) = objects.get(k as usize)
+                && !text.is_empty()
+                && text.chars().all(|c| matches!(c, ' ' | '\t' | '\u{2003}' | '\u{2005}') || c == '\u{2002}' && !form)
+            {
+                blank_fields.push(k);
+            }
+        }
         self.space_scripts(&text, &objects, &styles, &mut clusters);
         let bidi = text.contains(crate::bidi::MARKS) && doc.styles.resolve_para(&para.props, &doc.numbering).bidi == Some(true);
         let lang = |at: usize| langs[..langs.partition_point(|l| l.0 <= at)].last().and_then(|l| l.1.as_deref()).unwrap_or("");
@@ -1599,6 +1618,7 @@ impl Shaper {
             clusters,
             styles,
             objects,
+            blank_fields,
             outlines,
             mark_ascent,
             mark_descent,

@@ -787,9 +787,15 @@ pub enum BorderStyle {
     ThreeDEmboss,
     ThreeDEngrave,
     StarsShadowed,
+    Balloons3Colors,
 }
 
 impl BorderStyle {
+    /// Whether it's a row of pictures, which only pages have.
+    pub fn is_art(self) -> bool {
+        matches!(self, BorderStyle::StarsShadowed | BorderStyle::Balloons3Colors)
+    }
+
     pub fn parse(s: &str) -> BorderStyle {
         match s {
             "nil" | "none" => BorderStyle::None,
@@ -807,6 +813,7 @@ impl BorderStyle {
             "inset" => BorderStyle::Inset,
             "threeDEmboss" => BorderStyle::ThreeDEmboss,
             "starsShadowed" => BorderStyle::StarsShadowed,
+            "balloons3Colors" => BorderStyle::Balloons3Colors,
             "threeDEngrave" => BorderStyle::ThreeDEngrave,
             _ => BorderStyle::Single,
         }
@@ -830,6 +837,7 @@ impl BorderStyle {
             BorderStyle::Inset => "inset",
             BorderStyle::ThreeDEmboss => "threeDEmboss",
             BorderStyle::StarsShadowed => "starsShadowed",
+            BorderStyle::Balloons3Colors => "balloons3Colors",
             BorderStyle::ThreeDEngrave => "threeDEngrave",
         }
     }
@@ -850,8 +858,9 @@ impl Border {
     /// `nil`, which differs from `none` where borders are compared.
     pub const NIL: Border = Border { color: Color::Rgb(Rgb::BLACK), ..Border::NONE };
 
+    /// The room it takes.
     pub fn width_pt(&self) -> f32 {
-        if self.style == BorderStyle::StarsShadowed {
+        if self.style.is_art() {
             // Art borders are sized in points, not eighths of a point.
             self.size as f32
         } else if self.style == BorderStyle::None {
@@ -859,6 +868,12 @@ impl Border {
         } else {
             (self.size as f32 / 8.0).max(0.125)
         }
+    }
+
+    /// The same border as it's drawn around anything but a page: art is a plain line there, of
+    /// eighths of a point, at the left or top of its room (measured in Word).
+    pub fn off_page(self) -> Border {
+        if self.style.is_art() { Border { style: BorderStyle::Single, ..self } } else { self }
     }
 
     pub fn single(eighths: u16, color: Rgb) -> Border {
