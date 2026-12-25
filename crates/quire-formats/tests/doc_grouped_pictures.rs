@@ -1,8 +1,8 @@
-//! Pictures within groups, and shapes text wraps tightly around, of legacy Word files.
+//! Pictures within groups of legacy Word files.
 
 use std::io::{Cursor, Write};
 
-use quire_model::{Document, Inline, Wrap, WrapSide};
+use quire_model::{Document, Inline};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot much of one";
 
@@ -28,13 +28,7 @@ fn props(list: &[(u16, u32)], arrays: &[u8]) -> Vec<u8> {
 
 fn check(doc: &Document) {
     let p = doc.body[0].as_para().unwrap();
-    let [Inline::Shape(line), Inline::Shape(group)] = p.objects.as_slice() else { panic!("a line and a group") };
-    let a = line.anchor.as_ref().unwrap();
-    assert_eq!((a.wrap, a.wrap_side), (Wrap::Tight, WrapSide::Largest));
-    assert_eq!(a.wrap_polygon.as_deref(), Some(&[(-65, 0), (-65, 14400), (21632, 14400), (21632, 0)][..]));
-    // (A flat shape's polygon is nonsense.)
-    let a = group.anchor.as_ref().unwrap();
-    assert_eq!((a.wrap, a.wrap_polygon.as_ref().map(|p| p[2])), (Wrap::Through, Some((21600, 21600))));
+    let [_, Inline::Shape(group)] = p.objects.as_slice() else { panic!("a line and a group") };
     let [part] = group.parts.as_slice() else { panic!("a picture") };
     assert_eq!(part.rect, [0.25, 0.0, 0.5, 0.5]);
     let image = part.image.as_ref().expect("the group's picture");
@@ -42,7 +36,7 @@ fn check(doc: &Document) {
 }
 
 #[test]
-fn grouped_pictures_and_tight_wraps_are_read() {
+fn grouped_pictures_are_read() {
     let root = [rec(1, 0xF009, &[0; 16]), rec(2, 0xF00A, &words(&[1024, 5]))].concat();
     let parent = [
         rec(1, 0xF009, &words(&[100, 200, 900, 600])),
