@@ -1626,6 +1626,7 @@ impl Pictures<'_> {
     /// Where a floating shape sits, from its `FSPA` and the shape's own alignment options.
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
+        a.height = Anchor::drawing_height(a.relative_height() + 1 + shape.drawing_order);
         if matches!(a.wrap, Wrap::Tight | Wrap::Through) {
             // One without a polygon of its own keeps text clear of the outline too, of half as much below
             // (measured in Word).
@@ -1954,6 +1955,9 @@ fn read_drawings(word: &[u8], table: &[u8], fc: u32, lcb: u32) -> (Vec<Option<Bl
         }
         officeart::shapes(dg.body, &mut shapes);
         o += 1 + dg.size;
+    }
+    for (i, s) in shapes.iter_mut().enumerate() {
+        s.drawing_order = i as u32;
     }
     (bstore, shapes.into_iter().map(|s| (s.spid, s)).collect())
 }
