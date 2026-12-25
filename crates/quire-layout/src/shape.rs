@@ -1731,8 +1731,9 @@ impl Shaper {
                     }
                     for g in cl.glyphs() {
                         let adv = match over {
-                            // (Marks on a letter take no room. Lam and alef are one glyph.)
-                            Some(_) if g.advance == 0.0 && r.len() > 2 => 0.0,
+                            // Marks take no room. A mark on alef can be drawn with the lam-alef
+                            // glyph even when its cluster covers only the two bytes of lam.
+                            Some((_, pair)) if g.advance == 0.0 && (pair || r.len() > 2) => 0.0,
                             Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
                             None => g.advance * squeeze,
                         };
