@@ -48,6 +48,9 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
     // Traditional Arabic combines some initial pairs into a narrower ligature.
     // Share the reduction across the two letters the stand-in draws separately.
     if key == "traditional arabic" {
+        if let Some(w) = traditional_lam(text, at.start, c, form, bold) {
+            return Some((w, false));
+        }
         let pair = if form == 2 {
             next.map(|n| {
                 let tail = text[at.end..].chars().filter(|&c| !is_mark(c)).nth(1);
@@ -63,6 +66,46 @@ pub(crate) fn advance(key: &str, bold: bool, text: &str, at: Range<usize>) -> Op
         }
     }
     Some((em, false))
+}
+
+// Word sets لله as one glyph, including an isolated preceding alef in الله.
+fn traditional_lam(text: &str, start: usize, c: char, form: usize, bold: bool) -> Option<f32> {
+    let offset = match (c, form) {
+        ('ا', 0) | ('ل', 2) => 0,
+        ('ل', 3) => 1,
+        ('ه', 1) => 2,
+        _ => return None,
+    };
+    let mut before = text[..start].char_indices().rev().filter(|&(_, c)| !is_mark(c));
+    let mut first = start;
+    for _ in 0..offset {
+        first = before.next()?.0;
+    }
+    let mut tail = text[first..].chars().filter(|&c| !is_mark(c));
+    let letters = if c == 'ا' { "الله" } else { "لله" };
+    if !letters.chars().all(|c| tail.next() == Some(c)) || tail.next().is_some_and(joins) {
+        return None;
+    }
+    let prev = before.next();
+    if prev.is_some_and(|(_, c)| joins_next(c)) {
+        return None;
+    }
+    // A mark between the letters leaves the alef separate.
+    let alef = if c == 'ا' {
+        Some(first)
+    } else if let Some((i, 'ا')) = prev {
+        (!before.next().is_some_and(|(_, c)| joins_next(c))).then_some(i)
+    } else {
+        None
+    };
+    let units = if alef.is_some_and(|i| text[i..].starts_with("الله")) {
+        (if bold { 1416.0 } else { 1319.0 }) / 4.0
+    } else if c == 'ا' {
+        return None;
+    } else {
+        (if bold { 1170.0 } else { 1098.0 }) / 3.0
+    };
+    Some(units / 2048.0)
 }
 
 /// Reduction from the two individual forms, in 2048ths of an em (measured in Word
