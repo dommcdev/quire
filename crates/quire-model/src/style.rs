@@ -189,6 +189,11 @@ impl StyleSheet {
                 }
             }
         }
+        // Only the built-in name "Normal Table" supplies an implicit zero indent, even
+        // without tblPr. Neither the style id nor w:default does so (measured in Word).
+        if chain.iter().any(|s| &*s.name == "Normal Table") {
+            props.get_or_insert_default().indent.get_or_insert(0);
+        }
         let conds = chain.iter().rev().flat_map(|s| s.table_cond.iter().cloned()).collect();
         (conds, props)
     }
