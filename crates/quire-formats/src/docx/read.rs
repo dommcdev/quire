@@ -2686,6 +2686,39 @@ impl Reader<'_> {
         }
     }
 
+    fn vml_outline(&self, el: &El) -> Option<PictureOutline> {
+        let parse_dash = |v: Option<&str>| -> LineDash {
+            match v.unwrap_or("").to_ascii_lowercase().as_str() {
+                "dot" | "1 3" => LineDash::Dot,
+                "dash" | "4 3" => LineDash::Dash,
+                "dashdot" | "4 3 1 3" => LineDash::DashDot,
+                "longdash" | "8 3" => LineDash::LongDash,
+                "longdashdot" | "8 3 1 3" => LineDash::LongDashDot,
+                "longdashdotdot" | "8 3 1 3 1 3" => LineDash::LongDashDotDot,
+                "shortdot" | "1 1" => LineDash::SysDot,
+                "shortdash" | "3 1" => LineDash::SysDash,
+                "shortdashdot" | "3 1 1 1" => LineDash::SysDashDot,
+                "shortdashdotdot" | "3 1 1 1 1 1" => LineDash::SysDashDotDot,
+                _ => LineDash::Solid,
+            }
+        };
+        let stroke_el = el.child("v:stroke");
+        let stroked = self.vml_on(el, "stroked")
+            && !stroke_el.and_then(|s| s.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
+        if !stroked {
+            return None;
+        }
+        let rgb = stroke_el.and_then(|s| s.attr("color")).or_else(|| self.vml_attr(el, "strokecolor")).and_then(vml_color).unwrap_or(0);
+        let alpha = (stroke_el.and_then(|s| s.attr("opacity")).and_then(vml_fraction).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
+        let width = stroke_el
+            .and_then(|s| s.attr("weight"))
+            .or_else(|| self.vml_attr(el, "strokeweight"))
+            .and_then(units::parse_length_twips)
+            .map(units::twips_to_pt)
+            .unwrap_or(0.75);
+        Some(PictureOutline { color: rgb << 8 | alpha, width, dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))) })
+    }
+
     /// A VML picture (`w:pict` or an OLE object's preview in `w:object`): a `v:shape` with
     /// `v:imagedata`. Kept verbatim for saving; positioned shapes become floating images.
     fn read_vml_picture(&mut self, c: &El) -> Option<Image> {
@@ -2729,9 +2762,11 @@ impl Reader<'_> {
             Some(n) => n.parse::<f32>().ok().map(|n| n / 65536.0),
             None => v.parse::<f32>().ok(),
         });
-        // The picture shows its fill through transparent parts, but never its outline (measured in Word).
+        // Word strokes floating type-75 pictures outside their box, but ignores the
+        // same stroke on inline pictures (measured in modes 12 and 15).
+        let outline = anchor.as_ref().filter(|_| self.vml_spt(shape) == Some(75)).and_then(|_| self.vml_outline(shape));
         let back = self.vml_on(shape, "filled").then(|| self.vml_attr(shape, "fillcolor").and_then(vml_color)).flatten().map(Rgb);
-        let adjust = ImageAdjust { transparency: 0.0, back, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
+        let adjust = ImageAdjust { transparency: 0.0, back, outline, shadow: shape.child("v:shadow").and_then(|s| vml_shadow(s, 0xFFFFFF, 0.0)), bright: black.map_or(0.0, |b| (b * 2.0).clamp(-1.0, 1.0)), contrast: gain.map_or(0.0, |g| if g > 1.0 { 1.0 - 1.0 / g } else { (g - 1.0).max(-1.0) }), gray: data.attr("grayscale").is_some_and(|v| v == "t" || v == "true"), duotone: None, ..Default::default() };
         Some(Image { media, cx, cy, alt, crop, adjust, anchor, source_xml: Some(c.to_xml().into()) })
     }
 
@@ -2935,21 +2970,7 @@ impl Reader<'_> {
                 _ => ArrowEnd::None,
             }
         };
-        let parse_dash = |v: Option<&str>| -> LineDash {
-            match v.unwrap_or("").to_ascii_lowercase().as_str() {
-                "dot" | "1 3" => LineDash::Dot,
-                "dash" | "4 3" => LineDash::Dash,
-                "dashdot" | "4 3 1 3" => LineDash::DashDot,
-                "longdash" | "8 3" => LineDash::LongDash,
-                "longdashdot" | "8 3 1 3" => LineDash::LongDashDot,
-                "longdashdotdot" | "8 3 1 3 1 3" => LineDash::LongDashDotDot,
-                "shortdot" | "1 1" => LineDash::SysDot,
-                "shortdash" | "3 1" => LineDash::SysDash,
-                "shortdashdot" | "3 1 1 1" => LineDash::SysDashDot,
-                "shortdashdotdot" | "3 1 1 1 1 1" => LineDash::SysDashDotDot,
-                _ => LineDash::Solid,
-            }
-        };
+
         let parse_pair_emu = |s: &str| -> Option<(i64, i64)> {
             let (a, b) = s.split_once(',')?;
             Some((
@@ -3039,29 +3060,9 @@ impl Reader<'_> {
             };
 
             let stroke_el = el.child("v:stroke");
-            let stroked = this.vml_on(el, "stroked")
-                && !stroke_el.and_then(|s| s.attr("on")).is_some_and(|v| v == "f" || v.eq_ignore_ascii_case("false"));
-            let line = if stroked {
-                let rgb = stroke_el
-                    .and_then(|s| s.attr("color"))
-                    .or_else(|| this.vml_attr(el, "strokecolor"))
-                    .and_then(vml_color)
-                    .unwrap_or(0x000000);
-                let alpha = (stroke_el.and_then(|s| s.attr("opacity")).and_then(parse_frac).unwrap_or(1.0).clamp(0.0, 1.0) * 255.0).round() as u32;
-                Some((rgb << 8) | alpha)
-            } else {
-                None
-            };
-            let line_w = if stroked {
-                stroke_el
-                    .and_then(|s| s.attr("weight"))
-                    .or_else(|| this.vml_attr(el, "strokeweight"))
-                    .and_then(units::parse_length_twips)
-                    .map(units::twips_to_pt)
-                    .unwrap_or(0.75)
-            } else {
-                0.0
-            };
+            let outline = this.vml_outline(el);
+            let line = outline.map(|o| o.color);
+            let line_w = outline.map_or(0.0, |o| o.width);
             let [head_end, tail_end] = ["startarrow", "endarrow"].map(|a| parse_arrow(stroke_el.and_then(|s| s.attr(a))));
             let arrow_size = |arrow: &str| {
                 let size = |of: &str| match stroke_el.and_then(|s| s.attr(&format!("{arrow}{of}"))) {
@@ -3073,7 +3074,7 @@ impl Reader<'_> {
             };
             // Lines with arrows are at least 1pt wide (measured in Word).
             let arrows = (head_end, tail_end) != (ArrowEnd::None, ArrowEnd::None);
-            let line_w = if stroked && arrows { line_w.max(1.0) } else { line_w };
+            let line_w = if line.is_some() && arrows { line_w.max(1.0) } else { line_w };
 
             let shadow = el.child("v:shadow").and_then(|s| vml_shadow(s, fill.map_or(0xFFFFFF, |f| f >> 8), line_w));
             let (gradient, blend) = fill_el.and_then(|f| vml_gradient(f, fill?, aspect * rect[2] / rect[3].max(f32::EPSILON))).unzip();
@@ -3124,7 +3125,7 @@ impl Reader<'_> {
                 gradient_blend: blend.unwrap_or_default(),
                 gradient_path: None,
                 text_path: None,
-                line_dash: parse_dash(stroke_el.and_then(|s| s.attr("dashstyle"))),
+                line_dash: outline.map_or(LineDash::Solid, |o| o.dash),
                 dashes: None,
                 head_end,
                 tail_end,
