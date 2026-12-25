@@ -127,3 +127,15 @@ fn a_setting_keeps_contextual_spacing_out_of_tables() {
         assert_eq!(tops(&Engine::new().layout(&d)), [0.0, second], "{mode} {allow}");
     }
 }
+
+#[test]
+fn tight_objects_below_the_top_of_a_table_do_not_move_it() {
+    for (mode, y, moved) in [(11, 16, false), (15, 16, true)] {
+        let mut p = para("r0", 0, 0, false);
+        object(&mut p, Wrap::Tight, y, 468);
+        let mut t = Table::new(1, 1, 5000, Arc::default());
+        t.rows[0].cells[0].blocks = vec![Block::para(para("r1", 0, 0, false))];
+        let l = layout(mode, vec![Block::para(p), Block::Table(Arc::new(t))]);
+        assert_eq!(tops(&l)[1] > 50.0, moved, "{mode} {y}");
+    }
+}

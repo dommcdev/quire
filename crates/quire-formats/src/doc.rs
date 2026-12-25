@@ -1561,13 +1561,14 @@ impl Pictures<'_> {
     fn anchor(spa: &Fspa, shape: &officeart::Shape) -> Anchor {
         let mut a = Self::spa_anchor(spa);
         if matches!(a.wrap, Wrap::Tight | Wrap::Through) {
-            // One without a polygon of its own keeps text clear of the outline too
+            // One without a polygon of its own keeps text clear of the outline too, of half as much below
             // (measured in Word).
             let whole = || {
                 let out = if shape.line.is_some() && shape.group_bounds.is_none() { units::emu_to_pt(shape.line_w as i64) / if shape.kind == 75 { 1.0 } else { 2.0 } } else { 0.0 };
-                let of = |len: i32| (out * 20.0 * 21600.0 / len.max(1) as f32) as i32;
-                let (x, y) = (of(spa.right - spa.left), of(spa.bottom - spa.top));
-                vec![(-x, -y), (-x, 21600 + y), (21600 + x, 21600 + y), (21600 + x, -y), (-x, -y)]
+                let of = |out: f32, len: i32| (out * 20.0 * 21600.0 / len.max(1) as f32) as i32;
+                let h = spa.bottom - spa.top;
+                let (x, y, down) = (of(out, spa.right - spa.left), of(out, h), of(out / 2.0, h));
+                vec![(-x, -y), (-x, 21600 + down), (21600 + x, 21600 + down), (21600 + x, -y), (-x, -y)]
             };
             a.wrap_polygon = Some(shape.wrap_polygon.clone().filter(|p| p.len() >= 3).unwrap_or_else(whole));
         }

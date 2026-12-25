@@ -6759,10 +6759,13 @@ impl<'a> Paginator<'a> {
             WrapSide::Largest => WrapSide::Right,
             side => side,
         };
+        // Before Word 2013 a tight or through object that starts below a row's top doesn't move it,
+        // but in a table wider than its column (measured in Word).
+        let late = legacy(self.doc) && width <= self.col_w + EPS;
         let mut at = (x, y);
         loop {
             let (left, right) = (col0 + at.0 - tl.around[0] + tl.over[0], col0 + at.0 + width + tl.around[1] - tl.over[1]);
-            let mut near: Vec<&Excl> = self.excl.iter().filter(|e| e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 + e.out > at.1 + EPS).collect();
+            let mut near: Vec<&Excl> = self.excl.iter().filter(|e| !(late && e.poly && e.y0 > at.1 - EPS) && e.x1 > col0 && e.x0 < col1 && e.y0 < at.1 + h - EPS && e.y1 + e.out > at.1 + EPS).collect();
             // (A centered one always is in the middle of its gap.)
             let moves = tl.align == Some(Align::Center) && !near.is_empty();
             if !moves && !near.iter().any(|e| e.full || e.x0 < right - 0.1 && e.x1 > left + 0.1 || side(e) == if e.x1 <= left + 0.1 { WrapSide::Left } else { WrapSide::Right }) {
