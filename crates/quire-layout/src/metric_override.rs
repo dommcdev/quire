@@ -138,6 +138,11 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     if key == Some("traditional arabic") && matches!(ch, '\u{FD3E}' | '\u{FD3F}') {
         return Some(0.5557);
     }
+    // (What Arial Narrow's stand-in is condensed by comes on top.)
+    let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
+    if let Some(w) = u16::try_from(ch as u32).ok().and_then(|c| crate::greek_cyrillic::width(key?, bold, italic, c)) {
+        return Some(w as f32 / em);
+    }
     let table: &[(u16, u16)] = match (key?, bold, italic) {
         ("cambria", false, false) => &cambria::REGULAR,
         ("cambria", true, false) => &cambria::BOLD,
@@ -160,8 +165,6 @@ pub(crate) fn advance_override(key: Option<&str>, bold: bool, italic: bool, ch: 
     // A symbol font's glyph may be given as the Unicode character it draws.
     let ch = if (ch as u32) > 0xFF && key.is_some_and(quire_model::symbols::is_symbol_font) { quire_model::symbols::unicode_to_symbol(key?, ch).unwrap_or(ch) } else { ch };
     let c = u16::try_from(ch as u32).ok()?;
-    // (What Arial Narrow's stand-in is condensed by comes on top.)
-    let em = if key == Some("arial narrow") { 2048.0 * NARROW } else { 2048.0 };
     let find = |table: &[(u16, u16)]| table.binary_search_by_key(&c, |&(k, _)| k).ok().map(|i| table[i].1 as f32 / em);
     // (Those tables have only the regular face of some fonts.)
     let own = || find(crate::office_fonts::lookup(key?)?.1[bold as usize + 2 * italic as usize]);
@@ -252,7 +255,6 @@ const FACE_HEIGHTS: &[(&str, [(u16, u16); 3])] = &[
     ("lora", [(2060, 561), (2116, 561), (2116, 561)]),
     ("lucida calligraphy", [(1901, 668), (1900, 661), (1900, 668)]),
     ("lucida handwriting", [(1968, 661), (1970, 661), (1968, 661)]),
-    ("meiryo ui", [(2562, 818), (2412, 1016), (2419, 1002)]),
     ("modern no. 20", [(1668, 429), (1668, 429), (1669, 429)]),
     ("monotype corsiva", [(1620, 620), (1675, 620), (1620, 620)]),
     ("myanmar text", [(2214, 1685), (2125, 1685), (2214, 1685)]),
