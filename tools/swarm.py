@@ -849,6 +849,9 @@ def ensure_gate():
 def cmd_submit(a):
     wt = root()
     if run("git", "status", "--porcelain").stdout.strip():
+        new = run("git", "ls-files", "--others", "--exclude-standard").stdout.splitlines()
+        if stray := [f for f in new if not re.match(r"(crates|app)/.*\.(rs|txt)$", f)]:
+            sys.exit("REJECTED: files that don't belong in the repository, remove them: " + " ".join(stray))
         run("git", "add", "-A")
         r = run("git", "commit", "-qm", a.m)
         if r.returncode:
