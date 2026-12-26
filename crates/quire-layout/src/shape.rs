@@ -131,7 +131,9 @@ pub struct DrawStyle {
     /// External leading above the letters, in points.
     pub leading: f32,
     pub letter_spacing: f32,
-    /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
+    /// Document character width, before any substitution or drawing transform.
+    pub width_percent: u16,
+    /// Horizontal drawing scale including any font substitution.
     pub scale_x: f32,
     /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
     /// of its place.
@@ -568,16 +570,18 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
 // rounds each scaled advance in design units. Tracking comes afterwards.
 // Return the advance before the horizontal transform used for drawing.
 fn scaled_advance(st: &DrawStyle, size: f32, adv: f32) -> f32 {
-    if st.scale_x == 1.0 || adv == 0.0 || size <= 0.0 || st.fitted.is_some() || !(0.01..=6.0).contains(&st.scale_x) {
+    if st.width_percent == 100 || adv == 0.0 || size <= 0.0 || st.fitted.is_some() {
         return adv;
     }
+    let width = f32::from(st.width_percent) / 100.0;
+    if st.scale_x != width { return adv; }
     let avg = match st.metrics.unwrap_or(st.family) {
         "arial" | "Arial" => if st.bold { 980 } else { 904 },
         "times new roman" | "Times New Roman" | "Liberation Serif" => [821, 874, 823, 844][st.bold as usize + 2 * st.italic as usize],
         "verdana" | "Verdana" => if st.bold { 1163 } else { 1041 },
         _ => return adv,
     };
-    let scaled = avg * (st.scale_x * 100.0).round() as i32 / 100;
+    let scaled = avg * i32::from(st.width_percent) / 100;
     let units = ((adv - st.letter_spacing) * 2048.0 / size).round();
     (units * scaled as f32 / avg as f32).round() * size / 2048.0 / st.scale_x + st.letter_spacing
 }
@@ -724,6 +728,7 @@ impl Shaper {
             // Word adds tracking in 1/4096 pt after scaling the glyph.
             // Shaping adds it before scaling.
             letter_spacing: c.spacing.map_or(0.0, |t| (units::twips_to_pt(t) * 4096.0).round() / 4096.0) / width,
+            width_percent: c.scale.filter(|v| (1..=600).contains(v)).unwrap_or(100),
             scale_x: width * font_scale,
             fitted: None,
             cedillas: false,
