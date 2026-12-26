@@ -1244,8 +1244,12 @@ fn layout_table_inner(
             let outer_bot = if ri + 1 == t.rows.len() { edge_w(borders.bottom) } else { 0.0 };
             let top_gap = if ri == 0 { outer_top + 2.0 * sp } else { sp };
             let bot_gap = if ri + 1 == t.rows.len() { 2.0 * sp + outer_bot } else { sp };
-            let ct = cells.iter().map(|c| edge_w(c.borders.top.or(borders.between))).fold(0.0f32, f32::max);
-            let cb = cells.iter().map(|c| edge_w(c.borders.bottom.or(borders.between))).fold(0.0f32, f32::max);
+            // At the table edges Word reserves the outside stroke's width
+            // for an unspecified cell border, but paints insideH there.
+            let top = if ri == 0 { borders.top } else { borders.between };
+            let bottom = if ri + 1 == t.rows.len() { borders.bottom } else { borders.between };
+            let ct = cells.iter().map(|c| edge_w(c.borders.top.or(top))).fold(0.0f32, f32::max);
+            let cb = cells.iter().map(|c| edge_w(c.borders.bottom.or(bottom))).fold(0.0f32, f32::max);
             sep_meta.push((top_gap + ct, cb, bot_gap));
             (top_gap + ct, cb + bot_gap)
         } else {
