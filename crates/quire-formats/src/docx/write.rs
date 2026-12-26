@@ -1354,19 +1354,29 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
                 }
             }
         }
-        // Keep the original transform (including flips and offsets) when
-        // rotating a picture that already has DrawingML.
+        // Edit only the changed attributes, retaining offsets, extents
+        // and the original spelling of untouched transform attributes.
         if e.name == "pic:spPr" {
-            let old_rot = e.child("a:xfrm").and_then(|x| x.int("rot")).unwrap_or(0);
-            if old_rot as f32 / 60_000.0 != img.adjust.rot {
-                if e.child("a:xfrm").is_none() {
+            let old = e.child("a:xfrm");
+            let rotate = old.and_then(|x| x.int("rot")).unwrap_or(0) as f32 / 60_000.0 != img.adjust.rot;
+            let flips = [("flipH", img.adjust.flip_h), ("flipV", img.adjust.flip_v)].map(|(key, value)| {
+                let was = matches!(old.and_then(|x| x.attr(key)), Some("1" | "true"));
+                (key, value, value != was)
+            });
+            if rotate || flips.iter().any(|f| f.2) {
+                if old.is_none() {
                     e.children.insert(0, xml::Node::El(El::new("a:xfrm")));
                 }
                 if let Some(xf) = e.children.iter_mut().find_map(|n| match n {
                     xml::Node::El(x) if x.name == "a:xfrm" => Some(x),
                     _ => None,
                 }) {
-                    set_attr(xf, "rot", ((img.adjust.rot * 60_000.0).round() as i64).to_string());
+                    if rotate {
+                        set_attr(xf, "rot", ((img.adjust.rot * 60_000.0).round() as i64).to_string());
+                    }
+                    for (key, value, changed) in flips {
+                        if changed { set_attr(xf, key, u8::from(value).to_string()); }
+                    }
                 }
             }
         }
