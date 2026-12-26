@@ -50,7 +50,8 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **Y · Named weights.** Gate merged `9e6e99a` as `c2db4d5`. Resolve installed weight aliases to the base family and select the named face in layout, Rune and PDF. `sweep/QY26/alias.py` seed 26: IBM Plex Latin 88 → 288/288; Noto Sans unchanged 0/96 (Word uses Cambria). Cyrillic repeats 380 → 444/448 and held-out 384 → 448/448. Nine tests passed with both font configurations. Frozen **9,828/10,617**, two gains, no losses; blind unchanged. Word's synthetic bold stroke remains different.
 
 - [x] **Z · Paragraph borders at page breaks.** Gate merged `e9b168b` as `b79a7dc`, one visible document improved. Keep top padding when moving whole. Reserve bottom border room for the final line, and every line in modes 11/14. `sweep/QZ26/borders.py`: 364 → 384/384 modern, 326 → 384/384 each legacy mode; final-line checks 244 → 384/384 each in modes 14/15. 18 tests passed with both font sets. Frozen **9,831/10,617**, three gains, no losses; blind unchanged.
-- [ ] **AA · Fixed tables with separated cells.** Measure explicit cell widths and missing widths independently, including margins, borders and narrow grids.
+- [x] **AA · Fixed tables with separated cells.** Gate merged `1100925` as `776a6ab`. `sweep/QAA26/spacing.py` seeds 26/126/226: reserve margins and strokes before shrinking explicit widths, 519 → 648/648. Undeclared widths unchanged. Six focused tests passed with both font sets. Frozen `cell-spacing-14` 391 → 397/400, **9,837/10,617** overall, no losses, blind unchanged.
+- [ ] **AB · Undeclared cell widths.** Verify how Word deducts spacing from the grid when adjacent widths match exactly or differ by one twip.
 
 ## Handoff for each task
 
