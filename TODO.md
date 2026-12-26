@@ -49,7 +49,8 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **X · Cyrillic letters.** Gate merged `1a047b5` as `1db6efc`. `sweep/QX26/probe.py` seeds 26/126: U+0400–045F in 14 families × four styles. Repeats 28 → 380/448 and unseen strings 33 → 384/448; both 448/448 with CI fonts. Frozen **9,826/10,617**, 11 gains, zero losses; blind unchanged. Installed IBM Plex Serif Light and Thin resolved to Regular.
 - [x] **Y · Named weights.** Gate merged `9e6e99a` as `c2db4d5`. Resolve installed weight aliases to the base family and select the named face in layout, Rune and PDF. `sweep/QY26/alias.py` seed 26: IBM Plex Latin 88 → 288/288; Noto Sans unchanged 0/96 (Word uses Cambria). Cyrillic repeats 380 → 444/448 and held-out 384 → 448/448. Nine tests passed with both font configurations. Frozen **9,828/10,617**, two gains, no losses; blind unchanged. Word's synthetic bold stroke remains different.
 
-- [ ] **Z · Paragraph borders at page breaks.** Check top padding when a paragraph moves whole and bottom border room when it splits in modes 11, 14 and 15.
+- [x] **Z · Paragraph borders at page breaks.** Gate merged `e9b168b` as `b79a7dc`, one visible document improved. Keep top padding when moving whole. Reserve bottom border room for the final line, and every line in modes 11/14. `sweep/QZ26/borders.py`: 364 → 384/384 modern, 326 → 384/384 each legacy mode; final-line checks 244 → 384/384 each in modes 14/15. 18 tests passed with both font sets. Frozen **9,831/10,617**, three gains, no losses; blind unchanged.
+- [ ] **AA · Fixed tables with separated cells.** Measure explicit cell widths and missing widths independently, including margins, borders and narrow grids.
 
 ## Handoff for each task
 
