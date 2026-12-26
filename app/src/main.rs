@@ -12,6 +12,8 @@ mod history;
 mod icons;
 mod keys;
 mod mcp;
+#[cfg(test)]
+mod pagination_tests;
 mod prefs;
 mod proof;
 mod state;
@@ -147,25 +149,13 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         tx.set_title(title.clone());
         s.shown_title = title;
     }
-    // Finish deferred layout of large documents right after the first frame paints.
-    if !s.layout.complete {
-        if s.layout_deferred {
-            s.layout_deferred = false;
-            tx.wake_after(Duration::from_millis(1));
-        } else {
-            s.relayout();
-            changed = true;
-        }
-    }
+    changed |= s.poll_pagination();
     // Decoded images arrive asynchronously; off-screen pages load on demand when scrolled in.
     changed |= poll_images(s);
     if s.dialog != Some(Dialog::VersionHistory) {
         s.version_preview = None;
     } else if let Some(p) = &mut s.version_preview {
-        if !p.view.layout.complete {
-            p.view.relayout();
-            changed = true;
-        }
+        changed |= p.view.poll_pagination();
         changed |= poll_images(&mut p.view);
     }
     if (s.dialog == Some(Dialog::FindReplace) || s.find_bar) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case || s.find.regex != s.find.searched_regex) {
