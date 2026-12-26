@@ -865,7 +865,12 @@ fn layout_table_inner(
     let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
     // When a complete row defines the grid and merged cells request just
     // their grid widths, Word still reserves each column's own margins.
-    let by_column = fixed && sp == 0.0 && (t.rows.iter().all(|r| r.cells.len() == ncols) || spans_follow_grid(t, ncols));
+    let by_column = fixed && if sp == 0.0 {
+        t.rows.iter().all(|r| r.cells.len() == ncols) || spans_follow_grid(t, ncols)
+    } else {
+        // Explicit widths exclude the gaps. Grid-only widths include them.
+        t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.props.width.kind == WidthType::Dxa && c.props.width.w > 0))
+    };
     let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
@@ -879,14 +884,19 @@ fn layout_table_inner(
         // but reserves the side margins plus one point instead of the longest word.
         // An unsized cell requests its grid width (18 pt beyond the grid).
         let mut cols = vec![ColWidth::default(); ncols];
-        for (row, pads) in t.rows.iter().zip(&pads) {
+        for (ri, (row, pads)) in t.rows.iter().zip(&pads).enumerate() {
             let mut col = 0;
             for (cell, &(left, right)) in row.cells.iter().zip(pads) {
                 let i = col;
                 col += cell.span();
                 if cell.span() > 1 { continue; }
                 let w = cell.props.width;
-                let mut c = ColWidth { min: left + right + 1.0, ..Default::default() };
+                let strokes = if sp > 0.0 {
+                    let cond = styled.get(ri).map(|r| r[i].0.borders).unwrap_or_default();
+                    let (l, r) = separated_strokes(&over(Some(cell.props.borders), &cond), &over(row.props.borders, &borders), i == 0, i + 1 == ncols);
+                    l + r
+                } else { 0.0 };
+                let mut c = ColWidth { min: left + right + strokes + 1.0, ..Default::default() };
                 match w.kind {
                     WidthType::Pct if w.w > 0 => c.pct = w.w as f32 / 5000.0,
                     WidthType::Dxa if w.w > 0 => c.dxa = pt(w.w),
