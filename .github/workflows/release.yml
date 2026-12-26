@@ -1,6 +1,4 @@
-# Builds a portable Linux x86_64 tarball and publishes it as a GitHub release:
-#   push to main → the rolling "nightly" pre-release
-#   push a v* tag → a versioned release
+# main → Linux nightly; v* tag → Linux and Apple Silicon macOS in one release.
 #
 # Portability: built with cargo-zigbuild against glibc 2.28 (2018), so it runs on any distro
 # from RHEL/Rocky 8, Debian 10 and Ubuntu 20.04 onward. It's pure Rust: Wayland, xkbcommon,
@@ -14,24 +12,32 @@ on:
     tags: ["v*"]
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
+    inputs:
+      test_macos:
+        description: Build and smoke-test Apple Silicon without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.test_macos && 'macos-test' || 'publish' }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  ASSET: quire-x86_64-linux.tar.gz
-  TARGET: x86_64-unknown-linux-gnu
-  GLIBC: "2.28"
+  LINUX_ASSET: quire-x86_64-linux.tar.gz
+  MACOS_ASSET: quire-arm64-macos.zip
 
 jobs:
   linux:
+    if: ${{ !inputs.test_macos }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+      GLIBC: "2.28"
     steps:
       - uses: actions/checkout@v4
 
@@ -74,7 +80,7 @@ jobs:
           cp packaging/quire.desktop README.md LICENSE dist/quire/
           cp assets/fonts/OFL-*.txt dist/quire/
           echo "${GITHUB_SHA}" > dist/quire/VERSION
-          tar -C dist -czf "dist/${ASSET}" quire
+          tar -C dist -czf "dist/${LINUX_ASSET}" quire
           ls -la dist dist/quire
 
       - name: Smoke test (CLI on old and new distros)
@@ -104,17 +110,90 @@ jobs:
           name: smoke-screenshot
           path: smoke/screenshot.png
 
-      - name: Publish
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-linux
+          path: dist/${{ env.LINUX_ASSET }}
+          if-no-files-found: error
+
+      - name: Publish Linux nightly
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            tag="${GITHUB_REF_NAME}"
-            gh release create "$tag" "dist/${ASSET}" --title "Quire $tag" --generate-notes
-          else
-            tag=nightly
-            gh release delete "$tag" --yes --cleanup-tag || true
-            gh release create "$tag" "dist/${ASSET}" --prerelease --target "${GITHUB_SHA}" \
-              --title "Nightly (${GITHUB_SHA::7})" \
-              --notes "Latest build of main at ${GITHUB_SHA}. Install: curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh"
-          fi
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly "dist/${LINUX_ASSET}" --prerelease --target "${GITHUB_SHA}" \
+            --title "Nightly (${GITHUB_SHA::7})" \
+            --notes "Latest Linux build of main at ${GITHUB_SHA}. Install: curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh"
+
+  macos:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.test_macos
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TARGET: aarch64-apple-darwin
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos-arm64
+      - name: Build for Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          cargo build --locked --release -p quire -p quire-cli --features quire/tooling --target "$TARGET"
+      - name: Bundle and ad hoc sign
+        run: |
+          app=dist/Quire.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp "target/$TARGET/release/quire" "$app/Contents/MacOS/"
+          cp "target/$TARGET/release/quire-cli" dist/
+          cp LICENSE assets/fonts/OFL-*.txt assets/spell/README_en_US.txt "$app/Contents/Resources/"
+          cp packaging/Info.plist "$app/Contents/"
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="quire") | .version')
+          plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+          plutil -replace CFBundleVersion -string "$GITHUB_RUN_NUMBER" "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - dist/quire-cli
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          cp README.md LICENSE dist/
+          ditto -c -k dist "$MACOS_ASSET"
+      - name: Smoke test the distributed archive
+        run: |
+          ditto -x -k "$MACOS_ASSET" smoke
+          cd smoke
+          test "$(lipo -archs Quire.app/Contents/MacOS/quire)" = arm64
+          test "$(lipo -archs quire-cli)" = arm64
+          codesign --verify --strict Quire.app
+          printf '# Quire\n\nApple Silicon smoke test.\n' > sample.md
+          ./quire-cli convert sample.md sample.docx
+          ./quire-cli pdf sample.docx sample.pdf
+          Quire.app/Contents/MacOS/quire --snap sample.png --settle --size 1280x860 -- sample.docx
+          test -s sample.pdf
+          test -s sample.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: ${{ env.MACOS_ASSET }}
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.test_macos
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+      - name: Publish both archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$LINUX_ASSET" "$MACOS_ASSET" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Quire $GITHUB_REF_NAME" --generate-notes
