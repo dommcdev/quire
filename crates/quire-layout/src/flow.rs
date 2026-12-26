@@ -5507,16 +5507,27 @@ impl<'a> Paginator<'a> {
                 }
                 let mut ids = ids.clone();
                 ids.extend((0..k).flat_map(|i| Self::line_footnotes(&current, text, i)));
-                y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(&current.lines[k - 1]) > self.bottom - self.notes_need(eng, &ids) + EPS
+                let last = &current.lines[k - 1];
+                let tolerance = if last.exact { 0.5 / 4096.0 } else { EPS };
+                y + current.lines[..k - 1].iter().map(|l| l.height).sum::<f32>() + self.fit_height(last) > self.bottom - self.notes_need(eng, &ids) + tolerance
             };
             // What follows a page break is on the next page anyway.
             if step > 0 && (g.page_break_before || n > 0 && break_stays(&current, 0) && (y <= self.bottom + EPS || !legacy(doc))) {
                 return Kept::Stays;
             }
-            if let Some(k) = current.lines.iter().position(|l| l.page_break_after || l.column_break_after) {
-                return if over(k + 1) { fails(splits) } else { Kept::Stays };
+            // A forced column break ends the keep chain, but the lines leading up to
+            // it can still split. Word 2013+ counts widows up to the break; older
+            // modes also count the text beyond it (measured in Word).
+            let forced = current.lines.iter().position(|l| l.page_break_after || l.column_break_after);
+            let count = match forced {
+                Some(k) if current.lines[k].column_break_after && !legacy(doc) => k + 1,
+                _ => n,
+            };
+            let first = if g.keep_lines || g.widow_control && count < 4 { count } else if g.widow_control { 2 } else { 1 };
+            if let Some(k) = forced {
+                let need = if current.lines[k].column_break_after { first.min(k + 1) } else { k + 1 };
+                return if over(need) { fails(splits) } else { Kept::Stays };
             }
-            let first = if g.keep_lines || g.widow_control && n < 4 { n } else if g.widow_control { 2 } else { 1 };
             if over(first) {
                 return fails(splits);
             }
@@ -6005,7 +6016,8 @@ impl<'a> Paginator<'a> {
                 let line_top = if end == 0 && only_break(&pl, 0) { yy - before } else { yy };
                 // An exact fit stays, but even a 0.002 pt overrun can move the line to the
                 // next page (measured with a Calibri footer). Allow only float rounding here.
-                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + 0.001 && (self.footnote_defer.is_empty() || self.at_top);
+                let tolerance = if pl.lines[end].exact { 0.5 / 4096.0 } else { 0.001 };
+                let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + tolerance && (self.footnote_defer.is_empty() || self.at_top);
                 if !fits {
                     // A floating table can fill a page while the body cursor is still at
                     // the top. A line clearing it can move on, unlike an oversized first
@@ -6090,7 +6102,7 @@ impl<'a> Paginator<'a> {
                     end = 2;
                 } else if start == 0 && end == 1 && !self.at_top {
                     end = 0;
-                } else if n - end == 1 && end - start >= 2 && !(start == 0 && end - start == 2 && self.at_top) {
+                } else if (n - end == 1 || !legacy(doc) && pl.lines[end].column_break_after) && end - start >= 2 && !(start == 0 && end - start == 2 && self.at_top) {
                     end -= 1;
                     // Moving a line on for the widow would leave the first line alone: a
                     // three-line paragraph can't split, so all of it moves (Word).
