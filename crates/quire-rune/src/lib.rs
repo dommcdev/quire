@@ -204,7 +204,7 @@ fn frag_marked(s: &str, st: &DrawStyle, x: f32, frag_w: f32, baseline: f32, k: f
         return;
     }
     let lh = (st.css_ascent + st.css_descent).max(st.size * 0.5);
-    let mut ts = TextStyle::new(st.size * k, if st.bold { 700.0 } else { 400.0 }).family(Family::Named(st.family)).lh(lh * k);
+    let mut ts = TextStyle::new(st.size * k, st.font_weight()).family(Family::Named(st.family)).lh(lh * k);
     if st.italic {
         ts = ts.italic();
     }
