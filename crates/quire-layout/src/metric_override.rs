@@ -10,8 +10,9 @@
 pub(crate) fn key_for(requested: &str, resolved: &str) -> Option<&'static str> {
     let requested = english_name(requested.trim());
     let key = ["arial", "cambria", "consolas", "tahoma", "pmingliu", "mingliu", "bookman old style", "century", "century schoolbook", "montserrat", "franklin gothic book"].into_iter().chain(EAST_ASIAN.iter().map(|f| f.0)).chain(crate::metric_tables::KEYS.iter().chain(crate::windows_tables::KEYS).copied()).find(|k| requested.eq_ignore_ascii_case(k)).or_else(|| crate::office_fonts::key(requested))?;
-    // (Linux has another version of Noto Sans, with other digits and punctuation, than Word.)
-    (!resolved.eq_ignore_ascii_case(key) || key == "noto sans").then_some(key)
+    // Installed versions can differ from Word's: digits and punctuation in Noto Sans,
+    // Greek coverage and Ukrainian Є/є advances in IBM Plex Serif.
+    (!resolved.eq_ignore_ascii_case(key) || matches!(key, "noto sans" | "ibm plex serif")).then_some(key)
 }
 
 /// Whether `font` is a Chinese or Japanese one.
