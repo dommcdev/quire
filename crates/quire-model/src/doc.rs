@@ -714,6 +714,18 @@ impl ImageAdjust {
 }
 
 impl Image {
+    /// Extra room outside Word's upright or quarter-turned box needed to
+    /// keep an inline picture's corners inside the line.
+    pub(crate) fn rotation_pad(&self) -> [f32; 4] {
+        let (w, h) = (crate::units::emu_to_pt(self.cx), crate::units::emu_to_pt(self.cy));
+        let (s, c) = (self.adjust.rot as f64).to_radians().sin_cos();
+        let (s, c) = (s.abs() as f32, c.abs() as f32);
+        let (bw, bh) = if self.adjust.on_side { (h, w) } else { (w, h) };
+        let x = (w * c + h * s - bw).max(0.0) * 0.5;
+        let y = (w * s + h * c - bh).max(0.0) * 0.5;
+        [x, y, x, y]
+    }
+
     /// Whether any side is cropped.
     pub fn cropped(&self) -> bool {
         self.crop.iter().any(|c| c.abs() > 1e-4)

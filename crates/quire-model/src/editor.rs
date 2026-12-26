@@ -140,9 +140,23 @@ impl Editor {
             return false;
         }
         self.checkpoint(EditKind::Other);
+        let settings = &self.doc.settings;
+        let turns = !settings.no_compat_mode && (settings.compat_mode == 0 || settings.compat_mode >= 14);
         let Some(p) = self.doc.para_mut(at.story, &at.path) else { return false };
         if let Some(Inline::Image(img)) = p.objects.get_mut(k) {
+            let old = (img.cx, img.cy, img.adjust.rot);
+            let old_pad = img.rotation_pad();
             f(img);
+            if img.adjust.rot != old.2 {
+                img.adjust.on_side = turns && crate::on_side(img.adjust.rot);
+            }
+            if img.adjust.rot != old.2 || (img.adjust.rot != 0.0 && (img.cx, img.cy) != (old.0, old.1)) {
+                // Keep the additional space for borders and other effects.
+                let pad = img.rotation_pad();
+                for i in 0..4 {
+                    img.adjust.pad[i] = (img.adjust.pad[i] - old_pad[i]).max(0.0) + pad[i];
+                }
+            }
         }
         p.touch();
         true

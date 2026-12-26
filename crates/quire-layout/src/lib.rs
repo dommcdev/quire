@@ -188,6 +188,17 @@ pub struct ImageBox {
     pub floating: bool,
 }
 
+impl ImageBox {
+    /// Rotate a page point around the picture centre. Use the negative angle
+    /// to hit-test the unturned picture and its resize handles.
+    pub fn turn_point(&self, x: f32, y: f32, degrees: f32) -> (f32, f32) {
+        if degrees == 0.0 { return (x, y); }
+        let (cx, cy) = (self.x + self.w * 0.5, self.y + self.h * 0.5);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        (cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Page {
     pub w: f32,
@@ -662,12 +673,16 @@ impl DocLayout {
     pub fn image_at(&self, page: u32, x: f32, y: f32, in_hf: bool) -> Option<(Pos, ImageBox)> {
         let p = self.pages.get(page as usize)?;
         let items = if in_hf { &p.hf_items } else { &p.items };
-        let inside = |bx: f32, by: f32, w: f32, h: f32| x >= bx && x <= bx + w && y >= by && y <= by + h;
+        let inside = |b: ImageBox, angle: f32| {
+            let (x, y) = b.turn_point(x, y, -angle);
+            x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h
+        };
         for it in items.iter().rev() {
-            if let Item::Image { x: ix, y: iy, w, h, src: Some(s), .. } = it
-                && inside(*ix, *iy, *w, *h)
-            {
-                return Some((s.clone(), ImageBox { page, x: *ix, y: *iy, w: *w, h: *h, floating: true }));
+            if let Item::Image { x, y, w, h, src: Some(s), adjust, .. } = it {
+                let b = ImageBox { page, x: *x, y: *y, w: *w, h: *h, floating: true };
+                if inside(b, adjust.rot) {
+                    return Some((s.clone(), b));
+                }
             }
         }
         for it in items {
@@ -679,10 +694,10 @@ impl DocLayout {
                 let Some(shape::ObjBox::Image { w, h, adjust, floating: false, .. }) = pp.layout.shaped.objects.get(o.index as usize) else { continue };
                 let l = &pp.layout.lines[o.line as usize];
                 let (bx, by, w, h) = adjust.inset(pp.x + o.x, pp.line_top(o.line as usize) + l.baseline - o.rise - h, *w, *h);
-                let (w, h) = (&w, &h);
-                if inside(bx, by, *w, *h) {
+                let b = ImageBox { page, x: bx, y: by, w, h, floating: false };
+                if inside(b, adjust.rot) {
                     let off = pp.layout.shaped.text.match_indices(OBJ).nth(o.index as usize)?.0;
-                    return Some((pp.source_pos(off), ImageBox { page, x: bx, y: by, w: *w, h: *h, floating: false }));
+                    return Some((pp.source_pos(off), b));
                 }
             }
         }
