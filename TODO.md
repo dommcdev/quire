@@ -51,7 +51,8 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 
 - [x] **Z · Paragraph borders at page breaks.** Gate merged `e9b168b` as `b79a7dc`, one visible document improved. Keep top padding when moving whole. Reserve bottom border room for the final line, and every line in modes 11/14. `sweep/QZ26/borders.py`: 364 → 384/384 modern, 326 → 384/384 each legacy mode; final-line checks 244 → 384/384 each in modes 14/15. 18 tests passed with both font sets. Frozen **9,831/10,617**, three gains, no losses; blind unchanged.
 - [x] **AA · Fixed tables with separated cells.** Gate merged `1100925` as `776a6ab`. `sweep/QAA26/spacing.py` seeds 26/126/226: reserve margins and strokes before shrinking explicit widths, 519 → 648/648. Undeclared widths unchanged. Six focused tests passed with both font sets. Frozen `cell-spacing-14` 391 → 397/400, **9,837/10,617** overall, no losses, blind unchanged.
-- [ ] **AB · Undeclared cell widths.** Verify how Word deducts spacing from the grid when adjacent widths match exactly or differ by one twip.
+- [x] **AB · Undeclared cell widths.** Gate merged `c18e61b` as `c30c091`. Word reuses the previous net width when the next grid entry equals it exactly. `sweep/QAB26/{grid,equal}.py`: 1,316 → 1,332/1,332 varied grids, 605 → 864/864 at equality and ±1/5 twips. AA grid-only cases 592 → 648/648. Six tests passed with both font sets. `cell-spacing-14` **400/400**, frozen **9,840/10,617** without losses, blind unchanged. Mixed declarations remain separate.
+- [ ] **AC · Merged cells at the bottom of a table.** Check the bottom border when the merged cell determines the row height, including restarts without continuations.
 
 ## Handoff for each task
 
