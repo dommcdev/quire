@@ -740,17 +740,17 @@ impl Excl {
         if legacy && self.side == WrapSide::Left && !self.poly && self.x0 - left < 18.0 { WrapSide::Right } else { self.side }
     }
 
-    fn band(&self, left: f32, width: f32, y: f32, legacy: bool) -> Band {
+    fn band(&self, left: f32, width: f32, y: f32, down: f32, legacy: bool) -> Band {
         let mut side = self.open_side(left, legacy);
-        // For square "largest" Word compares the column gaps including wrap distances,
-        // before paragraph indents. Equal gaps go left from Word 2013 on, right before.
-        if side == WrapSide::Largest && !self.poly {
-            let (l, r) = (self.x0 - left, left + width - self.x1);
-            side = if l > r || (!legacy && l == r) { WrapSide::Left } else { WrapSide::Right };
+        // From Word 2013 on, square "largest" compares the column gaps including wrap
+        // distances before paragraph indents. Ties go left. Legacy Word instead breaks
+        // ties to the right and can squeeze text into even a zero-width indented gap.
+        if !legacy && side == WrapSide::Largest && !self.poly {
+            side = if self.x0 - left >= left + width - self.x1 { WrapSide::Left } else { WrapSide::Right };
         }
         Band {
-            top: self.y0 - y,
-            bottom: self.wrap_bottom() - y,
+            top: self.y0 - y + down,
+            bottom: self.wrap_bottom() - y + down,
             left: if self.full || side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
             right: if self.full || side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
             largest_only: side == WrapSide::Largest,
@@ -2758,7 +2758,7 @@ fn layout_unpaged_pass(
                             .iter()
                             .chain(below())
                             .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
-                            .map(|e| e.band(fr.ox, width, py, legacy(doc)))
+                            .map(|e| e.band(fr.ox, width, py, 0.0, legacy(doc)))
                             .collect();
                         if bands.is_empty() {
                             break;
@@ -4630,7 +4630,7 @@ impl<'a> Paginator<'a> {
         self.excl
             .iter()
             .filter(|e| e.wrap_bottom() > y - up && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
-            .map(|e| e.band(cx, cw, y - down, legacy(self.doc)))
+            .map(|e| e.band(cx, cw, y, down, legacy(self.doc)))
             .collect()
     }
 
