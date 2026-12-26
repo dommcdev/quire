@@ -2061,6 +2061,8 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
     let mut w = 0.0;
     let mut trailing = 0.0;
     let mut number = false;
+    let mut rtl_prefix = 0.0;
+    let mut past_decimal = false;
     for (k, c) in shaped.clusters.iter().enumerate().skip(from) {
         match c.kind {
             Kind::Tab | Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak => break,
@@ -2068,17 +2070,26 @@ fn segment_width(shaped: &Shaped, geom: &ParaGeom, from: usize, align: TabAlign)
             _ => {}
         }
         w += if k > from { geom.script_gap(c) } else { 0.0 };
-        if align == TabAlign::Decimal {
+        if align == TabAlign::Decimal && !past_decimal {
             let ch = shaped.text[c.start as usize..].chars().next().unwrap_or(' ');
             if ch == '.' || number && ch != ',' && !ch.is_ascii_digit() {
-                break;
+                if !geom.bidi {
+                    break;
+                }
+                past_decimal = true;
+                w = rtl_prefix;
+            } else if geom.bidi && c.is_rtl() {
+                rtl_prefix = w + c.adv;
             }
             number |= ch.is_ascii_digit();
         }
         w += c.adv;
         trailing = if c.kind == Kind::Space && align != TabAlign::Decimal { trailing + c.adv } else { 0.0 };
     }
-    w - trailing
+    // In a bidi paragraph the distance to the stop is measured from the right.
+    // A preceding RTL label stays on that side, then Word counts the decimal
+    // point and suffix of the LTR number, not its integer part.
+    if geom.bidi && align == TabAlign::Decimal && !past_decimal { rtl_prefix } else { w - trailing }
 }
 
 /// The widths a column needs for the widest word of a paragraph and for its text without wrapping,
