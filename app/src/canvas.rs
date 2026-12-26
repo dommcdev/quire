@@ -20,6 +20,15 @@ fn image_el(app: &App, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, k: f32)
 }
 
 impl quire_rune::Host for App {
+    fn raster_size(&self, media: &Arc<str>) -> Option<(u32, u32)> {
+        let [w, h] = self.decoded.get(media)?.size()?;
+        let m = self.ed.doc.media(media)?;
+        if quire_formats::metafile::is_metafile(&m.data) || m.data.windows(4).take(512).any(|w| w == b"<svg") {
+            return None;
+        }
+        Some((w, h))
+    }
+
     fn picture(&self, media: &Arc<str>, adjust: Option<&ImageAdjust>) -> Pic {
         // A recoloured picture is its own decoded image, asked for until a worker makes it.
         let shown = match adjust {
