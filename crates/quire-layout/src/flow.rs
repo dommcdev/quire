@@ -5644,6 +5644,13 @@ impl<'a> Paginator<'a> {
             // (The mark of a section's end after a line break needs no room: measured in Word.)
             let marks = para.section.is_some() && n0 > 1 && pl.lines[n0 - 1].clusters.is_empty();
             let n0 = n0 - usize::from(marks);
+            // Keep lines together only up to the first forced break. The lines after
+            // it need no space in this column (measured in Word, modes 11, 14 and 15).
+            let n0 = if g.keep_lines {
+                pl.lines[..n0].iter().position(|l| l.page_break_after || l.column_break_after).map_or(n0, |i| i + 1)
+            } else {
+                n0
+            };
             // A line that is only a break with more after it needs no room below the ones above, but
             // before Word 2013 has to start on the page (measured in Word).
             let above_break = |ls: &[crate::LineBox]| {
