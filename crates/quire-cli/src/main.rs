@@ -6,7 +6,7 @@
 //! `quire-cli compat DIR|FILE… [--lo] [--dpi 150] [--out DIFF_DIR] [--tsv FILE]` — pixel-diff compatibility harness.
 //! `quire-cli audit PATH… [--top N] [--show-issues] [--no-layout]` — OOXML corpus audit & validator.
 //! `quire-cli validate FILE…` — validate OOXML package & ECMA-376 element order.
-//! `quire-cli bench [DIR]` — benchmark open + visible-first + full layout across 1p, 30p, 200p, and media-heavy docs.
+//! `quire-cli bench [DIR]` — benchmark open, visible-first layout, full layout and typing.
 mod audit;
 mod compat;
 
@@ -251,6 +251,32 @@ fn make_bench_doc(paras: usize, images: usize) -> Document {
     doc
 }
 
+// Time the editor change and replacement of the previous layout together.
+// Exclude cursor movement, output and painting. All benchmark paragraphs
+// have an ASCII prefix long enough for byte 10, even after an inline image.
+fn typing(eng: &mut Engine, doc: Document, mut layout: quire_layout::DocLayout) -> (f64, f64, usize) {
+    let mut ed = Editor::new(doc);
+    let n = ed.doc.body.len() as u32;
+    let mut samples = Vec::new();
+    let mut max_shaped = 0;
+    for block in [0, n / 2, n - 1] {
+        ed.move_to(Pos::body(&[block], 10), false);
+        for ch in "Measuring a full line of typed text here.".chars() {
+            let mut buf = [0; 4];
+            let text = ch.encode_utf8(&mut buf);
+            let start = Instant::now();
+            ed.type_text(text);
+            layout = eng.layout(&ed.doc);
+            samples.push(start.elapsed());
+            max_shaped = max_shaped.max(eng.last_shaped);
+        }
+    }
+    std::hint::black_box(layout);
+    samples.sort_unstable();
+    let ms = |pct: usize| samples[(pct * samples.len()).div_ceil(100) - 1].as_secs_f64() * 1e3;
+    (ms(50), ms(95), max_shaped)
+}
+
 fn bench(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
     let cases = [
@@ -259,9 +285,9 @@ fn bench(dir: &Path) {
         ("huge-200p", 1800, 0),
         ("media-heavy", 140, 20),
     ];
+    let t_init = Instant::now();
     let mut eng = Engine::new();
     // Warm up FontSystem once (mirrors app startup).
-    let t_init = Instant::now();
     let _ = eng.layout(&Document::default());
     let init_ms = t_init.elapsed().as_secs_f64() * 1e3;
     println!("Engine/FontSystem init: {:.2} ms\n", init_ms);
@@ -270,6 +296,7 @@ fn bench(dir: &Path) {
         "Document", "Size", "Open", "First 6p", "Full", "Relayout", "Pages", "MediaLoad"
     );
     println!("{}", "-".repeat(86));
+    let mut typing_results = Vec::new();
     for (name, paras, images) in cases {
         let path = dir.join(format!("{name}.docx"));
         let doc = make_bench_doc(paras, images);
@@ -307,7 +334,13 @@ fn bench(dir: &Path) {
             loaded_media,
             opened.media.len(),
         );
-        let _ = first;
+        drop(first);
+        typing_results.push((name, typing(&mut eng, opened, full)));
+    }
+    println!("\nTyping (edit + layout, no paint; start/middle/end):");
+    println!("{:<14} {:>10} {:>10} {:>12}", "Document", "p50", "p95", "Max reshaped");
+    for (name, (median, p95, shaped)) in typing_results {
+        println!("{name:<14} {median:>7.3} ms {p95:>7.3} ms {shaped:>12}");
     }
     // Optional baseline: nvim headless open of a matching plain-text file.
     let txt_path = dir.join("small-1p.txt");
