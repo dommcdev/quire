@@ -1,4 +1,4 @@
-# Quire references
+# Quire References
 
 Use [PLAN.md](PLAN.md) for decisions and [TODO.md](TODO.md) for the current queue. These are the sources, commands and locations needed to carry out that work.
 

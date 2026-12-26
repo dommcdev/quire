@@ -1,6 +1,6 @@
 # Quire project plan
 
-This is the durable record of Dominic’s decisions. Add a dated entry when he changes direction. Keep the active queue in [TODO.md](TODO.md) and supporting material in [references.md](references.md).
+This is the durable record of Dominic’s decisions. Add a dated entry when he changes direction. Keep the active queue in [TODO.md](TODO.md) and supporting material in [REFERENCES.md](REFERENCES.md).
 
 ## Product decisions · 25 December 2026
 

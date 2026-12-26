@@ -2,7 +2,7 @@
 
 **Starting point · 25 December 2026:** `de73601` → `11bec31`, 19 merged layout fixes. On the same 26 saved suites, matches went from **4,571 to 9,479 of 10,617** scorable cases (4,913 gained, 5 lost). These suites target the rules we worked on. The hidden web pass count stayed at **146/171**. The fresh sample stayed at **108/119**, with 118 correct page counts; Word could not print one of the 120 files. The next question is which remaining rules explain that gap.
 
-Read [PLAN.md](PLAN.md) and [references.md](references.md) before taking a task. One agent per unchecked item, one worktree per agent. Start with A. With limited tokens, do B next. With more capacity, run B–D in parallel. Keep one coordinator responsible for updating this file.
+Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task. One agent per unchecked item, one worktree per agent. Start with A. With limited tokens, do B next. With more capacity, run B–D in parallel. Keep one coordinator responsible for updating this file.
 
 ## Day 1 · Establish trustworthy measurements
 
@@ -33,7 +33,7 @@ Read [PLAN.md](PLAN.md) and [references.md](references.md) before taking a task.
 
 ## Handoff for each task
 
-Give the agent its task letter, ID and worktree. Ask for one measured rule or falsified hypothesis, the generator and seed, before/after counts, held-out evidence, remaining exceptions and the gate result. Keep 300–500 cases per rule. Submit a general fix only after a focused Rust regression test and the checks in [references.md](references.md). If blocked, preserve the evidence so another session can resume.
+Give the agent its task letter, ID and worktree. Ask for one measured rule or falsified hypothesis, the generator and seed, before/after counts, held-out evidence, remaining exceptions and the gate result. Keep 300–500 cases per rule. Submit a general fix only after a focused Rust regression test and the checks in [REFERENCES.md](REFERENCES.md). If blocked, preserve the evidence so another session can resume.
 
 ## Other pending work
 
