@@ -1337,7 +1337,17 @@ impl Shaper {
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
                         let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
                         let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, if is_separator(ch) && !boxed { Some("ms gothic") } else { st.metrics }, st.bold, st.italic);
+                        // Greek and Cyrillic fallback contributes Cambria's ascent and descent
+                        // as well as its advances. Native letters keep their own line metrics.
+                        let vertical = if is_separator(ch) && !boxed {
+                            Some("ms gothic")
+                        } else if st.metrics.is_some_and(|key| crate::greek_cyrillic::takes_from_cambria(key, ch)
+                            && crate::greek_cyrillic::width(key, st.bold, st.italic, ch as u16).is_none()) {
+                            Some("cambria")
+                        } else {
+                            st.metrics
+                        };
+                        let mut metrics = crate::metric_override::apply_vertical(wm, vertical, st.bold, st.italic);
                         // Liberation Sans matches Arial's advances but not its OS/2
                         // xAvgCharWidth, which controls the space before East Asian text.
                         if st.metrics == Some("arial") {
