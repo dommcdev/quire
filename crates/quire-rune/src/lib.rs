@@ -144,6 +144,10 @@ pub struct Marks {
 pub trait Host {
     /// The picture `media`, recoloured by `adjust` when given and it recolours.
     fn picture(&self, media: &Arc<str>, adjust: Option<&ImageAdjust>) -> Pic;
+    /// Original bitmap dimensions, if loaded. Vector artwork has no pixel grid.
+    fn raster_size(&self, _media: &Arc<str>) -> Option<(u32, u32)> {
+        None
+    }
     /// Spelling and grammar marks for a paragraph.
     fn marks(&self, _pp: &ParaPlace) -> Marks {
         Marks::default()
@@ -750,6 +754,9 @@ pub fn image_el(host: &dyn Host, media: &Arc<str>, adjust: Option<&ImageAdjust>,
 /// and see-through as `adjust` says.
 #[allow(clippy::too_many_arguments)]
 pub fn cropped_image_el(host: &dyn Host, media: &Arc<str>, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4], adjust: &ImageAdjust, k: f32) -> El {
+    let crop = if crop.iter().any(|c| c.abs() > 1e-4) && let Some(size) = host.raster_size(media) {
+        quire_layout::picture::whole_pixels(crop, size)
+    } else { crop };
     // One in a shape has its pixels cut to it, by its box's proportions.
     let cut = adjust.shape.is_some().then(|| ImageAdjust { cut: Some(((w / h.max(0.01) * 100.0).round() / 100.0, crop)), ..*adjust });
     let adjust = cut.as_ref().unwrap_or(adjust);
