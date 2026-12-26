@@ -861,6 +861,7 @@ fn layout_table_inner(
     // The cells share the width that the spacing between them leaves (measured in Word).
     let sp = cell_sp.unwrap_or(0.0);
     let between = sp * (2 * ncols + 2) as f32;
+    let column_gap = |i: usize| sp * (2 + (i == 0) as u8 + (i + 1 == ncols) as u8) as f32;
     let target = table_target.map(|w| (w - between).max(1.0));
     let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
     // When a complete row defines the grid and merged cells request just
@@ -869,7 +870,10 @@ fn layout_table_inner(
         t.rows.iter().all(|r| r.cells.len() == ncols) || spans_follow_grid(t, ncols)
     } else {
         // Explicit widths exclude the gaps. Grid-only widths include them.
-        t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.props.width.kind == WidthType::Dxa && c.props.width.w > 0))
+        let widths = || t.rows.iter().flat_map(|r| r.cells.iter().map(|c| c.props.width));
+        t.rows.iter().all(|r| r.cells.len() == ncols)
+            && (widths().all(|w| w.kind == WidthType::Dxa && w.w > 0)
+                || t.grid.len() == ncols && widths().all(|w| w == TblWidth::default()))
     };
     let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
@@ -900,7 +904,15 @@ fn layout_table_inner(
                 match w.kind {
                     WidthType::Pct if w.w > 0 => c.pct = w.w as f32 / 5000.0,
                     WidthType::Dxa if w.w > 0 => c.dxa = pt(w.w),
-                    _ => c.dxa = t.grid.get(i).map_or(18.0, |&g| pt(g)),
+                    _ => {
+                        let width = t.grid.get(i).copied().unwrap_or(360);
+                        c.dxa = pt(width);
+                        // Word reuses the preceding cell's net width when the
+                        // grid entry matches it exactly, even at a table edge.
+                        if sp > 0.0 && (i == 0 || units::pt_to_twips(cols[i - 1].dxa) != width) {
+                            c.dxa -= column_gap(i);
+                        }
+                    }
                 }
                 cols[i].join(c);
             }
@@ -949,7 +961,7 @@ fn layout_table_inner(
         }
     }
     for (i, g) in grid.iter_mut().enumerate() {
-        *g += sp * (2 + (i == 0) as u8 + (i + 1 == ncols) as u8) as f32;
+        *g += column_gap(i);
     }
     let width: f32 = grid.iter().sum();
     let mut col_x = vec![0.0f32; ncols + 1];
