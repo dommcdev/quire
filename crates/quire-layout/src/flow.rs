@@ -4814,11 +4814,18 @@ impl<'a> Paginator<'a> {
             Some(Item::Para(pp)) => {
                 let lines = &pp.layout.lines[pp.lines.start as usize..pp.lines.end as usize];
                 let k = match (pp.layout.geom.widow_control, lines.len()) {
+                    (_, n) if pp.layout.geom.keep_lines => n,
                     (true, n) if n <= 3 => n,
                     (true, _) => 2,
                     _ => 1,
                 };
-                lines[..k].iter().map(|l| l.height).sum()
+                // Word needs the gap above the first line even when a note splits. From
+                // Word 2013 a note that must stay whole needs its trailing space too.
+                if k == lines.len() && tmp.len() == 1 && self.doc.settings.compat_mode >= 15 {
+                    h
+                } else {
+                    pp.top() + lines[..k].iter().map(|l| l.height).sum::<f32>()
+                }
             }
             _ => h,
         };
@@ -5059,8 +5066,14 @@ impl<'a> Paginator<'a> {
                 if rest.is_empty() && s_line < e_all {
                     let mut take_end = s_line;
                     let mut dy = 0.0f32;
-                    while take_end < e_all && *y + dy + pp.layout.lines[take_end].height <= self.bottom - self.notice_h + EPS {
-                        dy += pp.layout.lines[take_end].height;
+                    while take_end < e_all {
+                        // The last line must also fit with its space after in modern Word.
+                        let after = if take_end + 1 == e_all && self.doc.settings.compat_mode >= 15 { space.min(pp.layout.geom.after) } else { 0.0 };
+                        let height = pp.layout.lines[take_end].height;
+                        if *y + dy + height + after > self.bottom - self.notice_h + EPS {
+                            break;
+                        }
+                        dy += height;
                         take_end += 1;
                     }
                     // Widow control: no single first or last line of the note paragraph alone.
@@ -5178,6 +5191,10 @@ impl<'a> Paginator<'a> {
                 y += h;
             } else {
                 // Split footnote by paragraph/line across pages.
+                // Subsequent gaps are charged to the preceding paragraph by item_ends.
+                if let Some(Item::Para(first)) = tmp.first() {
+                    y += first.top();
+                }
                 let ends = item_ends(&tmp, h);
                 for (it, end) in tmp.into_iter().zip(ends) {
                     let space = para_lines(&it).map_or(0.0, |(top, h)| (end - top - h).max(0.0));
@@ -5881,6 +5898,11 @@ impl<'a> Paginator<'a> {
                 let fit_h = self.fit_height(&pl.lines[end]) - lift;
                 let mut ids = Self::line_footnotes(&pl, para, end);
                 ids.retain(|id| !self.footnotes.contains(id));
+                // Reserve the reference paragraph's space after before deciding whether
+                // its note fits whole or must split. From Word 2013 on, later paragraphs
+                // above the notes need their space after as well (measured in Word).
+                let above_notes = end + 1 == n && (!ids.is_empty() || doc.settings.compat_mode >= 15 && self.footnote_h + notes_h > 0.0);
+                let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
                 let mut extra = 0.0;
                 if !ids.is_empty() && self.footnotes.is_empty() && self.footnote_cont.is_empty() && line_notes.iter().all(|l| l.0.is_empty()) {
                     extra += self.footnote_sep_h(eng, false);
@@ -5939,10 +5961,6 @@ impl<'a> Paginator<'a> {
                 let room = self.bottom - self.footnote_h - notes_h - extra;
                 // (The space before a line that is only a break needs no room: measured in Word.)
                 let line_top = if end == 0 && only_break(&pl, 0) { yy - before } else { yy };
-                // From Word 2013 on a paragraph's last line has to fit above notes with its spacing and
-                // the space after it (measured in Word).
-                let above_notes = doc.settings.compat_mode >= 15 && end + 1 == n && self.footnote_h + notes_h + extra > 0.0;
-                let fit_h = if above_notes { fit_h.max(h + g.after) } else { fit_h };
                 // An exact fit stays, but even a 0.002 pt overrun can move the line to the
                 // next page (measured with a Calibri footer). Allow only float rounding here.
                 let fits = break_stays(&pl, end) && (line_top <= room + EPS || !legacy(doc)) || section_mark || line_top + fit_h <= room + 0.001 && (self.footnote_defer.is_empty() || self.at_top);
