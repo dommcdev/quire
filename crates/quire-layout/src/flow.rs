@@ -288,6 +288,10 @@ fn gap_with(prev: Option<&Prev>, pl: &ParaLayout, mut before: f32) -> f32 {
 /// The list label for a paragraph, advancing the counter.
 pub(crate) fn label_for(eng: &mut Engine, doc: &Document, para: &Paragraph, counter: &mut Counter) -> Option<Label> {
     let props = doc.styles.resolve_para(&para.props, &doc.numbering);
+    label_with_props(eng, doc, para, counter, &props)
+}
+
+fn label_with_props(eng: &mut Engine, doc: &Document, para: &Paragraph, counter: &mut Counter, props: &ParaProps) -> Option<Label> {
     let nr = props.numbering.flatten()?;
     // An empty paragraph that ends a section (its mark holds the section break) shows no number
     // and takes none: the next paragraph is the section's first (Word).
@@ -5580,10 +5584,10 @@ impl<'a> Paginator<'a> {
     fn place_para(&mut self, eng: &mut Engine, para: &Paragraph, path: Path, counter: &mut Counter, next: Option<&Block>) {
         let doc = self.doc;
         // Drop cap: split off the leading character, emit its framed Label, and exclude its box.
-        let drop_cap_opt = doc.styles.resolve_para(&para.props, &doc.numbering).drop_cap;
+        let props = doc.styles.resolve_para(&para.props, &doc.numbering);
         let mut drop_cap_para: Option<Paragraph> = None;
         let mut drop_cap_draw: Option<(Arc<str>, crate::DrawStyle, f32, f32, f32, DropCapKind)> = None;
-        if let Some(dc) = drop_cap_opt
+        if let Some(dc) = props.drop_cap
             && let Some(ch) = para.text.chars().next()
             && !ch.is_whitespace()
             && ch != OBJ
@@ -5631,7 +5635,7 @@ impl<'a> Paginator<'a> {
             drop_cap_draw = Some((cap_txt, cap_style, cap_w, cap_h, cap_space, dc.kind));
         }
         let para = drop_cap_para.as_ref().unwrap_or(para);
-        let label = label_for(eng, doc, para, counter);
+        let label = label_with_props(eng, doc, para, counter, &props);
         eng.column = self.col_w;
         let mut base = eng.para_layout_grid(doc, para, self.col_w, label.clone(), None, &[], self.grid);
         let mut pl = base.clone();
