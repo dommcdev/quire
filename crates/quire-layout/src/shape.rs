@@ -2729,6 +2729,13 @@ fn mark_breaks(text: &str, clusters: &mut [Cluster], whole: bool, objects: &[Obj
         if prev == Some(' ') && c != ' ' && c != OBJ && !c.is_whitespace() {
             opps.push(i);
         }
+        // Word allows a break in AB「 and 12（: UAX #14's rule keeping an
+        // opening bracket with a preceding letter or digit excludes East Asian openers.
+        if cjk(c) && prev.is_some_and(|p| p.is_alphanumeric() && !cjk(p))
+            && unicode_linebreak::break_property(c as u32) == unicode_linebreak::BreakClass::OpenPunctuation
+        {
+            opps.push(i);
+        }
         prev = Some(c);
     }
     if !whole {
