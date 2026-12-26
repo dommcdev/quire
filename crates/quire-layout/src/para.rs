@@ -1311,7 +1311,16 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 // Those a line or the text after a tab starts with do neither (measured in Word).
                 let after_tab = after_tab + cl[after_tab..content_end].iter().take_while(|c| c.kind == Kind::Space).count();
-                let spaces = (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space).count();
+                let mut spaces = 0usize;
+                let mut total = 0.0;
+                let mut first_width = 0.0;
+                let mut unequal = false;
+                for k in (after_tab..content_end).filter(|&k| cl[k].kind == Kind::Space) {
+                    if spaces == 0 { first_width = advs[k]; }
+                    unequal |= advs[k] != first_width;
+                    total += advs[k].max(0.0);
+                    spaces += 1;
+                }
                 // The room between scripts stretches as spaces do (measured in Word).
                 let gap = |k: usize| free > 0.0 && k < content_end && script_gap(k, after_tab) > 0.0;
                 let gaps = (after_tab..content_end).filter(|&k| gap(k)).count();
@@ -1353,7 +1362,11 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 } else if spaces + gaps > 0 {
-                    let per = free / (spaces + gaps) as f32;
+                    // In Word 2013+ unequal spaces shrink in proportion to their
+                    // widths. They grow the same way up to half their width,
+                    // then share any remaining room equally.
+                    let ratio = if unequal && !geom.legacy && gaps == 0 && total > 0.0 { (free / total).min(0.5) } else { 0.0 };
+                    let per = (free - ratio * total) / (spaces + gaps) as f32;
                     let mut add = 0.0;
                     for k in after_tab..s_end {
                         if gap(k) {
@@ -1361,7 +1374,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                         }
                         xs[k] += add;
                         if cl[k].kind == Kind::Space && k < content_end {
-                            let new_adv = (advs[k] + per).max(0.0);
+                            let new_adv = (advs[k] * (1.0 + ratio) + per).max(0.0);
                             let delta = new_adv - advs[k];
                             advs[k] = new_adv;
                             add += delta;
