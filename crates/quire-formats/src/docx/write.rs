@@ -1032,12 +1032,11 @@ fn new_drawing_xml(img: &Image, rid: &str, id: u32) -> String {
         turned = turned(img.adjust.rot, img.adjust.flip_h, img.adjust.flip_v),
         crop = src_rect(img).map(|r| r.to_xml()).unwrap_or_default(),
         shape = img.adjust.shape.as_ref().map_or_else(|| "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>".to_owned(), |g| geom_xml(g, None)),
-        room = match img.adjust.outline {
-            Some(_) => {
+        room = if img.adjust.outline.is_some() || img.adjust.pad != [0.0; 4] {
                 let [l, t, r, b] = img.adjust.pad.map(units::pt_to_emu);
                 format!("<wp:effectExtent l=\"{l}\" t=\"{t}\" r=\"{r}\" b=\"{b}\"/>")
-            }
-            None => String::new(),
+        } else {
+            String::new()
         },
         outline = img.adjust.outline.map_or(String::new(), |o| {
             let dash = if o.dash == LineDash::Solid { String::new() } else { format!("<a:prstDash val=\"{}\"/>", o.dash.name()) };
@@ -1337,6 +1336,37 @@ fn patched_drawing(src: &str, img: &Image, rid: &str) -> String {
                 let at = e.children.iter().position(|n| matches!(n, xml::Node::El(c) if c.name == "a:extLst")).unwrap_or(e.children.len());
                 for (i, fx) in blip_effects(&img.adjust).into_iter().enumerate() {
                     e.children.insert(at + i, xml::Node::El(fx));
+                }
+            }
+        }
+        if matches!(e.name.as_str(), "wp:inline" | "wp:anchor") {
+            let sides = ["l", "t", "r", "b"];
+            let old = e.child("wp:effectExtent");
+            let pad = sides.map(|k| old.and_then(|v| v.int(k)).map_or(0.0, |v| units::emu_to_pt(v.max(0))));
+            if pad != img.adjust.pad {
+                let mut effect = old.cloned().unwrap_or_else(|| El::new("wp:effectExtent"));
+                for (k, v) in sides.into_iter().zip(img.adjust.pad) {
+                    set_attr(&mut effect, k, units::pt_to_emu(v).to_string());
+                }
+                e.children.retain(|n| !matches!(n, xml::Node::El(c) if c.name == "wp:effectExtent"));
+                if let Some(i) = e.children.iter().position(|n| matches!(n, xml::Node::El(c) if c.name == "wp:extent")) {
+                    e.children.insert(i + 1, xml::Node::El(effect));
+                }
+            }
+        }
+        // Keep the original transform (including flips and offsets) when
+        // rotating a picture that already has DrawingML.
+        if e.name == "pic:spPr" {
+            let old_rot = e.child("a:xfrm").and_then(|x| x.int("rot")).unwrap_or(0);
+            if old_rot as f32 / 60_000.0 != img.adjust.rot {
+                if e.child("a:xfrm").is_none() {
+                    e.children.insert(0, xml::Node::El(El::new("a:xfrm")));
+                }
+                if let Some(xf) = e.children.iter_mut().find_map(|n| match n {
+                    xml::Node::El(x) if x.name == "a:xfrm" => Some(x),
+                    _ => None,
+                }) {
+                    set_attr(xf, "rot", ((img.adjust.rot * 60_000.0).round() as i64).to_string());
                 }
             }
         }

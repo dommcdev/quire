@@ -3175,8 +3175,28 @@ fn adjust_image(s: &mut App, tx: &mut Tx, f: impl Fn(&mut ImageAdjust)) {
     s.after_edit(tx);
 }
 
-/// Format > Image > Image options: recolouring, transparency, brightness and contrast, applied
-/// to the selected picture as they're picked.
+pub(crate) fn can_rotate(im: &Image) -> bool {
+    !im.media.is_empty() && im.source_xml.as_deref().is_none_or(|x| x.contains("<pic:spPr"))
+}
+
+fn rotate_image(s: &mut App, tx: &mut Tx, turn: f32) -> bool {
+    let Some(angle) = s.image_angle.text.trim().trim_end_matches('°').trim().parse::<f32>().ok().filter(|a| a.is_finite()) else {
+        s.toast("Enter an angle in degrees.");
+        return false;
+    };
+    let angle = (angle.rem_euclid(360.0) + turn).rem_euclid(360.0);
+    s.image_angle = TextEdit::new(angle.to_string());
+    set_image_angle(s, tx, angle);
+    true
+}
+
+pub(crate) fn set_image_angle(s: &mut App, tx: &mut Tx, angle: f32) {
+    if s.ed.selected_image().is_some_and(|(_, im)| can_rotate(im) && im.adjust.rot.rem_euclid(360.0) != angle) {
+        adjust_image(s, tx, |a| a.rot = angle);
+    }
+}
+
+/// Format > Image > Image options.
 fn image_options(s: &App) -> El {
     let a = s.ed.selected_image().map(|(_, im)| im.adjust).unwrap_or_default();
     let label = |t: &str| text(t.to_owned()).font(theme::UI).color(theme::text()).w(110.0);
@@ -3215,12 +3235,21 @@ fn image_options(s: &App) -> El {
         r
     };
     let levels = [(-0.4, "−40"), (-0.2, "−20"), (0.0, "0"), (0.2, "+20"), (0.4, "+40")];
+    // Legacy VML and missing media retain their original drawing on save.
+    let can_rotate = s.ed.selected_image().is_some_and(|(_, im)| can_rotate(im));
+    let mut options = col().gap(12.0).w_full();
+    if can_rotate {
+        options = options.child(row().gap(6.0).center_y()
+            .child(label("Angle"))
+            .child(el().w(96.0).child(field(&s.image_angle, "image-angle", "0", |s| &mut s.image_angle)
+                .on_submit(|s: &mut App, tx: &mut Tx| { rotate_image(s, tx, 0.0); })))
+            .child(text("°").font(theme::UI).color(theme::text()))
+            .child(button("Rotate 90°", false, |s, tx| { rotate_image(s, tx, 90.0); })));
+    }
     card(
         "Image options",
         560.0,
-        col()
-            .gap(12.0)
-            .w_full()
+        options
             .child(recolor)
             .child(steps("Transparency", a.transparency, &[(0.0, "0%"), (0.25, "25%"), (0.5, "50%"), (0.75, "75%")], |x, v| x.transparency = v))
             .child(steps("Brightness", a.bright, &levels, |x, v| x.bright = v))
@@ -3228,9 +3257,21 @@ fn image_options(s: &App) -> El {
             .child(
                 row()
                     .gap(8.0)
-                    .child(button("Reset", false, |s, tx| adjust_image(s, tx, |x| *x = ImageAdjust::default())))
+                    .child(button("Reset", false, move |s, tx| {
+                        if can_rotate { s.image_angle = TextEdit::new("0"); }
+                        adjust_image(s, tx, |x| {
+                            x.bright = 0.0;
+                            x.contrast = 0.0;
+                            x.transparency = 0.0;
+                            x.gray = false;
+                            x.duotone = None;
+                            if can_rotate { x.rot = 0.0; }
+                        });
+                    }))
                     .child(spacer())
-                    .child(button("Done", true, |s, _| s.dialog = None)),
+                    .child(button("Done", true, move |s, tx| {
+                        if !can_rotate || rotate_image(s, tx, 0.0) { s.dialog = None; }
+                    })),
             ),
     )
 }
