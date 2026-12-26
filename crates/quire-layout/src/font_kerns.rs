@@ -44,8 +44,8 @@ pub(crate) fn pair(key: Option<&str>, bold: bool, italic: bool, a: char, b: char
     // All four Palatino faces share pairs. Word leaves Segoe UI italics unkerned
     // despite their legacy kern tables, so a missing face must not inherit regular pairs.
     let index = match name {
-        "aptos display" | "franklin gothic medium" | "palatino linotype" => 0,
-        "calibri light" => 2 * italic as u8,
+        "aptos display" | "palatino linotype" => 0,
+        "calibri light" | "franklin gothic medium" => 2 * italic as u8,
         "garamond" if bold => 1,
         _ => bold as u8 + 2 * italic as u8,
     };
