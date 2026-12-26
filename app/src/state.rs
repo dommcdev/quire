@@ -302,6 +302,7 @@ pub struct App {
     pub columns_dialog: ColumnsDialog,
     pub prefs_dialog: PrefsDialog,
     pub versions: Vec<crate::history::Version>,
+    pub version_preview: Option<crate::history::Preview>,
     /// The equation being typed, active palette tab, and the one it replaces (its object's position).
     pub equation: TextEdit,
     pub equation_tab: usize,
@@ -458,6 +459,7 @@ impl App {
             columns_dialog: Default::default(),
             prefs_dialog: Default::default(),
             versions: Vec::new(),
+            version_preview: None,
             equation: TextEdit::default(),
             equation_tab: 0,
             equation_target: None,
@@ -687,6 +689,7 @@ impl App {
         self.find_bar = false;
         self.paint_format = None;
         self.versions.clear();
+        self.version_preview = None;
         self.equation = TextEdit::default();
         self.equation_target = None;
         self.shape_text = TextEdit::default();

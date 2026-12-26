@@ -31,6 +31,9 @@ const AUTOSAVE_SECS: f64 = 30.0;
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     theme::set_dark(s.prefs.dark_mode);
     theme::set_dark_pages(s.prefs.dark_mode && s.prefs.dark_pages);
+    if s.dialog == Some(Dialog::VersionHistory) {
+        return rune_kit::root(chrome::versions(s, cx.window_size()), chrome::toast(s));
+    }
     let k = theme::kit(s.prefs.dark_mode);
     chrome::sync_open_subs(s);
     let mut layer = Vec::new();
@@ -115,6 +118,20 @@ fn setup(s: &mut App, waker: Waker) {
     s.preload_images();
 }
 
+fn poll_images(s: &mut App) -> bool {
+    let mut changed = s.load_wanted_media();
+    if !s.want_adjusted.borrow().is_empty() {
+        s.make_adjusted();
+    }
+    changed |= s.collect_rasters();
+    let ready = s.decoded.values().filter(|i| i.size().is_some()).count();
+    if ready != s.images_ready {
+        s.images_ready = ready;
+        changed = true;
+    }
+    changed
+}
+
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let prev = s.now;
     s.now = t;
@@ -141,19 +158,15 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
     }
     // Decoded images arrive asynchronously; off-screen pages load on demand when scrolled in.
-    if !s.want_media.borrow().is_empty() && s.load_wanted_media() {
-        changed = true;
-    }
-    if !s.want_adjusted.borrow().is_empty() {
-        s.make_adjusted();
-    }
-    if s.collect_rasters() {
-        changed = true;
-    }
-    let ready = s.decoded.values().filter(|i| i.size().is_some()).count();
-    if ready != s.images_ready {
-        s.images_ready = ready;
-        changed = true;
+    changed |= poll_images(s);
+    if s.dialog != Some(Dialog::VersionHistory) {
+        s.version_preview = None;
+    } else if let Some(p) = &mut s.version_preview {
+        if !p.view.layout.complete {
+            p.view.relayout();
+            changed = true;
+        }
+        changed |= poll_images(&mut p.view);
     }
     if (s.dialog == Some(Dialog::FindReplace) || s.find_bar) && (s.find.query.text != s.find.searched || s.find.match_case != s.find.searched_case || s.find.regex != s.find.searched_regex) {
         s.run_find();

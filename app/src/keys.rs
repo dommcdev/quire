@@ -16,6 +16,21 @@ fn is(c: char, ch: char) -> bool {
 
 /// Keys while no text field has focus. Returns true when handled.
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.dialog == Some(crate::state::Dialog::VersionHistory) {
+        match ev.key {
+            Key::Escape => {
+                if let Some(p) = &mut s.version_preview && p.confirming {
+                    p.confirming = false;
+                } else {
+                    s.dialog = None;
+                }
+            }
+            Key::PageDown => crate::history::step(s, 1),
+            Key::PageUp => crate::history::step(s, -1),
+            _ => {}
+        }
+        return true;
+    }
     if tx.focused().is_some() {
         // A dialog or title field has the keyboard; Escape still closes dialogs or inline editors.
         if ev.key == Key::Escape && s.inline_shape_edit {
@@ -367,6 +382,7 @@ pub fn type_with_autoformat(s: &mut App, t: &str) {
 
 /// Input method events for the drawn caret.
 pub fn on_ime(s: &mut App, ime: &Ime, tx: &mut Tx) -> bool {
+    if s.dialog == Some(crate::state::Dialog::VersionHistory) { return true; }
     match ime {
         Ime::Preedit(text, cursor, _) => {
             s.preedit = text.clone();
