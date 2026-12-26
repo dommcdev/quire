@@ -863,7 +863,9 @@ fn layout_table_inner(
     let between = sp * (2 * ncols + 2) as f32;
     let target = table_target.map(|w| (w - between).max(1.0));
     let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
-    let simple_fixed = fixed && sp == 0.0 && t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.span() == 1));
+    // When a complete row defines the grid and merged cells request just
+    // their grid widths, Word still reserves each column's own margins.
+    let by_column = fixed && sp == 0.0 && (t.rows.iter().all(|r| r.cells.len() == ncols) || spans_follow_grid(t, ncols));
     let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
@@ -872,13 +874,17 @@ fn layout_table_inner(
             _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
         };
         autofit(&cols, target, room)
-    } else if simple_fixed {
-        // With one cell per column, Word shares the table width just like autofit,
+    } else if by_column {
+        // Word shares the table width just like autofit,
         // but reserves the side margins plus one point instead of the longest word.
         // An unsized cell requests its grid width (18 pt beyond the grid).
         let mut cols = vec![ColWidth::default(); ncols];
         for (row, pads) in t.rows.iter().zip(&pads) {
-            for (i, (cell, &(left, right))) in row.cells.iter().zip(pads).enumerate() {
+            let mut col = 0;
+            for (cell, &(left, right)) in row.cells.iter().zip(pads) {
+                let i = col;
+                col += cell.span();
+                if cell.span() > 1 { continue; }
                 let w = cell.props.width;
                 let mut c = ColWidth { min: left + right + 1.0, ..Default::default() };
                 match w.kind {
@@ -907,7 +913,7 @@ fn layout_table_inner(
     };
     // Word lays out fixed columns in whole twips. Round independently, then
     // correct the total by one twip per column, starting at the first.
-    if simple_fixed && grid.len() > 1 {
+    if by_column && grid.len() > 1 {
         let total = grid.iter().sum::<f32>();
         let mut left = i64::from(units::pt_to_twips(total));
         for g in &mut grid {
@@ -1972,6 +1978,28 @@ fn skipped_width(row: &Row, name: &str) -> Option<(f32, bool)> {
 fn column_count(t: &Table) -> usize {
     let count = |r: &Row| r.props.grid_before as usize + r.cells.iter().map(|c| c.span()).sum::<usize>() + r.props.grid_after as usize;
     t.rows.iter().map(count).max().unwrap_or(1).max(1)
+}
+
+fn spans_follow_grid(t: &Table, ncols: usize) -> bool {
+    if t.grid.len() != ncols || !t.rows.iter().any(|r| r.cells.len() == ncols) {
+        return false;
+    }
+    t.rows.iter().all(|row| {
+        let mut col = 0;
+        for cell in &row.cells {
+            let end = col + cell.span();
+            let w = cell.props.width;
+            if w.w > 0 {
+                match w.kind {
+                    WidthType::Pct => return false,
+                    WidthType::Dxa if i64::from(w.w) != t.grid[col..end].iter().map(|&x| i64::from(x)).sum::<i64>() => return false,
+                    _ => {}
+                }
+            }
+            col = end;
+        }
+        col == ncols
+    })
 }
 
 /// The widths of a fixed table's `ncols` columns: each ends as far right as a cell ending there puts
