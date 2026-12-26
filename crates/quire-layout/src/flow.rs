@@ -739,6 +739,24 @@ impl Excl {
     fn open_side(&self, left: f32, legacy: bool) -> WrapSide {
         if legacy && self.side == WrapSide::Left && !self.poly && self.x0 - left < 18.0 { WrapSide::Right } else { self.side }
     }
+
+    fn band(&self, left: f32, width: f32, y: f32, legacy: bool) -> Band {
+        let mut side = self.open_side(left, legacy);
+        // For square "largest" Word compares the column gaps including wrap distances,
+        // before paragraph indents. Equal gaps go left from Word 2013 on, right before.
+        if side == WrapSide::Largest && !self.poly {
+            let (l, r) = (self.x0 - left, left + width - self.x1);
+            side = if l > r || (!legacy && l == r) { WrapSide::Left } else { WrapSide::Right };
+        }
+        Band {
+            top: self.y0 - y,
+            bottom: self.wrap_bottom() - y,
+            left: if self.full || side == WrapSide::Right { -10_000.0 } else { self.x0 - left },
+            right: if self.full || side == WrapSide::Left { 10_000.0 } else { self.x1 - left },
+            largest_only: side == WrapSide::Largest,
+            poly: self.poly,
+        }
+    }
 }
 
 /// A legacy text frame: paragraphs with `w:framePr` (Word's drop caps too), kept verbatim in the
@@ -2740,14 +2758,7 @@ fn layout_unpaged_pass(
                             .iter()
                             .chain(below())
                             .filter(|e| e.wrap_bottom() > py - wrap_before && e.y0 < py + span && e.x1 > fr.ox && e.x0 < fr.ox + width)
-                            .map(|e| Band {
-                                top: e.y0 - py,
-                                bottom: e.wrap_bottom() - py,
-                                left: if e.full || e.open_side(fr.ox, legacy(doc)) == WrapSide::Right { -10_000.0 } else { e.x0 - fr.ox },
-                                right: if e.full || e.open_side(fr.ox, legacy(doc)) == WrapSide::Left { 10_000.0 } else { e.x1 - fr.ox },
-                                largest_only: e.side == WrapSide::Largest,
-                                poly: e.poly,
-                            })
+                            .map(|e| e.band(fr.ox, width, py, legacy(doc)))
                             .collect();
                         if bands.is_empty() {
                             break;
@@ -4619,14 +4630,7 @@ impl<'a> Paginator<'a> {
         self.excl
             .iter()
             .filter(|e| e.wrap_bottom() > y - up && e.y0 < y + span && e.x1 > cx && e.x0 < cx + cw)
-            .map(|e| Band {
-                top: e.y0 - y + down,
-                bottom: e.wrap_bottom() - y + down,
-                left: if e.full || e.open_side(cx, legacy(self.doc)) == WrapSide::Right { -10_000.0 } else { e.x0 - cx },
-                right: if e.full || e.open_side(cx, legacy(self.doc)) == WrapSide::Left { 10_000.0 } else { e.x1 - cx },
-                largest_only: e.side == WrapSide::Largest,
-                poly: e.poly,
-            })
+            .map(|e| e.band(cx, cw, y - down, legacy(self.doc)))
             .collect()
     }
 
