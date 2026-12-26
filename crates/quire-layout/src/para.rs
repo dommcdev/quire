@@ -1426,6 +1426,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         // Height.
         let mut text_asc = 0.0f32;
         let mut text_desc = 0.0f32;
+        let mut plain_height = 0.0f32;
         let mut math_asc = 0.0f32;
         let mut math_desc = 0.0f32;
         let mut obj_h = 0.0f32;
@@ -1523,6 +1524,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 _ => marks[0] = true,
             }
             stand(false, c.ascent, c.descent, c.style);
+            // Word adds the space needed by w:position once, even for double
+            // or fractional spacing. Only the unshifted font box scales.
+            plain_height = plain_height.max(c.ascent + c.descent + 2.0 * box_room);
             text_asc = text_asc.max(c.ascent + box_room);
             text_desc = text_desc.max(c.descent + box_room);
         }
@@ -1574,6 +1578,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             }
         }
         let mut text_nat = text_asc + text_desc;
+        if text_alignment.is_none() && plain_height > 0.0 && lbl_asc == 0.0 && math_asc == 0.0 && obj_h == 0.0 {
+            text_nat = plain_height;
+        }
         if obj_h > 0.0 && geom.grid == 0.0 && matches!(geom.line, LineSpacing::Multiple(_)) {
             // Proportional spacing also makes room for a line of text beside an object, however
             // small: from Word 2013 on in the font of the object's run, before only where there is
