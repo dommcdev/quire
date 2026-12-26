@@ -906,7 +906,7 @@ impl Shaper {
                 for ch in para.text[r.clone()].chars() {
                     if self.takes_from_times(&st, ch) {
                         lacked.push(ch);
-                    } else if crate::text_math::applies(ch) && match st.metrics {
+                    } else if crate::text_math::applies(ch) && match math_face(&st) {
                         Some(key) => crate::text_math::missing(key, st.bold, st.italic, ch),
                         None => self.fonts.lacks(st.family, ch),
                     } {
@@ -1360,7 +1360,8 @@ impl Shaper {
                         }
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
                         let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
-                        let wm = if boxed || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let fraction = matches!(ch, '⅐'..='⅒');
+                        let wm = if boxed || fraction || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
                         // Greek and Cyrillic fallback contributes Cambria's ascent and descent
                         // as well as its advances. Native letters keep their own line metrics.
                         let vertical = if is_separator(ch) && !boxed {
@@ -1861,6 +1862,11 @@ impl Shaper {
                     }
                     let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
                     let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
+                    // Keep a substitute fraction within the original glyph's width.
+                    if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(['⅐', '⅑', '⅒'])) {
+                        let natural = cl.advance() - st.letter_spacing;
+                        if natural > 0.0 { squeeze = (em * run.font_size() / natural).min(1.0); }
+                    }
                     // (Not to a room that has a tail the stand-in's letter draws below the ones before,
                     // as yeh barree's: it's at the end that joins them.)
                     if squeeze > 1.3 {
@@ -2618,7 +2624,15 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
     }
 }
 
-/// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
+// Older installed faces can lack symbols present in Word's version.
+fn math_face(st: &DrawStyle) -> Option<&'static str> {
+    st.metrics.or(match st.family {
+        "Times New Roman" | "Liberation Serif" => Some("times new roman"),
+        "Verdana" => Some("verdana"),
+        _ => None,
+    })
+}
+
 /// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
 /// and whether it's half of an Arabic pair drawn as one glyph.
 fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
@@ -2634,9 +2648,16 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     if !chars.all(|c| matches!(c, '\u{0300}'..='\u{036f}')) {
         return None;
     }
+    if matches!(ch, '⅐'..='⅒') {
+        return Some((crate::text_math::early_fraction(st.metrics.unwrap_or(st.family), st.bold, st.italic, ch)?, false));
+    }
+    if st.metrics.is_none() && crate::text_math::applies(ch) {
+        return Some((crate::text_math::advance(math_face(st)?, st.bold, st.italic, ch)?, false));
+    }
     Some((crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)?, false))
 }
 
+/// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
 fn char_range(text: &str, mut r: std::ops::Range<usize>) -> std::ops::Range<usize> {
     while r.end < text.len() && !text.is_char_boundary(r.end) {
         r.end += 1;

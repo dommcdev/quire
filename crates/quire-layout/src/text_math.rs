@@ -2,6 +2,85 @@
 //! characters from Cambria Math, independently of what the stand-in can draw.
 use std::sync::LazyLock;
 
+/// Unlike U+2153 and later, these three fractions stay in the original
+/// face, even when Word prints its missing-glyph box. Advances measured
+/// over nine copies at 24 pt, in 2048ths of an em.
+pub(crate) fn early_fraction(key: &str, bold: bool, italic: bool, c: char) -> Option<f32> {
+    let index = (c as usize).checked_sub('⅐' as usize)?;
+    if index > 2 {
+        return None;
+    }
+    let face = bold as usize + 2 * italic as usize;
+    let key = key.to_ascii_lowercase();
+    let width = match key.as_str() {
+        "times new roman" | "liberation serif" => {
+            if index == 2 {
+                [2078, 2078, 1987, 1977][face]
+            } else {
+                1536
+            }
+        }
+        "segoe ui" if !italic => {
+            if bold {
+                [2000, 1924, 2573][index]
+            } else {
+                [1831, 1842, 2423][index]
+            }
+        }
+        "segoe ui" => 1322,
+        "tahoma" => {
+            if bold {
+                [2310, 2310, 2591][index]
+            } else {
+                [2048, 2048, 2691][index]
+            }
+        }
+        "arial"
+        | "liberation sans"
+        | "garamond"
+        | "century gothic"
+        | "book antiqua"
+        | "impact"
+        | "bookman old style"
+        | "lucida sans unicode" => 1536,
+        "cambria" => 1348,
+        "consolas" => 1126,
+        "verdana" | "georgia" | "franklin gothic book" | "bodoni mt" => 2048,
+        "calibri" | "carlito" => 1036,
+        "aptos" => 964,
+        "corbel" => 949,
+        "candara" => 932,
+        "arial narrow" => {
+            if face == 3 {
+                1594
+            } else {
+                468
+            }
+        }
+        "palatino linotype" => [1097, 1540, 1671, 1535][face],
+        "trebuchet ms" | "abadi" => 1024,
+        "baskerville old face" => 683,
+        "rockwell" => {
+            if face == 3 {
+                2048
+            } else {
+                1536
+            }
+        }
+        "courier new" | "liberation mono" => 1229,
+        "constantia" => 995,
+        "bahnschrift" => 1468,
+        "dubai" => 1106,
+        _ => return None,
+    };
+    let scale = if key == "arial narrow" {
+        crate::metric_override::NARROW
+    } else {
+        1.0
+    };
+    Some(width as f32 / (2048.0 * scale))
+}
+
 pub(crate) fn applies(c: char) -> bool {
     matches!(c, '⅓'..='⅞' | '⇒' | '∀'..='⋿')
 }
