@@ -1467,8 +1467,13 @@ impl Shaper {
                 }
             }
         }
-        // Objects: their advance and height come from the object.
         for c in &mut clusters {
+            // After scaling and kerning, negative character spacing can bring
+            // the next letter to the same origin, never behind it (DOC and DOCX).
+            if c.adv < 0.0 && styles[c.style as usize].letter_spacing < 0.0 {
+                c.adv = 0.0;
+            }
+            // Objects: their advance and height come from the object.
             if let Kind::Object(k) = c.kind {
                 match objects.get(k as usize) {
                     Some(ObjBox::Image { w, floating, .. })

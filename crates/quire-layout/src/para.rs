@@ -2194,9 +2194,15 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
                     leaders.push(TabLeaderPlace { line: li as u32, x: xs[k] + c.adv + x, w, style: c.style, leader: TabLeader::Hyphen, text: Arc::from("\u{640}"), gap: None });
                 }
             }
+            // Keep the next glyph at the clamped origin instead of letting
+            // the renderer reapply negative tracking within the fragment.
+            let clamped = c.adv == 0.0 && shaped.styles[c.style as usize].letter_spacing < 0.0;
+            if clamped && c.is_rtl() {
+                frags.extend(cur.take());
+            }
             let breaks_frag = match c.kind {
                 Kind::Text if kashida => shaped.styles[c.style as usize].fitted.is_some(),
-                Kind::Text | Kind::Space => (advs[k] - c.adv).abs() > 0.01 || shaped.styles[c.style as usize].fitted.is_some(),
+                Kind::Text | Kind::Space => clamped || (advs[k] - c.adv).abs() > 0.01 || shaped.styles[c.style as usize].fitted.is_some(),
                 _ => true,
             };
             if (c.kind == Kind::Tab || is_ptab(shaped, c))
