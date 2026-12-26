@@ -17,6 +17,19 @@ use quire_layout::math::Piece;
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
 use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
+/// PDF em size and horizontal transform. For explicit character scaling
+/// Word rounds the em and average width to 600 dpi dots, then truncates
+/// the scaled width. Paragraph fitting uses design units instead.
+pub fn printed_transform(st: &DrawStyle, points: f32) -> (f32, f32) {
+    let original = (points.max(0.1), st.scale_x);
+    let Some(avg) = st.scaled_face_average() else { return original };
+    let dots = (points * 25.0 / 3.0).round();
+    let width = (dots * avg as f32 / 2048.0).round();
+    let scaled = (width * f32::from(st.width_percent) / 100.0).floor();
+    if scaled < 1.0 || st.upright { return original; }
+    (dots * 0.12, scaled / width)
+}
+
 struct Ctx<'a> {
     doc: &'a Doc,
     engine: &'a mut Engine,
@@ -290,20 +303,22 @@ impl Ctx<'_> {
             for run in &runs {
                 let Some(font) = self.font(&run.font) else { continue };
                 let Some(&(_, x0, _, _, _)) = run.glyphs.first() else { continue };
-                let size = run.size.max(0.1);
-                let wide = sx * run.squeeze;
+                // Normalize by the printed size to keep the layout advances in points.
+                let (size, scale) = printed_transform(st, run.size);
+                let wide = scale * run.squeeze;
+                let squeeze = if scale == sx { run.squeeze } else { wide / sx };
                 let mut pen = x0;
                 let glyphs: Vec<KrillaGlyph> = run
                     .glyphs
                     .iter()
                     .map(|(id, gx, y, adv, r)| {
-                        let x_offset = (gx - pen) / size / run.squeeze;
+                        let x_offset = (gx - pen) / size / squeeze;
                         pen += adv;
                         KrillaGlyph {
                             glyph_id: GlyphId::new(*id),
                             // (A lengthened join's tatweels stand for no text.)
                             text_range: if text == "\u{640}" { 0..0 } else { r.clone() },
-                            x_advance: adv / size / run.squeeze,
+                            x_advance: adv / size / squeeze,
                             x_offset,
                             y_offset: -y / size,
                             y_advance: 0.0,
