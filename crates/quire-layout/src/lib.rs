@@ -950,12 +950,30 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Engine {
+        Self::with_shaper(Shaper::new())
+    }
+
+    /// Paginate a snapshot on a worker. Keep the partial layout's immutable
+    /// paragraphs and fonts warm, with independent shaping buffers and caches.
+    pub fn for_background_layout(&self) -> Engine {
+        let mut shaper = Shaper::with_fonts(self.shaper.fonts.clone());
+        shaper.wp_line_height = self.shaper.wp_line_height;
+        shaper.no_leading = self.shaper.no_leading;
+        Engine {
+            generation: self.generation,
+            shaped: self.shaped.clone(),
+            broken: self.broken.clone(),
+            ..Self::with_shaper(shaper)
+        }
+    }
+
+    fn with_shaper(shaper: Shaper) -> Engine {
         Engine {
             chains: Default::default(),
             div_edges: FxHashMap::default(),
             printed: None,
             joined: None,
-            shaper: Shaper::new(),
+            shaper,
             shaped: FxHashMap::default(),
             broken: FxHashMap::default(),
             fn_labels: FxHashMap::default(),

@@ -394,8 +394,9 @@ pub struct App {
     pub ctx_menu: Option<rune::PointerPress>,
     /// The window title last set.
     pub shown_title: String,
-    /// True right after an initial partial layout until one frame has had a chance to paint.
-    pub layout_deferred: bool,
+    /// Each initial layout gets its own channel. Opening another file drops
+    /// the receiver; edits can reuse the worker's caches but not stale pages.
+    pagination: Option<std::sync::mpsc::Receiver<(u64, Engine, DocLayout)>>,
     /// Last autosave timestamp (app seconds) and editor version saved.
     pub last_autosave: f64,
     pub autosave_version: u64,
@@ -520,7 +521,7 @@ impl App {
             paste_plain_next: false,
             ctx_menu: None,
             shown_title: String::new(),
-            layout_deferred: false,
+            pagination: None,
             last_autosave: 0.0,
             autosave_version: 0,
             recovery_prompt: None,
@@ -544,18 +545,61 @@ impl App {
     }
 
     /// Fast initial layout on file open: for large documents (>80 blocks), lays out only the first
-    /// 6 pages for an instant first frame and finishes the rest on the next idle tick.
+    /// 6 pages for the first frame. The window finishes pagination in the background.
     pub fn relayout_initial(&mut self) {
+        self.pagination = None;
         if !self.pageless && self.ed.doc.body.len() > 80 {
             self.layout = Arc::new(self.engine.layout_upto(&self.ed.doc, 6));
-            self.layout_deferred = !self.layout.complete;
             self.finish_relayout();
         } else {
             self.relayout();
         }
     }
 
+    /// Keep the first pages interactive while the rest are being shaped.
+    pub fn poll_pagination(&mut self) -> bool {
+        use std::sync::mpsc::{TryRecvError, channel};
+        if self.layout.complete {
+            return false;
+        }
+        if let Some(rx) = &self.pagination {
+            match rx.try_recv() {
+                Ok((version, engine, layout)) if !self.pageless => {
+                    self.pagination = None;
+                    self.engine = engine;
+                    if self.ed.version != version {
+                        self.relayout();
+                        return true;
+                    }
+                    self.layout = Arc::new(layout);
+                    self.recompute_page_tops();
+                    return true;
+                }
+                Err(TryRecvError::Empty) => return false,
+                _ => {}
+            }
+        } else if let Some(wake) = self.waker.clone() {
+            let (tx, rx) = channel();
+            let mut engine = self.engine.for_background_layout();
+            let doc = self.ed.doc.clone();
+            let version = self.ed.version;
+            if std::thread::Builder::new().name("pagination".into()).spawn(move || {
+                let layout = engine.layout(&doc);
+                if tx.send((version, engine, layout)).is_ok() {
+                    wake();
+                }
+            }).is_ok() {
+                self.pagination = Some(rx);
+                return false;
+            }
+        }
+        // No window, failed worker, or a changed document.
+        self.relayout();
+        true
+    }
+
     pub fn relayout(&mut self) {
+        self.pagination = None;
         self.layout = Arc::new(if self.pageless {
             let vw = self.scroll.get()[2];
             let w_pt = if vw > 100.0 {
@@ -567,7 +611,6 @@ impl App {
         } else {
             self.engine.layout(&self.ed.doc)
         });
-        self.layout_deferred = false;
         self.finish_relayout();
     }
 
@@ -613,9 +656,25 @@ impl App {
         self.page_tops.partition_point(|&t| t <= y).saturating_sub(1)
     }
 
+    /// Keep one worker in flight during typing. Its full paragraph cache
+    /// lets us catch up with intervening edits when it returns.
+    pub(super) fn layout_after_edit(&mut self) {
+        if !self.layout.complete && !self.pageless && self.waker.is_some() {
+            self.layout = Arc::new(self.engine.layout_upto(&self.ed.doc, 6));
+            if self.layout.complete {
+                self.pagination = None;
+            }
+            if self.layout.caret(&self.ed.sel.focus, self.caret_page).is_some() {
+                self.finish_relayout();
+                return;
+            }
+        }
+        self.relayout();
+    }
+
     /// Call after any edit: lays out again and keeps the caret in view.
     pub fn after_edit(&mut self, tx: &mut Tx) {
-        self.relayout();
+        self.layout_after_edit();
         self.goal_x = None;
         self.reveal_caret(tx);
         self.blink_epoch = self.now;

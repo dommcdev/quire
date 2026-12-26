@@ -82,6 +82,7 @@ impl LineMetrics {
     };
 }
 
+#[derive(Clone)]
 pub struct FontSystem {
     pub fcx: FontContext,
     resolved: FxHashMap<String, &'static str>,

@@ -619,8 +619,12 @@ pub(crate) fn ink_on(c: Rgb) -> Rgb {
 
 impl Shaper {
     pub fn new() -> Shaper {
+        Self::with_fonts(FontSystem::new())
+    }
+
+    pub(crate) fn with_fonts(fonts: FontSystem) -> Shaper {
         Shaper {
-            fonts: FontSystem::new(),
+            fonts,
             wp_line_height: false,
             no_leading: false,
             vertical: false,
