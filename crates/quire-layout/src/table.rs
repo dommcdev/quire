@@ -1161,7 +1161,9 @@ fn layout_table_inner(
                         .collect();
                     // The merged cell's content constrains the combined height below,
                     // not just the row where the merge starts.
-                    if cell.props.v_merge != VMerge::Restart {
+                    // A restart in the final row cannot continue. Its content
+                    // sets the row height before the bottom border is added.
+                    if cell.props.v_merge != VMerge::Restart || ri + 1 == t.rows.len() {
                         row_h = row_h.max(content_h + mt + mb);
                     }
                 }
