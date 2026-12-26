@@ -502,27 +502,66 @@ struct ResolvedRun {
 /// per em (measured in Word: 1/32 em in all, whatever the font and size).
 pub(crate) const VERTICAL_LEADING: f32 = 1.0 / 64.0;
 
-/// Word rounds the reduced size to half points before shaping. The usual OS/2
-/// script height is just under 65% (15pt becomes 9.5pt). The rise and drop
-/// approximate Word's font-dependent half-point steps, measured at 8–36pt.
-fn script_metrics(name: &str, full: f32, vert: VertAlign) -> (f32, f32) {
+/// Word rounds the OS/2 script size and offset to half points, then limits
+/// the shift so the reduced letters fit within the original font's line.
+fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bool) -> (f32, f32) {
+    use crate::script_hints::*;
     if vert == VertAlign::Baseline {
         return (full, 0.0);
     }
-    const SCALE: f32 = 1331.0 / 2048.0;
-    let (scale, up, down) = match name.to_ascii_lowercase().as_str() {
-        "aptos" | "aptos display" => (0.6, 0.35, 0.075),
-        "palatino linotype" => (0.6, 0.275, 0.0),
-        "cambria" | "cambria math" => (SCALE, 0.25, 0.075),
-        "georgia" => (SCALE, 0.265, 0.075),
-        "arial narrow" | "century gothic" => (SCALE, 0.26, 0.07),
-        "calibri" | "calibri light" | "constantia" | "corbel" | "candara" => (SCALE, 0.33, 0.092),
-        "courier new" => (SCALE, 0.28, 0.10),
-        "consolas" => (SCALE, 0.32, 0.087),
-        _ => (SCALE, 0.35, 0.075),
+    let sup = vert == VertAlign::Super;
+    let n = (full * 2.0).round() as i32;
+    // OS/2 y offsets, win ascent/descent, external leading and VDMX (2048 em).
+    let key = name.to_ascii_lowercase();
+    let (up, down, asc, desc, gap, hints) = match key.as_str() {
+        "arial" => (977, 283, 1854, 434, 67, Some(&ARIAL)),
+        "times new roman" => (928, 293, 1825, 443, 87, Some(&TIMES_NEW_ROMAN)),
+        "courier new" => (865, 285, 1705, 615, 0, Some(&COURIER_NEW)),
+        "georgia" => (542, 155, 1878, 449, 0, Some(&GEORGIA)),
+        "garamond" if bold => (465, 179, 1765, 539, 0, None),
+        "garamond" if italic => (460, 176, 1765, 539, 0, None),
+        "garamond" => (469, 189, 1765, 539, 0, None),
+        "verdana" => (928, 293, 2059, 430, 0, Some(&VERDANA)),
+        "tahoma" => (928, 293, 2049, 423, 0, None),
+        "calibri" => (976, 286, 1950, 550, 0, None),
+        "cambria" | "cambria math" => (503, 156, 1946, 455, 0, None),
+        "aptos" | "aptos display" => (717, 154, 2068, 563, 0, None),
+        _ => {
+            // Approximate faces whose Windows metrics aren't available.
+            const SCALE: f32 = 1331.0 / 2048.0;
+            let (scale, up, down) = match key.as_str() {
+                "palatino linotype" => (0.6, 0.275, 0.0),
+                "arial narrow" | "century gothic" => (SCALE, 0.26, 0.07),
+                "calibri light" | "constantia" | "corbel" | "candara" => (SCALE, 0.33, 0.092),
+                "consolas" => (SCALE, 0.32, 0.087),
+                _ => (SCALE, 0.35, 0.075),
+            };
+            return ((full * scale * 2.0).round() / 2.0, full * if sup { up } else { -down });
+        }
     };
-    let size = (full * scale * 2.0).round() / 2.0;
-    (size, full * if vert == VertAlign::Super { up } else { -down })
+    let units = |size, metric| (size * metric + 1024) / 2048;
+    // When the rounded rise falls short of a quarter em (integer division),
+    // Word instead fits a 60% script to the line for both directions.
+    let fallback = units(n, up) < n / 4;
+    let scale = if fallback || matches!(key.as_str(), "aptos" | "aptos display") { 1229 } else { 1331 };
+    let reduced = units(n, scale);
+    let offset = units(n, if sup { up } else { down });
+    // GDI at 600 dpi: round the em to pixels, then each metric to pixels,
+    // then each height separately to half points. Only the full ascent gets leading.
+    let height = |size: i32, leading| {
+        let px = (size * 25 + 3) / 6;
+        let hint = hints.and_then(|table| {
+            let (a, d) = table[bold as usize + 2 * italic as usize];
+            (if sup { a } else { d }).get((size - 2) as usize)
+        });
+        let pixels = units(px, if sup { asc } else { desc })
+            + hint.map_or(0, |&h| i32::from(h) - i32::from(b'm'))
+            + units(px, leading);
+        (pixels * 6 + 12) / 25
+    };
+    let limit = height(n, if sup { gap } else { 0 }) - height(reduced, 0);
+    let shift = (if fallback { limit } else { offset.min(limit) }).max(0) as f32 / 2.0;
+    (reduced as f32 / 2.0, if sup { shift } else { -shift })
 }
 
 fn run_width_scale(scale: Option<u16>) -> f32 {
@@ -603,7 +642,7 @@ impl Shaper {
         let (family, font_scale) = self.fonts.resolve_for_shaping(&name);
         let full = c.size.map_or(10.0, units::half_pt_to_pt);
         let vert = c.vert_align.unwrap_or_default();
-        let (size, shift) = script_metrics(&name, full, vert);
+        let (size, shift) = script_metrics(&name, full, vert, c.bold.unwrap_or(false), c.italic.unwrap_or(false));
         let raise = c.position.map_or(0.0, |p| p as f32 / 2.0);
         let shift = shift + raise;
         let color = match c.color {

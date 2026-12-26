@@ -36,6 +36,7 @@ pub mod para;
 pub mod picture;
 mod presets;
 mod ruby;
+mod script_hints;
 pub mod shape;
 mod table;
 mod warp;
