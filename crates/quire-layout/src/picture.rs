@@ -5,6 +5,26 @@ use quire_model::{Image, ImageAdjust, PictureLayer};
 
 use crate::halo::{blur, blur_cells};
 
+/// Word rounds the origin and the retained size separately, then keeps the
+/// resulting rectangle inside the source bitmap. Negative crops add space.
+pub fn whole_pixels(mut crop: [f32; 4], size: (u32, u32)) -> [f32; 4] {
+    for (i, n) in [size.0, size.1].into_iter().enumerate() {
+        let (start, end) = (crop[i], crop[i + 2]);
+        if start >= 0.0 && end >= 0.0 && start + end < 1.0 {
+            // Recover DrawingML's thousandths of a percent before rounding ties.
+            let units = |x: f32| (x * 100_000.0).round() as u64;
+            let pixels = |v: u64| ((v * n as u64 + 50_000) / 100_000) as u32;
+            let kept = pixels(100_000u64.saturating_sub(units(start) + units(end)));
+            if kept > 0 {
+                let first = pixels(units(start)).min(n - kept);
+                crop[i] = first as f32 / n as f32;
+                crop[i + 2] = (n - kept - first) as f32 / n as f32;
+            }
+        }
+    }
+    crop
+}
+
 /// The size of a layer's pixels in points, and the most of them there are side by side.
 const CELL: f32 = 0.36;
 const MOST: f32 = 1200.0;
