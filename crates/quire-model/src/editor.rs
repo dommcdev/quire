@@ -23,6 +23,7 @@ pub enum EditKind {
 struct Snapshot {
     doc: Document,
     sel: Selection,
+    matches: Option<Arc<[Selection]>>,
 }
 
 #[derive(Default)]
@@ -38,6 +39,8 @@ const MAX_UNDO: usize = 500;
 pub struct Editor {
     pub doc: Document,
     pub sel: Selection,
+    /// Disjoint ranges in document order. The first is also `sel`.
+    matches: Option<Arc<[Selection]>>,
     /// Formatting armed by a toolbar toggle with a collapsed selection; the next typed text takes it.
     pub pending: Option<CharProps>,
     pub history: History,
@@ -56,7 +59,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(doc: Document) -> Editor {
         let sel = Selection::caret(doc.story_start(Story::Body));
-        Editor { doc, sel, pending: None, history: History::default(), version: 0, saved_version: 0, now: 0.0, suggesting: None, rev_seq: 0 }
+        Editor { doc, sel, matches: None, pending: None, history: History::default(), version: 0, saved_version: 0, now: 0.0, suggesting: None, rev_seq: 0 }
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -74,12 +77,13 @@ impl Editor {
             && self.history.last_kind == Some(kind)
             && self.now - self.history.last_time < 1.5;
         if !joins {
-            self.history.undo.push(Snapshot { doc: self.doc.clone(), sel: self.sel.clone() });
+            self.history.undo.push(Snapshot { doc: self.doc.clone(), sel: self.sel.clone(), matches: self.active_matches().cloned() });
             if self.history.undo.len() > MAX_UNDO {
                 self.history.undo.remove(0);
             }
         }
         self.history.redo.clear();
+        self.matches = None;
         self.history.last_kind = Some(kind);
         self.history.last_time = self.now;
         self.version += 1;
@@ -88,6 +92,7 @@ impl Editor {
     /// Ends the current typing group (caret moved, formatting changed).
     pub fn break_group(&mut self) {
         self.history.last_kind = None;
+        self.matches = None;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -100,7 +105,8 @@ impl Editor {
 
     pub fn undo(&mut self) -> bool {
         let Some(s) = self.history.undo.pop() else { return false };
-        self.history.redo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone() });
+        self.history.redo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone(), matches: self.active_matches().cloned() });
+        self.matches = s.matches;
         self.sel = s.sel;
         self.history.last_kind = None;
         self.pending = None;
@@ -110,7 +116,8 @@ impl Editor {
 
     pub fn redo(&mut self) -> bool {
         let Some(s) = self.history.redo.pop() else { return false };
-        self.history.undo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone() });
+        self.history.undo.push(Snapshot { doc: std::mem::replace(&mut self.doc, s.doc), sel: self.sel.clone(), matches: self.active_matches().cloned() });
+        self.matches = s.matches;
         self.sel = s.sel;
         self.history.last_kind = None;
         self.pending = None;
@@ -454,8 +461,75 @@ impl Editor {
     }
 
     pub fn select_all(&mut self) {
+        self.break_group();
         let story = self.sel.focus.story;
         self.sel = Selection { anchor: self.doc.story_start(story), focus: self.doc.story_end(story) };
+    }
+
+    fn active_matches(&self) -> Option<&Arc<[Selection]>> {
+        self.matches.as_ref().filter(|ranges| ranges.first() == Some(&self.sel))
+    }
+
+    pub fn selections(&self) -> &[Selection] {
+        self.active_matches().map_or_else(|| std::slice::from_ref(&self.sel), |r| r.as_ref())
+    }
+
+    /// Match the appearance of the first selected character across this story.
+    /// Links, language tags and revision metadata can split visually identical runs.
+    pub fn select_matching_text(&mut self) -> usize {
+        let styles = &self.doc.styles;
+        let appearance = |p: &Paragraph, props: &CharProps| {
+            let mut c = styles.resolve_char(styles.para_style_id(&p.props), props);
+            c.style = None;
+            c.link = None;
+            c.toc_link = false;
+            c.lang = None;
+            c.cs_lang = None;
+            c.east_asian_lang = None;
+            c.rev = None;
+            c.mark_move = None;
+            c.format_change = None;
+            c.extra = Default::default();
+            c.bold = c.bold.filter(|b| *b);
+            c.italic = c.italic.filter(|b| *b);
+            c.strike = c.strike.filter(|b| *b);
+            c.underline = c.underline.filter(|u| *u != Underline::None);
+            c.vert_align = c.vert_align.filter(|v| *v != VertAlign::Baseline);
+            c
+        };
+        let at = self.sel.start();
+        let Some(p) = self.doc.para_at(at) else { return 0 };
+        let Some(i) = p.run_at(at.off(), self.sel.is_collapsed()) else { return 0 };
+        let target = appearance(p, &p.runs[i].props);
+        let mut ranges: Vec<Selection> = Vec::new();
+        for path in self.doc.para_paths(at.story) {
+            let Some(p) = self.doc.para(at.story, &path) else { continue };
+            for (i, run) in p.runs.iter().enumerate() {
+                if appearance(p, &run.props) != target { continue; }
+                let r = p.run_range(i);
+                let mut start = r.start;
+                for part in p.text[r].split(OBJ) {
+                    if !part.is_empty() {
+                        let anchor = Pos::new(at.story, path.clone(), start);
+                        let focus = anchor.at(start + part.len());
+                        if let Some(last) = ranges.last_mut() && last.focus == anchor {
+                            last.focus = focus;
+                        } else {
+                            ranges.push(Selection { anchor, focus });
+                        }
+                    }
+                    start += part.len() + OBJ.len_utf8();
+                }
+            }
+        }
+        let n = ranges.len();
+        if let Some(first) = ranges.first() {
+            self.break_group();
+            self.pending = None;
+            self.sel = first.clone();
+            if n > 1 { self.matches = Some(ranges.into()); }
+        }
+        n
     }
 
     /// The position one grapheme left/right of `p`, crossing paragraph boundaries.
@@ -499,6 +573,7 @@ impl Editor {
 
     /// Selects the word around `p` (double-click).
     pub fn select_word(&mut self, p: &Pos) {
+        self.break_group();
         let Some(para) = self.doc.para_at(p) else { return };
         let off = p.off().min(para.len());
         let mut a = 0;
@@ -520,6 +595,7 @@ impl Editor {
 
     /// Selects the paragraph around `p` (triple-click).
     pub fn select_paragraph(&mut self, p: &Pos) {
+        self.break_group();
         let len = self.doc.para_at(p).map_or(0, |q| q.len());
         self.sel = Selection { anchor: p.at(0), focus: p.at(len) };
     }
@@ -557,6 +633,22 @@ impl Editor {
         }
     }
 
+    /// Remove later matches backwards so all earlier byte offsets remain valid.
+    /// The normal replacement path handles the first range.
+    fn checkpoint_replacement(&mut self, kind: EditKind) {
+        let matches = self.active_matches().cloned();
+        self.checkpoint(kind);
+        if let Some(ranges) = matches {
+            for r in ranges[1..].iter().rev() {
+                if self.suggesting.is_some() {
+                    self.suggest_delete(r.start(), r.end());
+                } else {
+                    self.doc.delete_range(r.start(), r.end());
+                }
+            }
+        }
+    }
+
     /// Deletes the selection if any (in suggesting mode, marks it deleted); returns the caret.
     fn delete_selection(&mut self) -> Pos {
         if self.sel.is_collapsed() {
@@ -584,7 +676,7 @@ impl Editor {
 
     pub fn type_text(&mut self, text: &str) {
         let mut props = self.caret_props();
-        self.checkpoint(EditKind::Typing);
+        self.checkpoint_replacement(EditKind::Typing);
         let p = self.replace_point();
         // Letters set the direction of what's typed, as switching keyboards does in Word.
         if let Some(rtl) = text.chars().find(|c| c.is_alphabetic()).map(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
@@ -606,7 +698,7 @@ impl Editor {
 
     pub fn paste_plain(&mut self, text: &str) {
         let props = self.caret_props();
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let a = self.replace_point();
         let p = self.doc.insert_plain(&a, text, &props);
         if self.suggesting.is_some() {
@@ -621,7 +713,7 @@ impl Editor {
         if blocks.is_empty() {
             return;
         }
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         self.paste_blocks_inner(blocks);
     }
 
@@ -685,7 +777,7 @@ impl Editor {
     }
 
     pub fn enter(&mut self) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         // Enter on an empty list item leaves the list instead.
         if let Some(para) = self.doc.para_at(&p)
@@ -734,7 +826,7 @@ impl Editor {
     }
 
     fn insert_break(&mut self, brk: char) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         let props = self.caret_props();
         let mut p = self.doc.insert_text(&p, &brk.to_string(), &props);
@@ -748,7 +840,7 @@ impl Editor {
 
     pub fn backspace(&mut self, word: bool) {
         if !self.sel.is_collapsed() {
-            self.checkpoint(EditKind::Delete);
+            self.checkpoint_replacement(EditKind::Delete);
             self.delete_selection();
             return;
         }
@@ -817,7 +909,7 @@ impl Editor {
 
     pub fn delete_forward(&mut self, word: bool) {
         if !self.sel.is_collapsed() {
-            self.checkpoint(EditKind::Delete);
+            self.checkpoint_replacement(EditKind::Delete);
             self.delete_selection();
             return;
         }
@@ -846,6 +938,25 @@ impl Editor {
 
     // ---- formatting -------------------------------------------------------------------------
 
+    /// One undo step for all ranges. Paragraph commands visit each paragraph once.
+    fn format_each(&mut self, paragraphs: bool, apply: impl FnMut(&mut Self, Pos, Pos)) {
+        let matches = self.active_matches().cloned();
+        self.checkpoint(EditKind::Other);
+        self.apply_ranges(matches, paragraphs, apply);
+    }
+
+    fn apply_ranges(&mut self, matches: Option<Arc<[Selection]>>, paragraphs: bool, mut apply: impl FnMut(&mut Self, Pos, Pos)) {
+        if let Some(ranges) = &matches {
+            for (i, r) in ranges.iter().enumerate() {
+                if paragraphs && i > 0 && ranges[i - 1].start().same_para(r.start()) { continue; }
+                apply(self, r.start().clone(), r.end().clone());
+            }
+        } else {
+            apply(self, self.sel.start().clone(), self.sel.end().clone());
+        }
+        self.matches = matches;
+    }
+
     /// Applies a character format to the selection, or arms it for typing when collapsed.
     pub fn format(&mut self, f: impl Fn(&mut CharProps)) {
         if self.sel.is_collapsed() {
@@ -855,8 +966,10 @@ impl Editor {
             self.pending = Some(pend);
             return;
         }
-        self.checkpoint(EditKind::Other);
-        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
+        self.format_each(false, |ed, a, b| ed.format_range(a, b, &f));
+    }
+
+    fn format_range(&mut self, a: Pos, b: Pos, f: &dyn Fn(&mut CharProps)) {
         let rev = if self.suggesting.is_some() {
             let id = self.next_change_id();
             self.suggestion(RevKind::Format, id)
@@ -874,7 +987,7 @@ impl Editor {
                 }
             });
         } else {
-            self.doc.format_chars(&a, &b, &f);
+            self.doc.format_chars(&a, &b, f);
         }
     }
 
@@ -967,25 +1080,26 @@ impl Editor {
             self.pending = Some(CharProps::default());
             return;
         }
-        self.checkpoint(EditKind::Other);
-        let (a, b) = (self.sel.start().clone(), self.sel.end().clone());
-        self.doc.format_chars(&a, &b, &|c| {
-            let link = c.link.take();
-            *c = CharProps { link: link.clone(), style: link.map(|_| "Hyperlink".into()), ..Default::default() };
+        let multi = self.active_matches().is_some();
+        self.format_each(false, |ed, a, b| {
+            ed.doc.format_chars(&a, &b, &|c| {
+                let link = c.link.take();
+                *c = CharProps { link: link.clone(), style: link.map(|_| "Hyperlink".into()), ..Default::default() };
+            });
+            if !multi {
+                ed.doc.format_paras(&a, &b, &|p| {
+                    let keep = (p.style.clone(), p.numbering);
+                    *p = ParaProps { style: keep.0, numbering: keep.1, ..Default::default() };
+                });
+            }
         });
-        self.doc.format_paras(&a, &b, &|p| {
-            let keep = (p.style.clone(), p.numbering);
-            *p = ParaProps { style: keep.0, numbering: keep.1, ..Default::default() };
-        });
-    }
-
-    fn para_range(&self) -> (Pos, Pos) {
-        (self.sel.start().clone(), self.sel.end().clone())
     }
 
     pub fn format_para(&mut self, f: impl Fn(&mut ParaProps)) {
-        self.checkpoint(EditKind::Other);
-        let (a, b) = self.para_range();
+        self.format_each(true, |ed, a, b| ed.format_para_range(a, b, &f));
+    }
+
+    fn format_para_range(&mut self, a: Pos, b: Pos, f: &dyn Fn(&mut ParaProps)) {
         let rev = if self.suggesting.is_some() {
             let id = self.next_change_id();
             self.suggestion(RevKind::Format, id)
@@ -1002,7 +1116,7 @@ impl Editor {
                 }
             });
         } else {
-            self.doc.format_paras(&a, &b, &f);
+            self.doc.format_paras(&a, &b, f);
         }
     }
 
@@ -1016,11 +1130,13 @@ impl Editor {
 
     /// Paragraph style by id; clears direct paragraph-level size/colour the style should own.
     pub fn set_style(&mut self, id: &str) {
+        self.format_each(true, |ed, a, b| ed.set_style_range(id, a, b));
+    }
+
+    fn set_style_range(&mut self, id: &str, a: Pos, b: Pos) {
         let id: Arc<str> = id.into();
         let is_default = self.doc.styles.get(&id).is_some_and(|s| s.is_default);
         let outline = self.doc.styles.get(&id).and_then(|s| s.para.outline_level);
-        self.checkpoint(EditKind::Other);
-        let (a, b) = self.para_range();
         self.doc.format_paras(&a, &b, &|p| {
             p.style = if is_default { None } else { Some(id.clone()) };
             p.outline_level = outline;
@@ -1070,10 +1186,12 @@ impl Editor {
     /// the selected paragraphs a new list in that style.
     pub fn apply_list_preset(&mut self, kind: ListKind, preset: u8) {
         let levels = crate::numbering::Numbering::preset_levels(kind, preset);
-        let (a, b) = self.para_range();
+        let a = self.sel.start().clone();
         let current = self.doc.para_at(&a).and_then(|p| self.doc.styles.resolve_para(&p.props, &self.doc.numbering).numbering.flatten());
+        let matches = self.active_matches().cloned();
         self.checkpoint(EditKind::Other);
         if let Some(nr) = current
+            && matches.is_none()
             && self.doc.numbering.kind_of(nr.num_id) == Some(kind)
         {
             Arc::make_mut(&mut self.doc.numbering).set_levels(nr.num_id, levels);
@@ -1082,19 +1200,11 @@ impl Editor {
         }
         let num_id = Arc::make_mut(&mut self.doc.numbering).add_levels(levels);
         self.doc.styles_changed();
-        self.doc.format_paras(&a, &b, &|p| {
-            let level = match p.numbering {
-                Some(Some(nr)) => nr.level,
-                _ => 0,
-            };
-            p.numbering = Some(Some(NumRef { num_id, level }));
-            p.indent_left = None;
-            p.indent_first = None;
-        });
+        self.apply_list_ranges(matches, num_id);
     }
 
     pub fn toggle_list(&mut self, kind: ListKind) {
-        let (a, b) = self.para_range();
+        let a = self.sel.start().clone();
         let current = self.doc.para_at(&a).and_then(|p| match p.props.numbering {
             Some(Some(nr)) => Some(nr),
             _ => None,
@@ -1114,6 +1224,7 @@ impl Editor {
             Some(Some(nr)) if self.doc.numbering.kind_of(nr.num_id) == Some(kind) => Some(nr.num_id),
             _ => None,
         });
+        let matches = self.active_matches().cloned();
         self.checkpoint(EditKind::Other);
         let num_id = match prev_list {
             Some(id) => id,
@@ -1123,7 +1234,11 @@ impl Editor {
                 id
             }
         };
-        self.doc.format_paras(&a, &b, &|p| {
+        self.apply_list_ranges(matches, num_id);
+    }
+
+    fn apply_list_ranges(&mut self, matches: Option<Arc<[Selection]>>, num_id: i32) {
+        self.apply_ranges(matches, true, |ed, a, b| ed.doc.format_paras(&a, &b, &|p| {
             let level = match p.numbering {
                 Some(Some(nr)) => nr.level,
                 _ => 0,
@@ -1131,7 +1246,7 @@ impl Editor {
             p.numbering = Some(Some(NumRef { num_id, level }));
             p.indent_left = None;
             p.indent_first = None;
-        });
+        }));
     }
 
     /// Toggles a checklist item's checked state (strikes through its text as Google Docs does).
@@ -1149,14 +1264,14 @@ impl Editor {
     // ---- inserting --------------------------------------------------------------------------
 
     pub fn insert_table(&mut self, rows: usize, cols: usize) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         let p = self.doc.insert_table(&p, rows, cols);
         self.sel = Selection::caret(p);
     }
 
     pub fn insert_image(&mut self, media: Arc<str>, w_pt: f32, h_pt: f32) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         let img = Image {
             media,
@@ -1174,7 +1289,7 @@ impl Editor {
     }
 
     pub fn insert_inline(&mut self, obj: Inline) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         let props = self.caret_props();
         let p = self.doc.insert_inline(&p, obj, &props);
@@ -1183,7 +1298,7 @@ impl Editor {
 
     /// Inserts a horizontal line: an empty paragraph with a bottom border.
     pub fn insert_horizontal_rule(&mut self) {
-        self.checkpoint(EditKind::Other);
+        self.checkpoint_replacement(EditKind::Other);
         let p = self.delete_selection();
         let p = if self.doc.para_at(&p).is_some_and(|q| q.is_empty()) { p } else { self.doc.split_paragraph(&p, false) };
         if let Some(para) = self.doc.para_mut(p.story, &p.path) {
@@ -1201,6 +1316,9 @@ impl Editor {
 
     /// The selected text as plain text.
     pub fn selected_text(&self) -> String {
+        if let Some(ranges) = self.active_matches() {
+            return ranges.iter().filter_map(|r| self.doc.para_at(r.start())?.text.get(r.start().off()..r.end().off())).collect::<Vec<_>>().join("\n");
+        }
         if self.sel.is_collapsed() {
             return String::new();
         }
@@ -1223,7 +1341,11 @@ impl Editor {
         if self.sel.is_collapsed() {
             return Vec::new();
         }
-        let (a, b) = (self.sel.start(), self.sel.end());
+        self.selections().iter().flat_map(|sel| self.blocks_in(sel)).collect()
+    }
+
+    fn blocks_in(&self, sel: &Selection) -> Vec<Block> {
+        let (a, b) = (sel.start(), sel.end());
         let mut out = Vec::new();
         for path in self.doc.paras_in(a, b) {
             let Some(p) = self.doc.para(a.story, &path) else { continue };
@@ -1239,7 +1361,7 @@ impl Editor {
 
     /// Moves the currently selected range to `target` as a single undoable edit (drag-and-drop text).
     pub fn move_selection(&mut self, target: Pos) -> bool {
-        if self.sel.is_collapsed() {
+        if self.sel.is_collapsed() || self.active_matches().is_some() {
             return false;
         }
         let (start, end) = (self.sel.start().clone(), self.sel.end().clone());
