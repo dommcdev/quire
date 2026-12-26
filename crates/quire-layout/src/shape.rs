@@ -327,6 +327,12 @@ pub(crate) struct ArchLetter {
 }
 
 impl DrawStyle {
+    /// Select the same face for paragraph shaping, screen text and PDF.
+    pub fn font_weight(&self) -> f32 {
+        self.metrics.and_then(|name| crate::fonts::named_weight(name, self.family))
+            .unwrap_or(if self.bold { 700.0 } else { 400.0 })
+    }
+
     /// How far above the baseline the middle of its letters is, which vertical text lines up.
     pub fn middle(&self) -> f32 {
         if self.upright { self.size * 0.38 } else { (self.css_ascent - self.css_descent) / 2.0 }
@@ -1308,8 +1314,9 @@ impl Shaper {
                 );
                 east_asian_symbols(&mut b, &shape_text, r.clone(), st);
                 b.push(StyleProperty::FontSize(rr.size), r.clone());
-                if st.bold {
-                    b.push(StyleProperty::FontWeight(FontWeight::BOLD), r.clone());
+                let weight = st.font_weight();
+                if weight != 400.0 {
+                    b.push(StyleProperty::FontWeight(FontWeight::new(weight)), r.clone());
                 }
                 if st.italic {
                     b.push(StyleProperty::FontStyle(FontStyle::Italic), r.clone());
@@ -2540,8 +2547,9 @@ fn push_style(b: &mut parley::RangedBuilder<'_, u16>, st: &DrawStyle) {
     b.push_default(StyleProperty::FontFeatures(features));
     b.push_default(StyleProperty::FontFamily(family_stack(st.family, st.metrics)));
     b.push_default(StyleProperty::FontSize(st.size));
-    if st.bold {
-        b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
+    let weight = st.font_weight();
+    if weight != 400.0 {
+        b.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
     }
     if st.italic {
         b.push_default(StyleProperty::FontStyle(FontStyle::Italic));

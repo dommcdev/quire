@@ -201,8 +201,16 @@ impl FontSystem {
                         _ => self.generic_for(&lower),
                     })
             }
-        } else if self.is_installed(name) {
-            intern(name)
+        } else if let Some(id) = self.family_id(name) {
+            // Fontique indexes some named weights as aliases of the entire
+            // family. Use its canonical name so we can select the weight
+            // explicitly and retain the requested face's Word metrics.
+            let base = self.fcx.collection.family_name(id).unwrap_or(name);
+            if named_weight(&lower, base).is_some() && crate::office_fonts::key(&lower).is_some() {
+                intern(base)
+            } else {
+                intern(name)
+            }
         } else {
             self.generic_for(&lower)
         };
@@ -372,6 +380,25 @@ impl FontSystem {
         self.lacking.clear();
         true
     }
+}
+
+/// A lower-case Word face name which adds a weight to the installed family.
+pub(crate) fn named_weight(name: &str, family: &str) -> Option<f32> {
+    let (base, suffix) = name.rsplit_once(' ')?;
+    if !base.eq_ignore_ascii_case(family) {
+        return None;
+    }
+    Some(match suffix {
+        "thin" => 100.0,
+        "extralight" => 200.0,
+        "light" => 300.0,
+        "medium" => 500.0,
+        "semibold" => 600.0,
+        "bold" => 700.0,
+        "extrabold" => 800.0,
+        "black" => 900.0,
+        _ => return None,
+    })
 }
 
 fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
