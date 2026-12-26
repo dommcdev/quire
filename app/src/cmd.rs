@@ -26,6 +26,7 @@ pub enum Cmd {
     Paste,
     PastePlain,
     SelectAll,
+    SelectMatching,
     Delete,
     Find,
     FindReplace,
@@ -302,6 +303,14 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             tx.read_clipboard(|s: &mut App, c: &ClipboardContent, tx: &mut Tx| paste(s, c, tx));
         }
         Cmd::SelectAll => s.ed.select_all(),
+        Cmd::SelectMatching => {
+            let count = s.ed.select_matching_text();
+            s.toast(match count {
+                0 => "Select some text first.".to_owned(),
+                1 => "No other text has this formatting.".to_owned(),
+                n => format!("{n} matching passages selected."),
+            });
+        }
         Cmd::Delete => s.ed.delete_forward(false),
         Cmd::Find | Cmd::FindReplace => {
             if !s.ed.sel.is_collapsed() {
@@ -1063,6 +1072,8 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
                 s.find.matches.clear();
             } else if s.paint_format.is_some() {
                 s.paint_format = None;
+            } else if s.ed.selections().len() > 1 {
+                s.ed.move_to(s.ed.sel.focus.clone(), false);
             } else if !matches!(s.ed.sel.focus.story, Story::Body) {
                 // Leave header/footer/footnote/endnote editing, returning to the note reference when applicable.
                 let p = match s.ed.sel.focus.story {
