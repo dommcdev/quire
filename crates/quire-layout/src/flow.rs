@@ -6385,7 +6385,10 @@ impl<'a> Paginator<'a> {
         // part as other rows do (measured in Word).
         let mut start_h = if inline_header && legacy(doc) { 0.0 } else { header_h };
         if inline_header && let Some(row) = first_body {
+            // Allow for the closing border too, or the first body row can move
+            // to the next page leaving only the headers behind.
             let first_h = table_row_min_height(doc, row, &t.rows[header_count].props, cell_depth);
+            let first_h = (first_h + row.parted.as_ref().map_or(0.0, |p| p.close_w)).min(row.height + row.closing());
             // Rows kept together move on however tall they are, from Word 2013 on with the
             // headers over them (measured in Word).
             if path.len() == 1 && !long_chain && (tl.rows[0].kept || !legacy(doc) && row.kept) {
@@ -6840,9 +6843,14 @@ impl<'a> Paginator<'a> {
                                 opened_h = p.open_w;
                                 self.y += opened_h;
                             } else if self.y > seg_top {
-                                // Under the headers goes the row's own top border.
+                                // Word draws the row's own border below repeated headers, but
+                                // from Word 2013 reserves the opening border's width for it.
                                 for it in row.items.iter().filter(|it| matches!(it, Item::Line { y, w, h, .. } if w > h && *y <= EPS)) {
                                     self.push(table_offset(doc, it, self.col_x + tx.get(), self.y));
+                                }
+                                if let Some(p) = &tl.rows[ri].parted {
+                                    opened_h = if legacy(doc) { p.top_w } else { p.open_w };
+                                    self.y += opened_h;
                                 }
                             }
                         }

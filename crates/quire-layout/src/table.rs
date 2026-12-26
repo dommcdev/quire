@@ -232,7 +232,7 @@ pub struct Parted {
     pub open: Vec<Item>,
     pub open_w: f32,
     /// The width of the row's own top border.
-    top_w: f32,
+    pub top_w: f32,
     /// How much more room the border above takes under the table's headers on a new page.
     under: f32,
     /// Where the border lines start in the row's items, and the lines besides its top ones.
