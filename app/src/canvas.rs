@@ -199,9 +199,11 @@ fn page_el(app: &App, i: usize) -> El {
             }
         }
     } else if !sel.is_collapsed() {
-        for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, sel.start(), sel.end()) {
-            if p as usize == i {
-                kids.push(rect(x, y, w, h, theme::selection(), k));
+        for range in app.ed.selections() {
+            for (p, x, y, w, h) in app.layout.selection_rects(&app.ed.doc, range.start(), range.end()) {
+                if p as usize == i {
+                    kids.push(rect(x, y, w, h, theme::selection(), k));
+                }
             }
         }
         // Drop-target caret while dragging selected text to a new position.

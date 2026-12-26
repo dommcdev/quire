@@ -179,6 +179,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(item("Paste without formatting", Cmd::PastePlain).shortcut("Ctrl+Shift+V"))
         .separator()
         .item(icon_item("Select all", &ic::SELECT_ALL, Cmd::SelectAll).shortcut("Ctrl+A"))
+        .item(item("Select all matching text", Cmd::SelectMatching))
         .item(icon_item("Delete", &ic::DELETE, Cmd::Delete))
         .separator()
         .item(icon_item("Find and replace", &ic::FIND_REPLACE, Cmd::FindReplace).shortcut("Ctrl+H"));
@@ -3587,6 +3588,7 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Table properties", Cmd::TableProperties));
     }
     m.separator()
+        .item(item("Select all matching text", Cmd::SelectMatching))
         .item(icon_item("Clear formatting", &ic::FORMAT_CLEAR, Cmd::ClearFormatting).shortcut("Ctrl+\\"))
         .custom(menu_pad())
         .on_close(|s: &mut App| s.ctx_menu = None)
