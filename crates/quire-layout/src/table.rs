@@ -827,14 +827,15 @@ fn layout_table_inner(
     let room_for_grid = (grid_avail - pos_indent - if legacy { 0.0 } else { (bwidth(first_left) + bwidth(last_right)) / 2.0 }).max(1.0);
     // Before Word 2013 the spacing and the borders outside the outer cells come on top of the width
     // (measured in Word).
-    let outside_w = if legacy { cell_sp.map_or(0.0, |sp| 4.0 * sp + edge_w(first_row.left) + edge_w(first_row.right)) } else { 0.0 };
-    // What a width in percent is of: before Word 2013 the text area and the margins, or half the
-    // borders if wider, at the ends of the first row (measured in Word).
+    let outside_w = if legacy { cell_sp.map_or(0.0, |sp| 4.0 * sp + edge_w(first_left) + edge_w(last_right)) } else { 0.0 };
+    // Before Word 2013 percentages include both end margins. Only collapsed borders
+    // can increase those margins: separated borders already count in outside_w.
     let whole = || {
         let own = |c: Option<&Cell>, side: fn(&Margins) -> Option<i32>, table: f32| c.and_then(|c| side(&c.props.margins)).map_or(table, side_margin);
         let cells = t.rows.first().map(|r| &r.cells);
-        let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(bwidth(first_left) / 2.0);
-        let right = own(cells.and_then(|c| c.last()), |m| m.right, margins.3).max(bwidth(last_right) / 2.0);
+        let half = |b| if cell_sp.is_some() { 0.0 } else { bwidth(b) / 2.0 };
+        let left = own(cells.and_then(|c| c.first()), |m| m.left, margins.1).max(half(first_left));
+        let right = own(cells.and_then(|c| c.last()), |m| m.right, margins.3).max(half(last_right));
         if legacy { (avail + left + right + outside_w).max(1.0) } else { room_for_grid + pos_indent }
     };
     let table_target = match t.props.width.kind {
@@ -921,10 +922,7 @@ fn layout_table_inner(
     };
     let first_ml = pads.first().and_then(|r| r.first()).map_or(margins.1, |p| p.0);
     let last_mr = t.rows.first().and_then(|r| r.cells.last()).and_then(|c| c.props.margins.right).map_or(margins.3, side_margin);
-    let first_sep_shift = cell_sp.map_or(0.0, |sp| {
-        let fl = t.rows.first().and_then(|r| r.cells.first()).and_then(|c| c.props.borders.left).or(borders.inside_v);
-        2.0 * sp + edge_w(fl)
-    });
+    let first_sep_shift = cell_sp.map_or(0.0, |sp| 2.0 * sp + edge_w(first_left));
     // Before Word 2013 floating tables (and floating tables nested inside a cell in any mode)
     // align the outer cells' text edges to the anchor. The indent moves only the left edge,
     // hence half its effect at center.
@@ -963,15 +961,16 @@ fn layout_table_inner(
         Some(Align::Right) if rtl => if legacy { -pads.first().and_then(|r| r.last()).map_or(margins.1, |p| p.0) } else { 0.0 },
         // From Word 2013 on that's halfway between where it'd be at the left and at the right
         // (measured in Word).
-        Some(Align::Center) if !old && cell_sp.is_none() => {
+        Some(Align::Center) if !old => {
             (avail - width) / 2.0 + (if rtl { 0.0 } else { bwidth(first_left) } - bwidth(if rtl { first_left } else { last_right })) / 4.0
         }
         // A table wider than the text area runs past its margins (measured in Word).
         Some(Align::Center) => (avail - width) / 2.0,
-        // Before Word 2013 the right margin lines up with the last cell's text, and from then on
-        // with its border's outside (measured in Word).
+        // Before Word 2013 even right alignment uses the *first* cell's border
+        // with the last cell's margin (measured with unequal left/right borders).
+        // From then on Word aligns the outside of the right border.
         Some(Align::Right) => {
-            avail - width + if legacy { last_mr } else if old || cell_sp.is_some() { 0.0 } else { -bwidth(last_right) / 2.0 }
+            avail - width + if legacy { last_mr + first_sep_shift } else if old { 0.0 } else { -bwidth(last_right) / 2.0 }
         }
         // Before Word 2013 (compatibility mode 14 and older) `w:tblInd` places a top-level table's
         // first cell's text, so its border sits one cell margin further left; from 15 on (and for
@@ -1065,8 +1064,16 @@ fn layout_table_inner(
                         Some(sp) => {
                             let (gl, gr) = gaps(sp, col, col + span);
                             let (cl, cr) = sides(&over(Some(cell.props.borders), &cond.borders));
-                            let (cl, cr) = (edge_w(cl.or(borders.inside_v)), edge_w(cr.or(borders.inside_v)));
-                            (gl + cl, gr + cr)
+                            // The outer cells reserve their table edge for text even when
+                            // the separate box itself is drawn with insideV.
+                            let (left, right) = sides(&borders);
+                            let (at_left, at_right) = if rtl { (col + span >= ncols, col == 0) } else { (col == 0, col + span >= ncols) };
+                            let cl = edge_w(cl.or(if at_left { left } else { borders.inside_v }));
+                            let cr = edge_w(cr.or(if at_right { right } else { borders.inside_v }));
+                            // Explicit zero still separates the borders but places text
+                            // half a stroke in; even one twip reserves the full stroke.
+                            let inset = if sp == 0.0 { 0.5 } else { 1.0 };
+                            (gl + inset * cl, gr + inset * cr)
                         }
                         None => (0.0, 0.0),
                     };
