@@ -863,6 +863,8 @@ fn layout_table_inner(
     let between = sp * (2 * ncols + 2) as f32;
     let target = table_target.map(|w| (w - between).max(1.0));
     let pads = side_pads(t, &styled, &borders, margins, cell_sp.is_some());
+    let simple_fixed = fixed && sp == 0.0 && t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.span() == 1));
+    let mut normalize_shares = false;
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
         let cols = match &marked {
@@ -870,7 +872,7 @@ fn layout_table_inner(
             _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
         };
         autofit(&cols, target, room)
-    } else if sp == 0.0 && t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.span() == 1)) {
+    } else if simple_fixed {
         // With one cell per column, Word shares the table width just like autofit,
         // but reserves the side margins plus one point instead of the longest word.
         // An unsized cell requests its grid width (18 pt beyond the grid).
@@ -892,6 +894,7 @@ fn layout_table_inner(
             cols.iter().map(ColWidth::pref).collect()
         } else {
             let room = whole().max(cols.iter().map(|c| c.min).sum());
+            normalize_shares = cols.iter().all(|c| c.pct > 0.0) && cols.iter().map(|c| c.pct).sum::<f32>() < 1.0;
             autofit(&(cols, 0.0), target, room)
         }
     } else {
@@ -902,6 +905,33 @@ fn layout_table_inner(
         }
         grid
     };
+    // Word lays out fixed columns in whole twips. Round independently, then
+    // correct the total by one twip per column, starting at the first.
+    if simple_fixed && grid.len() > 1 {
+        let total = grid.iter().sum::<f32>();
+        let mut left = i64::from(units::pt_to_twips(total));
+        for g in &mut grid {
+            // When percentages alone must expand to fill the table, Word
+            // first rounds each expanded share to a fiftieth of a percent.
+            if normalize_shares && total > 0.0 {
+                *g = (*g / total * 5000.0).round() * total / 5000.0;
+            }
+            let twips = units::pt_to_twips(*g);
+            left -= i64::from(twips);
+            *g = pt(twips);
+        }
+        let count = grid.len() as i64;
+        for (i, g) in grid.iter_mut().enumerate() {
+            if left == 0 { break; }
+            // On wide tables the rounded percentages can leave more than
+            // one twip per column. Share whole rounds before the remainder.
+            let remaining = count - i as i64;
+            let step = left.signum() * ((left.abs() + remaining - 1) / remaining);
+            let step = step.max(-i64::from(units::pt_to_twips(*g)));
+            *g += pt(step as i32);
+            left -= step;
+        }
+    }
     for (i, g) in grid.iter_mut().enumerate() {
         *g += sp * (2 + (i == 0) as u8 + (i + 1 == ncols) as u8) as f32;
     }
