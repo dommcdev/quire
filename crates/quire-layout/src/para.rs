@@ -461,12 +461,12 @@ pub struct Band {
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
 /// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits in it, and it's at least 18pt wide (measured in Word). It goes past
+/// word (`need` wide) fits after indenting and the column gap is at least 18 pt. It goes past
 /// polygons by `step`.
-fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, column: Option<f32>, need: f32) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
-    // At least 18pt, even for an empty line (measured in Word).
-    let min_w = need.max(18.0).min(hi - lo);
+    let (lo, hi) = (bounds.start, bounds.end);
+    let min_w = need.min(hi - lo);
     for _ in 0..1000 {
         let t = top + gap;
         let over: Vec<&Band> = bands.iter().filter(|b| {
@@ -481,7 +481,13 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, nee
         if over.is_empty() {
             return (gap, vec![(lo, hi)]);
         }
-        let mut segs = vec![(lo, hi)];
+        // For square wrap Word 2013+ tests 18 pt before paragraph indents. Negative
+        // indents can help the word fit, but cannot enlarge the column gap.
+        let column = column.filter(|_| over.iter().all(|b| !b.poly));
+        let mut segs = match column {
+            Some(width) => vec![(lo.min(0.0), hi.max(width))],
+            None => vec![(lo, hi)],
+        };
         for b in &over {
             segs = segs
                 .into_iter()
@@ -498,9 +504,12 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, lo: f32, hi: f32, nee
                 .filter(|(a, c)| c > a)
                 .collect();
         }
-        // A negative indent lets text extend into the margin, but only the room inside
-        // the column counts towards the minimum span (17 pt fails, 19 pt fits in Word).
-        segs.retain(|&(a, c)| c - a >= min_w && c - a.max(0.0) >= min_w.min(18.0));
+        segs.retain_mut(|(a, c)| {
+            let gap = c.min(column.unwrap_or(f32::INFINITY)) - a.max(0.0);
+            *a = a.max(lo);
+            *c = c.min(hi);
+            gap >= 18.0_f32.min(hi - lo) && *c > *a && *c - *a >= min_w
+        });
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
                 if let Some(&best) = segs.iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0))) {
@@ -531,7 +540,8 @@ struct Clear {
 /// [`line_spans`] of a line that also goes below `below`. That tries a line's centre against wrap
 /// polygons; Word goes by all of its text (measured), so they're moved and grown for that here.
 #[allow(clippy::too_many_arguments)]
-fn spans_below(bands: &[Band], legacy: bool, top: f32, below: f32, clear: Clear, lo: f32, hi: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+fn spans_below(bands: &[Band], legacy: bool, top: f32, below: f32, clear: Clear, bounds: Range<f32>, width: f32, need: f32) -> (f32, Vec<(f32, f32)>) {
+    let (lo, hi) = (bounds.start, bounds.end);
     let mut skip = (below - top).max(0.0);
     // Before Word 2013 a line beside two successive floating tables clears the upper
     // one when the lower one narrows the gap to their left (measured in Word).
@@ -552,7 +562,7 @@ fn spans_below(bands: &[Band], legacy: bool, top: f32, below: f32, clear: Clear,
     } else {
         bands
     };
-    let (gap, spans) = line_spans(bands, top + skip, h, clear.step, lo, hi, need);
+    let (gap, spans) = line_spans(bands, top + skip, h, clear.step, bounds, (!legacy).then_some(width), need);
     (gap + skip, spans)
 }
 
@@ -868,7 +878,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         } else if bands.is_empty() {
             (0.0, vec![(lo, full_right)])
         } else {
-            spans_below(bands, geom.legacy, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo, full_right, need)
+            spans_below(bands, geom.legacy, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo..full_right, width, need)
         };
         let indent = if first { geom.left + geom.first } else { geom.left };
         // Before Word 2013 a hanging first line beside an object has its indent and its label's tab
@@ -1630,7 +1640,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let full = Clear { line: height + after, ..clear };
         let full = if after > 0.0 { full } else { clear };
         if !bands.is_empty() && full != used && !retried_line && !hidden_empty {
-            let (gap2, spans2) = spans_below(bands, geom.legacy, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo, full_right, need);
+            let (gap2, spans2) = spans_below(bands, geom.legacy, top - up, above, if up > 0.0 { clear_first(full) } else { full }, lo..full_right, width, need);
             if (gap2 - gap).abs() > EPS || spans2 != spans {
                 // Undo justification and tab widths even when only the line height changed.
                 // Recompute just this line instead of copying the remaining paragraph on every line.
@@ -1695,7 +1705,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 let (h, b) = if shaped.styles[shaped.mark_style as usize].hidden { (0.0, 0.0) } else { empty_line(&shaped, &geom) };
                 let tgap = if !bands.is_empty() && wrap_after > 0.0 {
                     let h = h + wrap_after;
-                    spans_below(bands, geom.legacy, top, below, Clear { line: h, above: 0.0, text: h, step: h }, lo, full_right, 0.0).0
+                    spans_below(bands, geom.legacy, top, below, Clear { line: h, above: 0.0, text: h, step: h }, lo..full_right, width, 0.0).0
                 } else {
                     (below - top).max(0.0)
                 };
@@ -1843,7 +1853,7 @@ mod tests {
     fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
         let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false };
         let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true };
-        assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0, 480.0, 0.0), (53.7, vec![(0.0, 480.0)]));
+        assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, Some(480.0), 0.0), (53.7, vec![(0.0, 480.0)]));
     }
 
     #[test]
@@ -1858,7 +1868,7 @@ mod tests {
         }];
         // Word places a line beside a tight contour according to its vertical center, rather than
         // treating any polygon that clips the line box's top or bottom as a full-height obstacle.
-        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 12.0, 0.0, 200.0, 20.0);
+        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 12.0, 0.0..200.0, Some(200.0), 20.0);
         assert_eq!(gap, 0.0);
         assert_eq!(spans, vec![(0.0, 200.0)]);
     }
