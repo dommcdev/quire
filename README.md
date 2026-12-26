@@ -1,12 +1,12 @@
 # Quire
 
-Quire is a fast, native word processor for local files. It pairs a clean, Google Docs–style editor with a layout engine built to match Microsoft Word. Large documents open a few pages at a time, and edits reuse the layout of unchanged paragraphs.
+Quire is a fast, native word processor for local files. It pairs a clean, Google Docs–style editor with a layout engine built to match Microsoft Word.
 
 Quire is under active development. We compare its output with Microsoft Word on thousands of documents. Some files still wrap or paginate differently.
 
 ## Install
 
-### Linux · x86-64
+### Linux
 
 Install the latest nightly into `~/.local` on a system with glibc 2.28 or newer:
 
@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/dommcdev/quire/main/install.sh | sh
 
 For a stable build, download `quire-x86_64-linux.tar.gz` from [Releases](https://github.com/dommcdev/quire/releases) and unpack it. Run `quire/quire` to open the editor.
 
-### macOS · Apple Silicon
+### macOS
 
 Look for `quire-arm64-macos.zip` in [versioned releases](https://github.com/dommcdev/quire/releases). Unzip it and drag **Quire.app** to Applications. The archive also contains `quire-cli`. Nightlies are Linux-only.
 
