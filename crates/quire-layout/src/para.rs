@@ -1862,7 +1862,9 @@ fn line_height_leading(geom: &ParaGeom, asc: f32, desc: f32, lead: f32) -> (f32,
     let natural = asc + desc;
     // Exact spacing puts the baseline 80% of the way down, whatever is on the line.
     if let LineSpacing::Exact(t) = geom.line {
-        let h = units::twips_to_pt(t).max(1.0);
+        // Word rounds each exact line to 1/4096 pt before accumulating it.
+        // E.g. 512 lines of 22 twips consume one extra twip in Word's PDF.
+        let h = (f64::from(t.max(20)) * 4096.0 / 20.0).round() as f32 / 4096.0;
         return (h, 0.8 * h);
     }
     if geom.grid > 0.0 {
