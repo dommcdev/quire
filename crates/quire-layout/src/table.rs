@@ -866,8 +866,8 @@ fn layout_table_inner(
     let mut grid: Vec<f32> = if !fixed {
         let room = (grown_max - between).max(1.0);
         let cols = match &marked {
-            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, sp),
-            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, sp),
+            Some((m, _)) if column_count(m) == ncols => autofit_columns(eng, doc, m, &styled_rows(&m.rows, &|ri| ri), &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
+            _ => autofit_columns(eng, doc, t, &styled, &borders, ncols, margins, counter, page_info, page_w, room, cell_sp),
         };
         autofit(&cols, target, room)
     } else if sp == 0.0 && t.rows.iter().all(|r| r.cells.len() == ncols && r.cells.iter().all(|c| c.span() == 1)) {
@@ -1063,17 +1063,12 @@ fn layout_table_inner(
                     let (sep_l, sep_r) = match cell_sp {
                         Some(sp) => {
                             let (gl, gr) = gaps(sp, col, col + span);
-                            let (cl, cr) = sides(&over(Some(cell.props.borders), &cond.borders));
-                            // The outer cells reserve their table edge for text even when
-                            // the separate box itself is drawn with insideV.
-                            let (left, right) = sides(&borders);
-                            let (at_left, at_right) = if rtl { (col + span >= ncols, col == 0) } else { (col == 0, col + span >= ncols) };
-                            let cl = edge_w(cl.or(if at_left { left } else { borders.inside_v }));
-                            let cr = edge_w(cr.or(if at_right { right } else { borders.inside_v }));
-                            // Explicit zero still separates the borders but places text
-                            // half a stroke in; even one twip reserves the full stroke.
-                            let inset = if sp == 0.0 { 0.5 } else { 1.0 };
-                            (gl + inset * cl, gr + inset * cr)
+                            let (start, end) = separated_strokes(&over(Some(cell.props.borders), &cond.borders), &borders, col == 0, col + span >= ncols);
+                            let (cl, cr) = if rtl { (end, start) } else { (start, end) };
+                            // With explicit zero spacing the margin overlaps up to
+                            // half the stroke; one twip already keeps them apart.
+                            let inset = |stroke: f32, margin: f32| if sp == 0.0 { stroke - margin.min(stroke / 2.0) } else { stroke };
+                            (gl + inset(cl, ml), gr + inset(cr, mr))
                         }
                         None => (0.0, 0.0),
                     };
@@ -1866,6 +1861,13 @@ fn text_indents(doc: &Document, g: &ParaGeom, label: Option<&Label>) -> (f32, f3
     (past_label(g.left + g.first), g.left, g.right.max(0.0))
 }
 
+/// Outer cells reserve the table edge for text even when the box is drawn with insideV.
+fn separated_strokes(cell: &Borders, table: &Borders, first: bool, last: bool) -> (f32, f32) {
+    let width = |b: Option<Border>| b.filter(|b| b.style != BorderStyle::None && b.size > 0).map_or(0.0, edge_width);
+    (width(cell.left.or(if first { table.left } else { table.inside_v })),
+     width(cell.right.or(if last { table.right } else { table.inside_v })))
+}
+
 /// How far each cell's text is from its left and right edges: its margins, but at least half the
 /// borders there, which are centred on the edges. A thicker right border of the cell before only
 /// makes the text narrower, not start later (measured in Word).
@@ -2124,8 +2126,8 @@ fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, 
     let line = |own: Option<Border>, style: Option<Border>| own.or(style).filter(|b| b.style != BorderStyle::None).map_or(0.0, edge_width) / 2.0;
     let (own, sb) = (t.props.borders.unwrap_or_default(), style.as_ref().and_then(|s| s.borders).unwrap_or_default());
     let borders = Borders { left: own.left.or(sb.left), right: own.right.or(sb.right), inside_v: own.inside_v.or(sb.inside_v), ..Default::default() };
-    let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map_or(0.0, |v| units::twips_to_pt(v.max(0)));
-    let between = sp * (2 * column_count(t) + 2) as f32;
+    let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map(|v| units::twips_to_pt(v.max(0)));
+    let between = sp.unwrap_or_default() * (2 * column_count(t) + 2) as f32;
     let (cols, _) = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
     let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
     let min = (cols.iter().map(|c| c.min).sum::<f32>() + between).max(width.unwrap_or(0.0)) + around;
@@ -2148,10 +2150,10 @@ fn autofit_columns(
     page_info: Option<&crate::fields::PageInfo>,
     page_w: f32,
     room: f32,
-    spacing: f32,
+    spacing: Option<f32>,
 ) -> (Vec<ColWidth>, f32) {
     let mut float_w = vec![0.0f32; ncols];
-    let pads = side_pads(t, styled, borders, margins, spacing > 0.0);
+    let pads = side_pads(t, styled, borders, margins, spacing.is_some());
     let mut counter = counter.clone();
     let mut cols = vec![ColWidth::default(); ncols];
     let mut spans: Vec<(std::ops::Range<usize>, ColWidth)> = Vec::new();
@@ -2163,8 +2165,15 @@ fn autofit_columns(
             if col < ncols {
                 let (ml, mr) = pads[ri][ci];
                 // (The spacing within a cell across several columns is part of it.)
-                let within = spacing * 2.0 * (span - 1) as f32;
-                let pad = ml + mr - within;
+                let within = spacing.unwrap_or_default() * 2.0 * (span - 1) as f32;
+                // Both the longest word and the unwrapped line must fit between
+                // the separated strokes. A preferred tcW already includes them.
+                let strokes = if spacing.is_some() {
+                    let cond = styled.get(ri).map(|r| r[ci].0.borders).unwrap_or_default();
+                    let (l, r) = separated_strokes(&over(Some(cell.props.borders), &cond), &over(row.props.borders, borders), col == 0, col + span >= ncols);
+                    l + r
+                } else { 0.0 };
+                let pad = ml + mr + strokes - within;
                 let own = &cell.props.width;
                 let mut cw = ColWidth { min: pad + 0.25, max: pad + 0.25, ..Default::default() };
                 match own.kind {
