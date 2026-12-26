@@ -382,8 +382,22 @@ fn handles(x: f32, y: f32, w: f32, h: f32) -> [(f32, f32); 8] {
 const HANDLE_CURSORS: [Cursor; 8] =
     [Cursor::ResizeNwse, Cursor::ResizeNs, Cursor::ResizeNesw, Cursor::ResizeEw, Cursor::ResizeNwse, Cursor::ResizeNs, Cursor::ResizeNesw, Cursor::ResizeEw];
 
-/// The selected image's frame: outline, eight handles, the drag preview, and the wrap bar.
+/// Turn the handles around the same centre as the picture, keeping the toolbar level.
+fn turn_frame(kids: &mut Vec<El>, start: usize, b: &quire_layout::ImageBox, angle: f32, k: f32) -> quire_layout::ImageBox {
+    if angle == 0.0 { return *b; }
+    let frame = kids.split_off(start);
+    let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    kids.push(el().absolute(0.0, 0.0).size(2.0 * cx * k, 2.0 * cy * k).rotate(angle.to_radians()).children(frame).inert());
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (w, h) = (b.w * cos.abs() + b.h * sin.abs(), b.h * cos.abs() + b.w * sin.abs());
+    quire_layout::ImageBox { x: cx - w / 2.0, y: cy - h / 2.0, w, h, ..*b }
+}
+
+const TURN_HANDLE: f32 = 24.0;
+
+/// The selected image's frame, handles, drag preview and wrap bar.
 fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let start = kids.len();
     let blue = Color::srgb(0x1A73E8);
     let outline = |x: f32, y: f32, w: f32, h: f32| el().absolute(x * k, y * k).size((w * k).max(1.0), (h * k).max(1.0)).outline(1.5, 0.0, blue).inert();
     kids.push(outline(b.x, b.y, b.w, b.h).cursor(if b.floating { Cursor::Move } else { Cursor::Default }).inert());
@@ -400,7 +414,13 @@ fn image_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids:
                 .cursor(HANDLE_CURSORS[n]),
         );
     }
-    if app.img_drag.is_some() {
+    if crate::chrome::can_rotate(img) {
+        let (x, y) = ((b.x + b.w / 2.0) * k, b.y * k - TURN_HANDLE);
+        kids.push(el().absolute(x - 0.5, y).size(1.0, TURN_HANDLE - 4.0).fill(blue).inert());
+        kids.push(el().absolute(x - 5.0, y - 5.0).size(10.0, 10.0).radius(5.0).fill(Color::WHITE).outline(1.5, 0.0, blue).cursor(Cursor::Pointer));
+    }
+    let b = turn_frame(kids, start, b, app.image_turn.unwrap_or(img.adjust.rot), k);
+    if app.img_drag.is_some() || app.image_turn.is_some() {
         return;
     }
     // Wrap options under the image (above it near the page bottom), as Google Docs shows them.
@@ -701,6 +721,7 @@ fn crop_of(full: (f32, f32, f32, f32), kept: (f32, f32, f32, f32)) -> [f32; 4] {
 /// Crop mode: the whole picture dimmed, the kept part at full strength, black crop handles on
 /// its edges, and a bar to finish or reset.
 fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: &mut Vec<El>) {
+    let start = kids.len();
     let full = Image::uncropped(img.crop, b.x, b.y, b.w, b.h);
     let (x, y, w, h) = app.img_drag.as_ref().filter(|d| d.crop).map_or((b.x, b.y, b.w, b.h), |d| d.cur);
     kids.push(image_el(app, &img.media, full.0, full.1, full.2, full.3, k).opacity(0.35).inert());
@@ -726,6 +747,7 @@ fn crop_frame(app: &App, img: &Image, b: &quire_layout::ImageBox, k: f32, kids: 
         }
         kids.push(el().absolute(cx - 8.0, cy - 8.0).size(16.0, 16.0).cursor(HANDLE_CURSORS[n]));
     }
+    let b = turn_frame(kids, start, b, img.adjust.rot, k);
     if app.img_drag.is_some() {
         return;
     }
@@ -774,11 +796,12 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
     let (px, py) = (x / k, y / k);
     // Crop mode: the handles crop; a press inside the picture is taken; anywhere else ends it.
     if let Some(pos) = s.crop_mode.clone() {
-        let sel = s.ed.selected_image().map(|(p, im)| (p, im.crop));
-        if let Some((p, crop)) = sel.filter(|(p, _)| *p == pos)
+        let sel = s.ed.selected_image().map(|(p, im)| (p, im.crop, im.adjust.rot));
+        if let Some((p, crop, rot)) = sel.filter(|(p, _, _)| *p == pos)
             && let Some(b) = s.layout.image_box(&p, s.caret_page)
             && b.page as usize == i
         {
+            let (px, py) = b.turn_point(px, py, -rot);
             let r = 11.0 / k;
             if let Some(h) = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r) {
                 s.img_drag = Some(crate::state::ImgDrag { pos: p, handle: h as u8, crop: true, is_shape: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
@@ -791,11 +814,16 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         }
         s.crop_mode = None;
     }
-    if let Some((pos, _)) = s.ed.selected_image().map(|(p, im)| (p, im.clone()))
+    if let Some((pos, im)) = s.ed.selected_image()
         && let Some(b) = s.layout.image_box(&pos, s.caret_page)
         && b.page as usize == i
     {
+        let (px, py) = b.turn_point(px, py, -im.adjust.rot);
         let r = 6.0 / k;
+        if crate::chrome::can_rotate(im) && (px - b.x - b.w / 2.0).hypot(py - b.y + TURN_HANDLE / k) <= r + 2.0 / k {
+            s.image_turn = Some(im.adjust.rot.rem_euclid(360.0));
+            return true;
+        }
         let hit = handles(b.x, b.y, b.w, b.h).iter().position(|&(hx, hy)| (px - hx).abs() <= r && (py - hy).abs() <= r);
         let inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
         if let Some(h) = hit.map(|h| h as u8).or((inside && b.floating).then_some(8)) {
@@ -825,7 +853,8 @@ fn image_press(s: &mut App, i: usize, x: f32, y: f32, in_hf: bool) -> bool {
         s.caret_page = Some(i as u32);
         s.ed.select_object(&pos);
         if b.floating {
-            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, is_shape: false, start: b, from: (px, py), cur: (b.x, b.y, b.w, b.h) });
+            let from = b.turn_point(px, py, -s.ed.selected_image().map_or(0.0, |(_, im)| im.adjust.rot));
+            s.img_drag = Some(crate::state::ImgDrag { pos, handle: 8, crop: false, is_shape: false, start: b, from, cur: (b.x, b.y, b.w, b.h) });
         }
         return true;
     }
@@ -964,6 +993,8 @@ fn finish_image_drag(s: &mut App, d: crate::state::ImgDrag, tx: &mut Tx) {
     }
     let crop = d.crop.then(|| s.ed.selected_image().map(|(_, im)| crop_of(Image::uncropped(im.crop, b.x, b.y, b.w, b.h), (x, y, w, h)))).flatten();
     s.ed.update_image(&pos, |img| {
+        let (cx, cy) = b.turn_point(x + w / 2.0, y + h / 2.0, img.adjust.rot);
+        let (x, y) = (cx - w / 2.0, cy - h / 2.0);
         if let Some(c) = crop {
             img.crop = c.map(|v| if v.abs() < 1e-3 { 0.0 } else { v });
         }
@@ -1116,6 +1147,16 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
             tx.blur();
         }
         Phase::Move => {
+            if s.image_turn.is_some()
+                && let Some((pos, _)) = s.ed.selected_image()
+                && let Some(b) = s.layout.image_box(&pos, s.caret_page)
+            {
+                let dx = d.x / k - b.x - b.w / 2.0;
+                let dy = d.y / k - b.y - b.h / 2.0;
+                let step = if d.press_mods().shift { 15.0 } else { 1.0 };
+                s.image_turn = Some(((dx.atan2(-dy).to_degrees() / step).round() * step).rem_euclid(360.0));
+                return;
+            }
             if let Some((tb, n, _)) = s.col_drag.take() {
                 // Between the neighbouring edges, keeping columns at least a quarter inch.
                 let lo = if n > 0 { tb.edges[n - 1] + 18.0 } else { f32::MIN };
@@ -1128,6 +1169,8 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 let k = s.k();
                 // Pointer in page points of the page the drag started on.
                 let (px, py) = (d.x / k, d.y / k);
+                let angle = s.ed.selected_image().map_or(0.0, |(_, im)| im.adjust.rot);
+                let (px, py) = dr.start.turn_point(px, py, -angle);
                 if dr.crop {
                     // Edges stay within the whole picture.
                     let crop = s.ed.selected_image().map_or([0.0; 4], |(_, im)| im.crop);
@@ -1208,7 +1251,11 @@ fn page_drag(s: &mut App, i: usize, d: &mut Drag, tx: &mut Tx) {
                 }
                 return;
             }
-            if let Some(dr) = s.img_drag.take() {
+            if let Some(angle) = s.image_turn.take() {
+                if !d.cancelled() {
+                    crate::chrome::set_image_angle(s, tx, angle);
+                }
+            } else if let Some(dr) = s.img_drag.take() {
                 if !d.cancelled() {
                     finish_image_drag(s, dr, tx);
                 }

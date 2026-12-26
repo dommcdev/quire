@@ -365,6 +365,9 @@ pub struct App {
     pub img_drag: Option<ImgDrag>,
     /// The image being cropped (its handles crop rather than resize).
     pub crop_mode: Option<Pos>,
+    pub image_angle: TextEdit,
+    /// Clockwise degrees while dragging the rotation handle.
+    pub image_turn: Option<f32>,
     /// A table column edge being dragged: the table's grid, which edge, and where it is now.
     pub col_drag: Option<(quire_layout::TableBox, usize, f32)>,
     /// The comment box being typed in.
@@ -499,6 +502,8 @@ impl App {
             text_drag: None,
             img_drag: None,
             crop_mode: None,
+            image_angle: TextEdit::default(),
+            image_turn: None,
             col_drag: None,
             pending_open: None,
             comment_draft: None,
@@ -706,6 +711,7 @@ impl App {
         self.drag_anchor = None;
         self.text_drag = None;
         self.img_drag = None;
+        self.image_turn = None;
         self.crop_mode = None;
         self.col_drag = None;
         self.comment_draft = None;

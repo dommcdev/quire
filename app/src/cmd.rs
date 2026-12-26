@@ -863,7 +863,8 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             s.dialog = Some(Dialog::ParaBorders);
         }
         Cmd::ImageOptions => {
-            if s.ed.selected_image().is_some() {
+            if let Some((_, im)) = s.ed.selected_image() {
+                s.image_angle = TextEdit::new(im.adjust.rot.rem_euclid(360.0).to_string());
                 s.dialog = Some(Dialog::ImageOptions);
             }
         }
