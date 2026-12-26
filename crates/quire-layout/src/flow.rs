@@ -5742,6 +5742,13 @@ impl<'a> Paginator<'a> {
                     let k = if g.widow_control && !first_breaks && !blocked { n0.min(2) } else { 1 };
                     lines_need(&pl.lines[..k])
                 };
+            // A kept paragraph has to fit with both borders. A forced
+            // break can leave the bottom border in a later column.
+            let need = if g.keep_lines && lead == 0 && has_borders(&g.borders) {
+                let prev = self.prev.as_ref().and_then(|p| p.boxed.as_ref());
+                let join = border_join(doc, &pl, prev, next, before);
+                need + join.top_pad + if n0 == pl.lines.len() || legacy(doc) { join.bottom_pad } else { 0.0 }
+            } else { need };
             let page_h = self.bottom - self.top;
             let on_page = self.y <= self.bottom + EPS;
             let stays = !pl.lines.is_empty() && break_stays(&pl, 0) && (on_page || !legacy(doc))
@@ -5952,7 +5959,10 @@ impl<'a> Paginator<'a> {
             while end < n {
                 let lift = if end == start { skip_gap } else { 0.0 };
                 let h = pl.lines[end].height - lift;
-                let fit_h = self.fit_height(&pl.lines[end]) - lift;
+                // Before Word 2013 even a line that splits the paragraph must
+                // leave room for its bottom border, drawn only at the end.
+                let fit_h = self.fit_height(&pl.lines[end]) - lift
+                    + if end + 1 == n || legacy(doc) { join.bottom_pad } else { 0.0 };
                 let mut ids = Self::line_footnotes(&pl, para, end);
                 ids.retain(|id| !self.footnotes.contains(id));
                 // Reserve the reference paragraph's space after before deciding whether
@@ -6303,6 +6313,10 @@ impl<'a> Paginator<'a> {
                     wrap_before = 0.0;
                 }
                 self.advance(eng, col_break);
+                if end == 0 {
+                    // The whole paragraph moved, including its top border.
+                    self.y += join.top_pad;
+                }
             }
             start = end;
             rewrapped = false;
