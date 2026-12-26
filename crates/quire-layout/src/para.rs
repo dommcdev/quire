@@ -440,6 +440,9 @@ impl ParaLayout {
 }
 
 const EPS: f32 = 0.01;
+// In Word, Arial, Times and Verdana fit 2/1024 twip past the edge
+// but wrap at 3/1024. The general EPS would admit a fifth of a twip.
+const TEXT_FIT_EPS: f32 = 2.0 / 1024.0 / 20.0;
 
 /// A floating object text wraps around: its box relative to the paragraph's top and the column's
 /// left edge. A band covering the whole width pushes lines below it.
@@ -1101,7 +1104,8 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 }
                 let adv = advs[j];
                 reach += c.reach;
-                if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + EPS && !is_floating(&shaped, c) {
+                let fit_eps = if c.kind == Kind::Text { TEXT_FIT_EPS } else { EPS };
+                if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + fit_eps && !is_floating(&shaped, c) {
                     if (geom.align == Align::Justify || geom.legacy && geom.east_asian)
                         && !has_more_segs
                         && let Some((end, hangs)) = squeeze_punctuation(&shaped, &geom, &punct, &mut advs, seg_start..j, last_break, x, right_edge)
