@@ -572,21 +572,31 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
     (reduced as f32 / 2.0, if sup { shift } else { -shift })
 }
 
+impl DrawStyle {
+    /// OS/2 xAvgCharWidth in 2048ths of an em, for faces whose explicit
+    /// horizontal scaling has been measured in Word.
+    pub fn scaled_face_average(&self) -> Option<i32> {
+        if self.width_percent == 100 || self.fitted.is_some()
+            || self.scale_x != f32::from(self.width_percent) / 100.0 {
+            return None;
+        }
+        Some(match self.metrics.unwrap_or(self.family) {
+            "arial" | "Arial" => if self.bold { 980 } else { 904 },
+            "times new roman" | "Times New Roman" | "Liberation Serif" => [821, 874, 823, 844][self.bold as usize + 2 * self.italic as usize],
+            "verdana" | "Verdana" => if self.bold { 1163 } else { 1041 },
+            _ => return None,
+        })
+    }
+}
+
 // Word scales the face's OS/2 xAvgCharWidth down to an integer, then
 // rounds each scaled advance in design units. Tracking comes afterwards.
 // Return the advance before the horizontal transform used for drawing.
 fn scaled_advance(st: &DrawStyle, size: f32, adv: f32) -> f32 {
-    if st.width_percent == 100 || adv == 0.0 || size <= 0.0 || st.fitted.is_some() {
+    if st.width_percent == 100 || adv == 0.0 || size <= 0.0 {
         return adv;
     }
-    let width = f32::from(st.width_percent) / 100.0;
-    if st.scale_x != width { return adv; }
-    let avg = match st.metrics.unwrap_or(st.family) {
-        "arial" | "Arial" => if st.bold { 980 } else { 904 },
-        "times new roman" | "Times New Roman" | "Liberation Serif" => [821, 874, 823, 844][st.bold as usize + 2 * st.italic as usize],
-        "verdana" | "Verdana" => if st.bold { 1163 } else { 1041 },
-        _ => return adv,
-    };
+    let Some(avg) = st.scaled_face_average() else { return adv };
     let scaled = avg * i32::from(st.width_percent) / 100;
     let units = ((adv - st.letter_spacing) * 2048.0 / size).round();
     (units * scaled as f32 / avg as f32).round() * size / 2048.0 / st.scale_x + st.letter_spacing
