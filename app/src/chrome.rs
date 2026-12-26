@@ -1553,6 +1553,60 @@ fn card(title: &str, w: f32, body: El) -> El {
         .on_press(|_: &mut App| {})
 }
 
+/// A read-only page and a list of saved versions. No editor input handlers.
+pub fn versions(s: &App, (w, h): (f32, f32)) -> El {
+    let rail = if w < 800.0 { 204.0 } else { 272.0 };
+    let mut top = row().w_full().h(64.0).px(12.0).gap(8.0).center_y().fill(theme::panel())
+        .child(button("Back", false, |s, _| s.dialog = None))
+        .child(text("Version history").font(theme::UI).color(theme::text()))
+        .child(spacer());
+    let mut list = col().w_full().gap(4.0).padding(12.0);
+    for (i, v) in s.versions.iter().enumerate() {
+        let active = s.version_preview.as_ref().is_some_and(|p| p.index == i);
+        let secs = (v.ms / 1000) as i64;
+        let label = format!("{}{}", cmd::date_at(secs), if i == 0 { " · latest" } else { "" });
+        list = list.child(col().w_full().padding(12.0).gap(4.0).radius(10.0)
+            .fill(if active { theme::active() } else { Color::TRANSPARENT })
+            .hover(theme::hover()).cursor(rune::Cursor::Pointer)
+            .child(text(label).font(theme::UI).color(theme::text()))
+            .child(text(format!("{} · {}", cmd::time_at(secs), human_size(v.size))).font(theme::UI_SMALL).color(theme::text_dim()))
+            .on_press(move |s: &mut App| crate::history::preview(s, i)));
+    }
+    let mut pane = col().w(w - rail).h(h - 64.0).center().gap(12.0);
+    if let Some(p) = &s.version_preview {
+        let i = p.index;
+        if p.confirming {
+            top = top.child(button("Cancel", false, |s, _| {
+                if let Some(p) = &mut s.version_preview { p.confirming = false; }
+            })).child(button("Confirm restore", true, move |s, tx| cmd::run(s, Cmd::RestoreVersion(i), tx)));
+        } else if s.ed.is_dirty() {
+            top = top.child(text("Save your changes before opening a copy or restoring.").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
+        } else {
+            top = top.child(button("Open a copy", false, move |s, tx| cmd::run(s, Cmd::OpenVersion(i), tx)))
+                .child(button("Restore this version", true, |s, _| {
+                    if let Some(p) = &mut s.version_preview { p.confirming = true; }
+                }));
+        }
+        let pages = &p.view.layout.pages;
+        if let Some(page) = pages.get(p.page) {
+            let k = ((w - rail - 32.0) / page.w.max(1.0)).min((h - 148.0) / page.h.max(1.0)).max(0.01);
+            let mut kids = Vec::new();
+            quire_rune::page_content(&*p.view, page, p.view.ed.doc.settings.page_color(), k, false, &mut kids);
+            pane = pane.child(el().size(page.w * k, page.h * k).fill(Color::WHITE)
+                .outline(1.0, 0.0, theme::border()).clip_soft(0.0).children(kids).inert())
+                .child(row().center_y().gap(8.0)
+                    .children((p.page > 0).then(|| button("Previous", false, |s, _| crate::history::step(s, -1))))
+                    .child(text(format!("Page {} of {}", p.page + 1, pages.len())).font(theme::UI).color(theme::text()))
+                    .children((p.page + 1 < pages.len()).then(|| button("Next", false, |s, _| crate::history::step(s, 1)))));
+        }
+    } else {
+        let message = if s.versions.is_empty() { "No saved versions yet. A copy is kept each time you save." } else { "Choose a version to preview." };
+        pane = pane.child(text(message).font(theme::UI).color(theme::text_dim()).wrap());
+    }
+    col().w_full().h_full().fill(theme::bg()).child(top)
+        .child(row().w_full().child(pane).child(col().w(rail).h(h - 64.0).fill(theme::panel()).scroll(rune::ScrollSpec::default()).child(list)))
+}
+
 /// The open dialog, if any, over a scrim.
 pub fn dialog(s: &App) -> Option<El> {
     let d = s.dialog.as_ref()?;
@@ -2015,42 +2069,7 @@ pub fn dialog(s: &App) -> Option<El> {
                     .child(row().gap(8.0).child(spacer()).child(button("Cancel", false, |s, _| { s.chart_target = None; s.dialog = None; })).child(button(if s.chart_target.is_some() { "Update" } else { "Insert" }, true, cmd::apply_insert_chart))),
             )
         }
-        Dialog::VersionHistory => {
-            let now = crate::history::now_ms();
-            let mut list = col().gap(2.0).w_full();
-            if s.versions.is_empty() {
-                list = list.child(text("No saved versions yet: one is kept each time you save.").font(theme::UI_SMALL).color(theme::text_dim()).wrap());
-            }
-            for (i, v) in s.versions.iter().enumerate().take(50) {
-                let label = if i == 0 { format!("{} · latest", crate::history::age(v.ms, now)) } else { crate::history::age(v.ms, now) };
-                let link = |t: &'static str, cmd: Cmd| row().h(28.0).px(10.0).center_y().radius(14.0).hover(theme::hover()).cursor(rune::Cursor::Pointer).child(text(t).font(theme::UI_SMALL).color(theme::accent())).on_press(move |s: &mut App, tx: &mut Tx| cmd::run(s, cmd.clone(), tx));
-                list = list.child(
-                    row()
-                        .w_full()
-                        .h(40.0)
-                        .px(8.0)
-                        .gap(8.0)
-                        .center_y()
-                        .radius(6.0)
-                        .hover(theme::hover())
-                        .child(icon(&ic::HISTORY, 18.0).color(theme::icon()))
-                        .child(col().child(text(label).font(theme::UI).color(theme::text())).child(text(human_size(v.size)).font(theme::UI_SMALL).color(theme::text_dim())))
-                        .child(spacer())
-                        .child(link("Open a copy", Cmd::OpenVersion(i)))
-                        .child(link("Restore", Cmd::RestoreVersion(i))),
-                );
-            }
-            card(
-                "Version history",
-                520.0,
-                col()
-                    .gap(12.0)
-                    .w_full()
-                    .child(text("A copy of the document is kept each time it's saved (the newest 50).").font(theme::UI_SMALL).color(theme::text_dim()).wrap())
-                    .child(col().w_full().max_h(420.0).scroll(rune::ScrollSpec::default()).child(list))
-                    .child(row().w_full().child(spacer()).child(button("Close", true, |s, _| s.dialog = None))),
-            )
-        }
+        Dialog::VersionHistory => return None,
         Dialog::HeaderFooterOptions => {
             let d = &s.hf_dialog;
             let lenses: [fn(&mut App) -> &mut TextEdit; 2] = [|s| &mut s.hf_dialog.margins[0], |s| &mut s.hf_dialog.margins[1]];
