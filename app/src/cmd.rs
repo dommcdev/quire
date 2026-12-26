@@ -760,17 +760,25 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
             Some(p) => {
                 s.versions = crate::history::list(&p);
                 s.dialog = Some(Dialog::VersionHistory);
+                s.version_preview = None;
+                crate::history::preview(s, 0);
             }
             None => s.toast("Save the document to start its version history."),
         },
         Cmd::RestoreVersion(i) | Cmd::OpenVersion(i) => {
             let restore = matches!(cmd, Cmd::RestoreVersion(_));
-            if restore && s.ed.is_dirty() {
+            if s.ed.is_dirty() {
                 s.toast("Save your changes first; they'll be kept as a version too.");
                 return;
             }
             let Some(v) = s.versions.get(i).cloned() else { return };
-            let opened = std::fs::read(&v.file).map_err(|e| e.to_string()).and_then(|b| quire_formats::open(&b, &v.file.to_string_lossy()).map_err(|e| e.to_string()));
+            // Restore exactly the version shown, even if another window has
+            // since pruned the file from history.
+            let opened = if let Some(p) = s.version_preview.as_ref().filter(|p| p.index == i) {
+                Ok(p.view.ed.doc.clone())
+            } else {
+                std::fs::read(&v.file).map_err(|e| e.to_string()).and_then(|b| quire_formats::open(&b, &v.file.to_string_lossy()).map_err(|e| e.to_string()))
+            };
             match opened {
                 Ok(doc) => {
                     let when = crate::history::age(v.ms, crate::history::now_ms()).to_lowercase();
@@ -2761,6 +2769,10 @@ fn table_cmd(s: &mut App, cmd: &Cmd) {
 
 fn today() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    date_at(secs)
+}
+
+pub(crate) fn date_at(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     // Civil-from-days (Howard Hinnant).
     let z = days + 719_468;
@@ -2779,6 +2791,10 @@ fn today() -> String {
 
 fn now_time() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    time_at(secs)
+}
+
+pub(crate) fn time_at(secs: i64) -> String {
     let tod = secs.rem_euclid(86_400);
     let h = tod / 3600;
     let m = (tod % 3600) / 60;

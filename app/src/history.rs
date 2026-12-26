@@ -6,6 +6,41 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 50;
 
+/// Separate layout and image workers: versions can use the same media names
+/// for different pictures. Only the page painter sees this document.
+pub struct Preview {
+    pub index: usize,
+    pub page: usize,
+    pub view: Box<crate::state::App>,
+    pub confirming: bool,
+}
+
+pub fn preview(s: &mut crate::state::App, index: usize) {
+    let Some(v) = s.versions.get(index) else { return };
+    let doc = std::fs::read(&v.file).map_err(|e| e.to_string())
+        .and_then(|b| quire_formats::open(&b, &v.file.to_string_lossy()).map_err(|e| e.to_string()));
+    match doc {
+        Ok(doc) => {
+            let mut view = Box::new(crate::state::App::with_document(doc, None));
+            view.prefs.spellcheck = false;
+            if let Some(waker) = s.waker.clone() {
+                crate::setup(&mut view, waker);
+            }
+            s.version_preview = Some(Preview { index, page: 0, view, confirming: false });
+        }
+        Err(e) => {
+            s.version_preview = None;
+            s.toast(format!("Couldn't preview this version: {e}"));
+        }
+    }
+}
+
+pub fn step(s: &mut crate::state::App, delta: isize) {
+    if let Some(p) = &mut s.version_preview {
+        p.page = p.page.saturating_add_signed(delta).min(p.view.layout.pages.len().saturating_sub(1));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Version {
     pub file: PathBuf,
@@ -229,6 +264,28 @@ pub fn find_recovery(doc: Option<&Path>) -> Option<Recovery> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_keeps_the_working_document_and_undo_history() {
+        let mut s = crate::state::App::default();
+        s.ed.type_text("unsaved");
+        let original = s.ed.sel.clone();
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/compat/15-fields-styleref-pageref.docx");
+        s.versions.push(Version { file, ms: 1, size: 0 });
+        preview(&mut s, 0);
+        step(&mut s, 1000);
+        let p = s.version_preview.as_ref().unwrap();
+        assert_eq!(p.page, 1);
+        assert_eq!(p.page + 1, p.view.layout.pages.len());
+        step(&mut s, -1000);
+        assert_eq!(s.version_preview.take().unwrap().page, 0);
+        assert_eq!(s.ed.sel, original);
+        assert!(s.ed.is_dirty());
+        assert!(s.ed.undo());
+        assert!(s.ed.redo());
+        s.ed.select_all();
+        assert_eq!(s.ed.selected_text(), "unsaved");
+    }
 
     #[test]
     fn ages() {
