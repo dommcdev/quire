@@ -1930,13 +1930,14 @@ pub(crate) fn after_label(geom: &ParaGeom, lb: &Label, lx: f32, right_edge: f32)
             // stops past it win, and without one default stops before it (measured in Word).
             // A stop or indent right where the label ends holds the text there, but a default
             // stop or one where an empty label starts doesn't (measured in Word).
-            let held = |p: f32| p > lx + EPS && (p - x).abs() < EPS;
-            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| p > x + EPS || held(p));
+            // Compare the full advance: even a fraction of a twip past the stop skips it.
+            let fits = |p: f32| p > lx && p >= x;
+            let custom = geom.tabs.iter().filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar)).map(|t| units::twips_to_pt(t.pos)).find(|&p| fits(p));
             match custom {
-                Some(p) if geom.no_indent_number_tab || held(p) => p,
-                _ if held(geom.left) => geom.left,
-                _ if geom.no_indent_number_tab && geom.default_tab > 0.0 && geom.left > x + EPS => (((x + EPS) / geom.default_tab).floor() * geom.default_tab + geom.default_tab).min(geom.left),
-                _ => next_tab(geom, x, Some(geom.left), right_edge).0,
+                Some(p) if geom.no_indent_number_tab || !fits(geom.left) || p < geom.left => p,
+                _ if geom.no_indent_number_tab && geom.default_tab > 0.0 && geom.left > x => ((x / geom.default_tab).floor() * geom.default_tab + geom.default_tab).min(geom.left),
+                _ if fits(geom.left) => geom.left,
+                _ => default_tab(geom, x, right_edge, 0.0),
             }
         }
         numbering::Suffix::Space => x + (lb.style.size * 0.28).max(lb.room),
@@ -1967,8 +1968,12 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     if let Some(b) = best {
         return b;
     }
+    (default_tab(geom, x, right_edge, EPS), TabAlign::Left, TabLeader::None)
+}
+
+fn default_tab(geom: &ParaGeom, x: f32, right_edge: f32, tolerance: f32) -> f32 {
     let d = geom.default_tab;
-    let mut p = if d > 0.0 { ((x + EPS) / d).floor() * d + d } else { x };
+    let mut p = if d > 0.0 { ((x + tolerance) / d).floor() * d + d } else { x };
     // Default stops never land left of the paragraph's indent.
     if p < geom.left {
         p = geom.left;
@@ -1976,7 +1981,7 @@ fn next_tab(geom: &ParaGeom, x: f32, hanging: Option<f32>, right_edge: f32) -> (
     if p > right_edge {
         p = p.min(right_edge.max(x));
     }
-    (p, TabAlign::Left, TabLeader::None)
+    p
 }
 
 /// Whether the next tab stop after `x` is a default one past `right_edge`.
