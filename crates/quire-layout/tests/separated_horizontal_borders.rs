@@ -3,14 +3,53 @@ use quire_model::*;
 use std::sync::Arc;
 
 #[test]
+fn interior_rows_keep_both_inside_strokes_even_at_zero_spacing() {
+    let mut engine = Engine::new();
+    // Baselines relative to A in Word's three-row and two-row tables.
+    for (spacing, expected) in [
+        (0, &[0.0, 26.04, 52.08, 76.08][..]),
+        (15, &[0.0, 27.48, 54.96, 80.52]),
+        (100, &[0.0, 36.0, 69.96]),
+    ] {
+        let mut table = Table::new(expected.len() - 1, 1, 3200, Arc::default());
+        table.props.cell_spacing = Some(spacing);
+        table.props.borders = Some(Borders {
+            top: Some(Border::single(8, Rgb(0))),
+            bottom: Some(Border::single(16, Rgb(0))),
+            between: Some(Border::single(24, Rgb(0))),
+            ..Default::default()
+        });
+        for (row, text) in table.rows.iter_mut().zip(["A", "B", "C"]) {
+            row.cells[0].blocks = vec![para(text)];
+        }
+        let mut doc = Document::default();
+        doc.body = vec![Block::Table(Arc::new(table)), para("Z")];
+        let layout = engine.layout(&doc);
+        let tops: Vec<_> = layout.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Para(p) => Some(p.line_top(0)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tops.len(), expected.len());
+        for (top, delta) in tops.iter().zip(expected) {
+            assert!((top - tops[0] - delta).abs() < 0.1);
+        }
+    }
+}
+
+fn para(text: &str) -> Block {
+    let mut p = Paragraph::new(text, Arc::default());
+    p.props.line = Some(LineSpacing::Exact(400));
+    p.props.space_before = Some(0);
+    p.props.space_after = Some(0);
+    Block::para(p)
+}
+
+#[test]
 fn outer_cells_reserve_the_table_edge_but_draw_the_inside_stroke() {
-    let para = |text| {
-        let mut p = Paragraph::new(text, Arc::default());
-        p.props.line = Some(LineSpacing::Exact(400));
-        p.props.space_before = Some(0);
-        p.props.space_after = Some(0);
-        Block::para(p)
-    };
     let green = Rgb(0x00ff00);
     let mut engine = Engine::new();
     // Word's baselines relative to the same text without a table.
