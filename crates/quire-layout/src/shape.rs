@@ -131,7 +131,9 @@ pub struct DrawStyle {
     /// External leading above the letters, in points.
     pub leading: f32,
     pub letter_spacing: f32,
-    /// Horizontal character scaling factor (`w:w / 100.0`, default 1.0).
+    /// Document character width, before any substitution or drawing transform.
+    pub width_percent: u16,
+    /// Horizontal drawing scale including any font substitution.
     pub scale_x: f32,
     /// It's stretched for a stand-in to fill a symbol font's glyph, drawn on its own this far right
     /// of its place.
@@ -564,6 +566,26 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
     (reduced as f32 / 2.0, if sup { shift } else { -shift })
 }
 
+// Word scales the face's OS/2 xAvgCharWidth down to an integer, then
+// rounds each scaled advance in design units. Tracking comes afterwards.
+// Return the advance before the horizontal transform used for drawing.
+fn scaled_advance(st: &DrawStyle, size: f32, adv: f32) -> f32 {
+    if st.width_percent == 100 || adv == 0.0 || size <= 0.0 || st.fitted.is_some() {
+        return adv;
+    }
+    let width = f32::from(st.width_percent) / 100.0;
+    if st.scale_x != width { return adv; }
+    let avg = match st.metrics.unwrap_or(st.family) {
+        "arial" | "Arial" => if st.bold { 980 } else { 904 },
+        "times new roman" | "Times New Roman" | "Liberation Serif" => [821, 874, 823, 844][st.bold as usize + 2 * st.italic as usize],
+        "verdana" | "Verdana" => if st.bold { 1163 } else { 1041 },
+        _ => return adv,
+    };
+    let scaled = avg * i32::from(st.width_percent) / 100;
+    let units = ((adv - st.letter_spacing) * 2048.0 / size).round();
+    (units * scaled as f32 / avg as f32).round() * size / 2048.0 / st.scale_x + st.letter_spacing
+}
+
 fn run_width_scale(scale: Option<u16>) -> f32 {
     // Word honors 1% through 600% and uses normal width outside that range.
     match scale {
@@ -703,8 +725,10 @@ impl Shaper {
             line_size: full,
             raise,
             leading: 0.0,
-            // Word adds w:spacing after scaling the glyph. Shaping adds it before scaling.
-            letter_spacing: c.spacing.map_or(0.0, units::twips_to_pt) / width,
+            // Word adds tracking in 1/4096 pt after scaling the glyph.
+            // Shaping adds it before scaling.
+            letter_spacing: c.spacing.map_or(0.0, |t| (units::twips_to_pt(t) * 4096.0).round() / 4096.0) / width,
+            width_percent: c.scale.filter(|v| (1..=600).contains(v)).unwrap_or(100),
             scale_x: width * font_scale,
             fitted: None,
             cedillas: false,
@@ -1370,9 +1394,9 @@ impl Shaper {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
                         } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em).or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
                             // A stand-in font drawn at the requested font's widths.
-                            (em * size + st.letter_spacing) * st.scale_x
+                            scaled_advance(st, size, em * size + st.letter_spacing) * st.scale_x
                         } else {
-                            cl.advance() * st.scale_x
+                            scaled_advance(st, size, cl.advance()) * st.scale_x
                         };
                         clusters.push(Cluster {
                             start: r.start as u32,
@@ -1854,6 +1878,7 @@ impl Shaper {
                             Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
                             None => g.advance * squeeze,
                         };
+                        let adv = scaled_advance(st, run.font_size(), adv);
                         // (In the middle of the width the requested font has for it.)
                         let middle = if st.metrics.is_some_and(crate::metric_override::is_proportional) { (adv - g.advance) / 2.0 } else { 0.0 };
                         // (A damaged font can ask for a glyph it doesn't have, which is nothing to draw.)
@@ -1914,9 +1939,10 @@ impl Shaper {
                     .filter(|cl| text.is_char_boundary(cl.text_range().start))
                     .map(|cl| {
                         let r = char_range(text, cl.text_range());
-                        own_advance(st, text, &r)
+                        let adv = own_advance(st, text, &r)
                             .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
-                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing)
+                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
+                        scaled_advance(st, size, adv)
                     })
                     .collect::<Vec<_>>()
             })
