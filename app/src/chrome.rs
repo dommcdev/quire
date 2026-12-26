@@ -3186,7 +3186,7 @@ fn border_dialog(s: &App) -> El {
     )
 }
 
-/// Changes the selected picture's colour adjustments and lays the page out again.
+/// Changes the selected picture's adjustments and lays the page out again.
 fn adjust_image(s: &mut App, tx: &mut Tx, f: impl Fn(&mut ImageAdjust)) {
     let Some(pos) = s.ed.selected_image().map(|(p, _)| p) else { return };
     s.ed.now = s.now;
@@ -3265,6 +3265,10 @@ fn image_options(s: &App) -> El {
                 .on_submit(|s: &mut App, tx: &mut Tx| { rotate_image(s, tx, 0.0); })))
             .child(text("°").font(theme::UI).color(theme::text()))
             .child(button("Rotate 90°", false, |s, tx| { rotate_image(s, tx, 90.0); })));
+        options = options.child(row().gap(6.0).center_y()
+            .child(label("Flip"))
+            .child(pick("Horizontal", a.flip_h, Box::new(|x| x.flip_h = !x.flip_h)))
+            .child(pick("Vertical", a.flip_v, Box::new(|x| x.flip_v = !x.flip_v))));
     }
     card(
         "Image options",
@@ -3285,7 +3289,11 @@ fn image_options(s: &App) -> El {
                             x.transparency = 0.0;
                             x.gray = false;
                             x.duotone = None;
-                            if can_rotate { x.rot = 0.0; }
+                            if can_rotate {
+                                x.rot = 0.0;
+                                x.flip_h = false;
+                                x.flip_v = false;
+                            }
                         });
                     }))
                     .child(spacer())
