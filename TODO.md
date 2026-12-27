@@ -73,12 +73,14 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AR · Distribute rows.** `cf79aec` → `fc523c0`. Menus and automation now distribute selected body rows, or the whole table at a caret. Preserve tall content using minimum heights. Excludes vertical merges and nested tables. 16 app tests and a repeated-header layout test passed on both font sets; frozen and blind unchanged.
 - [x] **AS · Divided spans.** `45be35a` → `9e97df9`. Share merged minimums across matching explicit widths in grid order. `QAS26`: 444 → 1,628/1,728, held out 428/432. Two isolated frozen gains. A broader version regressed a visible document and was withheld.
 - [x] **AT · Separated rows.** `d543dff` → `bae60dc`. Clip exact rows inside spacing and strokes, keeping the full legacy top inset. `QAT26`: 2,729 → 3,620/3,620 Word cases; 404 → 3,591/3,620 raster matches. 20 tests passed with both font sets.
-- [ ] **AU · Page counts.** Isolate a keep, widow or break mismatch in the page pilot.
-- [ ] **AV · DOCX relationships.** Preserve original XML when relationships stay unchanged.
-- [ ] **AW · Running headers.** Invalidate cached style and page references after edits without reopening.
+- [x] **AU · Page counts.** `b6bc538` → `56adf47`. Recheck repeated headers against remaining kept rows at each continuation. `QAU26`: 246 → 500/500 Word sequences. Case 295 now has eight pages instead of nine; later line drift remains.
+- [x] **AV · DOCX relationships.** `f6e4a63` → `961c8b2`. Verify IDs, types, targets and target modes before reusing bytes. `QAV26`: 28 → 54/54 relationship parts preserved, 220/230 identical untreated package parts and 202/203 unaffected edited parts. 94 tests, 31 round trips and 54 Word comparisons passed.
+- [x] **AW · Running headers.** `789b383` → `b19de4c`. Include resolved field values in cache keys. Same-length heading edits and moved bookmarks refresh immediately. `QAW26`: edited public reopen comparisons 26 → 27/27; untouched 27/27. Frozen and blind unchanged.
 - [ ] **AX · Rotated cell text.** Verify exact-height clipping in vertical cells.
 - [ ] **AY · Main document XML.** Diagnose nine public fixtures where an untouched save changes `word/document.xml`.
 - [ ] **AZ · Header preservation.** Isolate the remaining public `word/header1.xml` rewrite.
+- [ ] **BA · Drawing IDs.** Check duplicate drawing identifiers on edits.
+- [ ] **BB · Page breaks.** Trace the later divergence in case 295 or related failures.
 
 **27 December · through `61f4eff`:** `sweep/QAR26/before.log` records **10,014/10,617** (seven gains after AJ, no losses). Blind 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus 3,220/3,326 passes, 3,320 correct page counts.
 
