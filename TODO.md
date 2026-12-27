@@ -65,10 +65,11 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [ ] **AJ · Implicit decimal stops in cells.** Verify automatic decimal alignment, including centered text and stops outside cell margins.
 - [x] **AK · Legacy square wrapping.** `7715775` → `0b2912e`. Split words on a single open side, choose the larger side before indentation. `QAK26`: 697 → 3,088/3,088 legacy, 22 → 400/400 held out, 1,842 modern controls unchanged. One more real document passes.
 - [x] **AL · Superscript.** `f0c09f7` → `38883e7`. Book Antiqua, Candara, Constantia and Calibri Light. `QAL26`: 518 → 1,169/1,200 probes. Seven frozen gains in isolation; no remaining y-only `pilot-para-15` failures. Held back Century Gothic after regressions.
-- [ ] **AM · Scaled glyph origins.** Isolate remaining `width-15` drift.
+- [x] **AM · Scaled glyph origins.** `1562882` → `caa04a0`. Expanded Latin PDF text: `width-15` 285 → 358/432. `QAM26/probe.py` 26/126: 145 → 307/384, held out 126 → 344/384. Eight raster crops worsened despite an aggregate gain. Combined AK–AM: `QAJ26/am.log` **9,920 → 10,000/10,617**, no losses, blind 108/119 and 118 correct page counts unchanged.
 - [ ] **AN · Page composition.** Identify a shared cause of `pilot-page-15` failures.
 - [ ] **AO · Exact row heights.** Check clipping and overflow in `pilot-table-15`.
 - [ ] **AP · Autofit spans.** Check how merged cells determine column widths.
+- [ ] **AQ · File integrity.** Measure untouched saves and one small edit on authorized DOCX fixtures. Compare package parts, relationships and rendering.
 
 ## Handoff for each task
 
