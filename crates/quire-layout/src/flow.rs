@@ -746,11 +746,12 @@ impl Excl {
 
     fn band(&self, left: f32, width: f32, y: f32, down: f32, legacy: bool) -> Band {
         let mut side = self.open_side(left, legacy);
-        // From Word 2013 on, square "largest" compares the column gaps including wrap
+        // Square "largest" compares the column gaps including wrap
         // distances before paragraph indents. Ties go left. Legacy Word instead breaks
         // ties to the right and can squeeze text into even a zero-width indented gap.
-        if !legacy && side == WrapSide::Largest && !self.poly {
-            side = if self.x0 - left >= left + width - self.x1 { WrapSide::Left } else { WrapSide::Right };
+        if side == WrapSide::Largest && !self.poly {
+            let (l, r) = (self.x0 - left, left + width - self.x1);
+            side = if l > r || !legacy && l == r { WrapSide::Left } else { WrapSide::Right };
         }
         Band {
             top: self.y0 - y + down,
