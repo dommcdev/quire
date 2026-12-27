@@ -6389,6 +6389,7 @@ impl<'a> Paginator<'a> {
         eng.column = self.col_w;
         eng.outside = legacy(doc).then(Vec::new);
         let mut tl = crate::table::layout_table(eng, doc, whole, Story::Body, &path, self.col_w, counter, None, Some(&fr), style_before);
+        self.out.table_rows.insert(path.clone(), std::mem::take(&mut tl.row_sizes));
         eng.outside = None;
         let mut outside: Vec<Vec<Outside>> = tl.rows.iter_mut().map(|r| std::mem::take(&mut r.outside)).collect();
         let grid_scale = if t.grid.is_empty() { 1.0 } else { tl.scale * units::twips_to_pt(1) };

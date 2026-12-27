@@ -401,6 +401,7 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Split cell", Cmd::SplitCell),
                     MenuEntry::item(with_sub(mi("Cell background color"), "Cell background color", vec![MenuEntry::Custom(palette(s, Pick::Cell))])),
                     entry("Distribute columns", Cmd::DistributeColumns),
+                    entry("Distribute rows", Cmd::DistributeRows),
                     entry(&pin_label(s), Cmd::PinHeaderRows),
                     entry("Sort table A → Z", Cmd::SortTable(true)),
                     entry("Sort table Z → A", Cmd::SortTable(false)),
@@ -3589,6 +3590,7 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Split cell", Cmd::SplitCell))
             .separator()
             .item(item("Distribute columns", Cmd::DistributeColumns))
+            .item(item("Distribute rows", Cmd::DistributeRows))
             .item(item(&pin_label(s), Cmd::PinHeaderRows))
             .item(item("Sort table A → Z", Cmd::SortTable(true)))
             .item(item("Sort table Z → A", Cmd::SortTable(false)))
