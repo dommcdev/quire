@@ -530,7 +530,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             if let Some(i) = idx
                 && let Some((rid, _)) = ctx.hf_rids.get(i as usize)
             {
-                write!(refs, "<{tag} w:type=\"{ty}\" r:id=\"{rid}\"/>").ok();
+                write!(refs, "<{tag} w:type=\"{ty}\" r:id=\"{}\"/>", escape(rid)).ok();
             }
         }
     }
@@ -3297,16 +3297,29 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Document relationships: keep the source's, minus what we regenerate.
     // Keep REL_HYPERLINK so preserved DrawingML (<a:hlinkClick>, <a1611:picAttrSrcUrl>) and
     // shape textbox (<w:hyperlink>) r:id references stay valid; add_rel deduplicates matching links.
-    let regenerated = [REL_STYLES, REL_NUMBERING, REL_HEADER, REL_FOOTER, REL_FOOTNOTES, REL_ENDNOTES, REL_COMMENTS];
     let mut ctx = Ctx {
         doc,
-        rels: src.as_ref().map(|p| p.rels_of(&main)).unwrap_or_default().into_iter().filter(|r| !regenerated.contains(&r.ty.as_str())).collect(),
+        rels: src.as_ref().map(|p| p.rels_of(&main)).unwrap_or_default().into_iter().filter(|r| !super::REGENERATED.contains(&r.ty.as_str())).collect(),
         next_rel: 0,
         media_rids: BTreeMap::new(),
         used_media: HashSet::new(),
         hf_rids: Vec::new(),
         drawing_id: 1000,
         in_note: false,
+    };
+    // Reserve imported IDs before allocating new ones. Only keep bindings
+    // actually requested by this save (a header or list may have gone away).
+    let mut unused = HashSet::new();
+    for (ty, target, id) in &doc.preserved.document_part_ids {
+        if !id.is_empty() && !ctx.rels.iter().any(|r| r.id == *id) {
+            ctx.rels.push(Rel { ty: ty.clone(), target: target.clone(), id: id.clone(), external: false });
+            unused.insert(id.clone());
+        }
+    }
+    let mut part_rel = |ctx: &mut Ctx<'_>, ty: &str, target: &str| {
+        let id = ctx.add_rel(ty, target, false);
+        unused.remove(&id);
+        id
     };
     // Existing image relationships are reused for the same media.
     if let Some(p) = &src {
@@ -3341,7 +3354,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             .map(|p| p.to_string())
             .unwrap_or_else(|| format!("{word_dir}/{kind_name}{}.xml", i + 1));
         let target = path.strip_prefix(&format!("{word_dir}/")).unwrap_or(&path).to_owned();
-        let rid = ctx.add_rel(ty, &target, false);
+        let rid = part_rel(&mut ctx, ty, &target);
         ctx.hf_rids.push((rid, path.clone()));
         hf_written.push((i, path, ct));
     }
@@ -3419,7 +3432,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Styles, numbering, notes, comments.
     let styles_path = format!("{word_dir}/styles.xml");
     files.insert(styles_path.clone(), styles_xml(doc).into_bytes());
-    ctx.add_rel(REL_STYLES, "styles.xml", false);
+    part_rel(&mut ctx, REL_STYLES, "styles.xml");
     content_overrides.insert(format!("/{styles_path}"), CT_STYLES.into());
     // Imported documents can carry font substitutions without an original DOCX font table.
     // Preserve existing font tables verbatim, including embedded font relationships.
@@ -3475,7 +3488,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
             ctx.used_media.extend(sub.used_media);
         }
-        ctx.add_rel(REL_NUMBERING, "numbering.xml", false);
+        part_rel(&mut ctx, REL_NUMBERING, "numbering.xml");
         content_overrides.insert(format!("/{p}"), CT_NUMBERING.into());
     }
     for (notes, name, ty, ct, tag) in [
@@ -3494,7 +3507,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
-        ctx.add_rel(ty, name, false);
+        part_rel(&mut ctx, ty, name);
         content_overrides.insert(format!("/{p}"), ct.into());
     }
     if !doc.comments.is_empty() {
@@ -3522,7 +3535,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
-        ctx.add_rel(REL_COMMENTS, "comments.xml", false);
+        part_rel(&mut ctx, REL_COMMENTS, "comments.xml");
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());
         // Threads and resolved state; an existing part (any name) is replaced.
         let ext_target = ctx.rels.iter().find(|r| r.ty == REL_COMMENTS_EXT).map(|r| r.target.clone()).unwrap_or_else(|| "commentsExtended.xml".into());
@@ -3566,6 +3579,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
+    ctx.rels.retain(|r| !unused.contains(&r.id));
     write_rels(&mut files, src.as_ref(), &main, &ctx.rels);
 
     // Package-level parts.

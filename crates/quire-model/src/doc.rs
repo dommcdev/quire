@@ -2145,6 +2145,8 @@ pub struct Preserved {
     pub hf_paths: Vec<Arc<str>>,
     /// Imported stories, shared until an edit, in the same order as `hf_paths`.
     pub original_header_footers: Arc<Vec<HeaderFooter>>,
+    /// Imported (type, target, ID) for parts the DOCX writer regenerates.
+    pub document_part_ids: Vec<(String, String, String)>,
     /// The source had tracked changes (accepted on import).
     pub had_tracked_changes: bool,
 }
