@@ -3129,6 +3129,44 @@ fn core_xml(doc: &Document) -> String {
     )
 }
 
+/// A round trip through the XML tree can collapse empty element pairs and
+/// omit local namespace declarations already in scope. Compare the actual
+/// output, including text and attributes, so even edits made outside Editor
+/// prevent reuse of a stale document part.
+fn same_document_xml(source: &[u8], written: &str) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::{NsReader, Reader};
+
+    let mut old = Reader::from_reader(source);
+    let mut new = NsReader::from_str(written);
+    old.config_mut().expand_empty_elements = true;
+    new.config_mut().expand_empty_elements = true;
+    loop {
+        match (old.read_event(), new.read_event()) {
+            (Ok(Event::Eof), Ok(Event::Eof)) => return true,
+            (Ok(a), Ok(b)) if a == b => {}
+            (Ok(Event::Start(a)), Ok(Event::Start(b))) if a.name() == b.name() => {
+                let mut attrs = b.attributes().peekable();
+                for attr in a.attributes() {
+                    let Ok(attr) = attr else { return false };
+                    if attrs.peek().is_some_and(|next| next.as_ref().ok() == Some(&attr)) {
+                        attrs.next();
+                        continue;
+                    }
+                    let Some(prefix) = attr.key.as_namespace_binding() else { return false };
+                    if !new.resolver().bindings().any(|(p, uri)| p == prefix && uri.0 == attr.value.as_ref()) {
+                        return false;
+                    }
+                }
+                if attrs.next().is_some() {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Serializes `doc` as a DOCX package.
 pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     ONE_SIZE.with(|o| o.set(doc.styles.default_chars.cs_size.is_none()));
@@ -3242,7 +3280,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     let fs = sect_xml(&mut ctx, &doc.final_section);
     body.push_str(&fs);
     body.push_str("</w:body></w:document>");
-    files.insert(main.clone(), body.into_bytes());
+    let bytes = match src.as_ref().and_then(|p| p.raw(&main)) {
+        Some(raw) if &raw[..] != body.as_bytes() && same_document_xml(raw, &body) => raw.to_vec(),
+        _ => body.into_bytes(),
+    };
+    files.insert(main.clone(), bytes);
     content_overrides.insert(format!("/{main}"), CT_DOCUMENT.into());
 
     // Styles, numbering, notes, comments.
