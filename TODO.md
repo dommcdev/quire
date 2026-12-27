@@ -70,13 +70,15 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AO · Exact row heights.** `619be17` → `f9e003c`. Clip to vertical margins and skip empty print windows. `QAO26`: 2,046 → 2,620/2,620, raster extent 527 → 2,592/2,620. Gate changed 37 documents, no pass regressions.
 - [x] **AP · Autofit spans.** `bdb2c8a` → `5deb618`. An undivided span uses a single cell minimum and padding. `QAP26` 1,396 → 2,136/2,160 including 432/432 held out. Three frozen gains in isolation, no losses.
 - [x] **AQ · File integrity.** `286bdbf` → `b470688`. Preserve the DOCX content-type manifest when still valid. Public package parts identical: 167 → 194/230 untouched, 149 → 176/203 unaffected after editing. `QAQ26`: Word 54/54 pixel matches at 144 dpi; Quire 27/27 untouched, 26/27 edited. One stale running header and reordered relationship parts tracked below.
-- [ ] **AR · Distribute rows.** Match the existing column command in menus and automation; test selected rows, minimum heights and undo.
-- [ ] **AS · Divided spans.** Check how cells in other rows affect autofit width.
+- [x] **AR · Distribute rows.** `cf79aec` → `fc523c0`. Menus and automation now distribute selected body rows, or the whole table at a caret. Preserve tall content using minimum heights. Excludes vertical merges and nested tables. 16 app tests and a repeated-header layout test passed on both font sets; frozen and blind unchanged.
+- [x] **AS · Divided spans.** `45be35a` → `9e97df9`. Share merged minimums across matching explicit widths in grid order. `QAS26`: 444 → 1,628/1,728, held out 428/432. Two isolated frozen gains. A broader version regressed a visible document and was withheld.
 - [x] **AT · Separated rows.** `d543dff` → `bae60dc`. Clip exact rows inside spacing and strokes, keeping the full legacy top inset. `QAT26`: 2,729 → 3,620/3,620 Word cases; 404 → 3,591/3,620 raster matches. 20 tests passed with both font sets.
 - [ ] **AU · Page counts.** Isolate a keep, widow or break mismatch in the page pilot.
 - [ ] **AV · DOCX relationships.** Preserve original XML when relationships stay unchanged.
 - [ ] **AW · Running headers.** Invalidate cached style and page references after edits without reopening.
 - [ ] **AX · Rotated cell text.** Verify exact-height clipping in vertical cells.
+- [ ] **AY · Main document XML.** Diagnose nine public fixtures where an untouched save changes `word/document.xml`.
+- [ ] **AZ · Header preservation.** Isolate the remaining public `word/header1.xml` rewrite.
 
 **27 December · through `61f4eff`:** `sweep/QAR26/before.log` records **10,014/10,617** (seven gains after AJ, no losses). Blind 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus 3,220/3,326 passes, 3,320 correct page counts.
 
