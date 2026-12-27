@@ -69,11 +69,14 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AN · Page composition.** `709a8c9` → `61f4eff`. Fit matching Latin runs with the first kerning setting per line. `QAN26/{bounds,probe,caps}.py`: 407 → 479/480, held out 240/240. Three frozen gains in isolation; one Times New Roman tab boundary remains.
 - [x] **AO · Exact row heights.** `619be17` → `f9e003c`. Clip to vertical margins and skip empty print windows. `QAO26`: 2,046 → 2,620/2,620, raster extent 527 → 2,592/2,620. Gate changed 37 documents, no pass regressions.
 - [x] **AP · Autofit spans.** `bdb2c8a` → `5deb618`. An undivided span uses a single cell minimum and padding. `QAP26` 1,396 → 2,136/2,160 including 432/432 held out. Three frozen gains in isolation, no losses.
-- [ ] **AQ · File integrity.** Measure untouched saves and one small edit on authorized DOCX fixtures. Compare package parts, relationships and rendering.
+- [x] **AQ · File integrity.** `286bdbf` → `b470688`. Preserve the DOCX content-type manifest when still valid. Public package parts identical: 167 → 194/230 untouched, 149 → 176/203 unaffected after editing. `QAQ26`: Word 54/54 pixel matches at 144 dpi; Quire 27/27 untouched, 26/27 edited. One stale running header and reordered relationship parts tracked below.
 - [ ] **AR · Distribute rows.** Match the existing column command in menus and automation; test selected rows, minimum heights and undo.
 - [ ] **AS · Divided spans.** Check how cells in other rows affect autofit width.
-- [ ] **AT · Separated rows.** Verify clipping with exact heights and cell spacing.
+- [x] **AT · Separated rows.** `d543dff` → `bae60dc`. Clip exact rows inside spacing and strokes, keeping the full legacy top inset. `QAT26`: 2,729 → 3,620/3,620 Word cases; 404 → 3,591/3,620 raster matches. 20 tests passed with both font sets.
 - [ ] **AU · Page counts.** Isolate a keep, widow or break mismatch in the page pilot.
+- [ ] **AV · DOCX relationships.** Preserve original XML when relationships stay unchanged.
+- [ ] **AW · Running headers.** Invalidate cached style and page references after edits without reopening.
+- [ ] **AX · Rotated cell text.** Verify exact-height clipping in vertical cells.
 
 **27 December · through `61f4eff`:** `sweep/QAR26/before.log` records **10,014/10,617** (seven gains after AJ, no losses). Blind 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus 3,220/3,326 passes, 3,320 correct page counts.
 
