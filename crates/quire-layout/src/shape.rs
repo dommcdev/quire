@@ -531,7 +531,12 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
         "garamond" => (469, 189, 1765, 539, 0, None),
         "verdana" => (928, 293, 2059, 430, 0, Some(&VERDANA)),
         "tahoma" => (928, 293, 2049, 423, 0, None),
-        "calibri" => (976, 286, 1950, 550, 0, None),
+        "book antiqua" if bold && italic => (523, 200, 1888, 575, 6, None),
+        "book antiqua" if italic => (496, 200, 1889, 573, 7, None),
+        "book antiqua" if bold => (496, 173, 1891, 543, 35, None),
+        "book antiqua" => (496, 184, 1967, 578, 0, None),
+        "candara" => (928, 293, 1950, 550, 0, None),
+        "calibri" | "calibri light" | "constantia" => (976, 286, 1950, 550, 0, None),
         "cambria" | "cambria math" => (503, 156, 1946, 455, 0, None),
         "aptos" | "aptos display" => (717, 154, 2068, 563, 0, None),
         _ => {
@@ -540,7 +545,7 @@ fn script_metrics(name: &str, full: f32, vert: VertAlign, bold: bool, italic: bo
             let (scale, up, down) = match key.as_str() {
                 "palatino linotype" => (0.6, 0.275, 0.0),
                 "arial narrow" | "century gothic" => (SCALE, 0.26, 0.07),
-                "calibri light" | "constantia" | "corbel" | "candara" => (SCALE, 0.33, 0.092),
+                "corbel" => (SCALE, 0.33, 0.092),
                 "consolas" => (SCALE, 0.32, 0.087),
                 _ => (SCALE, 0.35, 0.075),
             };

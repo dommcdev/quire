@@ -461,9 +461,10 @@ pub struct Band {
 
 /// For a line at `top` about `h` tall: extra space above it (to clear objects) and the usable
 /// horizontal spans `(left, right)` in left-to-right order. A span is usable when the line's first
-/// word (`need` wide) fits after indenting and the column gap is at least 18 pt. It goes past
-/// polygons by `step`.
-fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, column: Option<f32>, need: f32) -> (f32, Vec<(f32, f32)>) {
+/// word (`need` wide) fits after indenting and the column gap is at least 18 pt. Legacy Word
+/// can split the word on a single open side. Move past polygons by `step`.
+#[allow(clippy::too_many_arguments)]
+fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, width: f32, need: f32, legacy: bool) -> (f32, Vec<(f32, f32)>) {
     let mut gap = 0.0f32;
     let (lo, hi) = (bounds.start, bounds.end);
     let min_w = need.min(hi - lo);
@@ -481,9 +482,9 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, c
         if over.is_empty() {
             return (gap, vec![(lo, hi)]);
         }
-        // For square wrap Word 2013+ tests 18 pt before paragraph indents. Negative
+        // For square wrap Word tests 18 pt before paragraph indents. Negative
         // indents can help the word fit, but cannot enlarge the column gap.
-        let column = column.filter(|_| over.iter().all(|b| !b.poly));
+        let column = over.iter().all(|b| !b.poly).then_some(width);
         let mut segs = match column {
             Some(width) => vec![(lo.min(0.0), hi.max(width))],
             None => vec![(lo, hi)],
@@ -504,11 +505,17 @@ fn line_spans(bands: &[Band], top: f32, h: f32, step: f32, bounds: Range<f32>, c
                 .filter(|(a, c)| c > a)
                 .collect();
         }
+        // Before Word 2013 an indent can consume the entire open side.
+        // The first character still goes there, even if it overflows.
+        let split = legacy && column.is_some() && segs.len() == 1;
         segs.retain_mut(|(a, c)| {
             let gap = c.min(column.unwrap_or(f32::INFINITY)) - a.max(0.0);
             *a = a.max(lo);
             *c = c.min(hi);
-            gap >= 18.0_f32.min(hi - lo) && *c > *a && *c - *a >= min_w
+            if split {
+                *c = c.max(*a);
+            }
+            gap >= 18.0_f32.min(hi - lo) && (split || *c > *a && *c - *a >= min_w)
         });
         if !segs.is_empty() {
             if over.iter().any(|b| b.largest_only) {
@@ -562,7 +569,7 @@ fn spans_below(bands: &[Band], legacy: bool, top: f32, below: f32, clear: Clear,
     } else {
         bands
     };
-    let (gap, spans) = line_spans(bands, top + skip, h, clear.step, bounds, (!legacy).then_some(width), need);
+    let (gap, spans) = line_spans(bands, top + skip, h, clear.step, bounds, width, need, legacy);
     (gap + skip, spans)
 }
 
@@ -1226,6 +1233,12 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     } else if has_more_segs || seg_start > line_start {
                         seg_end = seg_start;
                         break;
+                    } else if geom.legacy && c.kind == Kind::Text && (span_l > lo || right_edge < full_right) && bands.iter().all(|b| !b.poly) {
+                        // An oversized character takes the line by itself, even
+                        // when followed by a space that would normally hang.
+                        xs[j] = x;
+                        seg_end = j + 1;
+                        break;
                     }
                 }
                 xs[j] = x;
@@ -1860,7 +1873,7 @@ mod tests {
     fn a_polygon_does_not_change_where_an_object_across_the_width_ends() {
         let across = Band { top: -10.0, bottom: 53.7, left: -10_000.0, right: 10_000.0, largest_only: false, poly: false };
         let poly = Band { top: -7.0, bottom: 52.5, left: 450.0, right: 510.0, largest_only: false, poly: true };
-        assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, Some(480.0), 0.0), (53.7, vec![(0.0, 480.0)]));
+        assert_eq!(line_spans(&[across, poly], 0.0, 12.9, 12.9, 0.0..480.0, 480.0, 0.0, false), (53.7, vec![(0.0, 480.0)]));
     }
 
     #[test]
@@ -1875,7 +1888,7 @@ mod tests {
         }];
         // Word places a line beside a tight contour according to its vertical center, rather than
         // treating any polygon that clips the line box's top or bottom as a full-height obstacle.
-        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 12.0, 0.0..200.0, Some(200.0), 20.0);
+        let (gap, spans) = line_spans(&bands, 0.0, 12.0, 12.0, 0.0..200.0, 200.0, 20.0, false);
         assert_eq!(gap, 0.0);
         assert_eq!(spans, vec![(0.0, 200.0)]);
     }
