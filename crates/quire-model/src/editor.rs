@@ -125,6 +125,35 @@ impl Editor {
         true
     }
 
+    /// Move the selected rows one place, keeping both endpoints in their original cells.
+    pub fn move_table_rows(&mut self, down: bool) -> bool {
+        let (start, end) = (self.sel.start(), self.sel.end());
+        let story = start.story;
+        let Some((path, first, _)) = Document::enclosing_table(&start.path) else { return false };
+        let Some((other, last, _)) = Document::enclosing_table(&end.path) else { return false };
+        if story != end.story || path != other || (!down && first == 0) {
+            return false;
+        }
+        let Some(table) = self.doc.table(story, &path) else { return false };
+        let range = if down { first..last + 2 } else { first - 1..last + 1 };
+        let Some(rows) = table.rows.get(range.clone()) else { return false };
+        if rows.iter().any(|r| r.props.header != rows[0].props.header || r.cells.iter().any(|c| c.props.v_merge != VMerge::None)) {
+            return false;
+        }
+        self.checkpoint(EditKind::Other);
+        let table = self.doc.table_mut(story, &path).unwrap();
+        if down {
+            table.rows[range].rotate_right(1);
+        } else {
+            table.rows[range].rotate_left(1);
+        }
+        for pos in [&mut self.sel.anchor, &mut self.sel.focus] {
+            let row = &mut pos.path[path.len()];
+            *row = if down { *row + 1 } else { *row - 1 };
+        }
+        true
+    }
+
     // ---- selection --------------------------------------------------------------------------
 
     pub fn move_to(&mut self, pos: Pos, extend: bool) {
