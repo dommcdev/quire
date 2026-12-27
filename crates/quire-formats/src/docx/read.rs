@@ -32,7 +32,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     let pkg = Package::new(parts);
     let main = pkg.main_document().ok_or_else(|| Error::Format("no word document in package".into()))?;
     let rels = pkg.rels_of(&main);
-    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
+    let mut r = Reader { pkg: &pkg, rels: rels.clone(), part: main.clone(), media: Vec::new(), hf: Vec::new(), hf_parts: HashMap::new(), theme: Theme::default(), color_names: None, fill_styles: None, line_styles: None, effect_styles: None, chart_line: None, word_2007: false, cur_rev: None, in_note: None, next_wrap_id: 1, legacy: false, turns: false, pending_break: None, enclosing: None, pending_markers: Vec::new(), split_refs: Vec::new(), field_instructions: Vec::new(), custom_marks: Vec::new(), vml_types: HashMap::new(), shape_fonts: Vec::new(), style_names: Default::default() };
 
     r.word_2007 = pkg.xml("docProps/app.xml").and_then(|x| x.child("AppVersion").map(El::text)).is_some_and(|v| v.starts_with("12."));
     let mut doc = Document::default();
@@ -393,6 +393,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
     {
         preserved.latent_styles = Some(ls.to_xml().into());
     }
+    preserved.field_instructions = std::mem::take(&mut r.field_instructions);
+    preserved.field_instructions.sort_unstable_by_key(|(instr, _)| instr.as_ptr());
     drop(r);
     preserved.parts = pkg.into_preserved();
     doc.preserved = Arc::new(preserved);
@@ -809,6 +811,7 @@ struct Reader<'a> {
     pending_markers: Vec<MarkerKind>,
     /// The instructions of the `REF`s whose results run over paragraphs.
     split_refs: Vec<SplitRef>,
+    field_instructions: Vec<(Arc<str>, Arc<str>)>,
     /// Custom footnote reference marks read from the body, by note id.
     custom_marks: Vec<(u32, Arc<str>)>,
     /// VML shape types (`v:shapetype`) by id: later shapes use them too.
@@ -2516,9 +2519,13 @@ impl Reader<'_> {
                                     };
                                     let props = new.or(fields.result_props.take()).unwrap_or_else(|| props.clone());
                                     let at = p.len();
+                                    let instr: Arc<str> = fields.instr.trim().into();
+                                    if fields.body && fields.instr.strip_prefix(' ').and_then(|s| s.strip_suffix(' ')) != Some(&*instr) {
+                                        self.field_instructions.push((instr.clone(), std::mem::take(&mut fields.instr).into()));
+                                    }
                                     p.insert_object(
                                         at,
-                                        Inline::Field(Field { kind, instr: fields.instr.trim().into(), result: std::mem::take(&mut fields.result).into(), form: fields.form.clone() }),
+                                        Inline::Field(Field { kind, instr, result: std::mem::take(&mut fields.result).into(), form: fields.form.clone() }),
                                         &props,
                                     );
                                 }
