@@ -894,7 +894,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         let (gap, spans) = if let Some(ov) = retry_spans.take() {
             ov
         } else if bands.is_empty() {
-            (0.0, vec![(lo, full_right)])
+            // A hanging first line can still reach the actual right margin
+            // when the following lines' indent leaves them no room (Word).
+            let right = if first && geom.first < 0.0 && geom.char_grid == 0.0 {
+                (width - geom.right).max(lo + 1.0)
+            } else {
+                full_right
+            };
+            (0.0, vec![(lo, right)])
         } else {
             spans_below(bands, geom.legacy, top - up, below, if up > 0.0 { clear_first(clear) } else { clear }, lo..full_right, width, need)
         };
@@ -1552,7 +1559,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     ws_desc = ws_desc.max(c.descent);
                     continue;
                 }
-                Kind::Tab => continue,
+                // A tab wrapped onto a line of its own sizes that line in its
+                // run's font, even when the paragraph mark differs (Word).
+                Kind::Tab => {
+                    if range.len() == 1 && !is_last {
+                        (ws_asc, ws_desc) = (c.ascent, c.descent);
+                    }
+                    continue;
+                }
                 // Floating (anchored) objects sit outside the line.
                 _ if is_floating(&shaped, c) || shows_nothing(&shaped, c) => continue,
                 // A soft hyphen makes no line higher, not even one it ends (measured in Word).

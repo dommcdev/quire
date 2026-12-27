@@ -385,6 +385,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         document_root: Some(root_start_tag(raw_doc).into()),
         hf_paths,
         original_header_footers: doc.header_footers.clone(),
+        document_part_ids: rels.into_iter()
+            .filter(|r| !r.external && super::REGENERATED.contains(&r.ty.as_str()))
+            .map(|r| (r.ty, r.target, r.id)).collect(),
         ..Default::default()
     };
     if let Some(t) = r.target_of_type(REL_STYLES)

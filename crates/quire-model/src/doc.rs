@@ -2149,6 +2149,8 @@ pub struct Preserved {
     /// is shared with the field, so identical commands can retain distinct
     /// spellings and replacing a command invalidates only its own entry.
     pub field_instructions: Vec<(Arc<str>, Arc<str>)>,
+    /// Imported (type, target, ID) for parts the DOCX writer regenerates.
+    pub document_part_ids: Vec<(String, String, String)>,
     /// The source had tracked changes (accepted on import).
     pub had_tracked_changes: bool,
 }

@@ -530,7 +530,7 @@ fn sect_xml(ctx: &mut Ctx, s: &Section) -> String {
             if let Some(i) = idx
                 && let Some((rid, _)) = ctx.hf_rids.get(i as usize)
             {
-                write!(refs, "<{tag} w:type=\"{ty}\" r:id=\"{rid}\"/>").ok();
+                write!(refs, "<{tag} w:type=\"{ty}\" r:id=\"{}\"/>", escape(rid)).ok();
             }
         }
     }
@@ -1960,6 +1960,61 @@ fn document_root(doc: &Document) -> String {
 /// media's rId when the document is saved.
 const MEDIA_PLACEHOLDER: &str = "quire-media:";
 
+// Shape constructors have no document, and one drawing may be inserted more
+// than once. Allocate each occurrence only after all stories have been written,
+// so a new shape can never claim a later drawing's ID.
+const NEW_DOC_PR: &str = "<wp:docPr id=\"quire-new\"";
+
+fn assign_shape_ids(files: &mut BTreeMap<String, Vec<u8>>) -> Result<(), Error> {
+    use quick_xml::events::Event;
+    if !files.values().any(|b| std::str::from_utf8(b).is_ok_and(|s| s.contains(NEW_DOC_PR))) {
+        return Ok(());
+    }
+    let mut used = HashSet::new();
+    let mut pending = Vec::new();
+    for (path, bytes) in files {
+        if !path.ends_with(".xml") || !std::str::from_utf8(bytes).is_ok_and(|s| s.contains("docPr")) {
+            continue;
+        }
+        let mut offsets = Vec::new();
+        let mut reader = quick_xml::Reader::from_reader(bytes.as_slice());
+        loop {
+            let at = reader.buffer_position() as usize;
+            match reader.read_event().map_err(|e| Error::Format(format!("{path}: {e}")))? {
+                Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"docPr" => {
+                    if bytes[at..].starts_with(NEW_DOC_PR.as_bytes()) {
+                        offsets.push(at);
+                    } else if let Ok(Some(attr)) = e.try_get_attribute("id")
+                        && let Ok(value) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        && let Ok(id) = value.trim().parse::<u32>()
+                    {
+                        used.insert(id);
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        if !offsets.is_empty() {
+            pending.push((bytes, offsets));
+        }
+    }
+    let mut next = (1..=u32::MAX).filter(|id| !used.contains(id));
+    for (bytes, offsets) in pending {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut start = 0;
+        for at in offsets {
+            out.extend_from_slice(&bytes[start..at]);
+            let id = next.next().ok_or_else(|| Error::Format("too many drawings".into()))?;
+            write!(out, "<wp:docPr id=\"{id}\"")?;
+            start = at + NEW_DOC_PR.len();
+        }
+        out.extend_from_slice(&bytes[start..]);
+        *bytes = out;
+    }
+    Ok(())
+}
+
 /// A text box like [`text_box`] holding formatted `blocks` (paragraph and run properties kept in
 /// its `w:txbxContent`), for importers whose text boxes carry rich text.
 pub fn rich_text_box(doc: &Document, blocks: Vec<Block>, width_pt: f32, height_pt: f32) -> Drawing {
@@ -2001,7 +2056,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
     let xml = format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"100\" name=\"Text Box\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Text Box\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
         <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -2085,7 +2140,7 @@ pub fn preset_shape(
     let xml = format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"101\" name=\"Shape\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Shape\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
         <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -2421,7 +2476,7 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
     format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"102\" name=\"Chart\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Chart\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">\
         <wpg:wgp xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -3250,16 +3305,29 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Document relationships: keep the source's, minus what we regenerate.
     // Keep REL_HYPERLINK so preserved DrawingML (<a:hlinkClick>, <a1611:picAttrSrcUrl>) and
     // shape textbox (<w:hyperlink>) r:id references stay valid; add_rel deduplicates matching links.
-    let regenerated = [REL_STYLES, REL_NUMBERING, REL_HEADER, REL_FOOTER, REL_FOOTNOTES, REL_ENDNOTES, REL_COMMENTS];
     let mut ctx = Ctx {
         doc,
-        rels: src.as_ref().map(|p| p.rels_of(&main)).unwrap_or_default().into_iter().filter(|r| !regenerated.contains(&r.ty.as_str())).collect(),
+        rels: src.as_ref().map(|p| p.rels_of(&main)).unwrap_or_default().into_iter().filter(|r| !super::REGENERATED.contains(&r.ty.as_str())).collect(),
         next_rel: 0,
         media_rids: BTreeMap::new(),
         used_media: HashSet::new(),
         hf_rids: Vec::new(),
         drawing_id: 1000,
         in_note: false,
+    };
+    // Reserve imported IDs before allocating new ones. Only keep bindings
+    // actually requested by this save (a header or list may have gone away).
+    let mut unused = HashSet::new();
+    for (ty, target, id) in &doc.preserved.document_part_ids {
+        if !id.is_empty() && !ctx.rels.iter().any(|r| r.id == *id) {
+            ctx.rels.push(Rel { ty: ty.clone(), target: target.clone(), id: id.clone(), external: false });
+            unused.insert(id.clone());
+        }
+    }
+    let mut part_rel = |ctx: &mut Ctx<'_>, ty: &str, target: &str| {
+        let id = ctx.add_rel(ty, target, false);
+        unused.remove(&id);
+        id
     };
     // Existing image relationships are reused for the same media.
     if let Some(p) = &src {
@@ -3294,7 +3362,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             .map(|p| p.to_string())
             .unwrap_or_else(|| format!("{word_dir}/{kind_name}{}.xml", i + 1));
         let target = path.strip_prefix(&format!("{word_dir}/")).unwrap_or(&path).to_owned();
-        let rid = ctx.add_rel(ty, &target, false);
+        let rid = part_rel(&mut ctx, ty, &target);
         ctx.hf_rids.push((rid, path.clone()));
         hf_written.push((i, path, ct));
     }
@@ -3372,7 +3440,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     // Styles, numbering, notes, comments.
     let styles_path = format!("{word_dir}/styles.xml");
     files.insert(styles_path.clone(), styles_xml(doc).into_bytes());
-    ctx.add_rel(REL_STYLES, "styles.xml", false);
+    part_rel(&mut ctx, REL_STYLES, "styles.xml");
     content_overrides.insert(format!("/{styles_path}"), CT_STYLES.into());
     // Imported documents can carry font substitutions without an original DOCX font table.
     // Preserve existing font tables verbatim, including embedded font relationships.
@@ -3428,7 +3496,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
             ctx.used_media.extend(sub.used_media);
         }
-        ctx.add_rel(REL_NUMBERING, "numbering.xml", false);
+        part_rel(&mut ctx, REL_NUMBERING, "numbering.xml");
         content_overrides.insert(format!("/{p}"), CT_NUMBERING.into());
     }
     for (notes, name, ty, ct, tag) in [
@@ -3447,7 +3515,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
-        ctx.add_rel(ty, name, false);
+        part_rel(&mut ctx, ty, name);
         content_overrides.insert(format!("/{p}"), ct.into());
     }
     if !doc.comments.is_empty() {
@@ -3475,7 +3543,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
-        ctx.add_rel(REL_COMMENTS, "comments.xml", false);
+        part_rel(&mut ctx, REL_COMMENTS, "comments.xml");
         content_overrides.insert(format!("/{p}"), CT_COMMENTS.into());
         // Threads and resolved state; an existing part (any name) is replaced.
         let ext_target = ctx.rels.iter().find(|r| r.ty == REL_COMMENTS_EXT).map(|r| r.target.clone()).unwrap_or_else(|| "commentsExtended.xml".into());
@@ -3514,10 +3582,12 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
+    assign_shape_ids(&mut files)?;
     // Media.
     for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
+    ctx.rels.retain(|r| !unused.contains(&r.id));
     write_rels(&mut files, src.as_ref(), &main, &ctx.rels);
 
     // Package-level parts.

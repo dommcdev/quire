@@ -81,6 +81,7 @@ pub(crate) struct TurnedText {
     w: f32,
     /// Top, left, bottom and right.
     margins: [f32; 4],
+    exact: bool,
     dir: TextDirection,
     v_align: VAlign,
     ink: Rgb,
@@ -90,9 +91,12 @@ impl TurnedText {
     /// The text in the cell `h` high, `below` of it taken by the border under it.
     pub fn item(&self, eng: &mut Engine, doc: &Document, story: Story, page_info: Option<&crate::fields::PageInfo>, h: f32, below: f32) -> Item {
         let w = self.w;
-        let (cx, cy) = (self.x + w / 2.0, h / 2.0);
         let [mt, left, mb, right] = self.margins;
         let mb = mb + below;
+        // For exact rows the rotated drawing is clipped to the space between
+        // the vertical insets. Its lines run along that same interval.
+        let (y, h, mt, mb) = if self.exact { (mt, h - mt - mb, 0.0, 0.0) } else { (0.0, h, mt, mb) };
+        let (cx, cy) = (self.x + w / 2.0, y + h / 2.0);
         // Lines run up from the bottom and stack rightwards, or down from the top and
         // stack leftwards, or rightwards (`tbLrV`).
         let (rot, along, across) = match self.dir {
@@ -110,10 +114,10 @@ impl TurnedText {
         eng.shaper.vertical = false;
         eng.shaper.upright = false;
         eng.shaper.ink = ink;
-        // The far side's margin doesn't count, and before Word 2013 lines that don't fit stick out
-        // past both sides of a centered cell, where they're cut off (measured in Word).
-        let spare = w - across - content_h;
+        // Word 2013+ aligns within both margins in an exact row and keeps
+        // overflowing lines at the starting edge. Legacy Word allows negative offsets.
         let modern = doc.settings.compat_mode >= 15 && !doc.settings.no_compat_mode;
+        let spare = if self.exact && modern { (w - left - right - content_h).max(0.0) } else { w - across - content_h };
         let dy = match self.v_align {
             VAlign::Top => 0.0,
             VAlign::Center if modern => spare.max(0.0) / 2.0,
@@ -138,7 +142,7 @@ impl TurnedText {
         });
         Item::Shape {
             x: self.x,
-            y: 0.0,
+            y,
             w,
             h,
             drawing,
@@ -1400,32 +1404,55 @@ fn layout_table_inner(
                     items.push(Item::shading(sx, sy, sw, sh, s, c.shade_pattern));
                     hold(items.len() - 1..items.len(), Fit::Fill);
                 }
+                let bot_pad = if cell_sp.is_some() {
+                    let (_, end_cb, end_bg) = sep_meta[k - 1];
+                    end_cb + end_bg
+                } else if k == nrows {
+                    last_bottom_w
+                } else {
+                    0.0
+                };
+                let exact = matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)));
                 if let Some((before, own, _)) = &c.turned {
                     let mut prefix = path.clone();
                     prefix.push(numbers.map_or(ri as u32, |n| n[ri]));
                     prefix.push(ci as u32);
+                    let turned_exact = exact && k == ri + 1 && span_h > c.mt + c.mb + bot_pad && matches!(c.text_dir, TextDirection::TbRl | TextDirection::BtLr);
+                    // The turned drawing starts inside the side strokes. A collapsed
+                    // stroke is centered on the grid line and overlaps the margin.
+                    let (gl, gr, ml, mr) = if turned_exact {
+                        let (l, r) = separated_strokes(&c.borders, &borders, c.col == 0, c.col + c.span >= ncols);
+                        let (l, r) = if rtl { (r, l) } else { (l, r) };
+                        if let Some(sp) = cell_sp {
+                            let (a, b) = gaps(sp, c.col, c.col + c.span);
+                            (a + l, b + r, c.ml, c.mr)
+                        } else {
+                            // Word reserves the larger of the combined margins and
+                            // combined half strokes, rather than two separate maxima.
+                            let m = t.rows[ri].cells[ci].props.margins;
+                            let total = m.left.map_or(margins.1, side_margin) + m.right.map_or(margins.3, side_margin);
+                            let extra = c.ml + c.mr - total.max((l + r) / 2.0);
+                            (l / 2.0, r / 2.0 - extra, (c.ml - l / 2.0).max(0.0), (c.mr - r / 2.0).max(0.0))
+                        }
+                    } else {
+                        (0.0, 0.0, c.ml, c.mr)
+                    };
                     let text = TurnedText {
                         blocks: own.clone().unwrap_or_else(|| t.rows[ri].cells[ci].blocks.clone()),
                         before: before.clone(),
                         path: prefix,
-                        x: x0,
-                        w: (x1 - x0).max(1.0),
-                        margins: [c.mt, c.ml, c.mb, c.mr],
+                        x: x0 + gl,
+                        w: (x1 - x0 - gl - gr).max(1.0),
+                        margins: [c.mt, ml, c.mb, mr],
+                        exact: turned_exact,
                         dir: c.text_dir,
                         v_align: c.v_align,
                         ink: c.shading.map_or(ink, crate::shape::ink_on),
                     };
-                    items.push(text.item(eng, doc, story, page_info, span_h.max(1.0), if k == nrows { last_bottom_w } else { 0.0 }));
+                    let below = if turned_exact { bot_pad } else if k == nrows { last_bottom_w } else { 0.0 };
+                    items.push(text.item(eng, doc, story, page_info, span_h.max(1.0), below));
                     hold(items.len() - 1..items.len(), Fit::Turned(Box::new(text)));
                 } else {
-                    let bot_pad = if cell_sp.is_some() {
-                        let (_, end_cb, end_bg) = sep_meta[k - 1];
-                        end_cb + end_bg
-                    } else if k == nrows {
-                        last_bottom_w
-                    } else {
-                        0.0
-                    };
                     let dy = match c.v_align {
                         VAlign::Top => 0.0,
                         VAlign::Center => ((span_h - c.content_h - c.mt - c.mb - bot_pad) / 2.0).max(0.0),
@@ -1436,7 +1463,6 @@ fn layout_table_inner(
                     // An exact row includes the top border and margin in its specified
                     // height. The same holds for the top gap with separated cells. Bottom
                     // margins, strokes and spacing add height but no text room.
-                    let exact = matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)));
                     let (top, bottom) = if exact && k == ri + 1 && c.inner.is_empty() {
                         (c.mt, span_h - c.mb - bot_pad)
                     } else {
