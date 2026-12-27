@@ -331,6 +331,7 @@ impl RowOut {
 }
 
 pub struct TableOut {
+    pub row_sizes: Vec<crate::RowSize>,
     /// Offset of the table's left edge from the column.
     pub x: f32,
     /// Where a floating table goes, its alignment included.
@@ -1053,6 +1054,7 @@ fn layout_table_inner(
     let mut sep_meta: Vec<(f32, f32, f32)> = Vec::with_capacity(t.rows.len());
     let mut outside: Vec<Vec<Outside>> = Vec::with_capacity(t.rows.len());
     let mut row_margins = Vec::new();
+    let mut row_sizes = Vec::with_capacity(t.rows.len());
     // What the rows of a least height have above their text besides margins.
     let mut borders_above: Vec<f32> = Vec::with_capacity(t.rows.len());
     let headers = t.rows.iter().take_while(|r| r.props.header).count();
@@ -1282,6 +1284,8 @@ fn layout_table_inner(
             row_h += top_w;
         }
         row_h += bottom_w;
+        let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
+        row_sizes.push(crate::RowSize { height: 0.0, natural: row_h, inset: both + bottom_w });
         let mut above = 0.0;
         if let Some((h, rule)) = row.props.height {
             let h = pt(h);
@@ -1290,7 +1294,6 @@ fn layout_table_inner(
             // in Word).
             // (An exact row's top border is inside its height; the table's bottom border adds
             // below the last.)
-            let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
             above = (both - mt - mb).max(0.0);
             row_h = match rule {
                 // Before Word 2013 even an exact row with separated cells
@@ -1735,7 +1738,10 @@ fn layout_table_inner(
             _ => Some(Align::Right),
         };
     }
-    TableOut { x, rtl, float, float_shift, align, around, over, text_ends, rows: out, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
+    for (size, row) in row_sizes.iter_mut().zip(&out) {
+        size.height = row.height;
+    }
+    TableOut { x, rtl, float, float_shift, align, around, over, text_ends, rows: out, row_sizes, edges: col_x, scale: width / t.grid.iter().map(|&g| pt(g)).sum::<f32>().max(1.0) }
 }
 
 /// Border color in separated-borders (`w:tblCellSpacing`) mode: `outset` and `inset` bevels split

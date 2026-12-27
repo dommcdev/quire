@@ -90,6 +90,7 @@ pub enum Cmd {
     /// Repeat the rows down to the caret's on every page (or stop, if it already is one).
     PinHeaderRows,
     DistributeColumns,
+    DistributeRows,
     /// Sort the table's body rows by the caret's column, A→Z (true) or Z→A.
     SortTable(bool),
     Shortcuts,
@@ -618,6 +619,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::ClearFormatting => s.ed.clear_formatting(),
         Cmd::Case(c) => change_case(s, c),
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
+        Cmd::DistributeRows => distribute_rows(s),
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable | Cmd::PinHeaderRows | Cmd::DistributeColumns | Cmd::SortTable(_) => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
         Cmd::ToggleSpelling => {
@@ -2700,6 +2702,48 @@ pub fn apply_paint(s: &mut App, tx: &mut Tx) {
         s.ed.break_group();
     }
     s.after_edit(tx);
+}
+
+#[cfg(test)]
+#[path = "row_tests.rs"]
+mod row_tests;
+
+fn distribute_rows(s: &mut App) {
+    let Some((story, path, (first, _), (last, _))) = cell_rect(s) else {
+        s.toast("Put the cursor in a table first.");
+        return;
+    };
+    let end = s.ed.sel.end();
+    if end.story != story || Document::enclosing_table(&end.path).is_none_or(|(other, _, _)| other != path) {
+        s.toast("Select rows in a single table.");
+        return;
+    }
+    let Some(table) = s.ed.doc.table(story, &path) else { return };
+    let Some(rows) = s.layout.table_rows.get(&path).filter(|rows| story == Story::Body && rows.len() == table.rows.len()) else {
+        s.toast("Can't distribute rows in this table.");
+        return;
+    };
+    let range = if first == last { 0..rows.len() } else { first..last + 1 };
+    let rows = &rows[range.clone()];
+    if rows.len() < 2 {
+        return;
+    }
+    if table.rows[range.clone()].iter().any(|r| r.cells.iter().any(|c| c.props.v_merge != VMerge::None)) {
+        s.toast("Can't distribute rows containing vertically merged cells.");
+        return;
+    }
+    // Keep the overall height unless doing so would clip a tall cell.
+    let average = rows.iter().map(|r| r.height).sum::<f32>() / rows.len() as f32;
+    let height = rows.iter().map(|r| r.natural).fold(average, f32::max);
+    if rows.iter().all(|r| (r.height - height).abs() < 0.05) {
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    if let Some(table) = s.ed.doc.table_mut(story, &path) {
+        for (row, size) in table.rows[range].iter_mut().zip(rows) {
+            row.props.height = Some((units::pt_to_twips((height - size.inset).max(0.0)), HeightRule::AtLeast));
+        }
+    }
 }
 
 fn table_cmd(s: &mut App, cmd: &Cmd) {
