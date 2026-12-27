@@ -322,24 +322,34 @@ impl FieldState {
     }
 
     fn rehash(&mut self) {
+        // A field's own paragraph revision need not change when its source
+        // changes. Include the resolved values, even for same-size edits.
+        fn entries<T: Hash>(h: &mut FxHasher, values: impl ExactSizeIterator<Item = T>) {
+            values.len().hash(h);
+            for value in values {
+                value.hash(h);
+            }
+        }
         let mut h = FxHasher::default();
         self.num_words.hash(&mut h);
         self.num_chars.hash(&mut h);
-        self.bookmarks.len().hash(&mut h);
+        entries(&mut h, self.bookmarks.iter());
+        entries(&mut h, self.bookmark_names.iter());
         let mut plain: Vec<_> = self.plain_bookmarks.iter().collect();
         plain.sort();
         plain.hash(&mut h);
-        self.bookmark_pages.len().hash(&mut h);
+        entries(&mut h, self.bookmark_pages.iter());
+        entries(&mut h, self.bookmark_labels.iter());
         let mut numbers: Vec<_> = self.seq_values.iter().collect();
         numbers.sort();
         numbers.hash(&mut h);
-        self.doc_props.len().hash(&mut h);
+        entries(&mut h, self.doc_props.iter());
+        entries(&mut h, self.used_styles.iter());
         self.page_stylerefs.len().hash(&mut h);
-        self.pages_ready.hash(&mut h);
-        for (k, v) in &self.doc_props {
-            k.hash(&mut h);
-            v.hash(&mut h);
+        for page in &self.page_stylerefs {
+            entries(&mut h, page.iter());
         }
+        self.pages_ready.hash(&mut h);
         self.hash = h.finish() | 1;
     }
 
