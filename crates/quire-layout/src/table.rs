@@ -923,7 +923,7 @@ fn layout_table_inner(
         } else {
             let room = whole().max(cols.iter().map(|c| c.min).sum());
             normalize_shares = cols.iter().all(|c| c.pct > 0.0) && cols.iter().map(|c| c.pct).sum::<f32>() < 1.0;
-            autofit(&(cols, 0.0), target, room)
+            autofit(&cols, target, room)
         }
     } else {
         let mut grid = fixed_columns(t, ncols, target, avail, sp);
@@ -2085,6 +2085,8 @@ const WIDEST: f32 = 1584.0;
 /// What Word's autofit layout sizes a column, or the cells across several, by.
 #[derive(Clone, Copy, Debug, Default)]
 struct ColWidth {
+    /// Padding retained when even the minimum widths exceed the page.
+    pad: f32,
     /// The widest unbreakable word, padding included.
     min: f32,
     /// The widest single line, padding included.
@@ -2096,7 +2098,10 @@ struct ColWidth {
 
 impl ColWidth {
     fn join(&mut self, o: ColWidth) {
-        *self = ColWidth { min: self.min.max(o.min), max: self.max.max(o.max), dxa: self.dxa.max(o.dxa), pct: self.pct.max(o.pct) };
+        self.min = self.min.max(o.min);
+        self.max = self.max.max(o.max);
+        self.dxa = self.dxa.max(o.dxa);
+        self.pct = self.pct.max(o.pct);
     }
 
     /// The width the column has where there is room for it.
@@ -2121,8 +2126,7 @@ fn widen(w: &mut [f32], to: impl Fn(usize) -> Option<f32>, room: &mut f32) {
 
 /// The widths of an autofit table's columns, for its preferred width and the most it may take on its
 /// own. `w:tblGrid` has no say in them (measured in Word).
-fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f32> {
-    let (cols, pad) = (&cols.0, cols.1);
+fn autofit(cols: &[ColWidth], target: Option<f32>, room: f32) -> Vec<f32> {
     let mut w: Vec<f32> = cols.iter().map(|c| c.min).collect();
     let words: f32 = w.iter().sum();
     let shares: f32 = cols.iter().map(|c| c.pct).sum();
@@ -2145,9 +2149,11 @@ fn autofit(cols: &(Vec<ColWidth>, f32), target: Option<f32>, room: f32) -> Vec<f
         // to be wider than that; then they all shrink alike (measured in Word).
         let room = if table < room + 0.01 { room } else { table.max(WIDEST) };
         if words > room {
-            let pads = pad * cols.len() as f32;
+            let pads: f32 = cols.iter().map(|c| c.pad).sum();
             let share = ((room - pads) / (words - pads).max(1.0)).max(0.0);
-            w.iter_mut().for_each(|w| *w = pad + (*w - pad).max(0.0) * share);
+            for (w, c) in w.iter_mut().zip(cols) {
+                *w = c.pad + (*w - c.pad).max(0.0) * share;
+            }
         }
         return w;
     }
@@ -2218,7 +2224,7 @@ fn nested_width(eng: &mut Engine, doc: &Document, t: &Table, counter: &Counter, 
     let borders = Borders { left: own.left.or(sb.left), right: own.right.or(sb.right), inside_v: own.inside_v.or(sb.inside_v), ..Default::default() };
     let sp = t.props.cell_spacing.or_else(|| t.rows.iter().find_map(|r| r.props.cell_spacing)).map(|v| units::twips_to_pt(v.max(0)));
     let between = sp.unwrap_or_default() * (2 * column_count(t) + 2) as f32;
-    let (cols, _) = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
+    let cols = autofit_columns(eng, doc, t, &[], &borders, column_count(t), cell_margins(doc, t), counter, page_info, page_w, f32::MAX, sp);
     let around = line(own.left, sb.left) + line(own.right, sb.right) + units::twips_to_pt(t.props.indent.unwrap_or(0) as i16 as i32).max(0.0);
     let min = (cols.iter().map(|c| c.min).sum::<f32>() + between).max(width.unwrap_or(0.0)) + around;
     let max = width.unwrap_or_else(|| cols.iter().map(ColWidth::pref).sum::<f32>() + between) + around;
@@ -2241,11 +2247,12 @@ fn autofit_columns(
     page_w: f32,
     room: f32,
     spacing: Option<f32>,
-) -> (Vec<ColWidth>, f32) {
+) -> Vec<ColWidth> {
     let mut float_w = vec![0.0f32; ncols];
     let pads = side_pads(t, styled, borders, margins, spacing.is_some());
     let mut counter = counter.clone();
-    let mut cols = vec![ColWidth::default(); ncols];
+    let pad = margins.1 + margins.3;
+    let mut cols = vec![ColWidth { pad, ..Default::default() }; ncols];
     let mut spans: Vec<(std::ops::Range<usize>, ColWidth)> = Vec::new();
     for (ri, row) in t.rows.iter().enumerate() {
         let mut col = row.props.grid_before as usize;
@@ -2354,6 +2361,25 @@ fn autofit_columns(
         }
     }
     spans.sort_by_key(|(r, _)| r.len());
+    // If no row divides a span, Word shrinks it like one cell. Preserve
+    // its word (or noWrap) minimum even when its preferred width is larger.
+    if !spans.is_empty() && spacing.unwrap_or_default() == 0.0 {
+        let mut boundary = vec![false; ncols + 1];
+        for (r, _) in &spans {
+            boundary[r.start] = true;
+            boundary[r.end] = true;
+        }
+        for (r, cell) in &spans {
+            if cell.dxa > 0.0 && !boundary[r.start + 1..r.end].contains(&true)
+                && cols[r.clone()].iter().all(|c| c.max == 0.0 && c.dxa == 0.0 && c.pct == 0.0)
+            {
+                for c in &mut cols[r.clone()] {
+                    c.min = c.min.max(cell.min / r.len() as f32);
+                    c.pad = pad / r.len() as f32;
+                }
+            }
+        }
+    }
     // Where cells with widths end at every column, they alone say how wide it is, the same way as a
     // fixed table's do, all in points or all in percent (measured in Word).
     let sized = |width: fn(&mut ColWidth) -> &mut f32| -> Vec<(usize, usize, f32)> {
@@ -2451,5 +2477,5 @@ fn autofit_columns(
         c.min = c.min.max(float);
         c.max = c.max.max(float);
     }
-    (cols, margins.1 + margins.3)
+    cols
 }
