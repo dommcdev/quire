@@ -79,6 +79,7 @@ pub struct ParaGeom {
     pub east_asian: bool,
     /// In a table's cell, where no punctuation hangs past the end of a line (measured in Word).
     pub in_cell: bool,
+    pub decimal_room: f32,
     /// Punctuation can hang past the end of a line (`w:overflowPunct`, on unless turned off).
     pub hang_punctuation: bool,
     /// Before Word 2013, a line that gets to one of its paragraph's own stops at the right edge or
@@ -174,6 +175,7 @@ impl ParaGeom {
             balance: settings.balance_double_byte,
             east_asian: true,
             in_cell: false,
+            decimal_room: 0.0,
             hang_punctuation: !p.extra.as_deref().and_then(|x| x.split_once("<w:overflowPunct ")).is_some_and(|(_, tail)| ["w:val=\"0\"", "w:val=\"false\"", "w:val=\"off\""].iter().any(|v| tail.starts_with(v))),
             cumulative_spacing: settings.do_not_use_html_auto_spacing,
             grid: 0.0,
@@ -923,6 +925,31 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     label_place = Some((Label { span: sx - lx, ..lb.clone() }, lx + lb.room));
                     lbl_asc = lb.ascent;
                     lbl_desc = lb.descent;
+                } else if first && geom.in_cell && !geom.bidi && i < n
+                    && let [tab] = &geom.tabs[..]
+                    && tab.align == TabAlign::Decimal && cl[i].kind != Kind::Tab
+                {
+                    // A cell with a single decimal stop aligns the first segment
+                    // even without a tab character. Keep the suffix in the cell.
+                    // Past the indent, older modes allow part of the cell margins.
+                    // Modern Word ignores the indent only for a stop inside it.
+                    let stop = units::twips_to_pt(tab.pos);
+                    let limit = if stop < right_edge - EPS || right_edge < full_right - EPS {
+                        right_edge
+                    } else if geom.legacy {
+                        right_edge + geom.decimal_room
+                    } else if stop <= width + EPS {
+                        width
+                    } else {
+                        right_edge
+                    };
+                    let prefix = segment_width(&shaped, &geom, i, TabAlign::Decimal);
+                    let text = segment_width(&shaped, &geom, i, TabAlign::Right);
+                    let start = (stop - prefix).min(limit - text);
+                    if start > sx {
+                        sx = start;
+                        right_edge = right_edge.max(sx + text);
+                    }
                 }
                 first_start_x = sx;
                 sx
