@@ -59,11 +59,16 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AG · Square wrapping.** Gate merged `5540695` as `2bc19d7`. Mode 15 checks the 18 pt gap before indents. `QAG26/{gaps,raw}.py` 26/126/226: 893 → 1,392/1,392, frozen 444 → 450/450. Legacy mode remains separate.
 - [x] **AH · Cyrillic.** Gate merged `3f6519e` as `c5de049`. Nunito ExtraLight, Meddon and IBM Plex Serif. `QAH26/probe.py` 26/126: 384/384 both font sets. Frozen 476 → 480/480 locally; CI has a pre-existing Cambria Italic extraction issue.
 - [x] **AI · Paragraph spacing.** Gate merged `625ba8f` as `219a50e`. Compute proportional leading from the tallest individual run. `QAI26`: 876 → 1,656/1,656 including 432 held out. `pilot-para-15` 433 → 444/495; 39 frozen gains in isolation, no losses.
+
+**Combined through AI:** `sweep/QAJ26/combined.log` records 9,869 → **9,920/10,617**, no losses. Blind unchanged at 108/119, 118 correct page counts and 1.50766% mean error. The largest remaining groups are `pilot-table-15` (269 misses), `pilot-page-15` (202) and `width-15` (147). Prioritize interactions that also affect real documents.
+
 - [ ] **AJ · Implicit decimal stops in cells.** Verify automatic decimal alignment, including centered text and stops outside cell margins.
-- [ ] **AK · Legacy square wrapping.** Investigate character splitting in mode 14.
-- [ ] **AL · Superscript.** Check Book Antiqua and related baseline errors.
+- [x] **AK · Legacy square wrapping.** `7715775` → `0b2912e`. Split words on a single open side, choose the larger side before indentation. `QAK26`: 697 → 3,088/3,088 legacy, 22 → 400/400 held out, 1,842 modern controls unchanged. One more real document passes.
+- [x] **AL · Superscript.** `f0c09f7` → `38883e7`. Book Antiqua, Candara, Constantia and Calibri Light. `QAL26`: 518 → 1,169/1,200 probes. Seven frozen gains in isolation; no remaining y-only `pilot-para-15` failures. Held back Century Gothic after regressions.
 - [ ] **AM · Scaled glyph origins.** Isolate remaining `width-15` drift.
 - [ ] **AN · Page composition.** Identify a shared cause of `pilot-page-15` failures.
+- [ ] **AO · Exact row heights.** Check clipping and overflow in `pilot-table-15`.
+- [ ] **AP · Autofit spans.** Check how merged cells determine column widths.
 
 ## Handoff for each task
 
@@ -73,4 +78,4 @@ Give the agent its task letter, ID and worktree. Ask for one measured rule or fa
 
 - [ ] Dominic chooses an icon from the 20 local concepts. Refine the selected design at small sizes before adding Linux and macOS artwork.
 - [ ] On the next approved version tag, verify both downloads, Finder launch, opening a DOCX, saving and PDF export on Apple Silicon. Check that `nightly` still contains only Linux. Decide whether to add Developer ID signing and notarization.
-- [ ] Reconcile the gate branch with `origin/main` (`be2ee47` changed `AGENTS.md`, a path the gate forbids in submissions). The gate accepted the changes locally; automatic publication was rejected as non-fast-forward. Do not force push.
+- [x] Published accepted changes through AI to GitHub `main` at `0d7f6a1`, preserving `be2ee47`. For subsequent batches merge gate-accepted code into local `main`, verify the only extra changes are documentation, and fast-forward GitHub `main`. The gate's own branch lacks the documentation commits; never force push.
