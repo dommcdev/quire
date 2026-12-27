@@ -1293,6 +1293,9 @@ fn layout_table_inner(
             let both = cells.iter().map(|c| c.mt + c.mb).fold(top_w, f32::max);
             above = (both - mt - mb).max(0.0);
             row_h = match rule {
+                // Before Word 2013 even an exact row with separated cells
+                // keeps its entire top inset when no room remains for text.
+                HeightRule::Exact if old && cell_sp.is_some() => h.max(mt + top_w) + mb + bottom_w,
                 HeightRule::Exact => h + mb + bottom_w,
                 _ => row_h.max(h + both + bottom_w),
             };
@@ -1428,9 +1431,10 @@ fn layout_table_inner(
                     // What sticks out of the cell is cut off: more than an exact height has room
                     // for, letters too tall for their line, negative indents (measured in Word).
                     // An exact row includes the top border and margin in its specified
-                    // height. The bottom margin and border add height but no text room.
+                    // height. The same holds for the top gap with separated cells. Bottom
+                    // margins, strokes and spacing add height but no text room.
                     let exact = matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)));
-                    let (top, bottom) = if exact && k == ri + 1 && cell_sp.is_none() && c.inner.is_empty() {
+                    let (top, bottom) = if exact && k == ri + 1 && c.inner.is_empty() {
                         (c.mt, span_h - c.mb - bot_pad)
                     } else {
                         (0.0, span_h)
