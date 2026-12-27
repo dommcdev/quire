@@ -2128,6 +2128,54 @@ impl ColWidth {
     }
 }
 
+/// Raise the minimums of explicitly sized columns for a word that fits
+/// within their combined preferred widths (measured in Word).
+fn fit_spanned_word(cols: &mut [ColWidth], width: f32) {
+    let extra = width - cols.iter().map(|c| c.min).sum::<f32>();
+    if extra <= 0.0 {
+        return;
+    }
+    // Weight by minimum plus preferred width, redistributing any share
+    // that would take a column beyond its preferred width.
+    let weight = |c: &ColWidth| c.min + c.pref();
+    let capacity = |c: &ColWidth| c.pref() - c.min;
+    let mut scale = extra / cols.iter().map(weight).sum::<f32>();
+    loop {
+        let (mut left, mut total) = (extra, 0.0);
+        for c in cols.iter() {
+            if weight(c) * scale >= capacity(c) {
+                left -= capacity(c);
+            } else {
+                total += weight(c);
+            }
+        }
+        if total == 0.0 || left / total <= scale {
+            break;
+        }
+        scale = left / total;
+    }
+    // Word applies each share to what remains in grid order, then
+    // divides the leftover equally among columns still able to grow.
+    let mut left = extra;
+    for c in cols.iter_mut() {
+        let add = left / extra * (weight(c) * scale).min(capacity(c));
+        c.min += add;
+        left -= add;
+    }
+    while left > 0.001 {
+        let open = cols.iter().filter(|c| c.min < c.dxa).count();
+        if open == 0 {
+            break;
+        }
+        let share = left / open as f32;
+        for c in cols.iter_mut().filter(|c| c.min < c.dxa) {
+            let add = share.min(c.dxa - c.min);
+            c.min += add;
+            left -= add;
+        }
+    }
+}
+
 /// Moves the widths `w` from their minimums towards `to` by equal shares of the way there, to add up
 /// to `room` more.
 fn widen(w: &mut [f32], to: impl Fn(usize) -> Option<f32>, room: &mut f32) {
@@ -2388,6 +2436,15 @@ fn autofit_columns(
             boundary[r.end] = true;
         }
         for (r, cell) in &spans {
+            let divided = &mut cols[r.clone()];
+            // Use the declared widths before overlapping spans can push
+            // boundaries or fill in columns without their own widths.
+            if cell.dxa > 0.0 && divided.iter().all(|c| c.dxa > 0.0 && c.pct == 0.0)
+                && (cell.dxa - divided.iter().map(|c| c.dxa).sum::<f32>()).abs() < 0.01
+                && cell.min <= cell.dxa
+            {
+                fit_spanned_word(divided, cell.min);
+            }
             if cell.dxa > 0.0 && !boundary[r.start + 1..r.end].contains(&true)
                 && cols[r.clone()].iter().all(|c| c.max == 0.0 && c.dxa == 0.0 && c.pct == 0.0)
             {
