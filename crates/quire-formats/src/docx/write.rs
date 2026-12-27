@@ -3431,8 +3431,12 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     // Everything else from the source, verbatim.
     let mut defaults: BTreeMap<String, String> = BTreeMap::new();
+    let mut original_overrides = BTreeMap::new();
+    let mut original_types = None;
     if let Some(p) = &src {
-        if let Some(ct) = p.raw("[Content_Types].xml").and_then(|b| xml::parse(b).ok()) {
+        if let Some(raw) = p.raw("[Content_Types].xml")
+            && let Ok(ct) = xml::parse(raw)
+        {
             for e in ct.elements() {
                 match e.local() {
                     "Default" => {
@@ -3442,11 +3446,18 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
                     }
                     "Override" => {
                         if let (Some(n), Some(c)) = (e.attr("PartName"), e.attr("ContentType")) {
-                            content_overrides.entry(n.to_owned()).or_insert_with(|| c.to_owned());
+                            original_overrides.entry(n.to_owned()).or_insert_with(|| c.to_owned());
                         }
                     }
                     _ => {}
                 }
+            }
+            for (n, c) in &original_overrides {
+                content_overrides.entry(n.clone()).or_insert_with(|| c.clone());
+            }
+            if ct.local() == "Types" && ct.elements().count() == defaults.len() + original_overrides.len()
+                && raw.windows(CT_NAMESPACE.len()).any(|s| s == CT_NAMESPACE.as_bytes()) {
+                original_types = Some(&raw[..]);
             }
         }
         for (path, data) in &p.parts {
@@ -3461,6 +3472,46 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             files.insert(path.to_owned(), data.to_vec());
         }
     }
+    // A text edit doesn't require new defaults for unused media formats. Keep
+    // the original manifest, including its spelling and order, while it covers
+    // every output part and none of its overrides have changed or gone stale.
+    content_overrides.retain(|name, _| files.contains_key(name.trim_start_matches('/')));
+    let original_types = original_types.filter(|_| {
+        content_overrides == original_overrides && files.keys().all(|path| {
+            path.rsplit_once('.').is_some_and(|(_, ext)| defaults.contains_key(&ext.to_ascii_lowercase()))
+                || content_overrides.contains_key(&format!("/{path}"))
+        })
+    });
+    let generated;
+    let types = match original_types {
+        Some(raw) => raw,
+        None => {
+            generated = content_types_xml(defaults, content_overrides);
+            generated.as_bytes()
+        }
+    };
+
+    // Zip: content types first, as Office expects.
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("[Content_Types].xml", opts).map_err(|e| Error::Format(e.to_string()))?;
+        zw.write_all(types).map_err(Error::Io)?;
+        for (path, data) in &files {
+            let stored = path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg");
+            let o = if stored { opts.compression_method(zip::CompressionMethod::Stored) } else { opts };
+            zw.start_file(path.as_str(), o).map_err(|e| Error::Format(e.to_string()))?;
+            zw.write_all(data).map_err(Error::Io)?;
+        }
+        zw.finish().map_err(|e| Error::Format(e.to_string()))?;
+    }
+    Ok(buf.into_inner())
+}
+
+const CT_NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+fn content_types_xml(mut defaults: BTreeMap<String, String>, content_overrides: BTreeMap<String, String>) -> String {
     for (ext, ct) in [
         ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
         ("xml", "application/xml"),
@@ -3479,9 +3530,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     ] {
         defaults.entry(ext.into()).or_insert_with(|| ct.into());
     }
-    // Drop overrides for parts that no longer exist.
-    content_overrides.retain(|name, _| files.contains_key(name.trim_start_matches('/')));
-    let mut ct = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
+    let mut ct = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"{CT_NAMESPACE}\">");
     for (e, c) in &defaults {
         write!(ct, "<Default Extension=\"{}\" ContentType=\"{}\"/>", escape(e), escape(c)).ok();
     }
@@ -3490,20 +3539,5 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     ct.push_str("</Types>");
 
-    // Zip: content types first, as Office expects.
-    let mut buf = Cursor::new(Vec::new());
-    {
-        let mut zw = zip::ZipWriter::new(&mut buf);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("[Content_Types].xml", opts).map_err(|e| Error::Format(e.to_string()))?;
-        zw.write_all(ct.as_bytes()).map_err(Error::Io)?;
-        for (path, data) in &files {
-            let stored = path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg");
-            let o = if stored { opts.compression_method(zip::CompressionMethod::Stored) } else { opts };
-            zw.start_file(path.as_str(), o).map_err(|e| Error::Format(e.to_string()))?;
-            zw.write_all(data).map_err(Error::Io)?;
-        }
-        zw.finish().map_err(|e| Error::Format(e.to_string()))?;
-    }
-    Ok(buf.into_inner())
+    ct
 }
