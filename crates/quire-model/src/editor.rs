@@ -709,10 +709,32 @@ impl Editor {
 
     /// Pastes blocks (from rich clipboard content): the first and last merge into the
     /// paragraphs around the caret.
-    pub fn paste_blocks(&mut self, blocks: Vec<Block>) {
+    pub fn paste_blocks(&mut self, mut blocks: Vec<Block>) {
         if blocks.is_empty() {
             return;
         }
+        // A drag moves the originals through paste_blocks_inner; only clipboard
+        // copies need fresh drawing IDs.
+        fn prepare(blocks: &mut [Block]) {
+            for b in blocks {
+                match b {
+                    Block::Para(p) if !p.objects.is_empty() => {
+                        for obj in &mut Arc::make_mut(p).objects {
+                            obj.prepare_paste();
+                        }
+                    }
+                    Block::Table(t) => {
+                        for row in &mut Arc::make_mut(t).rows {
+                            for cell in &mut row.cells {
+                                prepare(&mut cell.blocks);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        prepare(&mut blocks);
         self.checkpoint_replacement(EditKind::Other);
         self.paste_blocks_inner(blocks);
     }
