@@ -1643,7 +1643,15 @@ fn write_para(ctx: &mut Ctx, p: &Paragraph, media_prefix: &str, top: bool, out: 
                         Some(form) => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\">{form}</w:fldChar></w:r>").ok(),
                         None => write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>").ok(),
                     };
-                    write!(out, "<w:r>{rpr}<w:instrText xml:space=\"preserve\"> {} </w:instrText></w:r>", escape(&f.instr)).ok();
+                    let originals = &ctx.doc.preserved.field_instructions;
+                    let (before, after) = match originals.binary_search_by_key(&f.instr.as_ptr(), |(instr, _)| instr.as_ptr()) {
+                        Ok(i) => {
+                            let raw = &originals[i].1;
+                            (&raw[..raw.len() - raw.trim_start().len()], &raw[raw.trim_end().len()..])
+                        }
+                        Err(_) => (" ", " "),
+                    };
+                    write!(out, "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{before}{}{after}</w:instrText></w:r>", escape(&f.instr)).ok();
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>").ok();
                     write_text_run(&rpr, &f.result, None, out);
                     write!(out, "<w:r>{rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>").ok();
