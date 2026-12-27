@@ -122,6 +122,14 @@ pub enum Item {
     Clip(Option<[f32; 4]>),
 }
 
+/// Word omits cell contents when both vertical clip edges round to the
+/// same 600 dpi dot. Test the final page coordinates, not just the height.
+pub fn empty_clip([_, y, _, h]: [f32; 4]) -> bool {
+    // Preserve Word's 1/4096 pt layout precision at half-dot boundaries.
+    let dot = |pt: f32| ((f64::from(pt) * 4096.0).round() / 4096.0 * 600.0 / 72.0).round();
+    h < 0.12 && dot(y) >= dot(y + h)
+}
+
 impl Item {
     /// Shading of a box.
     pub(crate) fn shading(x: f32, y: f32, w: f32, h: f32, color: Rgb, pattern: Option<ShadePattern>) -> Item {

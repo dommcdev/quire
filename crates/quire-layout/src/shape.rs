@@ -417,6 +417,9 @@ pub struct Shaped {
     /// The text as drawn (caps transformed), byte-aligned with the paragraph's text.
     pub text: String,
     pub clusters: Vec<Cluster>,
+    /// Start of the matching face and advance difference with opposite kerning.
+    /// Empty unless adjacent runs disagree on kerning.
+    pub(crate) wrap_kerns: Vec<(u32, f32)>,
     pub styles: Vec<DrawStyle>,
     pub objects: Vec<ObjBox>,
     /// Those of `objects` that are field results of spaces that size a line as little as the text's do.
@@ -1786,6 +1789,7 @@ impl Shaper {
             _ => None,
         };
         Shaped {
+            wrap_kerns: if doc.settings.compat_mode >= 15 { self.wrap_kerning(&text, &styles, &clusters) } else { Vec::new() },
             mark_width,
             upright: self.upright,
             joins,
@@ -1946,8 +1950,60 @@ impl Shaper {
         out
     }
 
+    // Word fits consecutive Latin runs of the same face, size and spacing with the
+    // first run's kerning, even across colour and underline changes. It draws each
+    // run with its own kerning. Tabs and explicit breaks start a new group.
+    fn wrap_kerning(&mut self, text: &str, styles: &[DrawStyle], clusters: &[Cluster]) -> Vec<(u32, f32)> {
+        let mut kerns = Vec::new();
+        if styles.len() < 2 || !styles.iter().any(|s| s.kern) || !styles.iter().any(|s| !s.kern) {
+            return kerns;
+        }
+        let style = |c: &Cluster| &styles[c.style as usize];
+        let same = |a: &Cluster, b: &Cluster| {
+            let (s, t) = (style(a), style(b));
+            matches!(a.kind, Kind::Text | Kind::Space) && matches!(b.kind, Kind::Text | Kind::Space)
+                && (a.style == b.style || s.family == t.family && s.metrics == t.metrics && s.size == t.size
+                && s.font_weight() == t.font_weight() && s.italic == t.italic
+                && s.letter_spacing == t.letter_spacing && s.scale_x == t.scale_x
+                && s.shift == t.shift && s.ligatures == t.ligatures && !s.hidden && !t.hidden)
+        };
+        let mut end = 0;
+        for group in clusters.chunk_by(same) {
+            let from = end;
+            end += group.len();
+            let first = style(&group[0]);
+            if first.ligatures || first.cyrillic_name || !group.iter().any(|c| style(c).kern != first.kern) {
+                continue;
+            }
+            let start = group[0].start as usize;
+            let part = &text[start..group.last().unwrap().end as usize];
+            if !part.chars().all(|c| matches!(c, ' '..='~' | 'À'..='ɏ' | '‐'..='‟')) {
+                continue;
+            }
+            // Shape across the boundary: a space can kern with the next run.
+            // Either setting may lead a line after wrapping.
+            kerns.resize(end, (0, 0.0));
+            for kern in [false, true] {
+                let mut i = 0;
+                self.measure_with(part, &DrawStyle { kern, ..first.clone() }, |offset, width| {
+                    if let Some(c) = group.get(i).filter(|c| c.start as usize == start + offset) {
+                        if style(c).kern != kern {
+                            kerns[from + i] = (from as u32, width - c.adv);
+                        }
+                        i += 1;
+                    }
+                });
+            }
+        }
+        kerns
+    }
+
     /// Width of `text` in `st`.
     pub fn measure(&mut self, text: &str, st: &DrawStyle) -> f32 {
+        self.measure_with(text, st, |_, _| {})
+    }
+
+    fn measure_with(&mut self, text: &str, st: &DrawStyle, mut visit: impl FnMut(usize, f32)) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
@@ -1974,7 +2030,9 @@ impl Shaper {
                         let adv = own_advance(st, text, &r)
                             .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
                             .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
-                        scaled_advance(st, size, adv)
+                        let width = scaled_advance(st, size, adv);
+                        visit(r.start, width * st.scale_x);
+                        width
                     })
                     .collect::<Vec<_>>()
             })

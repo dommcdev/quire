@@ -1427,10 +1427,18 @@ fn layout_table_inner(
                     };
                     // What sticks out of the cell is cut off: more than an exact height has room
                     // for, letters too tall for their line, negative indents (measured in Word).
-                    let cut = c.mt + c.content_h > span_h + 0.01 && matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)))
+                    // An exact row includes the top border and margin in its specified
+                    // height. The bottom margin and border add height but no text room.
+                    let exact = matches!(t.rows[k - 1].props.height, Some((_, HeightRule::Exact)));
+                    let (top, bottom) = if exact && k == ri + 1 && cell_sp.is_none() && c.inner.is_empty() {
+                        (c.mt, span_h - c.mb - bot_pad)
+                    } else {
+                        (0.0, span_h)
+                    };
+                    let cut = exact && c.mt + c.content_h > bottom + 0.01
                         || c.inner.is_empty() && c.items.iter().any(|it| sticks_out(it, x0, x1, dy));
                     if cut {
-                        items.push(Item::Clip(Some([x0, 0.0, x1 - x0, span_h])));
+                        items.push(Item::Clip(Some([x0, top, x1 - x0, (bottom - top).max(0.0)])));
                     }
                     items.extend(c.items.iter().map(|it| table_offset(doc, it, 0.0, dy)));
                     if dy > 0.0 && k == ri + 1 && c.inner.is_empty() {

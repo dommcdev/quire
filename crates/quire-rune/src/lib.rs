@@ -480,6 +480,10 @@ pub fn draw_items(host: &dyn Host, items: &[Item], k: f32, out: &mut Vec<El>, fa
         match it {
             Item::Clip(Some([x, y, w, h])) => {
                 let end = items[from..].iter().position(|it| matches!(it, Item::Clip(None))).map_or(items.len(), |n| from + n);
+                if quire_layout::empty_clip([*x, *y, *w, *h]) {
+                    from = end;
+                    continue;
+                }
                 let mut els = Vec::new();
                 draw_items(host, &items[from..end], k, &mut els, false);
                 let inner = el().absolute(-x * k, -y * k).size((x + w) * k, (y + h) * k).children(els).inert();
