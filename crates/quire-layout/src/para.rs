@@ -782,6 +782,15 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
     // Neighbouring full-width punctuation closes up where both have room, if both are kerned and the
     // document's own font for East Asian text is one (measured in Word).
     let kerned = |k: usize| shaped.styles[cl[k].style as usize].kern;
+    // The first run of this face on each new line supplies its wrap kerning.
+    let wrap_kern = |start: usize, k: usize| {
+        if let Some(&(from, delta)) = shaped.wrap_kerns.get(k)
+            && delta != 0.0 && kerned(start.max(from as usize)) != kerned(k)
+        {
+            return delta;
+        }
+        0.0
+    };
     for k in 1..if geom.kern_punctuation && geom.east_asian { n } else { 0 } {
         if punct[k - 1].closes_up(punct[k]) && kerned(k - 1) && kerned(k) {
             advs[k - 1] -= advance(k - 1) / 2.0;
@@ -970,6 +979,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
             let kept_free = (right_edge - x) * (1.0 - geom.fill);
             // How much wider the text since the last tab is to line breaking than drawn.
             let mut reach = 0.0f32;
+            let extra = |k: usize| cl[k].reach + wrap_kern(seg_start, k);
             while j < n {
                 if forced == Some(j) {
                     seg_end = j;
@@ -1141,13 +1151,14 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     Kind::Space => {
                         xs[j] = x;
                         x += advs[j];
+                        reach += extra(j);
                         j += 1;
                         continue;
                     }
                     _ => {}
                 }
                 let adv = advs[j];
-                reach += c.reach;
+                reach += extra(j);
                 let fit_eps = if c.kind == Kind::Text { TEXT_FIT_EPS } else { EPS };
                 if forced.is_none() && x + reach + adv + room(j) > eff_right - kept_free + fit_eps && !is_floating(&shaped, c) {
                     if (geom.align == Align::Justify || geom.legacy && geom.east_asian)
@@ -1186,7 +1197,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                             ) {
                                 break;
                             }
-                            rem_w += advs[wend] + if wend > j { cl[wend].reach + room_before(wend, seg_start) } else { 0.0 };
+                            rem_w += advs[wend] + if wend > j { extra(wend) + room_before(wend, seg_start) } else { 0.0 };
                             wend += 1;
                         }
                         let after_tab = (seg_start..j).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(seg_start, |k| k + 1);
@@ -1340,6 +1351,10 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                 && cl[s_end.max(1) - 1].kind == Kind::LineBreak;
             // A paragraph's last line is packed as the others are (measured in Word).
             let packed = free < -EPS && geom.compress_justify && seg_ranges.len() == 1 && hung.is_none();
+            // Where the drawn advances exceed the fitted ones, Word takes the
+            // excess out of spaces even on a left-aligned line.
+            let tighten = free < -EPS && align == Align::Left && !shaped.wrap_kerns.is_empty()
+                && (s_start..content_end).map(|k| wrap_kern(s_start, k)).sum::<f32>() <= free + EPS;
             if align == Align::Distribute && free > EPS && content_end > s_start + 1 {
                 // Distributed: the room goes between every two characters after the last tab,
                 // on every line (Word).
@@ -1356,7 +1371,9 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
                     }
                     seg_right += add;
                 }
-            } else if align == Align::Justify && ((!seg_is_last || hung.is_some()) && (!broken || shift_return_justify) && free.abs() > EPS || packed) {
+            } else if align == Align::Justify && ((!seg_is_last || hung.is_some()) && (!broken || shift_return_justify) && free.abs() > EPS || packed)
+                || tighten
+            {
                 // Spaces after the last tab stretch (free > 0) or compress (free < 0); spaces before it stay put.
                 let after_tab = (s_start..content_end).rev().find(|&k| cl[k].kind == Kind::Tab).map_or(s_start, |k| k + 1);
                 // Those a line or the text after a tab starts with do neither (measured in Word).
