@@ -1300,9 +1300,8 @@ fn layout_table_inner(
             // below the last.)
             above = (both - mt - mb).max(0.0);
             row_h = match rule {
-                // Before Word 2013 even an exact row with separated cells
-                // keeps its entire top inset when no room remains for text.
-                HeightRule::Exact if old && cell_sp.is_some() => h.max(mt + top_w) + mb + bottom_w,
+                // Before Word 2013 even an exact row keeps its entire top inset.
+                HeightRule::Exact if old => h.max(mt + top_w) + mb + bottom_w,
                 HeightRule::Exact => h + mb + bottom_w,
                 _ => row_h.max(h + both + bottom_w),
             };
@@ -1453,18 +1452,22 @@ fn layout_table_inner(
                     items.push(text.item(eng, doc, story, page_info, span_h.max(1.0), below));
                     hold(items.len() - 1..items.len(), Fit::Turned(Box::new(text)));
                 } else {
+                    // A merged cell ending in an exact row uses the first row's
+                    // top inset and the last row's bottom margin for both alignment
+                    // and clipping. Intermediate margins remain part of the span.
+                    let mb = if exact { row_margins[k - 1].1 } else { c.mb };
                     let dy = match c.v_align {
                         VAlign::Top => 0.0,
-                        VAlign::Center => ((span_h - c.content_h - c.mt - c.mb - bot_pad) / 2.0).max(0.0),
-                        VAlign::Bottom => (span_h - c.content_h - c.mt - c.mb - bot_pad).max(0.0),
+                        VAlign::Center => ((span_h - c.content_h - c.mt - mb - bot_pad) / 2.0).max(0.0),
+                        VAlign::Bottom => (span_h - c.content_h - c.mt - mb - bot_pad).max(0.0),
                     };
                     // What sticks out of the cell is cut off: more than an exact height has room
                     // for, letters too tall for their line, negative indents (measured in Word).
                     // An exact row includes the top border and margin in its specified
                     // height. The same holds for the top gap with separated cells. Bottom
                     // margins, strokes and spacing add height but no text room.
-                    let (top, bottom) = if exact && k == ri + 1 && c.inner.is_empty() {
-                        (c.mt, span_h - c.mb - bot_pad)
+                    let (top, bottom) = if exact && c.inner.is_empty() {
+                        (c.mt, span_h - mb - bot_pad)
                     } else {
                         (0.0, span_h)
                     };
