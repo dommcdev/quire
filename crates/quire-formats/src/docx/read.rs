@@ -384,6 +384,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, Error> {
         had_tracked_changes,
         document_root: Some(root_start_tag(raw_doc).into()),
         hf_paths,
+        original_header_footers: doc.header_footers.clone(),
         ..Default::default()
     };
     if let Some(t) = r.target_of_type(REL_STYLES)

@@ -3254,6 +3254,17 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     }
     for (i, path, ct) in hf_written {
         let hf = &doc.header_footers[i];
+        // Leave untouched stories and their local relationships for the
+        // package copy pass. A body edit must not normalize field codes or
+        // discard header markup the editor does not understand.
+        if doc.preserved.hf_paths.get(i).is_some_and(|p| **p == path)
+            && doc.preserved.original_header_footers.get(i) == Some(hf)
+            && src.as_ref().is_some_and(|p| p.raw(&path).is_some())
+        {
+            old_hf_parts.remove(&path);
+            content_overrides.insert(format!("/{path}"), ct.into());
+            continue;
+        }
         // Each header part has its own relationships (images, links).
         let mut sub = Ctx {
             doc,
