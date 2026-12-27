@@ -54,6 +54,44 @@ pub enum Inline {
     Opaque(Arc<str>),
 }
 
+/// The DOCX writer allocates an ID for each occurrence after reserving imported IDs.
+pub const NEW_DOC_PR: &str = "<wp:docPr id=\"quire-new\"";
+
+impl Inline {
+    /// Give a pasted drawing a new identity, keeping its media and relationships.
+    pub(crate) fn prepare_paste(&mut self) {
+        let src = match self {
+            Inline::Shape(d) => &d.source_xml,
+            Inline::Image(Image { source_xml: Some(src), .. }) => &*src,
+            _ => return,
+        };
+        // Imported XML is serialized with canonical prefixes, escaped attributes
+        // and double quotes. The id need not be the first attribute.
+        let mut out = String::new();
+        let mut start = 0;
+        for (at, _) in src.match_indices("<wp:docPr ") {
+            let tag = src[at..].split('>').next().unwrap();
+            let Some((before, rest)) = tag.split_once(" id=\"") else { continue };
+            let Some((id, after)) = rest.split_once('"') else { continue };
+            if id.trim().parse::<u32>().is_err() {
+                continue;
+            }
+            out.push_str(&src[start..at]);
+            out.push_str(NEW_DOC_PR);
+            out.push_str(&before["<wp:docPr".len()..]);
+            start = at + tag.len() - after.len();
+        }
+        if start != 0 {
+            out.push_str(&src[start..]);
+            match self {
+                Inline::Shape(d) => Arc::make_mut(d).source_xml = out.into(),
+                Inline::Image(img) => img.source_xml = Some(out.into()),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
 /// Phonetic text (furigana, bopomofo) set small over or beside the text it reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ruby {

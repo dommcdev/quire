@@ -1963,8 +1963,6 @@ const MEDIA_PLACEHOLDER: &str = "quire-media:";
 // Shape constructors have no document, and one drawing may be inserted more
 // than once. Allocate each occurrence only after all stories have been written,
 // so a new shape can never claim a later drawing's ID.
-const NEW_DOC_PR: &str = "<wp:docPr id=\"quire-new\"";
-
 fn assign_shape_ids(files: &mut BTreeMap<String, Vec<u8>>) -> Result<(), Error> {
     use quick_xml::events::Event;
     if !files.values().any(|b| std::str::from_utf8(b).is_ok_and(|s| s.contains(NEW_DOC_PR))) {
