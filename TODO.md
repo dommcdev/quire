@@ -66,12 +66,16 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AK · Legacy square wrapping.** `7715775` → `0b2912e`. Split words on a single open side, choose the larger side before indentation. `QAK26`: 697 → 3,088/3,088 legacy, 22 → 400/400 held out, 1,842 modern controls unchanged. One more real document passes.
 - [x] **AL · Superscript.** `f0c09f7` → `38883e7`. Book Antiqua, Candara, Constantia and Calibri Light. `QAL26`: 518 → 1,169/1,200 probes. Seven frozen gains in isolation; no remaining y-only `pilot-para-15` failures. Held back Century Gothic after regressions.
 - [x] **AM · Scaled glyph origins.** `1562882` → `caa04a0`. Expanded Latin PDF text: `width-15` 285 → 358/432. `QAM26/probe.py` 26/126: 145 → 307/384, held out 126 → 344/384. Eight raster crops worsened despite an aggregate gain. Combined AK–AM: `QAJ26/am.log` **9,920 → 10,000/10,617**, no losses, blind 108/119 and 118 correct page counts unchanged.
-- [ ] **AN · Page composition.** Identify a shared cause of `pilot-page-15` failures.
-- [ ] **AO · Exact row heights.** Check clipping and overflow in `pilot-table-15`.
+- [x] **AN · Page composition.** `709a8c9` → `61f4eff`. Fit matching Latin runs with the first kerning setting per line. `QAN26/{bounds,probe,caps}.py`: 407 → 479/480, held out 240/240. Three frozen gains in isolation; one Times New Roman tab boundary remains.
+- [x] **AO · Exact row heights.** `619be17` → `f9e003c`. Clip to vertical margins and skip empty print windows. `QAO26`: 2,046 → 2,620/2,620, raster extent 527 → 2,592/2,620. Gate changed 37 documents, no pass regressions.
 - [x] **AP · Autofit spans.** `bdb2c8a` → `5deb618`. An undivided span uses a single cell minimum and padding. `QAP26` 1,396 → 2,136/2,160 including 432/432 held out. Three frozen gains in isolation, no losses.
 - [ ] **AQ · File integrity.** Measure untouched saves and one small edit on authorized DOCX fixtures. Compare package parts, relationships and rendering.
 - [ ] **AR · Distribute rows.** Match the existing column command in menus and automation; test selected rows, minimum heights and undo.
 - [ ] **AS · Divided spans.** Check how cells in other rows affect autofit width.
+- [ ] **AT · Separated rows.** Verify clipping with exact heights and cell spacing.
+- [ ] **AU · Page counts.** Isolate a keep, widow or break mismatch in the page pilot.
+
+**27 December · through `61f4eff`:** `sweep/QAR26/before.log` records **10,014/10,617** (seven gains after AJ, no losses). Blind 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus 3,220/3,326 passes, 3,320 correct page counts.
 
 ## Handoff for each task
 
