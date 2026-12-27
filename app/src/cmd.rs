@@ -82,6 +82,8 @@ pub enum Cmd {
     WordCount,
     RowAbove,
     RowBelow,
+    MoveRowUp,
+    MoveRowDown,
     ColLeft,
     ColRight,
     DeleteRow,
@@ -620,6 +622,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Case(c) => change_case(s, c),
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
         Cmd::DistributeRows => distribute_rows(s),
+        Cmd::MoveRowUp | Cmd::MoveRowDown => move_rows(s, cmd == Cmd::MoveRowDown),
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable | Cmd::PinHeaderRows | Cmd::DistributeColumns | Cmd::SortTable(_) => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
         Cmd::ToggleSpelling => {
@@ -2708,16 +2711,53 @@ pub fn apply_paint(s: &mut App, tx: &mut Tx) {
 #[path = "row_tests.rs"]
 mod row_tests;
 
-fn distribute_rows(s: &mut App) {
+fn selected_rows(s: &mut App) -> Option<(Story, Path, usize, usize)> {
     let Some((story, path, (first, _), (last, _))) = cell_rect(s) else {
         s.toast("Put the cursor in a table first.");
-        return;
+        return None;
     };
     let end = s.ed.sel.end();
     if end.story != story || Document::enclosing_table(&end.path).is_none_or(|(other, _, _)| other != path) {
         s.toast("Select rows in a single table.");
+        return None;
+    }
+    Some((story, path, first, last))
+}
+
+fn move_rows(s: &mut App, down: bool) {
+    let Some((story, path, first, last)) = selected_rows(s) else { return };
+    let Some(table) = s.ed.doc.table(story, &path) else { return };
+    let range = if down {
+        first..last + 2
+    } else if first > 0 {
+        first - 1..last + 1
+    } else {
+        return;
+    };
+    let Some(rows) = table.rows.get(range.clone()) else { return };
+    if rows.iter().any(|r| r.props.header != rows[0].props.header) {
+        s.toast("Unpin header rows before moving across the header.");
         return;
     }
+    if rows.iter().any(|r| r.cells.iter().any(|c| c.props.v_merge != VMerge::None)) {
+        s.toast("Can't move rows containing vertically merged cells.");
+        return;
+    }
+    s.ed.checkpoint(EditKind::Other);
+    let table = s.ed.doc.table_mut(story, &path).unwrap();
+    if down {
+        table.rows[range].rotate_right(1);
+    } else {
+        table.rows[range].rotate_left(1);
+    }
+    for pos in [&mut s.ed.sel.anchor, &mut s.ed.sel.focus] {
+        let row = &mut pos.path[path.len()];
+        *row = if down { *row + 1 } else { *row - 1 };
+    }
+}
+
+fn distribute_rows(s: &mut App) {
+    let Some((story, path, first, last)) = selected_rows(s) else { return };
     let Some(table) = s.ed.doc.table(story, &path) else { return };
     let Some(rows) = s.layout.table_rows.get(&path).filter(|rows| story == Story::Body && rows.len() == table.rows.len()) else {
         s.toast("Can't distribute rows in this table.");

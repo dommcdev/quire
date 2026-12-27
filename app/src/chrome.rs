@@ -395,6 +395,8 @@ fn menubar(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
                     entry("Insert row below", Cmd::RowBelow),
                     entry("Insert column left", Cmd::ColLeft),
                     entry("Insert column right", Cmd::ColRight),
+                    entry("Move row up", Cmd::MoveRowUp),
+                    entry("Move row down", Cmd::MoveRowDown),
                     MenuEntry::Separator,
                     entry("Merge cells", Cmd::MergeCells),
                     entry("Unmerge cells", Cmd::UnmergeCells),
@@ -3581,6 +3583,8 @@ pub fn context_menu(s: &App, k: &Kit, layer: &mut Vec<El>, trigger: El) -> El {
             .item(item("Insert row below", Cmd::RowBelow))
             .item(item("Insert column left", Cmd::ColLeft))
             .item(item("Insert column right", Cmd::ColRight))
+            .item(item("Move row up", Cmd::MoveRowUp))
+            .item(item("Move row down", Cmd::MoveRowDown))
             .item(item("Delete row", Cmd::DeleteRow))
             .item(item("Delete column", Cmd::DeleteCol))
             .item(item("Delete table", Cmd::DeleteTable))
