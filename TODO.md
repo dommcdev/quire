@@ -80,12 +80,13 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AY · Main document XML.** `7f81e5a` → `d60cab6`. Retain equivalent empty tags and namespace declarations. Public `document.xml` preserved on 18 → 26/27 untouched saves. All 31 edits persisted.
 - [x] **AZ · Header preservation.** `0a5302b` → `9b80d39`. Preserve unchanged stories independently. `QAZ26`: 203/203 unaffected parts identical after public body edits, 54 Word comparisons passed. Tests include header and footer edits and undo.
 - [x] **BA · Drawing IDs.** `f7a5be2` → `3343a5e`. Reserve existing IDs for generated drawings. New duplicates fell from 34 to zero on 31 edited files, 19 to zero on four new files. 89 Word checks passed.
-- [ ] **BB · Page breaks.** Trace the later divergence in case 295 or related failures.
-- [ ] **BC · Imported relationship IDs.** Reuse IDs for matching regenerated parts.
+- [x] **BB · Page breaks.** `e136781` → `be83319`. Respect right margins on hanging first lines and use the actual run height for isolated wrapped tabs. `QBB26`: 276 → 960/960 Word probes, case 295 passes, 153 matches Word’s seven pages. 28 frozen gains, zero losses. Table 223 still spills.
+- [x] **BC · Imported relationship IDs.** `3545e6d` → `67c472b`. Reuse IDs for matching regenerated parts and discard removed bindings. `QBC26`: 34/34 synthetic and 203/203 public unaffected parts preserved after editing, 54 Word checks passed.
 - [ ] **BD · Field codes.** Preserve spacing in fixture 15 without dropping edits.
 - [ ] **BE · Merged cells.** Check clipping across vertically merged exact rows.
 - [ ] **BF · Move rows.** Reorder selected table rows with menus and automation.
 - [ ] **BG · Copied drawings.** Check IDs on pasted imported drawings.
+- [ ] **BH · Row spill.** Isolate table case 223’s extra page after correcting its hanging lines.
 
 **27 December · through `3343a5e`:** `sweep/QBC26/ledger.log` records **10,016/10,617** on the original 26 suites. Adding `rotated-exact-15` (129 → 415/420) gives **10,145 → 10,431/11,037**, zero losses versus `9091bb4`. Blind output identical to the earlier `61f4eff` baseline: 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus at `61f4eff`: 3,220/3,326 passes, 3,320 correct page counts.
 
