@@ -1131,6 +1131,9 @@ fn layout_table_inner(
                         None => (0.0, 0.0),
                     };
                     eng.hide_mark = cell.props.hide_mark;
+                    // Before Word 2013, an implicit decimal tab may use half
+                    // the sum of the cell's horizontal margins.
+                    let previous_room = std::mem::replace(&mut eng.decimal_room, if old { (ml + mr) / 2.0 } else { 0.0 });
                     content_h = layout_cell(
                         eng,
                         doc,
@@ -1146,6 +1149,7 @@ fn layout_table_inner(
                         [before, after],
                         (ml, cw - sep_l - sep_r),
                     );
+                    eng.decimal_room = previous_room;
                     inner = std::mem::take(&mut eng.inner);
                     for r in &mut inner {
                         r.cell = ci as u32;
