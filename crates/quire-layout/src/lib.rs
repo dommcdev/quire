@@ -900,6 +900,7 @@ impl DocGrid {
 struct BreakKey {
     shape: ShapeKey,
     width: u32,
+    decimal_room: u32,
     label: u64,
     bands: u64,
     grid: [u32; 4],
@@ -922,6 +923,8 @@ pub struct Engine {
     pub last_shaped: usize,
     /// Laying out a table: Word ignores page and column breaks inside cells.
     pub(crate) in_cell: bool,
+    /// Additional room for a legacy cell's implicit decimal stop.
+    pub(crate) decimal_room: f32,
     /// Laying out text turned to run upwards, whose lines' shading starts at their text.
     pub(crate) shade_from_text: bool,
     /// The innermost table around what is being laid out has fixed column widths.
@@ -983,6 +986,7 @@ impl Engine {
             generation: 0,
             last_shaped: 0,
             in_cell: false,
+            decimal_room: 0.0,
             shade_from_text: false,
             fixed_columns: false,
             outside: None,
@@ -1149,6 +1153,7 @@ impl Engine {
         let bkey = BreakKey {
             shape: skey,
             width: width.to_bits(),
+            decimal_room: self.decimal_room.to_bits(),
             label: label_hash,
             bands: bands_hash,
             grid: [grid.line.to_bits(), grid.char_space.to_bits(), grid.char_pitch.to_bits(), grid.pitch.to_bits()],
@@ -1164,6 +1169,7 @@ impl Engine {
             e.apply(&props, &mut geom);
         }
         geom.in_cell = self.in_cell;
+        geom.decimal_room = self.decimal_room;
         // Before Word 2013 a setting keeps contextual spacing out of tables (measured in Word).
         geom.contextual &= !(geom.in_cell && geom.legacy && doc.settings.space_same_style_in_table);
         geom.east_asian = match &doc.styles.default_chars.fonts.east_asia {
