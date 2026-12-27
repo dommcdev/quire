@@ -30,6 +30,22 @@ pub fn printed_transform(st: &DrawStyle, points: f32) -> (f32, f32) {
     (dots * 0.12, scaled / width)
 }
 
+/// PDF drawing style and per-glyph offset in points for scaled, expanded Latin text.
+/// Word's negative TJ adjustments leave the advance one thousandth of the
+/// printed em short of the rounded printer-dot distance. Preserve that bias
+/// without changing layout. Below one 600 dpi dot the adjustments have mixed signs.
+pub fn expanded_text(st: &DrawStyle, text: &str) -> Option<(DrawStyle, f32)> {
+    if st.letter_spacing * st.scale_x < 0.12 || st.upright || st.ligatures
+        || st.scaled_face_average().is_none() || !text.is_ascii() {
+        return None;
+    }
+    let (size, scale) = printed_transform(st, st.size);
+    let step = size * scale / 1000.0;
+    let mut print = st.clone();
+    print.letter_spacing -= step / st.scale_x;
+    Some((print, step))
+}
+
 struct Ctx<'a> {
     doc: &'a Doc,
     engine: &'a mut Engine,
@@ -546,6 +562,8 @@ impl Ctx<'_> {
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
                 draw_halo(s, &halo, pp.x, baseline);
             }
+            let mut tracked = None;
+            let mut drift = 0.0;
             for f in pl.frags.iter().filter(|f| f.line as usize == li) {
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
@@ -557,7 +575,18 @@ impl Ctx<'_> {
                 }
                 let t = f.text(sh);
                 let across = quire_layout::gradient_box(&pl, f).map(|[l, t, r, b]| [pp.x + l, baseline + t, pp.x + r, baseline + b]);
-                self.text_across(s, &t, st, x, baseline, across);
+                // Justification splits a continuous PDF text run at spaces.
+                if tracked != Some((f.style, f.bytes.start)) {
+                    drift = 0.0;
+                }
+                if let Some((print, step)) = expanded_text(st, &t) {
+                    self.text_across(s, &t, &print, x - drift, baseline, across);
+                    drift += step * t.len() as f32;
+                    tracked = Some((f.style, f.bytes.end));
+                } else {
+                    self.text_across(s, &t, st, x, baseline, across);
+                    tracked = None;
+                }
                 if st.underline != Underline::None {
                     self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 }
