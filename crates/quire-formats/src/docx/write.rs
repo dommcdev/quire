@@ -1952,6 +1952,61 @@ fn document_root(doc: &Document) -> String {
 /// media's rId when the document is saved.
 const MEDIA_PLACEHOLDER: &str = "quire-media:";
 
+// Shape constructors have no document, and one drawing may be inserted more
+// than once. Allocate each occurrence only after all stories have been written,
+// so a new shape can never claim a later drawing's ID.
+const NEW_DOC_PR: &str = "<wp:docPr id=\"quire-new\"";
+
+fn assign_shape_ids(files: &mut BTreeMap<String, Vec<u8>>) -> Result<(), Error> {
+    use quick_xml::events::Event;
+    if !files.values().any(|b| std::str::from_utf8(b).is_ok_and(|s| s.contains(NEW_DOC_PR))) {
+        return Ok(());
+    }
+    let mut used = HashSet::new();
+    let mut pending = Vec::new();
+    for (path, bytes) in files {
+        if !path.ends_with(".xml") || !std::str::from_utf8(bytes).is_ok_and(|s| s.contains("docPr")) {
+            continue;
+        }
+        let mut offsets = Vec::new();
+        let mut reader = quick_xml::Reader::from_reader(bytes.as_slice());
+        loop {
+            let at = reader.buffer_position() as usize;
+            match reader.read_event().map_err(|e| Error::Format(format!("{path}: {e}")))? {
+                Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"docPr" => {
+                    if bytes[at..].starts_with(NEW_DOC_PR.as_bytes()) {
+                        offsets.push(at);
+                    } else if let Ok(Some(attr)) = e.try_get_attribute("id")
+                        && let Ok(value) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        && let Ok(id) = value.trim().parse::<u32>()
+                    {
+                        used.insert(id);
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        if !offsets.is_empty() {
+            pending.push((bytes, offsets));
+        }
+    }
+    let mut next = (1..=u32::MAX).filter(|id| !used.contains(id));
+    for (bytes, offsets) in pending {
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut start = 0;
+        for at in offsets {
+            out.extend_from_slice(&bytes[start..at]);
+            let id = next.next().ok_or_else(|| Error::Format("too many drawings".into()))?;
+            write!(out, "<wp:docPr id=\"{id}\"")?;
+            start = at + NEW_DOC_PR.len();
+        }
+        out.extend_from_slice(&bytes[start..]);
+        *bytes = out;
+    }
+    Ok(())
+}
+
 /// A text box like [`text_box`] holding formatted `blocks` (paragraph and run properties kept in
 /// its `w:txbxContent`), for importers whose text boxes carry rich text.
 pub fn rich_text_box(doc: &Document, blocks: Vec<Block>, width_pt: f32, height_pt: f32) -> Drawing {
@@ -1993,7 +2048,7 @@ pub fn text_box(text: &str, width_pt: f32, height_pt: f32) -> Drawing {
     let xml = format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"100\" name=\"Text Box\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Text Box\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
         <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -2077,7 +2132,7 @@ pub fn preset_shape(
     let xml = format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"101\" name=\"Shape\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Shape\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
         <wps:wsp xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -2413,7 +2468,7 @@ fn drawing_group_xml(parts: &[ShapePart], cx: i64, cy: i64) -> String {
     format!(
         "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
-        <wp:docPr id=\"102\" name=\"Chart\"/><wp:cNvGraphicFramePr/>\
+        {NEW_DOC_PR} name=\"Chart\"/><wp:cNvGraphicFramePr/>\
         <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
         <a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">\
         <wpg:wgp xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">\
@@ -3506,6 +3561,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         ctx.add_rel(REL_SETTINGS, "settings.xml", false);
         content_overrides.insert(format!("/{p}"), CT_SETTINGS.into());
     }
+    assign_shape_ids(&mut files)?;
     // Media.
     for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
