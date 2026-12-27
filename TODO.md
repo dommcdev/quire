@@ -76,13 +76,18 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 - [x] **AU · Page counts.** `b6bc538` → `56adf47`. Recheck repeated headers against remaining kept rows at each continuation. `QAU26`: 246 → 500/500 Word sequences. Case 295 now has eight pages instead of nine; later line drift remains.
 - [x] **AV · DOCX relationships.** `f6e4a63` → `961c8b2`. Verify IDs, types, targets and target modes before reusing bytes. `QAV26`: 28 → 54/54 relationship parts preserved, 220/230 identical untreated package parts and 202/203 unaffected edited parts. 94 tests, 31 round trips and 54 Word comparisons passed.
 - [x] **AW · Running headers.** `789b383` → `b19de4c`. Include resolved field values in cache keys. Same-length heading edits and moved bookmarks refresh immediately. `QAW26`: edited public reopen comparisons 26 → 27/27; untouched 27/27. Frozen and blind unchanged.
-- [ ] **AX · Rotated cell text.** Verify exact-height clipping in vertical cells.
-- [ ] **AY · Main document XML.** Diagnose nine public fixtures where an untouched save changes `word/document.xml`.
-- [ ] **AZ · Header preservation.** Isolate the remaining public `word/header1.xml` rewrite.
-- [ ] **BA · Drawing IDs.** Check duplicate drawing identifiers on edits.
+- [x] **AX · Rotated cell text.** `516a615` → `c26fb97`. Both directions in exact rows. `QAX26`: 5,704/5,752 Word matches, all clip rectangles and 5,727 raster bounds. Multirow merges excluded.
+- [x] **AY · Main document XML.** `7f81e5a` → `d60cab6`. Retain equivalent empty tags and namespace declarations. Public `document.xml` preserved on 18 → 26/27 untouched saves. All 31 edits persisted.
+- [x] **AZ · Header preservation.** `0a5302b` → `9b80d39`. Preserve unchanged stories independently. `QAZ26`: 203/203 unaffected parts identical after public body edits, 54 Word comparisons passed. Tests include header and footer edits and undo.
+- [x] **BA · Drawing IDs.** `f7a5be2` → `3343a5e`. Reserve existing IDs for generated drawings. New duplicates fell from 34 to zero on 31 edited files, 19 to zero on four new files. 89 Word checks passed.
 - [ ] **BB · Page breaks.** Trace the later divergence in case 295 or related failures.
+- [ ] **BC · Imported relationship IDs.** Reuse IDs for matching regenerated parts.
+- [ ] **BD · Field codes.** Preserve spacing in fixture 15 without dropping edits.
+- [ ] **BE · Merged cells.** Check clipping across vertically merged exact rows.
+- [ ] **BF · Move rows.** Reorder selected table rows with menus and automation.
+- [ ] **BG · Copied drawings.** Check IDs on pasted imported drawings.
 
-**27 December · through `61f4eff`:** `sweep/QAR26/before.log` records **10,014/10,617** (seven gains after AJ, no losses). Blind 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus 3,220/3,326 passes, 3,320 correct page counts.
+**27 December · through `3343a5e`:** `sweep/QBC26/ledger.log` records **10,016/10,617** on the original 26 suites. Adding `rotated-exact-15` (129 → 415/420) gives **10,145 → 10,431/11,037**, zero losses versus `9091bb4`. Blind output identical to the earlier `61f4eff` baseline: 108/119, 118 correct page counts, 1.50766% mean ink error. Stored corpus at `61f4eff`: 3,220/3,326 passes, 3,320 correct page counts.
 
 ## Handoff for each task
 
