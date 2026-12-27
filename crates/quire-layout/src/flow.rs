@@ -3416,7 +3416,9 @@ fn table_row_first_lines_height(row: &crate::table::RowOut, blocks: &[(u32, f32,
     let mut seen_cell = None;
     let mut height: Option<f32> = None;
     for &(cell, top, bottom) in blocks {
-        if seen_cell != Some(cell) && top >= from - EPS {
+        // An oversized keepLines block may already have started on the previous
+        // page. Its remaining lines still need room below a repeated header.
+        if seen_cell != Some(cell) && (top >= from - EPS || from > EPS && bottom > from + EPS) {
             let need = bottom - from + inner_around(row, bottom, 0).0;
             height = Some(height.map_or(need, |h| h.max(need)));
             seen_cell = Some(cell);
@@ -6683,7 +6685,10 @@ impl<'a> Paginator<'a> {
                     }
                     seg_top = self.y;
                     extra = notes_h(self, eng);
-                    header_omitted = repeat_header(self, ri, min_h, extra);
+                    // A row kept with the next needs room for the whole row under
+                    // the repeated header, even if it will have to split without it.
+                    let under_header = if row.kept && !legacy(doc) { row.height } else { min_h };
+                    header_omitted = repeat_header(self, ri, under_header, extra);
                     self.go_on_held(&mut held, self.col_x + tx.get(), self.y);
                     if ri > 0 && let Some(r) = if self.y == seg_top { row.opening(doc) } else { row.under_header(doc) } {
                         opened = r;
@@ -6704,6 +6709,7 @@ impl<'a> Paginator<'a> {
                 }
                 if split {
                     let mut cut_y = 0.0f32;
+                    let mut kept_start = inline_header && row.kept && !legacy(doc);
                     let mut remaining_h = row.height;
                     let raised = row.raised(doc);
                     let mut row = raised.as_ref().unwrap_or(row);
@@ -6744,7 +6750,12 @@ impl<'a> Paginator<'a> {
                             // What's kept together and is taller than a page fills it, though.
                             let up = |cut: f32| {
                                 let crosses = |b: &&(u32, f32, f32)| b.1 < cut - EPS && b.2 > cut + EPS;
+                                // Once Word has dropped the header to split a kept row,
+                                // the opening cell may break at the paragraph boundary.
                                 let over = blocks.iter().filter(crosses).flat_map(|b| {
+                                    if kept_start && header_omitted && b.0 == 0 {
+                                        return loose.iter().filter(crosses).find(|l| l.0 == b.0);
+                                    }
                                     let first = !blocks.iter().any(|o| o.1 >= cut_y - EPS && o.1 < b.1 - EPS && (o.0 == b.0 || o.2 <= b.1 + EPS));
                                     let part = first.then(|| loose.iter().filter(crosses).find(|l| l.0 == b.0 && l.1 > cut_y + EPS)).flatten();
                                     part.or(Some(b))
@@ -6928,8 +6939,19 @@ impl<'a> Paginator<'a> {
                             seg_top = self.y;
                             let mut next_h = 0.0;
                             if inline_header {
-                                let blocks = if blocks.iter().any(|b| b.1 < cut_y - EPS && b.2 > cut_y + EPS) { &loose } else { &blocks };
-                                next_h = table_row_first_lines_height(row, blocks, cut_y).map_or(remaining_h, |h| h + margin_b) + lead + inner_around(row, cut_y, 0).1;
+                                // Word retries the header on every page. A forced split
+                                // leaves cantSplit in force; keepNext lasts only while
+                                // the first cell still starts with a kept paragraph.
+                                kept_start = !legacy(doc) && row.items.iter().find_map(|it| match it {
+                                    Item::Para(p) if p.path.get(cell_depth) == Some(&0) && !p.lines.is_empty() && p.bottom() > cut_y + EPS => Some(p.layout.geom.keep_next),
+                                    _ => None,
+                                }).unwrap_or(false);
+                                let need = if kept_start || props.cant_split && !legacy(doc) {
+                                    remaining_h
+                                } else {
+                                    table_row_first_lines_height(row, &blocks, cut_y).map_or(remaining_h, |h| h + margin_b)
+                                };
+                                next_h = need + lead + inner_around(row, cut_y, 0).1;
                             }
                             header_omitted = repeat_header(self, ri, next_h, extra);
                             self.go_on_held(&mut held, self.col_x + tx.get(), self.y);
