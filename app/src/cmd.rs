@@ -82,6 +82,8 @@ pub enum Cmd {
     WordCount,
     RowAbove,
     RowBelow,
+    MoveRowUp,
+    MoveRowDown,
     ColLeft,
     ColRight,
     DeleteRow,
@@ -620,6 +622,7 @@ pub fn run(s: &mut App, cmd: Cmd, tx: &mut Tx) {
         Cmd::Case(c) => change_case(s, c),
         Cmd::WordCount => s.dialog = Some(Dialog::WordCount),
         Cmd::DistributeRows => distribute_rows(s),
+        Cmd::MoveRowUp | Cmd::MoveRowDown => move_rows(s, cmd == Cmd::MoveRowDown),
         Cmd::RowAbove | Cmd::RowBelow | Cmd::ColLeft | Cmd::ColRight | Cmd::DeleteRow | Cmd::DeleteCol | Cmd::DeleteTable | Cmd::PinHeaderRows | Cmd::DistributeColumns | Cmd::SortTable(_) => table_cmd(s, &cmd),
         Cmd::Shortcuts => s.dialog = Some(Dialog::Shortcuts),
         Cmd::ToggleSpelling => {
@@ -2707,6 +2710,12 @@ pub fn apply_paint(s: &mut App, tx: &mut Tx) {
 #[cfg(test)]
 #[path = "row_tests.rs"]
 mod row_tests;
+
+fn move_rows(s: &mut App, down: bool) {
+    if !s.ed.move_table_rows(down) {
+        s.toast("Move rows within one table, without crossing pinned or vertically merged cells.");
+    }
+}
 
 fn distribute_rows(s: &mut App) {
     let Some((story, path, (first, _), (last, _))) = cell_rect(s) else {
