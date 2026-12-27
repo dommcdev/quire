@@ -564,8 +564,18 @@ pub fn wave_points(x: f32, y: f32, w: f32, amp: f32, half_period: f32) -> Vec<[f
     pts
 }
 
+/// Unsplit body row dimensions in points, before repeating headers or paging.
+#[derive(Clone, Copy)]
+pub struct RowSize {
+    pub height: f32,
+    pub natural: f32,
+    /// Room added to an at-least height for borders and cell margins.
+    pub inset: f32,
+}
+
 #[derive(Default)]
 pub struct DocLayout {
+    pub table_rows: FxHashMap<Path, Vec<RowSize>>,
     /// Body tables' grids, per page they're on.
     pub tables: Vec<TableBox>,
     pub pages: Vec<Page>,

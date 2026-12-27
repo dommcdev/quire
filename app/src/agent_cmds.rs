@@ -323,6 +323,7 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "Pin header rows (repeat on each page)",
     ),
     ("distribute_columns", "", "Distribute columns"),
+    ("distribute_rows", "", "Distribute rows"),
     (
         "sort_table",
         "ascending: bool",
@@ -662,6 +663,7 @@ pub fn parse(name: &str, args: &Value) -> Result<Cmd, String> {
         "cell_color" => Cmd::CellColor(arg_color(a, "color")?),
         "pin_header_rows" => Cmd::PinHeaderRows,
         "distribute_columns" => Cmd::DistributeColumns,
+        "distribute_rows" => Cmd::DistributeRows,
         "sort_table" => Cmd::SortTable(arg_bool(a, "ascending")?),
         "table_properties" => Cmd::TableProperties,
         "image_wrap" => Cmd::ImageWrap(wrap_mode(arg_str(a, "mode")?)?),
@@ -839,6 +841,7 @@ pub fn name_of(c: &Cmd) -> &'static str {
         Cmd::CellColor(_) => "cell_color",
         Cmd::PinHeaderRows => "pin_header_rows",
         Cmd::DistributeColumns => "distribute_columns",
+        Cmd::DistributeRows => "distribute_rows",
         Cmd::SortTable(_) => "sort_table",
         Cmd::TableProperties => "table_properties",
         Cmd::ImageWrap(_) => "image_wrap",
