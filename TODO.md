@@ -62,14 +62,16 @@ Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task.
 
 **Combined through AI:** `sweep/QAJ26/combined.log` records 9,869 → **9,920/10,617**, no losses. Blind unchanged at 108/119, 118 correct page counts and 1.50766% mean error. The largest remaining groups are `pilot-table-15` (269 misses), `pilot-page-15` (202) and `width-15` (147). Prioritize interactions that also affect real documents.
 
-- [ ] **AJ · Implicit decimal stops in cells.** Verify automatic decimal alignment, including centered text and stops outside cell margins.
+- [x] **AJ · Implicit decimal stops in cells.** Gate merged `7eb9fa7` as `d4dca42`. Word aligns the first segment at a lone decimal stop before paragraph alignment. At the right indent, mode 14 allows half the combined margins; mode 15 ignores the indent for stops inside it. `QAJ26/cell_tabs.py` 26/126/226: 1,026 → 1,296/1,296. `edge.py` 326/426/526/626: 864/864 including one-twip neighbors. 11 tests passed with both font sets. Seven frozen gains in isolation, blind scores identical; no real document changed.
 - [x] **AK · Legacy square wrapping.** `7715775` → `0b2912e`. Split words on a single open side, choose the larger side before indentation. `QAK26`: 697 → 3,088/3,088 legacy, 22 → 400/400 held out, 1,842 modern controls unchanged. One more real document passes.
 - [x] **AL · Superscript.** `f0c09f7` → `38883e7`. Book Antiqua, Candara, Constantia and Calibri Light. `QAL26`: 518 → 1,169/1,200 probes. Seven frozen gains in isolation; no remaining y-only `pilot-para-15` failures. Held back Century Gothic after regressions.
 - [x] **AM · Scaled glyph origins.** `1562882` → `caa04a0`. Expanded Latin PDF text: `width-15` 285 → 358/432. `QAM26/probe.py` 26/126: 145 → 307/384, held out 126 → 344/384. Eight raster crops worsened despite an aggregate gain. Combined AK–AM: `QAJ26/am.log` **9,920 → 10,000/10,617**, no losses, blind 108/119 and 118 correct page counts unchanged.
 - [ ] **AN · Page composition.** Identify a shared cause of `pilot-page-15` failures.
 - [ ] **AO · Exact row heights.** Check clipping and overflow in `pilot-table-15`.
-- [ ] **AP · Autofit spans.** Check how merged cells determine column widths.
+- [x] **AP · Autofit spans.** `bdb2c8a` → `5deb618`. An undivided span uses a single cell minimum and padding. `QAP26` 1,396 → 2,136/2,160 including 432/432 held out. Three frozen gains in isolation, no losses.
 - [ ] **AQ · File integrity.** Measure untouched saves and one small edit on authorized DOCX fixtures. Compare package parts, relationships and rendering.
+- [ ] **AR · Distribute rows.** Match the existing column command in menus and automation; test selected rows, minimum heights and undo.
+- [ ] **AS · Divided spans.** Check how cells in other rows affect autofit width.
 
 ## Handoff for each task
 
