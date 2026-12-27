@@ -862,8 +862,19 @@ impl Ctx<'_> {
     }
 
     fn items(&mut self, s: &mut Surface, items: &[Item]) {
+        // Keep hidden paragraphs in the editable layout, but omit them from
+        // the PDF text layer when the clip has no printable height.
+        let visible = || {
+            let mut hidden = false;
+            items.iter().filter(move |it| {
+                if let Item::Clip(area) = it {
+                    hidden = area.is_some_and(quire_layout::empty_clip);
+                }
+                !hidden
+            })
+        };
         let mut clipped = false;
-        for it in items {
+        for it in visible() {
             match it {
                 Item::Rect { x, y, w, h, color } => fill_rect(s, *x, *y, *w, *h, *color),
                 Item::Pattern { x, y, w, h, pattern } => fill_pattern(s, *x, *y, *w, *h, *pattern),
@@ -881,7 +892,7 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-        for it in items {
+        for it in visible() {
             match it {
                 Item::Para(pp) => self.para(s, pp),
                 Item::Label { x, baseline, text, style } => self.text(s, text, style, *x, *baseline),
@@ -890,7 +901,7 @@ impl Ctx<'_> {
             }
         }
         // Images and shapes in front of text.
-        for it in items {
+        for it in visible() {
             match it {
                 Item::Image { x, y, w, h, media, crop, adjust, front: true, .. } => {
                     let media = media.clone();
