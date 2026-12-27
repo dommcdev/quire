@@ -2812,6 +2812,69 @@ fn patch_first_sppr_fill(el: &mut El, fill: Option<Rgb>) -> bool {
     false
 }
 
+// Relationship order is immaterial, but each Id must still bind to exactly
+// the same type, target and mode. Check the source directly: rels_of normalizes
+// strict types and skips incomplete records, which could hide a change.
+fn unchanged_rels<'a>(raw: &'a [u8], rels: &[Rel]) -> Option<&'a [u8]> {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    use quick_xml::{NsReader, XmlVersion};
+    let package_ns = ResolveResult::Bound(Namespace(b"http://schemas.openxmlformats.org/package/2006/relationships"));
+    let mut by_id: HashMap<_, _> = rels.iter().map(|r| (r.id.as_str(), r)).collect();
+    if by_id.len() != rels.len() {
+        return None;
+    }
+    let mut reader = NsReader::from_reader(raw);
+    reader.config_mut().expand_empty_elements = true;
+    reader.config_mut().trim_text(true);
+    let mut depth = 0;
+    let mut closed = false;
+    loop {
+        let (ns, event) = reader.read_resolved_event().ok()?;
+        match event {
+            Event::Start(e) if !closed && ns == package_ns => {
+                match (depth, e.local_name().as_ref()) {
+                    (0, b"Relationships") => {}
+                    (1, b"Relationship") => {
+                        let (mut id, mut ty, mut target, mut mode) = (None, None, None, None);
+                        for a in e.attributes() {
+                            let a = a.ok()?;
+                            let field = match a.key.as_ref() {
+                                b"Id" => &mut id,
+                                b"Type" => &mut ty,
+                                b"Target" => &mut target,
+                                b"TargetMode" => &mut mode,
+                                _ => continue,
+                            };
+                            *field = Some(a.normalized_value(XmlVersion::Implicit1_0).ok()?);
+                        }
+                        let r = by_id.remove(id?.as_ref())?;
+                        let expected_mode = if r.external { "External" } else { "Internal" };
+                        if ty? != r.ty || target? != r.target || mode.as_deref().unwrap_or("Internal") != expected_mode {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+                depth += 1;
+            }
+            Event::End(_) if depth > 0 => {
+                depth -= 1;
+                closed = depth == 0;
+            }
+            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {}
+            Event::Eof if closed && by_id.is_empty() => return Some(raw),
+            _ => return None,
+        }
+    }
+}
+
+fn write_rels(files: &mut BTreeMap<String, Vec<u8>>, src: Option<&Package>, part: &str, rels: &[Rel]) {
+    let path = Package::rels_path(part);
+    let original = src.and_then(|p| p.raw(&path)).and_then(|raw| unchanged_rels(raw, rels));
+    files.insert(path, original.map_or_else(|| rels_xml(rels).into_bytes(), <[u8]>::to_vec));
+}
+
 fn rels_xml(rels: &[Rel]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
     for r in rels {
@@ -3220,7 +3283,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         ctx.used_media.extend(sub.used_media.iter().cloned());
         files.insert(path.clone(), body.into_bytes());
         if !sub.rels.is_empty() {
-            files.insert(Package::rels_path(&path), rels_xml(&sub.rels).into_bytes());
+            write_rels(&mut files, src.as_ref(), &path, &sub.rels);
         }
         content_overrides.insert(format!("/{path}"), ct.into());
         old_hf_parts.remove(&path);
@@ -3277,7 +3340,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
             xml.push_str("</w:font>");
         }
         if !font_rels.is_empty() {
-            files.insert(Package::rels_path(&path), rels_xml(&font_rels).into_bytes());
+            write_rels(&mut files, src.as_ref(), &path, &font_rels);
         }
         for (name, _) in doc.font_alts.iter().filter(|(n, _)| !doc.listed_fonts.iter().any(|f| f.name == *n)) {
             write!(xml, "<w:font w:name=\"{}\">{}</w:font>", escape(name), alt(name)).ok();
@@ -3301,7 +3364,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let bullets = picture_bullets_xml(&mut sub, &doc.numbering);
         files.insert(p.clone(), numbering_xml(&doc.numbering, &bullets).into_bytes());
         if !bullets.is_empty() {
-            files.insert(Package::rels_path(&p), rels_xml(&sub.rels).into_bytes());
+            write_rels(&mut files, src.as_ref(), &p, &sub.rels);
             ctx.used_media.extend(sub.used_media);
         }
         ctx.add_rel(REL_NUMBERING, "numbering.xml", false);
@@ -3320,7 +3383,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         let x = notes_xml(&mut sub, tag, notes, original.as_deref());
         files.insert(p.clone(), x.into_bytes());
         if !sub.rels.is_empty() {
-            files.insert(Package::rels_path(&p), rels_xml(&sub.rels).into_bytes());
+            write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
         ctx.add_rel(ty, name, false);
@@ -3348,7 +3411,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
         }
         files.insert(p.clone(), comments_xml(&mut sub, &doc.comments).into_bytes());
         if !sub.rels.is_empty() {
-            files.insert(Package::rels_path(&p), rels_xml(&sub.rels).into_bytes());
+            write_rels(&mut files, src.as_ref(), &p, &sub.rels);
         }
         ctx.used_media.extend(sub.used_media);
         ctx.add_rel(REL_COMMENTS, "comments.xml", false);
@@ -3394,7 +3457,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, Error> {
     for m in doc.media.iter().filter(|m| *m.name != *super::background::TILE && !m.name.starts_with(super::pattern::PREFIX) && !m.name.starts_with(OLE_PRINT_PREFIX)) {
         files.insert(format!("{word_dir}/media/{}", m.name), m.data.to_vec());
     }
-    files.insert(Package::rels_path(&main), rels_xml(&ctx.rels).into_bytes());
+    write_rels(&mut files, src.as_ref(), &main, &ctx.rels);
 
     // Package-level parts.
     if src.is_none() {
