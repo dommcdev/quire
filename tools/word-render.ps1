@@ -51,8 +51,8 @@ function Stop-Word($w) {
     try { $w.Quit($false) } catch {} # it may have crashed
     [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($w) | Out-Null
     $script:Doc = $null; [GC]::Collect(); [GC]::WaitForPendingFinalizers() # Word stays while a document is referenced
-    # The next session must be a new process.
-    for ($i = 0; $i -lt 20 -and (Get-Process WINWORD -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+    # The next session must be a new process, and Word often stays behind after Quit.
+    for ($i = 0; $i -lt 5 -and (Get-Process WINWORD -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
     Stop-Process -Name WINWORD -Force -ErrorAction SilentlyContinue
 }
 
