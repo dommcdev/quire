@@ -1,0 +1,186 @@
+//! The numbers Word writes to a PDF for whole-dot positions. Single precision where Word uses it.
+
+use std::ops::Range;
+
+/// Converts dots on one page size to PDF coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    height: i32,
+    across: Scale,
+    down: Scale,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Scale {
+    Single(f32),
+    Double(f64),
+}
+
+impl Scale {
+    /// Slightly over 5 units a dot, from the page's size in 0.01 mm.
+    fn new(page: i32) -> Self {
+        let mm = super::round(page as f64 * 2540.0 / 600.0);
+        Self::Single(((5 * mm) as f64 / (mm - 4) as f64) as f32)
+    }
+
+    /// Dots to 1/3000 inch.
+    fn units(self, dot: i32) -> i32 {
+        let sixteenths = match self {
+            Self::Single(s) => (dot as f32 * s * 16.0) as f64,
+            Self::Double(s) => dot as f64 * s * 16.0,
+        };
+        ((sixteenths + 0.5).floor() / 16.0 + 0.5).floor() as i32
+    }
+}
+
+impl Page {
+    pub fn new(width_twips: f64, height_twips: f64) -> Self {
+        let [width, height] = [width_twips, height_twips].map(|v| super::round(v / super::TWIPS));
+        // Letter's height was measured; the rule that gives it isn't known.
+        let down = if height == 6600 { Scale::Double((5 * 27900) as f64 / 27896.0) } else { Scale::new(height) };
+        Self { height, across: Scale::new(width), down }
+    }
+
+    pub fn x(&self, dot: i32) -> String {
+        points(self.across.units(dot))
+    }
+
+    pub fn y(&self, dot: i32) -> String {
+        points(self.height * 5 - self.down.units(dot))
+    }
+}
+
+fn points(units: i32) -> String {
+    number((units * 72) as f64 / 3000.0, 5)
+}
+
+/// A decimal with at most `digits` significant digits, without trailing zeros or an exponent.
+pub fn number(v: f64, digits: i32) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    let places = |v: f64| (digits - 1 - v.abs().log10().floor() as i32).max(0) as usize;
+    let mut s = format!("{v:.*}", places(v));
+    // Rounding can carry into a new digit, as 9.99996 does.
+    let carried = places(s.parse().unwrap_or(v));
+    if carried < places(v) {
+        s = format!("{v:.carried$}");
+    }
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').into() } else { s }
+}
+
+/// Where hinting moves a width of `/Widths` to the other side of a half, or further: family, bold,
+/// italic, characters and width. Measured on Windows for 56 faces; all others are plainly rounded.
+#[rustfmt::skip]
+static WIDTHS: &[(&str, bool, bool, &str, i32)] = &[
+    ("Calibri", false, false, "ilìíîïĩīĭįıĺļії", 230),
+    ("Calibri", false, false, "Σ", 459),
+    ("Calibri", true, false, "ŧгѓ", 355),
+    ("Calibri", false, true, "ilìíîïĩīĭįıĺļії", 230),
+    ("Calibri", false, true, "Σ", 459),
+    ("Calibri", true, true, "ŧ", 355),
+    ("Verdana", false, false, "ilìíîïĩīĭįıĺļΐίιϊії", 272),
+    ("Verdana", false, false, "ŀ", 459),
+    ("Verdana", true, false, "wŵ", 980),
+    ("Verdana", false, true, "ŀ", 459),
+    ("Verdana", true, true, "wŵ", 980),
+    ("Tahoma", true, false, "xх", 605),
+    ("Tahoma", true, false, "Ά", 730),
+    ("Tahoma", true, false, "ψ", 855),
+    ("Candara", false, false, "¸", 230),
+    ("Candara", false, false, "rŕŗř", 355),
+    ("Candara", false, false, "Ж", 855),
+    ("Candara", true, false, "¸", 230),
+    ("Candara", true, false, "2", 480),
+    ("Constantia", false, false, "Ψ", 834),
+    ("Constantia", true, false, "Θ", 834),
+    ("Corbel", false, false, "yýÿŷуў", 480),
+    ("Corbel", false, false, "Ĳ", 584),
+    ("Corbel", true, false, "άα", 584),
+    ("Corbel", true, false, "Ж", 959),
+    ("Calibri Light", false, false, "Ϯ", 480),
+];
+
+/// A glyph's entry in `/Widths`: what Windows' GDI gives at an em of 1000. `advance` is its design
+/// width in Word's font.
+pub fn width(family: &str, bold: bool, italic: bool, c: char, advance: i32, units_per_em: i32) -> i32 {
+    let measured = |w: &&(&str, bool, bool, &str, i32)| (w.1, w.2) == (bold, italic) && w.0.eq_ignore_ascii_case(family) && w.3.contains(c);
+    WIDTHS.iter().find(measured).map_or_else(|| (advance * 2000 + units_per_em).div_euclid(2 * units_per_em), |w| w.4)
+}
+
+/// A printed advance or font size in points, as Word calculates with it.
+pub fn points_f32(dots: i32) -> f32 {
+    (dots * 5) as f32 / 3000.0 * 72.0
+}
+
+/// The font size as written: 11 pt is 11.04.
+pub fn font_size(em: i32) -> f32 {
+    number(f64::from(em) * super::DOT, 5).parse().unwrap_or_default()
+}
+
+/// Where Word starts a new text operation in `line` of a paragraph, as indices into the paragraph's
+/// characters. Each one's numbers are rounded afresh, so the cuts matter for exact output.
+///
+/// `runs` holds where the paragraph's runs start, neighbours that look the same joined. `mode15` is
+/// Word's compatibility mode.
+pub fn operations(paragraph: &[char], line: Range<usize>, runs: &[usize], mode15: bool) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let (mut run, mut part) = (0, line.start);
+    for i in line.clone() {
+        let c = paragraph[i];
+        if i == line.start || runs.contains(&i) {
+            run = runs.iter().copied().filter(|&r| r <= i).max().unwrap_or(0);
+            part = i;
+            starts.push(i);
+        } else {
+            let whole = mode15 && (i - run).is_multiple_of(256);
+            if whole {
+                part = i;
+            }
+            // Every 256 characters of a run and every 125 glyphs of what's left. A space there
+            // stands alone.
+            if whole || i > part && (i - part).is_multiple_of(125) {
+                starts.push(i);
+                if c == ' ' {
+                    starts.push(i + 1);
+                }
+            }
+        }
+        // A hyphen inside a word stands alone too.
+        let letter = |c: Option<&char>| c.is_some_and(|c| !matches!(c, ' ' | '-'));
+        if c == '-' && i > 0 && letter(paragraph.get(i - 1)) && letter(paragraph.get(i + 1)) {
+            starts.extend([i, i + 1]);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts.retain(|&i| i < line.end);
+    starts
+}
+
+/// One text operation: fills `adjust[k]` with the `TJ` number after glyph `k` (0 for none, and
+/// always after the last) and returns `Tc`. `widths` are the font's `/Widths`.
+pub fn text_op(widths: &[i32], advances: &[i32], em: i32, adjust: &mut Vec<i32>) -> f32 {
+    adjust.clear();
+    let size = points_f32(em);
+    let inner = advances.len().saturating_sub(1);
+    let off = |k: usize| points_f32(advances[k]) - widths[k] as f32 / 1000.0 * size;
+    let same = inner > 0 && (0..inner.min(7)).all(|k| (off(k) - off(0)).abs() < 0.01);
+    let spacing = if same && off(0).abs() > 1e-5 { off(0) } else { 0.0 };
+    let (mut font, mut printed) = (0f32, 0f32);
+    for k in 0..inner {
+        font += widths[k] as f32 / 1000.0 + spacing / size;
+        printed += points_f32(advances[k]) / size;
+        let gap = font - printed;
+        if gap.abs() >= 0.003 {
+            adjust.push((gap as f64 * 1000.0 + 0.5).trunc() as i32);
+            (font, printed) = (0.0, 0.0);
+        } else {
+            adjust.push(0);
+        }
+    }
+    if !advances.is_empty() {
+        adjust.push(0);
+    }
+    spacing
+}

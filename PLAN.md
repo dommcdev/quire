@@ -1,75 +1,97 @@
 # Quire project plan
 
-This is the durable record of Dominic’s decisions. Add a dated entry when he changes direction. Keep the active queue in [TODO.md](TODO.md) and supporting material in [REFERENCES.md](REFERENCES.md).
+Dominic's decisions and the order of work. Current tasks are in [TODO.md](TODO.md), tools and sources in [REFERENCES.md](REFERENCES.md). The previous plan and queue are in Git at `d3f8931`.
 
-## Product decisions · 25 December 2026
+## Product decisions
 
-1. **100% Word compatibility is the target.** A document should look the same in Quire, in its PDF and in Microsoft Word. Editing one sentence must preserve the rest of the file, including features Quire cannot edit yet.
-2. **Google Docs is the reference for features and UI.** Match the familiar placement, behavior and shortcuts of its controls. Keep files local and the writing surface uncluttered. Compare real editing tasks and screenshots at several window widths.
-3. **Opening a document should feel as fast as opening text in Neovim.** Aim for 1–4 ms per edit on large documents. Reuse the font system and layout engine, shape only changed paragraphs, lay out visible pages first and defer image decoding. Measure cold startup, first useful frame, full pagination and typing latency separately.
-4. **Recover Word’s layout rules systematically.** Use controlled experiments to find the undocumented behavior. Reserve unseen real documents for measuring whether the rules generalize.
-5. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds. Choose the icon after reviewing the concepts.
+1. **Dominic can trust Quire like Word.** Documents look the same in both, and editing one sentence preserves the rest of the file, including features Quire can't edit yet.
+2. **The target is pixel-perfect**, under the test conditions below.
+3. **Google Docs is the reference for features and UI.** Files stay local and the writing surface uncluttered.
+4. **Opening a document feels as fast as opening text in Neovim.** Aim for 1–4 ms per edit on large documents.
+5. **Measure Word, then write the code.** Don't guess rules or tune to individual documents.
+6. **Common features first.** Rare ones matter too, but come later.
+7. **Build a solid foundation before adding layout rules.** Take the time to research, observe Word, build good tools and settle the architecture, even if that means going back a few steps.
+8. **Old tweaks may break.** When a measured rule replaces a workaround, remove the workaround, even if some documents look worse for a while. Note what got worse and why. Numbers measured in Word still count.
+9. **Quire comes first, the spec later.** Derive the spec from the finished code and its measurements.
+10. **Stay current on Rune.** It moves fast and Quire has no users yet, so update the pinned revision often. Check that layout and PDF output don't change.
+11. **Distribution:** Linux x86-64 nightlies; versioned releases also include Apple Silicon macOS builds.
 
-## What counts as compatible?
+## Why we restarted · 28 December 2026
 
-Start with a reproducible reference environment. Record the Word build, Windows build, compatibility mode, locale, installed and downloaded font versions, printer settings and export options. Keep the original references when any of these change. Repeat a control set before comparing results across environments.
+- After the switch to synthetic measurements, matching cases rose from 4,571 to 10,016 of 10,617, but unseen real documents stayed at 108 of 119. We measured what failed in random tests, not what people use.
+- The main score renders at 60 dpi, accepts words within 2 pt in any font and passes documents with up to 3% error. On the 27 basic fixtures, 94.5% of characters are within 0.25 pt of Word, but only 4% are within 0.02 pt.
+- Word's PDFs use font sizes in whole 600 dpi dots (11 pt becomes 11.04). Quire writes 11. The fix matched all 768 sizes tested but was held back because one document went from 2.98% to 3.03% error.
+- Rules are scattered across code, tests and task notes. No list shows what is known or missing.
 
-Measure two independent outcomes:
+## What pixel-perfect means
 
-- **Layout and drawing:** compare page count and size, line and page breaks, glyph origins, baselines, object bounds, borders, colors and finally rendered pixels. A matching page count can hide an incorrect line break. A matching text layer can hide a missing image.
-- **File integrity:** open, save and reopen; require 0.000% visual difference for an untouched document, valid package relationships and XML order, and no repair dialog in Word. Compare untouched parts byte for byte. Repeat with a small edit and check that only intended content changes. Include unknown markup, tracked changes, styles, fields, numbering, drawings and embedded objects.
+Word itself can lay out a document differently with other fonts, versions or printers. Every result therefore names its reference environment: Word and Windows builds, exact font files, printer, compatibility mode, locale and export settings.
 
-Track results by format, mode and subsystem. A test suite can establish exact agreement on the inputs it covers. It cannot prove agreement on every document or every Word version.
-
-## Use Word as a measuring instrument
-
-| Source | Use |
+| Level | Requirement |
 | --- | --- |
-| Word’s PDF export | Reference for printed layout. Extract glyphs, font names, outlines, line segments and object geometry; rasterize for final visual checks. |
-| Word automation (COM) | Query range positions, pages, lines and resolved formatting. Compare with the PDF before trusting a new measurement. |
-| Files saved by Word | Observe defaults, normalization, relationships and compatibility settings. Save as binary DOC, close and reopen in Word before printing a legacy reference. |
-| Font files and public standards | Derive candidate rules from actual advances, kerning pairs, OS/2 tables, hinting, script support and documented defaults. |
+| **Layout** | Same fonts, line breaks and pages. Every glyph, line and object at Word's position, after Word's own rounding. |
+| **PDF** | Zero differing pixels when one pinned renderer draws Word's PDF and Quire's at the same resolution. |
+| **Screen** | Same layout as the PDF. Text smoothing varies by system and display, so it is checked separately and not expected to match Word's pixels. |
+| **File** | Untouched parts survive saving, and Word opens the result without repairs. |
 
-Use small, deterministic cases with ordinary document defaults. Give each case an independent label and an end marker. Keep an undisturbed control. Avoid cross-case state from list numbering, fields, sections, footnotes and cached font substitutions. Use separate files when necessary. Reject missing labels, failed exports and ambiguous extraction. Inspect representative successes and failures side by side.
+Without the document's fonts, substitutes can match layout but not pixels. Report those results separately.
 
-## Work from measurements to pages
+## The work
 
-An incorrect advance can move a line, change a table’s height and push a footnote onto another page. Find the first divergence before changing downstream layout.
+### 1. Find what to measure
 
-| Order | Area | Questions to answer |
-| --- | --- | --- |
-| 1 | Font resolution | Which face supplies each glyph? When is a face synthesized, downloaded or substituted? |
-| 2 | Character metrics | In what order are kerning, scaling, tracking, hinting and rounding applied? |
-| 3 | Lines | At what width does each run wrap? How do spaces, tabs, hyphenation, punctuation and justification change that threshold? |
-| 4 | Vertical metrics | What sets the baseline, leading, line box, script size and shift? |
-| 5 | Paragraphs | How do indents, spacing, borders and neighboring styles combine? |
-| 6 | Lists | How do labels, hanging indents, restarts and tab stops interact? |
-| 7 | Tables | How do grid widths, percentages, autofit, margins, spans and minimum heights compete? |
-| 8 | Pagination | Which lines or rows must fit together? Where do keeps, widow rules and explicit breaks take precedence? |
-| 9 | Floating objects | How do anchors, wrap distances, collisions, text boxes and indents determine available space? |
-| 10 | Page composition | How do sections, balanced columns, notes, headers, footers and fields alter the page body? |
-| 11 | Specialized layout | Recover equations, RTL, East Asian and vertical typography, charts, shapes and WordArt. |
-| 12 | Legacy behavior | Repeat relevant experiments in older compatibility modes and binary DOC. Separate import errors from layout differences. |
+Count what real documents use before studying how Word draws it.
 
-## Recover a rule
+- Count features, values, fonts (including theme fonts), sizes, languages, compatibility modes and formats, and which features occur together.
+- Our web sample leans toward published files. Add other sources, such as Word's own templates and default new documents, and report each separately.
+- Rank by the share of documents affected. Define the common set as the features needed to fully cover 90% of sampled documents.
+- Diagnose the 11 failures in the current unseen set, then retire it and collect a new one.
 
-1. **Pose a numerical question.** Define input units, output, a plausible formula, counterexamples and an independent validation set before fitting.
-2. **Sweep one property.** Hold everything else still. Test zero, defaults, extrema, negative values where valid and values immediately around suspected transitions.
-3. **Find the boundary.** For a monotonic predicate such as “does this line fit?”, verify both endpoints, batch midpoint probes and bisect until the bounds differ by one twip. Verify both neighbors. Scan nonmonotonic intervals directly. Vary glyph sums to probe fractions of a twip.
-4. **Search for the formula.** Compare integer and fixed-point arithmetic, rounding before versus after summation, rounding direction, font metrics, device resolution and clamping. Fit on one set; look for changes in the residuals by font, size and mode. Choose new experiments where competing formulas predict different outcomes.
-5. **Test interactions.** Cover pairs of relevant properties. Add higher-order combinations where the evidence warrants them. Check invariants such as splitting an identically styled run. Verify the invariant in Word first. Fuzz the remaining combinations and minimize failures while preserving the original discrepancy.
-6. **Implement and challenge.** Add a focused Rust test with Word’s numbers. Validate adjacent values, unseen inputs, previous sweeps, file integrity, screen/PDF consistency and performance. Investigate every newly failing case. Keep the simplest general rule supported by the evidence.
+**Done when** a ranked feature list exists, with every common feature marked measured, partly measured or unknown.
 
-**Example:** On 144 measured wrap thresholds, Quire let 33 lines fit one twip early. A separate 480-case experiment varied overflow in units of 1/1024 twip. Word accepted every probe at 0, 1 or 2 units and rejected every probe from 3 through 19. Tightening only the text-fit comparison recovered all 144 thresholds. The experiment bounds the tolerance for those inputs; other scripts and layout paths still need independent checks.
+**Result, 28 December 2026:** [docs/features.md](docs/features.md). The common set is 156 features: 36 measured, 116 partly measured, 4 unknown. None is confirmed exact.
 
-## Make the experiments reusable
+### 2. Go back and lay the foundation
 
-Keep a versioned local database of experiment definitions, inputs, raw observations, reference fingerprints, inferred rules, counterexamples, validation results and implementing commits. Preserve the generator, seed and exact files. Record whether evidence is measured, inferred or still approximate. Cache Word output by content **and environment**. Reuse it across Quire revisions.
+Pause new layout rules and get the parts everything else depends on right. This phase is for research, tooling and design, not for raising the match count.
 
-Automate the repeatable work: generate → render → extract → compare → cluster by first divergence → minimize → propose discriminating probes → verify. Give each agent one research question and a stopping criterion. The agent reviews the evidence, implements the rule and records exceptions. Routine generation and comparison should run without a model.
+- **Observe:** learn how Word positions plain text: its units, where it rounds and in what order. Start with font sizes and glyph positions.
+- **Reference environment:** pin it and show that repeated Word exports agree.
+- **Fonts:** use the real fonts locally, so font differences can't hide layout errors.
+- **Measuring tools:** compare glyph positions, lines, pages, object bounds and pixels exactly, and report the first difference. Check the tools by comparing Word with itself and with deliberate small errors.
+- **Architecture:** compare Word's behavior with Quire's floating-point points, scattered rounding and font override tables. Decide what to keep, change or replace, and record why. Rebuilding a part is fine when the evidence supports it.
+- **Existing rules:** recheck those that depend on anything changed here. Some may only compensate for errors underneath.
+- **Merge rules:** a measured rule isn't rejected because the old score moves slightly. Explain every regression, since it may expose another error that used to cancel out.
 
-## Keep the final exam independent
+**Done when** the architecture decision is recorded and implemented, and one plain page each in Arial, Times New Roman, Calibri and Aptos has zero differing PDF pixels. Phase 3 doesn't start before then.
 
-Freeze a fresh sample before fixes, score the same files afterward and report the denominator, exclusions, pass count, mean error, page counts and paired gains and losses. Keep hidden files away from fixers. When a blind failure motivates a new study, describe the feature, make a synthetic reproduction and retire any exposed example from future blind evaluation.
+**Decided by Dominic, 29 December 2026:**
 
-The current 3% ink-error cutoff is a coarse corpus signal. The sweep’s 0.75 pt horizontal and 0.4 pt vertical tolerances are diagnostic. Tighten them as measurement noise is understood. Preserve exact boundary tests and pixel comparisons alongside the headline numbers. If targeted tests improve while fresh results stay flat, revisit which interactions and drawing features we measure.
+- **Architecture:** keep Quire and rebuild how it measures and places text, in this order. The [Word measurements](docs/research/word-text.md) allow a smaller change than the [review](docs/research/architecture-audit.md) proposed.
+  1. **Fonts:** layout is the same whether the real font or a substitute is installed. It asks what Word's font is, never which font draws it.
+  2. **Precision:** line measurements as fine as Word's, without rounding to printer dots.
+  3. **Placement:** a separate last step puts whole lines on Word's 600 dpi grid. The PDF and the screen share it, and it never feeds back into line breaks.
+  4. **Pages and tables:** move to the same units, then retest old rules that may have hidden these errors.
+
+  If plain pages still aren't exact after step 3, stop and reconsider the larger replacement.
+- **Merge rule:** adopt the [gate proposal](docs/gate-proposal.md), with one change. A rule may leave small errors on its own cases if each cause is identified and written down.
+- **Reference:** updates stay off on the Windows test machine. Update on purpose, about monthly, and recheck the references before accepting the new version.
+
+### 3. Measure and implement
+
+Work through the [common set](docs/features.md) from the bottom up: characters, lines, paragraphs, lists, tables, images, headers and footers, pages. For each feature:
+
+1. Decide which questions need answers and design experiments for them.
+2. Measure Word. Vary one property, then the combinations that occur in real documents.
+3. Implement the general rule, with a test that uses Word's numbers. Note the evidence and any unknowns beside it.
+4. Test on unseen cases. If one fails, go back to measuring rather than patching that case.
+
+**Done when** every feature in the common set is exact on unseen cases. Then score fresh real documents, which decides whether the approach works.
+
+### 4. Widen
+
+Repeat the cycle for less common features: Cyrillic and other scripts, binary DOC, older compatibility modes, equations, charts and the rest of the ranked list.
+
+### 5. Derive the spec
+
+Once Quire works, turn its code, tests and measurements into a detailed spec of Word's layout, so that someone else could build a compatible engine much faster than we did. Until then, the only spec work is keeping each rule's evidence with its code and test.

@@ -4,4 +4,6 @@
 - **Google Docs feature and UI parity.** Match its layout, interactions and shortcuts. Keep the editor clean, simple and local.
 - **Neovim-grade speed.** Open documents instantly and keep typing responsive on large files.
 
-Read [PLAN.md](PLAN.md) for Dominic’s decisions and direction. Record new decisions there when he makes them. Use [TODO.md](TODO.md) for current work and [REFERENCES.md](REFERENCES.md) for standards, tools, test data and submission rules.
+**Install any tool or font you need.** Don't work around a missing one or settle for a substitute. If you can't get it, notify Dominic with `notify` and pause the work. Keep proprietary fonts on local test machines, never in this repo or a release.
+
+Read [PLAN.md](PLAN.md) for decisions and direction. Record new decisions there as needed. Use [TODO.md](TODO.md) for current work and [REFERENCES.md](REFERENCES.md) for standards, tools, test data and submission rules.

@@ -1,42 +1,33 @@
-# Next two days
+# Current work
 
-**Starting point · 25 December 2026:** `de73601` → `11bec31`, 19 merged layout fixes. On the same 26 saved suites, matches went from **4,571 to 9,479 of 10,617** scorable cases (4,913 gained, 5 lost). These suites target the rules we worked on. The hidden web pass count stayed at **146/171**. The fresh sample stayed at **108/119**, with 118 correct page counts; Word could not print one of the 120 files. The next question is which remaining rules explain that gap.
+Phases are defined in [PLAN.md](PLAN.md). The previous queue is in Git at `d3f8931`.
 
-Read [PLAN.md](PLAN.md) and [REFERENCES.md](REFERENCES.md) before taking a task. One agent per unchecked item, one worktree per agent. Start with A. With limited tokens, do B next. With more capacity, run B–D in parallel. Keep one coordinator responsible for updating this file.
+## 1. Find what to measure
 
-## Day 1 · Establish trustworthy measurements
+Done on 28 December 2026. The ranked list, common set, status of each feature and causes of the 11 failures are in [docs/features.md](docs/features.md).
 
-- [ ] **A · Reproduce the starting point.** From a Quire checkout:
+## 2. Go back and lay the foundation
 
-  ```sh
-  S="$HOME/dev/projects/quire-corpus/sweep"
-  (cd "$S" && venv/bin/python -W ignore -m unittest test_sweep)
-  "$S/venv/bin/python" -W ignore "$S/ledger.py" \
-    --before "$S/baselines/de73601-cli" --after "$S/baselines/11bec31-cli"
-  python3 tools/swarm.py summary
-  ```
+- [x] Install Word's common fonts on the main machine and the gate's test machine. See [REFERENCES.md](REFERENCES.md) for where they are. Still missing: DFKai-SB, and Segoe UI (left out because it would change how websites look on the desktop).
+- [x] Record the reference environment and test that Word's exports repeat. See [docs/reference-environment.md](docs/reference-environment.md).
+- [x] Turn off Word and Windows updates (`updates-off.ps1` in the lab; `updates-on.ps1` undoes it).
+- [ ] Export the 1,730 LibreOffice references of 17 December again, keeping the old copies. Word updated itself on 23 December, so they came from an older version.
+- [x] Build and validate the exact comparison tool: `tools/exact.py`.
+- [ ] Build the new merge gate from [docs/gate-proposal.md](docs/gate-proposal.md), as approved. Don't submit layout fixes until then.
+- [x] Find Word's units and rounding for plain text: [docs/research/word-text.md](docs/research/word-text.md). Left: about 1–3% of justified lines and a few line heights are one dot off; letter spacing, scaled text and other scripts.
+- [ ] Rebuild how text is measured and placed, as decided in [PLAN.md](PLAN.md):
+  - [ ] Fonts: same layout with real fonts and substitutes. Today 9 layout tests fail with the real fonts, 11 with the East Asian ones.
+  - [ ] Precision: line measurements as fine as Word's.
+  - [ ] Placement: one printer-dot step shared by the PDF and the screen. The rules are in `crates/quire-place` and checked against Word; wiring follows [docs/research/placement-plan.md](docs/research/placement-plan.md). Pages drawn straight from the rules, without Quire's layout, already match Word pixel for pixel in all four fonts. Next: connect it to layout, after the font work.
+  - [ ] Pages and tables: same units.
+- [ ] Recheck old rules that may only hide the errors fixed above.
+- [ ] Reach zero differing pixels on plain Arial, Times New Roman, Calibri and Aptos pages.
 
-  Save the report with the build IDs and suite list. Verify stored references before explaining any change in the denominator. The CLI snapshots and Word PDFs are local lab data.
+## Keep for later
 
-- [ ] **B · Explain the five lost cases.** Copy `regress/binary-spacing-11` cases `20, 21, 48, 49` and `regress/pilot-table-15` case `154` to scratch space with all companion files. Compare raw PDF glyph origins and raster crops with the extracted text. Overlapping glyphs are a suspected source of false failures. The table includes Constantia, 110% width and 0.5 pt tracking. Deliver a minimal reproduction for each distinct cause. Test the comparator with both real mismatches and false positives before rescoring both builds. Keep the old results.
-
-- [ ] **C · Make observations reproducible.** Record Word version, Windows build, locale, printer, font inventory, template defaults, generator revision, seed and options. Add an environment identifier to new cache keys. Preserve old references with unknown metadata labeled explicitly. Repeat a 50-case control twice and demonstrate cache reuse and invalidation.
-
-- [ ] **D · Automate formula selection.** Start with `boundary.py`, `gen/wrap_threshold.py` and `gen/latin_precision.py`. Compare exact advance sums, per-glyph rounding, final rounding and a bounded tolerance using integer units. Fit on two fonts, predict the third, then test unfamiliar sizes. Report all candidate formulas still consistent with the measurements and generate one experiment that separates them. The existing 144 thresholds and 480 fractional cases must continue to pass.
-
-## Day 2 · Test rules that interact
-
-- [ ] **E · Table widths.** Start with `pilot-table-15` (186/500). Separate width errors from vertical drift. Cross `tblW`/`tcW`, grid spans, omitted widths, autofit, cell padding and separated borders. Minimize the largest cluster and test its rule at neighboring twips. Include a held-out mixed grid and recheck `fixed-15` and `cell-spacing-14`.
-- [ ] **F · Page composition.** Start with `pilot-page-15` (268/500). Isolate the first overflowing line. Pick one: `keepNext` across a forced column break, note continuation spacing, or mode 15 header/footer clipping. Use exact-height fills, check one twip either side and validate in modes 11, 14 and 15. Recheck split rows and notes.
-- [ ] **G · Font fallback.** Use `gen/fontscan.py`, `fontsources.py` and `fontreport.py`. Separate native Greek letters and Cyrillic exceptions from fallback; compare actual PDF faces, all four styles and a second render after any font download. Hold out whole families. Check symbol widths separately from line height. Avoid changing unrelated scripts.
-- [ ] **H · Blind evaluation and review.** Freeze the new binary. Run the ledger against `11bec31` and compare the same 119 printable files with `blind-202512/11bec31.json` using `python3 -I` and `web-tools/measure.py`. Report paired gains/losses, mean ink error, pass counts and page counts. Check round trips, screen/PDF agreement and `quire-cli bench`. If the blind result stays flat, prioritize unmeasured drawing and import behavior before expanding the same sweeps.
-
-## Handoff for each task
-
-Give the agent its task letter, ID and worktree. Ask for one measured rule or falsified hypothesis, the generator and seed, before/after counts, held-out evidence, remaining exceptions and the gate result. Keep 300–500 cases per rule. Submit a general fix only after a focused Rust regression test and the checks in [REFERENCES.md](REFERENCES.md). If blocked, preserve the evidence so another session can resume.
-
-## Other pending work
-
-- [ ] Dominic chooses an icon from the 20 local concepts. Refine the selected design at small sizes before adding Linux and macOS artwork.
-- [ ] On the next approved version tag, verify both downloads, Finder launch, opening a DOCX, saving and PDF export on Apple Silicon. Check that `nightly` still contains only Linux. Decide whether to add Developer ID signing and notarization.
-- [ ] UI follow-ups: image rotation, select matching text, and read-only version previews. Check current behavior against Google Docs before implementing.
+- Leads from the 11 failures: autofit tables with a negative indent, table indents in binary DOC, page backgrounds and art borders in DOC, nested VML groups. See [docs/features.md](docs/features.md) and `quire-corpus/census/failures/`.
+- One document of the retired set gets worse with the real Calibri and Cambria (error 0.0 → 5.8). It hasn't been opened.
+- Earlier experiments are in `quire-corpus/sweep/Q*26/` and `quire-corpus/swarm/found.md`. Reuse their Word measurements where the environment is known.
+- Held-back rules to revisit: 600 dpi font sizes (`QV26`) and multi-row merged cells (`QAC26/full.patch`).
+- `swarm/main` has three accepted changes not yet in `main`: field code spacing, copied drawing IDs and moving table rows. Unfinished edits remain in the `QBH26` and `QBI26` worktrees.
+- Dominic still needs to choose an app icon. The Apple Silicon download needs checking at the next release.
