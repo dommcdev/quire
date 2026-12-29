@@ -52,10 +52,22 @@ Fonts with 1000 units per em don't give whole numbers. Word's rounding there isn
 ## Screen
 
 - **Zoom:** draw at `dots × 0.12 × zoom`, never rounding to screen pixels per glyph. Letters keep the PDF's proportions at every zoom.
-- **Rune has no public call for drawing placed glyphs** at the pinned revision; it shapes the text it's given. It needs one: font, size, glyph IDs, positions. This is the largest unknown. Until then, draw one text element per word at its printed start; the drift inside a word is a dot or two.
+- **Rune needs no patch.** Give each letter its own `SpanStyle::letter_spacing`: the printed advance less the font's own, with `kern`, `liga`, `clig` and `calt` off. Rune then draws every letter at its printed place, one text element per line.
+- **Next Rune update:** use `El::glyph_run` (added in `7005ae376a`) with `unhinted(false).subpixel_y(false)`, and the same font file as ordinary text. Its defaults draw letters differently. It takes glyph IDs, so ligatures work too.
 - **Cursor, selection and clicks** use sums of the same printed advances. Between dots nothing snaps: positions inside a ligature are divided evenly, and a click picks the nearer edge.
 - **Typing** may move letters earlier in the same line by a dot (0.16 px at 100%), as in Word's print. Check that it isn't visible as shimmer.
 - **Substitute fonts:** the letter's own shape is drawn in Word's advance.
+
+Measured on a page of 50 lines and about 4,500 letters (Arial, Times New Roman, Calibri and Aptos), CPU time per frame:
+
+| | First frame | Rebuilt | Scrolled | Pixels |
+| --- | --- | --- | --- | --- |
+| Ordinary text | 3.3–5.5 ms | 0.05 ms | 0.7 ms | |
+| Spacing per letter, pinned Rune | 6.7–8.7 ms | 0.24 ms | 1.2 ms | the same as placed glyphs, at 1×, 1.25×, 1.5× and 2× |
+| Placed glyphs, pinned Rune with a 27-line patch | 3.3–5.5 ms | 0.5 ms | 0.7 ms | the same as ordinary text at ordinary positions |
+| `glyph_run`, newer Rune | 1.8–3.4 ms | 0.1 ms | 0.6 ms | the same as ordinary text at ordinary positions |
+
+"The same" has one exception: a letter exactly between two subpixel steps can fall to either side. Colour and clipping are covered. Bold, italic, ligatures and letters outside Latin aren't tested. The patch isn't used: `rune-text` can't be replaced alone without rewriting its manifest, and the next update makes it obsolete.
 
 ## Text that isn't measured
 
@@ -77,7 +89,7 @@ One unmeasured run makes its line's justification plain.
 
 Measured on the 208-page bench document (695,000 characters): full layout 156 ms, typing 1.7 ms.
 
-- **Time:** placement takes 4–5 ns a glyph, so about 3.5 ms for everything and a few microseconds for the paragraph being typed. Baselines add one rounding per line. Looking up starting advances is extra: cache them per font and em.
+- **Time:** placement takes 4–5 ns a glyph, so about 3.5 ms for everything and a few microseconds for the paragraph being typed. Baselines add one rounding per line. Looking up starting advances (`quire_place::hinted`: a rule and 41,543 exceptions in 34 KB) is extra: cache them per font and em.
 - **Memory:** 10 bytes a glyph, about 7 MB. It could be placed only for pages that are drawn.
 - **Gain:** the PDF and screen stop shaping text a second time.
 
@@ -89,8 +101,8 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 2. **Integer units in line breaking,** converted to points at its edge. List every line that breaks differently.
 3. **Baselines in dots,** in PDF and screen together. Vertical errors are easiest to judge alone.
 4. **Printed advances in the PDF,** through `quire_pdf::placed`. Goal: the four plain pages in `PLAN.md` have no differing pixels.
-5. **Cursor and selection from printed advances,** at the same time as the screen's per-word drawing.
-6. **Placed glyphs on screen,** after Rune can draw them. Then delete the second shaping.
+5. **Cursor and selection from printed advances,** together with spacing per letter on screen.
+6. **`glyph_run` on screen,** after the next Rune update. Then delete the second shaping.
 7. **Page and table units** (step 4 of the decision).
 
 ## Risks
