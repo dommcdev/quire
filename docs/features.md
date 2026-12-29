@@ -80,6 +80,25 @@ A document is covered only if every layout feature it uses is in the set. "Featu
 - **Fonts missing here:** 41% of web documents name a font this machine lacks, such as Aptos, Arial Narrow, Tahoma, Symbol, Wingdings and the East Asian fonts.
 - **Aptos** is used by few web documents, but it's Word's default for new ones, along with kerning, ligatures and 1.16 line spacing.
 
+## Font data
+
+A font's widths, line heights, kerning, ligatures and underline come from Word's data for it, whichever font draws the text. `tools/gen-word-fonts.py` reads them from Word's own files; `tools/font_setups.py` checks that two font setups give the same layout.
+
+| Source | Fonts |
+| --- | --- |
+| Word's own files | 62: Arial, Times New Roman, Courier New, Calibri, Cambria, Aptos and its variants, Verdana, Georgia, Tahoma, Trebuchet MS, Garamond, Century, Century Gothic, Book Antiqua, Arial Narrow, Symbol, Wingdings, the MS, Yu, YaHei and SimSun families and others |
+| Other copies of the file, or the fonts in Word's PDFs | about 880, mostly Latin; many without kerning or ligatures |
+| Heights only | Batang, Dotum, Gulim, Meiryo, DengXian Light, HGPSoeiKakugothicUB |
+
+**Still laid out by the font that's installed:**
+
+- **Equations.** Sizes and gaps come from the math font's `MATH` table and outlines. Without Cambria Math, Libertinus Math's are used.
+- **Thai, Indic and other joining scripts**, such as Thai in Angsana New, Browallia New and Cordia New.
+- **Some Arabic.** Calibri's letters change with the ones around them, beyond the four forms we keep. Fonts Word doesn't have, such as the Persian B Titr, B Zar, B Lotus, B Nazanin and B Mitra, have no data.
+- **Letters missing from Word's font**, where which font Word takes them from isn't measured. Their height varies too.
+- **Text watermarks**, which are placed by the ink of their letters.
+- **Fonts without any data.** Of names in at least 5 of 613 web documents, only Arial Unicode MS; Helvetica and Times are replaced by Word itself.
+
 ## The 11 earlier failures
 
 The validation set of December 2025 is retired. With real Calibri and Cambria the current build passes 107 of its 119 documents, and 108 with substitutes. These are the causes of the 11 failures. Where the exact rule isn't clear yet, it says so.

@@ -97,6 +97,9 @@ pub enum Relief {
     Both,
 }
 
+/// Fills up the bytes of a letter drawn as one of fewer.
+const FILLER: char = '\u{7F}';
+
 /// Everything needed to draw a stretch of text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawStyle {
@@ -327,6 +330,11 @@ pub(crate) struct ArchLetter {
 }
 
 impl DrawStyle {
+    /// The font it's in for Word, whatever draws it: that of `metrics`, in lower case, or `family`.
+    pub fn font_name(&self) -> &'static str {
+        self.metrics.unwrap_or(self.family)
+    }
+
     /// Select the same face for paragraph shaping, screen text and PDF.
     pub fn font_weight(&self) -> f32 {
         self.metrics.and_then(|name| crate::fonts::named_weight(name, self.family))
@@ -588,10 +596,10 @@ impl DrawStyle {
             || self.scale_x != f32::from(self.width_percent) / 100.0 {
             return None;
         }
-        Some(match self.metrics.unwrap_or(self.family) {
-            "arial" | "Arial" => if self.bold { 980 } else { 904 },
-            "times new roman" | "Times New Roman" | "Liberation Serif" => [821, 874, 823, 844][self.bold as usize + 2 * self.italic as usize],
-            "verdana" | "Verdana" => if self.bold { 1163 } else { 1041 },
+        Some(match self.font_name() {
+            "arial" => if self.bold { 980 } else { 904 },
+            "times new roman" => [821, 874, 823, 844][self.bold as usize + 2 * self.italic as usize],
+            "verdana" => if self.bold { 1163 } else { 1041 },
             _ => return None,
         })
     }
@@ -755,7 +763,7 @@ impl Shaper {
             leading: 0.0,
             // Word adds tracking in 1/4096 pt after scaling the glyph.
             // Shaping adds it before scaling.
-            letter_spacing: c.spacing.map_or(0.0, |t| (units::twips_to_pt(t) * 4096.0).round() / 4096.0) / width,
+            letter_spacing: c.spacing.map_or(0.0, |t| (units::twips_to_pt(t) * 4096.0).round() / 4096.0) / (width * font_scale),
             width_percent: c.scale.filter(|v| (1..=600).contains(v)).unwrap_or(100),
             scale_x: width * font_scale,
             fitted: None,
@@ -907,14 +915,17 @@ impl Shaper {
                 }
                 let arabic = para.text[r.clone()].chars().any(is_arabic).then(|| {
                     let mut style = cs_st.as_ref().unwrap_or(&st).clone();
-                    let family = self.fonts.for_arabic(style.family);
-                    // Tahoma and Segoe UI have their own, which leans in for those without in
-                    // italics too: DejaVu's are about as wide.
-                    if family != style.family && !style.italic && !matches!(style.metrics, Some("tahoma" | "segoe ui" | "segoe ui light" | "segoe ui semibold" | "segoe ui semilight")) {
-                        style.family = family;
-                        // (Arabic fonts keep the height of their own lines, measured in Word.)
-                        if !style.metrics.is_some_and(crate::metric_override::is_arabic_font) {
-                            style.metrics = self.fonts.metrics_key(family, family);
+                    let borrowed = match style.metrics {
+                        Some(key) => crate::metric_override::arabic_for(key),
+                        None => (!self.fonts.has_arabic(style.family)).then_some("Arial"),
+                    };
+                    // (That of italics leans, and is about as wide as DejaVu's.)
+                    if !style.italic {
+                        if let Some(name) = borrowed {
+                            (style.family, style.metrics) = (self.fonts.resolve(name), crate::metric_override::key_for(name));
+                        }
+                        if !self.fonts.has_arabic(style.family) && self.fonts.has_arabic("Arial") && !style.metrics.is_some_and(|key| key == "tahoma" || key.starts_with("segoe ui")) {
+                            style.family = "Arial";
                         }
                     }
                     (style.italic, style.leans) = (false, style.italic);
@@ -923,7 +934,7 @@ impl Shaper {
                 });
                 // Word takes many symbols from Segoe UI Symbol, whose lines are higher, for any other
                 // font but East Asian ones, Aptos and symbol fonts, and for Arial and Calibri the word joiner.
-                let joins = self.fonts.like_arial(st.family) || matches!(st.family, "Calibri" | "Carlito");
+                let joins = matches!(st.font_name(), "arial" | "calibri");
                 let own = has_own_symbols(&st);
                 let symbol = |ch| ch == '\u{2060}' && joins || is_segoe_symbol(ch) && !own;
                 let symbols = para.text[r.clone()].chars().any(symbol).then(|| {
@@ -934,9 +945,9 @@ impl Shaper {
                 for ch in para.text[r.clone()].chars() {
                     if self.takes_from_times(&st, ch) {
                         lacked.push(ch);
-                    } else if crate::text_math::applies(ch) && match math_face(&st) {
+                    } else if crate::text_math::applies(ch) && match st.metrics {
                         Some(key) => crate::text_math::missing(key, st.bold, st.italic, ch),
-                        None => self.fonts.lacks(st.family, ch),
+                        None => self.lacks(&st, ch),
                     } {
                         math_chars.push(ch);
                     }
@@ -1300,7 +1311,7 @@ impl Shaper {
         let mut shape_text = text.clone();
         replace_inert(&mut shape_text);
         nb_hyphens(&mut shape_text);
-        if text.contains(COMMA_BELOW) || text.contains(is_quran_mark) {
+        if text.contains(COMMA_BELOW) || text.contains(is_quran_mark) || !text.is_ascii() && styles.iter().any(DrawStyle::in_symbol_font) {
             for (r, rr) in &segs {
                 let st = &mut styles[rr.style as usize];
                 st.cedillas = text[r.clone()].contains(COMMA_BELOW) && self.fonts.lacks(st.family, 'ș') && !self.fonts.lacks(st.family, 'ş') || st.cedillas;
@@ -1354,6 +1365,8 @@ impl Shaper {
                 for run in line.runs() {
                     let wm: LineMetrics = self.fonts.metrics(run.font());
                     let size = run.font_size();
+                    // The metrics of the letter before, for those that share them.
+                    let mut same: Option<(u16, Option<&str>, LineMetrics)> = None;
                     for cl in run.clusters() {
                         let r = cl.text_range();
                         // (The filler inside a non-breaking hyphen joins the hyphen.)
@@ -1390,7 +1403,7 @@ impl Shaper {
                         // (The height of a stand-in for a letter Word's font has doesn't count.)
                         let boxed = is_separator(ch) && private_box(st.metrics, st.family, ch).is_some();
                         let fraction = matches!(ch, '⅐'..='⅒');
-                        let wm = if boxed || fraction || self.fonts.lacks_arabic(st.family, ch) { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
+                        let wm = if boxed || fraction { self.fonts.family_metrics(st.family).unwrap_or(wm) } else { wm };
                         // Greek and Cyrillic fallback contributes Cambria's ascent and descent
                         // as well as its advances. Native letters keep their own line metrics.
                         let vertical = if is_separator(ch) && !boxed {
@@ -1399,17 +1412,17 @@ impl Shaper {
                             && crate::greek_cyrillic::width(key, st.bold, st.italic, ch as u16).is_none()) {
                             Some("cambria")
                         } else {
-                            st.metrics
+                            // A letter these haven't got is as high as the font that has it.
+                            let borrowed = |key: &str| matches!(key, "arial" | "times new roman" | "courier new" | "calibri") && (is_east_asian(ch) || crate::word_fonts::has(key, ch) == Some(false));
+                            st.metrics.filter(|key| !borrowed(key))
                         };
-                        let mut metrics = crate::metric_override::apply_vertical(wm, vertical, st.bold, st.italic);
-                        // Liberation Sans matches Arial's advances but not its OS/2
-                        // xAvgCharWidth, which controls the space before East Asian text.
-                        if st.metrics == Some("arial") {
-                            metrics.avg_width = if st.bold { 980.0 } else { 904.0 } / 2048.0;
-                        }
-                        // So does Liberation Serif Times New Roman's.
-                        if st.family == "Liberation Serif" && st.metrics.is_none_or(|m| m == "times new roman") {
-                            metrics.avg_width = if st.bold { 873.0 } else { 821.0 } / 2048.0;
+                        let own = !boxed && !fraction;
+                        let metrics = match same {
+                            Some((s, v, m)) if own && s == style && v == vertical => m,
+                            _ => crate::metric_override::apply_vertical(wm, vertical, st.bold, st.italic),
+                        };
+                        if own {
+                            same = Some((style, vertical, metrics));
                         }
                         if ch == ' ' && !balanced.is_empty() {
                             average.push((r.start as u32, metrics.avg_width));
@@ -1422,11 +1435,11 @@ impl Shaper {
                             if r.start == e.start { (em * size + st.letter_spacing) * st.scale_x } else { 0.0 }
                         } else if let Some(missing) = private_box(st.metrics, st.family, ch) {
                             (missing.adv * size + st.letter_spacing) * st.scale_x
-                        } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em).or_else(|| self.fonts.lacked_advance(st.family, st.bold, &text, r.start)) {
+                        } else if let Some(em) = own_advance(st, &text, &char_range(&text, r.clone())).map(|(em, _)| em) {
                             // A stand-in font drawn at the requested font's widths.
                             scaled_advance(st, size, em * size + st.letter_spacing) * st.scale_x
                         } else {
-                            scaled_advance(st, size, cl.advance()) * st.scale_x
+                            scaled_advance(st, size, borrowed_advance(st, cl.advance())) * st.scale_x
                         };
                         clusters.push(Cluster {
                             start: r.start as u32,
@@ -1464,8 +1477,9 @@ impl Shaper {
             for i in 1..clusters.len() {
                 let (a, b) = (&clusters[i - 1], &clusters[i]);
                 let st = &styles[a.style as usize];
-                if st.kern && a.style == b.style && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
-                    let kern = kern_after(st, &text[a.start as usize..a.end as usize], &text[b.start as usize..]);
+                // Also where only the color, a line or the height changes (measured in Word).
+                if st.kern && (a.style == b.style || same_font(st, &styles[b.style as usize])) && a.end == b.start && [a, b].iter().all(|c| matches!(c.kind, Kind::Text | Kind::Space)) {
+                    let kern = kern_after(st, &text, a.start as usize..b.start as usize);
                     clusters[i - 1].adv += kern * st.size * st.scale_x;
                 }
                 // Word's Arabic fonts are always kerned, also where only the color changes (measured in Word).
@@ -1490,7 +1504,7 @@ impl Shaper {
             let missing = private_box(st.metrics, st.family, ch).filter(|m| m.line > 0.0);
             // (The middle of the box's line.)
             let boxed = missing.as_ref().map(|m| [m.ink[0] + m.line / 2.0, m.ink[1] - m.line / 2.0, m.ink[2] - m.line / 2.0, m.ink[3] + m.line / 2.0]);
-            let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics?, ch)) else { continue };
+            let Some(ink) = boxed.or_else(|| quire_model::symbols::symbol_ink(st.metrics.filter(|_| !st.in_symbol_font())?, ch)) else { continue };
             let mut st = st.clone();
             let (size, scale) = (st.size, st.scale_x);
             let letter = if let Some(m) = missing {
@@ -1890,8 +1904,13 @@ impl Shaper {
                         x += blank.map_or(em, |m| m.adv) * run.font_size() + st.letter_spacing;
                         continue;
                     }
-                    let lacked = self.fonts.lacked_advance(st.family, st.bold, text, r.start).filter(|_| over.is_none() && cl.advance() > 0.0);
-                    let mut squeeze = lacked.map_or(1.0, |em| em * run.font_size() / cl.advance());
+                    // (An Arabic letter fills its room, to meet the ones it joins.)
+                    let natural = cl.advance() - st.letter_spacing;
+                    let filled = over.filter(|(_, pair)| !pair && natural > 0.0 && text[r.clone()].starts_with(is_arabic) && arabic_font(st).is_none());
+                    let mut squeeze = filled.map_or(1.0, |(em, _)| em * run.font_size() / natural);
+                    if (squeeze - 1.0).abs() < 0.01 || cl.glyphs().any(|g| g.advance > natural * 1.01) {
+                        squeeze = 1.0;
+                    }
                     // Keep a substitute fraction within the original glyph's width.
                     if let Some((em, _)) = over.filter(|_| text[r.clone()].starts_with(['⅐', '⅑', '⅒'])) {
                         let natural = cl.advance() - st.letter_spacing;
@@ -1906,13 +1925,22 @@ impl Shaper {
                     if widths.last().is_some_and(|w| w.1 != squeeze) {
                         widths.push((glyphs.len(), squeeze));
                     }
-                    for g in cl.glyphs() {
+                    let count_of = cl.glyphs().count();
+                    if let Some((em, _)) = over.filter(|(_, pair)| count_of == 0 && !pair) {
+                        // (The rest of a ligature's letters.)
+                        x += scaled_advance(st, run.font_size(), (em + kern_after(st, text, r.clone())) * run.font_size() + st.letter_spacing);
+                    }
+                    // (Of a letter drawn in parts, É as E and its accent, one takes the room.)
+                    let widest = cl.glyphs().map(|g| g.advance).fold(0.0, f32::max);
+                    let roomy = cl.glyphs().position(|g| g.advance == widest);
+                    for (i, g) in cl.glyphs().enumerate() {
                         let adv = match over {
                             // Marks take no room. A mark on alef can be drawn with the lam-alef
                             // glyph even when its cluster covers only the two bytes of lam.
-                            Some((_, pair)) if g.advance == 0.0 && (pair || r.len() > 2) => 0.0,
-                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
-                            None => g.advance * squeeze,
+                            Some((_, pair)) if g.advance == 0.0 && (pair || r.len() > 2 || count_of > 1) => 0.0,
+                            Some(_) if roomy != Some(i) => 0.0,
+                            Some((em, pair)) => (em * (1 + pair as u8) as f32 + kern_after(st, text, r.clone()) + arabic_kern(st, text, r.start)) * run.font_size() + st.letter_spacing,
+                            None => borrowed_advance(st, g.advance) * squeeze,
                         };
                         let adv = scaled_advance(st, run.font_size(), adv);
                         // (In the middle of the width the requested font has for it.)
@@ -2028,8 +2056,7 @@ impl Shaper {
                     .map(|cl| {
                         let r = char_range(text, cl.text_range());
                         let adv = own_advance(st, text, &r)
-                            .or_else(|| Some((self.fonts.lacked_advance(st.family, st.bold, text, r.start)?, false)))
-                            .map_or(cl.advance(), |(em, _)| (em + kern_after(st, &text[r.clone()], &text[r.end..]) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
+                            .map_or_else(|| borrowed_advance(st, cl.advance()), |(em, _)| (em + kern_after(st, text, r.clone()) + arabic_kern(st, text, r.start)) * size + st.letter_spacing);
                         let width = scaled_advance(st, size, adv);
                         visit(r.start, width * st.scale_x);
                         width
@@ -2399,7 +2426,15 @@ impl Shaper {
             return false;
         }
         let family = self.times_family(st);
-        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).is_none() && self.fonts.lacks(st.family, ch) && !self.fonts.lacks(family, ch)
+        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).is_none() && self.lacks(st, ch) && !self.fonts.lacks(family, ch)
+    }
+
+    /// Whether `st`'s font in Word has no `ch`: the installed one can be another version.
+    fn lacks(&mut self, st: &DrawStyle, ch: char) -> bool {
+        match st.metrics.and_then(|key| crate::word_fonts::has(key, ch)) {
+            Some(has) => !has,
+            None => self.fonts.lacks(st.family, ch),
+        }
     }
 
     fn times_family(&mut self, st: &DrawStyle) -> &'static str {
@@ -2455,6 +2490,7 @@ impl Shaper {
         self.layout.break_all_lines(None);
         let font = self.layout.lines().next().and_then(|l| l.runs().next()).map(|r| r.font().clone());
         let m = font.map_or(crate::fonts::LineMetrics::FALLBACK, |f| self.fonts.metrics(&f));
+        let m = crate::metric_override::apply_vertical(m, st.metrics, st.bold, st.italic);
         (m.strike_pos * st.size, m.strike_thickness * st.size)
     }
 
@@ -2498,21 +2534,17 @@ impl Shaper {
                     let font = run.font().clone();
                     let wm = self.fonts.metrics(&font);
                     let metrics = crate::metric_override::apply_vertical(wm, st.metrics, st.bold, st.italic);
-                    m.5 = match st.metrics {
-                        // Word at 72 pt: lowering 6 pt adds 4.9 pt regular, 5.6 pt bold.
-                        Some("arial narrow") => (if st.bold { 11.0 } else { 31.0 }) / 2048.0,
-                        _ => metrics.ascent - metrics.bare_ascent,
-                    };
+                    m.5 = metrics.ascent - metrics.bare_ascent;
                     m.0 = fm.ascent;
                     m.1 = fm.descent;
-                    m.2 = wm.underline_pos * size;
-                    m.3 = wm.underline_thickness * size;
+                    m.2 = metrics.underline_pos * size;
+                    m.3 = metrics.underline_thickness * size;
                     got_fm = true;
                 }
                 for cl in run.clusters() {
                     // Leaders are drawn at the requested font's widths when a stand-in has them.
                     let ch = PROBE[cl.text_range().start..].chars().next().unwrap_or('.');
-                    let adv = crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).map_or(cl.advance(), |em| em * st.size);
+                    let adv = crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch).map_or(cl.advance(), |em| em / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)) * st.size);
                     if adv > 0.1 {
                         match cl.text_range().start {
                             0 => leader_adv[0] = adv,
@@ -2548,15 +2580,27 @@ impl Shaper {
     }
 }
 
-/// The ligatures of a stand-in for a font with other widths aren't as wide as that font's.
+/// Whether text in `st` is drawn with ligatures: those of a stand-in aren't as wide as its font's,
+/// unless it's made to be.
 fn uses_ligatures(st: &DrawStyle) -> bool {
-    st.ligatures && st.metrics.is_none()
+    let own = |key| crate::word_fonts::key(key).is_some() && (st.family.eq_ignore_ascii_case(key) || crate::fonts::twin(st.family) == Some(key));
+    st.ligatures && st.metrics.is_none_or(own)
 }
 
-/// The kerning between `letter` and the text after it (em) in the font a stand-in is drawn for.
-fn kern_after(st: &DrawStyle, letter: &str, after: &str) -> f32 {
-    match (letter.chars().next(), after.chars().next()) {
-        (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b),
+/// Whether text in `a` and `b` is set in the same letters, however they're colored or lined.
+fn same_font(a: &DrawStyle, b: &DrawStyle) -> bool {
+    let of = |s: &DrawStyle| (s.family, s.metrics, s.bold, s.italic, s.leans, s.kern, s.size.to_bits(), s.letter_spacing.to_bits(), s.scale_x.to_bits());
+    of(a) == of(b)
+}
+
+/// The kerning between the letter at `r` in `text` and the one after it (em) in `st`'s font.
+fn kern_after(st: &DrawStyle, text: &str, r: std::ops::Range<usize>) -> f32 {
+    match (text[r.clone()].chars().next(), text[r.end..].chars().next()) {
+        _ if st.ligatures && st.metrics.is_some_and(crate::font_kerns::is_old) => 0.0,
+        // (Not inside a ligature.)
+        _ if st.metrics.is_some_and(|key| st.ligatures && crate::ligatures::wider(key, st.bold, st.italic, text, r.start).is_none()) => 0.0,
+        // (Before what a stand-in is condensed by.)
+        (Some(a), Some(b)) if st.kern => crate::font_kerns::pair(st.metrics, st.bold, st.italic, a, b) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)),
         _ => 0.0,
     }
 }
@@ -2591,13 +2635,13 @@ fn style_features(st: &DrawStyle) -> parley::FontFeatures<'static> {
     if st.metrics.is_some_and(crate::metric_override::is_proportional) {
         return parley::FontFeatures::Source("\"palt\" 1, \"kern\" 0, \"liga\" 0, \"clig\" 0".into());
     }
-    word_features(st.kern, uses_ligatures(st))
+    word_features(st.kern && !st.metrics.is_some_and(crate::font_kerns::known), uses_ligatures(st))
 }
 
 /// Arabic isn't written without its ligatures (lam and alef: older versions of Courier New have more
 /// than Word's, measured in Word).
 fn complex_ligatures(b: &mut parley::RangedBuilder<'_, u16>, text: &str, range: std::ops::Range<usize>, st: &DrawStyle) {
-    let few = st.metrics.unwrap_or(st.family).eq_ignore_ascii_case("courier new");
+    let few = st.font_name() == "courier new";
     for (at, part) in text[range.clone()].match_indices(is_complex_script) {
         let at = range.start + at;
         let alef = |c| matches!(c, 'ا' | 'أ' | 'إ' | 'آ');
@@ -2675,8 +2719,44 @@ fn is_quran_mark(c: char) -> bool {
 const COMMA_BELOW: [char; 4] = ['Ș', 'ș', 'Ț', 'ț'];
 
 impl DrawStyle {
+    /// How wide the letter at `at` in `text` is by itself in Word's font (`font_name`), without kerning
+    /// or ligatures, in 2048ths of an em, or `None` if that isn't measured and the font drawn decides.
+    /// With `glyph_runs`, whose advances have both, it's what placing letters on a printer's grid
+    /// needs: `quire_place::linear_advance` makes it the width at an em in dots.
+    pub fn own_width(&self, text: &str, at: std::ops::Range<usize>) -> Option<i32> {
+        let plain = DrawStyle { ligatures: false, ..self.clone() };
+        let (em, _) = own_advance(&plain, text, &at)?;
+        let condensed = self.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, self.family));
+        Some((em * condensed * 2048.0).round() as i32)
+    }
+
+    /// Whether it's drawn in a symbol font itself, not a stand-in with the characters its signs are like.
+    fn in_symbol_font(&self) -> bool {
+        self.metrics.is_some_and(|key| self.family.eq_ignore_ascii_case(key) && quire_model::symbols::is_symbol_font(key))
+    }
+
+    /// `drawn`, for a renderer that needn't know which bytes are whose.
+    pub fn on_screen<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        let mut text = self.drawn(text);
+        if text.contains(FILLER) {
+            text = text.replace(FILLER, "").into();
+        }
+        text
+    }
+
     /// What `text` is drawn as: with the letters its font has, each as many bytes long.
     pub fn drawn<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.in_symbol_font() && !text.is_ascii() {
+            let mut out = String::with_capacity(text.len());
+            for c in text.chars() {
+                let (end, own) = (out.len() + c.len_utf8(), quire_model::symbols::unicode_to_symbol(self.family, c));
+                // (Its signs can be given by their bare codes too.)
+                let bare = own.and_then(|own| char::from_u32(own as u32 & 0xFF));
+                out.push(own.filter(|own| own.len_utf8() <= c.len_utf8()).or(bare).unwrap_or(c));
+                out.extend(std::iter::repeat_n(FILLER, end - out.len()));
+            }
+            return out.into();
+        }
         if !(self.cedillas && text.contains(COMMA_BELOW) || self.plain_marks && text.contains(is_quran_mark)) {
             return text.into();
         }
@@ -2709,20 +2789,19 @@ fn private_boxes(s: &mut String, st: &DrawStyle) {
     }
 }
 
-// Older installed faces can lack symbols present in Word's version.
-fn math_face(st: &DrawStyle) -> Option<&'static str> {
-    st.metrics.or(match st.family {
-        "Times New Roman" | "Liberation Serif" => Some("times new roman"),
-        "Verdana" => Some("verdana"),
-        _ => None,
-    })
-}
-
 /// The advance (em) the requested font has for the text at `r`, if a stand-in is drawn at its widths,
 /// and whether it's half of an Arabic pair drawn as one glyph.
 fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option<(f32, bool)> {
     if let Some(key) = arabic_font(st)
         && let Some(own) = crate::arabic_fonts::advance(key, st.bold, text, r.clone())
+    {
+        return Some(own);
+    }
+    // (Calibri's letters also change with those near them: only its own file has all their widths.)
+    if let Some(key) = st.metrics
+        && !(key.starts_with("calibri") && st.family.starts_with("Calibri"))
+        && !st.leans
+        && let Some(own) = crate::arabic_forms::advance(key, st.bold, text, r.clone())
     {
         return Some(own);
     }
@@ -2733,13 +2812,19 @@ fn own_advance(st: &DrawStyle, text: &str, r: &std::ops::Range<usize>) -> Option
     if !chars.all(|c| matches!(c, '\u{0300}'..='\u{036f}')) {
         return None;
     }
-    if matches!(ch, '⅐'..='⅒') {
-        return Some((crate::text_math::early_fraction(st.metrics.unwrap_or(st.family), st.bold, st.italic, ch)?, false));
-    }
-    if st.metrics.is_none() && crate::text_math::applies(ch) {
-        return Some((crate::text_math::advance(math_face(st)?, st.bold, st.italic, ch)?, false));
-    }
-    Some((crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)?, false))
+    let em = if matches!(ch, '⅐'..='⅒') {
+        crate::text_math::early_fraction(st.font_name(), st.bold, st.italic, ch)
+    } else {
+        crate::metric_override::advance_override(st.metrics, st.bold, st.italic, ch)
+    };
+    let joined = st.metrics.filter(|_| st.ligatures).and_then(|key| crate::ligatures::wider(key, st.bold, st.italic, text, r.start)).unwrap_or(0.0);
+    // (Before what a stand-in is condensed by.)
+    Some(((em? + joined) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)), false))
+}
+
+/// The advance of a letter from yet another font: not condensed, as a stand-in's own are.
+fn borrowed_advance(st: &DrawStyle, advance: f32) -> f32 {
+    (advance - st.letter_spacing) / st.metrics.map_or(1.0, |key| crate::metric_override::condensed(key, st.family)) + st.letter_spacing
 }
 
 /// `r` widened to end on a character boundary of `text` (a non-breaking hyphen's hyphen).
@@ -3204,7 +3289,7 @@ fn has_own_symbols(st: &DrawStyle) -> bool {
 /// Whether `st` is in Calibri or Verdana, which have their own punctuation and currency signs, and take
 /// the signs they lack from Arial instead of Times New Roman (measured in Word).
 fn is_sans(st: &DrawStyle) -> bool {
-    matches!(st.family, "Calibri" | "Carlito" | "Verdana") || matches!(st.metrics, Some("calibri" | "verdana"))
+    matches!(st.font_name(), "calibri" | "verdana")
 }
 
 /// Whether Word draws `ch` from Times New Roman in fonts without it: Georgia and embedded ones

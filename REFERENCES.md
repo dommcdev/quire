@@ -14,7 +14,7 @@ Use [PLAN.md](PLAN.md) for decisions and [TODO.md](TODO.md) for the current queu
 | What should the font provide? | [OpenType specification](https://learn.microsoft.com/en-us/typography/opentype/spec/): `cmap`, `hmtx`, `OS/2`, `hhea`, `VDMX`, `GPOS`, `GSUB` and `MATH`. See [UAX #14](https://www.unicode.org/reports/tr14/) for line breaking, [UAX #9](https://www.unicode.org/reports/tr9/) for bidi and [UTN #28](https://www.unicode.org/notes/tn28/) for UnicodeMath. |
 | How can we query Word? | [Range.Information](https://learn.microsoft.com/en-us/office/vba/api/word.range.information) and [ExportAsFixedFormat](https://learn.microsoft.com/en-us/office/vba/api/word.document.exportasfixedformat). Word COM requires an interactive Windows session. |
 
-`tools/gen-presets.py` consumes `presetShapeDefinitions.xml`. The ECMA download also contains `presetTextWarpDefinitions.xml`. See `tools/gen-metric-tables.py` and `tools/gen-math-metrics.py` for font data. Keep source fonts out of the repo unless redistribution is permitted.
+`tools/gen-presets.py` consumes `presetShapeDefinitions.xml`. The ECMA download also contains `presetTextWarpDefinitions.xml`. `tools/gen-word-fonts.py` makes the font data from Word's own files, and `tools/gen-metric-tables.py` and `tools/gen-math-metrics.py` the rest. Keep source fonts out of the repo unless redistribution is permitted.
 
 ## Source map
 

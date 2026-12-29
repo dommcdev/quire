@@ -1,7 +1,7 @@
 //! Latin pair adjustments for text set in a stand-in, from the requested fonts' GPOS kern
 //! lookups (or legacy kern tables for Garamond and Franklin Gothic Medium).
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 /// Four lines a face: `name|face` (regular, bold, italic, bold italic), the letters kerned alike as
 /// the first of a pair, those alike as the second (each a tab apart), and for each first group two
@@ -15,43 +15,47 @@ struct Face {
     pairs: &'static [u8],
 }
 
-static FACES: LazyLock<HashMap<(&'static str, u8), Face>> = LazyLock::new(|| {
+type Lines = [&'static str; 3];
+
+static FACES: LazyLock<HashMap<(&'static str, u8), (Lines, OnceLock<Face>)>> = LazyLock::new(|| {
     let lines: Vec<&'static str> = TABLE.lines().collect();
-    let groups = |line: &'static str| {
-        line.split('\t')
-            .enumerate()
-            .flat_map(|(i, g)| g.chars().map(move |c| (c, i)))
-            .collect()
+    let face = |l: &[&'static str]| {
+        let (name, index) = l[0].split_once('|').unwrap();
+        ((name, index.parse().unwrap()), ([l[1], l[2], l[3]], OnceLock::new()))
     };
-    let face = |l: &[&'static str]| Face {
-        first: groups(l[1]),
-        second: groups(l[2]),
-        seconds: l[2].split('\t').count(),
-        pairs: l[3].as_bytes(),
-    };
-    lines
-        .chunks_exact(4)
-        .map(|l| {
-            let (name, index) = l[0].split_once('|').unwrap();
-            ((name, index.parse().unwrap()), face(l))
-        })
-        .collect()
+    lines.chunks_exact(4).map(face).collect()
 });
+
+fn decode(l: &Lines) -> Face {
+    let groups = |line: &'static str| line.split('\t').enumerate().flat_map(|(i, g)| g.chars().map(move |c| (c, i))).collect();
+    Face { first: groups(l[0]), second: groups(l[1]), seconds: l[1].split('\t').count(), pairs: l[2].as_bytes() }
+}
+
+/// Whether the kerning of the font of this key is known, so the font drawn mustn't add its own.
+pub(crate) fn known(key: &str) -> bool {
+    crate::word_fonts::key(key).is_some() || FACES.keys().any(|f| f.0 == key)
+}
+
+/// Whether the font of this key has only an old `kern` table, which Word leaves alone where ligatures
+/// are on (measured in Word for Tahoma).
+pub(crate) fn is_old(key: &str) -> bool {
+    matches!(key, "tahoma" | "arial narrow" | "century" | "garamond" | "segoe ui symbol") || key.starts_with("microsoft yahei")
+}
 
 /// How much further `b` is from an `a` before it (em) in the font of this key.
 pub(crate) fn pair(key: Option<&str>, bold: bool, italic: bool, a: char, b: char) -> f32 {
     let Some(name) = key else { return 0.0 };
-    // All four Palatino faces share pairs. Word leaves Segoe UI italics unkerned
-    // despite their legacy kern tables, so a missing face must not inherit regular pairs.
-    let index = match name {
-        "aptos display" | "palatino linotype" => 0,
-        "calibri light" | "franklin gothic medium" => 2 * italic as u8,
-        "garamond" if bold => 1,
-        _ => bold as u8 + 2 * italic as u8,
-    };
-    let Some(f) = FACES.get(&(name, index)) else {
+    // Faces Word makes itself are kerned as the one they're made from. (It leaves Segoe UI's italics
+    // unkerned despite their pairs, so a missing face mustn't take the regular one's.)
+    let index = bold as u8 + 2 * italic as u8;
+    let index = crate::word_fonts::made_from(name, bold, italic).unwrap_or(match name {
+        "franklin gothic medium" => 2 * italic as u8,
+        _ => index,
+    });
+    let Some((lines, face)) = FACES.get(&(name, index)) else {
         return 0.0;
     };
+    let f = face.get_or_init(|| decode(lines));
     let amount = || {
         let at = 2 * (f.first.get(&a)? * f.seconds + f.second.get(&b)?);
         let digit = |at: usize| crate::office_fonts::digit(f.pairs[at]) as f32;

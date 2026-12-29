@@ -1,33 +1,4 @@
-//! The widths of Arabic letters that Word's Arial and Times New Roman have and older versions of them,
-//! which may be installed here, lack: those of Pashto, Urdu and others.
-
-use std::sync::OnceLock;
-
-/// Each letter's code point, and its advances in 2048ths of an em alone, final, initial and medial, in
-/// Arial, bold Arial, Times New Roman and its bold (measured in Word's PDFs).
-const WIDTHS: &str = include_str!("arabic_widths.txt");
-
-/// The advance (em) of the letter at `at` in `text`, as its neighbours join it.
-pub(crate) fn advance(times: bool, bold: bool, text: &str, at: usize) -> Option<f32> {
-    static TABLE: OnceLock<Vec<(u32, [u16; 16])>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        let line = |l: &str| {
-            let (c, w) = l.split_once(' ')?;
-            let mut widths = [0; 16];
-            for (to, w) in widths.iter_mut().zip(w.split(' ')) {
-                *to = w.parse().ok()?;
-            }
-            Some((u32::from_str_radix(c, 16).ok()?, widths))
-        };
-        WIDTHS.lines().filter_map(line).collect()
-    });
-    let ch = text[at..].chars().next()?;
-    let row = table.binary_search_by_key(&(ch as u32), |r| r.0).ok()?;
-    let before = text[..at].chars().rev().find(|&c| !is_mark(c)).is_some_and(joins_next);
-    let after = joins_next(ch) && text[at + ch.len_utf8()..].chars().find(|&c| !is_mark(c)).is_some_and(joins);
-    let form = (joins(ch) && before) as usize + 2 * after as usize;
-    Some(table[row].1[8 * times as usize + 4 * bold as usize + form] as f32 / 2048.0)
-}
+//! How Arabic letters join, and which are one glyph.
 
 pub(crate) fn is_mark(c: char) -> bool {
     matches!(c, '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{6d6}'..='\u{6dc}' | '\u{6df}'..='\u{6e4}' | '\u{6e7}' | '\u{6e8}' | '\u{6ea}'..='\u{6ed}')
@@ -44,15 +15,36 @@ pub(crate) fn joins_next(c: char) -> bool {
     joins(c) && !only_before
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_letter_has_the_width_of_its_form() {
-        // Teh with ring alone, after a letter that joins it, before one, and between two.
-        let forms: Vec<f32> = ["\u{67c}", "ب\u{67c}", "\u{67c}ب", "ب\u{64e}\u{67c}ب"].iter().map(|t| super::advance(false, false, t, t.find('\u{67c}').unwrap()).unwrap() * 2048.0).collect();
-        assert_eq!(forms, [1460.0, 1460.0, 500.0, 500.0]);
-        // Alef joins only the letter before it.
-        assert_eq!(super::advance(false, false, "ا\u{67c}", 2), super::advance(false, false, "\u{67c}", 0));
-        assert_eq!(super::advance(false, false, "ب", 0), None);
+/// Whether the letter `c` at `start` in `text` is part of لله, which Word sets as one glyph, together
+/// with a separate alef before it in الله: how many letters that has, and whether it has the alef.
+pub(crate) fn allah(text: &str, start: usize, c: char) -> Option<(usize, bool)> {
+    if !matches!(c, 'ا' | 'ل' | 'ه') {
+        return None;
     }
+    // Where in the word `c` can be, as letters before it.
+    let places: &[usize] = match c {
+        'ا' => &[0],
+        'ل' => &[0, 1],
+        _ => &[2],
+    };
+    let letters = if c == 'ا' { "الله" } else { "لله" };
+    places.iter().find_map(|&back| {
+        let mut before = text[..start].char_indices().rev().filter(|&(_, c)| !is_mark(c));
+        let first = (0..back).try_fold(start, |_, _| before.next().map(|(i, _)| i))?;
+        let mut tail = text[first..].chars().filter(|&c| !is_mark(c));
+        if !letters.chars().all(|c| tail.next() == Some(c)) || tail.next().is_some_and(joins) {
+            return None;
+        }
+        let prev = before.next();
+        if prev.is_some_and(|(_, c)| joins_next(c)) {
+            return None;
+        }
+        // A mark between the letters leaves the alef separate.
+        let whole = match prev {
+            _ if c == 'ا' => text[first..].starts_with("الله"),
+            Some((i, 'ا')) => !before.next().is_some_and(|(_, c)| joins_next(c)) && text[i..].starts_with("الله"),
+            _ => false,
+        };
+        if c == 'ا' && !whole { None } else { Some((if whole { 4 } else { 3 }, whole)) }
+    })
 }

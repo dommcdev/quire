@@ -73,12 +73,7 @@ pub(crate) fn early_fraction(key: &str, bold: bool, italic: bool, c: char) -> Op
         "dubai" => 1106,
         _ => return None,
     };
-    let scale = if key == "arial narrow" {
-        crate::metric_override::NARROW
-    } else {
-        1.0
-    };
-    Some(width as f32 / (2048.0 * scale))
+    Some(width as f32 / 2048.0)
 }
 
 pub(crate) fn applies(c: char) -> bool {
@@ -118,10 +113,5 @@ pub(crate) fn advance(key: &str, bold: bool, italic: bool, c: char) -> Option<f3
     }
     let (_, width) = face(key, bold, italic)?.split_once(c)?;
     let width = width.split_ascii_whitespace().next()?.parse::<u16>().ok()?;
-    let scale = if key == "arial narrow" {
-        crate::metric_override::NARROW
-    } else {
-        1.0
-    };
-    Some(width as f32 / (2048.0 * scale))
+    Some(width as f32 / 2048.0)
 }

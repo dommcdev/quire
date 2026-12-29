@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates crates/quire-layout/src/metric_tables.rs: advance widths and Word line heights of
-fonts documents ask for but Linux rarely has, so their stand-ins lay out at the real widths.
+fonts whose files `gen-word-fonts.py` doesn't have, so their stand-ins lay out at the real widths.
 
 Usage (fontTools needed, e.g. `uv run --with fonttools tools/gen-metric-tables.py DIR`): DIR holds
 the real font files (from a Windows machine's C:\\Windows\\Fonts); only metrics are kept.
@@ -11,29 +11,11 @@ from fontTools.ttLib import TTFont
 
 # key (lowercase family as documents name it): regular, bold, italic, bold italic files.
 FONTS = {
-    "calibri light": ["calibril.ttf", None, "calibrili.ttf", None],
     "segoe ui": ["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"],
-    "century gothic": ["GOTHIC.TTF", "GOTHICB.TTF", "GOTHICI.TTF", "GOTHICBI.TTF"],
-    "garamond": ["GARA.TTF", "GARABD.TTF", "GARAIT.TTF", None],
-    "book antiqua": ["BKANT.TTF", None, None, None],
     "franklin gothic medium": ["framd.ttf", None, None, None],
     "lucida sans unicode": ["l_10646.ttf", None, None, None],
-    "aptos": ["aptos.ttf", None, None, None],
-    # MS Mincho isn't on every Windows; it shares MS Gothic's half- and full-width metrics.
-    "ms gothic": ["msgothic.ttc", None, None, None],
-    "ms mincho": ["msgothic.ttc", None, None, None],
-    "simsun": ["simsun.ttc", None, None, None],
-    "yu gothic": ["YuGothR.ttc", "YuGothB.ttc", None, None],
     "malgun gothic": ["malgun.ttf", "malgunbd.ttf", None, None],
-    "microsoft yahei": ["msyh.ttc", "msyhbd.ttc", None, None],
     "microsoft jhenghei": ["msjh.ttc", "msjhbd.ttc", None, None],
-    # Symbol fonts: their private-use glyphs are drawn by stand-ins, at these sizes.
-    "wingdings": ["wingding.ttf", None, None, None],
-    "wingdings 2": ["WINGDNG2.TTF", None, None, None],
-    "wingdings 3": ["WINGDNG3.TTF", None, None, None],
-    "symbol": ["symbol.ttf", None, None, None],
-    "webdings": ["webdings.ttf", None, None, None],
-    "segoe ui symbol": ["seguisym.ttf", None, None, None],
 }
 RANGES = [
     (0x20, 0x24F),

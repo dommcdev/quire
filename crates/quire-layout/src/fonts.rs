@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use parley::fontique::{Blob, Collection, FamilyId, FontInfoOverride};
 use parley::{FontContext, FontData};
 use rustc_hash::{FxHashMap, FxHasher};
+use skrifa::MetadataProvider;
 use skrifa::raw::TableProvider;
 use std::hash::{Hash, Hasher};
 
@@ -93,8 +94,6 @@ pub struct FontSystem {
     own: Option<Collection>,
     /// The families checked for having Arabic letters, and whether they do.
     arabic: FxHashMap<&'static str, bool>,
-    /// The family last checked for having Arial's letters, and whether it does.
-    arial: Option<(&'static str, bool)>,
     /// Whether families lack letters they were checked for.
     lacking: Vec<(&'static str, char, bool)>,
     pub default_sans: &'static str,
@@ -122,7 +121,6 @@ impl FontSystem {
             embedded: Vec::new(),
             own: None,
             arabic: FxHashMap::default(),
-            arial: None,
             lacking: Vec::new(),
             default_sans: "sans-serif",
             default_serif: "serif",
@@ -178,9 +176,10 @@ impl FontSystem {
     pub fn word_has(&self, name: &str) -> bool {
         let lower = name.trim().to_ascii_lowercase();
         SUBSTITUTES.iter().any(|(n, _)| *n == lower)
+            || lower == "aptos display"
             || crate::metric_tables::KEYS.contains(&lower.as_str())
             || crate::windows_tables::KEYS.contains(&lower.as_str())
-            || crate::metric_override::key_for(&lower, "").is_some() && !quire_model::fonts::downloaded(&lower)
+            || crate::metric_override::key_for(&lower).is_some() && !quire_model::fonts::downloaded(&lower)
     }
 
     pub fn resolve(&mut self, name: &str) -> &'static str {
@@ -193,7 +192,7 @@ impl FontSystem {
             self.default_sans
         } else if let Some((_, subs)) = SUBSTITUTES.iter().find(|(n, _)| *n == lower) {
             // Prefer the real font when installed.
-            if self.is_installed(name) {
+            if self.own_faces(name) || self.is_installed(name) {
                 intern(name)
             } else {
                 self.first_installed(subs)
@@ -202,6 +201,8 @@ impl FontSystem {
                         _ => self.generic_for(&lower),
                     })
             }
+        } else if self.own_faces(name) {
+            intern(name)
         } else if let Some(id) = self.family_id(name) {
             // Fontique indexes some named weights as aliases of the entire
             // family. Use its canonical name so we can select the weight
@@ -219,33 +220,49 @@ impl FontSystem {
         r
     }
 
+    /// Has the faces of `name` as a family of their own when they're installed as part of a larger one
+    /// (Arial Narrow's in Arial, Aptos Display's in Aptos), where weight and slant alone don't find
+    /// them. `false` if there are none.
+    fn own_faces(&mut self, name: &str) -> bool {
+        let Some(family) = self.fcx.collection.family_by_name(name) else { return false };
+        if family.name().eq_ignore_ascii_case(name) {
+            return false;
+        }
+        let named = |blob: &Blob<u8>, index| {
+            let font = skrifa::FontRef::from_index(blob.data(), index).ok()?;
+            let mut names = font.localized_strings(skrifa::string::StringId::FAMILY_NAME);
+            names.any(|n| n.to_string().eq_ignore_ascii_case(name)).then_some(())
+        };
+        let faces: Vec<Blob<u8>> = family.fonts().iter().filter_map(|f| {
+            let blob = f.load(Some(&mut self.fcx.source_cache))?;
+            named(&blob, f.index()).map(|()| blob)
+        }).collect();
+        // (A family of one name throughout, called by another of its names, is all of it.)
+        if faces.len() == family.fonts().len() {
+            return false;
+        }
+        for blob in &faces {
+            let own = FontInfoOverride { family_name: Some(name), ..Default::default() };
+            self.fcx.collection.register_fonts(blob.clone(), Some(own));
+        }
+        !faces.is_empty()
+    }
+
     pub(crate) fn resolve_for_shaping(&mut self, name: &str) -> (&'static str, f32) {
         let family = self.resolve(name);
-        // Arial Narrow's Latin advances are about 82% of Arial's, at the same line height.
-        // Condense the Arial substitute only when neither native narrow face is installed.
-        let scale = if name.trim().eq_ignore_ascii_case("Arial Narrow")
-            && !family.eq_ignore_ascii_case("Arial Narrow")
-            && !family.eq_ignore_ascii_case("Liberation Sans Narrow")
-        {
-            crate::metric_override::NARROW
-        } else {
-            1.0
-        };
+        // Arial stands in for Arial Narrow condensed: its letters are the same at about 82%.
+        let scale = if name.trim().eq_ignore_ascii_case("Arial Narrow") { crate::metric_override::condensed("arial narrow", family) } else { 1.0 };
         (family, scale)
     }
 
-    /// The font whose metrics text in `name` takes, when `family` stands in for it. Arial Narrow's go
-    /// with Arial's letters only.
+    /// The font text in `name` is laid out as, if it's a measured one: that one, or the one that
+    /// `family`, drawn for it, has the widths of.
     pub(crate) fn metrics_key(&mut self, name: &str, family: &'static str) -> Option<&'static str> {
-        crate::metric_override::key_for(name, family).filter(|k| *k != "arial narrow" || self.like_arial(family))
+        crate::metric_override::key_for(name).or_else(|| twin(family))
     }
 
-    /// The font for Arabic letters in `family`: Arial, if that has none (measured in Word).
-    pub(crate) fn for_arabic(&mut self, family: &'static str) -> &'static str {
-        if self.has_arabic(family) || !self.has_arabic("Arial") { family } else { "Arial" }
-    }
-
-    fn has_arabic(&mut self, family: &'static str) -> bool {
+    /// Whether `family` has Arabic letters.
+    pub(crate) fn has_arabic(&mut self, family: &'static str) -> bool {
         if let Some(&has) = self.arabic.get(family) {
             return has;
         }
@@ -257,24 +274,6 @@ impl FontSystem {
         });
         self.arabic.insert(family, has);
         has
-    }
-
-    /// Whether the letters of `family` are as wide as Arial's.
-    pub(crate) fn like_arial(&mut self, family: &'static str) -> bool {
-        if let Some((_, like)) = self.arial.filter(|a| a.0 == family) {
-            return like;
-        }
-        let like = (|| {
-            let info = self.fcx.collection.family_by_name(family)?;
-            let font = info.default_font()?;
-            let blob = font.load(Some(&mut self.fcx.source_cache))?;
-            let f = skrifa::FontRef::from_index(blob.data(), font.index()).ok()?;
-            let n = f.cmap().ok()?.map_codepoint('n')?;
-            let em = f.hmtx().ok()?.advance(n)? as f32 / f.head().ok()?.units_per_em() as f32;
-            Some((em - 1139.0 / 2048.0).abs() < 0.002)
-        })() == Some(true);
-        self.arial = Some((family, like));
-        like
     }
 
     /// Whether `family` is installed but has no `letter`.
@@ -318,18 +317,6 @@ impl FontSystem {
         v
     }
 
-    /// Whether `family` is an older Arial or Times New Roman without the Arabic letter `ch`: Word's have
-    /// them all, those of Pashto and Urdu too.
-    pub(crate) fn lacks_arabic(&mut self, family: &'static str, ch: char) -> bool {
-        matches!(ch, '\u{600}'..='\u{6ff}') && matches!(family, "Arial" | "Times New Roman") && self.lacks(family, ch)
-    }
-
-    /// The width (em) Word's font has for the letter at `at` in `text` when `family` lacks it.
-    pub(crate) fn lacked_advance(&mut self, family: &'static str, bold: bool, text: &str, at: usize) -> Option<f32> {
-        let ch = text[at..].chars().next()?;
-        self.lacks_arabic(family, ch).then(|| crate::arabic_widths::advance(family != "Arial", bold, text, at)).flatten()
-    }
-
     /// Those of an installed family's regular face.
     pub(crate) fn family_metrics(&mut self, family: &'static str) -> Option<LineMetrics> {
         let font = self.fcx.collection.family_by_name(family)?.default_font()?.clone();
@@ -343,7 +330,7 @@ impl FontSystem {
         if let Some(m) = self.metrics.get(&key) {
             return *m;
         }
-        let m = compute_metrics(font.data.data(), font.index).unwrap_or(LineMetrics::FALLBACK);
+        let m = skrifa::FontRef::from_index(font.data.data(), font.index).ok().and_then(|f| LineMetrics::of(&f)).unwrap_or(LineMetrics::FALLBACK);
         self.metrics.insert(key, m);
         m
     }
@@ -377,10 +364,21 @@ impl FontSystem {
         }
         self.resolved.clear();
         self.arabic.clear();
-        self.arial = None;
         self.lacking.clear();
         true
     }
+}
+
+/// The font of Word's that `family`, made to stand in for it, has the widths of.
+pub(crate) fn twin(family: &str) -> Option<&'static str> {
+    Some(match family {
+        "Liberation Sans" | "Arimo" => "arial",
+        "Liberation Serif" | "Tinos" => "times new roman",
+        "Liberation Mono" | "Cousine" => "courier new",
+        "Carlito" => "calibri",
+        "Caladea" => "cambria",
+        _ => return None,
+    })
 }
 
 /// A lower-case Word face name which adds a weight to the installed family.
@@ -402,8 +400,9 @@ pub(crate) fn named_weight(name: &str, family: &str) -> Option<f32> {
     })
 }
 
-fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
-    let f = skrifa::FontRef::from_index(data, index).ok()?;
+impl LineMetrics {
+/// Those of a font file.
+pub(crate) fn of(f: &skrifa::FontRef) -> Option<LineMetrics> {
     let upem = f.head().ok()?.units_per_em() as f32;
     let hhea = f.hhea().ok()?;
     let (h_asc, h_desc, h_gap) = (
@@ -444,9 +443,11 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
             .and_then(|o| o.ul_code_page_range_1())
             .is_some_and(|r| r & (0x1F << 17) != 0)
     {
+        // (In whole units of the font.)
         let win = base_asc + base_desc;
-        total = win * 1.3;
-        base_desc += win * 0.15;
+        let extra = (win * 0.15).round();
+        total = win + 2.0 * extra;
+        base_desc += extra;
     }
     let (css_asc, css_desc) = match &os2 {
         Some(o) if use_typo => (o.s_typo_ascender() as f32, -(o.s_typo_descender() as f32)),
@@ -478,4 +479,5 @@ fn compute_metrics(data: &[u8], index: u32) -> Option<LineMetrics> {
         bare_ascent: base_asc / upem,
         avg_width: os2.as_ref().map_or(0.44, |o| o.x_avg_char_width() as f32 / upem),
     })
+}
 }
