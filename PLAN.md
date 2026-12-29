@@ -47,6 +47,8 @@ Count what real documents use before studying how Word draws it.
 
 **Done when** a ranked feature list exists, with every common feature marked measured, partly measured or unknown.
 
+**Result, 28 December 2026:** [docs/features.md](docs/features.md). The common set is 156 features: 36 measured, 116 partly measured, 4 unknown. None is confirmed exact.
+
 ### 2. Go back and lay the foundation
 
 Pause new layout rules and get the parts everything else depends on right. This phase is for research, tooling and design, not for raising the match count.
@@ -63,7 +65,7 @@ Pause new layout rules and get the parts everything else depends on right. This 
 
 ### 3. Measure and implement
 
-Work through the common set from the bottom up: characters, lines, paragraphs, lists, tables, images, headers and footers, pages. For each feature:
+Work through the [common set](docs/features.md) from the bottom up: characters, lines, paragraphs, lists, tables, images, headers and footers, pages. For each feature:
 
 1. Decide which questions need answers and design experiments for them.
 2. Measure Word. Vary one property, then the combinations that occur in real documents.
