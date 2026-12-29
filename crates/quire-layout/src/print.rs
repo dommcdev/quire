@@ -2,14 +2,15 @@
 //! (`quire_place`, `docs/research/word-text.md`). Layout never depends on this.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use quire_model::*;
 use quire_place::{Align as Side, Glyph, Line, dots, from_points, hinted, marks};
 use rustc_hash::FxHashMap;
 
-use crate::para::ParaLayout;
+use crate::para::{Frag, ParaLayout};
 use crate::shape::{DrawStyle, Kind, Relief};
-use crate::{GlyphFont, ParaPlace};
+use crate::{GlyphFont, GlyphRunOut, ParaPlace};
 
 /// Whether `c` is a letter or sign of the scripts whose places have been measured.
 fn measured(c: char) -> bool {
@@ -65,7 +66,7 @@ impl DrawStyle {
     }
 
     /// The printed advances of `text` standing by itself, whose letters have these widths in layout.
-    pub fn printed_advances(&self, text: &str, letters: &[(Range<usize>, f32)]) -> Option<Vec<i32>> {
+    fn printed_advances(&self, text: &str, letters: &[(Range<usize>, f32)]) -> Option<Vec<i32>> {
         if !self.prints(text) {
             return None;
         }
@@ -73,6 +74,26 @@ impl DrawStyle {
         let mut out = Vec::new();
         quire_place::place_after_tab(&glyphs, 0.0, Side::Left, &mut out);
         Some(out)
+    }
+
+    /// Whether its underline is drawn at the measured place: a plain one of letters on the line.
+    pub fn bar_lined(&self) -> bool {
+        matches!(self.underline, Underline::Single | Underline::Double | Underline::Words) && self.shift == 0.0
+    }
+
+    /// The printed advances of `text` standing by itself, shaped as `runs`; each is `step` dots if given.
+    pub fn alone(&self, text: &str, runs: &[GlyphRunOut], step: Option<i32>) -> Option<Vec<i32>> {
+        let [run] = runs else { return None };
+        let plain = run.skew == 0.0 && run.squeeze == 1.0 && run.glyphs.iter().all(|g| g.2 == 0.0 && g.3 > 0.0);
+        if !plain || run.glyphs.len() != text.chars().count() && !self.ligatures {
+            return None;
+        }
+        let widths: Vec<_> = run.glyphs.iter().map(|g| (g.4.clone(), g.3)).collect();
+        let mut advances = self.printed_advances(text, &widths)?;
+        if let Some(step) = step {
+            advances.fill(step);
+        }
+        Some(advances)
     }
 
     /// Whether `text` standing by itself is printed by the measured rules.
@@ -114,7 +135,7 @@ impl DrawStyle {
     }
 }
 
-/// A glyph on a line, `x` dots from the page's left edge.
+/// A glyph on a line, `x` dots from the text's left edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintedGlyph {
     /// The first of its clusters, or the number of clusters for the hyphen at a line's end.
@@ -130,7 +151,7 @@ pub struct PrintedGlyph {
 #[derive(Clone, Debug, Default)]
 pub struct PrintedLine {
     pub first: usize,
-    /// Where each cluster starts and ends, in dots from the page's left edge, also of what isn't text
+    /// Where each cluster starts and ends, in dots from the text's left edge, also of what isn't text
     /// or not printed by the measured rules.
     pub edges: Vec<[i32; 2]>,
     /// Whether each cluster is printed by them. The others are drawn as laid out.
@@ -144,9 +165,159 @@ impl PrintedLine {
     }
 }
 
+/// A paragraph's lines as printed, for those asked for.
+pub(crate) type PrintedLines = OnceLock<Box<[OnceLock<PrintedLine>]>>;
+
+/// A bar under, through or behind letters: its left, right, top and bottom on the page, in dots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub edges: [i32; 4],
+    pub color: Rgb,
+}
+
+/// The runs of clusters from `from` to `end` that have the same `look`, for those that have one.
+fn alike<T: PartialEq>(from: usize, end: usize, look: impl Fn(usize) -> Option<T>) -> Vec<(Range<usize>, T)> {
+    let mut out: Vec<(Range<usize>, T)> = Vec::new();
+    for k in from..end {
+        let Some(l) = look(k) else { continue };
+        match out.last_mut() {
+            Some((r, o)) if r.end == k && *o == l => r.end = k + 1,
+            _ => out.push((k..k + 1, l)),
+        }
+    }
+    out
+}
+
+/// The same `x` in points.
+pub fn dots_to_points(x: i32) -> f32 {
+    (f64::from(x) * quire_place::DOT) as f32
+}
+
+impl ParaLayout {
+    /// Line `li` as printed. It's kept: the screen asks again and again.
+    pub fn printed(&self, li: usize) -> &PrintedLine {
+        let lines = self.printed.get_or_init(|| self.lines.iter().map(|_| OnceLock::new()).collect());
+        lines[li].get_or_init(|| Printer::new(self).line(li))
+    }
+
+    /// The clusters of a fragment.
+    pub fn clusters_of(&self, f: &Frag) -> Range<usize> {
+        let at = |byte: u32| self.shaped.clusters.partition_point(|c| c.start < byte);
+        at(f.bytes.start)..at(f.bytes.end.max(f.bytes.start + 1))
+    }
+
+    /// The cluster after the last on line `li` that isn't a space or break ending it.
+    fn visible_end(&self, li: usize) -> usize {
+        let r = &self.lines[li].clusters;
+        r.clone().rev().find(|&k| matches!(self.shaped.clusters[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_))).map_or(r.start, |k| k + 1) as usize
+    }
+}
+
+/// Lines and highlights of what's printed on whole dots.
+impl ParaPlace {
+    /// The text's left edge, in dots.
+    pub fn edge(&self) -> i32 {
+        dots(from_points(self.x))
+    }
+
+    /// Where cluster `k` of line `li` starts and ends on the page, in points: where it's printed, or was
+    /// laid out if that isn't known or it's `turned`. What's between letters reaches to them.
+    pub fn span(&self, li: usize, k: usize, turned: bool) -> [f32; 2] {
+        let pl = &self.layout;
+        let own = [self.x + pl.xs[k], self.x + pl.xs[k] + pl.advs[k]];
+        if turned {
+            return own;
+        }
+        let line = pl.printed(li);
+        let i = k - line.first;
+        let edge = |x: i32| dots_to_points(self.edge() + x);
+        if line.placed[i] {
+            return line.edges[i].map(edge);
+        }
+        let meets = |a: usize| (pl.xs[a] + pl.advs[a] - pl.xs[a + 1]).abs() < 0.01;
+        let start = if i > 0 && line.placed[i - 1] && meets(k - 1) { edge(line.edges[i - 1][1]) } else { own[0] };
+        let end = if line.placed.get(i + 1) == Some(&true) && meets(k) { edge(line.edges[i + 1][0]) } else { own[1] };
+        [start, if pl.advs[k] == 0.0 { start } else { end }]
+    }
+
+    /// Which clusters of line `li` have their lines and highlights at the measured places: letters
+    /// that do, and the tabs between those whose lines go on under them.
+    pub fn marked(&self, li: usize, line: &PrintedLine) -> Vec<bool> {
+        let (pl, sh) = (&self.layout, &self.layout.shaped);
+        let mut marked = vec![false; line.placed.len()];
+        for f in pl.frags.iter().filter(|f| f.line as usize == li && f.rise == 0.0) {
+            let st = &sh.styles[f.style as usize];
+            if st.highlight.is_none() && st.underline == Underline::None && !st.strike && !st.dstrike {
+                continue;
+            }
+            let own = pl.clusters_of(f);
+            if (line.is_placed(own.clone()) || f.bytes.is_empty() && st.bar_lined() && st.printable()) && st.strike_bars().is_some() {
+                own.for_each(|k| marked[k - line.first] = true);
+            }
+        }
+        marked
+    }
+
+    fn bar(&self, line: &PrintedLine, r: &Range<usize>, top: i32, bottom: i32, color: Rgb) -> Bar {
+        let edge = self.edge();
+        Bar { edges: [edge + line.edges[r.start - line.first][0], edge + line.edges[r.end - 1 - line.first][1], top, bottom], color }
+    }
+
+    /// Highlights of the `marked` letters, which go behind the text.
+    pub fn highlights(&self, li: usize, line: &PrintedLine, marked: &[bool]) -> Vec<Bar> {
+        let sh = &self.layout.shaped;
+        let look = |k: usize| {
+            let st = &sh.styles[sh.clusters[k].style as usize];
+            st.highlight.filter(|_| marked[k - line.first] && !st.shaded)
+        };
+        let (top, bottom) = self.highlight(li);
+        alike(line.first, self.layout.visible_end(li), look).into_iter().map(|(r, c)| self.bar(line, &r, top, bottom, c)).collect()
+    }
+
+    /// Their underlines and strikethrough, which go over it.
+    pub fn rules(&self, li: usize, line: &PrintedLine, marked: &[bool]) -> Vec<Bar> {
+        let (pl, sh) = (&self.layout, &self.layout.shaped);
+        let baseline = dots(from_points(self.baseline(li)));
+        let style = |k: usize| &sh.styles[sh.clusters[k].style as usize];
+        let (shown, all) = (pl.visible_end(li), pl.lines[li].clusters.end as usize);
+        let mut out = Vec::new();
+        let lined = |k: usize| {
+            let st = style(k);
+            let words = st.underline == Underline::Words && sh.clusters[k].kind == Kind::Space;
+            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && st.bar_lined() && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
+        };
+        for (r, (double, c)) in alike(line.first, if pl.geom.ul_trail_space { all } else { shown }, lined) {
+            // Trailing spaces count in the average.
+            let mut end = r.end;
+            while end < all && lined(end) == Some((double, c)) {
+                end += 1;
+            }
+            let runs: Vec<_> = alike(r.start, end, |k| Some(sh.clusters[k].style))
+                .into_iter()
+                .filter_map(|(r, style)| {
+                    let width = line.edges[r.end - 1 - line.first][1] - line.edges[r.start - line.first][0];
+                    let font = line.glyphs.iter().find(|g| r.contains(&(g.cluster as usize))).map(|g| &sh.fonts[g.font as usize]);
+                    sh.styles[style as usize].underlined(font, width)
+                })
+                .collect();
+            let bars = if double { marks::double_underline(&runs).to_vec() } else { vec![marks::underline(&runs)] };
+            out.extend(bars.iter().map(|b| self.bar(line, &r, baseline + b.top, baseline + b.top + b.height, c)));
+        }
+        let struck = |k: usize| {
+            let st = style(k);
+            let bars = (marked[k - line.first] && (st.strike || st.dstrike)).then(|| st.strike_bars())??;
+            Some((bars, dots(from_points(st.shift)), st.color))
+        };
+        for (r, (bars, shift, c)) in alike(line.first, shown, struck) {
+            out.extend(bars.iter().map(|b| self.bar(line, &r, baseline - shift + b.top, baseline - shift + b.top + b.height, c)));
+        }
+        out
+    }
+}
+
 /// Prints the lines of a paragraph.
 pub struct Printer<'a> {
-    place: &'a ParaPlace,
+    layout: &'a ParaLayout,
     printable: Vec<bool>,
     /// The widths by themselves of letters met before, in each style.
     own: FxHashMap<(u16, char), Option<i32>>,
@@ -160,25 +331,24 @@ struct Piece {
 }
 
 impl<'a> Printer<'a> {
-    pub fn new(place: &'a ParaPlace) -> Self {
-        Printer { place, printable: place.layout.shaped.styles.iter().map(DrawStyle::printable).collect(), own: FxHashMap::default() }
+    pub fn new(layout: &'a ParaLayout) -> Self {
+        Printer { layout, printable: layout.shaped.styles.iter().map(DrawStyle::printable).collect(), own: FxHashMap::default() }
     }
 
     /// The glyph for `c` in one of the paragraph's fonts.
     fn whole_glyph(&self, font: u8, c: char) -> Option<u16> {
         use skrifa::MetadataProvider;
-        let font = &self.place.layout.shaped.fonts[font as usize].data;
+        let font = &self.layout.shaped.fonts[font as usize].data;
         let id = skrifa::FontRef::from_index(font.data.data(), font.index).ok()?.charmap().map(c)?;
         u16::try_from(id.to_u32()).ok().filter(|&id| id != 0)
     }
 
     pub fn line(&mut self, li: usize) -> PrintedLine {
-        let pl: &ParaLayout = &self.place.layout;
+        let pl = self.layout;
         let (sh, geom, line) = (&pl.shaped, &pl.geom, &pl.lines[li]);
         let cl = &sh.clusters;
         let range = line.clusters.start as usize..line.clusters.end as usize;
-        let edge = dots(from_points(self.place.x));
-        let at = |x: f32| edge + dots(from_points(x));
+        let at = |x: f32| dots(from_points(x));
         let mut out = PrintedLine {
             first: range.start,
             edges: range.clone().map(|k| [at(pl.xs[k]), at(pl.xs[k] + pl.advs[k])]).collect(),
@@ -293,7 +463,7 @@ impl<'a> Printer<'a> {
                     _ => Side::Left,
                 };
                 let line = Line { width: text_width - indents, end: dots(text_width) - dots(indents), align, last: !stretched, mode15: !geom.legacy };
-                edge + dots(from_points(indent)) + quire_place::place(&piece.glyphs, &line, &mut printed)
+                dots(from_points(indent)) + quire_place::place(&piece.glyphs, &line, &mut printed)
             } else {
                 // Spaces are as wide as they were made for the line.
                 let glyphs: Vec<Glyph> = piece.glyphs.iter().zip(&piece.clusters).map(|(g, &k)| {
@@ -302,10 +472,10 @@ impl<'a> Printer<'a> {
                 }).collect();
                 let tab = start.checked_sub(1).and_then(|k| pl.tabs.iter().find(|t| t.cluster as usize == k)).filter(|_| matches!(geom.align, Align::Left | Align::Justify));
                 let (stop, side) = tab.map_or((pl.xs[start], Side::Left), |t| (t.stop, t.side));
-                let x = edge + quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
+                let x = quire_place::place_after_tab(&glyphs, from_points(stop), side, &mut printed);
                 if stretched && i + 1 == count && geom.align == Align::Justify && line.beside.is_empty() {
                     let shown = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
-                    quire_place::fit_end(&mut printed, shown, edge + dots(text_width) - dots(from_points(geom.right)) - x, true);
+                    quire_place::fit_end(&mut printed, shown, dots(text_width) - dots(from_points(geom.right)) - x, true);
                 }
                 x
             };
@@ -340,7 +510,7 @@ mod tests {
         let doc = Document { body: vec![Block::para(Paragraph::new(text, std::sync::Arc::default()))], ..Default::default() };
         let layout = Engine::new().layout(&doc);
         let place = layout.pages[0].items.iter().find_map(|i| if let Item::Para(p) = i { Some(p) } else { None }).unwrap();
-        Printer::new(place).line(0)
+        place.layout.printed(0).clone()
     }
 
     #[test]
@@ -352,6 +522,27 @@ mod tests {
             assert_eq!(a.x + a.advance, b.x);
         }
         assert_eq!(line.edges[10], [line.glyphs[10].x, line.glyphs[10].x + line.glyphs[10].advance]);
+    }
+
+    #[test]
+    fn the_caret_and_clicks_are_at_printed_letters() {
+        let html = "<p style=\"text-align:justify\">Every space of a line that is justified has a width of its own, <b>bold words</b> and small <span style=\"font-size:7pt\">ones as well</span>, so a caret that adds up other widths goes astray.</p>";
+        let doc = Document { body: vec![Block::para(Paragraph::new(html, std::sync::Arc::default()))], ..Default::default() };
+        let layout = Engine::new().layout(&doc);
+        let Item::Para(pp) = &layout.pages[0].items[0] else { panic!() };
+        for li in 0..pp.layout.lines.len() {
+            let line = pp.layout.printed(li);
+            for g in &line.glyphs {
+                let off = pp.layout.shaped.clusters[g.cluster as usize].start as usize;
+                let (_, x, y, h) = layout.caret(&Pos { offset: off as u32, ..pp.source_pos(0) }, None).unwrap();
+                assert_eq!(x, dots_to_points(pp.edge() + g.x));
+                let [start, end] = pp.span(li, g.cluster as usize, false);
+                let near = start + (end - start) * 0.25;
+                if pp.layout.shaped.clusters[g.cluster as usize].kind == Kind::Text {
+                    assert_eq!(layout.hit(0, near, y + h / 2.0, false).unwrap().off(), off);
+                }
+            }
+        }
     }
 
     #[test]

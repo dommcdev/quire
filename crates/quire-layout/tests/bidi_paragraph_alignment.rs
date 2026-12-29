@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quire_layout::*;
 use quire_model::*;
 
-fn lay(text: &str, props: ParaProps) -> Arc<ParaLayout> {
+fn place(text: &str, props: ParaProps) -> ParaPlace {
     let mut d = Document::default();
     let st = Arc::make_mut(&mut d.styles);
     st.default_chars.fonts = Fonts::all("Carlito");
@@ -18,7 +18,11 @@ fn lay(text: &str, props: ParaProps) -> Arc<ParaLayout> {
     let l = Engine::new().layout(&d);
     let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected a paragraph") };
     assert!((pp.layout.width - 468.0).abs() < 0.1);
-    pp.layout.clone()
+    pp.clone()
+}
+
+fn lay(text: &str, props: ParaProps) -> Arc<ParaLayout> {
+    place(text, props).layout
 }
 
 #[test]
@@ -45,9 +49,10 @@ fn right_to_left_paragraphs_align_indent_and_tab_from_the_right() {
 
     // The text after a tab sits to the left of the text before it, at 144pt from the right.
     let tabs = Some(Arc::from([TabStop { pos: 2880, align: TabAlign::Left, leader: TabLeader::None }]));
-    let l = lay("aa\tbb", ParaProps { tabs, ..Default::default() });
+    let p = place("aa\tbb", ParaProps { tabs, ..Default::default() });
+    let l = &p.layout;
     near(l.xs[1] + l.advs[1], 468.0);
     near(l.xs[4] + l.advs[4], 324.0);
-    assert_eq!(l.hit(0, l.xs[4] + 0.1), 4);
-    assert_eq!(l.hit(0, l.xs[0] + 0.1), 0);
+    assert_eq!(p.hit(0, p.x + l.xs[4] + 0.1, false), 4);
+    assert_eq!(p.hit(0, p.x + l.xs[0] + 0.1, false), 0);
 }

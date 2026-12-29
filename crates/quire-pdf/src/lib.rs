@@ -17,8 +17,7 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph};
 use placed::PlacedGlyph;
 use quire_layout::math::Piece;
-use quire_layout::shape::Kind;
-use quire_layout::print::{PrintedLine, Printer};
+use quire_layout::print::{Bar, PrintedLine, Printer};
 use quire_layout::{DocLayout, DrawStyle, Engine, Item, ObjBox, ParaPlace, Relief};
 use quire_model::{Document as Doc, GradientShape, LineCompound, PenEnd, Rgb, ShadePattern, TextGradient, Underline};
 
@@ -63,17 +62,6 @@ fn to_dots(pt: f32) -> i32 {
 fn ink(st: &DrawStyle) -> Fill {
     let (c, alpha) = st.fx.fill.as_ref().map_or((st.color, 1.0), |f| (f.color, f.alpha));
     Fill { paint: color(c).into(), opacity: NormalizedF32::new(alpha.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE), ..Default::default() }
-}
-
-/// Whether `st`'s underline is drawn at the measured place: a plain one of letters on the line.
-fn bar_lined(st: &DrawStyle) -> bool {
-    matches!(st.underline, Underline::Single | Underline::Double | Underline::Words) && st.shift == 0.0
-}
-
-/// The cluster after the last on line `li` that isn't a space or break ending it.
-fn visible_end(pp: &ParaPlace, li: usize) -> usize {
-    let r = &pp.layout.lines[li].clusters;
-    r.clone().rev().find(|&k| matches!(pp.layout.shaped.clusters[k as usize].kind, Kind::Text | Kind::Tab | Kind::Object(_))).map_or(r.start, |k| k + 1) as usize
 }
 
 /// Every glyph's width in the PDF: Word's for the letters it's known for, else the font's own.
@@ -402,17 +390,8 @@ impl Ctx<'_> {
             return false;
         }
         let runs = self.engine.shaper.glyph_runs(text, st);
-        let [run] = &runs[..] else { return false };
-        let plain = |g: &(u32, f32, f32, f32, std::ops::Range<usize>)| g.2 == 0.0 && g.3 > 0.0;
-        let letters = text.chars().count();
-        if run.skew != 0.0 || run.squeeze != 1.0 || !run.glyphs.iter().all(plain) || run.glyphs.len() != letters && !st.ligatures {
-            return false;
-        }
-        let widths: Vec<_> = run.glyphs.iter().map(|g| (g.4.clone(), g.3)).collect();
-        let Some(mut advances) = st.printed_advances(text, &widths) else { return false };
-        if let Some(step) = step {
-            advances.fill(step);
-        }
+        let Some(advances) = st.alone(text, &runs, step) else { return false };
+        let run = &runs[0];
         let Some((font, widths)) = self.font(&run.font, st) else { return false };
         let glyphs: Vec<PlacedGlyph> = run.glyphs.iter().zip(advances).map(|(g, advance)| PlacedGlyph { id: g.0, text: g.4.clone(), advance, width: widths.get(g.0 as usize).copied().unwrap_or(0).into() }).collect();
         s.set_fill(Some(ink(st)));
@@ -475,14 +454,13 @@ impl Ctx<'_> {
         s.set_stroke(None);
         let shift = to_dots(st.shift);
         for cut in chars.cuts(pp, line, from..end, glyphs).windows(2) {
-            let run = placed::Run { font: &font, em: st.em(), at: (glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]] };
+            let run = placed::Run { font: &font, em: st.em(), at: (pp.edge() + glyphs[cut[0]].x, baseline - shift), text: &text, glyphs: &placed[cut[0]..cut[1]] };
             placed::draw(s, &self.page.0, self.page.1, &run);
         }
         end
     }
 
-    /// A bar in dots: left, right, top and bottom.
-    fn bar(&self, s: &mut Surface, edges: [i32; 4], c: Rgb) {
+    fn bar(&self, s: &mut Surface, Bar { edges, color: c }: Bar) {
         let [x, y, w, h] = self.page.0.bar(edges).map(|v| v.parse::<f32>().unwrap_or_default());
         let Some(rect) = Rect::from_xywh(x, y, w, h) else { return };
         let mut pb = PathBuilder::new();
@@ -493,73 +471,6 @@ impl Ctx<'_> {
         s.set_fill(Some(Fill { paint: color(c).into(), ..Default::default() }));
         s.draw_path(&path);
         s.pop();
-    }
-
-    /// Bars of the runs of clusters that have the same `look`, for those that have one.
-    fn spans<T: PartialEq>(line: &PrintedLine, end: usize, look: impl Fn(usize) -> Option<T>) -> Vec<(std::ops::Range<usize>, T)> {
-        let mut out: Vec<(std::ops::Range<usize>, T)> = Vec::new();
-        for k in line.first..end {
-            let Some(l) = look(k) else { continue };
-            match out.last_mut() {
-                Some((r, o)) if r.end == k && *o == l => r.end = k + 1,
-                _ => out.push((k..k + 1, l)),
-            }
-        }
-        out
-    }
-
-    /// Highlights of placed letters, which go before the text.
-    fn placed_highlights(&self, s: &mut Surface, pp: &ParaPlace, li: usize, line: &PrintedLine, marked: &[bool]) {
-        let sh = &pp.layout.shaped;
-        for (r, c) in Self::spans(line, visible_end(pp, li), |k| sh.styles[sh.clusters[k].style as usize].highlight.filter(|_| marked[k - line.first])) {
-            let (top, bottom) = pp.highlight(li);
-            self.bar(s, [line.edges[r.start - line.first][0], line.edges[r.end - 1 - line.first][1], top, bottom], c);
-        }
-    }
-
-    /// Their underlines and strikethrough, which go after it.
-    fn placed_lines(&self, s: &mut Surface, pp: &ParaPlace, li: usize, line: &PrintedLine, marked: &[bool], baseline: i32) {
-        let pl = &pp.layout;
-        let sh = &pl.shaped;
-        let style = |k: usize| &sh.styles[sh.clusters[k].style as usize];
-        let across = |r: &std::ops::Range<usize>| (line.edges[r.start - line.first][0], line.edges[r.end - 1 - line.first][1]);
-        let (shown, all) = (visible_end(pp, li), pl.lines[li].clusters.end as usize);
-        let lined = |k: usize| {
-            let st = style(k);
-            let words = st.underline == Underline::Words && sh.clusters[k].kind == Kind::Space;
-            ((k >= shown && line.placed[k - line.first] || marked[k - line.first]) && bar_lined(st) && !words).then(|| (st.underline == Underline::Double, st.underline_color.unwrap_or(st.color)))
-        };
-        for (r, (double, c)) in Self::spans(line, if self.doc.settings.ul_trail_space { all } else { shown }, lined) {
-            // Trailing spaces count in the average.
-            let mut end = r.end;
-            while end < all && lined(end) == Some((double, c)) {
-                end += 1;
-            }
-            let runs: Vec<_> = Self::spans(line, end, |k| (k >= r.start).then(|| sh.clusters[k].style))
-                .into_iter()
-                .filter_map(|(r, style)| {
-                    let (a, b) = across(&r);
-                    let font = line.glyphs.iter().find(|g| r.contains(&(g.cluster as usize))).map(|g| &sh.fonts[g.font as usize]);
-                    sh.styles[style as usize].underlined(font, b - a)
-                })
-                .collect();
-            let (a, b) = across(&r);
-            let bars = if double { quire_place::marks::double_underline(&runs).to_vec() } else { vec![quire_place::marks::underline(&runs)] };
-            for bar in bars {
-                self.bar(s, [a, b, baseline + bar.top, baseline + bar.top + bar.height], c);
-            }
-        }
-        let struck = |k: usize| {
-            let st = style(k);
-            let bars = st.strike_bars().filter(|_| marked[k - line.first] && (st.strike || st.dstrike))?;
-            Some((bars, to_dots(st.shift), st.color))
-        };
-        for (r, (bars, shift, c)) in Self::spans(line, shown, struck) {
-            let (a, b) = across(&r);
-            for bar in bars {
-                self.bar(s, [a, b, baseline - shift + bar.top, baseline - shift + bar.top + bar.height], c);
-            }
-        }
     }
 
     /// Text whose gradients go across a box: left, top, right and bottom.
@@ -774,7 +685,7 @@ impl Ctx<'_> {
     fn para(&mut self, s: &mut Surface, pp: &ParaPlace) {
         let pl = pp.layout.clone();
         let sh = &pl.shaped;
-        let mut printer = (!self.turned).then(|| (Printer::new(pp), Chars::new(pp)));
+        let mut printer = (!self.turned).then(|| (Printer::new(&pl), Chars::new(pp)));
         for li in pp.lines.clone() {
             let li = li as usize;
             let line = &pl.lines[li];
@@ -824,19 +735,9 @@ impl Ctx<'_> {
                 self.text(s, &t, &st, pp.x + x, baseline);
             }
             let printed = printer.as_mut().map(|(p, _)| p.line(li));
-            // Whose letters are placed, and the tabs between those whose lines go on under them.
-            let clusters = |f: &quire_layout::Frag| sh.clusters.partition_point(|c| c.start < f.bytes.start)..sh.clusters.partition_point(|c| c.start < f.bytes.end.max(f.bytes.start + 1));
-            let placed = |f: &quire_layout::Frag| printed.as_ref().is_some_and(|p| p.is_placed(clusters(f)) || f.bytes.is_empty() && bar_lined(&sh.styles[f.style as usize]) && sh.styles[f.style as usize].printable());
-            let mut marked = vec![false; line.clusters.len()];
-            for f in pl.frags.iter().filter(|f| f.line as usize == li && f.rise == 0.0 && placed(f)) {
-                let st = &sh.styles[f.style as usize];
-                if st.strike_bars().is_some() {
-                    clusters(f).for_each(|k| marked[k - line.clusters.start as usize] = true);
-                }
-            }
+            let marked = printed.as_ref().map_or_else(|| vec![false; line.clusters.len()], |p| pp.marked(li, p));
             if let Some(p) = &printed {
-                let plain: Vec<bool> = marked.iter().zip(line.clusters.clone()).map(|(&m, k)| m && !sh.styles[sh.clusters[k as usize].style as usize].shaded).collect();
-                self.placed_highlights(s, pp, li, p, &plain);
+                pp.highlights(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
             }
             let mut drawn = 0;
             for halo in pl.frags.iter().filter(|f| f.line as usize == li).flat_map(|f| quire_layout::soft_copies(&pl, f)) {
@@ -848,7 +749,7 @@ impl Ctx<'_> {
                 let baseline = baseline - f.rise;
                 let st = &sh.styles[f.style as usize];
                 let x = pp.x + f.x;
-                let own = clusters(f);
+                let own = pl.clusters_of(f);
                 let marked = !own.is_empty() && marked[own.start - line.clusters.start as usize];
                 if let Some(c) = st.highlight
                     && (!marked || st.shaded)
@@ -880,7 +781,7 @@ impl Ctx<'_> {
                     tracked = None;
                 }
                 }
-                if st.underline != Underline::None && !(marked && bar_lined(st)) {
+                if st.underline != Underline::None && !(marked && st.bar_lined()) {
                     self.underline(s, st, &quire_layout::underline_spans(&pl, f, st.underline), pp.x, baseline);
                 }
                 for m in quire_layout::emphasis_marks(&pl, f) {
@@ -910,7 +811,7 @@ impl Ctx<'_> {
                 }
             }
             if let Some(p) = &printed {
-                self.placed_lines(s, pp, li, p, &marked, to_dots(baseline));
+                pp.rules(li, p, &marked).into_iter().for_each(|b| self.bar(s, b));
             }
             // (Unless it was placed with its line.)
             let hyphen = printed.as_ref().is_some_and(|p| p.glyphs.last().is_some_and(|g| g.cluster as usize == sh.clusters.len()));

@@ -122,6 +122,16 @@ impl ParaPlace {
         (parts, from_points(self.line_top(i) - before), from_points(after))
     }
 
+    /// Where the caret is for byte `off` on line `li`, from the page's left edge.
+    fn caret_x(&self, li: usize, off: usize, turned: bool) -> f32 {
+        self.layout.caret_among(li, off, |k| self.span(li, k, turned))
+    }
+
+    /// The byte nearest `x` on line `li`.
+    pub fn hit(&self, li: usize, x: f32, turned: bool) -> usize {
+        self.layout.hit_among(li, x, |k| self.span(li, k, turned))
+    }
+
     pub fn top(&self) -> f32 {
         self.line_top(self.lines.start as usize)
     }
@@ -653,13 +663,15 @@ impl DocLayout {
     pub fn caret(&self, pos: &Pos, prefer_page: Option<u32>) -> Option<(u32, f32, f32, f32)> {
         let (page, pp, li) = self.locate(pos, prefer_page)?;
         let l = &pp.layout.lines[li];
-        let x = pp.x + pp.layout.caret_x(li, pp.layout_offset(pos));
+        let p = &self.pages[page as usize];
+        let turned = p.vertical && pos.story == Story::Body;
+        let x = pp.caret_x(li, pp.layout_offset(pos), turned);
         let top = pp.line_top(li);
         // The caret spans the text's ascent and descent, not the extra line spacing.
-        let y = top + (l.baseline - l.ascent).max(0.0);
+        let baseline = if turned { top + l.baseline } else { pp.baseline(li) };
+        let y = top.max(baseline - l.ascent);
         let h = l.ascent + l.descent;
-        let p = &self.pages[page as usize];
-        if p.vertical && pos.story == Story::Body {
+        if turned {
             return Some((page, p.w - y - h, x, h));
         }
         Some((page, x, y, h))
@@ -689,7 +701,7 @@ impl DocLayout {
             }
         }
         let (pp, li, _) = best?;
-        let off = pp.layout.hit(li, x - pp.x);
+        let off = pp.hit(li, x, p.vertical && !in_hf);
         Some(pp.source_pos(off))
     }
 
@@ -833,14 +845,15 @@ impl DocLayout {
                         continue;
                     }
                     let cl = &pp.layout.shaped.clusters;
+                    let turned = p.vertical && !hf;
+                    let caret = |off| pp.caret_x(li, off, turned);
                     let mut segs: Vec<(f32, f32)> = Vec::new();
                     for k in l.clusters.clone() {
                         let c = &cl[k as usize];
                         if c.end as usize <= s || c.start as usize >= e {
                             continue;
                         }
-                        let cx0 = pp.layout.xs[k as usize];
-                        let cx1 = cx0 + pp.layout.advs[k as usize];
+                        let [cx0, cx1] = pp.span(li, k as usize, turned);
                         if let Some(last) = segs.last_mut()
                             && (cx0 - last.1).abs() <= 2.0
                         {
@@ -861,13 +874,16 @@ impl DocLayout {
                         }
                         for (a, b) in segs {
                             if b > a {
-                                out.push(rect(pp.x + a, pp.line_top(li), b - a, l.height));
+                                out.push(rect(a, pp.line_top(li), b - a, l.height));
                             }
                         }
                         continue;
                     }
-                    let x0 = pp.x + if s <= ls { l.left.min(pp.layout.caret_x(li, ls)) } else { pp.layout.caret_x(li, s) };
-                    let mut x1 = pp.x + if e > le { l.right.max(pp.layout.caret_x(li, le)) } else { pp.layout.caret_x(li, e) };
+                    // Printed letters start and end the line where they are, others where it was laid out.
+                    let placed = |k: Option<u32>| !turned && k.is_some_and(|k| pp.layout.printed(li).is_placed(k as usize..k as usize + 1));
+                    let mut ends = l.clusters.clone().rev().filter(|&k| !matches!(cl[k as usize].kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak));
+                    let x0 = if s > ls { caret(s) } else if placed(l.clusters.clone().next()) { caret(ls) } else { caret(ls).min(pp.x + l.left) };
+                    let mut x1 = if e <= le { caret(e) } else if placed(ends.next()) && !l.hyphen { caret(le) } else { caret(le).max(pp.x + l.right) };
                     // Selected line ends (paragraph marks) show a small extra block.
                     if e > le && (last_line || l.bytes.end as usize >= para.len()) {
                         x1 += 4.0;

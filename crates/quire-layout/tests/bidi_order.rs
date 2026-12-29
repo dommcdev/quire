@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quire_layout::*;
 use quire_model::*;
 
-fn lay(runs: &[(&str, bool)], props: ParaProps) -> Arc<ParaLayout> {
+fn place(runs: &[(&str, bool)], props: ParaProps) -> ParaPlace {
     let mut d = Document::default();
     let st = Arc::make_mut(&mut d.styles);
     st.default_chars.fonts = Fonts::all("Carlito");
@@ -21,7 +21,11 @@ fn lay(runs: &[(&str, bool)], props: ParaProps) -> Arc<ParaLayout> {
     d.styles_changed();
     let l = Engine::new().layout(&d);
     let Item::Para(pp) = &l.pages[0].items[0] else { panic!("expected a paragraph") };
-    pp.layout.clone()
+    pp.clone()
+}
+
+fn lay(runs: &[(&str, bool)], props: ParaProps) -> Arc<ParaLayout> {
+    place(runs, props).layout
 }
 
 /// The characters of a line from left to right (Hebrew letters as capitals: alef is A).
@@ -61,15 +65,16 @@ fn stretches_go_in_their_own_direction() {
 fn stretched_and_styled_words_keep_their_order() {
     let words = "אבג דהו זחט ".repeat(12);
     let props = |align| ParaProps { bidi: Some(true), align: Some(align), ..Default::default() };
-    let l = lay(&[(&words, true)], props(Align::Justify));
-    assert!(l.lines.len() > 1 && seen(&l, 0).ends_with("IHG FED CBA"), "{}", seen(&l, 0));
+    let p = place(&[(&words, true)], props(Align::Justify));
+    let l = &p.layout;
+    assert!(l.lines.len() > 1 && seen(l, 0).ends_with("IHG FED CBA"), "{}", seen(l, 0));
     // Each word is drawn on its own, from right to left.
     let first: Vec<_> = l.frags.iter().filter(|f| f.line == 0).collect();
     assert!(first.len() > 5 && first.iter().all(|f| f.rtl) && first.windows(2).all(|w| w[1].x < w[0].x));
     // The caret goes from the right to the left, and clicks find their way back.
     assert!(l.caret_x(0, 0) > l.caret_x(0, 2) && l.caret_x(0, 2) > l.caret_x(0, 8));
     for off in [0, 2, 9, 14] {
-        assert_eq!(l.hit(0, l.caret_x(0, off)), off);
+        assert_eq!(p.hit(0, p.x + l.caret_x(0, off), false), off);
     }
 }
 

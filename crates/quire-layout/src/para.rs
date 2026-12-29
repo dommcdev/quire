@@ -330,6 +330,11 @@ pub struct TabLeaderPlace {
 }
 
 impl TabLeaderPlace {
+    /// Whether it's the hyphen ending its line.
+    pub fn ends_line(&self) -> bool {
+        self.gap.is_none() && &*self.text == "-"
+    }
+
     /// Its place in a paragraph at `page_x`, its text, and the letter spacing to add to its style's.
     /// Leaders keep to a grid from the page's left edge, of their character's width in whole 600ths
     /// of an inch, so they line up whatever the text before them (measured in Word).
@@ -374,6 +379,7 @@ pub struct ParaLayout {
     pub lead: usize,
     /// Total height of the lines (no paragraph spacing).
     pub height: f32,
+    pub(crate) printed: crate::print::PrintedLines,
 }
 
 impl ParaLayout {
@@ -394,21 +400,27 @@ impl ParaLayout {
         self.lines.len().saturating_sub(1)
     }
 
-    /// Caret x (column-relative) for byte `off` on line `li`.
+    /// Caret x (column-relative) for byte `off` on line `li`, as laid out.
     pub fn caret_x(&self, li: usize, off: usize) -> f32 {
+        self.caret_among(li, off, |c| [self.xs[c], self.xs[c] + self.advs[c]])
+    }
+
+    /// The same where each cluster has the `span` given.
+    pub(crate) fn caret_among(&self, li: usize, off: usize, span: impl Fn(usize) -> [f32; 2]) -> f32 {
         let Some(l) = self.lines.get(li) else { return self.geom.left };
         let off = off as u32;
         let cl = &self.shaped.clusters;
         for c in l.clusters.clone() {
             let k = &cl[c as usize];
             if off <= k.start && !k.is_rtl() {
-                return self.xs[c as usize];
+                return span(c as usize)[0];
             }
             if off < k.end {
                 // Inside a ligature: interpolate.
                 let t = off.saturating_sub(k.start) as f32 / (k.end - k.start) as f32;
                 let t = if k.is_rtl() { 1.0 - t } else { t };
-                return self.xs[c as usize] + self.advs[c as usize] * t;
+                let [a, b] = span(c as usize);
+                return a + (b - a) * t;
             }
         }
         // After the last cluster (skip a trailing break).
@@ -416,29 +428,31 @@ impl ParaLayout {
         for c in l.clusters.clone() {
             let k = &cl[c as usize];
             if matches!(k.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
-                return self.xs[c as usize];
+                return span(c as usize)[0];
             }
-            x = self.xs[c as usize] + if k.is_rtl() { 0.0 } else { self.advs[c as usize] };
+            x = span(c as usize)[!k.is_rtl() as usize];
         }
         x
     }
 
-    /// Byte offset nearest column-relative `x` on line `li`.
-    pub fn hit(&self, li: usize, x: f32) -> usize {
+    /// Byte offset nearest `x` on line `li`, where each cluster has the `span` given.
+    pub(crate) fn hit_among(&self, li: usize, x: f32, span: impl Fn(usize) -> [f32; 2]) -> usize {
         let Some(l) = self.lines.get(li) else { return 0 };
         let cl = &self.shaped.clusters;
         let mut last = l.bytes.start as usize;
         // Where text or tabs run right to left, only look at the nearest cluster.
-        let dist = |c: u32| (self.xs[c as usize] - x).max(x - self.xs[c as usize] - self.advs[c as usize]).max(0.0);
+        let dist = |c: u32| {
+            let [a, b] = span(c as usize);
+            (a - x).max(x - b).max(0.0)
+        };
         let near = if self.geom.bidi || l.clusters.clone().any(|c| cl[c as usize].is_rtl()) { l.clusters.clone().min_by(|&a, &b| dist(a).total_cmp(&dist(b))) } else { None };
         for c in near.map_or(l.clusters.clone(), |c| c..c + 1) {
             let k = &cl[c as usize];
             if matches!(k.kind, Kind::LineBreak | Kind::PageBreak | Kind::ColumnBreak) {
                 return k.start as usize;
             }
-            let x0 = self.xs[c as usize];
-            let a = self.advs[c as usize];
-            if (x < x0 + a / 2.0) != k.is_rtl() {
+            let [a, b] = span(c as usize);
+            if (x < (a + b) / 2.0) != k.is_rtl() {
                 return k.start as usize;
             }
             last = k.end as usize;
@@ -1932,7 +1946,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         }
     }
     let [xs, advs] = [xs, advs].map(|v| v.into_iter().map(in_points).collect::<Vec<f32>>());
-    let (mut frags, mut objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space, geom.align == Align::Distribute || geom.char_space != 0.0);
+    let (mut frags, mut objs, leaders) = build_frags(&shaped, &lines, &xs, &advs, &tab_leaders, geom.ul_trail_space);
     if let Some(align) = text_alignment {
         let exact = matches!(geom.line, LineSpacing::Exact(_));
         // Exact lines have their baseline where others line things up.
@@ -1981,7 +1995,7 @@ pub(crate) fn break_lines_wrapped(shaped: Arc<Shaped>, mut geom: ParaGeom, width
         tabs.sort_by_key(|t| t.cluster);
         tabs.dedup_by_key(|t| t.cluster);
     }
-    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top }
+    ParaLayout { shaped, geom, width, xs, advs, lines, frags, objs, leaders, tabs, label: label_place, lead, height: top, printed: Default::default() }
 }
 
 #[cfg(test)]
@@ -2348,10 +2362,7 @@ fn hyphen_width(shaped: &Shaped, k: usize) -> f32 {
     shaped.styles[c.style as usize].leader_adv[1]
 }
 
-/// `spaced`: characters may sit apart (distributed lines), so any gap starts a new fragment.
-#[allow(clippy::too_many_arguments)]
-fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool, spaced: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
-    let slack = if spaced { 0.01 } else { 0.75 };
+fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab_leaders: &[(usize, TabLeader)], ul_trail_space: bool) -> (Vec<Frag>, Vec<ObjPlace>, Vec<TabLeaderPlace>) {
     let cl = &shaped.clusters;
     let mut frags = Vec::new();
     let mut objs = Vec::new();
@@ -2464,12 +2475,12 @@ fn build_frags(shaped: &Shaped, lines: &[LineBox], xs: &[f32], advs: &[f32], tab
             match &mut cur {
                 // (Spaces ending the line aren't part of what's drawn right to left, nor are stretched
                 // ones, whose room is on their left.)
-                Some(f) if f.rtl && c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && k != trim_end && !(breaks_frag && c.kind == Kind::Space) && (f.x - xs[k] - advs[k]).abs() <= slack => {
+                Some(f) if f.rtl && c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && k != trim_end && !(breaks_frag && c.kind == Kind::Space) && (f.x - xs[k] - advs[k]).abs() <= EPS => {
                     f.bytes.end = c.end;
                     f.w += f.x - xs[k];
                     f.x = xs[k];
                 }
-                Some(f) if !f.rtl && !c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= slack => {
+                Some(f) if !f.rtl && !c.is_rtl() && c.order != Order::Forced && f.style == c.style && f.bytes.end == c.start && (xs[k] - (f.x + f.w)).abs() <= EPS => {
                     f.bytes.end = c.end;
                     f.w = xs[k] + advs[k] - f.x;
                 }
