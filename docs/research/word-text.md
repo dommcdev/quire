@@ -89,6 +89,10 @@ Every document ends with an empty paragraph, which the first two predictions lef
     - In modes 11, 12 and 14, not inside a paragraph with keep with next either, if all of it fitted. It moves whole.
     - If no place is left, give up keep with next, then keep lines, then widow control.
 
+## Columns
+
+18. **Text edges in columns** · *confirmed, except half dots in mode 15*. A column's left edge is `dots(snap(margin) + Σ snap(width + space))` over the columns before it, and its printed width `dots(width)`. Equal columns are `floor((text width − spaces) / count)` twips wide. Indents and alignment then work as in rule 6, from these two numbers. Blind (`eblind.py`, seed 501, 40 documents with 2 to 4 columns): 1,748 of 1,756 line starts, all 1,240 in modes 11 to 14.
+
 ## Hinted widths
 
 Rule 4's widths for unkerned text come from the fonts' hinting programs, but almost all follow one line of arithmetic: `floor((round(64 × advance at em) + 34) / 64)`.
@@ -126,6 +130,7 @@ One set of rules covers modes 11, 12, 14 and 15. Only rules 3, 7, 16 and 17 and 
 - **Inside justified lines.** In about 1% of them two neighbouring letters share a dot differently. The correction is within 0.0005 dot of a tie there, and no way of rounding the shares explains all cases. The line's end is right.
 - **Tahoma's old `kern` table** in justified lines: in about 1% every space is narrower than predicted by the same amount, 1 to 12 dots. A hyphen before a kerned letter can be a dot off.
 - **Letter spacing** (one trial set, −20 to 60 twips): adding the spacing to each exact width and `dots(spacing)` to each starting advance gives every number in 1,016 of 1,103 lines (92%). In the rest, neighbouring letters share a dot differently. Not in the model yet.
+- **Column edges on an exact half dot in mode 15** (1 in 12 for arbitrary twips): 13 of 19 are right, the others one dot off. No sum of rounded widths, spaces and margins gave more than 15. In older modes all 51 are right.
 - **`TJ` numbers for wide gaps** (over 1.9 em) are sometimes one unit (0.001 em) off. Glyphs don't move.
 - **Page scale** for paper other than Letter, Legal and A4.
 - **Squeezing at the limit.** One line was squeezed at 50.02% of the stretch.

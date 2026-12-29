@@ -184,6 +184,16 @@ fn fit_end(out: &mut [i32], shown: usize, end: i32, justified: bool) {
     out[shown - 1] -= off;
 }
 
+/// Left edge and width of a newspaper column, in whole dots (rule 18). `margin` is the page's left
+/// margin; `before` has the width and following space of every column to the left. All in twips.
+/// Equal columns are cut to whole twips: `floor((text width - spaces) / count)`.
+pub fn column(margin: f64, before: &[(f64, f64)], width: f64) -> (i32, i32) {
+    let left = before
+        .iter()
+        .fold(snap(margin / TWIPS), |x, (w, s)| x + snap((w + s) / TWIPS));
+    (dots(left), dots(width / TWIPS))
+}
+
 /// Line spacing, with `w:line` in twips, or in 1/240 of a line for `Multiple`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spacing {
@@ -369,6 +379,20 @@ mod tests {
         let starts = [Align::Left, Align::Center, Align::Right]
             .map(|a| place_after_tab(&glyphs, 300.0, a, &mut out));
         assert_eq!((starts, out.iter().sum::<i32>()), ([300, 274, 248], 52));
+    }
+
+    #[test]
+    fn columns() {
+        // Measured: a half dot that only comes out right if every column is rounded on its own.
+        assert_eq!(
+            column(
+                1535.0,
+                &[(1521.0, 345.0), (1799.0, 348.0), (1450.0, 160.0)],
+                1492.0
+            ),
+            (2983, 622)
+        );
+        assert_eq!(column(1460.0, &[(2879.0, 438.0); 2], 2879.0), (3373, 1200));
     }
 
     #[test]

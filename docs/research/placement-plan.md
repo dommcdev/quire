@@ -109,6 +109,6 @@ Each step passes the merge gate and the bench, and leaves the editor working.
 ## Risks
 
 - **Rules tuned to unrounded output** will shift at steps 3 and 4. Expect tests to fail that were never exact.
-- **Tables, frames and columns** may round their left edge differently from margins. Only margins and indents are measured.
+- **Tables and frames** may round their left edge differently. Margins, indents and columns (`quire_place::column`) are measured.
 - **Page breaks** are measured for plain text only. Footnotes, tables, floating objects, `contextualSpacing` and the document grid aren't.
 - **Remaining model errors:** 1–2% of justified lines by one dot between two letters.

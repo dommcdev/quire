@@ -181,6 +181,14 @@ def paginate(pars, area, mode=15):
         out += res[:j - start]; start = j; page += 1
     return out
 
+# ---- edges ---------------------------------------------------------------------------------------------------------
+def tw(v): return snap(v / 2.4)
+
+def column(margin, cols, k):
+    """(left edge, width) of column k in whole dots. cols: [(width, space after)] in twips; equal columns are
+    floor((text width - spaces) / n) wide."""
+    return dots(tw(margin) + add(tw(w + s) for w, s in cols[:k])), dots(cols[k][0] / 2.4)
+
 # ---- PDF ---------------------------------------------------------------------------------------------------------
 class Page:
     """Whole dots -> the numbers in the PDF."""
